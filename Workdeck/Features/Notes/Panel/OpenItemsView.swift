@@ -350,9 +350,9 @@ struct OpenItemRow: View {
     @ViewBuilder
     private var detail: some View {
         switch model.detail(of: item) {
-        case let .due(text, isSoon):
+        case let .due(text, state):
             Text(text)
-                .foregroundStyle(isSelected ? Color.white : (isSoon ? Color.orange : NotesPanelStyle.secondary))
+                .foregroundStyle(isSelected ? Color.white : Color(nsColor: NotesPanelStyle.dueColor(state)))
         case let .handedOff(text, agent):
             HStack(spacing: 4) {
                 AgentIcon(agent: agent.kind, size: 10)

@@ -88,6 +88,8 @@ nonisolated enum NoteKeyCommand: Equatable, Sendable {
 /// What the note field tints: the date phrase, the chip, an open `#…` query (quick notes spec §3.1, §3.2).
 struct NoteTextDecorations: Equatable {
     var date: NSRange?
+    /// The date's color, by its due state; orange when unset.
+    var dateColor: NSColor?
     var chip: NSRange?
     var chipColor: NSColor?
     var query: NSRange?
@@ -382,7 +384,7 @@ final class NoteNSTextView: NSTextView {
             storage.addAttribute(.foregroundColor, value: NSColor.systemBlue.withAlphaComponent(alpha), range: query)
         }
         if let date = valid(decorations.date) {
-            storage.addAttribute(.foregroundColor, value: NSColor.systemOrange.withAlphaComponent(alpha), range: date)
+            storage.addAttribute(.foregroundColor, value: (decorations.dateColor ?? .systemOrange).withAlphaComponent(alpha), range: date)
             // Room for the background on both sides, so it does not touch the words around it.
             if date.location > 0 {
                 storage.addAttribute(.kern, value: Self.datePad, range: NSRange(location: date.location - 1, length: 1))
@@ -430,7 +432,7 @@ final class NoteNSTextView: NSTextView {
                 box.origin.x -= Self.datePad
                 box.size.width += Self.datePad
             }
-            NSColor.systemOrange.withAlphaComponent(0.18).setFill()
+            (decorations.dateColor ?? .systemOrange).withAlphaComponent(0.18).setFill()
             NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
         }
         let color = decorations.chipColor ?? .systemBlue

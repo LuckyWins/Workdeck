@@ -28,8 +28,8 @@ nonisolated struct NotesConfirmation: Equatable, Sendable {
 
 /// The right column of an open item (spec §3.3).
 nonisolated enum OpenItemDetail: Equatable, Sendable {
-    /// The due date; `isSoon` when it is today or overdue (drawn orange).
-    case due(String, isSoon: Bool)
+    /// The due date and the state it is drawn in (date colors spec §3).
+    case due(String, state: DueState)
     /// "Claude · main · today 11:05": handed to an agent.
     case handedOff(String, agent: AgentKindChoice)
     /// "3 d": how long ago it was written.
@@ -69,6 +69,10 @@ final class NotesPanelModel {
     /// Gray completion after the caret: what Tab would complete.
     private(set) var ghost: String?
     private(set) var parsedDate: ParsedDate?
+    /// The state the typed date is tinted in (date colors spec §3); nil without a date.
+    var parsedDateState: DueState? {
+        parsedDate.map { NotesDateText.state(of: $0.date, hasTime: $0.hasTime, now: now(), calendar: calendar) }
+    }
     /// The selected row of what is listed: list matches, open items, agents or folders.
     var selectedRow: Int?
     /// The last save found no access to Reminders.
@@ -961,9 +965,8 @@ final class NotesPanelModel {
     func detail(of item: ReminderItem) -> OpenItemDetail {
         let time = now()
         if let due = item.due {
-            // Today or overdue.
-            let isSoon = calendar.startOfDay(for: due) <= calendar.startOfDay(for: time)
-            return .due(NotesDateText.summary(due, hasTime: item.hasDueTime, now: time, calendar: calendar), isSoon: isSoon)
+            let state = NotesDateText.state(of: due, hasTime: item.hasDueTime, now: time, calendar: calendar)
+            return .due(NotesDateText.summary(due, hasTime: item.hasDueTime, now: time, calendar: calendar), state: state)
         }
         if let handOff = controller.settings.handOff(of: item.id) {
             let agent: AgentKindChoice = handOff.label.hasPrefix("Codex") ? .codex : .claude
@@ -1289,6 +1292,13 @@ final class NotesPanelModel {
 }
 
 /// Dates as the panel writes them, in English whatever the Mac's language (spec §3).
+/// How urgent a due date is, which sets its color (date colors spec §1): a time already past, or a day already over,
+/// is overdue; today is the rest of today (all day for a date without a time); soon is tomorrow and the day after;
+/// later is further ahead.
+nonisolated enum DueState: Equatable, Sendable {
+    case overdue, today, soon, later
+}
+
 nonisolated enum NotesDateText {
     /// When a reminder with a date but no time rings: `EventKitRemindersStore.allDayAlarmHour`.
     static let allDayAlarmTime = "09:00"
@@ -1308,6 +1318,17 @@ nonisolated enum NotesDateText {
 
     private static func time(_ date: Date, _ calendar: Calendar) -> String {
         formatter("HH:mm", calendar).string(from: date)
+    }
+
+    /// The state a due date is drawn in at `now`.
+    static func state(of date: Date, hasTime: Bool, now: Date, calendar: Calendar) -> DueState {
+        let offset = dayOffset(of: date, from: now, calendar: calendar)
+        if offset < 0 || (hasTime && date < now) { return .overdue }
+        switch offset {
+        case 0: return .today
+        case 1...2: return .soon
+        default: return .later
+        }
     }
 
     /// "Today", "Tomorrow", "Yesterday", "Fri" (this week ahead), "Nov 10", "Nov 10, 2027".

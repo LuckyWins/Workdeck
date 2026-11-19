@@ -229,9 +229,15 @@ final class ScreenshotFixtures {
             ("wordle-bot", "Tune the letter weights"),
             ("homework", "Exercise 4"), ("homework", "Exercise 5"),
         ]
+        // Monday 09:00: one note overdue since Sunday, one due this afternoon, one on Wednesday (date colors spec §3).
+        let dues: [String: (Date, Bool)] = [
+            "Fix the footer spacing": (calendar.startOfDay(for: now).addingTimeInterval(-86_400), false),
+            "Ask Sam about the limits": (now.addingTimeInterval(7 * 3600), true),
+            "Tune the letter weights": (calendar.startOfDay(for: now).addingTimeInterval(2 * 86_400), false),
+        ]
         let items = open.enumerated().filter { $0.element.1 != title }.map { index, entry in
             ReminderItem(
-                id: "note-\(index)", listID: entry.0, title: entry.1, due: nil, hasDueTime: false,
+                id: "note-\(index)", listID: entry.0, title: entry.1, due: dues[entry.1]?.0, hasDueTime: dues[entry.1]?.1 ?? false,
                 created: now.addingTimeInterval(-Double(index + 1) * 86_400), completed: nil, notes: nil
             )
         }

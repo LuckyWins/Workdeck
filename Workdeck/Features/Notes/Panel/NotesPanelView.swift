@@ -39,6 +39,16 @@ nonisolated enum NotesPanelStyle {
         .system(size: size, weight: weight)
     }
 
+    /// A due date's color (date colors spec §1): overdue red, today green, soon yellow, later the secondary gray.
+    static func dueColor(_ state: DueState) -> NSColor {
+        switch state {
+        case .overdue: .systemRed
+        case .today: .systemGreen
+        case .soon: .systemYellow
+        case .later: .white.withAlphaComponent(0.5)
+        }
+    }
+
     static let secondaryFont = Font.system(size: 11)
     static let secondaryBold = Font.system(size: 11, weight: .semibold)
 }
@@ -304,6 +314,7 @@ struct NoteField: View {
         var decorations = NoteTextDecorations()
         if let date = model.parsedDate, date.range.upperBound <= text.endIndex {
             decorations.date = NSRange(date.range, in: text)
+            decorations.dateColor = model.parsedDateState.map(NotesPanelStyle.dueColor)
         }
         if let project = draft.project, project.range.upperBound <= text.endIndex {
             decorations.chip = NSRange(project.range, in: text)

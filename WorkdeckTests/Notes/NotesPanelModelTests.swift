@@ -813,8 +813,8 @@ struct NotesPanelModelTests {
         settings.recordHandOff("given", label: "Claude · main", at: calendar.date(from: DateComponents(year: 2026, month: 11, day: 6, hour: 11, minute: 5))!)
         let (model, controller) = await makeModel()
         let details = Dictionary(uniqueKeysWithValues: controller.openItems.map { ($0.id, model.detail(of: $0)) })
-        #expect(details["due"] == .due("Tomorrow, 16:00", isSoon: false))
-        #expect(details["late"] == .due("Yesterday", isSoon: true))
+        #expect(details["due"] == .due("Tomorrow, 16:00", state: .soon))
+        #expect(details["late"] == .due("Yesterday", state: .overdue))
         #expect(details["given"] == .handedOff("Claude · today 11:05", agent: .claude))
         #expect(details["old"] == .age("3 d"))
     }
@@ -1360,6 +1360,24 @@ struct NotesPanelModelTests {
         let (model, _) = await makeModel()
         model.startEdit(item)
         #expect(model.parsedDate?.date == moment(5, 10))
+    }
+
+    /// The typed date takes the color of the day it lands on (date colors spec §3); a typed time that has passed moves
+    /// on, so only an edited note can show overdue in the line.
+    @Test func typedDateTakesItsDueState() async {
+        let (model, _) = await makeModel()
+        model.textChanged("Buy milk tomorrow")
+        #expect(model.parsedDateState == .soon)
+        model.textChanged("Buy milk today at 18:00")
+        #expect(model.parsedDateState == .today)
+        model.textChanged("Buy milk")
+        #expect(model.parsedDateState == nil)
+
+        let item = note(due: moment(5, 10))
+        store.items = [item]
+        let (editing, _) = await makeModel()
+        editing.startEdit(item)
+        #expect(editing.parsedDateState == .overdue)
     }
 
     @Test func noMenuWhileANoteIsSaving() async {
