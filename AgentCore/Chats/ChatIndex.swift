@@ -30,6 +30,8 @@ nonisolated struct ChatSummary: Equatable, Sendable, Identifiable {
 /// Lists every instance's chats off the main actor. Peeks are cached by path, size and modification date, so
 /// reopening the window reads only chats that changed.
 actor ChatIndex {
+    static let recentPeriod: TimeInterval = 30 * 24 * 60 * 60
+
     private struct CacheKey: Hashable {
         var path: String
         var size: Int64

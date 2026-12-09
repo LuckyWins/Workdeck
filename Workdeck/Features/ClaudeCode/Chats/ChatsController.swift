@@ -40,7 +40,6 @@ final class ChatsController {
         var destination = Destination.terminal
     }
 
-    static let recentPeriod: TimeInterval = 30 * 24 * 60 * 60
     static let selectedProjectKey = "claudeChats.selectedProject"
     static let selectedAccountKey = "claudeChats.selectedAccount"
     static let defaultAccountsKey = "claudeChats.defaultAccounts"
@@ -253,7 +252,7 @@ final class ChatsController {
     /// Chats in the period that the selected account can open: its own and those linked into it. An account that
     /// no longer exists filters nothing.
     private var periodChats: [ChatSummary] {
-        let cutoff = now().addingTimeInterval(-Self.recentPeriod)
+        let cutoff = now().addingTimeInterval(-ChatIndex.recentPeriod)
         let account = selectedAccount.flatMap { name in instances.instances.contains { $0.name == name } ? name : nil }
         return chats.filter { chat in
             (period == .all || chat.modifiedAt >= cutoff)
