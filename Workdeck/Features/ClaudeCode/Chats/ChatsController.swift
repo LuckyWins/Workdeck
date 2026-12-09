@@ -12,12 +12,7 @@ final class ChatsController {
         var id: Self { self }
     }
 
-    struct Group: Identifiable, Equatable {
-        /// The project directory name.
-        var id: String
-        var title: String
-        var chats: [ChatSummary]
-    }
+    typealias Group = ChatGroup
 
     struct ProjectChip: Equatable, Identifiable {
         /// The project directory name.
@@ -42,7 +37,7 @@ final class ChatsController {
 
     static let selectedProjectKey = "claudeChats.selectedProject"
     static let selectedAccountKey = "claudeChats.selectedAccount"
-    static let defaultAccountsKey = "claudeChats.defaultAccounts"
+    static let defaultAccountsKey = ChatDefaultAccounts.key
     /// A second open of the same chat sooner than this is a double click, not a request: two `claude --resume` would write to one transcript.
     static let repeatOpenInterval: TimeInterval = 2
 
@@ -103,7 +98,7 @@ final class ChatsController {
         self.now = now
         selectedProject = defaults.string(forKey: Self.selectedProjectKey)
         selectedAccount = defaults.string(forKey: Self.selectedAccountKey)
-        defaultAccounts = defaults.dictionary(forKey: Self.defaultAccountsKey) as? [String: String] ?? [:]
+        defaultAccounts = ChatDefaultAccounts.all(in: defaults)
     }
 
     /// Opens on a chat's project, e.g. the latest session of an account at its limit; All without one.
@@ -159,45 +154,12 @@ final class ChatsController {
     var groups: [Group] {
         let query = search.trimmingCharacters(in: .whitespaces)
         let project = visibleProject
-        let titles = projectTitles
-        var order: [String] = []
-        var grouped: [String: [ChatSummary]] = [:]
-        for chat in periodChats where project == nil || chat.projectDirectoryName == project {
-            let projectTitle = titles[chat.projectDirectoryName] ?? chat.projectName
-            let matches = query.isEmpty
-                || projectTitle.localizedCaseInsensitiveContains(query)
-                || (chat.title?.localizedCaseInsensitiveContains(query) ?? false)
-            guard matches else { continue }
-            if grouped[chat.projectDirectoryName] == nil {
-                order.append(chat.projectDirectoryName)
-            }
-            grouped[chat.projectDirectoryName, default: []].append(chat)
-        }
-        return order.map { Group(id: $0, title: titles[$0] ?? $0, chats: grouped[$0] ?? []) }
+        let shown = periodChats.filter { project == nil || $0.projectDirectoryName == project }
+        return ChatGroups.grouped(shown, query: query, titles: projectTitles)
     }
 
-    /// Each project's label: its folder name, or "parent/folder" when two projects share a folder name.
     private var projectTitles: [String: String] {
-        var paths: [String: String?] = [:]
-        for chat in chats where paths[chat.projectDirectoryName] == nil {
-            paths[chat.projectDirectoryName] = chat.cwd
-        }
-        let short = paths.mapValues { $0.map { URL(filePath: $0).lastPathComponent } }
-        var uses: [String: Int] = [:]
-        for (directory, name) in short {
-            uses[name ?? directory, default: 0] += 1
-        }
-        var titles: [String: String] = [:]
-        for (directory, path) in paths {
-            let name = short[directory].flatMap { $0 } ?? directory
-            if let path, uses[name, default: 0] > 1 {
-                let url = URL(filePath: path)
-                titles[directory] = url.deletingLastPathComponent().lastPathComponent + "/" + url.lastPathComponent
-            } else {
-                titles[directory] = name
-            }
-        }
-        return titles
+        ChatGroups.titles(chats)
     }
 
     /// Account chips are shown once there is more than one account to tell apart.
@@ -230,8 +192,7 @@ final class ChatsController {
 
     /// Where a new chat in the project starts: the working directory of its newest chat with one, while it exists.
     func projectFolder(of group: Group) -> URL? {
-        guard let chat = group.chats.first(where: { $0.cwd != nil }), chat.projectExists, let cwd = chat.cwd else { return nil }
-        return URL(filePath: cwd)
+        ChatGroups.folder(of: group)
     }
 
     /// Starts a new chat in the project on `target`'s account: Terminal running `claude`, or its VS Code window.
@@ -286,7 +247,7 @@ final class ChatsController {
     func continueChat(_ chat: ChatSummary, in target: ClaudeInstance, destination: Destination = .terminal) async {
         guard !isRepeatOpen(chat.id) else { return }
         if let session = liveSession(of: chat) {
-            pendingContinue = PendingContinue(chat: chat, target: target, hostName: ChatsText.hostName(of: session), destination: destination)
+            pendingContinue = PendingContinue(chat: chat, target: target, hostName: session.hostName, destination: destination)
             return
         }
         await perform(chat, in: target, destination: destination)

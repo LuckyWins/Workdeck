@@ -33,15 +33,6 @@ nonisolated enum ChatsText {
 
     /// Where a live session runs, for the warning before continuing it elsewhere.
     static func hostName(of session: ClaudeSession) -> String {
-        if session.entrypoint == "claude-vscode" {
-            return "VS Code"
-        }
-        switch session.termProgram {
-        case "Apple_Terminal": return "Terminal"
-        case "iTerm.app": return "iTerm"
-        case "vscode": return "the VS Code terminal"
-        case let program?: return program
-        case nil: return "another window"
-        }
+        session.hostName
     }
 }

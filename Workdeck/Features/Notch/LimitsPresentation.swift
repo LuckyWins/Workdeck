@@ -26,13 +26,6 @@ nonisolated enum LimitsDisplayMode: String, CaseIterable, Identifiable, Sendable
     }
 }
 
-nonisolated enum LimitsLevel: Equatable, Sendable {
-    case noData
-    case normal
-    case warning
-    case critical
-}
-
 /// Where the indicator goes when no display has a camera housing (spec virtual notch §3.4).
 nonisolated enum NotchlessDisplay: String, CaseIterable, Identifiable, Sendable {
     case virtualNotch
@@ -212,15 +205,7 @@ nonisolated enum LimitsPresentation {
     }
 
     static func level(of window: UsageWindow?, thresholds: [Int]) -> LimitsLevel {
-        guard let window else { return .noData }
-        let sorted = thresholds.sorted()
-        if let second = sorted.last, sorted.count > 1, window.usedPercent >= Double(second) {
-            return .critical
-        }
-        if let first = sorted.first, window.usedPercent >= Double(first) {
-            return .warning
-        }
-        return .normal
+        LimitsLevel.of(window, thresholds: thresholds)
     }
 
     /// `hasSessions`: a session is active (in "With sessions", open), or was less than a minute ago (the linger).
