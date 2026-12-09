@@ -347,8 +347,16 @@ struct OpenItemRow: View {
         .keyboardShortcut(.delete)
     }
 
-    @ViewBuilder
+    /// Redrawn every minute, so a due time passing while the panel is open turns the date red, and midnight moves
+    /// "Today" to "Yesterday".
     private var detail: some View {
+        TimelineView(.everyMinute) { _ in
+            detailText
+        }
+    }
+
+    @ViewBuilder
+    private var detailText: some View {
         switch model.detail(of: item) {
         case let .due(text, state):
             Text(text)

@@ -41,4 +41,18 @@ struct DueStateTests {
         #expect(NotesDateText.state(of: today, hasTime: false, now: lastMinute, calendar: calendar) == .today)
         #expect(NotesDateText.state(of: today, hasTime: false, now: midnight, calendar: calendar) == .overdue)
     }
+
+    /// Berlin leaves summer time on Sunday 2026-10-25: that day has 25 hours, and the offsets still count days.
+    @Test func daysCountAcrossAClockChange() {
+        var berlin = Calendar(identifier: .gregorian)
+        berlin.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let saturdayNoon = berlin.date(from: DateComponents(year: 2026, month: 10, day: 24, hour: 12))!
+        let day = { (day: Int) in berlin.date(from: DateComponents(year: 2026, month: 10, day: day))! }
+        #expect(NotesDateText.state(of: day(25), hasTime: false, now: saturdayNoon, calendar: berlin) == .soon)
+        #expect(NotesDateText.state(of: day(26), hasTime: false, now: saturdayNoon, calendar: berlin) == .soon)
+        #expect(NotesDateText.state(of: day(27), hasTime: false, now: saturdayNoon, calendar: berlin) == .later)
+        let sundayEarly = berlin.date(from: DateComponents(year: 2026, month: 10, day: 25, hour: 1))!
+        let sundayLate = berlin.date(from: DateComponents(year: 2026, month: 10, day: 25, hour: 23, minute: 30))!
+        #expect(NotesDateText.state(of: sundayLate, hasTime: true, now: sundayEarly, calendar: berlin) == .today)
+    }
 }

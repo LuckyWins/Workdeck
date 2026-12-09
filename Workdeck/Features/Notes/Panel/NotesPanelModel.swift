@@ -1291,7 +1291,6 @@ final class NotesPanelModel {
     }
 }
 
-/// Dates as the panel writes them, in English whatever the Mac's language (spec §3).
 /// How urgent a due date is, which sets its color (date colors spec §1): a time already past, or a day already over,
 /// is overdue; today is the rest of today (all day for a date without a time); soon is tomorrow and the day after;
 /// later is further ahead.
@@ -1299,6 +1298,7 @@ nonisolated enum DueState: Equatable, Sendable {
     case overdue, today, soon, later
 }
 
+/// Dates as the panel writes them, in English whatever the Mac's language (spec §3).
 nonisolated enum NotesDateText {
     /// When a reminder with a date but no time rings: `EventKitRemindersStore.allDayAlarmHour`.
     static let allDayAlarmTime = "09:00"

@@ -39,13 +39,12 @@ Decided with the user (2026-11-19), from mockups:
 
 ## 3. Design
 
-- **Classifier.** Next to `NotesDateText` (same day-offset logic: soon is day offset 1...2). With a time: `due < now` → overdue. Without a time: day before today → overdue. Then today, soon, later by day offset. Tests cover each boundary, including a past time earlier today, an all-day today, offset 6 vs 7, and midnight.
-- **Row.** The date in the state's color; later stays secondary gray. The selected row stays all white.
-- **Input.** The recognized date's text color and its rounded background in `NoteTextView` take the state's color instead of `systemOrange`, from the date the draft parsed (`NoteDraft` / `NoteDateParser`). A date that lands on "later" keeps a neutral tint so a wrong reading still shows; the builder picks it (secondary white is fine). Dimming (`dimmed`) applies as today.
+- **Classifier.** Next to `NotesDateText` (same day-offset logic: soon is day offset 1...2). With a time: `due < now` → overdue. Without a time: day before today → overdue. Then today, soon, later by day offset. Tests cover each boundary, including a past time earlier today, an all-day today, offset 2 vs 3, midnight and a clock change.
+- **Row.** The date in the state's color; later stays secondary gray. The selected row stays all white. The date redraws every minute (`TimelineView(.everyMinute)`), so a due time passing while the panel is open turns it red.
+- **Input.** The recognized date's text color and its rounded background in `NoteTextView` take the state's color instead of `systemOrange`, from the date the draft parsed (`NoteDraft` / `NoteDateParser`). A date that lands on "later" draws in the secondary gray over the field's faint background, so a wrong reading still shows. Dimming (`dimmed`) applies as today.
 - **Docs.** `docs/quick-notes.md` lines 19 and 48 describe the new colors. `CHANGELOG.md` gets an `### Improved` line under Unreleased. `make screenshots` at the end of the feature, since the quick notes panel looks different.
 
 ## 4. Left to the builder
 
-- Exact capsule padding, corner radius and opacity, matched to the row's 11 pt line and the input's existing date capsule.
 - The type's name and where it lives (a small enum beside `NotesDateText` is expected).
 - Whether the demo script (`NotesDemoScript`) needs a dated note per state so the screenshots show all three; it should if it does not already.
