@@ -16,8 +16,10 @@ enum CLIRunner {
         case .success(.help):
             return CLIResult(out: CLIHelp.text, err: "", code: 0)
         case .success(.interactive):
-            // The interactive view comes later; until then a terminal gets the help. Without one it is wrong usage.
-            return CLIResult(out: CLIHelp.text, err: "", code: environment.isTerminal ? 0 : 2)
+            // The view draws on a terminal; without one it is wrong usage.
+            guard environment.isTerminal else { return CLIResult(out: CLIHelp.text, err: "", code: 2) }
+            let code = await InteractiveLoop(environment: environment, terminal: SystemTerminal(), launcher: HereLauncher()).run()
+            return CLIResult(out: "", err: "", code: code)
         case .success(.sessions):
             let lines = CLISessions.lines(CLISessions.live(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)

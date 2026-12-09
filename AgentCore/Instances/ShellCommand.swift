@@ -37,11 +37,21 @@ nonisolated enum ShellCommand {
         ["cd", quoted(directory.path), "&&", quoted(binary.path), "--", quoted(prompt)].joined(separator: " ")
     }
 
-    /// A Terminal `.command` script: it deletes itself, then runs `command` in an interactive login zsh, so `PATH`
-    /// matches the user's terminal. It first drops Claude Code's session variables that Terminal may have inherited
-    /// (the main instance would otherwise run with another instance's `CLAUDE_CONFIG_DIR`); the login shell then
-    /// sets any the user exports in their own startup files.
+    /// A Terminal `.command` script: it deletes itself, then runs `command` as `loginShellArguments(running:)` does.
     static func script(running command: String) -> String {
-        "#!/bin/zsh\nrm -f -- \"$0\"\nunset -m 'CLAUDE*'\nexec /bin/zsh -il -c \(quoted(command))\n"
+        "#!/bin/zsh\nrm -f -- \"$0\"\n" + loginShell(running: command) + "\n"
+    }
+
+    /// The arguments that run `command` in this terminal as Terminal runs `script(running:)`: in an interactive login
+    /// zsh, so `PATH` matches the user's terminal, after dropping Claude Code's session variables (see `loginShell`).
+    static func loginShellArguments(running command: String) -> [String] {
+        ["/bin/zsh", "-c", loginShell(running: command)]
+    }
+
+    /// Drops Claude Code's session variables the caller may have inherited (the main instance would otherwise run with
+    /// another instance's `CLAUDE_CONFIG_DIR`), then replaces itself with an interactive login zsh running `command`;
+    /// the login shell sets any the user exports in their own startup files.
+    private static func loginShell(running command: String) -> String {
+        "unset -m 'CLAUDE*'\nexec /bin/zsh -il -c \(quoted(command))"
     }
 }

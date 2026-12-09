@@ -91,6 +91,29 @@ struct InteractiveModelTests {
         #expect(state.filter == "a/")
     }
 
+    /// Esc closes the menu with a row highlighted; `/` opens it on the first row again, on every screen.
+    @Test func slashReopensTheCommandMenuOnItsFirstRow() {
+        var state = F.state()
+        press(.character("/"), .down, .down, .escape, in: &state)
+        #expect(state.commandSelection == 2)
+        press(.character("/"), in: &state)
+        #expect(state.commandSelection == 0)
+
+        press(.down, .enter, in: &state)
+        #expect(state.screen == .limits)
+        press(.character("/"), .down, .escape, .character("/"), in: &state)
+        #expect(state.commandSelection == 0)
+        press(.escape, .escape, in: &state)
+        press(.character("/"), .down, .down, .down, .escape, .character("/"), in: &state)
+        #expect(state.commandSelection == 0)
+
+        press(.escape, in: &state)
+        _ = InteractiveModel.runCommand("chats", &state)
+        press(.character("/"), .down, .escape, .character("/"), in: &state)
+        #expect(state.screen == .chats)
+        #expect(state.commandSelection == 0)
+    }
+
     @Test func commandMenuRunsCommandsAndClosesOnAnEmptyBackspace() {
         var state = F.state()
         press(.character("/"), in: &state)

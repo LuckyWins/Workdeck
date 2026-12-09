@@ -62,10 +62,4 @@ struct CLICommandTests {
         #expect(result.code == 2)
         #expect(result.out == CLIHelp.text)
     }
-
-    @Test @MainActor func interactiveOnTerminalPrintsHelpForNow() async {
-        let result = await CLIRunner.run([], environment: .test())
-        #expect(result.code == 0)
-        #expect(result.out == CLIHelp.text)
-    }
 }

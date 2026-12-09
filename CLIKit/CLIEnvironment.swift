@@ -17,6 +17,10 @@ struct CLIEnvironment {
     var now: () -> Date
     /// Whether stdout is a terminal: chat titles are printed only then.
     var isTerminal: Bool
+    /// The process's environment variables (`TERM`, `COLORTERM`, `NO_COLOR` pick the view's colors).
+    var variables: [String: String]
+    /// The Mac's name for the view's title: its host name without `.local`.
+    var macName: String
 
     static func standard() -> CLIEnvironment {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -30,7 +34,14 @@ struct CLIEnvironment {
             codexRoot: CodexSessionFiles.root(home: home),
             liveness: SystemProcessLiveness(),
             now: { Date() },
-            isTerminal: isatty(STDOUT_FILENO) == 1
+            isTerminal: isatty(STDOUT_FILENO) == 1,
+            variables: ProcessInfo.processInfo.environment,
+            macName: macName(fromHostName: ProcessInfo.processInfo.hostName)
         )
+    }
+
+    /// "mac-mini.local" → "mac-mini".
+    nonisolated static func macName(fromHostName hostName: String) -> String {
+        hostName.hasSuffix(".local") ? String(hostName.dropLast(".local".count)) : hostName
     }
 }

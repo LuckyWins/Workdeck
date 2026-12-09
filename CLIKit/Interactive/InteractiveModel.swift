@@ -52,7 +52,6 @@ nonisolated enum InteractiveModel {
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
-        default: []
         }
         if !menu.isEmpty, let footer = lines.indices.last {
             lines.insert(contentsOf: menu, at: footer)
@@ -176,7 +175,7 @@ nonisolated enum InteractiveModel {
         case .backspace:
             if !state.filter.isEmpty { setHomeFilter(String(state.filter.dropLast()), &state) }
         case .character("/") where state.filter.isEmpty:
-            state.commandMenu = ""
+            openCommandMenu(&state)
         case .character(let character):
             setHomeFilter(state.filter + String(character), &state)
         default: break
@@ -209,6 +208,12 @@ nonisolated enum InteractiveModel {
     }
 
     // MARK: Command menu
+
+    /// `/` with nothing typed: the menu opens on its first row, whatever was highlighted when it last closed.
+    private static func openCommandMenu(_ state: inout InteractiveState) {
+        state.commandMenu = ""
+        state.commandSelection = 0
+    }
 
     private static func handleCommandMenu(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
         guard let typed = state.commandMenu else { return [] }
@@ -364,7 +369,7 @@ nonisolated enum InteractiveModel {
                 reselectChats(kept, &state)
             }
         case .character("/") where state.filter.isEmpty:
-            state.commandMenu = ""
+            openCommandMenu(&state)
         case .character(let character):
             state.filter.append(character)
             reselectChats(kept, &state)
@@ -434,7 +439,7 @@ nonisolated enum InteractiveModel {
                 state.selection = 0
             }
         case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat].contains(screen):
-            state.commandMenu = ""
+            openCommandMenu(&state)
         case .character(let character) where filters(screen):
             state.filter.append(character)
             state.selection = 0

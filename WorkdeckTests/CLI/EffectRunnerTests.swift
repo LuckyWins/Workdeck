@@ -1,0 +1,312 @@
+import Darwin
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// Records what the view asks of the terminal, in order; the test process's own terminal is never touched.
+private final class FakeTerminal: TerminalDevice {
+    var events: [String] = []
+    var refusesRawMode = false
+
+    func enterRawMode() throws {
+        events.append("raw")
+        if refusesRawMode { throw TerminalDeviceError.rawModeRefused }
+    }
+
+    func restore() { events.append("restore") }
+    func flushInput() { events.append("flush") }
+    func write(_ text: String) { events.append("write " + text) }
+    var size: (columns: Int, rows: Int) { (80, 24) }
+}
+
+/// Records the arguments instead of starting anything; `whileRunning` looks at the disk as `claude` would see it.
+@MainActor
+private final class FakeLauncher: ClaudeLaunching {
+    let terminal: FakeTerminal
+    var launched: [[String]] = []
+    var whileRunning: () -> Void = {}
+
+    init(terminal: FakeTerminal) {
+        self.terminal = terminal
+    }
+
+    func run(_ arguments: [String]) -> Int32 {
+        launched.append(arguments)
+        terminal.events.append("launch")
+        whileRunning()
+        return 0
+    }
+}
+
+@MainActor
+struct EffectRunnerTests {
+    let environment = CLIEnvironment.test()
+    private let terminal = FakeTerminal()
+    private let launcher: FakeLauncher
+    var home: URL { environment.home }
+    var project: URL { home.appending(path: "project") }
+    var main: ClaudeInstance { .main(home: home) }
+    var work: ClaudeInstance { .extra(named: "work", home: home) }
+    var links: Set<String> { ChatLinkStore(defaults: environment.appDefaults).links }
+
+    /// The erase of the two-line frame `drawnRenderer()` drew, and the line `claude` leaves the view on.
+    let erase = "write \u{1B}[1A\r\u{1B}[J"
+    let freshLine = "write " + String(repeating: " ", count: 80) + "\r\u{1B}[2K"
+
+    init() throws {
+        launcher = FakeLauncher(terminal: terminal)
+        _ = try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).add("work")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try writeTranscript("c1", in: main)
+    }
+
+    private func transcript(_ id: String, in instance: ClaudeInstance) -> URL {
+        instance.projectsDirectory.appending(path: "-project/\(id).jsonl")
+    }
+
+    private func writeTranscript(_ id: String, in instance: ClaudeInstance, title: String = "Fix login") throws {
+        let url = transcript(id, in: instance)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let user = String(data: try JSONSerialization.data(withJSONObject: ["type": "user", "cwd": project.path]), encoding: .utf8)!
+        try (user + "\n" + #"{"type":"ai-title","aiTitle":"\#(title)"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func makeRunner() -> EffectRunner {
+        EffectRunner(environment: environment, terminal: terminal, launcher: launcher, linkStore: ChatLinkStore(defaults: environment.appDefaults))
+    }
+
+    /// The view as the loop starts it, with the launch the model marked when it asked for one.
+    private func loadedState() async -> InteractiveState {
+        var state = InteractiveModel.initialState(await InteractiveDataSource().load(environment))
+        state.isLaunching = true
+        return state
+    }
+
+    private func drawnRenderer() -> FrameRenderer {
+        var renderer = FrameRenderer()
+        _ = renderer.draw([StyledLine("a"), StyledLine("b")], width: 80, mode: .none)
+        return renderer
+    }
+
+    private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState) async {
+        var renderer = drawnRenderer()
+        await makeRunner().perform(effect, state: &state, renderer: &renderer)
+    }
+
+    private func arguments(_ instance: ClaudeInstance, resuming id: String? = "c1") throws -> [String] {
+        ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(instance, in: project, resuming: id)))
+    }
+
+    @Test func continuingWithTheOwnerRunsClaudeHereAndReloads() async throws {
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first)
+        state.data.chats = []
+        await perform(.continueChat(chat, "main"), &state)
+        #expect(launcher.launched == [try arguments(main)])
+        #expect(terminal.events == [erase, "restore", "launch", freshLine, "raw", "flush", "write \u{1B}[?25l"])
+        #expect(state.isLaunching == false)
+        #expect(state.message == nil)
+        #expect(state.data.chats.map(\.id) == ["c1"])
+        #expect(links.isEmpty)
+    }
+
+    /// Keys typed while `claude` ran that it did not read go nowhere: the flush comes after it returns, in raw mode.
+    @Test func inputIsFlushedAfterClaudeReturns() async throws {
+        var state = await loadedState()
+        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        let launch = try #require(terminal.events.firstIndex(of: "launch"))
+        let raw = try #require(terminal.events.firstIndex(of: "raw"))
+        let flush = try #require(terminal.events.firstIndex(of: "flush"))
+        #expect(launch < raw && raw < flush)
+        #expect(terminal.events.filter { $0 == "flush" }.count == 1)
+    }
+
+    @Test func continuingWithAnotherAccountLinksFirst() async throws {
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first)
+        var linkedWhileRunning = false
+        launcher.whileRunning = {
+            linkedWhileRunning = ChatLinker.fileIdentity(transcript("c1", in: work)) == ChatLinker.fileIdentity(transcript("c1", in: main))
+        }
+        await perform(.continueChat(chat, "work"), &state)
+        #expect(linkedWhileRunning)
+        #expect(links == ["work/c1"])
+        let launched = try #require(launcher.launched.first)
+        #expect(launcher.launched == [try arguments(work)])
+        // The command inside the login shell's lines is quoted once more.
+        #expect(launched[2].contains("CLAUDE_CONFIG_DIR='\\''" + work.directory.path + "'\\''"))
+        #expect(state.data.chats.first?.linkedInto == ["work"])
+        #expect(state.isLaunching == false)
+    }
+
+    @Test func linkConflictShowsTheWindowsMessage() async throws {
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first { $0.owner == "main" })
+        try writeTranscript("c1", in: work, title: "Its own")
+        await perform(.continueChat(chat, "work"), &state)
+        #expect(state.message == StyledLine("work already has its own chat with this ID.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.isLaunching == false)
+        #expect(links.isEmpty)
+    }
+
+    @Test func otherLinkFailuresShowTheWindowsMessage() async throws {
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first)
+        // A file where work's projects folder belongs: the link cannot be made.
+        try FileManager.default.createDirectory(at: work.directory, withIntermediateDirectories: true)
+        try Data().write(to: work.projectsDirectory)
+        await perform(.continueChat(chat, "work"), &state)
+        #expect(state.message == StyledLine("Could not link the chat into work.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(state.isLaunching == false)
+        #expect(links.isEmpty)
+    }
+
+    @Test func missingFolderShowsMessageAndLaunchesNothing() async throws {
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first)
+        #expect(chat.projectExists)
+        try FileManager.default.removeItem(at: project)
+        await perform(.continueChat(chat, "work"), &state)
+        #expect(state.message == StyledLine("This chat's project folder no longer exists.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.isLaunching == false)
+        #expect(links.isEmpty)
+        // The view goes on: the next key works as before.
+        #expect(InteractiveModel.handle(.down, &state, now: fixedNow).isEmpty)
+        #expect(state.message == nil)
+    }
+
+    @Test func missingTranscriptShowsMessageAndLaunchesNothing() async throws {
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first)
+        try FileManager.default.removeItem(at: transcript("c1", in: main))
+        await perform(.continueChat(chat, "work"), &state)
+        #expect(state.message == StyledLine("This chat no longer exists.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(state.isLaunching == false)
+        #expect(links.isEmpty)
+    }
+
+    @Test func unsafeSessionIDIsRefused() async throws {
+        var state = await loadedState()
+        var chat = try #require(state.data.chats.first)
+        chat.id = "c1; rm -rf ~"
+        await perform(.continueChat(chat, "work"), &state)
+        #expect(state.message == StyledLine("This chat can't be continued from here.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(state.isLaunching == false)
+        #expect(links.isEmpty)
+    }
+
+    @Test func linkAndUnlinkChangeTheLinksWithoutLaunching() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        let chat = try #require(state.data.chats.first)
+        await perform(.link(chat, "work"), &state)
+        #expect(links == ["work/c1"])
+        #expect(ChatLinker.fileIdentity(transcript("c1", in: work)) == ChatLinker.fileIdentity(transcript("c1", in: main)))
+        let linked = try #require(state.data.chats.first)
+        #expect(linked.linkedInto == ["work"])
+
+        await perform(.unlink(linked, "work"), &state)
+        #expect(links.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: transcript("c1", in: work).path))
+        #expect(FileManager.default.fileExists(atPath: transcript("c1", in: main).path))
+        #expect(state.data.chats.first?.linkedInto == [])
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.message == nil)
+    }
+
+    @Test func linkConflictWithoutLaunchingShowsTheMessage() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        let chat = try #require(state.data.chats.first { $0.owner == "main" })
+        try writeTranscript("c1", in: work, title: "Its own")
+        await perform(.link(chat, "work"), &state)
+        #expect(state.message == StyledLine("work already has its own chat with this ID.", .error))
+        #expect(links.isEmpty)
+    }
+
+    @Test func newChatRunsClaudeInTheFolderWithTheAccount() async throws {
+        var state = await loadedState()
+        await perform(.newChat(project, "work"), &state)
+        #expect(launcher.launched == [try arguments(work, resuming: nil)])
+        #expect(terminal.events == [erase, "restore", "launch", freshLine, "raw", "flush", "write \u{1B}[?25l"])
+        #expect(state.isLaunching == false)
+    }
+
+    @Test func newChatInAVanishedFolderLaunchesNothing() async throws {
+        var state = await loadedState()
+        try FileManager.default.removeItem(at: project)
+        await perform(.newChat(project, "main"), &state)
+        #expect(state.message == StyledLine("This project's folder no longer exists.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.isLaunching == false)
+    }
+
+    @Test func anAccountRemovedMeanwhileIsNamed() async throws {
+        var state = await loadedState()
+        await perform(.continueChat(try #require(state.data.chats.first), "gone"), &state)
+        #expect(state.message == StyledLine("No account named \"gone\".", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(state.isLaunching == false)
+    }
+
+    @Test func aTerminalThatStaysCookedEndsTheView() async throws {
+        var state = await loadedState()
+        terminal.refusesRawMode = true
+        var renderer = drawnRenderer()
+        let keeps = await makeRunner().perform(.continueChat(try #require(state.data.chats.first), "main"), state: &state, renderer: &renderer)
+        #expect(keeps == false)
+        #expect(state.isLaunching == false)
+    }
+}
+
+@MainActor
+struct InteractiveDataSourceTests {
+    @Test func loadsEverythingTheViewShows() async throws {
+        var environment = CLIEnvironment.test()
+        environment.macName = CLIEnvironment.macName(fromHostName: "studio.local")
+        _ = try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).add("work")
+        let folder = environment.home.appending(path: ".claude/projects/-project")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(#"{"type":"user","cwd":"/nowhere"}"#.utf8).write(to: folder.appending(path: "c1.jsonl"))
+        environment.appDefaults.set(["-project": "work"], forKey: ChatDefaultAccounts.key)
+        environment.appDefaults.set(70, forKey: LimitsThresholds.firstKey)
+        let data = await InteractiveDataSource().load(environment)
+        #expect(data.macName == "studio")
+        #expect(data.instances.map(\.name) == ["main", "work"])
+        #expect(data.chats.map(\.id) == ["c1"])
+        #expect(data.defaultAccounts == ["-project": "work"])
+        #expect(data.thresholds == [70, 95])
+        #expect(data.sessions.isEmpty)
+        #expect(data.limits.map(\.name) == ["main", "work"])
+        #expect(CLIEnvironment.macName(fromHostName: "mac-mini") == "mac-mini")
+    }
+}
+
+/// Runs real child processes; standard input is not a terminal under the test runner, so no terminal is touched.
+@MainActor
+struct HereLauncherTests {
+    @Test func returnsTheExitStatus() {
+        #expect(HereLauncher().run(["/bin/sh", "-c", "exit 3"]) == 3)
+        #expect(HereLauncher().run(["/bin/sh", "-c", "kill -TERM $$"]) == 128 + SIGTERM)
+        #expect(HereLauncher().run(["/nonexistent/sh"]) == 127)
+        #expect(HereLauncher().run([]) == 127)
+    }
+
+    /// The parent ignores Ctrl-C while it waits; the child must not inherit that, and the parent gets its action back.
+    @Test func childGetsTheDefaultInterruptAndTheParentItsOwn() {
+        #expect(HereLauncher().run(["/bin/sh", "-c", "kill -INT $$; exit 0"]) == 128 + SIGINT)
+        var current = sigaction()
+        sigaction(SIGINT, nil, &current)
+        // `SIG_IGN` is the handler 1.
+        #expect(unsafeBitCast(current.__sigaction_u.__sa_handler, to: Int.self) != 1)
+    }
+}

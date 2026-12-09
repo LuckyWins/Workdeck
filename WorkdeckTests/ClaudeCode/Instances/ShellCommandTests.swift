@@ -27,6 +27,20 @@ struct ShellCommandTests {
         #expect(ShellCommand.script(running: "cd '/a b' && claude") == "#!/bin/zsh\nrm -f -- \"$0\"\nunset -m 'CLAUDE*'\nexec /bin/zsh -il -c 'cd '\\''/a b'\\'' && claude'\n")
     }
 
+    @Test func loginShellArgumentsQuoteTheCommand() {
+        #expect(ShellCommand.loginShellArguments(running: "cd '/a b' && claude --resume it's") == [
+            "/bin/zsh", "-c", "unset -m 'CLAUDE*'\nexec /bin/zsh -il -c 'cd '\\''/a b'\\'' && claude --resume it'\\''s'",
+        ])
+    }
+
+    /// Terminal and the command line start `claude` alike: the script ends with the login shell's lines.
+    @Test func scriptEndsWithTheLoginShellLines() throws {
+        let command = "cd '/a b' && CLAUDE_CONFIG_DIR='/a/.claude-work' claude"
+        let lines = try #require(ShellCommand.loginShellArguments(running: command).last)
+        #expect(ShellCommand.script(running: command) == "#!/bin/zsh\nrm -f -- \"$0\"\n" + lines + "\n")
+        #expect(lines.hasSuffix("\nexec /bin/zsh -il -c " + ShellCommand.quoted(command)))
+    }
+
     /// Terminal may carry a Claude Code session's variables; the main instance must not pick up its `CLAUDE_CONFIG_DIR`.
     @Test func scriptDropsInheritedClaudeCodeVariables() throws {
         let script = ShellCommand.script(running: "print -r -- ${CLAUDE_CONFIG_DIR-none} ${CLAUDECODE-none}")

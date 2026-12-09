@@ -3,7 +3,8 @@ import Foundation
 
 @MainActor
 extension CLIEnvironment {
-    /// Every folder inside a fresh temporary home, none of them created; nothing alive, `fixedNow`, a terminal.
+    /// Every folder inside a fresh temporary home, none of them created; nothing alive, `fixedNow`, a terminal
+    /// with 256 colors on a Mac named `mac-mini`.
     static func test() -> CLIEnvironment {
         let home = makeTemporaryDirectory()
         let support = home.appending(path: "Library/Application Support/Workdeck")
@@ -16,7 +17,9 @@ extension CLIEnvironment {
             codexRoot: CodexSessionFiles.root(home: home),
             liveness: FakeLiveness(),
             now: { fixedNow },
-            isTerminal: true
+            isTerminal: true,
+            variables: ["TERM": "xterm-256color"],
+            macName: "mac-mini"
         )
     }
 }
