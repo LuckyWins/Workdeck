@@ -187,11 +187,9 @@ link_command() {
       echo "    ${BIN_DIR/#$HOME/~} is not on your PATH. Add this line to ~/.zshrc:"
       case "$BIN_DIR" in
         "$HOME"/*)
-          # shellcheck disable=SC2016
           echo "      export PATH=\"\$HOME${BIN_DIR#"$HOME"}:\$PATH\""
           ;;
         *)
-          # shellcheck disable=SC2016
           echo "      export PATH=\"$BIN_DIR:\$PATH\""
           ;;
       esac

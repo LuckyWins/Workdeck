@@ -19,7 +19,7 @@ nonisolated extension LimitsText {
         } else if age < 60 * 60 {
             "\(Int(age / 60)) min ago"
         } else {
-            "\(Int(age / 3600))h ago"
+            shortAge(age)
         }
         return isWaiting ? "\(short) · \(waiting)" : "updated \(short)"
     }

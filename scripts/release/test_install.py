@@ -70,7 +70,7 @@ class InstallTests(unittest.TestCase):
     def tearDown(self):
         self.tmp_holder.cleanup()
 
-    def run_script(self, app=None, version="9.9.9", appcast_url=None, with_enclosure=True, min_system="26.0", bin_dir=None, path="/usr/bin:/bin:/usr/sbin:/sbin"):
+    def run_script(self, app=None, version="9.9.9", appcast_url=None, with_enclosure=True, min_system="26.0", bin_dir=None, path="/usr/bin:/bin:/usr/sbin:/sbin", home=None):
         if appcast_url is None:
             zip_url = None
             if with_enclosure and app is not None:
@@ -80,6 +80,8 @@ class InstallTests(unittest.TestCase):
             appcast_url = make_appcast(self.served, zip_url, version, min_system).as_uri()
         env = dict(os.environ, WORKDECK_APPCAST_URL=appcast_url, WORKDECK_INSTALL_DIR=str(self.install_dir),
                    WORKDECK_BIN_DIR=str(bin_dir or self.tmp / "bin"), PATH=path)
+        if home is not None:
+            env["HOME"] = str(home)
         return subprocess.run(["/bin/bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120)
 
     def test_script_body_runs_only_from_main(self):
@@ -154,6 +156,15 @@ class InstallTests(unittest.TestCase):
         result = self.run_script(app=team_app(), path=f"{self.tmp / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin")
         for line in hint:
             self.assertNotIn(line, result.stdout.splitlines())
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_path_hint_uses_home_when_bin_dir_is_under_it(self):
+        home = self.tmp / "home"
+        home.mkdir()
+        result = self.run_script(app=team_app(), home=home, bin_dir=home / ".local" / "bin")
+        lines = result.stdout.splitlines()
+        self.assertIn("    ~/.local/bin is not on your PATH. Add this line to ~/.zshrc:", lines)
+        self.assertIn('      export PATH="$HOME/.local/bin:$PATH"', lines)
 
     @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
     def test_tmux_hint_when_tmux_is_missing(self):

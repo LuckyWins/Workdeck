@@ -31,7 +31,7 @@ Your Claude Code chats of the last 30 days across every account: the title, the 
 In a terminal:
 
 ```
-Fix due date colors                       Workdeck          main        2m     open
+Fix due date colors                       Workdeck          main        2m    open
 Migrate auth tokens                       api-server        main+work   1d
 Untitled chat                             landing           work        12d   split · no folder
 ```

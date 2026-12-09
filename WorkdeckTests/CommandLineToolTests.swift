@@ -49,6 +49,18 @@ struct CommandLineToolTests {
         #expect(error.localizedDescription == "left as it is")
     }
 
+    @Test func linkIntoAnotherCopyFromATranslocatedAppIsTranslocated() throws {
+        let home = try folder()
+        let l = CommandLineToolLink(
+            linkURL: home.appending(path: ".local/bin/workdeck"),
+            toolURL: URL(filePath: "/private/var/folders/x/AppTranslocation/ABC/d/Workdeck.app/Contents/Helpers/workdeck")
+        )
+        try FileManager.default.createDirectory(at: l.linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(atPath: l.linkURL.path, withDestinationPath: "/Applications/Workdeck.app/Contents/Helpers/workdeck")
+        #expect(l.status() == .translocated)
+        #expect(throws: CommandLineToolLinkError.self) { try l.install() }
+    }
+
     @Test func linkElsewhereIsForeign() throws {
         let l = try link()
         try FileManager.default.createDirectory(at: l.linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)

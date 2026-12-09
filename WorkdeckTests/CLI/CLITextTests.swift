@@ -21,7 +21,7 @@ struct CLITextTests {
     }
 
     @Test func sanitizedDropsBidirectionalControlsAndBreaksLines() {
-        #expect(CLIText.sanitized("a\u{202E}b\u{2066}c\u{200F}d") == "abcd")
+        #expect(CLIText.sanitized("a\u{202E}b\u{2066}c\u{200F}d\u{061C}e") == "abcde")
         #expect(CLIText.sanitized("a\u{2028}b\u{2029}c") == "a b c")
     }
 

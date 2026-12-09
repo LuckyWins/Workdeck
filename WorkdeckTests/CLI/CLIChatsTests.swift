@@ -110,8 +110,7 @@ struct CLIChatsTests {
         try FileManager.default.setAttributes([.modificationDate: fixedNow], ofItemAtPath: url.path)
         let result = await CLIChats.run(all: false, account: nil, environment: environment)
         #expect(result.code == 0)
-        #expect(result.out.contains("work"))
-        #expect(result.out.split(separator: "\n").contains { $0.contains("Untitled chat") && $0.contains(" A ") && $0.contains("work") })
+        #expect(result.out == "Untitled chat                             A                 work        now   no folder\n")
         let filtered = await CLIChats.run(all: false, account: "work", environment: environment)
         #expect(filtered.out == result.out)
     }

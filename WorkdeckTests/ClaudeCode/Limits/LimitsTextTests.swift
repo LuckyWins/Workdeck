@@ -55,6 +55,12 @@ struct LimitsTextTests {
         #expect(LimitsText.refreshHelp(isWaiting: true) == "Waiting for Claude Code to renew its login — click to check again")
     }
 
+    @Test func notchAgeSwitchesToDaysAtFortyEightHours() {
+        #expect(LimitsText.notchAgeText(47 * 3600, isWaiting: false) == "updated 47h ago")
+        #expect(LimitsText.notchAgeText(48 * 3600, isWaiting: false) == "updated 2d ago")
+        #expect(LimitsText.notchAgeText(300 * 3600, isWaiting: true) == "12d ago · waiting for Claude Code")
+    }
+
     @Test func notchAgeTexts() {
         #expect(LimitsText.notchAgeText(10, isWaiting: false) == "updated just now")
         #expect(LimitsText.notchAgeText(4 * 60, isWaiting: false) == "updated 4 min ago")
