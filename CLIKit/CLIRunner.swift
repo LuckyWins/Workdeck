@@ -1,0 +1,25 @@
+import Foundation
+
+/// What `workdeck` prints and the code it exits with: 0 done, 1 failed, 2 wrong usage.
+struct CLIResult: Equatable {
+    var out: String
+    var err: String
+    var code: Int32
+}
+
+/// The logic of `workdeck`, kept here so it is unit-testable from the app's tests.
+enum CLIRunner {
+    static func run(_ arguments: [String], environment: CLIEnvironment) async -> CLIResult {
+        switch CLICommand.parse(arguments) {
+        case .failure(let error):
+            return CLIResult(out: "", err: error.message + "\n", code: 2)
+        case .success(.help):
+            return CLIResult(out: CLIHelp.text, err: "", code: 0)
+        case .success(.interactive):
+            // The interactive view comes later; until then a terminal gets the help. Without one it is wrong usage.
+            return CLIResult(out: CLIHelp.text, err: "", code: environment.isTerminal ? 0 : 2)
+        case .success(.sessions), .success(.chats), .success(.limits):
+            return CLIResult(out: "", err: "Not implemented yet.\n", code: 1)
+        }
+    }
+}

@@ -1,0 +1,73 @@
+import Foundation
+
+/// What `workdeck` was asked to do, from its arguments.
+enum CLICommand: Equatable {
+    case interactive
+    case help
+    case sessions
+    case limits
+    case chats(all: Bool, account: String?)
+
+    /// `arguments` without the program name. The first one names the command; the rest are its options.
+    static func parse(_ arguments: [String]) -> Result<CLICommand, CLIUsageError> {
+        guard let name = arguments.first else { return .success(.interactive) }
+        let options = Array(arguments.dropFirst())
+        switch name {
+        case "--help", "-h", "help":
+            return .success(.help)
+        case "sessions":
+            return parseNoOptions(options, command: name, result: .sessions)
+        case "limits":
+            return parseNoOptions(options, command: name, result: .limits)
+        case "chats":
+            return parseChats(options)
+        default:
+            return .failure(CLIUsageError(message: "Unknown command \"\(name)\". See workdeck --help."))
+        }
+    }
+
+    private static func parseNoOptions(_ options: [String], command: String, result: CLICommand) -> Result<CLICommand, CLIUsageError> {
+        guard let option = options.first else { return .success(result) }
+        if isHelp(option) { return .success(.help) }
+        return .failure(unknownOption(option, command: command))
+    }
+
+    private static func parseChats(_ options: [String]) -> Result<CLICommand, CLIUsageError> {
+        var all = false
+        var account: String?
+        var index = options.startIndex
+        while index < options.endIndex {
+            let option = options[index]
+            switch option {
+            case "--all":
+                all = true
+            case "--account":
+                let next = options.index(after: index)
+                // An account name never starts with "-" (`ClaudeInstance.check`), so "--account --all" lacks one.
+                guard next < options.endIndex, !options[next].hasPrefix("-") else {
+                    return .failure(CLIUsageError(message: "--account needs an account name."))
+                }
+                account = options[next]
+                index = next
+            default:
+                if isHelp(option) { return .success(.help) }
+                return .failure(unknownOption(option, command: "chats"))
+            }
+            index = options.index(after: index)
+        }
+        return .success(.chats(all: all, account: account))
+    }
+
+    private static func isHelp(_ option: String) -> Bool {
+        option == "--help" || option == "-h"
+    }
+
+    private static func unknownOption(_ option: String, command: String) -> CLIUsageError {
+        CLIUsageError(message: "Unknown option \"\(option)\" for \(command). See workdeck --help.")
+    }
+}
+
+/// Wrong usage: printed to stderr, and `workdeck` exits with 2.
+struct CLIUsageError: Error, Equatable {
+    let message: String
+}

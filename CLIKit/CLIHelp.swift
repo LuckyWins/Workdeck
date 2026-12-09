@@ -1,0 +1,15 @@
+import Foundation
+
+enum CLIHelp {
+    /// Printed for `workdeck --help`, ending in a newline.
+    static let text = """
+        Workdeck in the terminal: chats, sessions and limits of your agents.
+
+        Usage:
+          workdeck                       Open the interactive view
+          workdeck chats [--all] [--account NAME]
+          workdeck sessions
+          workdeck limits
+
+        """
+}

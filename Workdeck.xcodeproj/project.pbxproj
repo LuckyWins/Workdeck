@@ -13,6 +13,7 @@
 		000000000000000160000001 /* com.appcreators.workdeck.helper.plist in Embed Launch Daemon */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* com.appcreators.workdeck.helper.plist */; };
 		000000000000000180000001 /* workdeck-statusline in Embed Status Line */ = {isa = PBXBuildFile; fileRef = 000000000000000000000123 /* workdeck-statusline */; };
 		000000000000000180000002 /* workdeck-hook in Embed Status Line */ = {isa = PBXBuildFile; fileRef = 000000000000000000000124 /* workdeck-hook */; };
+		000000000000000180000003 /* workdeck in Embed Status Line */ = {isa = PBXBuildFile; fileRef = 000000000000000000000125 /* workdeck */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -44,6 +45,13 @@
 			remoteGlobalIDString = 000000000000000700000000;
 			remoteInfo = WorkdeckHook;
 		};
+		000000000000000196000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 000000000000000000000000 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 000000000000000800000000;
+			remoteInfo = WorkdeckCLI;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -72,6 +80,7 @@
 			files = (
 				000000000000000180000001 /* workdeck-statusline in Embed Status Line */,
 				000000000000000180000002 /* workdeck-hook in Embed Status Line */,
+				000000000000000180000003 /* workdeck in Embed Status Line */,
 			);
 			name = "Embed Status Line";
 		};
@@ -84,6 +93,7 @@
 		000000000000000000000123 /* workdeck-statusline */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "workdeck-statusline"; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000130 /* com.appcreators.workdeck.helper.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = com.appcreators.workdeck.helper.plist; sourceTree = "<group>"; };
 		000000000000000000000124 /* workdeck-hook */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "workdeck-hook"; sourceTree = BUILT_PRODUCTS_DIR; };
+		000000000000000000000125 /* workdeck */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = workdeck; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -147,6 +157,16 @@
 			path = AgentCore;
 			sourceTree = "<group>";
 		};
+		000000000000000000000021 /* WorkdeckCLI */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = WorkdeckCLI;
+			sourceTree = "<group>";
+		};
+		000000000000000000000022 /* CLIKit */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CLIKit;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -177,6 +197,11 @@
 			files = (
 			);
 		};
+		000000000000000830000000 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			files = (
+			);
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -194,6 +219,8 @@
 				000000000000000000000017 /* ClaudeHooks */,
 				000000000000000000000018 /* WorkdeckHook */,
 				000000000000000000000019 /* AgentCore */,
+				000000000000000000000021 /* WorkdeckCLI */,
+				000000000000000000000022 /* CLIKit */,
 			);
 			sourceTree = "<group>";
 		};
@@ -213,6 +240,7 @@
 				000000000000000000000122 /* WorkdeckTests.xctest */,
 				000000000000000000000123 /* workdeck-statusline */,
 				000000000000000000000124 /* workdeck-hook */,
+				000000000000000000000125 /* workdeck */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -238,6 +266,7 @@
 				000000000000000170000000 /* PBXTargetDependency */,
 				000000000000000190000000 /* PBXTargetDependency */,
 				000000000000000195000000 /* PBXTargetDependency */,
+				000000000000000196000000 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				000000000000000000000010 /* Workdeck */,
@@ -245,6 +274,7 @@
 				000000000000000000000015 /* ClaudeUsage */,
 				000000000000000000000017 /* ClaudeHooks */,
 				000000000000000000000019 /* AgentCore */,
+				000000000000000000000022 /* CLIKit */,
 			);
 			name = Workdeck;
 			packageProductDependencies = (
@@ -331,6 +361,28 @@
 			productReference = 000000000000000000000124 /* workdeck-hook */;
 			productType = "com.apple.product-type.tool";
 		};
+		000000000000000800000000 /* WorkdeckCLI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 000000000000000810000000 /* Build configuration list for PBXNativeTarget "WorkdeckCLI" */;
+			buildPhases = (
+				000000000000000820000000 /* Sources */,
+				000000000000000830000000 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			fileSystemSynchronizedGroups = (
+				000000000000000000000021 /* WorkdeckCLI */,
+				000000000000000000000022 /* CLIKit */,
+				000000000000000000000019 /* AgentCore */,
+				000000000000000000000017 /* ClaudeHooks */,
+				000000000000000000000015 /* ClaudeUsage */,
+				000000000000000000000012 /* Shared */,
+			);
+			name = WorkdeckCLI;
+			productName = WorkdeckCLI;
+			productReference = 000000000000000000000125 /* workdeck */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -355,6 +407,9 @@
 						CreatedOnToolsVersion = 27.0;
 					};
 					000000000000000700000000 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					000000000000000800000000 = {
 						CreatedOnToolsVersion = 27.0;
 					};
 				};
@@ -382,6 +437,7 @@
 				000000000000000300000000 /* WorkdeckTests */,
 				000000000000000600000000 /* WorkdeckStatusLine */,
 				000000000000000700000000 /* WorkdeckHook */,
+				000000000000000800000000 /* WorkdeckCLI */,
 			);
 		};
 /* End PBXProject section */
@@ -448,6 +504,11 @@
 			files = (
 			);
 		};
+		000000000000000820000000 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			files = (
+			);
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -470,6 +531,11 @@
 			isa = PBXTargetDependency;
 			target = 000000000000000700000000 /* WorkdeckHook */;
 			targetProxy = 000000000000000195000001 /* PBXContainerItemProxy */;
+		};
+		000000000000000196000000 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 000000000000000800000000 /* WorkdeckCLI */;
+			targetProxy = 000000000000000196000001 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -748,6 +814,32 @@
 			};
 			name = Release;
 		};
+		000000000000000811000000 /* Debug configuration for PBXNativeTarget "WorkdeckCLI" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.appcreators.workdeck.cli;
+				PRODUCT_NAME = workdeck;
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+			};
+			name = Debug;
+		};
+		000000000000000812000000 /* Release configuration for PBXNativeTarget "WorkdeckCLI" */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CREATE_INFOPLIST_SECTION_IN_BINARY = YES;
+				ENABLE_HARDENED_RUNTIME = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.appcreators.workdeck.cli;
+				PRODUCT_NAME = workdeck;
+				SKIP_INSTALL = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -796,6 +888,14 @@
 			buildConfigurations = (
 				000000000000000711000000 /* Debug configuration for PBXNativeTarget "WorkdeckHook" */,
 				000000000000000712000000 /* Release configuration for PBXNativeTarget "WorkdeckHook" */,
+			);
+			defaultConfigurationName = Release;
+		};
+		000000000000000810000000 /* Build configuration list for PBXNativeTarget "WorkdeckCLI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				000000000000000811000000 /* Debug configuration for PBXNativeTarget "WorkdeckCLI" */,
+				000000000000000812000000 /* Release configuration for PBXNativeTarget "WorkdeckCLI" */,
 			);
 			defaultConfigurationName = Release;
 		};
