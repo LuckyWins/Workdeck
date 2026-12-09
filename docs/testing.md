@@ -231,18 +231,31 @@ Needs `make install` and Settings → General → Command Line Tool → **Instal
 
 | # | Case | Steps | Expected |
 |---|------|-------|----------|
-| L1 | Install | Settings → General → Command Line Tool → Install; then `ls -l ~/.local/bin/workdeck` in a new shell. | The row shows the link and Installed; the link points into `/Applications/Workdeck.app/Contents/Helpers/workdeck`; a file of that name that is not Workdeck's is left alone. |
-| L2 | Chats | `ssh localhost`, then `workdeck chats`. | The same chats as the Chats window (last 30 days), with titles; `workdeck chats --all` adds older ones; `--account NAME` keeps one account's. |
-| L3 | Piped | `workdeck chats \| cat`. | No titles: ID, project, account, age and tags separated by tabs. |
-| L4 | Sessions | With a Claude Code session working and one waiting, `workdeck sessions`. | The notch's order and statuses; the session files are untouched afterwards. |
-| L5 | Limits | `workdeck limits`. | The same percents and resets as the popover for every account and Codex; an account without a snapshot says `no data yet`. |
-| L6 | Nothing created | Before the commands, note the contents of `~/Library/Application Support/Workdeck`; compare after. | No new folder or file from the commands. |
-| L7 | Settings over SSH | `workdeck chats --account NAME` with a second account set up in the app. | The account is found, so the app's settings are read in the SSH session. |
-| L8 | Odd names and errors | `workdeck chats --account nobody`, `workdeck nonsense`, `workdeck --help`. | Exit codes 1, 2 and 0; a message on stderr for the first two. |
+| C1 | Install | Settings → General → Command Line Tool → Install; then `ls -l ~/.local/bin/workdeck` in a new shell. | The row shows the link and Installed; the link points into `/Applications/Workdeck.app/Contents/Helpers/workdeck`; a file of that name that is not Workdeck's is left alone. |
+| C2 | Chats | `ssh localhost`, then `workdeck chats`. | The same chats as the Chats window (last 30 days), with titles; `workdeck chats --all` adds older ones; `--account NAME` keeps one account's. |
+| C3 | Piped | `workdeck chats \| cat`. | No titles: ID, project, account, age and tags separated by tabs. |
+| C4 | Sessions | With a Claude Code session working and one waiting, `workdeck sessions`. | The notch's order and statuses; the session files are untouched afterwards. |
+| C5 | Limits | `workdeck limits`. | The same percents and resets as the popover for every account and Codex; an account without a snapshot says `no data yet`. |
+| C6 | Nothing created | Before the commands, note the contents of `~/Library/Application Support/Workdeck`; compare after. | No new folder or file from the commands. |
+| C7 | Settings over SSH | `workdeck chats --account NAME` with a second account set up in the app. | The account is found, so the app's settings are read in the SSH session. |
+| C8 | Odd names and errors | `workdeck chats --account nobody`, `workdeck nonsense`, `workdeck --help`. | Exit codes 1, 2 and 0; a message on stderr for the first two. |
 
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
+
+### 2026-12-10 — commit `96af989`, macOS 27.0.1, MacBook Pro — command line over `ssh localhost`
+
+| # | Result | Notes |
+|---|---|---|
+| C1 | ✅ Pass | Install in Settings created `~/.local/bin/workdeck` → `/Applications/Workdeck.app/Contents/Helpers/workdeck`; `~/.local/bin` was already on the login `PATH`, so `command -v workdeck` found it in the SSH shell. |
+| C2 | ✅ Pass | With a terminal (`ssh -tt`): titles shown, Cyrillic titles keep the columns, `open` on the chats with a live session; `--account dev` lists dev's own and linked chats. `--all` not run. |
+| C3 | ✅ Pass | Piped: ID, project, account, age, tags, tab-separated, no titles. |
+| C4 | ✅ Pass | A working and an idle session in the notch's order; no waiting session at the time. A long step description is not cut to the terminal width (left for the interactive view). |
+| C5 | ✅ Pass | Three accounts and Codex; `personal` (20 days old) and Codex (51 days old) show `updated 20d ago` / `51d ago`; Codex shows only its weekly window. |
+| C6 | ✅ Pass | `~/Library/Application Support/Workdeck` listing identical before and after. |
+| C7 | ✅ Pass | The unknown-account error listed `main, personal, dev` in the SSH session: the app's settings are read over SSH (spec §11 probe 3). |
+| C8 | ✅ Pass | `--account nope` exits 1 with the message on stderr over SSH; `--help` exits 0 and an unknown command exits 2 (checked locally). |
 
 ### 2026-11-05 — commit `9dafb4e`, macOS 27.0.1, MacBook Pro
 
