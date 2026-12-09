@@ -11,7 +11,8 @@
 #   5. puts the app in /Applications (the old one stays until the new one is fully copied);
 #   6. links the workdeck command into ~/.local/bin (a file of that name that is not Workdeck's stays), says when that
 #      folder is not on PATH or tmux is missing, and opens the app.
-# It never uses sudo and touches nothing but /Applications/Workdeck.app, ~/.local/bin/workdeck and its temporary folder.
+# It never uses sudo and touches nothing but /Applications/Workdeck.app, ~/.local/bin/workdeck (creating ~/.local/bin,
+# and ~/.local, to hold the link) and its temporary folder.
 #
 # For testing: WORKDECK_APPCAST_URL reads another feed, WORKDECK_INSTALL_DIR installs elsewhere, WORKDECK_BIN_DIR
 # links the command elsewhere; with another install folder the running Workdeck is neither quit nor opened.

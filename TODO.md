@@ -52,6 +52,7 @@ Agreed on 2026-11-11. Spec: `specs/2026-11-11-polish-batch-design.md`; each item
 
 ## Distribution
 
+- **Command line tool on the landing page.** Once the CLI is complete (parts 2–4 of `specs/2026-12-09-cli-design.md`), add it to the landing tour as a new feature with a terminal animation; until then the README lists it and `site/index.html` deliberately does not (asked on 2026-12-09).
 - **README media.** Screenshots done: `make screenshots` (spec `specs/2026-11-04-screenshots-design.md`). Still open: a demo GIF or MP4 of the notch in motion for the README header and the page, recorded from the demo on the MacBook notch (`screencapture` needs Screen Recording for the app that runs it; Terminal works without restarting VS Code).
 - ~~**Auto-update with Sparkle.**~~ Being built: `specs/2026-11-04-in-app-updates-design.md` (Sparkle with the Apple Development certificate, no notarization; releases from CI on a tag).
 

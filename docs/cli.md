@@ -28,6 +28,22 @@ workdeck chats [--all] [--account NAME]
 
 Your Claude Code chats of the last 30 days across every account: the title, the project, the account (`+name` marks an account the chat is linked into), the age, and tags (`open` for a live session, `split`, `no folder`). `--all` also lists older chats; `--account NAME` keeps the chats that account owns or has linked in. An unknown account exits with 1 and names the accounts there are.
 
+In a terminal:
+
+```
+Fix due date colors                       Workdeck          main        2m   open
+Migrate auth tokens                       api-server        main+work   1d
+Untitled chat                             landing           work        12d  split · no folder
+```
+
+Piped (tab-separated, shown here with `→`):
+
+```
+3f1c9a52-7d0e-4b86-a1f4-52c8d9e0b711→Workdeck→main→2m→open
+8a2e64d0-19bc-4f37-9c05-e7d1a3b6c482→api-server→main+work→1d→
+c5d7f018-2a93-46be-8e71-0b4f6a9d3c25→landing→work→12d→split · no folder
+```
+
 Titles show only when the output is a terminal. Piped or redirected, each line holds the chat ID, project, account, age and tags, separated by tabs, so `workdeck chats | cut -f1` is safe to script and no title leaves your screen.
 
 ### workdeck sessions
@@ -37,6 +53,14 @@ workdeck sessions
 ```
 
 The live Claude Code and Codex sessions in the order of the notch: status (working with its last step, waiting for you, idle since), project, account and the number of agents running inside. `No live sessions.` when none is open.
+
+Sample output:
+
+```
+✻ Workdeck      main   working · Edit NotesPanel.swift  ✦2
+◐ api-server    work   waiting for you
+· landing       codex  idle · 12m
+```
 
 ### workdeck limits
 
