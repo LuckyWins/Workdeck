@@ -6,6 +6,8 @@ nonisolated struct CLILimitsBlock: Equatable, Sendable {
     var age: TimeInterval?
     /// The running windows; `nil` when there is no data yet (no snapshot, or one that belongs to another account).
     var windows: [UsageWindow]?
+    /// The window kinds the account reports: all for Claude Code; for Codex only those it sent (Pro Lite has just the week).
+    var kinds: [UsageWindowKind] = UsageWindowKind.allCases
 }
 
 enum CLILimits {
@@ -29,7 +31,8 @@ enum CLILimits {
                 blocks.append(CLILimitsBlock(
                     name: "Codex",
                     age: max(0, now.timeIntervalSince(limits.capturedAt)),
-                    windows: limits.windows.filter { $0.resetsAt > now }
+                    windows: limits.windows.filter { $0.resetsAt > now },
+                    kinds: limits.windows.map(\.kind)
                 ))
             } else {
                 blocks.append(CLILimitsBlock(name: "Codex", age: nil, windows: nil))
@@ -56,7 +59,7 @@ enum CLILimits {
             } else {
                 lines.append(name)
             }
-            for (kind, label) in [(UsageWindowKind.fiveHour, "5h"), (.sevenDay, "week")] {
+            for (kind, label) in [(UsageWindowKind.fiveHour, "5h"), (.sevenDay, "week")] where block.kinds.contains(kind) {
                 let prefix = "  " + CLIText.padded(label, to: 6)
                 if let window = windows.first(where: { $0.kind == kind }) {
                     lines.append(prefix + bar(window.usedPercent) + " " + percent(window.usedPercent) + "%   "

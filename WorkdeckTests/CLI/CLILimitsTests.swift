@@ -76,6 +76,40 @@ struct CLILimitsTests {
         #expect(blocks[1].windows?.map(\.usedPercent) == [41, 12])
     }
 
+    @Test @MainActor func codexWithOnlyAWeeklyWindowHasNoFiveHourRow() throws {
+        let environment = CLIEnvironment.test()
+        let folder = environment.codexRoot.appending(path: "2026/10/15")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let line = CodexRateLimitsTests.line(primary: (3, 10080, Int(fixedNow.timeIntervalSince1970) + 86_400 * 3))
+        try Data((line + "\n").utf8).write(to: folder.appending(path: "rollout-a.jsonl"))
+        let blocks = CLILimits.blocks(in: environment)
+        let codex = try #require(blocks.last)
+        #expect(codex.name == "Codex")
+        let lines = CLILimits.lines([codex], now: fixedNow, calendar: utc)
+        #expect(lines.count == 2)
+        #expect(lines[1].hasPrefix("  week  "))
+        #expect(!lines.contains { $0.contains("5h") })
+    }
+
+    @Test @MainActor func codexFolderWithoutLimitsHasNoDataYet() throws {
+        let environment = CLIEnvironment.test()
+        try FileManager.default.createDirectory(at: environment.codexRoot, withIntermediateDirectories: true)
+        let blocks = CLILimits.blocks(in: environment)
+        #expect(CLILimits.lines([try #require(blocks.last)], now: fixedNow) == ["Codex", "  no data yet"])
+    }
+
+    @Test @MainActor func claudeWindowsThatAllEndedStartWithTheNextMessage() throws {
+        let environment = CLIEnvironment.test()
+        let past = fixedNow.addingTimeInterval(-60)
+        try UsageSnapshotFile.write(UsageSnapshot(
+            capturedAt: fixedNow.addingTimeInterval(-3600),
+            fiveHour: UsageWindow(kind: .fiveHour, usedPercent: 50, resetsAt: past),
+            sevenDay: UsageWindow(kind: .sevenDay, usedPercent: 20, resetsAt: past)
+        ), to: environment.paths.snapshotURL(for: nil))
+        let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: fixedNow, calendar: utc)
+        #expect(lines.suffix(2) == ["  5h    starts with your next message", "  week  starts with your next message"])
+    }
+
     @Test @MainActor func limitsCommandPrintsBlocks() async {
         let result = await CLIRunner.run(["limits"], environment: CLIEnvironment.test())
         #expect(result == CLIResult(out: "main\n  no data yet\n", err: "", code: 0))
