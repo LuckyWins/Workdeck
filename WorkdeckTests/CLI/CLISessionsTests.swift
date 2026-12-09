@@ -44,6 +44,24 @@ struct CLISessionsTests {
         let result = await CLIRunner.run(["sessions"], environment: environment)
         #expect(result.out == "No live sessions.\n")
         #expect(!FileManager.default.fileExists(atPath: environment.sessionsDirectory.path))
+        #expect(!FileManager.default.fileExists(atPath: environment.codexSessionsDirectory.path))
+    }
+
+    @Test @MainActor func liveListsAWaitingCodexSessionBeforeAWorkingClaudeOne() {
+        let environment = CLIEnvironment.test()
+        let liveness = environment.liveness as! FakeLiveness
+        liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
+        liveness.startTimes[22] = fixedNow.addingTimeInterval(-3600)
+        // Claude's file is read first, but a session waiting for you comes before a working one.
+        for event in [hookEvent(.sessionStart, at: -60, session: "claude-work") { $0.pid = 21; $0.cwd = "/p/a" },
+                      hookEvent(.userPromptSubmit, at: -30, session: "claude-work") { $0.pid = 21; $0.cwd = "/p/a" }] {
+            writeSessionEvent(event, to: environment.sessionsDirectory)
+        }
+        for event in [hookEvent(.sessionStart, at: -60, session: "codex-wait") { $0.pid = 22; $0.cwd = "/p/b" },
+                      hookEvent(.permissionRequest, at: -20, session: "codex-wait") { $0.pid = 22; $0.cwd = "/p/b" }] {
+            writeSessionEvent(event, to: environment.codexSessionsDirectory)
+        }
+        #expect(CLISessions.live(in: environment).map(\.id) == ["codex-wait", "claude-work"])
     }
 
     @Test @MainActor func liveReadsBothAgentsWithoutDeletingFiles() {
@@ -59,7 +77,6 @@ struct CLISessionsTests {
 
         let sessions = CLISessions.live(in: environment)
         #expect(Set(sessions.map(\.id)) == ["claude-live", "codex-live"])
-        #expect(sessions.map(\.id) == sessions.sorted(by: ClaudeSessionStore.displayOrder).map(\.id))
         #expect(sessions.first { $0.id == "codex-live" }?.agent == .codex)
         #expect(FileManager.default.fileExists(atPath: HookEventFile.url(for: "claude-dead", in: environment.sessionsDirectory).path))
     }

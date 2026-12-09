@@ -11,13 +11,14 @@ enum CLIChats {
         }
         let links = ChatLinkStore(defaults: environment.appDefaults).links
         let scanned = await ChatIndex().scan(instances, links: links)
-        let chats = filtered(scanned, all: all, account: account, now: environment.now())
+        let now = environment.now()
+        let chats = filtered(scanned, all: all, account: account, now: now)
         guard !chats.isEmpty else {
             let text = all ? "No chats.\n" : "No chats in the last 30 days.\n"
             return CLIResult(out: text, err: "", code: 0)
         }
         let live = Set(CLISessions.live(in: environment).map(\.id))
-        let rows = lines(chats, live: live, now: environment.now(), showTitles: environment.isTerminal)
+        let rows = lines(chats, live: live, now: now, showTitles: environment.isTerminal)
         return CLIResult(out: rows.joined(separator: "\n") + "\n", err: "", code: 0)
     }
 
@@ -48,7 +49,7 @@ enum CLIChats {
                 CLIText.padded(CLIText.truncated(title, to: 40), to: 40),
                 CLIText.padded(CLIText.truncated(project, to: 16), to: 16),
                 CLIText.padded(CLIText.truncated(CLIText.sanitized(account), to: 10), to: 10),
-                CLIText.padded(age, to: 3),
+                CLIText.padded(age, to: 4),
                 tagText,
             ]
             return String(columns.joined(separator: "  ").reversed().drop { $0 == " " }.reversed())

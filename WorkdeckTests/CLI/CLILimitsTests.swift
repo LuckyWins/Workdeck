@@ -32,6 +32,12 @@ struct CLILimitsTests {
         #expect(lines[2].hasPrefix("  week  "))
     }
 
+    @Test func longNamesKeepASpaceBeforeUpdated() {
+        let name = String(repeating: "n", count: 50)
+        let lines = CLILimits.lines([CLILimitsBlock(name: name, age: 120, windows: [])], now: fixedNow, calendar: utc)
+        #expect(lines[0] == name + " updated 2m ago")
+    }
+
     @Test func accountWithoutDataSaysSo() {
         #expect(CLILimits.lines([CLILimitsBlock(name: "work", age: nil, windows: nil)], now: fixedNow) == ["work", "  no data yet"])
     }

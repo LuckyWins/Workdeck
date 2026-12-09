@@ -22,8 +22,8 @@ struct CLIChatsTests {
         ], live: ["c2"], now: fixedNow, showTitles: true)
         #expect(lines == [
             "Fix due date colors                       Workdeck          main        2m",
-            "Migrate auth tokens                       api-server        main+work   1d   open",
-            "Auth for usage API                        Workdeck          main        12d  split · no folder",
+            "Migrate auth tokens                       api-server        main+work   1d    open",
+            "Auth for usage API                        Workdeck          main        12d   split · no folder",
         ])
     }
 
@@ -35,6 +35,33 @@ struct CLIChatsTests {
     @Test func chatsDropControlCharactersFromTitles() {
         let lines = CLIChats.lines([chat("c1", title: "Hi\u{1B}[2J", project: "W", age: 1)], live: [], now: fixedNow, showTitles: true)
         #expect(!lines[0].contains("\u{1B}"))
+    }
+
+    @Test func pipedRowsCarryTheirTags() {
+        let lines = CLIChats.lines([
+            chat("c1", age: 120, isSplit: true, projectExists: false),
+            chat("c2", age: 120),
+        ], live: ["c1"], now: fixedNow, showTitles: false)
+        #expect(lines == ["c1\tWorkdeck\tmain\t2m\topen · split · no folder", "c2\tWorkdeck\tmain\t2m\t"])
+    }
+
+    @Test func longTitlesAreCutWithAnEllipsis() {
+        let title = String(repeating: "t", count: 60)
+        let lines = CLIChats.lines([chat("c1", title: title, age: 120)], live: [], now: fixedNow, showTitles: true)
+        #expect(lines[0].hasPrefix(String(repeating: "t", count: 39) + "…  Workdeck"))
+    }
+
+    @Test func projectNamesLoseControlCharacters() {
+        let piped = CLIChats.lines([chat("c1", project: "W\u{1B}[2Jx", age: 120)], live: [], now: fixedNow, showTitles: false)
+        #expect(!piped[0].contains("\u{1B}"))
+        let shown = CLIChats.lines([chat("c1", title: "t", project: "W\u{1B}[2Jx", age: 120)], live: [], now: fixedNow, showTitles: true)
+        #expect(!shown[0].contains("\u{1B}"))
+    }
+
+    @Test func hundredDayAgesKeepTagsAligned() {
+        let lines = CLIChats.lines([chat("c1", title: "t", age: 123 * 86400), chat("c2", title: "t", age: 120)], live: ["c1", "c2"], now: fixedNow, showTitles: true)
+        #expect(lines[0].hasSuffix("123d  open"))
+        #expect(lines[1].hasSuffix("2m    open"))
     }
 
     @Test func untitledChatsSayUntitled() {

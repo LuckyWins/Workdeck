@@ -20,7 +20,6 @@ enum CLILimits {
                 accountFile: instance.accountFile,
                 clock: environment.now
             )
-            store.tick()
             store.reload()
             guard store.snapshot != nil else { return CLILimitsBlock(name: instance.name, age: nil, windows: nil) }
             return CLILimitsBlock(name: instance.name, age: store.age, windows: store.currentWindows)
@@ -55,7 +54,7 @@ enum CLILimits {
                 continue
             }
             if let age = block.age {
-                lines.append(CLIText.padded(name, to: 43) + "updated " + LimitsText.shortAge(age))
+                lines.append(CLIText.padded(name, to: 43) + (CLIText.displayWidth(name) >= 43 ? " " : "") + "updated " + LimitsText.shortAge(age))
             } else {
                 lines.append(name)
             }
