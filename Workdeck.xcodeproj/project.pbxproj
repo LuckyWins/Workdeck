@@ -822,6 +822,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.appcreators.workdeck.cli;
 				PRODUCT_NAME = workdeck;
+				PRODUCT_MODULE_NAME = WorkdeckCLI;
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 			};
@@ -835,6 +836,7 @@
 				GENERATE_INFOPLIST_FILE = YES;
 				PRODUCT_BUNDLE_IDENTIFIER = com.appcreators.workdeck.cli;
 				PRODUCT_NAME = workdeck;
+				PRODUCT_MODULE_NAME = WorkdeckCLI;
 				SKIP_INSTALL = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 			};
