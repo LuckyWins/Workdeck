@@ -14,11 +14,9 @@ nonisolated enum LimitsScreen {
         return rows
     }
 
-    static func rowCount(_ state: InteractiveState) -> Int {
-        state.data.limits.enumerated().reduce(0) { total, item in
-            let lines = item.element.windows == nil ? 2 : 1 + item.element.kinds.filter { $0 == .fiveHour || $0 == .sevenDay }.count
-            return total + lines + (item.offset > 0 ? 1 : 0)
-        }
+    /// Rows of the body that fit: the terminal less its spare row, the header and its blank, the blank and the footer.
+    static func visibleRows(height: Int) -> Int {
+        max(0, height - 1 - 2 - 1 - 1)
     }
 
     private static func blockLines(_ block: CLILimitsBlock, state: InteractiveState, now: Date, calendar: Calendar) -> [StyledLine] {
@@ -71,8 +69,7 @@ nonisolated enum LimitsScreen {
         let footer = ScreenParts.footer(hint: legend(thresholds: state.data.thresholds), state: state)
         let head = [StyledLine([ScreenParts.spaces(1), StyledSpan("Limits", .bold)]), ScreenParts.blank]
         let body = rows(state, now: now, calendar: calendar)
-        let blankBeforeFooter = 1
-        let visible = max(0, height - 1 - head.count - footer.count - blankBeforeFooter)
+        let visible = max(0, height - 1 - head.count - footer.count - 1)
         let start = min(max(0, state.selection), max(0, body.count - visible))
         var lines = head
         if body.isEmpty {

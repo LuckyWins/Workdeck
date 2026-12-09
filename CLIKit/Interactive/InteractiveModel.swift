@@ -40,7 +40,7 @@ nonisolated enum InteractiveModel {
     static func lines(_ state: InteractiveState, width: Int, height: Int, now: Date,
                       calendar: Calendar = .current) -> [StyledLine] {
         // The command list takes rows above the footer, so the screen draws in what is left.
-        let menu = state.commandMenu.map(CommandMenu.lines(typed:)) ?? []
+        let menu = state.commandMenu.map { CommandMenu.lines(typed: $0, selected: state.commandSelection) } ?? []
         let height = height - menu.count
         var lines: [StyledLine] = switch state.screen {
         case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
@@ -72,9 +72,18 @@ nonisolated enum InteractiveModel {
         case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
         case .confirm: DialogScreens.confirmChoices.indices.map { "confirm:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
-        case .limits: (0..<LimitsScreen.rowCount(state)).map { "limits:\($0)" }
-        case .help: (0..<HelpScreen.rowCount).map { "help:\($0)" }
+        case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
+        case .help: (0...scrollLimit(state)).map { "help:\($0)" }
         default: []
+        }
+    }
+
+    /// The last first-row a scrolling screen can show: the view stops when its last row is, so every ↑ moves it.
+    private static func scrollLimit(_ state: InteractiveState) -> Int {
+        switch state.screen {
+        case .limits: max(0, LimitsScreen.rows(state, now: state.now).count - LimitsScreen.visibleRows(height: state.viewHeight))
+        case .help: max(0, HelpScreen.rowCount - HelpScreen.visibleRows(height: state.viewHeight))
+        default: 0
         }
     }
 
@@ -205,12 +214,21 @@ nonisolated enum InteractiveModel {
         guard let typed = state.commandMenu else { return [] }
         switch key {
         case .escape: state.commandMenu = nil
-        case .backspace: state.commandMenu = typed.isEmpty ? nil : String(typed.dropLast())
-        case .character(let character): state.commandMenu = typed + String(character)
+        case .up: state.commandSelection = max(0, state.commandSelection - 1)
+        case .down: state.commandSelection = max(0, min(state.commandSelection + 1, CommandMenu.matches(typed).count - 1))
+        case .backspace:
+            state.commandMenu = typed.isEmpty ? nil : String(typed.dropLast())
+            state.commandSelection = 0
+        case .character(let character):
+            state.commandMenu = typed + String(character)
+            state.commandSelection = 0
         case .enter:
             state.commandMenu = nil
-            // ⏎ runs the selected row, the first command that matches.
-            let name = CommandMenu.matches(typed).first.map { String($0.name.dropFirst()) } ?? typed
+            // ⏎ runs the selected row; nothing matching is an unknown command.
+            let matches = CommandMenu.matches(typed)
+            let name = matches.indices.contains(state.commandSelection)
+                ? String(matches[state.commandSelection].name.dropFirst()) : typed
+            state.commandSelection = 0
             return runCommand(name, &state)
         default: break
         }

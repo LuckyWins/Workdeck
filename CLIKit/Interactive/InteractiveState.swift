@@ -58,6 +58,10 @@ nonisolated struct InteractiveState: Equatable, Sendable {
     var selection = 0
     /// The text typed after `/`; `nil` while the command menu is closed.
     var commandMenu: String?
+    /// The highlighted row of the command menu among `CommandMenu.matches`.
+    var commandSelection = 0
+    /// The terminal's rows, set by the loop at start and on resize; scrolling screens stop at their last row with it.
+    var viewHeight = 24
     /// The Chats screen's account filter; `nil` for all accounts.
     var chatsAccount: String?
     /// The Chats screen shows every chat instead of the last 30 days.

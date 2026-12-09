@@ -31,6 +31,11 @@ nonisolated enum HelpScreen {
 
     static let rowCount = rows().count
 
+    /// Rows of the body that fit, as in `LimitsScreen.visibleRows`.
+    static func visibleRows(height: Int) -> Int {
+        max(0, height - 1 - 2 - 1 - 1)
+    }
+
     static func lines(_ state: InteractiveState, width: Int, height: Int) -> [StyledLine] {
         let footer = ScreenParts.footer(hint: ScreenParts.hint([("↑↓", "scroll"), ("esc", "back")]), state: state)
         let head = [StyledLine([ScreenParts.spaces(1), StyledSpan("Help", .bold)]), ScreenParts.blank]

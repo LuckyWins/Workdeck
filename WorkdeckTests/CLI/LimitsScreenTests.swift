@@ -20,6 +20,7 @@ struct LimitsScreenTests {
     @Test func limitsMatchTheSpecMock() {
         let lines = LimitsScreen.lines(limitsState(), width: 80, height: 40, now: fixedNow, calendar: F.utc).map(\.plainText)
         let expected = CLILimits.lines(F.limits(), now: fixedNow, calendar: F.utc).map { $0.isEmpty ? "" : " " + $0 }
+            // The interactive view names Codex `codex` (spec 5.1/5.7); the plain command keeps `Codex`.
             .map { $0.replacingOccurrences(of: " Codex", with: " codex") }
         #expect(lines == [" Limits", ""] + expected + ["", " ■ under 80%   ■ 80–95%   ■ 95% and over      esc back"])
         #expect(lines.contains(" main                                       updated 2m ago"))
@@ -75,8 +76,7 @@ struct LimitsScreenTests {
 
     @Test func scrollsWhenTallerThanTheTerminal() {
         var state = limitsState()
-        let total = LimitsScreen.rowCount(state)
-        #expect(total == LimitsScreen.rows(state, now: fixedNow).count)
+        state.viewHeight = 8
         let top = screen(state, height: 8).map(\.plainText)
         #expect(top.count == 7)
         #expect(top[2] == " main                                       updated 2m ago")
@@ -94,5 +94,16 @@ struct LimitsScreenTests {
         _ = InteractiveModel.handle(.escape, &state, now: fixedNow)
         _ = InteractiveModel.handle(.escape, &state, now: fixedNow)
         #expect(state.screen == .home)
+    }
+
+    /// ↓ stops at the last row, so the first ↑ after reaching the end moves the view.
+    @Test func scrollStopsAtTheLastRow() {
+        var state = limitsState()
+        state.viewHeight = 8
+        for _ in 0..<30 { _ = InteractiveModel.handle(.down, &state, now: fixedNow) }
+        let bottom = screen(state, height: 8).map(\.plainText)
+        #expect(bottom.contains { $0.hasPrefix("   week  ██░░░░░░░░░░░░░░  15%   resets") })
+        _ = InteractiveModel.handle(.up, &state, now: fixedNow)
+        #expect(screen(state, height: 8).map(\.plainText) != bottom)
     }
 }

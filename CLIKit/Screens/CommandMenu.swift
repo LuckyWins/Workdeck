@@ -16,14 +16,14 @@ nonisolated enum CommandMenu {
         return commands.filter { $0.name.hasPrefix(query) }
     }
 
-    /// The first match is the selected row, the one ⏎ runs.
-    static func lines(typed: String) -> [StyledLine] {
+    /// The `selected` match is the row ⏎ runs.
+    static func lines(typed: String, selected: Int = 0) -> [StyledLine] {
         let matches = matches(typed)
         let width = matches.map { CLIText.displayWidth($0.name) }.max() ?? 0
         return matches.enumerated().map { index, command in
-            let selected = index == 0
-            return StyledLine(ScreenParts.marker(isSelected: selected) + [
-                StyledSpan(CLIText.padded(command.name, to: width), selected ? .selected : .plain),
+            let isSelected = index == selected
+            return StyledLine(ScreenParts.marker(isSelected: isSelected) + [
+                StyledSpan(CLIText.padded(command.name, to: width), isSelected ? .selected : .plain),
                 ScreenParts.spaces(3),
                 StyledSpan(command.summary, .dim),
             ])

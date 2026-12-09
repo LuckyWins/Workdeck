@@ -100,4 +100,30 @@ struct CommandMenuTests {
             #expect(text.contains(word))
         }
     }
+
+    @Test func arrowsMoveTheSelectionAndEnterRunsIt() {
+        var state = F.state()
+        _ = press([.character("/"), .down], &state)
+        let lines = screen(state)
+        #expect(lines.contains(" › /limits   Plan limits of every account"))
+        #expect(lines.contains("   /chats    Browse chats by project"))
+        _ = press([.enter], &state)
+        #expect(state.screen == .limits)
+    }
+
+    @Test func typingResetsTheSelectionAndItStaysInBounds() {
+        var state = F.state()
+        _ = press([.character("/"), .up, .up], &state)
+        #expect(state.commandSelection == 0)
+        _ = press([.down, .down, .down, .down, .down, .down, .down], &state)
+        #expect(state.commandSelection == 4)
+        _ = press([.character("l")], &state)
+        #expect(state.commandSelection == 0)
+        _ = press([.down], &state)
+        #expect(state.commandSelection == 0)
+        _ = press([.character("i"), .character("m"), .enter], &state)
+        #expect(state.screen == .limits)
+        _ = press([.character("/"), .down, .down, .backspace], &state)
+        #expect(state.commandSelection == 0)
+    }
 }
