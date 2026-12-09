@@ -1,0 +1,77 @@
+# The workdeck Command
+
+`workdeck` shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH. It reads the files Workdeck and your agents already write, so it needs the app installed, with Claude Code connected in Settings (status line and session hooks).
+
+[Install](#install-and-path) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
+
+Coming later: an interactive view (plain `workdeck` prints the help for now), chats that keep running in tmux after an SSH disconnect, `/lid` for Closed-Lid Mode, and continuing a chat from the terminal.
+
+## Install and PATH
+
+The command is part of the app (`Workdeck.app/Contents/Helpers/workdeck`) and updates with it. The install command links it into `~/.local/bin/workdeck`, without `sudo`, and says so when `~/.local/bin` is not on your `PATH` or tmux is missing. If you installed another way, or the link is missing or broken, open Settings → General → **Command Line Tool** and click **Install** (or **Fix**). A file of that name that is not Workdeck's is never replaced.
+
+To put `~/.local/bin` on your `PATH`, add this line to `~/.zshrc`:
+
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+```
+
+## Commands
+
+Exit codes: 0 done, 1 something went wrong, 2 the command line was not understood. `workdeck --help` prints the usage.
+
+### workdeck chats
+
+```bash
+workdeck chats [--all] [--account NAME]
+```
+
+Your Claude Code chats of the last 30 days across every account: the title, the project, the account (`+name` marks an account the chat is linked into), the age, and tags (`open` for a live session, `split`, `no folder`). `--all` also lists older chats; `--account NAME` keeps the chats that account owns or has linked in. An unknown account exits with 1 and names the accounts there are.
+
+Titles show only when the output is a terminal. Piped or redirected, each line holds the chat ID, project, account, age and tags, separated by tabs, so `workdeck chats | cut -f1` is safe to script and no title leaves your screen.
+
+### workdeck sessions
+
+```bash
+workdeck sessions
+```
+
+The live Claude Code and Codex sessions in the order of the notch: status (working with its last step, waiting for you, idle since), project, account and the number of agents running inside. `No live sessions.` when none is open.
+
+### workdeck limits
+
+```bash
+workdeck limits
+```
+
+One block per Claude Code account and one for Codex: the 5-hour and weekly windows as a bar with the percent used and when they reset, and how old the figures are.
+
+```
+main                                       updated 2 min ago
+  5h    ████░░░░░░░░░░░░  27%   resets in 3 h 12 min
+  week  ██████░░░░░░░░░░  41%   resets Fri 09:00
+
+personal
+  no data yet
+```
+
+Names from your accounts and projects are printed without control characters, so a strange name cannot move the cursor or recolor your terminal.
+
+## Where the data comes from
+
+| Data | Where | The command |
+|---|---|---|
+| Accounts | the app's settings (its defaults domain `com.appcreators.workdeck`) and `~/.claude-<name>` | reads |
+| Chats | each account's `projects/` transcripts | reads; never changes or deletes a transcript |
+| Live sessions | `~/Library/Application Support/Workdeck/sessions` and `sessions-codex` (written by the session hooks) | reads; never deletes or trims files, that stays the app's job |
+| Claude Code limits | `claude-usage.json` and `claude-usage-<name>.json` (written by the status line) | reads |
+| Codex limits | the tails of `~/.codex/sessions` files | reads; never `~/.codex/auth.json` |
+
+Nothing is sent anywhere, and chat titles are never written to a file or a log.
+
+## Troubleshooting
+
+- **`workdeck: command not found`:** the link is missing or `~/.local/bin` is not on your `PATH`. See [Install and PATH](#install-and-path).
+- **`workdeck limits` says `no data yet`:** the status line has not reported for that account. Connect Claude Code in Workdeck's Settings and send a message in it; Codex needs one turn.
+- **`workdeck sessions` shows nothing while Claude Code runs:** connect **Session hooks** in Settings → Claude Code · Sessions, then start the session again.
+- **No titles in `workdeck chats`:** the output is not a terminal. Over SSH, open a shell with `ssh host` and run the command in it; a command passed to `ssh` directly gets no terminal.

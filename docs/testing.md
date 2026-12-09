@@ -225,6 +225,21 @@ Watch the event files with `ls -la ~/Library/Application\ Support/Workdeck/sessi
 | P1 | Install command | With Workdeck installed and Closed-Lid Mode on, paste the command from the page into Terminal. | The `==>` steps print with the version; Workdeck quits and reopens on its own; no Gatekeeper or Automation prompt; Closed-Lid Mode stays on through the switch; the last lines say the version and what next. |
 | P2 | The page | Open luckywins.github.io/Workdeck in light and dark mode, click Copy, follow every link, paste the link in a chat. | The icon and texts show in both modes; Copy puts the exact command on the clipboard and says Copied; Read the script, Release notes and GitHub open the right pages; the chat shows a card with the icon. |
 
+## Command Line Checklist
+
+Needs `make install` and Settings → General → Command Line Tool → **Install**. Turn on Remote Login (System Settings → General → Sharing, only this user) and turn it off afterwards if it was off. Run the commands inside a shell opened with `ssh localhost`: a command passed to `ssh` directly gets no terminal, so titles would not show.
+
+| # | Case | Steps | Expected |
+|---|------|-------|----------|
+| L1 | Install | Settings → General → Command Line Tool → Install; then `ls -l ~/.local/bin/workdeck` in a new shell. | The row shows the link and Installed; the link points into `/Applications/Workdeck.app/Contents/Helpers/workdeck`; a file of that name that is not Workdeck's is left alone. |
+| L2 | Chats | `ssh localhost`, then `workdeck chats`. | The same chats as the Chats window (last 30 days), with titles; `workdeck chats --all` adds older ones; `--account NAME` keeps one account's. |
+| L3 | Piped | `workdeck chats \| cat`. | No titles: ID, project, account, age and tags separated by tabs. |
+| L4 | Sessions | With a Claude Code session working and one waiting, `workdeck sessions`. | The notch's order and statuses; the session files are untouched afterwards. |
+| L5 | Limits | `workdeck limits`. | The same percents and resets as the popover for every account and Codex; an account without a snapshot says `no data yet`. |
+| L6 | Nothing created | Before the commands, note the contents of `~/Library/Application Support/Workdeck`; compare after. | No new folder or file from the commands. |
+| L7 | Settings over SSH | `workdeck chats --account NAME` with a second account set up in the app. | The account is found, so the app's settings are read in the SSH session. |
+| L8 | Odd names and errors | `workdeck chats --account nobody`, `workdeck nonsense`, `workdeck --help`. | Exit codes 1, 2 and 0; a message on stderr for the first two. |
+
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.

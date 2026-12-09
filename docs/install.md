@@ -14,6 +14,8 @@ It downloads the latest version into Applications, checks it is signed by Workde
 
 The first time you turn on Closed-Lid Mode, macOS asks you to approve Workdeck's helper: click **Open System Settings…** in the popover and allow Workdeck in **General → Login Items & Extensions**. See [Closed-Lid Mode](closed-lid-mode.md#first-run).
 
+The installer also links the `workdeck` command into `~/.local/bin` (see [The workdeck Command](cli.md)). If `~/.local/bin` is not on your `PATH`, it prints the line to add to `~/.zshrc`; tmux is only needed for later features, and it says so when it is missing.
+
 ## Updates
 
 With automatic checks on (Workdeck asks once, on its second launch), it looks for a new version on GitHub once a day: the notch says so once, the popover shows a row above Quit, and **Install** opens the standard update window, which installs it in place and relaunches. Settings → About → **Release notes** lists every version and what changed (from `CHANGELOG.md`).
@@ -146,6 +148,9 @@ ClaudeUsage/       Code shared by the app and the status line command
 WorkdeckStatusLine/ Claude Code status line command (workdeck-statusline)
 ClaudeHooks/       Code shared by the app and the hook command
 WorkdeckHook/      Claude Code hook command (workdeck-hook)
+AgentCore/         Chats, instances, sessions, limits: shared by the app and the command
+CLIKit/            The command's logic, compiled into the app and the command
+WorkdeckCLI/       The workdeck command (main.swift only)
 WorkdeckTests/     Unit tests (Swift Testing)
 specs/             Design specs
 plans/             Implementation plans
