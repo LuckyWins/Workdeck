@@ -23,6 +23,7 @@ Decided with the user (2026-12-09):
 - **Install:** `workdeck` ships inside `Workdeck.app` and updates with it; `install.sh` always links it into `~/.local/bin`; Settings → General shows the link and installs it for `make install` users (§4).
 - **Codex** appears as in the notch: its live sessions and its limits; chats are Claude Code's only (the app has no Codex chat list either).
 - Every section of this spec carries a mockup of how it looks.
+- **Look, chosen from mockups (2026-12-10):** Home as in §5.1 (variant A), Chats grouped by project as in §5.3 (A), every question (account picker, warnings, confirmations) as a numbered box like Claude Code's permission prompts (§5.4, B), Limits one block per account (§5.7, A); and more color than the first mockups: limits colored by level, one color per account everywhere it appears, colored statuses and tags, keys bright in the hint lines (§8). The mockups: https://claude.ai/artifact/Cis8Sg8TFckJJQ9gCR1K3K (row "Выбранные варианты: больше цвета").
 
 ## 2. Goals, Non-Goals, Anti-Goals
 
@@ -118,7 +119,7 @@ General rules for every screen: drawn inline below the prompt, never taller than
 ╭─ Workdeck · mac-mini ──────────────────────────────────────╮
 │ main    5h ████████░░░░ 62%  ↺ 1h 20m   week 41%           │
 │ work    5h █░░░░░░░░░░░ 12%  ↺ 3h 05m   week  8%           │
-│ codex   5h ███░░░░░░░░░ 27%  ↺ 2h 10m   week 15%           │
+│ codex                                week 15%  ↺ Mon 08:00 │
 ╰────────────────────────────────────────────────────────────╯
 
  Live
@@ -135,7 +136,7 @@ General rules for every screen: drawn inline below the prompt, never taller than
  ↑↓ select · ⏎ open · tab account · / commands · type to filter
 ```
 
-- **Box:** the Mac's name (`scutil --get LocalHostName`), then one line per Claude Code instance and one for Codex: the 5-hour bar with percent and reset, then the week. Colors follow the notch's thresholds. Data older than the window it describes is dimmed with its age (`5h 62% · 3h ago`); an instance with no data shows `no data yet`.
+- **Box:** the Mac's name, then one line per Claude Code instance and one for Codex: the 5-hour bar with percent and reset, then the week; Codex shows only the windows its plan reports. Colors follow the notch's thresholds. Data older than the window it describes is dimmed with its age (`5h 62% · 3h ago`); an instance with no data shows `no data yet`.
 - **Live:** every live session on this Mac, Claude Code and Codex, in the notch's order. The status mark (a Claude Code-style spinner while working, `◐` waiting, `·` idle), project, account (`codex` for Codex), the status with the current step, `✦N` running agents. `tmux` marks a session Workdeck started in its tmux, which ⏎ attaches to. Hidden when there is none.
 - **Recent chats:** the eight newest chats of all instances, as in the Chats window: title, project, owner (`main+work` when linked), age. Tags: `open` (live now), `split`, `no folder` (dimmed, cannot be continued).
 - **Typing** filters Recent chats by title and project, like the Chats window's search; Esc clears it.
@@ -191,25 +192,36 @@ Commands in this version: `/chats`, `/limits`, `/lid`, `/new` (a new chat in a p
 **⏎** continues with the project's Default Account when the app has one set, otherwise with the chat's owner. **Tab** always asks:
 
 ```
- Continue "Fix due date colors" with
- › main    5h 92%  week 61%   owner
-   work    5h 12%  week  8%   links the chat in
- ⏎ continue · esc cancel
+╭──────────────────────────────────────────────────╮
+│ Continue "Fix due date colors" with which        │
+│ account?                                         │
+│                                                  │
+│ ❯ 1. main   5h 92% · wk 61%   owner              │
+│   2. work   5h 12% · wk  8%   links it in        │
+│                                                  │
+│ 1–2 or ↑↓ ⏎ choose · esc cancel                  │
+╰──────────────────────────────────────────────────╯
 ```
+
+**Every question is a box like this one** (the picker, the warnings and confirmations of §5.4, §5.5 and §5.8): a rounded border (accent for a choice, orange for a warning), the question, numbered choices with `❯` on the selected one, and a hint line. A digit picks its choice at once; ↑↓ and ⏎ work too; Esc is the last choice (Cancel) or closes the box.
 
 The limits are there so the account with room left is easy to pick. Picking an account that is not the owner links the chat in first, exactly as the Chats window does (`ChatLinker`, recorded in the app's link list). A conflict or a failed link shows the window's messages (`work already has its own chat with this ID.`).
 
 **A chat that is open somewhere** (a live session with its ID) asks first. When the live one is in Workdeck's tmux, attaching is offered first, because that is almost always what the user wants:
 
 ```
- ⚠ "Migrate auth tokens" is open in Workdeck's tmux on this Mac.
-   Writing to it from two places corrupts it.
- › Attach to it
-   Continue anyway
-   Cancel
+╭──────────────────────────────────────────────────╮
+│ ! "Migrate auth tokens" is open in Workdeck's    │
+│ tmux on this Mac. Writing to it from two places  │
+│ corrupts it.                                     │
+│                                                  │
+│ ❯ 1. Attach to it                                │
+│   2. Continue anyway                             │
+│   3. Cancel                                      │
+╰──────────────────────────────────────────────────╯
 ```
 
-Otherwise (open in Terminal, VS Code, Cursor… on that Mac) the choices are **Continue anyway** and **Cancel**, and the text names the host as the window does.
+Otherwise (open in Terminal, VS Code, Cursor… on that Mac) the choices are **1. Continue anyway** and **2. Cancel**, and the text names the host as the window does (`is open in Terminal on this Mac`). The border and the "corrupts it" sentence are orange.
 
 **A new chat:** ⏎ on a project header in `/chats`, or `/new`, which lists the projects of the known chats (folders that still exist) with a filter. It opens on the project's Default Account, otherwise asks with the same picker.
 
@@ -232,23 +244,29 @@ Workdeck's tmux configuration (my calls, see §12): no prefix key, Ctrl-\ detach
    Press i to install it with Homebrew.
 ```
 
-Continuing a chat then asks:
+Continuing a chat then asks, in the box of §5.4:
 
 ```
- Run "Fix due date colors" in this terminal?
- It ends when this connection closes.
- › Run here
-   Install tmux first
-   Cancel
+╭──────────────────────────────────────────────────╮
+│ Run "Fix due date colors" in this terminal?      │
+│ It ends when this connection closes.             │
+│                                                  │
+│ ❯ 1. Run here                                    │
+│   2. Install tmux first                          │
+│   3. Cancel                                      │
+╰──────────────────────────────────────────────────╯
 ```
 
 **Run here** replaces the Workdeck screen with `claude` until it exits, then comes back. **Install tmux** (`i` on Home, or this item) confirms, then runs `brew install tmux` in the terminal with its output visible and returns:
 
 ```
- Install tmux with Homebrew?
- Runs: brew install tmux
- › Install
-   Cancel
+╭──────────────────────────────────────────────────╮
+│ Install tmux with Homebrew?                      │
+│ Runs: brew install tmux                          │
+│                                                  │
+│ ❯ 1. Install                                     │
+│   2. Cancel                                      │
+╰──────────────────────────────────────────────────╯
 ```
 
 Without Homebrew it shows `Install Homebrew from https://brew.sh, then run: brew install tmux` and runs nothing.
@@ -283,12 +301,13 @@ Codex sessions show and behave the same way. The CLI starts only Claude Code cha
    5h    starts with your next message
    week  █░░░░░░░░░░░░░░░   8%   resets Sat 13:00
 
- Codex                                      updated 5m ago
-   5h    ████░░░░░░░░░░░░  27%   resets in 2h 10m
+ codex                                      updated 5m ago
    week  ██░░░░░░░░░░░░░░  15%   resets Mon 08:00
 
- esc back
+ ■ under 80%   ■ 80–95%   ■ 95% and over      esc back
 ```
+
+Codex shows only the windows its plan reports (Pro Lite: the week). The legend's numbers are the thresholds set in Settings → Notch, its squares drawn in the three level colors (§8).
 
 Texts come from `LimitsText`, as in the notch.
 
@@ -322,10 +341,14 @@ Turning it on or off goes through the same path as the app's switch, so the choi
 Turning it off from the CLI always asks first (**my call**): with the lid closed, the Mac sleeps at once and the SSH connection is lost with no way to wake it remotely.
 
 ```
- Turn off Closed-Lid Mode?
- If the lid is closed, this Mac sleeps right away and this connection drops.
- › Turn off
-   Cancel
+╭──────────────────────────────────────────────────╮
+│ ! Turn off Closed-Lid Mode?                      │
+│ If the lid is closed, this Mac sleeps right away │
+│ and this connection drops.                       │
+│                                                  │
+│ ❯ 1. Turn off                                    │
+│   2. Cancel                                      │
+╰──────────────────────────────────────────────────╯
 ```
 
 `workdeck lid off` prints the same warning and needs `--yes` to go ahead.
@@ -418,7 +441,12 @@ The app's rules hold in the CLI: chat titles are shown in the terminal and nowhe
 ## 8. Terminal Rendering
 
 - Inline below the prompt, like Claude Code; on quit the frame is erased and the shell prompt follows.
-- Colors: true color when `COLORTERM` says so, otherwise 256 colors; `NO_COLOR` turns them off. An accent in Claude Code's manner for the selection and the box; dim for hints and stale data; the notch's colors for statuses and limit thresholds.
+- Colors: true color when `COLORTERM` says so, otherwise 256 colors; `NO_COLOR` or `TERM=dumb` turns them off. Chosen from mockups (2026-12-10), true color / 256:
+  - **Accent** `#D97757` / 173 (Claude Code's): boxes, the selection marker and the selected row's marker, working sessions, the filter text, project headers' bar `▍`.
+  - **Limit levels**, as the notch's thresholds (Settings → Notch, 80 % and 95 % by default): normal `#4FD08B` / 78, warning `#FF9F0A` / 214, critical `#FF6B5E` / 203, bold; a bar's filled cells and its percent take the level's color, its empty cells `#3E3E44` / 238.
+  - **One color per account**, wherever its name appears (limits, Live, chat rows, `main+work`, pickers): by the instances' order, main first, from blue `#7AA2F7` / 111, purple `#BB9AF7` / 141, cyan `#7DCFFF` / 117, pink `#F5A3D0` / 218, sand `#D7C49E` / 187, repeating; Codex always mint `#4FC3A1` / 79 (its mark's color in the notch). Red and green are kept for levels.
+  - **Statuses and tags:** waiting and `open` orange `#FF9F0A`; `split` red; running agents `✦N` cyan; idle, ages, resets and `updated …` dim `#8B8B90` / 245; project names light gray `#B4B4BA` / 250; titles default, the selected one bold.
+  - **Hint lines:** keys bold in the default color, their words dim (`↑↓ select · ⏎ open`).
 - Width: at least 60 columns; narrower drops the age, then the project column. Text width is measured per character (`wcwidth`), so emoji and CJK titles line up. A resize redraws.
 - Raw mode is restored on every exit path, a crash signal included.
 

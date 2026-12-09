@@ -8,7 +8,7 @@
 
 **Tech Stack:** Swift 6, Foundation, Darwin (termios, posix_spawn, signals), Swift Testing.
 
-**Spec:** `specs/2026-12-09-cli-design.md` (§3.2, §5.1–§5.4, §5.6, §5.7, §5.9, §7, §8). Part 1's plan: `plans/2026-12-09-cli-1-foundation.md`.
+**Spec:** `specs/2026-12-09-cli-design.md` (§3.2, §5.1–§5.4, §5.6, §5.7, §5.9, §7, §8). Part 1's plan: `plans/2026-12-09-cli-1-foundation.md`. The look was chosen from mockups on 2026-12-10 (spec §1, §8; https://claude.ai/artifact/Cis8Sg8TFckJJQ9gCR1K3K, row "Выбранные варианты: больше цвета"): Home A, Chats A, every question as a numbered box (B), Limits A, and the color rules of spec §8.
 
 **Branch:** all work on `feature/cli` (the user's choice, 2026-12-10); nothing is pushed without asking.
 
@@ -21,7 +21,8 @@
 - The command writes only these: links through `ChatLinker` plus the app's `claudeChats.links` (through `ChatLinkStore`). Default Account is read, never written. Session files and transcripts are never changed.
 - The terminal is never left in raw mode or with a hidden cursor: normal quit, Ctrl-C, `SIGTERM`, `SIGHUP` (SSH drops), and crash signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGTRAP`, `SIGFPE`) all restore it.
 - Rendering is inline below the prompt (no alternate screen), never taller than the terminal minus one row, every line cut to the terminal width by display width (`CLIText.displayWidth`), erased on quit. `NO_COLOR` turns colors off; `COLORTERM=truecolor`/`24bit` gives true color, otherwise 256 colors; `TERM=dumb` gives no colors.
-- Keys (spec §5): ↑↓ move, ⏎ acts, Esc goes back or clears a filter, Ctrl-C quits from anywhere, Tab picks the account, `/` opens commands, typing filters.
+- Keys (spec §5): ↑↓ move, ⏎ acts, Esc goes back or clears a filter, Ctrl-C quits from anywhere, Tab picks the account, `/` opens commands, typing filters; in a question box a digit picks its choice.
+- Colors exactly as spec §8 lists them (hex for true color, the number for 256 colors): accent `#D97757`/173; levels normal `#4FD08B`/78, warning `#FF9F0A`/214, critical `#FF6B5E`/203 (bold), empty bar cells `#3E3E44`/238; accounts by instance order `#7AA2F7`/111, `#BB9AF7`/141, `#7DCFFF`/117, `#F5A3D0`/218, `#D7C49E`/187 repeating, Codex `#4FC3A1`/79; waiting and `open` `#FF9F0A`/214, `split` `#FF6B5E`/203, agents `#7DCFFF`/117, dim `#8B8B90`/245, project names `#B4B4BA`/250, keys bold default color.
 - Test cadence (user-decided): targeted suites per task with `-only-testing`; the full suite at the end of Task 1, the end of Task 8 and in the final review. No "watch it fail" run when the failure can only be a compile error. Reviewers do not re-run suites.
 - Test command: `xcodebuild -scheme Workdeck -destination 'platform=macOS' test 2>&1 | grep -E "error:|recorded an issue|Test run with|\*\* TEST"`, one suite with `-only-testing:WorkdeckTests/<Suite>` after `test`.
 
@@ -64,7 +65,7 @@
 **Interfaces:**
 - Produces (all `nonisolated` except `SystemTerminal`):
   - `enum ColorMode: Equatable { case trueColor, ansi256, none; static func from(_ variables: [String: String]) -> ColorMode }`
-  - `enum StyleRole: Equatable, Sendable { case plain, dim, bold, accent, selected, working, waiting, warning, critical, error }`
+  - `enum StyleRole: Equatable, Sendable { case plain, dim, secondary, bold, key, accent, selected, working, waiting, agents, emptyBar, level(LimitsLevel), account(Int), codex, split, error }` (`account(n)` takes palette entry `n % 5`; `level(.noData)` draws dim)
   - `struct Span: Equatable, Sendable { var text: String; var role: StyleRole }`, `struct Line: Equatable, Sendable { var spans: [Span]; var plainText: String; func cut(to width: Int) -> Line }` (`Line("text", .dim)` convenience; `cut` keeps whole spans, truncates the last with `…` by display width, sanitizes nothing — screens pass sanitized text)
   - `enum ANSI { static func encode(_ line: Line, mode: ColorMode) -> String; static let hideCursor = "\u{1B}[?25l"; static let showCursor = "\u{1B}[?25h" }`
   - `enum Key: Equatable, Sendable { case character(Character), enter, escape, tab, shiftTab, backspace, up, down, left, right, pageUp, pageDown, home, end, controlA, controlC, controlD }`
@@ -74,14 +75,14 @@
 
 - [ ] **Step 1: Write the tests.**
   - `colorModeFromEnvironment`: `NO_COLOR` set (any value) → `.none`; `TERM=dumb` → `.none`; `COLORTERM=truecolor` or `24bit` → `.trueColor`; otherwise `.ansi256`.
-  - `encodesRolesInEachMode`: `.none` emits plain text only; `.ansi256` and `.trueColor` wrap a styled span in its SGR and end with `\u{1B}[0m`; `.plain` spans carry no codes.
+  - `encodesRolesInEachMode`: `.none` emits plain text only; `.ansi256` and `.trueColor` wrap a styled span in its SGR and end with `\u{1B}[0m`; `.plain` spans carry no codes; `.account(0)` is `38;2;122;162;247` / `38;5;111`, `.account(5)` wraps to entry 0, `.codex` is `38;2;79;195;161` / `38;5;79`, `.level(.critical)` is bold `38;2;255;107;94` / `38;5;203`, `.key` is bold without a color.
   - `linesAreCutToWidth` / `wideTitleIsCutByDisplayWidth`: `Line([Span("日本語のタイトル", .plain)]).cut(to: 9).plainText == "日本語の…"` (display width 9); a line exactly the width is untouched.
   - `decodesKeys`: `[0x1B, 0x5B, 0x41]` → `.up`, `B` `.down`, `C` `.right`, `D` `.left`, `[0x1B, 0x5B, 0x5A]` → `.shiftTab`, `[0x1B, 0x4F, 0x41]` → `.up`, `[0x1B, 0x5B, 0x35, 0x7E]` → `.pageUp`, `6~` `.pageDown`, `H`/`F` home/end, `0x0D` and `0x0A` → `.enter`, `0x09` → `.tab`, `0x7F` and `0x08` → `.backspace`, `0x01` → `.controlA`, `0x03` → `.controlC`, `0x04` → `.controlD`; UTF-8 `"é"` split across two `feed` calls → one `.character("é")`; a lone `0x1B` stays pending until `flushPendingEscape()` → `.escape`; unknown CSI sequences are dropped, not turned into characters.
   - `firstDrawWritesLinesAndLeavesCursorAtLastLine`: lines `["a", "b"]` → `"a\r\n" … "b"` with each line preceded by `\u{1B}[2K`; `redrawRewritesOnlyChangedLines`: from `["a", "b", "c"]` to `["a", "x", "c"]` the output moves up 2 (`\u{1B}[2A`), `\r`, skips the unchanged first line with `\u{1B}[1B`, rewrites `x`, and does not rewrite `c`; `shorterFrameClearsTheRest`: from 3 lines to 1 ends with `\u{1B}[J`; `eraseClearsTheFrame` returns to the first line and clears with `\u{1B}[J`; every drawn line is cut to `width - 1` columns, so the terminal never autowraps.
   - `rawModeFlags`: `SystemTerminal.rawAttributes(from:)` (a pure helper) clears `ICANON`, `ECHO`, `ISIG`, `IEXTEN`, `IXON`, `ICRNL`, keeps `OPOST`, sets `VMIN = 1`, `VTIME = 0`.
   - `restoreIsIdempotentAndShowsTheCursor`: with a fake writer, `restore()` twice writes `showCursor` once and restores the saved attributes once.
 - [ ] **Step 2: Implement.**
-  - Colors: accent `#D97757` (true color) / 173 (256), the Claude Code accent; dim 245 / `#8A8A8A`; waiting `#FF9F0A` / 214 (the notch's orange for "waiting"); working uses accent; warning and critical take the notch's colors for `LimitsLevel.warning` and `.critical` (read them from the notch's limit views and use the same hues); error `#FF453A` / 203; selected is bold plus accent; bold is SGR 1.
+  - Colors: the table in Global Constraints (spec §8). `working`, `accent` and `selected` (bold) use the accent; `error` is `#FF6B5E`/203; bold is SGR 1.
   - `FrameRenderer` keeps the previously drawn plain-text lines and the cursor on the frame's last line after each draw (algorithm above). It never writes `\n` on the last line.
   - `SystemTerminal` works on `STDIN_FILENO`/`STDOUT_FILENO` with `tcgetattr`/`tcsetattr`, `ioctl(TIOCGWINSZ)` (fallback 80×24), `tcflush(TCIFLUSH)` for `flushInput`, writes with `write(2)` in a loop.
   - `TerminalRestore.install()` saves the attributes in a global, registers `atexit`, and installs `sigaction` handlers for `SIGTERM`, `SIGHUP`, `SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGABRT`, `SIGTRAP`, `SIGFPE` that call only async-signal-safe functions (`tcsetattr`, `write` of `showCursor`), reset the handler to `SIG_DFL` and `raise` the signal again.
@@ -106,14 +107,16 @@
 
 - [ ] **Step 1: Write the tests.**
   - `HomeScreenTests.homeMatchesTheSpecMock`: with fixtures matching spec §5.1 (instances main, work; Codex; two live sessions and one Codex; four chats) at width 64, the plain text equals the spec's mock line for line (box `╭─ Workdeck · mac-mini ─…╮`, account lines `│ main    5h ████████░░░░ 62%  ↺ 1h 20m   week 41%  …│`, `Live` and `Recent chats` sections, the `›` marker on the selection, the hint line `↑↓ select · ⏎ open · tab account · / commands · type to filter`). Write the expected text in the test from the spec's mock with the box width at 64.
-  - `homeColorsFollowLevels`: a 5h window at 85 % with thresholds `[80, 95]` draws its bar and percent with `.warning`; at 96 % `.critical`; the waiting session's mark with `.waiting`; hints `.dim`.
+  - `homeColorsFollowLevels`: a 5h window at 86 % with thresholds `[80, 95]` draws its filled cells and percent with `.level(.warning)` and its empty cells `.emptyBar`; at 97 % `.level(.critical)`; under 80 % `.level(.normal)`; the waiting session's mark and status `.waiting`; `✦2` `.agents`; project names `.secondary`; ages and resets `.dim`; the `open` tag `.waiting`.
+  - `accountsKeepTheirColor`: `main` is `.account(0)` and `work` `.account(1)` in the box, in Live and in chat rows; `main+work` draws `main` `.account(0)`, `+` `.dim`, `work` `.account(1)`; Codex is `.codex`.
+  - `hintKeysAreBright`: in the hint line `↑↓`, `⏎`, `tab`, `/` are `.key` and their words `.dim`.
   - `staleAndMissingLimits`: an account whose snapshot is older than its 5-hour window draws its line `.dim` with ` · 3h ago`; no snapshot → `no data yet` dim; Codex rows only for its reported kinds.
   - `homeFitsTenRows`: at height 10 the frame has at most 9 lines, Live and Recent keep the selection visible and drop rows from the end.
   - `narrowDropsAgeThenProject`: at width 60 recent chat rows drop the age column; at width 50 the project too; no line exceeds `width - 1`.
   - `liveHiddenWithoutSessions`; `spinnerAdvances` (a working session's mark cycles `·✢✳✶✻✽` with `spinnerFrame`).
   - `InteractiveModelTests`: ↑/↓ move through Live then Recent rows and stop at the ends; typing `au` filters recent chats by title or project; Backspace removes; Esc clears the filter, then does nothing on Home; `/` with an empty filter opens the command menu, with a filter it is a character; Ctrl-C → `[.quit]` from any screen; ⏎ on a Live row pushes `.note` with `"<project> runs in <host> on this Mac and can't be attached from here."`; `replaceData` keeps the selected chat when it moved to another row; `enterWhileLaunchingIsIgnored` (`isLaunching` true → no effect).
 - [ ] **Step 2: Implement** the data, state, model (Home and the screens' navigation skeleton; other screens' contents come in Tasks 4–6) and `HomeScreen`.
-  - Box: width `min(width, 64)`; account line `│ ` + name padded to 7 + ` 5h ` + 12-cell bar + ` ` + percent right-aligned to 3 + `%  ↺ ` + `LimitsText.shortResetText` padded to 7 + `  week ` + percent + `%`, padded to the box; a window not running shows its bar empty and `  –` without a reset; Codex's line is named `codex`.
+  - Box: width `min(width, 64)`, border `.accent`; account line `│ ` + name padded to 7 + ` 5h ` + 12-cell bar + ` ` + percent right-aligned to 3 + `%  ↺ ` + `LimitsText.shortResetText` padded to 7 + `  week ` + percent + `%`, padded to the box; a window not running shows its bar empty and `  –` without a reset; Codex's line is named `codex` and shows only the kinds its block reports (`CLILimitsBlock.kinds`).
   - Live rows reuse part 1's session row layout (mark, project 13, account 6, status, `✦N`), the mark animated while working.
   - Recent chats: the eight newest after the filter; columns marker (`› `/`  `), title (the rest of the width), project 12, account 10, age 4, tags (`open`, `split`, `no folder`), two spaces apart; titles and names through `CLIText.sanitized`.
   - Message line (`state.message`) under the hints, cleared by the next key.
@@ -132,7 +135,7 @@
 - Produces: `nonisolated enum ChatsScreen { static func rows(_ state: InteractiveState, now: Date) -> [ChatsRow] /* .header(ChatGroup, defaultAccount: String?), .chat(ChatSummary) */; static func lines(_ state: InteractiveState, width: Int, height: Int, now: Date) -> [Line] }`, `nonisolated enum ActionsScreen { static func items(for chat: ChatSummary, instances: [ClaudeInstance]) -> [ActionItem] /* continueWith, linkInto, unlinkFrom */; static func lines(...) -> [Line] }`
 
 - [ ] **Step 1: Write the tests.**
-  - `chatsMatchTheSpecMock`: the plain text matches spec §5.3's mock (header `Chats · all accounts · last 30 days`, `filter: auth▏` on the right when filtering, project headers with `default: work` right-aligned when the app has one, chats indented with the marker, the hint line `↑↓ select · ⏎ open · tab account · → actions · ⇥ accounts · esc back`).
+  - `chatsMatchTheSpecMock`: the plain text matches spec §5.3's mock (header `Chats · all accounts · last 30 days`, `filter: auth▏` on the right when filtering, project headers with `default: work` right-aligned when the app has one, chats indented with the marker, the hint line `↑↓ select · ⏎ open · tab account · → actions · ⇧⇥ accounts · esc back`), with each project header starting with an `.accent` `▍`, accounts in their colors (`default: work` names `work` in `.account(1)`), `open` `.waiting`, `split` `.split`, ages `.dim`, the filter text `.accent`.
   - Shift-Tab cycles the account filter `nil → main → work → nil` and the header reads `main` / `all accounts`; Ctrl-A toggles `last 30 days` / `all time`; typing filters title and project title; Esc clears the filter, then goes back to Home.
   - ⏎ on a header with an existing folder → the new-chat flow for that folder (Default Account → `[.newChat(folder, "work")]`; none → picker); ⏎ on a header whose folder is gone → message `This project's folder no longer exists.`
   - → on a chat pushes `.actions`; items: `Continue with…` always, `Link into…` only when an instance can take a link (not the owner, not linked), `Unlink from…` only when linked; each opens the picker with the right choices; Esc back.
@@ -144,7 +147,7 @@
 ### Task 5: Choosing the account, the open-chat warning and `/new`
 
 **Files:**
-- Create: `CLIKit/Screens/AccountPickerScreen.swift`, `CLIKit/Screens/DialogScreens.swift` (confirmation, note), `CLIKit/Screens/NewChatScreen.swift`
+- Create: `CLIKit/Screens/QuestionBox.swift`, `CLIKit/Screens/AccountPickerScreen.swift`, `CLIKit/Screens/DialogScreens.swift` (confirmation, note), `CLIKit/Screens/NewChatScreen.swift`
 - Modify: `CLIKit/Interactive/InteractiveModel.swift`
 - Test: `WorkdeckTests/CLI/ContinueFlowTests.swift`
 
@@ -153,8 +156,9 @@
 
 - [ ] **Step 1: Write the tests.**
   - ⏎ on a chat with Default Account `work` → `[.continueChat(chat, "work")]`; without → the owner; with a Default Account naming a removed instance → the owner.
-  - Tab → picker matching spec §5.4 (`Continue "Fix due date colors" with`, rows `main    5h 92%  week 61%   owner` and `work    5h 12%  week  8%   links the chat in`, `linked` for an instance already linked, hint `⏎ continue · esc cancel`); ⏎ on a row → the effect; Esc → back without effect.
-  - A chat with a live session → confirmation matching §5.4's no-tmux variant (`⚠ "Migrate auth tokens" is open in Terminal on this Mac.`, `Writing to it from two places corrupts it.`, `› Continue anyway`, `  Cancel`); the host is `ClaudeSession.hostName`; Continue anyway → the effect; Cancel or Esc → nothing.
+  - Tab → the question box of spec §5.4: `.accent` rounded border 52 columns wide (narrower terminals: the terminal width), the question `Continue "Fix due date colors" with which account?` wrapped inside, rows `❯ 1. main   5h 92% · wk 61%   owner` and `  2. work   5h 12% · wk  8%   links it in` (`linked` for an instance already linked), percents in level colors, names in account colors, the hint `1–2 or ↑↓ ⏎ choose · esc cancel` with keys `.key`; ⏎ on a row or its digit → the effect at once; Esc → back without effect; a digit with no choice does nothing.
+  - A chat with a live session → the warning box of §5.4's no-tmux variant: `.waiting` border, `! "Migrate auth tokens" is open in Terminal on this Mac. Writing to it from two places corrupts it.` wrapped inside (the last sentence `.waiting`), `❯ 1. Continue anyway`, `  2. Cancel`; the host is `ClaudeSession.hostName`; 1 or ⏎ on it → the effect; 2, Esc or ⏎ on Cancel → nothing.
+  - `QuestionBox` (`CLIKit/Screens/QuestionBox.swift`, used by every question here and in part 3): `static func lines(title: [Span], choices: [[Span]], selected: Int, hint: [Span], border: StyleRole, width: Int) -> [Line]` wraps the title by display width inside the border and numbers the choices; test the wrap and that every line has the same display width.
   - `/new` lists projects from `ChatGroups` whose folder exists, newest first, with a filter; ⏎ → Default Account or picker titled `Start a new chat in <project> with`; the effect carries `ChatGroups.folder(of:)`.
   - A chat with `projectExists == false` or no `cwd` → message `This chat's project folder no longer exists.` and no effect.
 - [ ] **Step 2: Implement.**
@@ -171,7 +175,7 @@
 **Interfaces:**
 - Produces: `nonisolated enum CommandMenu { static let commands: [(name: String, summary: String)] /* /chats Browse chats by project, /limits Plan limits of every account, /new Start a chat in a project, /help Keys and commands, /quit Leave Workdeck */; static func matches(_ typed: String) -> [(name: String, summary: String)] }`; `LimitsScreen.lines`, `HelpScreen.lines`.
 
-- [ ] **Step 1: Write the tests.** `/li` lists `/limits` (and nothing that does not start with `/li`), matching spec §5.2's mock; ⏎ runs the selected command (`/quit` → `[.quit]`, `/chats` pushes `.chats`); Esc, or Backspace on an empty menu, closes it; an unknown typed command shows `No command "/xyz".`. `/limits` matches spec §5.7 (part 1's `CLILimits.lines` text with the header `Limits` and `esc back`), bars colored by `LimitsLevel`; scrolls with ↑↓ when taller than the terminal. Help lists the keys of spec §5.
+- [ ] **Step 1: Write the tests.** `/li` lists `/limits` (and nothing that does not start with `/li`), matching spec §5.2's mock; ⏎ runs the selected command (`/quit` → `[.quit]`, `/chats` pushes `.chats`); Esc, or Backspace on an empty menu, closes it; an unknown typed command shows `No command "/xyz".`. `/limits` matches spec §5.7 (part 1's `CLILimits.lines` text with the header `Limits`, then the legend line `■ under 80%   ■ 80–95%   ■ 95% and over      esc back` built from the thresholds read in Settings, each `■` in its level color); account names in their colors, filled cells and percents in level colors, empty cells `.emptyBar`, resets and `updated …` `.dim`; scrolls with ↑↓ when taller than the terminal. Help lists the keys of spec §5.
 - [ ] **Step 2: Implement.**
 - [ ] **Step 3: Run** `-only-testing:WorkdeckTests/CommandMenuTests -only-testing:WorkdeckTests/LimitsScreenTests`. Expected: PASS.
 - [ ] **Step 4: Commit** `feat(cli): add the command menu, limits and help`.
