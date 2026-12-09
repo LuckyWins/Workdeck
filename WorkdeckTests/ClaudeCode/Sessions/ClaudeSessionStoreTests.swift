@@ -282,6 +282,32 @@ struct ClaudeSessionStoreTests {
         store.reload()
         #expect(store.sessions.first?.agents.first?.modelID == "claude-opus-5-5")
     }
+
+    @Test func storeThatDoesNotOwnFilesKeepsThemForEndedAndDeadSessions() {
+        start("s1", pid: 9)
+        start("s2", pid: 10)
+        writeSessionEvent(hookEvent(.sessionEnd, at: 5, session: "s2"), to: directory)
+        let store = ClaudeSessionStore(directory: directory, liveness: liveness, ownsFiles: false, clock: { fixedNow })
+        store.reload()
+        liveness.startTimes[9] = nil
+        store.reload()
+        #expect(store.sessions.isEmpty)
+        #expect(fileExists("s1"))
+        #expect(fileExists("s2"))
+    }
+
+    @Test func storeThatDoesNotOwnFilesNeverTrims() throws {
+        start("s1")
+        for second in 1...40 {
+            writeSessionEvent(hookEvent(.postToolUse, at: TimeInterval(second)) { $0.action = String(repeating: "x", count: 50) }, to: directory)
+        }
+        let url = HookEventFile.url(for: "s1", in: directory)
+        let before = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int
+        let store = ClaudeSessionStore(directory: directory, liveness: liveness, maxFileSize: 512, keptFileSize: 256, ownsFiles: false, clock: { fixedNow })
+        store.reload()
+        let after = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int
+        #expect(before == after)
+    }
 }
 
 struct SystemProcessLivenessTests {
