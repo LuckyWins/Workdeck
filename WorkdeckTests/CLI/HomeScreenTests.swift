@@ -5,21 +5,22 @@ import Testing
 struct HomeScreenTests {
     private typealias F = InteractiveFixtures
 
-    /// Spec §5.1's mock with the box 64 columns wide (the mock's 62 plus two of padding). Bars are rounded like
-    /// `workdeck limits` (62 % fills 7 of 12 cells), resets come from `LimitsText` (`3h 5m`), the chat columns are
-    /// title, project 12, account 10, age 4, and part 2 has no tmux tag.
+    /// Spec §5.1's mock with the box 64 columns wide (the mock's 62 plus two of padding). The box's names take the
+    /// widest name's columns (`codex`, 5), bars are rounded like `workdeck limits` (62 % fills 7 of 12 cells), resets
+    /// come from `LimitsText` (`3h 5m`), Live and Recent rows share the marker column, the chat columns are title,
+    /// project 12, account 10, age 4, and part 2 has no tmux tag.
     @Test func homeMatchesTheSpecMock() {
         let expected = [
             "╭─ Workdeck · mac-mini ────────────────────────────────────────╮",
-            "│ main    5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%             │",
-            "│ work    5h █░░░░░░░░░░░ 12%  ↺ 3h 5m    week  8%             │",
+            "│ main  5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%               │",
+            "│ work  5h █░░░░░░░░░░░ 12%  ↺ 3h 5m    week  8%               │",
             "│ codex                                  week 15%  ↺ Mon 08:00 │",
             "╰──────────────────────────────────────────────────────────────╯",
             "",
             " Live",
-            " ✻ Workdeck      main   working · Edit NotesPanel.swift  ✦2",
-            " ◐ api-server    work   waiting for you",
-            " · landing       codex  idle · 12m",
+            "   ✻ Workdeck      main   working · Edit NotesPanel.swift  ✦2",
+            "   ◐ api-server    work   waiting for you",
+            "   · landing       codex  idle · 12m",
             "",
             " Recent chats",
             " › Fix due date colors      Workdeck      main        2m",
@@ -132,15 +133,15 @@ struct HomeScreenTests {
         ]
         let lines = F.home(F.state(F.data(limits: limits)))
         let main = try #require(lines.line(containing: "│ main"))
-        #expect(main.plainText == "│ main    5h ░░░░░░░░░░░░  –              week 41% · 3h ago    │")
+        #expect(main.plainText == "│ main  5h ░░░░░░░░░░░░  –              week 41% · 3h ago      │")
         #expect(main.role(of: "41%") == .dim)
         #expect(main.role(of: " · 3h ago") == .dim)
-        #expect(main.role(of: "  –") == .dim)
+        #expect(main.role(of: "–") == .dim)
         #expect(main.role(of: "░░░░░░░░░░░░") == .emptyBar)
         #expect(!main.spans.contains { if case .level = $0.role { true } else { false } })
 
         let work = try #require(lines.line(containing: "│ work"))
-        #expect(work.plainText == "│ work    no data yet                                          │")
+        #expect(work.plainText == "│ work  no data yet                                            │")
         #expect(work.role(of: "no data yet") == .dim)
 
         let codex = try #require(lines.line(containing: "│ codex"))
@@ -153,8 +154,67 @@ struct HomeScreenTests {
             UsageWindow(kind: .sevenDay, usedPercent: 41, resetsAt: F.thursdayNine),
         ])]
         let main = try #require(F.home(F.state(F.data(limits: limits))).line(containing: "│ main"))
-        #expect(main.plainText == "│ main    5h ░░░░░░░░░░░░  –              week 41%             │")
+        #expect(main.plainText == "│ main  5h ░░░░░░░░░░░░  –              week 41%               │")
         #expect(main.role(of: "41%") == .level(.normal))
+    }
+
+    @Test func percentKeepsASpaceBeforeIt() throws {
+        let percent = { (value: Double?) in
+            ScreenParts.percent(value.map { window(.fiveHour, $0) }, level: .normal).map(\.text).joined()
+        }
+        #expect(percent(62) == " 62%")
+        #expect(percent(8) == "  8%")
+        #expect(percent(100) == " 100%")
+        #expect(percent(nil) == "  – ")
+
+        let limits = [CLILimitsBlock(name: "main", age: 60, windows: [
+            window(.fiveHour, 100, resetsIn: 80 * 60),
+            UsageWindow(kind: .sevenDay, usedPercent: 100, resetsAt: F.thursdayNine),
+        ])] + Array(F.limits().dropFirst())
+        let lines = F.home(F.state(F.data(limits: limits)))
+        let main = try #require(lines.line(containing: "│ main"))
+        #expect(main.plainText == "│ main  5h ████████████ 100%  ↺ 1h 20m   week 100%             │")
+        #expect(main.role(of: "100%") == .level(.critical))
+        #expect(lines.prefix(5).allSatisfy { CLIText.displayWidth($0.plainText) == 64 })
+    }
+
+    @Test func nameColumnFitsTheWidestName() throws {
+        var data = F.data()
+        data.instances = [F.instances[0], ClaudeInstance.extra(named: "personal", home: F.home)]
+        data.limits = [
+            CLILimitsBlock(name: "main", age: 120, windows: F.limits()[0].windows),
+            CLILimitsBlock(name: "personal", age: 120, windows: F.limits()[0].windows),
+        ]
+        var lines = F.home(F.state(data))
+        #expect(lines.line(containing: "│ main")?.plainText == "│ main     5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%            │")
+        let personal = try #require(lines.line(containing: "│ personal"))
+        #expect(personal.plainText == "│ personal 5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%            │")
+        #expect(personal.role(of: "personal") == .account(1))
+
+        // At most 12 columns: a longer name ends in `…`.
+        data.limits[1].name = "a-very-long-name"
+        lines = F.home(F.state(data))
+        #expect(lines.line(containing: "│ a-very-long…") != nil)
+        #expect(lines.line(containing: "│ main         5h") != nil)
+        #expect(lines.prefix(4).allSatisfy { CLIText.displayWidth($0.plainText) == 64 })
+    }
+
+    @Test func tagsColumnIsCappedSoTitlesKeepTheirWidth() throws {
+        let chats = [
+            F.chat("a", "A rather long chat title", project: "Workdeck", age: 60),
+            F.chat("b", "Split and gone", project: "old", age: 120, projectExists: false, isSplit: true),
+        ]
+        let lines = F.home(F.state(F.data(sessions: [], chats: chats)))
+        let tagged = try #require(lines.line(containing: "Split and gone"))
+        #expect(tagged.plainText.hasSuffix("  split · n…"))
+        #expect(CLIText.displayWidth(tagged.plainText) == 64)
+        // 64 columns less the marker, project, account, age and a 10-column tags column leave 17 for the title.
+        let first = try #require(lines.line(containing: "A rather long"))
+        #expect(first.plainText.hasPrefix(" › A rather long ch…  Workdeck"))
+        let projectColumns = [(first, "Workdeck"), (tagged, "old")].map { line, project in
+            line.plainText.range(of: project)!.lowerBound.utf16Offset(in: line.plainText)
+        }
+        #expect(projectColumns[0] == projectColumns[1])
     }
 
     @Test func homeFitsTenRows() throws {
@@ -177,7 +237,7 @@ struct HomeScreenTests {
         state.selection = 1
         lines = F.home(state, height: 10)
         #expect(lines.count <= 9)
-        #expect(lines.line(containing: "›◐ api-server") != nil)
+        #expect(lines.line(containing: " › ◐ api-server") != nil)
         #expect(lines.line(containing: "✻ Workdeck") != nil)
         #expect(lines.line(containing: "landing       codex") == nil)
 
@@ -233,20 +293,21 @@ struct HomeScreenTests {
         for (frame, mark) in ["·", "✢", "✳", "✶", "✻", "✽", "·"].enumerated() {
             state.spinnerFrame = frame
             let row = try #require(F.home(state).line(containing: "NotesPanel"))
-            #expect(row.spans[1] == StyledSpan(mark, .working))
+            #expect(row.spans[3] == StyledSpan(mark, .working))
         }
         // Waiting and idle marks do not move.
         state.spinnerFrame = 1
-        #expect(F.home(state).line(containing: "waiting for you")?.plainText.hasPrefix(" ◐") == true)
-        #expect(F.home(state).line(containing: "idle · 12m")?.plainText.hasPrefix(" ·") == true)
+        #expect(F.home(state).line(containing: "waiting for you")?.plainText.hasPrefix("   ◐") == true)
+        #expect(F.home(state).line(containing: "idle · 12m")?.plainText.hasPrefix("   ·") == true)
     }
 
-    @Test func filterShowsInTheHeaderAndNarrowsRecentChats() {
+    @Test func filterShowsInTheHeaderAndNarrowsRecentChats() throws {
         var state = F.state()
         state.filter = "au"
         let lines = F.home(state).map(\.plainText)
         #expect(lines.contains(" Recent chats   filter: au▏"))
-        #expect(lines.filter { $0.hasPrefix(" › ") || $0.hasPrefix("   ") }.count == 1)
+        let header = try #require(lines.firstIndex { $0.hasPrefix(" Recent chats") })
+        #expect(lines[(header + 1)...].prefix { !$0.isEmpty } == [" › Migrate auth tokens      api-server    main+work   1d    open"])
         state.filter = "zzz"
         #expect(F.home(state).map(\.plainText).contains("   No chats match \"zzz\"."))
     }
@@ -274,5 +335,7 @@ struct HomeScreenTests {
         var state = F.state()
         state.commandMenu = "li"
         #expect(F.home(state).last?.plainText == " /li▏")
+        state.commandMenu = "li\u{1B}[2J\u{202E}"
+        #expect(F.home(state).last?.plainText == " /li[2J▏")
     }
 }

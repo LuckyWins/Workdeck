@@ -81,18 +81,28 @@ nonisolated enum HomeScreen {
         let macName = CLIText.sanitized(data.macName)
         let title = macName.isEmpty ? "Workdeck" : "Workdeck · " + macName
         let inside = max(0, width - 4)
-        let lines = data.limits.map { limitsLine($0, data: data, inside: inside, now: now, calendar: calendar) }
+        let widest = data.limits.map { CLIText.displayWidth(displayName(of: $0)) }.max() ?? 0
+        let nameWidth = min(max(widest, 5), 12)
+        let lines = data.limits.map {
+            limitsLine($0, data: data, nameWidth: nameWidth, inside: inside, now: now, calendar: calendar)
+        }
         return ScreenParts.box(title: title, lines: lines, width: width)
     }
 
-    /// `main    5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%`; Codex shows only the kinds it reports, a week alone
-    /// with its reset at the right. Figures older than the window they describe are dim, with their age.
-    static func limitsLine(_ block: CLILimitsBlock, data: InteractiveData, inside: Int, now: Date,
+    /// `codex` for Codex's block, otherwise the instance's name.
+    static func displayName(of block: CLILimitsBlock) -> String {
+        block.name == CLILimits.codexName ? "codex" : CLIText.sanitized(block.name)
+    }
+
+    /// `main  5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%`, the name in `nameWidth` columns; Codex shows only the kinds
+    /// it reports, a week alone with its reset at the right. Figures older than the window they describe are dim,
+    /// with their age.
+    static func limitsLine(_ block: CLILimitsBlock, data: InteractiveData, nameWidth: Int, inside: Int, now: Date,
                            calendar: Calendar) -> [StyledSpan] {
-        let isCodex = block.name == CLILimits.codexName
-        let name = CLIText.truncated(isCodex ? "codex" : CLIText.sanitized(block.name), to: 7)
-        let nameRole: StyleRole = isCodex ? .codex : ScreenParts.accountRole(block.name, instances: data.instances)
-        let head = [StyledSpan(name, nameRole), ScreenParts.spaces(7 - CLIText.displayWidth(name))]
+        let name = CLIText.truncated(displayName(of: block), to: nameWidth)
+        let nameRole: StyleRole = block.name == CLILimits.codexName
+            ? .codex : ScreenParts.accountRole(block.name, instances: data.instances)
+        let head = [StyledSpan(name, nameRole), ScreenParts.spaces(nameWidth - CLIText.displayWidth(name))]
         guard let windows = block.windows else {
             return head + [StyledSpan(" "), StyledSpan("no data yet", .dim)]
         }
@@ -148,13 +158,13 @@ nonisolated enum HomeScreen {
     }
 
     /// The columns of Recent chats at `contentWidth`: under 60 columns the age goes, under 50 the project too; the
-    /// title takes the rest, less the widest tags of the list so the columns line up.
+    /// title takes the rest, less the widest tags of the list (at most `ChatColumns.maxTags`) so the columns line up.
     static func chatColumns(contentWidth: Int, tagsWidth: Int) -> ChatColumns {
         let project: Int? = contentWidth >= 50 ? 12 : nil
         let age: Int? = contentWidth >= 60 ? 4 : nil
         let account = 10
         let fixed = 3 + (project.map { $0 + 2 } ?? 0) + 2 + account + (age.map { $0 + 2 } ?? 0)
-        let reserve = tagsWidth > 0 ? tagsWidth + 2 : 0
+        let reserve = tagsWidth > 0 ? min(tagsWidth, ChatColumns.maxTags) + 2 : 0
         return ChatColumns(title: max(1, contentWidth - fixed - reserve), project: project, account: account, age: age)
     }
 

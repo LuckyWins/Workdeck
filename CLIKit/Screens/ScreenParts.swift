@@ -2,10 +2,14 @@ import Foundation
 
 /// The columns of a chat row; a `nil` column is left out (narrow terminals drop the age, then the project).
 nonisolated struct ChatColumns: Equatable, Sendable {
+    /// The most the tags take; longer ones end in `…`, so one tagged chat cannot narrow every title much.
+    static let maxTags = 10
+
     var title: Int
     var project: Int?
     var account: Int
     var age: Int?
+    var tags = Self.maxTags
 }
 
 /// Pieces the screens share: the box, hint lines, limit figures, chat and session rows, scrolling (spec §5, §8).
@@ -98,7 +102,7 @@ nonisolated enum ScreenParts {
     static func footer(hint: StyledLine, state: InteractiveState) -> [StyledLine] {
         var lines: [StyledLine]
         if let typed = state.commandMenu {
-            lines = [StyledLine([StyledSpan(" "), StyledSpan("/" + typed), StyledSpan("▏", .accent)])]
+            lines = [StyledLine([StyledSpan(" "), StyledSpan("/" + CLIText.sanitized(typed)), StyledSpan("▏", .accent)])]
         } else {
             lines = [hint]
         }
@@ -138,12 +142,12 @@ nonisolated enum ScreenParts {
         ].filter { !$0.text.isEmpty }
     }
 
-    /// Four columns: ` 62%` (right-aligned, in the level's color), or `  – ` for a window that is not running.
+    /// A separating space, then the whole percentage right-aligned to two columns in the level's color: ` 62%`,
+    /// `  8%`, ` 100%` (one column more). A window that is not running gives `  – `, as wide as ` 62%`.
     static func percent(_ window: UsageWindow?, level: LimitsLevel) -> [StyledSpan] {
-        guard let window else { return [StyledSpan("  –", .dim), StyledSpan(" ")] }
-        let text = CLILimits.percent(window.usedPercent)
-        let digits = text.drop { $0 == " " }
-        return [spaces(text.count - digits.count), StyledSpan(String(digits) + "%", .level(level))].filter { !$0.text.isEmpty }
+        guard let window else { return [spaces(2), StyledSpan("–", .dim), spaces(1)] }
+        let digits = String(CLILimits.wholePercent(window.usedPercent))
+        return [spaces(1 + max(0, 2 - digits.count)), StyledSpan(digits + "%", .level(level))]
     }
 
     // MARK: Rows
@@ -155,8 +159,13 @@ nonisolated enum ScreenParts {
         spinnerFrames[(frame % spinnerFrames.count + spinnerFrames.count) % spinnerFrames.count]
     }
 
-    /// A live session in part 1's columns (`CLISessions.row`) within `width`, the mark animated while busy, `›` before
-    /// the selected one.
+    /// A list row's start: `›` on the selected row in column 1, so every list's rows line up.
+    static func marker(isSelected: Bool) -> [StyledSpan] {
+        [StyledSpan(" "), isSelected ? StyledSpan("›", .selected) : StyledSpan(" "), StyledSpan(" ")]
+    }
+
+    /// A live session in part 1's columns (`CLISessions.row`) within `width`, after the marker, the mark animated
+    /// while busy.
     static func sessionRow(_ session: ClaudeSession, isSelected: Bool, spinnerFrame: Int, instances: [ClaudeInstance],
                            width: Int, now: Date) -> StyledLine {
         let account = CLISessions.accountName(session)
@@ -166,9 +175,9 @@ nonisolated enum ScreenParts {
             workingMark: spinnerMark(spinnerFrame),
             accountRole: session.agent == .codex ? .codex : accountRole(account, instances: instances),
             projectRole: isSelected ? .bold : .secondary,
-            width: width - 1
+            width: width - 3
         )
-        return StyledLine([isSelected ? StyledSpan("›", .selected) : StyledSpan(" ")] + spans)
+        return StyledLine(marker(isSelected: isSelected) + spans)
     }
 
     /// `open` orange, `split` red, `no folder` dim, ` · ` between them.
@@ -186,16 +195,12 @@ nonisolated enum ScreenParts {
         return spans
     }
 
-    /// A chat: the marker (`› ` on the selected one), title, project, account, age and tags, two spaces apart, without
+    /// A chat: the marker, title, project, account, age and tags (cut to their column), two spaces apart, without
     /// trailing spaces. The selected title is bold; a chat whose folder is gone is dim, since it cannot be continued.
     static func chatRow(_ chat: ChatSummary, project: String, columns: ChatColumns, isSelected: Bool, isOpen: Bool,
                         instances: [ClaudeInstance], now: Date) -> StyledLine {
         let titleRole: StyleRole = !chat.projectExists ? .dim : (isSelected ? .bold : .plain)
-        var spans = [
-            StyledSpan(" "),
-            isSelected ? StyledSpan("›", .selected) : StyledSpan(" "),
-            StyledSpan(" "),
-        ]
+        var spans = marker(isSelected: isSelected)
         spans += fitted([StyledSpan(CLIChats.displayTitle(chat), titleRole)], to: columns.title)
         if let width = columns.project {
             spans += [spaces(2)] + fitted([StyledSpan(CLIText.sanitized(project), .secondary)], to: width)
@@ -204,7 +209,7 @@ nonisolated enum ScreenParts {
         if let width = columns.age {
             spans += [spaces(2)] + fitted([StyledSpan(CLIText.age(now.timeIntervalSince(chat.modifiedAt)), .dim)], to: width)
         }
-        let tags = tagSpans(chat, isOpen: isOpen)
+        let tags = StyledLine(tagSpans(chat, isOpen: isOpen)).cut(to: columns.tags).spans
         if !tags.isEmpty {
             spans += [spaces(2)] + tags
         }

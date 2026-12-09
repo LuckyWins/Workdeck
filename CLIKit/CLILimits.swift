@@ -93,9 +93,13 @@ enum CLILimits {
         return Int((clamped / 100 * Double(max(0, cells))).rounded())
     }
 
-    /// The whole percentage right-aligned to three columns, without `%`.
-    nonisolated static func percent(_ usedPercent: Double) -> String {
-        let text = String(Int(min(max(usedPercent, 0), 100).rounded()))
+    nonisolated private static func percent(_ usedPercent: Double) -> String {
+        let text = String(wholePercent(usedPercent))
         return String(repeating: " ", count: max(0, 3 - text.count)) + text
+    }
+
+    /// The percentage as shown: whole, from 0 to 100.
+    nonisolated static func wholePercent(_ usedPercent: Double) -> Int {
+        Int(min(max(usedPercent, 0), 100).rounded())
     }
 }
