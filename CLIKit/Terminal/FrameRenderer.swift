@@ -1,8 +1,9 @@
 import Foundation
 
 /// Draws the frame inline below the prompt and redraws it in place: only changed lines are rewritten while the
-/// width and the line count stay, otherwise the whole frame. After each draw the cursor rests on the frame's last
-/// line; no newline is ever written after it, so the frame never scrolls by itself.
+/// width and the line count stay, otherwise the whole frame. After each draw the cursor rests at the start of the
+/// frame's last line, so its row is known even after the terminal rewraps the frame; no newline is ever written
+/// after the last line, so the frame never scrolls by itself.
 nonisolated struct FrameRenderer {
     private struct Frame {
         /// The lines as written, escape codes included, so a change of style alone also counts as a change.
@@ -16,8 +17,8 @@ nonisolated struct FrameRenderer {
 
     /// The output that turns the frame on screen into `lines`. Each line is cut to `width - 1` columns, so the
     /// terminal never wraps it.
-    mutating func draw(_ lines: [Line], width: Int, mode: ColorMode) -> String {
-        guard !lines.isEmpty else { return erase() }
+    mutating func draw(_ lines: [StyledLine], width: Int, mode: ColorMode) -> String {
+        guard !lines.isEmpty else { return erase(width: width) }
         let cut = lines.map { $0.cut(to: max(0, width - 1)) }
         let frame = Frame(
             encoded: cut.map { ANSI.encode($0, mode: mode) },
@@ -25,18 +26,20 @@ nonisolated struct FrameRenderer {
             terminalWidth: width
         )
         defer { drawn = frame }
-        guard let previous = drawn else { return Self.lines(frame.encoded) }
+        guard let previous = drawn else { return Self.lines(frame.encoded) + "\r" }
         if previous.terminalWidth == width, previous.encoded.count == frame.encoded.count {
             return Self.changes(from: previous.encoded, to: frame.encoded)
         }
-        return Self.up(Self.rowsAboveCursor(previous, width: width)) + "\r" + Self.lines(frame.encoded) + Self.clearBelow
+        return Self.up(Self.rowsAboveCursor(previous, width: width)) + "\r" + Self.lines(frame.encoded)
+            + Self.clearBelow + "\r"
     }
 
-    /// The output that removes the frame and leaves the cursor where its first line began.
-    mutating func erase() -> String {
+    /// The output that removes the frame and leaves the cursor where its first line began. `width` is the
+    /// terminal's width now, which may differ from the last draw's after a resize.
+    mutating func erase(width: Int) -> String {
         guard let previous = drawn else { return "" }
         drawn = nil
-        return Self.up(Self.rowsAboveCursor(previous, width: previous.terminalWidth)) + "\r" + Self.clearBelow
+        return Self.up(Self.rowsAboveCursor(previous, width: width)) + "\r" + Self.clearBelow
     }
 
     private static let clearLine = "\u{1B}[2K"
@@ -71,15 +74,14 @@ nonisolated struct FrameRenderer {
             }
             if index < new.count - 1 { skipped += 1 }
         }
-        return output + down(skipped)
+        return output + down(skipped) + "\r"
     }
 
-    /// How far the frame's first row is above the cursor. At the drawn width each line takes one row; narrower, the
-    /// terminal rewraps each line into as many rows as it now needs, and the cursor follows the last line's end.
+    /// How far the frame's first row is above the cursor, which rests at the start of the last line. At the drawn
+    /// width each line takes one row; narrower, the terminal rewraps each line above into as many rows as it now
+    /// needs, and the last line's start stays on that line's first row.
     private static func rowsAboveCursor(_ frame: Frame, width: Int) -> Int {
         guard width > 0, width < frame.terminalWidth else { return frame.widths.count - 1 }
-        let above = frame.widths.dropLast().reduce(0) { $0 + max(1, ($1 + width - 1) / width) }
-        let last = frame.widths.last ?? 0
-        return above + max(0, last - 1) / width
+        return frame.widths.dropLast().reduce(0) { $0 + max(1, ($1 + width - 1) / width) }
     }
 }

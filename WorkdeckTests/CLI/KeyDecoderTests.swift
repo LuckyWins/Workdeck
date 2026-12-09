@@ -3,7 +3,7 @@ import Testing
 @testable import Workdeck
 
 struct KeyDecoderTests {
-    private func keys(_ bytes: [UInt8]) -> [Key] {
+    private func keys(_ bytes: [UInt8]) -> [TerminalKey] {
         var decoder = KeyDecoder()
         return decoder.feed(bytes)
     }
@@ -83,6 +83,36 @@ struct KeyDecoderTests {
         #expect(keys(Array("\u{1B}[15;2~".utf8)) == [])
         #expect(keys(Array("\u{1B}[I".utf8)) == [])
         #expect(keys(Array("\u{1B}[200~x\u{1B}[201~".utf8)) == [.character("x")])
+    }
+
+    @Test func c1AndBidirectionalControlsNeverBecomeCharacters() {
+        // CSI and NEL as two-byte C1 controls; RLO, LRI and RLM.
+        #expect(keys([0xC2, 0x9B, 0x61]) == [.character("a")])
+        #expect(keys([0xC2, 0x85]) == [])
+        #expect(keys(Array("\u{202E}\u{2066}\u{200F}b".utf8)) == [.character("b")])
+        #expect(keys(Array("é".utf8)) == [.character("é")])
+    }
+
+    @Test func ss3TakesAThirdByteOnlyWhenItIsFinal() {
+        // `ESC O` and then a whole arrow: the arrow survives.
+        #expect(keys(Array("\u{1B}O\u{1B}[A".utf8)) == [.up])
+        // `ESC O` dropped alone; what follows is decoded on its own.
+        #expect(keys(Array("\u{1B}O2P".utf8)) == [.character("2"), .character("P")])
+        var decoder = KeyDecoder()
+        #expect(decoder.feed(Array("\u{1B}O".utf8)) == [])
+        #expect(decoder.hasPendingEscape)
+        #expect(decoder.feed([0x42]) == [.down])
+    }
+
+    @Test func flushingAPartialSequenceTypesNothing() {
+        var decoder = KeyDecoder()
+        #expect(decoder.feed(Array("\u{1B}[1;".utf8)) == [])
+        #expect(decoder.hasPendingEscape)
+        #expect(decoder.flushPendingEscape() == [])
+        #expect(!decoder.hasPendingEscape)
+        #expect(decoder.feed(Array("\u{1B}O".utf8)) == [])
+        #expect(decoder.flushPendingEscape() == [])
+        #expect(decoder.feed([0x61]) == [.character("a")])
     }
 
     @Test func otherControlBytesAndInvalidUTF8AreDropped() {

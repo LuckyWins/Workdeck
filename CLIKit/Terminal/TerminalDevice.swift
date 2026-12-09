@@ -154,19 +154,19 @@ private nonisolated enum TerminalOutput {
 nonisolated enum TerminalRestore {
     static let signals: [Int32] = [SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE]
 
-    /// Saves the terminal's attributes, registers an `atexit` restore and installs the signal handlers. Call it once
-    /// before the first `enterRawMode()`; later calls do nothing.
+    /// Prepares the storage the handlers read, registers an `atexit` restore and installs the signal handlers. Call
+    /// it once when the view opens, before the first `enterRawMode()`; later calls do nothing.
+    ///
+    /// It saves no attributes itself: the ones to put back come from `arm(restoring:)`, which `SystemTerminal` calls
+    /// with the attributes from before its first raw mode, every time it enters raw mode and before it does. Nothing
+    /// reads them while disarmed, so a save here would only be overwritten, or, made after raw mode, would be raw.
     static func install() {
         guard !installed.exchange(true, ordering: .sequentiallyConsistent) else { return }
         // The handlers may not allocate or initialize anything, so every piece of storage they read is touched here,
         // before any handler exists.
         _ = armed.load(ordering: .sequentiallyConsistent)
-        _ = hasAttributes.load(ordering: .sequentiallyConsistent)
+        _ = savedAttributes
         _ = showCursorBytes.count
-        // Raw mode already on has armed the attributes from before it; the current ones would be raw.
-        if !hasAttributes.load(ordering: .sequentiallyConsistent), tcgetattr(STDIN_FILENO, savedAttributes) == 0 {
-            hasAttributes.store(true, ordering: .sequentiallyConsistent)
-        }
         atexit { TerminalRestore.restoreNow() }
         let onAlternateStack = installAlternateStack()
         for number in signals {
@@ -182,9 +182,7 @@ nonisolated enum TerminalRestore {
     /// Calls only async-signal-safe functions.
     static func restoreNow() {
         guard armed.exchange(false, ordering: .sequentiallyConsistent) else { return }
-        if hasAttributes.load(ordering: .sequentiallyConsistent) {
-            tcsetattr(STDIN_FILENO, TCSANOW, savedAttributes)
-        }
+        tcsetattr(STDIN_FILENO, TCSANOW, savedAttributes)
         TerminalOutput.writeAll(showCursorBytes.baseAddress!, count: showCursorBytes.count)
     }
 
@@ -192,7 +190,6 @@ nonisolated enum TerminalRestore {
     static func arm(restoring attributes: termios) {
         armed.store(false, ordering: .sequentiallyConsistent)
         savedAttributes.pointee = attributes
-        hasAttributes.store(true, ordering: .sequentiallyConsistent)
         armed.store(true, ordering: .sequentiallyConsistent)
     }
 
@@ -203,10 +200,9 @@ nonisolated enum TerminalRestore {
 
     private static let installed = Atomic<Bool>(false)
     private static let armed = Atomic<Bool>(false)
-    private static let hasAttributes = Atomic<Bool>(false)
     // A signal handler can run on any thread at any moment, and can neither allocate nor take a lock, so the
     // attributes and the bytes it writes live in memory allocated once by `install()` (or `arm`), never freed, and
-    // written only while `armed` is false: hence `nonisolated(unsafe)`.
+    // the attributes are written only while `armed` is false: hence `nonisolated(unsafe)`.
     private nonisolated(unsafe) static let savedAttributes = UnsafeMutablePointer<termios>.allocate(capacity: 1)
     private nonisolated(unsafe) static let showCursorBytes: UnsafeBufferPointer<UInt8> = {
         let bytes = Array(ANSI.showCursor.utf8)

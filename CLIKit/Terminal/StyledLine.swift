@@ -50,32 +50,32 @@ nonisolated enum StyleRole: Equatable, Sendable {
 }
 
 /// A run of text in one style.
-nonisolated struct Span: Equatable, Sendable {
+nonisolated struct StyledSpan: Equatable, Sendable {
     var text: String
     var role: StyleRole
 }
 
-nonisolated extension Span {
+nonisolated extension StyledSpan {
     init(_ text: String, _ role: StyleRole = .plain) {
         self.init(text: text, role: role)
     }
 }
 
 /// One row of the frame. Screens pass sanitized text (`CLIText.sanitized`); nothing here filters it.
-nonisolated struct Line: Equatable, Sendable {
-    var spans: [Span]
+nonisolated struct StyledLine: Equatable, Sendable {
+    var spans: [StyledSpan]
 
     var plainText: String {
         spans.map(\.text).joined()
     }
 
     /// The line cut to `width` terminal columns: whole spans while they fit, the span that does not ending in `…`.
-    func cut(to width: Int) -> Line {
+    func cut(to width: Int) -> StyledLine {
         guard CLIText.displayWidth(plainText) > width else { return self }
-        guard width > 0 else { return Line(spans: []) }
+        guard width > 0 else { return StyledLine(spans: []) }
         // The line is too wide, so it ends in `…` and its text gets one column less.
         let room = width - 1
-        var result: [Span] = []
+        var result: [StyledSpan] = []
         var used = 0
         for span in spans {
             let spanWidth = CLIText.displayWidth(span.text)
@@ -84,33 +84,34 @@ nonisolated struct Line: Equatable, Sendable {
                 used += spanWidth
                 continue
             }
-            result.append(Span(Self.prefix(of: span.text, fitting: room - used) + "…", span.role))
+            result.append(StyledSpan(Self.prefix(of: span.text, fitting: room - used) + "…", span.role))
             break
         }
-        return Line(spans: result)
+        return StyledLine(spans: result)
     }
 
-    /// The longest start of `text` that takes at most `width` columns; a combining mark stays with its base.
+    /// The longest start of `text` that takes at most `width` columns, in whole characters, so neither a combining
+    /// mark nor a joined emoji is split.
     private static func prefix(of text: String, fitting width: Int) -> String {
-        var result = String.UnicodeScalarView()
+        var result = ""
         var used = 0
-        for scalar in text.unicodeScalars {
-            let columns = CLIText.displayWidth(String(scalar))
+        for character in text {
+            let columns = CLIText.displayWidth(String(character))
             if used + columns > width { break }
-            result.append(scalar)
+            result.append(character)
             used += columns
         }
-        return String(result)
+        return result
     }
 }
 
-nonisolated extension Line {
-    init(_ spans: [Span]) {
+nonisolated extension StyledLine {
+    init(_ spans: [StyledSpan]) {
         self.init(spans: spans)
     }
 
     init(_ text: String, _ role: StyleRole = .plain) {
-        self.init(spans: [Span(text, role)])
+        self.init(spans: [StyledSpan(text, role)])
     }
 }
 
@@ -121,7 +122,7 @@ nonisolated enum ANSI {
     static let reset = "\u{1B}[0m"
 
     /// The line's text with each styled span wrapped in its SGR and a reset; plain spans and `.none` carry no codes.
-    static func encode(_ line: Line, mode: ColorMode) -> String {
+    static func encode(_ line: StyledLine, mode: ColorMode) -> String {
         var result = ""
         for span in line.spans where !span.text.isEmpty {
             if let parameters = parameters(for: span.role, mode: mode) {

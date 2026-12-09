@@ -4,7 +4,7 @@ import Testing
 
 struct StyledLineTests {
     private func encoded(_ role: StyleRole, _ mode: ColorMode) -> String {
-        ANSI.encode(Line("X", role), mode: mode)
+        ANSI.encode(StyledLine("X", role), mode: mode)
     }
 
     @Test func colorModeFromEnvironment() {
@@ -18,7 +18,7 @@ struct StyledLineTests {
     }
 
     @Test func encodesRolesInEachMode() {
-        let line = Line([Span("Fix ", .plain), Span("2m", .dim)])
+        let line = StyledLine([StyledSpan("Fix ", .plain), StyledSpan("2m", .dim)])
         #expect(ANSI.encode(line, mode: .none) == "Fix 2m")
         #expect(ANSI.encode(line, mode: .ansi256) == "Fix \u{1B}[38;5;245m2m\u{1B}[0m")
         #expect(ANSI.encode(line, mode: .trueColor) == "Fix \u{1B}[38;2;139;139;144m2m\u{1B}[0m")
@@ -48,24 +48,36 @@ struct StyledLineTests {
     }
 
     @Test func linesAreCutToWidth() {
-        let line = Line([Span("Fix bug", .plain), Span("  ", .plain), Span("Workdeck", .secondary)])
+        let line = StyledLine([StyledSpan("Fix bug", .plain), StyledSpan("  ", .plain), StyledSpan("Workdeck", .secondary)])
         #expect(line.cut(to: 17) == line)
         #expect(line.cut(to: 30) == line)
-        #expect(line.cut(to: 12) == Line([Span("Fix bug", .plain), Span("  ", .plain), Span("Wo…", .secondary)]))
-        #expect(line.cut(to: 9) == Line([Span("Fix bug", .plain), Span(" …", .plain)]))
+        #expect(line.cut(to: 12) == StyledLine([StyledSpan("Fix bug", .plain), StyledSpan("  ", .plain), StyledSpan("Wo…", .secondary)]))
+        #expect(line.cut(to: 9) == StyledLine([StyledSpan("Fix bug", .plain), StyledSpan(" …", .plain)]))
         // A span that fits only without room for `…` is cut too.
         #expect(line.cut(to: 8).plainText == "Fix bug…")
         #expect(line.cut(to: 1).plainText == "…")
         #expect(line.cut(to: 0).plainText == "")
     }
 
+    @Test func cutKeepsGraphemeClustersWhole() {
+        let family = "👨\u{200D}👩\u{200D}👧"
+        #expect(StyledLine([StyledSpan("ab\(family)xyz", .plain)]).cut(to: 5).plainText == "ab…")
+        let accents = "e\u{301}e\u{301}e\u{301}e\u{301}"
+        #expect(StyledLine([StyledSpan(accents, .plain)]).cut(to: 3).plainText == "e\u{301}e\u{301}…")
+        // Flags are never split into lone regional indicators, whatever width the locale gives them.
+        let flags = StyledLine([StyledSpan("🇫🇷🇩🇪🇮🇹", .plain)]).cut(to: 5).plainText
+        #expect(flags.hasSuffix("…"))
+        #expect(CLIText.displayWidth(flags) <= 5)
+        #expect(flags.dropLast().allSatisfy { ["🇫🇷", "🇩🇪", "🇮🇹"].contains($0) })
+    }
+
     @Test func wideTitleIsCutByDisplayWidth() {
-        let cut = Line([Span("日本語のタイトル", .plain)]).cut(to: 9)
+        let cut = StyledLine([StyledSpan("日本語のタイトル", .plain)]).cut(to: 9)
         #expect(cut.plainText == "日本語の…")
         #expect(CLIText.displayWidth(cut.plainText) == 9)
-        #expect(Line([Span("日本語のタイトル", .plain)]).cut(to: 16).plainText == "日本語のタイトル")
+        #expect(StyledLine([StyledSpan("日本語のタイトル", .plain)]).cut(to: 16).plainText == "日本語のタイトル")
         for width in 1...16 {
-            #expect(CLIText.displayWidth(Line([Span("ab", .dim), Span("日本語のタイトル", .plain)]).cut(to: width).plainText) <= width)
+            #expect(CLIText.displayWidth(StyledLine([StyledSpan("ab", .dim), StyledSpan("日本語のタイトル", .plain)]).cut(to: width).plainText) <= width)
         }
     }
 }

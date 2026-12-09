@@ -1,7 +1,7 @@
 import Foundation
 
 /// A key the view understands (spec §5).
-nonisolated enum Key: Equatable, Sendable {
+nonisolated enum TerminalKey: Equatable, Sendable {
     case character(Character)
     case enter
     case escape
@@ -31,16 +31,18 @@ nonisolated struct KeyDecoder {
         pending.first == Self.escapeByte
     }
 
-    mutating func feed(_ bytes: [UInt8]) -> [Key] {
+    mutating func feed(_ bytes: [UInt8]) -> [TerminalKey] {
         pending += bytes
         return decodePending()
     }
 
-    /// The waiting Escape as a key, then whatever followed it decoded as ordinary input.
-    mutating func flushPendingEscape() -> [Key] {
+    /// The waiting Escape as a key. A sequence cut short (`ESC [ 1 ;`) is dropped whole, so it types nothing.
+    mutating func flushPendingEscape() -> [TerminalKey] {
         guard hasPendingEscape else { return [] }
-        pending.removeFirst()
-        return [.escape] + decodePending()
+        // Whatever waits behind an Escape belongs to its unfinished sequence: `decodePending` stops only there.
+        let isLoneEscape = pending.count == 1
+        pending.removeAll()
+        return isLoneEscape ? [.escape] : []
     }
 
     private static let escapeByte: UInt8 = 0x1B
@@ -49,13 +51,13 @@ nonisolated struct KeyDecoder {
 
     private enum Step {
         /// The key, if any, and how many bytes it used.
-        case decoded(Key?, length: Int)
+        case decoded(TerminalKey?, length: Int)
         /// The bytes so far start something longer.
         case incomplete
     }
 
-    private mutating func decodePending() -> [Key] {
-        var keys: [Key] = []
+    private mutating func decodePending() -> [TerminalKey] {
+        var keys: [TerminalKey] = []
         var index = 0
         while index < pending.count {
             switch Self.step(pending[index...]) {
@@ -94,7 +96,9 @@ nonisolated struct KeyDecoder {
             return controlSequence(bytes)
         case UInt8(ascii: "O"):
             guard bytes.count > 2 else { return .incomplete }
-            let key: Key? = switch bytes[start + 2] {
+            // Not followed by a final byte: drop `ESC O` alone and decode what follows on its own.
+            guard (0x40...0x7E).contains(bytes[start + 2]) else { return .decoded(nil, length: 2) }
+            let key: TerminalKey? = switch bytes[start + 2] {
             case UInt8(ascii: "A"): .up
             case UInt8(ascii: "B"): .down
             case UInt8(ascii: "C"): .right
@@ -131,7 +135,7 @@ nonisolated struct KeyDecoder {
         return bytes.count > longestSequence ? .decoded(nil, length: bytes.count) : .incomplete
     }
 
-    private static func controlKey(final: UInt8, parameters: String) -> Key? {
+    private static func controlKey(final: UInt8, parameters: String) -> TerminalKey? {
         switch final {
         case UInt8(ascii: "A"): return .up
         case UInt8(ascii: "B"): return .down
@@ -152,7 +156,8 @@ nonisolated struct KeyDecoder {
         }
     }
 
-    /// One UTF-8 encoded scalar; a byte that cannot start or continue one is dropped.
+    /// One UTF-8 encoded scalar; a byte that cannot start or continue one is dropped, and so is a scalar
+    /// `CLIText.sanitized` drops (C1 and bidirectional controls), which never becomes a character.
     private static func character(_ bytes: ArraySlice<UInt8>) -> Step {
         let start = bytes.startIndex
         let length = switch bytes[start] {
@@ -167,9 +172,10 @@ nonisolated struct KeyDecoder {
             guard start + offset < bytes.endIndex else { return .incomplete }
             guard (0x80...0xBF).contains(bytes[start + offset]) else { return .decoded(nil, length: 1) }
         }
-        guard let text = String(validating: bytes[start..<(start + length)], as: UTF8.self),
-              let scalar = text.unicodeScalars.first
-        else { return .decoded(nil, length: 1) }
-        return .decoded(.character(Character(scalar)), length: length)
+        guard let text = String(validating: bytes[start..<(start + length)], as: UTF8.self) else {
+            return .decoded(nil, length: 1)
+        }
+        let kept = CLIText.sanitized(text)
+        return .decoded(kept.isEmpty ? nil : .character(Character(kept)), length: length)
     }
 }
