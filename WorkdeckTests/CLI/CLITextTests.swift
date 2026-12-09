@@ -16,6 +16,32 @@ struct CLITextTests {
         #expect(CLIText.truncated("Migrate auth tokens", to: 10) == "Migrate a…")
     }
 
+    @Test func sanitizedDropsDeleteAndC1() {
+        #expect(CLIText.sanitized("a\u{7F}b\u{80}c") == "abc")
+    }
+
+    @Test func sanitizedDropsBidirectionalControlsAndBreaksLines() {
+        #expect(CLIText.sanitized("a\u{202E}b\u{2066}c\u{200F}d") == "abcd")
+        #expect(CLIText.sanitized("a\u{2028}b\u{2029}c") == "a b c")
+    }
+
+    @Test func truncatedNeverExceedsTheWidthOfWideText() {
+        for width in 1...9 {
+            #expect(CLIText.displayWidth(CLIText.truncated("日本語のタイトル", to: width)) <= width)
+        }
+    }
+
+    @Test func truncatedKeepsACombiningMarkWithItsBase() {
+        let text = "e\u{301}e\u{301}e\u{301}e\u{301}e\u{301}"
+        let cut = CLIText.truncated(text, to: 4)
+        #expect(cut == "e\u{301}e\u{301}e\u{301}…")
+        #expect(CLIText.displayWidth(cut) == 4)
+    }
+
+    @Test func paddedUsesDisplayWidth() {
+        #expect(CLIText.padded("日本", to: 6) == "日本  ")
+    }
+
     @Test func ages() {
         #expect(CLIText.age(30) == "now")
         #expect(CLIText.age(12 * 60) == "12m")

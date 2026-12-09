@@ -1,5 +1,11 @@
-import Darwin
 import Foundation
+
+// Swift's Darwin module does not expose the xlocale functions, so the two the width needs are bound by name.
+// `locale_t` is a pointer; LC_CTYPE_MASK is `1 << 1` (`_locale_posix2008.h`).
+@_silgen_name("newlocale")
+private nonisolated func c_newlocale(_ mask: Int32, _ name: UnsafePointer<CChar>, _ base: OpaquePointer?) -> OpaquePointer?
+@_silgen_name("wcwidth_l")
+private nonisolated func c_wcwidth_l(_ character: Int32, _ locale: OpaquePointer) -> Int32
 
 /// Text helpers every command prints with: control characters out, widths in terminal columns.
 nonisolated enum CLIText {
@@ -9,9 +15,12 @@ nonisolated enum CLIText {
         var result = String.UnicodeScalarView()
         for scalar in text.unicodeScalars {
             switch scalar.value {
-            case 0x09, 0x0A:
+            case 0x09, 0x0A, 0x2028, 0x2029:
                 result.append(" ")
             case 0x00...0x1F, 0x7F, 0x80...0x9F:
+                continue
+            // Bidirectional controls would reorder the line.
+            case 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069:
                 continue
             default:
                 result.append(scalar)
@@ -54,11 +63,16 @@ nonisolated enum CLIText {
         return "\(Int(seconds / 86400))d"
     }
 
-    /// `wcwidth` answers -1 for anything beyond ASCII in the default "C" locale, so a UTF-8 one is set once.
-    private static let utf8Locale: Void = { _ = setlocale(LC_CTYPE, "en_US.UTF-8") }()
+    /// `wcwidth` answers -1 for anything beyond ASCII in the default "C" locale, so it is asked through a private
+    /// UTF-8 locale object; the process's own locale stays as it is. `nil` when the system has no such locale.
+    private nonisolated(unsafe) static let utf8Locale: OpaquePointer? = c_newlocale(1 << 1, "en_US.UTF-8", nil)
 
     private static func width(of scalar: Unicode.Scalar) -> Int {
-        _ = utf8Locale
-        return max(0, Int(wcwidth(wchar_t(scalar.value))))
+        if let locale = utf8Locale {
+            return max(0, Int(c_wcwidth_l(Int32(scalar.value), locale)))
+        }
+        // No locale: every printable scalar takes one column, a combining mark none.
+        if scalar.properties.generalCategory == .nonspacingMark || scalar.value < 0x20 { return 0 }
+        return 1
     }
 }
