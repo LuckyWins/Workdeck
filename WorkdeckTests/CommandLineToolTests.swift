@@ -44,6 +44,11 @@ struct CommandLineToolTests {
         #expect(try Data(contentsOf: l.linkURL) == Data("mine".utf8))
     }
 
+    @Test func linkErrorHasARealDescription() {
+        let error: Error = CommandLineToolLinkError(message: "left as it is")
+        #expect(error.localizedDescription == "left as it is")
+    }
+
     @Test func linkElsewhereIsForeign() throws {
         let l = try link()
         try FileManager.default.createDirectory(at: l.linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)

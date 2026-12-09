@@ -9,8 +9,9 @@ nonisolated enum CommandLineToolLinkStatus: Equatable {
     case foreignFile
 }
 
-nonisolated struct CommandLineToolLinkError: Error, Equatable {
+nonisolated struct CommandLineToolLinkError: LocalizedError, Equatable {
     var message: String
+    var errorDescription: String? { message }
 }
 
 /// The symbolic link `~/.local/bin/workdeck` to the `workdeck` command embedded in the app.
