@@ -41,7 +41,12 @@ final class SystemTerminal: TerminalDevice {
                 },
                 setAttributes: { attributes in
                     var attributes = attributes
-                    return tcsetattr(STDIN_FILENO, TCSANOW, &attributes) == 0
+                    // In a background job (`bg` while `claude` was suspended) this stops on `SIGTTOU` until `fg`,
+                    // then fails with `EINTR`; the second try succeeds.
+                    while tcsetattr(STDIN_FILENO, TCSANOW, &attributes) != 0 {
+                        guard errno == EINTR else { return false }
+                    }
+                    return true
                 },
                 flushInput: { _ = tcflush(STDIN_FILENO, TCIFLUSH) },
                 write: { text in TerminalOutput.writeAll(Array(text.utf8)) },

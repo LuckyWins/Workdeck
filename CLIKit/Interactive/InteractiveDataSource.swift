@@ -15,7 +15,7 @@ struct InteractiveDataSource {
     func load(_ environment: CLIEnvironment) async -> InteractiveData {
         let chats = await self.chats(environment)
         return InteractiveData(
-            macName: environment.macName,
+            macName: environment.macName(),
             instances: chats.instances,
             chats: chats.chats,
             sessions: sessions(environment),

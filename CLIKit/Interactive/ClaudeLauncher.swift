@@ -10,10 +10,10 @@ protocol ClaudeLaunching {
 /// Starts the command as a child of `workdeck` with its standard input, output, error and environment, and blocks
 /// until it ends, so nothing of the view runs meanwhile and every key goes to the child.
 ///
-/// The child starts in `workdeck`'s process group. The interactive login zsh it runs then moves `claude` into a group
-/// of its own and gives it the terminal; it does not give the terminal back, so `workdeck` takes it back when the child
-/// ends (otherwise its next `tcsetattr` would stop it). Ctrl-Z in `claude` suspends `workdeck` too, as it would any
-/// job, and `fg` brings both back.
+/// The child starts in `workdeck`'s process group with only descriptors 0, 1 and 2. The interactive login zsh it runs
+/// then moves `claude` into a group of its own and gives it the terminal; it does not give the terminal back, so
+/// `workdeck` takes it back when the child ends (otherwise its next `tcsetattr` would stop it). Ctrl-Z in `claude`
+/// suspends `workdeck` too, as it would any job: `fg` brings both back, `bg` leaves the terminal with the shell.
 struct HereLauncher: ClaudeLaunching {
     func run(_ arguments: [String]) -> Int32 {
         guard let path = arguments.first else { return 127 }
@@ -43,16 +43,16 @@ struct HereLauncher: ClaudeLaunching {
                 break
             }
             guard Self.isStopped(status) else { break }
-            Self.suspendWith(child, wasForeground: wasForeground)
+            Self.suspendWith(child)
         }
-        if wasForeground {
+        if wasForeground, Self.childHoldsTerminal(child) {
             Self.giveTerminal(to: ownGroup)
         }
         return Self.exitStatus(status)
     }
 
     /// `posix_spawn` with the default actions for the signals `workdeck` ignores and an empty signal mask, since a
-    /// child inherits both.
+    /// child inherits both, and with every descriptor but standard input, output and error closed.
     private static func spawn(_ path: String, _ arguments: [String]) -> pid_t? {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
@@ -66,25 +66,42 @@ struct HereLauncher: ClaudeLaunching {
         sigemptyset(&mask)
         posix_spawnattr_setsigdefault(&attributes, &defaults)
         posix_spawnattr_setsigmask(&attributes, &mask)
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        for descriptor in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] {
+            posix_spawn_file_actions_addinherit_np(&actions, descriptor)
+        }
 
         let argv = arguments.map { strdup($0) } + [nil]
         defer { argv.forEach { free($0) } }
         var child: pid_t = 0
-        guard posix_spawn(&child, path, nil, &attributes, argv, environ) == 0 else { return nil }
+        guard posix_spawn(&child, path, &actions, &attributes, argv, environ) == 0 else { return nil }
         return child
     }
 
     /// The stopped child's job is `workdeck`'s too: stop `workdeck`'s process group, as Ctrl-Z would have, so the
-    /// user's shell takes the terminal. When it continues (`fg`), hand the terminal back to the child and continue it.
-    /// Without a shell that does job control, the system discards the stop and the child just continues.
-    private static func suspendWith(_ child: pid_t, wasForeground: Bool) {
+    /// user's shell takes the terminal, then continue the child once `workdeck` continues. Only `fg` (the terminal is
+    /// `workdeck`'s again) hands the terminal to the child; after `bg` it stays with the shell, and the child stops
+    /// again when it touches the terminal, which brings this back. Without a shell that does job control, the system
+    /// discards the stop and the child just continues.
+    private static func suspendWith(_ child: pid_t) {
         let childGroup = getpgid(child)
         kill(0, SIGTSTP)
-        if wasForeground, childGroup > 0 {
+        if childGroup > 0, tcgetpgrp(STDIN_FILENO) == getpgrp() {
             giveTerminal(to: childGroup)
         }
         kill(childGroup > 0 ? -childGroup : child, SIGCONT)
+    }
+
+    /// Whether the terminal is still the ended child's: its foreground group is the child's own (zsh names the group
+    /// after itself, and it execs `claude` in the same process) or a group with no process left. When the user's shell
+    /// holds it (`workdeck` went on in the background after `bg`), `workdeck` must not take it.
+    private static func childHoldsTerminal(_ child: pid_t) -> Bool {
+        let group = tcgetpgrp(STDIN_FILENO)
+        guard group > 0, group != getpgrp() else { return false }
+        return group == child || (kill(-group, 0) == -1 && errno == ESRCH)
     }
 
     /// Makes `group` the terminal's foreground group. Blocking `SIGTTOU` lets a background process do it, as shells do.

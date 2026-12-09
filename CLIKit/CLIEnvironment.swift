@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import SystemConfiguration
 
 /// Everything `workdeck` reads from the Mac, gathered in one place so tests can point it at temporary folders.
 struct CLIEnvironment {
@@ -19,8 +20,8 @@ struct CLIEnvironment {
     var isTerminal: Bool
     /// The process's environment variables (`TERM`, `COLORTERM`, `NO_COLOR` pick the view's colors).
     var variables: [String: String]
-    /// The Mac's name for the view's title: its host name without `.local`.
-    var macName: String
+    /// The Mac's name for the view's title, asked only when the view loads its data.
+    var macName: () -> String
 
     static func standard() -> CLIEnvironment {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -36,12 +37,23 @@ struct CLIEnvironment {
             now: { Date() },
             isTerminal: isatty(STDOUT_FILENO) == 1,
             variables: ProcessInfo.processInfo.environment,
-            macName: macName(fromHostName: ProcessInfo.processInfo.hostName)
+            macName: localMacName
         )
     }
 
-    /// "mac-mini.local" → "mac-mini".
+    /// The Mac's local host name ("mac-mini", as Bonjour announces it), read from the system's configuration without
+    /// asking a resolver, so it never waits on DNS; the kernel's host name otherwise.
+    nonisolated static func localMacName() -> String {
+        if let name = SCDynamicStoreCopyLocalHostName(nil) as String?, !name.isEmpty {
+            return macName(fromHostName: name)
+        }
+        var buffer = [CChar](repeating: 0, count: Int(MAXHOSTNAMELEN) + 1)
+        guard gethostname(&buffer, buffer.count - 1) == 0 else { return "" }
+        return macName(fromHostName: buffer.withUnsafeBufferPointer { String(cString: $0.baseAddress!) })
+    }
+
+    /// The name before the first dot: "mac-mini.local" and "mac-mini.example.com" → "mac-mini".
     nonisolated static func macName(fromHostName hostName: String) -> String {
-        hostName.hasSuffix(".local") ? String(hostName.dropLast(".local".count)) : hostName
+        String(hostName.prefix { $0 != "." })
     }
 }

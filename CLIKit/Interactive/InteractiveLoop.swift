@@ -182,9 +182,8 @@ final class InteractiveLoop {
         self.renderer = renderer
         isRunningEffect = false
         markLoaded()
-        // `claude` erased the frame and the window may have changed size meanwhile.
+        // `claude` erased the frame; the next draw starts a new one (the runner has set the new height).
         drawn = nil
-        self.state.viewHeight = terminal.size.rows
         if !keepsTerminal {
             exitCode = 1
             quit()

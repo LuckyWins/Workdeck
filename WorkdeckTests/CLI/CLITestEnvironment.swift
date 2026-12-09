@@ -19,7 +19,7 @@ extension CLIEnvironment {
             now: { fixedNow },
             isTerminal: true,
             variables: ["TERM": "xterm-256color"],
-            macName: "mac-mini"
+            macName: { "mac-mini" }
         )
     }
 }

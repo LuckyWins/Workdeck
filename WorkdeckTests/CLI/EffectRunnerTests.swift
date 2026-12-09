@@ -7,6 +7,7 @@ import Testing
 private final class FakeTerminal: TerminalDevice {
     var events: [String] = []
     var refusesRawMode = false
+    var rows = 24
 
     func enterRawMode() throws {
         events.append("raw")
@@ -16,7 +17,7 @@ private final class FakeTerminal: TerminalDevice {
     func restore() { events.append("restore") }
     func flushInput() { events.append("flush") }
     func write(_ text: String) { events.append("write " + text) }
-    var size: (columns: Int, rows: Int) { (80, 24) }
+    var size: (columns: Int, rows: Int) { (80, rows) }
 }
 
 /// Records the arguments instead of starting anything; `whileRunning` looks at the disk as `claude` would see it.
@@ -25,6 +26,7 @@ private final class FakeLauncher: ClaudeLaunching {
     let terminal: FakeTerminal
     var launched: [[String]] = []
     var whileRunning: () -> Void = {}
+    var status: Int32 = 0
 
     init(terminal: FakeTerminal) {
         self.terminal = terminal
@@ -34,7 +36,7 @@ private final class FakeLauncher: ClaudeLaunching {
         launched.append(arguments)
         terminal.events.append("launch")
         whileRunning()
-        return 0
+        return status
     }
 }
 
@@ -103,7 +105,7 @@ struct EffectRunnerTests {
         state.data.chats = []
         await perform(.continueChat(chat, "main"), &state)
         #expect(launcher.launched == [try arguments(main)])
-        #expect(terminal.events == [erase, "restore", "launch", freshLine, "raw", "flush", "write \u{1B}[?25l"])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
         #expect(state.message == nil)
         #expect(state.data.chats.map(\.id) == ["c1"])
@@ -236,7 +238,7 @@ struct EffectRunnerTests {
         var state = await loadedState()
         await perform(.newChat(project, "work"), &state)
         #expect(launcher.launched == [try arguments(work, resuming: nil)])
-        #expect(terminal.events == [erase, "restore", "launch", freshLine, "raw", "flush", "write \u{1B}[?25l"])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
     }
 
@@ -258,6 +260,37 @@ struct EffectRunnerTests {
         #expect(state.isLaunching == false)
     }
 
+    @Test func claudeMissingFromThePathIsSaid() async throws {
+        var state = await loadedState()
+        launcher.status = 127
+        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        #expect(state.message == StyledLine("claude wasn't found in your login shell's PATH.", .error))
+        #expect(state.isLaunching == false)
+
+        // Any other status says nothing (the next key clears a message, as here).
+        state.message = nil
+        launcher.status = 1
+        await perform(.newChat(project, "main"), &state)
+        #expect(state.message == nil)
+    }
+
+    /// A window resized while `claude` ran: the reload already sees the new height, so scrolling screens stop at
+    /// their last row for it.
+    @Test func theNewHeightCountsBeforeTheReload() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        state.viewHeight = 8
+        _ = InteractiveModel.runCommand("help", &state)
+        let short = InteractiveModel.itemKeys(state).count
+        state.selection = short - 1
+        terminal.rows = 40
+        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        #expect(state.viewHeight == 40)
+        let tall = InteractiveModel.itemKeys(state).count
+        #expect(tall < short)
+        #expect(state.selection == tall - 1)
+    }
+
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {
         var state = await loadedState()
         terminal.refusesRawMode = true
@@ -272,7 +305,7 @@ struct EffectRunnerTests {
 struct InteractiveDataSourceTests {
     @Test func loadsEverythingTheViewShows() async throws {
         var environment = CLIEnvironment.test()
-        environment.macName = CLIEnvironment.macName(fromHostName: "studio.local")
+        environment.macName = { "studio" }
         _ = try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).add("work")
         let folder = environment.home.appending(path: ".claude/projects/-project")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -287,7 +320,17 @@ struct InteractiveDataSourceTests {
         #expect(data.thresholds == [70, 95])
         #expect(data.sessions.isEmpty)
         #expect(data.limits.map(\.name) == ["main", "work"])
+    }
+
+    /// The name before the first dot, without asking a resolver.
+    @Test func macNameIsTheLocalHostNameAlone() {
+        #expect(CLIEnvironment.macName(fromHostName: "mac-mini.local") == "mac-mini")
+        #expect(CLIEnvironment.macName(fromHostName: "studio.corp.example.com") == "studio")
         #expect(CLIEnvironment.macName(fromHostName: "mac-mini") == "mac-mini")
+        #expect(CLIEnvironment.macName(fromHostName: "") == "")
+        let local = CLIEnvironment.localMacName()
+        #expect(!local.isEmpty)
+        #expect(!local.contains("."))
     }
 }
 
@@ -308,5 +351,20 @@ struct HereLauncherTests {
         sigaction(SIGINT, nil, &current)
         // `SIG_IGN` is the handler 1.
         #expect(unsafeBitCast(current.__sigaction_u.__sa_handler, to: Int.self) != 1)
+    }
+
+    /// Only standard input, output and error reach the child: an open descriptor of the parent does not.
+    @Test func childGetsOnlyTheStandardDescriptors() throws {
+        let file = open("/dev/null", O_RDONLY)
+        // At or above 200, clear of anything the test host uses; `F_DUPFD` leaves it open across `exec`.
+        let descriptor = fcntl(file, F_DUPFD, 200)
+        close(file)
+        defer { close(descriptor) }
+        try #require(descriptor >= 200)
+        #expect(fcntl(descriptor, F_GETFD) & FD_CLOEXEC == 0)
+        #expect(HereLauncher().run(["/bin/test", "-e", "/dev/fd/\(descriptor)"]) == 1)
+        for standard in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] where fcntl(standard, F_GETFD) != -1 {
+            #expect(HereLauncher().run(["/bin/test", "-e", "/dev/fd/\(standard)"]) == 0)
+        }
     }
 }

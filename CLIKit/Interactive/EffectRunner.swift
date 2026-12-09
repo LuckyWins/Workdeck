@@ -30,14 +30,14 @@ final class EffectRunner {
             state.isLaunching = false
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
-            case .success(let arguments): keepsTerminal = runHere(arguments, renderer: &renderer)
+            case .success(let arguments): keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
             case .failure(let error): state.message = StyledLine(error.message, .error)
             }
         case .newChat(let folder, let account):
             state.isLaunching = false
             guard let target = instance(account, &state) else { break }
             switch ChatLaunch.newChat(folder: folder, target: target) {
-            case .success(let arguments): keepsTerminal = runHere(arguments, renderer: &renderer)
+            case .success(let arguments): keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
             case .failure(let error): state.message = StyledLine(error.message, .error)
             }
         case .link(let chat, let account):
@@ -54,26 +54,33 @@ final class EffectRunner {
             break
         }
         state.now = environment.now()
+        // The window may have changed size while `claude` ran: scrolling screens stop at their last row for this one.
+        state.viewHeight = terminal.size.rows
         InteractiveModel.replaceData(await dataSource.load(environment), &state)
         return keepsTerminal
     }
 
     /// Hands the terminal to `claude` with the frame erased and the terminal as it was before the view, then takes it
-    /// back on a fresh line, dropping the keys typed for `claude` that it did not read.
-    private func runHere(_ arguments: [String], renderer: inout FrameRenderer) -> Bool {
+    /// back on a fresh line, dropping the keys typed for `claude` that it did not read. The login shell's status 127
+    /// means it did not find `claude`.
+    private func runHere(_ arguments: [String], state: inout InteractiveState, renderer: inout FrameRenderer) -> Bool {
         terminal.write(renderer.erase(width: terminal.size.columns))
         terminal.restore()
-        _ = launcher.run(arguments)
-        terminal.write(Self.freshLine(columns: terminal.size.columns))
-        do {
-            try terminal.enterRawMode()
-        } catch {
-            return false
+        if launcher.run(arguments) == Self.commandNotFound {
+            state.message = StyledLine("claude wasn't found in your login shell's PATH.", .error)
         }
+        // Raw mode first: in a job sent to the background meanwhile it waits for `fg`, so nothing is written over
+        // the shell's prompt.
+        let isRaw = (try? terminal.enterRawMode()) != nil
+        terminal.write(Self.freshLine(columns: terminal.size.columns))
+        guard isRaw else { return false }
         terminal.flushInput()
         terminal.write(ANSI.hideCursor)
         return true
     }
+
+    /// The status a shell gives for a command it cannot find (and `HereLauncher` when it cannot start the shell).
+    nonisolated static let commandNotFound: Int32 = 127
 
     /// Puts the cursor at the start of an empty line wherever `claude` left it, as zsh does before its prompt: a row of
     /// spaces as wide as the terminal wraps to the next line only when the cursor was not at a line's start; then `\r`
