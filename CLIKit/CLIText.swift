@@ -1,12 +1,5 @@
 import Foundation
 
-// Swift's Darwin module does not expose the xlocale functions, so the two the width needs are bound by name.
-// `locale_t` is a pointer; LC_CTYPE_MASK is `1 << 1` (`_locale_posix2008.h`).
-@_silgen_name("newlocale")
-private nonisolated func c_newlocale(_ mask: Int32, _ name: UnsafePointer<CChar>, _ base: OpaquePointer?) -> OpaquePointer?
-@_silgen_name("wcwidth_l")
-private nonisolated func c_wcwidth_l(_ character: Int32, _ locale: OpaquePointer) -> Int32
-
 /// Text helpers every command prints with: control characters out, widths in terminal columns.
 nonisolated enum CLIText {
     /// Drops control characters, so text from a session or a chat cannot move the cursor or set the title;
@@ -63,13 +56,25 @@ nonisolated enum CLIText {
         return "\(Int(seconds / 86400))d"
     }
 
-    /// `wcwidth` answers -1 for anything beyond ASCII in the default "C" locale, so it is asked through a private
-    /// UTF-8 locale object; the process's own locale stays as it is. `nil` when the system has no such locale.
-    private nonisolated(unsafe) static let utf8Locale: OpaquePointer? = c_newlocale(1 << 1, "en_US.UTF-8", nil)
+    /// Swift's Darwin module does not export the xlocale functions, so `newlocale` and `wcwidth_l` are looked up
+    /// once (RTLD_DEFAULT is -2). `wcwidth` answers -1 for anything beyond ASCII in the default "C" locale, so the
+    /// width is asked through a private UTF-8 locale object and the process's own locale stays as it is.
+    /// `nil` when a symbol or the locale is missing. `locale_t` is a pointer; LC_CTYPE_MASK is `1 << 1`
+    /// (`_locale_posix2008.h`).
+    private typealias WidthFunction = @convention(c) (Int32, OpaquePointer?) -> Int32
+    private typealias NewLocaleFunction = @convention(c) (Int32, UnsafePointer<CChar>?, OpaquePointer?) -> OpaquePointer?
+
+    private nonisolated(unsafe) static let widthQuery: (function: WidthFunction, locale: OpaquePointer)? = {
+        let handle = UnsafeMutableRawPointer(bitPattern: -2)
+        guard let newlocaleSymbol = dlsym(handle, "newlocale"), let widthSymbol = dlsym(handle, "wcwidth_l") else { return nil }
+        let newlocale = unsafeBitCast(newlocaleSymbol, to: NewLocaleFunction.self)
+        guard let locale = newlocale(1 << 1, "en_US.UTF-8", nil) else { return nil }
+        return (unsafeBitCast(widthSymbol, to: WidthFunction.self), locale)
+    }()
 
     private static func width(of scalar: Unicode.Scalar) -> Int {
-        if let locale = utf8Locale {
-            return max(0, Int(c_wcwidth_l(Int32(scalar.value), locale)))
+        if let query = widthQuery {
+            return max(0, Int(query.function(Int32(scalar.value), query.locale)))
         }
         // No locale: every printable scalar takes one column, a combining mark none.
         if scalar.properties.generalCategory == .nonspacingMark || scalar.value < 0x20 { return 0 }
