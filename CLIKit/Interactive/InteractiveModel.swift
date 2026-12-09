@@ -23,6 +23,8 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): return handlePicker(key, picker, &state)
         case .chats: return handleChats(key, &state)
         case .actions(let chat): return handleActions(key, chat, &state)
+        case .confirm(let confirmation): return handleConfirm(key, confirmation, &state)
+        case .newChat: return handleNewChat(key, &state)
         default: return handleOther(key, &state)
         }
     }
@@ -39,7 +41,10 @@ nonisolated enum InteractiveModel {
                       calendar: Calendar = .current) -> [StyledLine] {
         let lines: [StyledLine] = switch state.screen {
         case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
-        case .note(let text): noteLines(text, state: state)
+        case .note(let text): DialogScreens.noteLines(text, state: state)
+        case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width)
+        case .confirm(let confirmation): DialogScreens.confirmationLines(state, confirmation: confirmation, width: width)
+        case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
         default: placeholderLines(state)
@@ -57,6 +62,8 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
         case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
         case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
+        case .confirm: DialogScreens.confirmChoices.indices.map { "confirm:\($0)" }
+        case .newChat: NewChatScreen.rows(state).map(\.key)
         default: []
         }
     }
@@ -115,10 +122,9 @@ nonisolated enum InteractiveModel {
         state.selection = max(0, min(state.selection + delta, count - 1))
     }
 
-    /// ⏎ on a chat: continues it with its Default Account or owner. The one place Task 5 routes through the
-    /// open-chat confirmation.
+    /// ⏎ on a chat: continues it with its Default Account or owner, after the open-chat warning when it applies.
     private static func open(_ chat: ChatSummary, _ state: inout InteractiveState) -> [InteractiveEffect] {
-        launch(.continueChat(chat, defaultAccount(for: chat, data: state.data)), &state)
+        ContinueFlow.start(chat, target: ContinueFlow.defaultTarget(for: chat, data: state.data), state: &state)
     }
 
     /// Marks the launch so the next ⏎ is ignored until the loop has run `claude`.
@@ -181,14 +187,6 @@ nonisolated enum InteractiveModel {
         return first + "\nIts chat can be continued, but not while it is open there."
     }
 
-    /// The project's Default Account while it names an instance, otherwise the chat's owner (spec §5.4).
-    static func defaultAccount(for chat: ChatSummary, data: InteractiveData) -> String {
-        if let account = data.defaultAccounts[chat.projectDirectoryName], data.instances.contains(where: { $0.name == account }) {
-            return account
-        }
-        return chat.owner
-    }
-
     // MARK: Command menu
 
     private static func handleCommandMenu(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
@@ -226,13 +224,54 @@ nonisolated enum InteractiveModel {
     private static func choose(_ index: Int, in picker: AccountPicker, _ state: inout InteractiveState) -> [InteractiveEffect] {
         guard picker.choices.indices.contains(index) else { return [] }
         let account = picker.choices[index]
-        pop(&state)
+        popFlow(&state)
         switch picker.purpose {
-        case .continueChat(let chat): return launch(.continueChat(chat, account), &state)
+        case .continueChat(let chat): return ContinueFlow.start(chat, target: account, state: &state)
         case .newChat(let folder, _): return launch(.newChat(folder, account), &state)
         case .link(let chat): return [.link(chat, account)]
         case .unlink(let chat): return [.unlink(chat, account)]
         }
+    }
+
+    /// Closes the picker and the Actions screen it came from, back to the screen the flow started on.
+    private static func popFlow(_ state: inout InteractiveState) {
+        pop(&state)
+        if case .actions = state.screen { pop(&state) }
+    }
+
+    // MARK: Open-chat warning
+
+    private static func handleConfirm(_ key: TerminalKey, _ confirmation: Confirmation,
+                                      _ state: inout InteractiveState) -> [InteractiveEffect] {
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .enter: return confirm(state.selection, confirmation, &state)
+        case .character(let character):
+            if let digit = character.wholeNumberValue, character.isASCII, digit >= 1 {
+                return confirm(digit - 1, confirmation, &state)
+            }
+        case .escape: pop(&state)
+        default: break
+        }
+        return []
+    }
+
+    /// Choice 0 continues anyway, the last cancels.
+    private static func confirm(_ index: Int, _ confirmation: Confirmation, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard DialogScreens.confirmChoices.indices.contains(index) else { return [] }
+        pop(&state)
+        guard index == 0 else { return [] }
+        return ContinueFlow.launch(confirmation.chat, target: confirmation.target, state: &state)
+    }
+
+    // MARK: New chat
+
+    private static func handleNewChat(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard key == .enter else { return handleOther(key, &state) }
+        let rows = NewChatScreen.rows(state)
+        guard rows.indices.contains(state.selection) else { return [] }
+        return startNewChat(in: rows[state.selection].group, defaultAccount: rows[state.selection].defaultAccount, &state)
     }
 
     // MARK: Chats
@@ -374,33 +413,14 @@ nonisolated enum InteractiveModel {
 
     // MARK: Drawing screens not built yet
 
-    /// A note's lines, then `esc back`.
-    private static func noteLines(_ text: String, state: InteractiveState) -> [StyledLine] {
-        text.split(separator: "\n", omittingEmptySubsequences: false).map { StyledLine(" " + CLIText.sanitized(String($0))) }
-            + ScreenParts.footer(hint: ScreenParts.hint([("esc", "back")]), state: state)
-    }
-
-    /// Until Tasks 4–6 draw them: the screen's name, the picker's choices, `esc back`.
+    /// Until a later task draws them: the screen's name, `esc back`.
     private static func placeholderLines(_ state: InteractiveState) -> [StyledLine] {
-        let title: String
-        var rows: [StyledLine] = []
-        switch state.screen {
-        case .home, .note: title = ""
-        case .chats: title = "Chats"
-        case .limits: title = "Limits"
-        case .help: title = "Help"
-        case .newChat: title = "New chat"
-        case .confirm(let confirmation): title = CLIChats.displayTitle(confirmation.chat)
-        case .actions(let chat): title = CLIChats.displayTitle(chat)
-        case .accountPicker(let picker):
-            title = "Choose an account"
-            rows = picker.choices.enumerated().map { index, name in
-                let marker = index == state.selection ? StyledSpan("❯", .selected) : StyledSpan(" ")
-                return StyledLine([StyledSpan(" "), marker, StyledSpan(" \(index + 1). "),
-                                   StyledSpan(CLIText.sanitized(name), ScreenParts.accountRole(name, instances: state.data.instances))])
-            }
+        let title = switch state.screen {
+        case .limits: "Limits"
+        case .help: "Help"
+        default: ""
         }
-        return [StyledLine([StyledSpan(" "), StyledSpan(title, .bold)])] + rows
+        return [StyledLine([StyledSpan(" "), StyledSpan(title, .bold)])]
             + ScreenParts.footer(hint: ScreenParts.hint([("esc", "back")]), state: state)
     }
 }

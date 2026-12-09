@@ -1,0 +1,26 @@
+import Foundation
+
+/// The warning before continuing a chat that is open elsewhere, and a note of a few lines.
+nonisolated enum DialogScreens {
+    static let confirmChoices = ["Continue anyway", "Cancel"]
+
+    /// The warning box of spec §5.4 without tmux: orange border, the last sentence orange.
+    static func confirmationLines(_ state: InteractiveState, confirmation: Confirmation, width: Int) -> [StyledLine] {
+        let title = [
+            StyledSpan("! ", .waiting),
+            StyledSpan("\"\(CLIChats.displayTitle(confirmation.chat))\" is open in \(CLIText.sanitized(confirmation.host)) on this Mac. "),
+            StyledSpan("Writing to it from two places corrupts it.", .waiting),
+        ]
+        return QuestionBox.lines(
+            title: title, choices: confirmChoices.map { [StyledSpan($0)] }, selected: state.selection,
+            hint: QuestionBox.hint(choiceCount: confirmChoices.count), border: .waiting,
+            width: QuestionBox.width(forTerminal: width)
+        ) + (state.message.map { [StyledLine([StyledSpan(" ")] + $0.spans)] } ?? [])
+    }
+
+    /// A note's lines, then `esc back`.
+    static func noteLines(_ text: String, state: InteractiveState) -> [StyledLine] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { StyledLine(" " + CLIText.sanitized(String($0))) }
+            + ScreenParts.footer(hint: ScreenParts.hint([("esc", "back")]), state: state)
+    }
+}

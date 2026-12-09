@@ -1,0 +1,301 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+struct ContinueFlowTests {
+    private typealias F = InteractiveFixtures
+
+    private let workdeck = "-Users-test-Projects-Workdeck"
+
+    @discardableResult
+    private func press(_ keys: TerminalKey..., in state: inout InteractiveState) -> [InteractiveEffect] {
+        keys.flatMap { InteractiveModel.handle($0, &state, now: fixedNow) }
+    }
+
+    private func screen(_ state: InteractiveState, width: Int = 80, height: Int = 40) -> [StyledLine] {
+        InteractiveModel.lines(state, width: width, height: height, now: fixedNow)
+    }
+
+    private func text(_ state: InteractiveState, width: Int = 80) -> [String] {
+        screen(state, width: width).map(\.plainText)
+    }
+
+    private func type(_ text: String, in state: inout InteractiveState) {
+        for character in text { press(.character(character), in: &state) }
+    }
+
+    // MARK: Default account
+
+    @Test func defaultTargetIsTheDefaultAccountOrTheOwner() {
+        var data = F.data()
+        #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "main")
+        data.defaultAccounts = [workdeck: "work"]
+        #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "work")
+        data.defaultAccounts = [workdeck: "gone"]
+        #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "main")
+    }
+
+    @Test func enterContinuesWithTheDefaultAccount() {
+        var data = F.data()
+        data.defaultAccounts = [workdeck: "work"]
+        var state = F.state(data)
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work")])
+        #expect(state.isLaunching)
+    }
+
+    // MARK: The account box
+
+    @Test func tabDrawsTheSpecBox() throws {
+        var state = F.state()
+        press(.tab, in: &state)
+        let lines = screen(state)
+        #expect(lines.map(\.plainText) == [
+            "╭──────────────────────────────────────────────────╮",
+            "│ Continue \"Fix due date colors\" with which        │",
+            "│ account?                                         │",
+            "│                                                  │",
+            "│ ❯ 1. main   5h 62% · wk 41%   owner              │",
+            "│   2. work   5h 12% · wk  8%   links it in        │",
+            "│                                                  │",
+            "│ 1–2 or ↑↓ ⏎ choose · esc cancel                  │",
+            "╰──────────────────────────────────────────────────╯",
+        ])
+        #expect(Set(lines.map { CLIText.displayWidth($0.plainText) }) == [52])
+        #expect(lines[0].spans.first?.role == .accent)
+        let main = try #require(lines.line(containing: "main"))
+        #expect(main.role(of: "main") == .account(0))
+        #expect(main.role(of: "62%") == .level(.normal))
+        let work = try #require(lines.line(containing: "work"))
+        #expect(work.role(of: "work") == .account(1))
+        #expect(work.role(of: "8%") == .level(.normal))
+        let hint = try #require(lines.line(containing: "choose"))
+        #expect(hint.role(of: "1–2") == .key)
+        #expect(hint.role(of: "↑↓") == .key)
+        #expect(hint.role(of: "⏎") == .key)
+        #expect(hint.role(of: "esc") == .key)
+    }
+
+    @Test func limitLevelsColorThePercents() throws {
+        var state = F.state(F.data(limits: F.limits(mainFiveHour: 92)))
+        press(.tab, in: &state)
+        let main = try #require(screen(state).line(containing: "main"))
+        #expect(main.role(of: "92%") == .level(.warning))
+        #expect(main.plainText.contains("5h 92% · wk 41%"))
+        state = F.state(F.data(limits: F.limits(mainFiveHour: 97)))
+        press(.tab, in: &state)
+        #expect(try #require(screen(state).line(containing: "main")).role(of: "97%") == .level(.critical))
+    }
+
+    @Test func linkedAccountSaysLinked() {
+        var state = F.state()
+        press(.down, .down, .tab, in: &state)
+        let rows = text(state)
+        #expect(rows.contains { $0.contains("1. main") && $0.contains("owner") })
+        #expect(rows.contains { $0.contains("2. work") && $0.contains("linked") })
+    }
+
+    @Test func enterAndDigitsChoose() {
+        var state = F.state()
+        press(.tab, in: &state)
+        #expect(press(.character("3"), in: &state).isEmpty)
+        #expect(press(.character("0"), in: &state).isEmpty)
+        #expect(state.screen == .accountPicker(AccountPicker(purpose: .continueChat(F.chats[0]), choices: ["main", "work"])))
+        #expect(press(.character("2"), in: &state) == [.continueChat(F.chats[0], "work")])
+        #expect(state.stack == [.home])
+
+        state = F.state()
+        press(.tab, .down, in: &state)
+        #expect(text(state).contains { $0.contains("❯ 2. work") })
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work")])
+    }
+
+    @Test func escapeCancelsWithoutAnEffect() {
+        var state = F.state()
+        press(.tab, in: &state)
+        #expect(press(.escape, in: &state).isEmpty)
+        #expect(state.stack == [.home])
+        #expect(!state.isLaunching)
+    }
+
+    @Test func narrowTerminalShrinksTheBox() {
+        var state = F.state()
+        press(.tab, in: &state)
+        let lines = screen(state, width: 40)
+        #expect(Set(lines.map { CLIText.displayWidth($0.plainText) }) == [39])
+        #expect(lines.allSatisfy { CLIText.displayWidth($0.plainText) <= 39 })
+        #expect(lines.last?.plainText.hasPrefix("╰") == true)
+    }
+
+    @Test func pickingThroughActionsPopsBackToTheChats() {
+        var state = F.state()
+        for key in [.character("/")] + "chats".map(TerminalKey.character) + [.enter] {
+            press(key, in: &state)
+        }
+        #expect(state.screen == .chats)
+        press(.right, .down, .enter, in: &state)
+        guard case .accountPicker = state.screen else {
+            Issue.record("expected the picker")
+            return
+        }
+        #expect(press(.enter, in: &state) == [.link(F.chats[0], "work")])
+        #expect(state.stack == [.home, .chats])
+        #expect(InteractiveModel.selectedKey(state) == "chat:main/chat-fix")
+
+        press(.right, .enter, .character("1"), in: &state)
+        #expect(state.stack == [.home, .chats])
+        #expect(state.isLaunching)
+    }
+
+    @Test func sanitizesTitles() {
+        let chat = F.chat("x", "Bad\u{1B}[31m title", project: "site", age: 60)
+        var state = F.state(F.data(chats: [chat]))
+        press(.tab, in: &state)
+        for line in screen(state) { #expect(!line.plainText.contains("\u{1B}")) }
+    }
+
+    // MARK: Wrapping
+
+    @Test func boxWrapsTheTitleByDisplayWidth() {
+        let title = [StyledSpan("Continue \"日本語のタイトル日本語のタイトル\" with which account please")]
+        let lines = QuestionBox.lines(title: title, choices: [[StyledSpan("a")], [StyledSpan("b")]], selected: 1,
+                                      hint: QuestionBox.hint(choiceCount: 2), border: .waiting, width: 30)
+        #expect(Set(lines.map { CLIText.displayWidth($0.plainText) }) == [30])
+        #expect(lines[1].plainText.hasPrefix("│ Continue"))
+        #expect(lines.contains { $0.plainText.contains("  1. a") })
+        #expect(lines.contains { $0.plainText.contains("❯ 2. b") })
+        #expect(lines[0].spans.first?.role == .waiting)
+        // A word wider than a line is split, not cut.
+        let long = QuestionBox.wrap([StyledSpan(String(repeating: "x", count: 25))], to: 10)
+        #expect(long.map { $0.map(\.text).joined() } == ["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"])
+    }
+
+    // MARK: The open-chat warning
+
+    @Test func openChatAsksFirst() throws {
+        var state = F.state()
+        press(.down, .down, in: &state)
+        #expect(InteractiveModel.selectedKey(state) == "chat:main/chat-migrate")
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(!state.isLaunching)
+        let lines = screen(state)
+        #expect(lines.map(\.plainText) == [
+            "╭──────────────────────────────────────────────────╮",
+            "│ ! \"Migrate auth tokens\" is open in Terminal on   │",
+            "│ this Mac. Writing to it from two places corrupts │",
+            "│ it.                                              │",
+            "│                                                  │",
+            "│ ❯ 1. Continue anyway                             │",
+            "│   2. Cancel                                      │",
+            "│                                                  │",
+            "│ 1–2 or ↑↓ ⏎ choose · esc cancel                  │",
+            "╰──────────────────────────────────────────────────╯",
+        ])
+        #expect(lines[0].spans.first?.role == .waiting)
+        #expect(try #require(lines.line(containing: "corrupts")).role(of: "corrupts") == .waiting)
+        #expect(try #require(lines.line(containing: "it.")).role(of: "it.") == .waiting)
+        #expect(lines[1].spans.contains { $0.text == "!" && $0.role == .waiting })
+    }
+
+    @Test func warningChoices() {
+        func warned() -> InteractiveState {
+            var state = F.state()
+            press(.down, .down, .enter, in: &state)
+            return state
+        }
+        var state = warned()
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[2], "main")])
+        #expect(state.isLaunching)
+        #expect(state.stack == [.home])
+
+        state = warned()
+        #expect(press(.character("1"), in: &state) == [.continueChat(F.chats[2], "main")])
+
+        for keys: [TerminalKey] in [[.character("2")], [.escape], [.down, .enter]] {
+            state = warned()
+            for key in keys { #expect(press(key, in: &state).isEmpty) }
+            #expect(state.stack == [.home])
+            #expect(!state.isLaunching)
+        }
+        state = warned()
+        #expect(press(.character("3"), in: &state).isEmpty)
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal")))
+    }
+
+    @Test func pickedAccountIsWarnedAboutToo() {
+        var state = F.state()
+        press(.down, .down, .tab, in: &state)
+        #expect(press(.character("2"), in: &state).isEmpty)
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "work", host: "Terminal")))
+        #expect(state.stack == [.home, .confirm(Confirmation(chat: F.chats[2], target: "work", host: "Terminal"))])
+    }
+
+    // MARK: Missing folder
+
+    @Test func missingFolderShowsAMessageAndLaunchesNothing() {
+        let gone = F.chat("chat-gone", "Gone", project: "gone", age: 60, projectExists: false)
+        var state = F.state(F.data(chats: [gone]))
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.message?.plainText == "This chat's project folder no longer exists.")
+        #expect(!state.isLaunching)
+        #expect(state.stack == [.home])
+
+        var noCwd = F.chat("chat-nocwd", "No cwd", project: "x", age: 60)
+        noCwd.cwd = nil
+        state = F.state(F.data(chats: [noCwd]))
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.message?.plainText == "This chat's project folder no longer exists.")
+    }
+
+    // MARK: /new
+
+    private func newState(_ data: InteractiveData = F.data()) -> InteractiveState {
+        var state = F.state(data)
+        for key in [.character("/")] + "new".map(TerminalKey.character) + [.enter] {
+            press(key, in: &state)
+        }
+        return state
+    }
+
+    @Test func newListsExistingProjectsNewestFirst() throws {
+        var data = F.data(chats: F.chats + [F.chat("g", "Gone", project: "gone", age: 10, projectExists: false)])
+        data.defaultAccounts = ["-Users-test-Projects-api-server": "work"]
+        let state = newState(data)
+        #expect(state.screen == .newChat)
+        let lines = screen(state)
+        #expect(lines.map(\.plainText) == [
+            " New chat · pick a project",
+            " › Workdeck",
+            "   api-server                                              default: work",
+            "   site",
+            " ↑↓ select · ⏎ new chat · esc back",
+        ])
+        #expect(try #require(lines.line(containing: "api-server")).role(of: "work") == .account(1))
+    }
+
+    @Test func newFiltersAndStartsWithTheDefaultAccountOrAsks() throws {
+        var data = F.data()
+        data.defaultAccounts = ["-Users-test-Projects-api-server": "work"]
+        var state = newState(data)
+        type("api", in: &state)
+        #expect(state.filter == "api")
+        #expect(text(state).first?.hasSuffix("filter: api▏") == true)
+        #expect(InteractiveModel.selectedKey(state) == "project:-Users-test-Projects-api-server")
+        #expect(press(.enter, in: &state) == [.newChat(URL(filePath: "/Users/test/Projects/api-server"), "work")])
+        #expect(state.isLaunching)
+
+        state = newState(data)
+        #expect(press(.enter, in: &state).isEmpty)
+        let picker = try #require({ if case .accountPicker(let p) = state.screen { p } else { nil } }())
+        #expect(picker.purpose == .newChat(URL(filePath: "/Users/test/Projects/Workdeck"), "Workdeck"))
+        #expect(text(state)[1] == "│ Start a new chat in Workdeck with which account? │")
+        #expect(press(.character("2"), in: &state) == [.newChat(URL(filePath: "/Users/test/Projects/Workdeck"), "work")])
+        #expect(state.stack == [.home, .newChat])
+
+        state = newState(data)
+        type("zzz", in: &state)
+        #expect(text(state).contains(" No projects match \"zzz\".".replacingOccurrences(of: " No", with: "   No")))
+        #expect(press(.enter, in: &state).isEmpty)
+        press(.escape, .escape, in: &state)
+        #expect(state.stack == [.home])
+    }
+}

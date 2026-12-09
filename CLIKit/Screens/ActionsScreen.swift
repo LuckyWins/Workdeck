@@ -29,8 +29,6 @@ nonisolated struct ActionItem: Equatable, Sendable {
 
 nonisolated enum ActionsScreen {
     static let hint = ScreenParts.hint([("esc", "back")])
-    /// The labels' column, so the accounts line up.
-    private static let labelWidth = 24
 
     /// `Continue with…` always; `Link into…` while an instance other than the owner has no link; `Unlink from…`
     /// while the chat is linked.
@@ -46,6 +44,8 @@ nonisolated enum ActionsScreen {
 
     static func lines(_ state: InteractiveState, chat: ChatSummary, width: Int, height: Int) -> [StyledLine] {
         let items = items(for: chat, instances: state.data.instances)
+        // The labels' column, so the accounts line up, ten spaces after the widest label (spec §5.3).
+        let labelWidth = (items.map { CLIText.displayWidth($0.label) }.max() ?? 0) + 10
         var lines = [StyledLine([StyledSpan(" "), StyledSpan(CLIChats.displayTitle(chat), .bold)])]
         for (index, item) in items.enumerated() {
             var spans = ScreenParts.marker(isSelected: index == state.selection)

@@ -181,8 +181,9 @@ struct ChatsScreenTests {
         var other = chatsState()
         press(.down, .down, .down, in: &other)
         #expect(InteractiveModel.selectedKey(other) == "chat:main/chat-migrate")
-        // The project's Default Account wins over the owner.
-        #expect(press(.enter, in: &other) == [.continueChat(F.chats[2], "work")])
+        // The project's Default Account wins over the owner; the chat is open in Terminal, so the warning comes first.
+        #expect(press(.enter, in: &other).isEmpty)
+        #expect(other.screen == .confirm(Confirmation(chat: F.chats[2], target: "work", host: "Terminal")))
         var third = chatsState()
         press(.tab, in: &third)
         #expect(third.screen == .accountPicker(AccountPicker(purpose: .continueChat(F.chats[0]), choices: ["main", "work"])))
