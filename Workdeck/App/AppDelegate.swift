@@ -210,6 +210,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }()
 
+    /// The `workdeck` command's link in `~/.local/bin` (CLI spec §4).
+    private(set) lazy var commandLineTool = CommandLineToolController(
+        link: .standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main)
+    )
+
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil

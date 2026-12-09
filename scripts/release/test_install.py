@@ -70,7 +70,7 @@ class InstallTests(unittest.TestCase):
     def tearDown(self):
         self.tmp_holder.cleanup()
 
-    def run_script(self, app=None, version="9.9.9", appcast_url=None, with_enclosure=True, min_system="26.0"):
+    def run_script(self, app=None, version="9.9.9", appcast_url=None, with_enclosure=True, min_system="26.0", bin_dir=None, path="/usr/bin:/bin:/usr/sbin:/sbin"):
         if appcast_url is None:
             zip_url = None
             if with_enclosure and app is not None:
@@ -78,7 +78,8 @@ class InstallTests(unittest.TestCase):
                 subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(zip_path)], check=True)
                 zip_url = zip_path.as_uri()
             appcast_url = make_appcast(self.served, zip_url, version, min_system).as_uri()
-        env = dict(os.environ, WORKDECK_APPCAST_URL=appcast_url, WORKDECK_INSTALL_DIR=str(self.install_dir))
+        env = dict(os.environ, WORKDECK_APPCAST_URL=appcast_url, WORKDECK_INSTALL_DIR=str(self.install_dir),
+                   WORKDECK_BIN_DIR=str(bin_dir or self.tmp / "bin"), PATH=path)
         return subprocess.run(["/bin/bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120)
 
     def test_script_body_runs_only_from_main(self):
@@ -107,15 +108,67 @@ class InstallTests(unittest.TestCase):
     def test_team_signed_release_installs(self):
         result = self.run_script(app=team_app())
         self.assertEqual(result.returncode, 0, result.stderr)
+        bin_dir = self.tmp / "bin"
         self.assertEqual(result.stdout.splitlines(), [
             "==> Downloading Workdeck 9.9.9…",
             "==> Checking the signature (team J55BY69CVU)…",
             f"==> Installing to {self.install_dir}/Workdeck.app…",
+            f"==> Linked the workdeck command: {bin_dir}/workdeck",
+            f"    {bin_dir} is not on your PATH. Add this line to ~/.zshrc:",
+            '      export PATH="$HOME/.local/bin:$PATH"',
+            "==> Chats you start from workdeck keep running after SSH disconnects",
+            "    only with tmux. Install it with: brew install tmux",
             "Workdeck 9.9.9 is installed.",
             "Next: click the Workdeck icon in the menu bar → gear → Settings → Connect.",
             "Updates install themselves from now on.",
         ])
         self.assertTrue((self.install_dir / "Workdeck.app" / "Contents" / "Info.plist").exists())
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_install_links_the_command(self):
+        result = self.run_script(app=team_app())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        link = self.tmp / "bin" / "workdeck"
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(os.readlink(link), str(self.install_dir / "Workdeck.app" / "Contents" / "Helpers" / "workdeck"))
+        self.assertIn(f"==> Linked the workdeck command: {link}", result.stdout)
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_install_keeps_a_file_it_did_not_link(self):
+        link = self.tmp / "bin" / "workdeck"
+        link.parent.mkdir()
+        link.write_bytes(b"mine\n")
+        result = self.run_script(app=team_app())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(link.read_bytes(), b"mine\n")
+        self.assertFalse(link.is_symlink())
+        self.assertIn(f"Warning: {link} exists and is not Workdeck's; left as it is.", result.stderr)
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_path_hint_when_bin_dir_is_not_on_path(self):
+        hint = [f"    {self.tmp / 'bin'} is not on your PATH. Add this line to ~/.zshrc:",
+                '      export PATH="$HOME/.local/bin:$PATH"']
+        result = self.run_script(app=team_app())
+        for line in hint:
+            self.assertIn(line, result.stdout.splitlines())
+        result = self.run_script(app=team_app(), path=f"{self.tmp / 'bin'}:/usr/bin:/bin:/usr/sbin:/sbin")
+        for line in hint:
+            self.assertNotIn(line, result.stdout.splitlines())
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_tmux_hint_when_tmux_is_missing(self):
+        hint = ["==> Chats you start from workdeck keep running after SSH disconnects",
+                "    only with tmux. Install it with: brew install tmux"]
+        result = self.run_script(app=team_app())
+        for line in hint:
+            self.assertIn(line, result.stdout.splitlines())
+        fake = self.tmp / "fakebin"
+        fake.mkdir()
+        (fake / "tmux").write_text("#!/bin/sh\n")
+        (fake / "tmux").chmod(0o755)
+        result = self.run_script(app=team_app(), path=f"{fake}:/usr/bin:/bin:/usr/sbin:/sbin")
+        for line in hint:
+            self.assertNotIn(line, result.stdout.splitlines())
 
     @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
     def test_install_replaces_an_existing_app(self):

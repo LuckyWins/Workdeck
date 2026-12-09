@@ -8,11 +8,13 @@
 #   2. reads the release feed Workdeck's own updates use (appcast.xml on GitHub) for the newest version;
 #   3. downloads that zip into a temporary folder and checks it is signed by Workdeck's team (J55BY69CVU);
 #   4. quits a running Workdeck like a restart, so Closed-Lid Mode carries over;
-#   5. puts the app in /Applications (the old one stays until the new one is fully copied) and opens it.
-# It never uses sudo and touches nothing but /Applications/Workdeck.app and its temporary folder.
+#   5. puts the app in /Applications (the old one stays until the new one is fully copied);
+#   6. links the workdeck command into ~/.local/bin (a file of that name that is not Workdeck's stays), says when that
+#      folder is not on PATH or tmux is missing, and opens the app.
+# It never uses sudo and touches nothing but /Applications/Workdeck.app, ~/.local/bin/workdeck and its temporary folder.
 #
-# For testing: WORKDECK_APPCAST_URL reads another feed, WORKDECK_INSTALL_DIR installs elsewhere; with another
-# install folder the running Workdeck is neither quit nor opened.
+# For testing: WORKDECK_APPCAST_URL reads another feed, WORKDECK_INSTALL_DIR installs elsewhere, WORKDECK_BIN_DIR
+# links the command elsewhere; with another install folder the running Workdeck is neither quit nor opened.
 #
 # Everything runs from `main` on the last line, so a download cut short runs nothing.
 
@@ -20,6 +22,7 @@ set -euo pipefail
 
 APPCAST_URL="${WORKDECK_APPCAST_URL:-https://github.com/LuckyWins/Workdeck/releases/latest/download/appcast.xml}"
 INSTALL_DIR="${WORKDECK_INSTALL_DIR:-/Applications}"
+BIN_DIR="${WORKDECK_BIN_DIR:-$HOME/.local/bin}"
 TEAM_ID="J55BY69CVU"
 # Workdeck itself (its bundle id), signed by a certificate of Workdeck's team.
 REQUIREMENT="anchor apple generic and identifier \"com.appcreators.workdeck\" and certificate leaf[subject.OU] = \"$TEAM_ID\""
@@ -155,6 +158,42 @@ swap_app() {
   rm -rf "$previous" 2>/dev/null || warn "Could not remove the previous version at $previous; you can delete it."
 }
 
+# Links the workdeck command (inside the app) into BIN_DIR, and says when BIN_DIR is not on PATH or tmux is missing.
+link_command() {
+  local tool="$INSTALL_DIR/Workdeck.app/Contents/Helpers/workdeck" link="$BIN_DIR/workdeck" shown
+  # An older release has no command.
+  [ -x "$tool" ] || return 0
+  shown="${link/#$HOME/~}"
+  if [ -e "$link" ] || [ -L "$link" ]; then
+    local current=""
+    [ -L "$link" ] && current="$(readlink "$link")"
+    case "$current" in
+      */Contents/Helpers/workdeck) ;;
+      *)
+        warn "$shown exists and is not Workdeck's; left as it is."
+        return 0
+        ;;
+    esac
+  fi
+  if ! { mkdir -p "$BIN_DIR" && ln -sfn "$tool" "$link"; } 2>/dev/null; then
+    warn "Could not link the workdeck command in $BIN_DIR."
+    return 0
+  fi
+  say "Linked the workdeck command: $shown"
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *)
+      echo "    ${BIN_DIR/#$HOME/~} is not on your PATH. Add this line to ~/.zshrc:"
+      # shellcheck disable=SC2016
+      echo '      export PATH="$HOME/.local/bin:$PATH"'
+      ;;
+  esac
+  if ! command -v tmux > /dev/null 2>&1; then
+    say "Chats you start from workdeck keep running after SSH disconnects"
+    echo "    only with tmux. Install it with: brew install tmux"
+  fi
+}
+
 # After the running Workdeck was quit, a failure must not leave it closed (Closed-Lid Mode would end).
 reopen_previous() {
   if [ "${QUIT_DONE:-false}" = true ] && [ -e "$INSTALL_DIR/Workdeck.app" ]; then
@@ -180,6 +219,7 @@ main() {
     QUIT_DONE=true
   fi
   swap_app
+  link_command
   if $system_install; then
     say "Opening Workdeck"
     open "$INSTALL_DIR/Workdeck.app"

@@ -110,6 +110,7 @@ More in [Closed-Lid Mode](closed-lid-mode.md#troubleshooting) and [Claude Code](
 1. Turn off Closed-Lid Mode, disconnect Claude Code in Settings (restores your status line and removes the hooks), and quit Workdeck.
 2. In **System Settings → General → Login Items & Extensions**, turn off Workdeck.
 3. Delete `Workdeck.app`.
+4. Delete the `workdeck` command's link, which now points nowhere: `rm ~/.local/bin/workdeck`.
 
 ## Building from Source
 

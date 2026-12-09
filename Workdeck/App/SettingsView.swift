@@ -12,6 +12,7 @@ struct SettingsView: View {
     let demo: DemoMode
     let updates: UpdateController
     let feedback: FeedbackSender
+    let commandLineTool: CommandLineToolController
 
     @State private var diagnosticsState = DiagnosticsCopyState.idle
 
@@ -22,6 +23,7 @@ struct SettingsView: View {
                     get: { settings.launchAtLogin },
                     set: { settings.setLaunchAtLogin($0) }
                 ))
+                CommandLineToolRow(controller: commandLineTool)
                 LabeledContent("Demo") {
                     HStack {
                         if demo.isActive {

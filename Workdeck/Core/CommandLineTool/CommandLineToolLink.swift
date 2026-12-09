@@ -1,0 +1,57 @@
+import Foundation
+
+nonisolated enum CommandLineToolLinkStatus: Equatable {
+    case installed
+    case missing
+    /// A link into another copy of Workdeck (the path it points to).
+    case otherCopy(String)
+    /// Something at the link's path that is not a link into a Workdeck.
+    case foreignFile
+}
+
+nonisolated struct CommandLineToolLinkError: Error, Equatable {
+    var message: String
+}
+
+/// The symbolic link `~/.local/bin/workdeck` to the `workdeck` command embedded in the app.
+nonisolated struct CommandLineToolLink {
+    let linkURL: URL
+    let toolURL: URL
+
+    static func standard(home: URL, bundle: Bundle) -> CommandLineToolLink {
+        CommandLineToolLink(
+            linkURL: home.appending(path: ".local/bin/workdeck"),
+            toolURL: bundle.bundleURL.appending(path: "Contents/Helpers/workdeck")
+        )
+    }
+
+    func status() -> CommandLineToolLinkStatus {
+        let manager = FileManager.default
+        guard let attributes = try? manager.attributesOfItem(atPath: linkURL.path) else { return .missing }
+        guard attributes[.type] as? FileAttributeType == .typeSymbolicLink,
+              let destination = try? manager.destinationOfSymbolicLink(atPath: linkURL.path) else { return .foreignFile }
+        let target = destination.hasPrefix("/")
+            ? destination
+            : linkURL.deletingLastPathComponent().appending(path: destination).standardizedFileURL.path
+        if target == toolURL.path { return .installed }
+        if target.hasSuffix("/Contents/Helpers/workdeck") { return .otherCopy(target) }
+        return .foreignFile
+    }
+
+    /// Creates the folder and the link, or points a link into another copy here. Never replaces anything else.
+    func install() throws {
+        let manager = FileManager.default
+        switch status() {
+        case .installed:
+            return
+        case .foreignFile:
+            throw CommandLineToolLinkError(message: "\(linkURL.path) is not Workdeck's; it was left as it is.")
+        case .missing:
+            break
+        case .otherCopy:
+            try manager.removeItem(at: linkURL)
+        }
+        try manager.createDirectory(at: linkURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try manager.createSymbolicLink(at: linkURL, withDestinationURL: toolURL)
+    }
+}
