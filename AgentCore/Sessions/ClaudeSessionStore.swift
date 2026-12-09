@@ -54,6 +54,8 @@ final class ClaudeSessionStore {
     @ObservationIgnored private let oneSessionPerProcess: Bool
     @ObservationIgnored private let keptFileSize: Int
     @ObservationIgnored private let interrupts: (any SessionInterruptSource)?
+    /// Whether this store may delete and trim event files; the command line tool's store leaves them alone.
+    @ObservationIgnored private let ownsFiles: Bool
     /// The interrupt last added to each session, so one interrupt is added once.
     @ObservationIgnored private var addedInterrupts: [String: Date] = [:]
 
@@ -65,10 +67,12 @@ final class ClaudeSessionStore {
         agent: AgentKind = .claudeCode,
         oneSessionPerProcess: Bool = true,
         interrupts: (any SessionInterruptSource)? = nil,
+        ownsFiles: Bool = true,
         clock: @escaping () -> Date = { Date() }
     ) {
         self.agent = agent
         self.interrupts = interrupts
+        self.ownsFiles = ownsFiles
         self.oneSessionPerProcess = oneSessionPerProcess
         self.directory = directory
         self.liveness = liveness
@@ -171,8 +175,10 @@ final class ClaudeSessionStore {
             }
         }
 
-        for session in live {
-            trimIfLarge(session)
+        if ownsFiles {
+            for session in live {
+                trimIfLarge(session)
+            }
         }
 
         // A blank session stays tracked and is listed with its first prompt.
@@ -250,7 +256,9 @@ final class ClaudeSessionStore {
     }
 
     private func remove(_ id: String) {
-        try? FileManager.default.removeItem(at: HookEventFile.url(for: id, in: directory))
+        if ownsFiles {
+            try? FileManager.default.removeItem(at: HookEventFile.url(for: id, in: directory))
+        }
         forget(id)
     }
 
