@@ -53,7 +53,7 @@ enum CLISessions {
         let account = session.agent == .codex ? "codex" : (session.instance ?? "main")
         var text = [
             mark,
-            CLIText.padded(CLIText.sanitized(session.projectName), to: 13),
+            CLIText.padded(CLIText.truncated(CLIText.sanitized(session.projectName), to: 13), to: 13),
             CLIText.padded(CLIText.sanitized(account), to: 6),
             status,
         ].joined(separator: " ")

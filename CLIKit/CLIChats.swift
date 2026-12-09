@@ -43,7 +43,7 @@ enum CLIChats {
             guard showTitles else {
                 return [chat.id, project, CLIText.sanitized(account), age, tagText].joined(separator: "\t")
             }
-            let title = CLIText.sanitized(chat.title ?? "")
+            let title = chat.title.map(CLIText.sanitized).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "Untitled chat"
             let columns = [
                 CLIText.padded(CLIText.truncated(title, to: 40), to: 40),
                 CLIText.padded(CLIText.truncated(project, to: 16), to: 16),

@@ -25,6 +25,15 @@ struct LimitsTextTests {
         #expect(LimitsText.resetText(resetsAt, now: fixedNow, calendar: utc) == "resets Thu 09:00")
     }
 
+    @Test func shortAgeSwitchesToDays() {
+        #expect(LimitsText.shortAge(10) == "just now")
+        #expect(LimitsText.shortAge(300) == "5m ago")
+        #expect(LimitsText.shortAge(3 * 3600) == "3h ago")
+        #expect(LimitsText.shortAge(47 * 3600) == "47h ago")
+        #expect(LimitsText.shortAge(48 * 3600) == "2d ago")
+        #expect(LimitsText.shortAge(20 * 86_400 + 100) == "20d ago")
+    }
+
     @Test func notStartedWindow() {
         #expect(LimitsText.notStartedText == "starts with your next message")
     }

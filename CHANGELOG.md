@@ -15,6 +15,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Quick notes: due dates have their own colors. Overdue notes, including ones whose time has passed today, show red, today's green, tomorrow's and the day after's yellow; the date you type takes the same color.
 
 ### Fixed
+- Limits that were last updated days ago show their age in days instead of hundreds of hours.
 - Quick notes: the panel grows and shrinks evenly from the middle when it switches tabs or comes back from a confirmation, instead of jumping from the left edge.
 
 ## 1.4.1 — 2026-11-10

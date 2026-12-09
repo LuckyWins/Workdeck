@@ -37,6 +37,11 @@ struct CLIChatsTests {
         #expect(!lines[0].contains("\u{1B}"))
     }
 
+    @Test func untitledChatsSayUntitled() {
+        let lines = CLIChats.lines([chat("c1", title: nil, age: 120), chat("c2", title: "  ", age: 120)], live: [], now: fixedNow, showTitles: true)
+        #expect(lines.allSatisfy { $0.hasPrefix("Untitled chat   ") })
+    }
+
     @Test func lastThirtyDaysUnlessAll() {
         let chats = [chat("new", age: 29 * 86400), chat("old", age: 31 * 86400)]
         #expect(CLIChats.filtered(chats, all: false, account: nil, now: fixedNow).map(\.id) == ["new"])
@@ -79,7 +84,7 @@ struct CLIChatsTests {
         let result = await CLIChats.run(all: false, account: nil, environment: environment)
         #expect(result.code == 0)
         #expect(result.out.contains("work"))
-        #expect(result.out.contains("A "))
+        #expect(result.out.split(separator: "\n").contains { $0.contains("Untitled chat") && $0.contains(" A ") && $0.contains("work") })
         let filtered = await CLIChats.run(all: false, account: "work", environment: environment)
         #expect(filtered.out == result.out)
     }

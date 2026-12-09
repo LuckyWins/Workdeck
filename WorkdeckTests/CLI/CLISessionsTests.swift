@@ -26,6 +26,15 @@ struct CLISessionsTests {
         ])
     }
 
+    @Test func longProjectNamesKeepTheAccountColumnAligned() {
+        let lines = CLISessions.lines([
+            session("a", cwd: "/p/a-very-long-project-name", status: .waiting, instance: "work"),
+            session("b", cwd: "/p/short", status: .waiting, instance: "work"),
+        ], now: fixedNow)
+        let columns = lines.map { $0.range(of: "work")!.lowerBound.utf16Offset(in: $0) }
+        #expect(columns[0] == columns[1])
+    }
+
     @Test func noSessionsPrintsEmptyLine() {
         #expect(CLISessions.lines([], now: fixedNow) == ["No live sessions."])
     }

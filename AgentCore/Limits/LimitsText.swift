@@ -59,7 +59,8 @@ nonisolated enum LimitsText {
     static func shortAge(_ age: TimeInterval) -> String {
         if age < 60 { return "just now" }
         if age < 3600 { return "\(Int(age / 60))m ago" }
-        return "\(Int(age / 3600))h ago"
+        if age < 48 * 3600 { return "\(Int(age / 3600))h ago" }
+        return "\(Int(age / 86_400))d ago"
     }
 
     static func formatted(_ date: Date, _ format: String, calendar: Calendar) -> String {
