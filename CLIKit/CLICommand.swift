@@ -1,7 +1,7 @@
 import Foundation
 
 /// What `workdeck` was asked to do, from its arguments.
-enum CLICommand: Equatable {
+nonisolated enum CLICommand: Equatable, Sendable {
     case interactive
     case help
     case sessions
@@ -68,6 +68,6 @@ enum CLICommand: Equatable {
 }
 
 /// Wrong usage: printed to stderr, and `workdeck` exits with 2.
-struct CLIUsageError: Error, Equatable {
+nonisolated struct CLIUsageError: Error, Equatable {
     let message: String
 }

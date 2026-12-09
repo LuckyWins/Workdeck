@@ -1,6 +1,6 @@
 import Foundation
 
-enum CLIHelp {
+nonisolated enum CLIHelp {
     /// Printed for `workdeck --help`, ending in a newline.
     static let text = """
         Workdeck in the terminal: chats, sessions and limits of your agents.

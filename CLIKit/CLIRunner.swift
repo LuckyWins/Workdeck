@@ -1,7 +1,7 @@
 import Foundation
 
 /// What `workdeck` prints and the code it exits with: 0 done, 1 failed, 2 wrong usage.
-struct CLIResult: Equatable {
+nonisolated struct CLIResult: Equatable, Sendable {
     var out: String
     var err: String
     var code: Int32

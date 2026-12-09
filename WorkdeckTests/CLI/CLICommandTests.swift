@@ -2,7 +2,6 @@ import Foundation
 import Testing
 @testable import Workdeck
 
-@MainActor
 struct CLICommandTests {
     @Test func noArgumentsIsInteractive() { #expect(CLICommand.parse([]) == .success(.interactive)) }
 
@@ -25,13 +24,13 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["limits", "--json"]) == .failure(CLIUsageError(message: "Unknown option \"--json\" for limits. See workdeck --help.")))
     }
 
-    @Test func wrongUsageExitsTwoWithTheMessage() async {
+    @Test @MainActor func wrongUsageExitsTwoWithTheMessage() async {
         let result = await CLIRunner.run(["frobnicate"], environment: .test())
         #expect(result.code == 2)
         #expect(result.err == "Unknown command \"frobnicate\". See workdeck --help.\n")
     }
 
-    @Test func interactiveWithoutTerminalPrintsHelpAndExitsTwo() async {
+    @Test @MainActor func interactiveWithoutTerminalPrintsHelpAndExitsTwo() async {
         var environment = CLIEnvironment.test()
         environment.isTerminal = false
         let result = await CLIRunner.run([], environment: environment)
@@ -39,7 +38,7 @@ struct CLICommandTests {
         #expect(result.out == CLIHelp.text)
     }
 
-    @Test func interactiveOnTerminalPrintsHelpForNow() async {
+    @Test @MainActor func interactiveOnTerminalPrintsHelpForNow() async {
         let result = await CLIRunner.run([], environment: .test())
         #expect(result.code == 0)
         #expect(result.out == CLIHelp.text)
