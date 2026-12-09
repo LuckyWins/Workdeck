@@ -39,18 +39,26 @@ nonisolated enum InteractiveModel {
 
     static func lines(_ state: InteractiveState, width: Int, height: Int, now: Date,
                       calendar: Calendar = .current) -> [StyledLine] {
-        let lines: [StyledLine] = switch state.screen {
+        // The command list takes rows above the footer, so the screen draws in what is left.
+        let menu = state.commandMenu.map(CommandMenu.lines(typed:)) ?? []
+        let height = height - menu.count
+        var lines: [StyledLine] = switch state.screen {
         case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
+        case .limits: LimitsScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
+        case .help: HelpScreen.lines(state, width: width, height: height)
         case .note(let text): DialogScreens.noteLines(text, state: state)
         case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width)
         case .confirm(let confirmation): DialogScreens.confirmationLines(state, confirmation: confirmation, width: width)
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
-        default: placeholderLines(state)
+        default: []
+        }
+        if !menu.isEmpty, let footer = lines.indices.last {
+            lines.insert(contentsOf: menu, at: footer)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
-        return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
+        return lines.prefix(max(0, height + menu.count - 1)).map { $0.cut(to: max(0, width - 1)) }
     }
 
     // MARK: Items and navigation
@@ -64,6 +72,8 @@ nonisolated enum InteractiveModel {
         case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
         case .confirm: DialogScreens.confirmChoices.indices.map { "confirm:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
+        case .limits: (0..<LimitsScreen.rowCount(state)).map { "limits:\($0)" }
+        case .help: (0..<HelpScreen.rowCount).map { "help:\($0)" }
         default: []
         }
     }
@@ -103,7 +113,9 @@ nonisolated enum InteractiveModel {
             state.message = StyledLine("No command \"/\(CLIText.sanitized(name))\".", .error)
             return []
         }
-        if state.screen != screen { push(screen, &state) }
+        // Back to Home first, so alternating commands never grows the stack.
+        while state.stack.count > 1 { pop(&state) }
+        push(screen, &state)
         if screen == .chats { selectFirstChat(&state) }
         return []
     }
@@ -197,7 +209,9 @@ nonisolated enum InteractiveModel {
         case .character(let character): state.commandMenu = typed + String(character)
         case .enter:
             state.commandMenu = nil
-            return runCommand(typed, &state)
+            // ⏎ runs the selected row, the first command that matches.
+            let name = CommandMenu.matches(typed).first.map { String($0.name.dropFirst()) } ?? typed
+            return runCommand(name, &state)
         default: break
         }
         return []
@@ -409,18 +423,5 @@ nonisolated enum InteractiveModel {
         default: break
         }
         return []
-    }
-
-    // MARK: Drawing screens not built yet
-
-    /// Until a later task draws them: the screen's name, `esc back`.
-    private static func placeholderLines(_ state: InteractiveState) -> [StyledLine] {
-        let title = switch state.screen {
-        case .limits: "Limits"
-        case .help: "Help"
-        default: ""
-        }
-        return [StyledLine([StyledSpan(" "), StyledSpan(title, .bold)])]
-            + ScreenParts.footer(hint: ScreenParts.hint([("esc", "back")]), state: state)
     }
 }
