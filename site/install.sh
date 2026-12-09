@@ -185,8 +185,16 @@ link_command() {
     *":$BIN_DIR:"*) ;;
     *)
       echo "    ${BIN_DIR/#$HOME/~} is not on your PATH. Add this line to ~/.zshrc:"
-      # shellcheck disable=SC2016
-      echo '      export PATH="$HOME/.local/bin:$PATH"'
+      case "$BIN_DIR" in
+        "$HOME"/*)
+          # shellcheck disable=SC2016
+          echo "      export PATH=\"\$HOME${BIN_DIR#"$HOME"}:\$PATH\""
+          ;;
+        *)
+          # shellcheck disable=SC2016
+          echo "      export PATH=\"$BIN_DIR:\$PATH\""
+          ;;
+      esac
       ;;
   esac
   if ! command -v tmux > /dev/null 2>&1; then

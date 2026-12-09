@@ -51,9 +51,8 @@ final class CommandLineToolController {
             timeout: 5
         )
         guard !result.timedOut, let output = String(data: result.stdout, encoding: .utf8) else { return nil }
-        for line in output.split(whereSeparator: \.isNewline) where line.hasPrefix("WORKDECK_PATH=") {
-            return String(line.dropFirst("WORKDECK_PATH=".count))
-        }
-        return nil
+        // The last marker wins: a startup file that prints one earlier must not decide.
+        guard let line = output.split(whereSeparator: \.isNewline).last(where: { $0.hasPrefix("WORKDECK_PATH=") }) else { return nil }
+        return String(line.dropFirst("WORKDECK_PATH=".count))
     }
 }

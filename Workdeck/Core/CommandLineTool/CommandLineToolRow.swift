@@ -15,6 +15,8 @@ struct CommandLineToolRow: View {
                     case .missing:
                         Text("Run Workdeck from a terminal, also over SSH.").foregroundStyle(.secondary)
                         Button("Install") { Task { await controller.install() } }
+                    case .translocated:
+                        Text("Move Workdeck to Applications first.").foregroundStyle(.secondary)
                     case .otherCopy:
                         Text("Points to another copy of Workdeck.").foregroundStyle(.secondary)
                         Button("Fix") { Task { await controller.install() } }

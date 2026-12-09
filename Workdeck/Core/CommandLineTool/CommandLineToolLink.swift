@@ -7,6 +7,8 @@ nonisolated enum CommandLineToolLinkStatus: Equatable {
     case otherCopy(String)
     /// Something at the link's path that is not a link into a Workdeck.
     case foreignFile
+    /// The app runs from a randomized App Translocation path; a link into it would break.
+    case translocated
 }
 
 nonisolated struct CommandLineToolLinkError: LocalizedError, Equatable {
@@ -26,16 +28,20 @@ nonisolated struct CommandLineToolLink {
         )
     }
 
+    private var isTranslocated: Bool { toolURL.path.contains("/AppTranslocation/") }
+
     func status() -> CommandLineToolLinkStatus {
         let manager = FileManager.default
-        guard let attributes = try? manager.attributesOfItem(atPath: linkURL.path) else { return .missing }
+        guard let attributes = try? manager.attributesOfItem(atPath: linkURL.path) else {
+            return isTranslocated ? .translocated : .missing
+        }
         guard attributes[.type] as? FileAttributeType == .typeSymbolicLink,
               let destination = try? manager.destinationOfSymbolicLink(atPath: linkURL.path) else { return .foreignFile }
         let target = destination.hasPrefix("/")
             ? destination
             : linkURL.deletingLastPathComponent().appending(path: destination).standardizedFileURL.path
         if target == toolURL.path { return .installed }
-        if target.hasSuffix("/Contents/Helpers/workdeck") { return .otherCopy(target) }
+        if target.hasSuffix("/Contents/Helpers/workdeck") { return isTranslocated ? .translocated : .otherCopy(target) }
         return .foreignFile
     }
 
@@ -47,6 +53,8 @@ nonisolated struct CommandLineToolLink {
             return
         case .foreignFile:
             throw CommandLineToolLinkError(message: "\(linkURL.path) is not Workdeck's; it was left as it is.")
+        case .translocated:
+            throw CommandLineToolLinkError(message: "Move Workdeck to Applications first.")
         case .missing:
             break
         case .otherCopy:

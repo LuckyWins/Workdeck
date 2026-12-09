@@ -115,7 +115,7 @@ class InstallTests(unittest.TestCase):
             f"==> Installing to {self.install_dir}/Workdeck.app…",
             f"==> Linked the workdeck command: {bin_dir}/workdeck",
             f"    {bin_dir} is not on your PATH. Add this line to ~/.zshrc:",
-            '      export PATH="$HOME/.local/bin:$PATH"',
+            f'      export PATH="{bin_dir}:$PATH"',
             "==> Chats you start from workdeck keep running after SSH disconnects",
             "    only with tmux. Install it with: brew install tmux",
             "Workdeck 9.9.9 is installed.",
@@ -147,7 +147,7 @@ class InstallTests(unittest.TestCase):
     @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
     def test_path_hint_when_bin_dir_is_not_on_path(self):
         hint = [f"    {self.tmp / 'bin'} is not on your PATH. Add this line to ~/.zshrc:",
-                '      export PATH="$HOME/.local/bin:$PATH"']
+                f'      export PATH="{self.tmp / "bin"}:$PATH"']
         result = self.run_script(app=team_app())
         for line in hint:
             self.assertIn(line, result.stdout.splitlines())

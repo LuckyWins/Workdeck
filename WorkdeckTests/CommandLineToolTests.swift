@@ -71,6 +71,27 @@ struct CommandLineToolTests {
         #expect(try await hint(path: "/usr/bin:\(bin.path)", folder: bin) == false)
     }
 
+    @MainActor @Test func theLastMarkerLineDecides() async throws {
+        let bin = try folder()
+        let output = Data("WORKDECK_PATH=\(bin.path)\nWORKDECK_PATH=/usr/bin\n".utf8)
+        let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: output, timedOut: false))
+        let l = CommandLineToolLink(linkURL: bin.appending(path: "workdeck"), toolURL: bin.appending(path: "tool"))
+        let controller = CommandLineToolController(link: l, runner: runner)
+        await controller.refresh()
+        #expect(controller.pathHint == true)
+    }
+
+    @Test func translocatedAppIsNotOfferedAnInstall() throws {
+        let home = try folder()
+        let l = CommandLineToolLink(
+            linkURL: home.appending(path: ".local/bin/workdeck"),
+            toolURL: URL(filePath: "/private/var/folders/x/AppTranslocation/ABC/d/Workdeck.app/Contents/Helpers/workdeck")
+        )
+        #expect(l.status() == .translocated)
+        #expect(throws: CommandLineToolLinkError.self) { try l.install() }
+        #expect(!FileManager.default.fileExists(atPath: l.linkURL.deletingLastPathComponent().path))
+    }
+
     @MainActor @Test func noAnswerMeansNoHint() async throws {
         let runner = FakeProcessRunner(ProcessResult(exitCode: -1, stdout: Data(), timedOut: true))
         let bin = try folder()
