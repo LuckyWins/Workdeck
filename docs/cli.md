@@ -47,15 +47,15 @@ workdeck limits
 One block per Claude Code account and one for Codex: the 5-hour and weekly windows as a bar with the percent used and when they reset, and how old the figures are.
 
 ```
-main                                       updated 2 min ago
-  5h    ████░░░░░░░░░░░░  27%   resets in 3 h 12 min
-  week  ██████░░░░░░░░░░  41%   resets Fri 09:00
+main                                       updated 2m ago
+  5h    ████░░░░░░░░░░░░  27%   resets in 3h 12m
+  week  ███████░░░░░░░░░  41%   resets Fri 09:00
 
 personal
   no data yet
 ```
 
-Names from your accounts and projects are printed without control characters, so a strange name cannot move the cursor or recolor your terminal.
+A window that is not running says `starts with your next message`. Names from your accounts and projects are printed without control characters, so a strange name cannot move the cursor or recolor your terminal.
 
 ## Where the data comes from
 
