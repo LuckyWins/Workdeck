@@ -1,0 +1,278 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+struct HomeScreenTests {
+    private typealias F = InteractiveFixtures
+
+    /// Spec §5.1's mock with the box 64 columns wide (the mock's 62 plus two of padding). Bars are rounded like
+    /// `workdeck limits` (62 % fills 7 of 12 cells), resets come from `LimitsText` (`3h 5m`), the chat columns are
+    /// title, project 12, account 10, age 4, and part 2 has no tmux tag.
+    @Test func homeMatchesTheSpecMock() {
+        let expected = [
+            "╭─ Workdeck · mac-mini ────────────────────────────────────────╮",
+            "│ main    5h ███████░░░░░ 62%  ↺ 1h 20m   week 41%             │",
+            "│ work    5h █░░░░░░░░░░░ 12%  ↺ 3h 5m    week  8%             │",
+            "│ codex                                  week 15%  ↺ Mon 08:00 │",
+            "╰──────────────────────────────────────────────────────────────╯",
+            "",
+            " Live",
+            " ✻ Workdeck      main   working · Edit NotesPanel.swift  ✦2",
+            " ◐ api-server    work   waiting for you",
+            " · landing       codex  idle · 12m",
+            "",
+            " Recent chats",
+            " › Fix due date colors      Workdeck      main        2m",
+            "   Release 1.4 checklist    Workdeck      work        1h",
+            "   Migrate auth tokens      api-server    main+work   1d    open",
+            "   Landing hero copy        site          main        3d",
+            "",
+            " ↑↓ select · ⏎ open · tab account · / commands · type to filter",
+        ]
+        #expect(F.home().map(\.plainText) == expected)
+        // The box stays 64 wide on any wider terminal; 65 columns leave the last one free.
+        #expect(F.home(width: 65).map(\.plainText) == expected)
+        #expect(InteractiveModel.lines(F.state(), width: 80, height: 40, now: fixedNow, calendar: F.utc).map(\.plainText) == expected)
+    }
+
+    @Test func homeColorsFollowLevels() throws {
+        let data = F.data(limits: F.limits(mainFiveHour: 86, workFiveHour: 97))
+        let lines = F.home(F.state(data))
+        let main = try #require(lines.line(containing: "│ main"))
+        #expect(main.role(of: "██████████") == .level(.warning))
+        #expect(main.role(of: "86%") == .level(.warning))
+        #expect(main.role(of: "░░") == .emptyBar)
+        #expect(main.role(of: "41%") == .level(.normal))
+        #expect(main.role(of: "↺ 1h 20m") == .dim)
+        let work = try #require(lines.line(containing: "│ work"))
+        #expect(work.role(of: "████████████") == .level(.critical))
+        #expect(work.role(of: "97%") == .level(.critical))
+        #expect(work.role(of: " 8%") == nil)
+        #expect(work.role(of: "8%") == .level(.normal))
+
+        let waiting = try #require(lines.line(containing: "api-server    work"))
+        #expect(waiting.role(of: "◐") == .waiting)
+        #expect(waiting.role(of: "waiting for you") == .waiting)
+        #expect(waiting.role(of: "api-server") == .secondary)
+        let working = try #require(lines.line(containing: "NotesPanel"))
+        #expect(working.role(of: "✦2") == .agents)
+        #expect(working.role(of: "working") == .working)
+        #expect(working.role(of: "Workdeck") == .secondary)
+        #expect(try #require(lines.line(containing: "idle · 12m")).role(of: "idle · 12m") == .dim)
+
+        let fix = try #require(lines.line(containing: "Fix due date colors"))
+        #expect(fix.role(of: "Workdeck") == .secondary)
+        #expect(fix.role(of: "2m") == .dim)
+        #expect(fix.role(of: "›") == .selected)
+        #expect(fix.role(of: "Fix due date colors") == .bold)
+        let migrate = try #require(lines.line(containing: "Migrate auth tokens"))
+        #expect(migrate.role(of: "open") == .waiting)
+        #expect(migrate.role(of: "Migrate auth tokens") == .plain)
+        #expect(lines[0].spans.allSatisfy { $0.role == .accent })
+        #expect(main.spans.first?.role == .accent)
+        #expect(main.spans.last?.role == .accent)
+    }
+
+    @Test func splitAndMissingFolderTags() throws {
+        let chats = [
+            F.chat("a", "Split chat", project: "Workdeck", age: 60, isSplit: true),
+            F.chat("b", "Gone chat", project: "old", age: 120, projectExists: false),
+        ]
+        let lines = F.home(F.state(F.data(sessions: [], chats: chats)))
+        #expect(try #require(lines.line(containing: "Split chat")).role(of: "split") == .split)
+        let gone = try #require(lines.line(containing: "Gone chat"))
+        #expect(gone.role(of: "no folder") == .dim)
+        #expect(gone.role(of: "Gone chat") == .dim)
+        // The title column leaves room for the widest tags, so both rows' accounts line up.
+        let columns = ["Split chat", "Gone chat"].map { title in
+            lines.line(containing: title)!.plainText.range(of: "main")!.lowerBound.utf16Offset(in: lines.line(containing: title)!.plainText)
+        }
+        #expect(columns[0] == columns[1])
+    }
+
+    @Test func accountsKeepTheirColor() throws {
+        let lines = F.home()
+        #expect(try #require(lines.line(containing: "│ main")).role(of: "main") == .account(0))
+        #expect(try #require(lines.line(containing: "│ work")).role(of: "work") == .account(1))
+        #expect(try #require(lines.line(containing: "│ codex")).role(of: "codex") == .codex)
+
+        #expect(try #require(lines.line(containing: "NotesPanel")).role(of: "main") == .account(0))
+        #expect(try #require(lines.line(containing: "waiting for you")).role(of: "work") == .account(1))
+        #expect(try #require(lines.line(containing: "idle · 12m")).role(of: "codex") == .codex)
+
+        #expect(try #require(lines.line(containing: "Fix due date colors")).role(of: "main") == .account(0))
+        #expect(try #require(lines.line(containing: "Release 1.4")).role(of: "work") == .account(1))
+        let linked = try #require(lines.line(containing: "Migrate auth tokens"))
+        let account = linked.spans.drop { $0.text != "main" }.prefix(3)
+        #expect(Array(account) == [StyledSpan("main", .account(0)), StyledSpan("+", .dim), StyledSpan("work", .account(1))])
+    }
+
+    @Test func hintKeysAreBright() throws {
+        let hint = try #require(F.home().last)
+        #expect(hint.spans == [
+            StyledSpan(" "),
+            StyledSpan("↑↓", .key), StyledSpan(" select", .dim), StyledSpan(" · ", .dim),
+            StyledSpan("⏎", .key), StyledSpan(" open", .dim), StyledSpan(" · ", .dim),
+            StyledSpan("tab", .key), StyledSpan(" account", .dim), StyledSpan(" · ", .dim),
+            StyledSpan("/", .key), StyledSpan(" commands", .dim), StyledSpan(" · ", .dim),
+            StyledSpan("type to filter", .dim),
+        ])
+    }
+
+    @Test func staleAndMissingLimits() throws {
+        // The snapshot is three hours old and its 5-hour window has ended since: older than the window it describes.
+        let limits = [
+            CLILimitsBlock(name: "main", age: 3 * 3600, windows: [
+                UsageWindow(kind: .sevenDay, usedPercent: 41, resetsAt: F.thursdayNine),
+            ], isOutdated: true),
+            CLILimitsBlock(name: "work", age: nil, windows: nil),
+            CLILimitsBlock(name: CLILimits.codexName, age: 60, windows: [
+                UsageWindow(kind: .sevenDay, usedPercent: 15, resetsAt: F.mondayEight),
+            ], kinds: [.sevenDay]),
+        ]
+        let lines = F.home(F.state(F.data(limits: limits)))
+        let main = try #require(lines.line(containing: "│ main"))
+        #expect(main.plainText == "│ main    5h ░░░░░░░░░░░░  –              week 41% · 3h ago    │")
+        #expect(main.role(of: "41%") == .dim)
+        #expect(main.role(of: " · 3h ago") == .dim)
+        #expect(main.role(of: "  –") == .dim)
+        #expect(main.role(of: "░░░░░░░░░░░░") == .emptyBar)
+        #expect(!main.spans.contains { if case .level = $0.role { true } else { false } })
+
+        let work = try #require(lines.line(containing: "│ work"))
+        #expect(work.plainText == "│ work    no data yet                                          │")
+        #expect(work.role(of: "no data yet") == .dim)
+
+        let codex = try #require(lines.line(containing: "│ codex"))
+        #expect(!codex.plainText.contains("5h"))
+        #expect(codex.plainText.contains("week 15%  ↺ Mon 08:00"))
+    }
+
+    @Test func windowThatIsNotRunningShowsADash() throws {
+        let limits = [CLILimitsBlock(name: "main", age: 60, windows: [
+            UsageWindow(kind: .sevenDay, usedPercent: 41, resetsAt: F.thursdayNine),
+        ])]
+        let main = try #require(F.home(F.state(F.data(limits: limits))).line(containing: "│ main"))
+        #expect(main.plainText == "│ main    5h ░░░░░░░░░░░░  –              week 41%             │")
+        #expect(main.role(of: "41%") == .level(.normal))
+    }
+
+    @Test func homeFitsTenRows() throws {
+        var state = F.state()
+        // On the newest chat: the box, Recent chats from the top, the hint; Live has no room left.
+        var lines = F.home(state, height: 10)
+        #expect(lines.count <= 9)
+        #expect(lines.map(\.plainText).contains(" › Fix due date colors      Workdeck      main        2m"))
+        #expect(lines.line(containing: "Landing hero copy") == nil)
+        #expect(lines.last?.plainText.hasPrefix(" ↑↓ select") == true)
+
+        // On the last chat: the rows before it give way.
+        state.selection = 6
+        lines = F.home(state, height: 10)
+        #expect(lines.count <= 9)
+        #expect(lines.line(containing: "› Landing hero copy") != nil)
+        #expect(lines.line(containing: "Fix due date colors") == nil)
+
+        // On a Live row: Live keeps it in view and drops the rows after it.
+        state.selection = 1
+        lines = F.home(state, height: 10)
+        #expect(lines.count <= 9)
+        #expect(lines.line(containing: "›◐ api-server") != nil)
+        #expect(lines.line(containing: "✻ Workdeck") != nil)
+        #expect(lines.line(containing: "landing       codex") == nil)
+
+        // Shorter than the box: the box goes before the selection does.
+        state.selection = 3
+        lines = F.home(state, height: 5)
+        #expect(lines.count <= 4)
+        #expect(lines.line(containing: "› Fix due date colors") != nil)
+        #expect(F.home(state, height: 1).isEmpty)
+    }
+
+    @Test func narrowDropsAgeThenProject() throws {
+        for width in [61, 60, 55, 50, 40, 20] {
+            for line in F.home(width: width) {
+                #expect(CLIText.displayWidth(line.plainText) <= width - 1, "\(width): \(line.plainText)")
+            }
+        }
+        let full = try #require(F.home(width: 61).line(containing: "Fix due date colors"))
+        #expect(full.plainText.hasSuffix("Workdeck      main        2m"))
+
+        let noAge = try #require(F.home(width: 60).line(containing: "Fix due date colors"))
+        #expect(noAge.plainText.hasSuffix("Workdeck      main"))
+        let migrate = try #require(F.home(width: 60).line(containing: "Migrate auth tokens"))
+        #expect(migrate.plainText.hasSuffix("api-server    main+work   open"))
+
+        let noProject = try #require(F.home(width: 50).line(containing: "Fix due date colors"))
+        #expect(!noProject.plainText.contains("Workdeck"))
+        #expect(noProject.plainText.hasSuffix("  main"))
+        // The box shrinks with the terminal and keeps its right border.
+        let box = F.home(width: 50).prefix(5)
+        #expect(box.allSatisfy { CLIText.displayWidth($0.plainText) == 49 })
+        #expect(box.dropFirst().dropLast().allSatisfy { $0.plainText.hasSuffix(" │") })
+    }
+
+    @Test func longStepIsShortenedSoTheAgentCountStays() throws {
+        let session = F.session("s", project: "Workdeck", status: .working,
+                                action: "Run the whole test suite of the project with coverage on", agents: 3)
+        let row = try #require(F.home(F.state(F.data(sessions: [session]))).line(containing: "working"))
+        #expect(CLIText.displayWidth(row.plainText) <= 64)
+        #expect(row.plainText.hasSuffix("…  ✦3"))
+        #expect(row.role(of: "✦3") == .agents)
+    }
+
+    @Test func liveHiddenWithoutSessions() {
+        let lines = F.home(F.state(F.data(sessions: []))).map(\.plainText)
+        #expect(!lines.contains(" Live"))
+        #expect(lines[5...6] == ["", " Recent chats"])
+        #expect(lines[7].hasPrefix(" › Fix due date colors "))
+    }
+
+    @Test func spinnerAdvances() throws {
+        var state = F.state()
+        for (frame, mark) in ["·", "✢", "✳", "✶", "✻", "✽", "·"].enumerated() {
+            state.spinnerFrame = frame
+            let row = try #require(F.home(state).line(containing: "NotesPanel"))
+            #expect(row.spans[1] == StyledSpan(mark, .working))
+        }
+        // Waiting and idle marks do not move.
+        state.spinnerFrame = 1
+        #expect(F.home(state).line(containing: "waiting for you")?.plainText.hasPrefix(" ◐") == true)
+        #expect(F.home(state).line(containing: "idle · 12m")?.plainText.hasPrefix(" ·") == true)
+    }
+
+    @Test func filterShowsInTheHeaderAndNarrowsRecentChats() {
+        var state = F.state()
+        state.filter = "au"
+        let lines = F.home(state).map(\.plainText)
+        #expect(lines.contains(" Recent chats   filter: au▏"))
+        #expect(lines.filter { $0.hasPrefix(" › ") || $0.hasPrefix("   ") }.count == 1)
+        state.filter = "zzz"
+        #expect(F.home(state).map(\.plainText).contains("   No chats match \"zzz\"."))
+    }
+
+    @Test func titlesAndNamesAreSanitized() throws {
+        let chats = [F.chat("a", "Evil\u{1B}[2J\u{202E}title", project: "Workdeck", age: 60)]
+        var session = F.session("s", project: "p\u{07}roj", status: .working, action: "Run\u{1B}]0;x\u{07}")
+        session.instance = "main"
+        let lines = F.home(F.state(F.data(sessions: [session], chats: chats)))
+        for line in lines {
+            #expect(!line.plainText.unicodeScalars.contains { $0.value < 0x20 || $0.properties.isBidiControl }, "\(line.plainText)")
+        }
+        #expect(lines.line(containing: "Evil[2Jtitle") != nil)
+    }
+
+    @Test func messageShowsUnderTheHints() {
+        var state = F.state()
+        state.message = StyledLine("No command \"/x\".", .error)
+        let lines = F.home(state)
+        #expect(lines.last == StyledLine([StyledSpan(" "), StyledSpan("No command \"/x\".", .error)]))
+        #expect(lines[lines.count - 2].plainText.hasPrefix(" ↑↓ select"))
+    }
+
+    @Test func commandMenuReplacesTheHint() {
+        var state = F.state()
+        state.commandMenu = "li"
+        #expect(F.home(state).last?.plainText == " /li▏")
+    }
+}

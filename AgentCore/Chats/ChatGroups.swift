@@ -41,17 +41,21 @@ nonisolated enum ChatGroups {
         var order: [String] = []
         var grouped: [String: [ChatSummary]] = [:]
         for chat in chats {
-            let projectTitle = titles[chat.projectDirectoryName] ?? chat.projectName
-            let matches = query.isEmpty
-                || projectTitle.localizedCaseInsensitiveContains(query)
-                || (chat.title?.localizedCaseInsensitiveContains(query) ?? false)
-            guard matches else { continue }
+            guard matches(chat, query: query, titles: titles) else { continue }
             if grouped[chat.projectDirectoryName] == nil {
                 order.append(chat.projectDirectoryName)
             }
             grouped[chat.projectDirectoryName, default: []].append(chat)
         }
         return order.map { ChatGroup(id: $0, title: titles[$0] ?? $0, chats: grouped[$0] ?? []) }
+    }
+
+    /// Whether the search finds the chat: its title or its project's label contains the query, case ignored.
+    static func matches(_ chat: ChatSummary, query: String, titles: [String: String]) -> Bool {
+        guard !query.isEmpty else { return true }
+        let projectTitle = titles[chat.projectDirectoryName] ?? chat.projectName
+        return projectTitle.localizedCaseInsensitiveContains(query)
+            || (chat.title?.localizedCaseInsensitiveContains(query) ?? false)
     }
 
     /// Where a new chat in the project starts: the working directory of its newest chat with one, while it exists.

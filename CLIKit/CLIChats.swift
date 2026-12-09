@@ -36,15 +36,11 @@ enum CLIChats {
             let account = ([chat.owner] + chat.linkedInto.map { "+" + $0 }).joined()
             let age = CLIText.age(now.timeIntervalSince(chat.modifiedAt))
             let project = CLIText.sanitized(chat.projectName)
-            var tags: [String] = []
-            if live.contains(chat.id) { tags.append("open") }
-            if chat.isSplit { tags.append("split") }
-            if !chat.projectExists { tags.append("no folder") }
-            let tagText = tags.joined(separator: " · ")
+            let tagText = tags(chat, isOpen: live.contains(chat.id)).joined(separator: " · ")
             guard showTitles else {
                 return [chat.id, project, CLIText.sanitized(account), age, tagText].joined(separator: "\t")
             }
-            let title = chat.title.map(CLIText.sanitized).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "Untitled chat"
+            let title = displayTitle(chat)
             let columns = [
                 CLIText.padded(CLIText.truncated(title, to: 40), to: 40),
                 CLIText.padded(CLIText.truncated(project, to: 16), to: 16),
@@ -54,5 +50,19 @@ enum CLIChats {
             ]
             return String(columns.joined(separator: "  ").reversed().drop { $0 == " " }.reversed())
         }
+    }
+
+    /// The title as a row shows it: sanitized, `Untitled chat` when there is none.
+    nonisolated static func displayTitle(_ chat: ChatSummary) -> String {
+        chat.title.map(CLIText.sanitized).flatMap { $0.trimmingCharacters(in: .whitespaces).isEmpty ? nil : $0 } ?? "Untitled chat"
+    }
+
+    /// `open` while a live session has the chat's ID, `split`, and `no folder` when its project folder is gone.
+    nonisolated static func tags(_ chat: ChatSummary, isOpen: Bool) -> [String] {
+        var tags: [String] = []
+        if isOpen { tags.append("open") }
+        if chat.isSplit { tags.append("split") }
+        if !chat.projectExists { tags.append("no folder") }
+        return tags
     }
 }

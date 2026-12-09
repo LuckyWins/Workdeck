@@ -1,0 +1,290 @@
+import Foundation
+
+/// The interactive view as a pure state machine: keys change the state and ask for effects, screens draw it.
+/// Keys (spec §5): ↑↓ move, ⏎ acts, Esc goes back or clears a filter, Ctrl-C quits from anywhere, Tab picks the
+/// account, `/` opens commands, typing filters; in a question box a digit picks its choice.
+nonisolated enum InteractiveModel {
+    /// Home, with the newest chat selected (spec §5.1's mock).
+    static func initialState(_ data: InteractiveData) -> InteractiveState {
+        var state = InteractiveState(data: data)
+        state.selection = HomeScreen.items(state).firstIndex { if case .chat = $0 { true } else { false } } ?? 0
+        return state
+    }
+
+    static func handle(_ key: TerminalKey, _ state: inout InteractiveState, now: Date) -> [InteractiveEffect] {
+        if key == .controlC { return [.quit] }
+        // `claude` is about to take the terminal: a second ⏎ must not launch it twice.
+        guard !state.isLaunching else { return [] }
+        state.message = nil
+        if state.commandMenu != nil { return handleCommandMenu(key, &state) }
+        switch state.screen {
+        case .home: return handleHome(key, &state)
+        case .accountPicker(let picker): return handlePicker(key, picker, &state)
+        default: return handleOther(key, &state)
+        }
+    }
+
+    /// New data from the loop; the selection stays on the same item (a chat by its row ID, a session by its ID)
+    /// wherever it moved, or stays at its place when the item is gone.
+    static func replaceData(_ data: InteractiveData, _ state: inout InteractiveState) {
+        let key = selectedKey(state)
+        state.data = data
+        select(key, fallback: state.selection, &state)
+    }
+
+    static func lines(_ state: InteractiveState, width: Int, height: Int, now: Date,
+                      calendar: Calendar = .current) -> [StyledLine] {
+        let lines: [StyledLine] = switch state.screen {
+        case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
+        case .note(let text): noteLines(text, state: state)
+        default: placeholderLines(state)
+        }
+        // Never taller than the terminal less a row, never wider than its width less a column.
+        return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
+    }
+
+    // MARK: Items and navigation
+
+    /// The identities of the top screen's selectable rows, in order; `selection` indexes them.
+    static func itemKeys(_ state: InteractiveState) -> [String] {
+        switch state.screen {
+        case .home: HomeScreen.items(state).map(\.key)
+        case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
+        default: []
+        }
+    }
+
+    static func selectedKey(_ state: InteractiveState) -> String? {
+        let keys = itemKeys(state)
+        return keys.indices.contains(state.selection) ? keys[state.selection] : nil
+    }
+
+    /// Opens `screen` on top, remembering where the one below was left.
+    static func push(_ screen: Screen, _ state: inout InteractiveState) {
+        state.saved.append(SavedPosition(selection: state.selection, filter: state.filter, key: selectedKey(state)))
+        state.stack.append(screen)
+        state.selection = 0
+        state.filter = ""
+    }
+
+    /// Back to the screen below, where it was left; nothing on Home.
+    static func pop(_ state: inout InteractiveState) {
+        guard state.stack.count > 1 else { return }
+        state.stack.removeLast()
+        let position = state.saved.popLast() ?? SavedPosition(selection: 0, filter: "", key: nil)
+        state.filter = position.filter
+        select(position.key, fallback: position.selection, &state)
+    }
+
+    /// Runs `/name` from the command menu.
+    static func runCommand(_ name: String, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        let screen: Screen
+        switch name {
+        case "chats": screen = .chats
+        case "limits": screen = .limits
+        case "new": screen = .newChat
+        case "help": screen = .help
+        case "quit": return [.quit]
+        default:
+            state.message = StyledLine("No command \"/\(CLIText.sanitized(name))\".", .error)
+            return []
+        }
+        if state.screen != screen { push(screen, &state) }
+        return []
+    }
+
+    private static func select(_ key: String?, fallback: Int, _ state: inout InteractiveState) {
+        let keys = itemKeys(state)
+        if let key, let index = keys.firstIndex(of: key) {
+            state.selection = index
+        } else {
+            state.selection = max(0, min(fallback, keys.count - 1))
+        }
+    }
+
+    private static func move(_ delta: Int, _ state: inout InteractiveState) {
+        let count = itemKeys(state).count
+        state.selection = max(0, min(state.selection + delta, count - 1))
+    }
+
+    /// Marks the launch so the next ⏎ is ignored until the loop has run `claude`.
+    private static func launch(_ effect: InteractiveEffect, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        state.isLaunching = true
+        return [effect]
+    }
+
+    // MARK: Home
+
+    private static func handleHome(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        let items = HomeScreen.items(state)
+        let item = items.indices.contains(state.selection) ? items[state.selection] : nil
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .enter:
+            switch item {
+            case .session(let session): push(.note(note(for: session)), &state)
+            case .chat(let chat): return launch(.continueChat(chat, defaultAccount(for: chat, data: state.data)), &state)
+            case nil: break
+            }
+        case .tab:
+            guard case .chat(let chat) = item else { break }
+            push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.instances.map(\.name))), &state)
+        case .escape:
+            if !state.filter.isEmpty { setHomeFilter("", &state) }
+        case .backspace:
+            if !state.filter.isEmpty { setHomeFilter(String(state.filter.dropLast()), &state) }
+        case .character("/") where state.filter.isEmpty:
+            state.commandMenu = ""
+        case .character(let character):
+            setHomeFilter(state.filter + String(character), &state)
+        default: break
+        }
+        return []
+    }
+
+    /// Filters Recent chats; the selected chat stays selected while the filter still finds it, otherwise the first
+    /// chat found is.
+    private static func setHomeFilter(_ filter: String, _ state: inout InteractiveState) {
+        let key = selectedKey(state)
+        state.filter = filter
+        let items = HomeScreen.items(state)
+        if let key, key.hasPrefix("chat:"), let index = items.firstIndex(where: { $0.key == key }) {
+            state.selection = index
+        } else if let index = items.firstIndex(where: { if case .chat = $0 { true } else { false } }) {
+            state.selection = index
+        } else {
+            state.selection = max(0, min(state.selection, items.count - 1))
+        }
+    }
+
+    /// Spec §5.6: a session outside Workdeck's tmux cannot be attached over SSH. Only a Claude Code chat can be
+    /// continued from here.
+    static func note(for session: ClaudeSession) -> String {
+        let project = CLIText.sanitized(session.projectName)
+        let first = "\(project) runs in \(CLIText.sanitized(session.hostName)) on this Mac and can't be attached from here."
+        guard session.agent == .claudeCode else { return first }
+        return first + "\nIts chat can be continued, but not while it is open there."
+    }
+
+    /// The project's Default Account while it names an instance, otherwise the chat's owner (spec §5.4).
+    static func defaultAccount(for chat: ChatSummary, data: InteractiveData) -> String {
+        if let account = data.defaultAccounts[chat.projectDirectoryName], data.instances.contains(where: { $0.name == account }) {
+            return account
+        }
+        return chat.owner
+    }
+
+    // MARK: Command menu
+
+    private static func handleCommandMenu(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard let typed = state.commandMenu else { return [] }
+        switch key {
+        case .escape: state.commandMenu = nil
+        case .backspace: state.commandMenu = typed.isEmpty ? nil : String(typed.dropLast())
+        case .character(let character): state.commandMenu = typed + String(character)
+        case .enter:
+            state.commandMenu = nil
+            return runCommand(typed, &state)
+        default: break
+        }
+        return []
+    }
+
+    // MARK: Account picker
+
+    private static func handlePicker(_ key: TerminalKey, _ picker: AccountPicker,
+                                     _ state: inout InteractiveState) -> [InteractiveEffect] {
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .enter: return choose(state.selection, in: picker, &state)
+        case .character(let character):
+            if let digit = character.wholeNumberValue, character.isASCII, digit >= 1 {
+                return choose(digit - 1, in: picker, &state)
+            }
+        case .escape: pop(&state)
+        default: break
+        }
+        return []
+    }
+
+    private static func choose(_ index: Int, in picker: AccountPicker, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard picker.choices.indices.contains(index) else { return [] }
+        let account = picker.choices[index]
+        pop(&state)
+        switch picker.purpose {
+        case .continueChat(let chat): return launch(.continueChat(chat, account), &state)
+        case .newChat(let folder, _): return launch(.newChat(folder, account), &state)
+        case .link(let chat): return [.link(chat, account)]
+        case .unlink(let chat): return [.unlink(chat, account)]
+        }
+    }
+
+    // MARK: Other screens
+
+    /// Screens whose typing filters their list.
+    private static func filters(_ screen: Screen) -> Bool {
+        screen == .chats || screen == .newChat
+    }
+
+    /// Navigation every other screen shares; Tasks 4–6 give each its own keys.
+    private static func handleOther(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        let screen = state.screen
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .escape:
+            if filters(screen), !state.filter.isEmpty {
+                state.filter = ""
+                state.selection = 0
+            } else {
+                pop(&state)
+            }
+        case .backspace:
+            if filters(screen), !state.filter.isEmpty {
+                state.filter.removeLast()
+                state.selection = 0
+            }
+        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat].contains(screen):
+            state.commandMenu = ""
+        case .character(let character) where filters(screen):
+            state.filter.append(character)
+            state.selection = 0
+        default: break
+        }
+        return []
+    }
+
+    // MARK: Drawing screens not built yet
+
+    /// A note's lines, then `esc back`.
+    private static func noteLines(_ text: String, state: InteractiveState) -> [StyledLine] {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { StyledLine(" " + CLIText.sanitized(String($0))) }
+            + ScreenParts.footer(hint: ScreenParts.hint([("esc", "back")]), state: state)
+    }
+
+    /// Until Tasks 4–6 draw them: the screen's name, the picker's choices, `esc back`.
+    private static func placeholderLines(_ state: InteractiveState) -> [StyledLine] {
+        let title: String
+        var rows: [StyledLine] = []
+        switch state.screen {
+        case .home, .note: title = ""
+        case .chats: title = "Chats"
+        case .limits: title = "Limits"
+        case .help: title = "Help"
+        case .newChat: title = "New chat"
+        case .confirm(let confirmation): title = CLIChats.displayTitle(confirmation.chat)
+        case .actions(let chat): title = CLIChats.displayTitle(chat)
+        case .accountPicker(let picker):
+            title = "Choose an account"
+            rows = picker.choices.enumerated().map { index, name in
+                let marker = index == state.selection ? StyledSpan("❯", .selected) : StyledSpan(" ")
+                return StyledLine([StyledSpan(" "), marker, StyledSpan(" \(index + 1). "),
+                                   StyledSpan(CLIText.sanitized(name), ScreenParts.accountRole(name, instances: state.data.instances))])
+            }
+        }
+        return [StyledLine([StyledSpan(" "), StyledSpan(title, .bold)])] + rows
+            + ScreenParts.footer(hint: ScreenParts.hint([("esc", "back")]), state: state)
+    }
+}

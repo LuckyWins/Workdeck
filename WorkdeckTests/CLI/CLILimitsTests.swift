@@ -116,6 +116,19 @@ struct CLILimitsTests {
         #expect(lines.suffix(2) == ["  5h    starts with your next message", "  week  starts with your next message"])
     }
 
+    @Test @MainActor func endedWindowMarksTheBlockOutdated() throws {
+        let environment = CLIEnvironment.test()
+        try UsageSnapshotFile.write(UsageSnapshot(
+            capturedAt: fixedNow.addingTimeInterval(-3 * 3600),
+            fiveHour: UsageWindow(kind: .fiveHour, usedPercent: 50, resetsAt: fixedNow.addingTimeInterval(-3600)),
+            sevenDay: window(.sevenDay, 20, resetsIn: 86_400)
+        ), to: environment.paths.snapshotURL(for: nil))
+        let block = try #require(CLILimits.blocks(in: environment).first)
+        #expect(block.isOutdated)
+        #expect(block.age == TimeInterval(3 * 3600))
+        #expect(block.windows == [window(.sevenDay, 20, resetsIn: 86_400)])
+    }
+
     @Test @MainActor func limitsCommandPrintsBlocks() async {
         let result = await CLIRunner.run(["limits"], environment: CLIEnvironment.test())
         #expect(result == CLIResult(out: "main\n  no data yet\n", err: "", code: 0))

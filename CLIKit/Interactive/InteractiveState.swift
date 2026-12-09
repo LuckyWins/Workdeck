@@ -1,0 +1,88 @@
+import Foundation
+
+/// A screen of the interactive view (spec §5). The view keeps a stack of them; Esc goes back one.
+nonisolated enum Screen: Equatable, Sendable {
+    case home
+    case chats
+    case limits
+    case help
+    /// `/new`: the projects a new chat can start in.
+    case newChat
+    case accountPicker(AccountPicker)
+    /// The warning before continuing a chat that is open elsewhere.
+    case confirm(Confirmation)
+    /// A note of a few lines, `\n` between them, e.g. where a live session runs.
+    case note(String)
+    /// A chat's actions, the Chats window's `…` menu.
+    case actions(ChatSummary)
+}
+
+/// The question box that picks an account (spec §5.4).
+nonisolated struct AccountPicker: Equatable, Sendable {
+    nonisolated enum Purpose: Equatable, Sendable {
+        case continueChat(ChatSummary)
+        /// The folder a new chat starts in, and the project's label for the question.
+        case newChat(URL, String)
+        case link(ChatSummary)
+        case unlink(ChatSummary)
+    }
+
+    var purpose: Purpose
+    /// Instance names, in the order the box numbers them.
+    var choices: [String]
+}
+
+/// Continuing `chat` with `target` while a live session has it open in `host` (`ClaudeSession.hostName`).
+nonisolated struct Confirmation: Equatable, Sendable {
+    var chat: ChatSummary
+    var target: String
+    var host: String
+}
+
+/// Where a screen under the top one was left, so going back returns there.
+nonisolated struct SavedPosition: Equatable, Sendable {
+    var selection: Int
+    var filter: String
+    /// The selected item's identity (`InteractiveModel.itemKeys`), found again even if the data changed meanwhile.
+    var key: String?
+}
+
+/// Everything the view draws from; the model changes it, the screens turn it into lines.
+nonisolated struct InteractiveState: Equatable, Sendable {
+    var data: InteractiveData
+    /// Home at the bottom, the screen shown at the top.
+    var stack: [Screen] = [.home]
+    /// What was typed to filter the top screen's list.
+    var filter = ""
+    /// The selected row among the top screen's items (`InteractiveModel.itemKeys`).
+    var selection = 0
+    /// The text typed after `/`; `nil` while the command menu is closed.
+    var commandMenu: String?
+    /// The Chats screen's account filter; `nil` for all accounts.
+    var chatsAccount: String?
+    /// The Chats screen shows every chat instead of the last 30 days.
+    var chatsAll = false
+    /// A line under the hints, cleared by the next key.
+    var message: StyledLine?
+    /// Advanced by the loop's tick; picks a working session's spinner frame.
+    var spinnerFrame = 0
+    /// Set when ⏎ asks to run `claude`, until the loop has run it, so a second ⏎ launches nothing.
+    var isLaunching = false
+    /// One per screen under the top one.
+    var saved: [SavedPosition] = []
+
+    var screen: Screen {
+        stack.last ?? .home
+    }
+}
+
+/// What the view asks the loop to do; accounts are instance names, resolved where the effect runs.
+nonisolated enum InteractiveEffect: Equatable, Sendable {
+    case quit
+    case continueChat(ChatSummary, String)
+    /// A new chat in the folder with the account.
+    case newChat(URL, String)
+    case link(ChatSummary, String)
+    case unlink(ChatSummary, String)
+    case reloadChats
+}

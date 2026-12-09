@@ -27,37 +27,58 @@ enum CLISessions {
 
     nonisolated static func lines(_ sessions: [ClaudeSession], now: Date) -> [String] {
         guard !sessions.isEmpty else { return ["No live sessions."] }
-        return sessions.map { line($0, now: now) }
+        return sessions.map { StyledLine(row($0, now: now)).plainText }
     }
 
-    private nonisolated static func line(_ session: ClaudeSession, now: Date) -> String {
-        let mark: String
-        var status: String
+    /// The account column: `codex` for a Codex session, otherwise its instance.
+    nonisolated static func accountName(_ session: ClaudeSession) -> String {
+        session.agent == .codex ? "codex" : (session.instance ?? ClaudeInstance.mainName)
+    }
+
+    /// One session's row: the status mark, the project (13 columns), the account (6), the status with the current
+    /// step, and `✦N` running agents. `workingMark` replaces `✻` for a busy session (the view animates it); with
+    /// `width`, the step is shortened so the row fits and `✦N` stays.
+    nonisolated static func row(_ session: ClaudeSession, now: Date, workingMark: String = "✻",
+                                accountRole: StyleRole = .plain, projectRole: StyleRole = .secondary,
+                                width: Int? = nil) -> [StyledSpan] {
+        let project = CLIText.truncated(CLIText.sanitized(session.projectName), to: 13)
+        let account = CLIText.sanitized(accountName(session))
+        let agents = session.agents.isEmpty ? "" : "✦\(session.agents.count)"
+        let mark: StyledSpan
+        var status: [StyledSpan]
         switch session.status {
         case .working:
-            mark = "✻"
-            status = "working"
-            if let action = session.action.map(CLIText.sanitized), !action.isEmpty {
-                status += " · " + action
+            mark = StyledSpan(workingMark, .working)
+            status = [StyledSpan("working", .working)]
+            if var action = session.action.map(CLIText.sanitized), !action.isEmpty {
+                if let width {
+                    // Mark, project, account, `working · `, then `  ✦N`.
+                    let used = 2 + 14 + max(6, CLIText.displayWidth(account)) + 1 + 10 + (agents.isEmpty ? 0 : 2 + CLIText.displayWidth(agents))
+                    action = CLIText.truncated(action, to: max(1, width - used))
+                }
+                status += [StyledSpan(" · ", .dim), StyledSpan(action)]
             }
         case .compacting:
-            mark = "✻"
-            status = "compacting"
+            mark = StyledSpan(workingMark, .working)
+            status = [StyledSpan("compacting", .working)]
         case .waiting:
-            mark = "◐"
-            status = "waiting for you"
+            mark = StyledSpan("◐", .waiting)
+            status = [StyledSpan("waiting for you", .waiting)]
         case .idle:
-            mark = "·"
-            status = "idle · " + CLIText.age(now.timeIntervalSince(session.since))
+            mark = StyledSpan("·", .dim)
+            status = [StyledSpan("idle · " + CLIText.age(now.timeIntervalSince(session.since)), .dim)]
         }
-        let account = session.agent == .codex ? "codex" : (session.instance ?? "main")
-        var text = [
+        var spans = [
             mark,
-            CLIText.padded(CLIText.truncated(CLIText.sanitized(session.projectName), to: 13), to: 13),
-            CLIText.padded(CLIText.sanitized(account), to: 6),
-            status,
-        ].joined(separator: " ")
-        if !session.agents.isEmpty { text += "  ✦\(session.agents.count)" }
-        return text
+            StyledSpan(" "),
+            StyledSpan(project, projectRole),
+            StyledSpan(String(repeating: " ", count: max(0, 13 - CLIText.displayWidth(project))) + " "),
+            StyledSpan(account, accountRole),
+            StyledSpan(String(repeating: " ", count: max(0, 6 - CLIText.displayWidth(account))) + " "),
+        ] + status
+        if !agents.isEmpty {
+            spans += [StyledSpan("  "), StyledSpan(agents, .agents)]
+        }
+        return spans
     }
 }
