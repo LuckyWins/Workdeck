@@ -24,7 +24,8 @@ enum CLIRunner {
         case .success(.chats(let all, let account)):
             return await CLIChats.run(all: all, account: account, environment: environment)
         case .success(.limits):
-            return CLIResult(out: "", err: "Not implemented yet.\n", code: 1)
+            let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: environment.now())
+            return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)
         }
     }
 }
