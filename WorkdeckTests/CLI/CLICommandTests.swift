@@ -24,6 +24,31 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["limits", "--json"]) == .failure(CLIUsageError(message: "Unknown option \"--json\" for limits. See workdeck --help.")))
     }
 
+    @Test func unknownFirstOptionIsNotACommand() {
+        #expect(CLICommand.parse(["--version"]) == .failure(CLIUsageError(message: "Unknown option \"--version\". See workdeck --help.")))
+    }
+
+    @Test func strayPositionalIsAnUnexpectedArgument() {
+        #expect(CLICommand.parse(["chats", "foo"]) == .failure(CLIUsageError(message: "Unexpected argument \"foo\" for chats. See workdeck --help.")))
+        #expect(CLICommand.parse(["limits", "foo"]) == .failure(CLIUsageError(message: "Unexpected argument \"foo\" for limits. See workdeck --help.")))
+    }
+
+    @Test func accountFollowedByAFlagLacksAName() {
+        #expect(CLICommand.parse(["chats", "--account", "--all"]) == .failure(CLIUsageError(message: "--account needs an account name.")))
+    }
+
+    @Test func helpAfterACommandAndAnythingAfterHelp() {
+        #expect(CLICommand.parse(["limits", "--help"]) == .success(.help))
+        #expect(CLICommand.parse(["chats", "-h"]) == .success(.help))
+        #expect(CLICommand.parse(["help", "frobnicate"]) == .success(.help))
+    }
+
+    @Test @MainActor func helpExitsZero() async {
+        let result = await CLIRunner.run(["help"], environment: .test())
+        #expect(result.code == 0)
+        #expect(result.out == CLIHelp.text)
+    }
+
     @Test @MainActor func wrongUsageExitsTwoWithTheMessage() async {
         let result = await CLIRunner.run(["frobnicate"], environment: .test())
         #expect(result.code == 2)

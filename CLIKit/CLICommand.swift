@@ -22,6 +22,9 @@ nonisolated enum CLICommand: Equatable, Sendable {
         case "chats":
             return parseChats(options)
         default:
+            if name.hasPrefix("-") {
+                return .failure(CLIUsageError(message: "Unknown option \"\(name)\". See workdeck --help."))
+            }
             return .failure(CLIUsageError(message: "Unknown command \"\(name)\". See workdeck --help."))
         }
     }
@@ -29,7 +32,7 @@ nonisolated enum CLICommand: Equatable, Sendable {
     private static func parseNoOptions(_ options: [String], command: String, result: CLICommand) -> Result<CLICommand, CLIUsageError> {
         guard let option = options.first else { return .success(result) }
         if isHelp(option) { return .success(.help) }
-        return .failure(unknownOption(option, command: command))
+        return .failure(unknownArgument(option, command: command))
     }
 
     private static func parseChats(_ options: [String]) -> Result<CLICommand, CLIUsageError> {
@@ -51,7 +54,7 @@ nonisolated enum CLICommand: Equatable, Sendable {
                 index = next
             default:
                 if isHelp(option) { return .success(.help) }
-                return .failure(unknownOption(option, command: "chats"))
+                return .failure(unknownArgument(option, command: "chats"))
             }
             index = options.index(after: index)
         }
@@ -60,6 +63,13 @@ nonisolated enum CLICommand: Equatable, Sendable {
 
     private static func isHelp(_ option: String) -> Bool {
         option == "--help" || option == "-h"
+    }
+
+    private static func unknownArgument(_ argument: String, command: String) -> CLIUsageError {
+        if !argument.hasPrefix("-") {
+            return CLIUsageError(message: "Unexpected argument \"\(argument)\" for \(command). See workdeck --help.")
+        }
+        return unknownOption(argument, command: command)
     }
 
     private static func unknownOption(_ option: String, command: String) -> CLIUsageError {
