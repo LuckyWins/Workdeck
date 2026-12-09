@@ -70,6 +70,8 @@ nonisolated struct InteractiveState: Equatable, Sendable {
     var isLaunching = false
     /// One per screen under the top one.
     var saved: [SavedPosition] = []
+    /// The time of the last key, so item lists that depend on it (the Chats period) are the same wherever asked.
+    var now = Date()
 
     var screen: Screen {
         stack.last ?? .home

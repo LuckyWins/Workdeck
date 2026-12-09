@@ -12,6 +12,7 @@ nonisolated enum InteractiveModel {
     }
 
     static func handle(_ key: TerminalKey, _ state: inout InteractiveState, now: Date) -> [InteractiveEffect] {
+        state.now = now
         if key == .controlC { return [.quit] }
         // `claude` is about to take the terminal: a second ⏎ must not launch it twice.
         guard !state.isLaunching else { return [] }
@@ -20,6 +21,8 @@ nonisolated enum InteractiveModel {
         switch state.screen {
         case .home: return handleHome(key, &state)
         case .accountPicker(let picker): return handlePicker(key, picker, &state)
+        case .chats: return handleChats(key, &state)
+        case .actions(let chat): return handleActions(key, chat, &state)
         default: return handleOther(key, &state)
         }
     }
@@ -37,6 +40,8 @@ nonisolated enum InteractiveModel {
         let lines: [StyledLine] = switch state.screen {
         case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
         case .note(let text): noteLines(text, state: state)
+        case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
+        case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
         default: placeholderLines(state)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
@@ -50,6 +55,8 @@ nonisolated enum InteractiveModel {
         switch state.screen {
         case .home: HomeScreen.items(state).map(\.key)
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
+        case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
+        case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
         default: []
         }
     }
@@ -90,6 +97,7 @@ nonisolated enum InteractiveModel {
             return []
         }
         if state.screen != screen { push(screen, &state) }
+        if screen == .chats { selectFirstChat(&state) }
         return []
     }
 
@@ -105,6 +113,12 @@ nonisolated enum InteractiveModel {
     private static func move(_ delta: Int, _ state: inout InteractiveState) {
         let count = itemKeys(state).count
         state.selection = max(0, min(state.selection + delta, count - 1))
+    }
+
+    /// ⏎ on a chat: continues it with its Default Account or owner. The one place Task 5 routes through the
+    /// open-chat confirmation.
+    private static func open(_ chat: ChatSummary, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        launch(.continueChat(chat, defaultAccount(for: chat, data: state.data)), &state)
     }
 
     /// Marks the launch so the next ⏎ is ignored until the loop has run `claude`.
@@ -124,7 +138,7 @@ nonisolated enum InteractiveModel {
         case .enter:
             switch item {
             case .session(let session): push(.note(note(for: session)), &state)
-            case .chat(let chat): return launch(.continueChat(chat, defaultAccount(for: chat, data: state.data)), &state)
+            case .chat(let chat): return open(chat, &state)
             case nil: break
             }
         case .tab:
@@ -219,6 +233,108 @@ nonisolated enum InteractiveModel {
         case .link(let chat): return [.link(chat, account)]
         case .unlink(let chat): return [.unlink(chat, account)]
         }
+    }
+
+    // MARK: Chats
+
+    private static func selectFirstChat(_ state: inout InteractiveState) {
+        let rows = ChatsScreen.rows(state, now: state.now)
+        state.selection = rows.firstIndex { if case .chat = $0 { true } else { false } } ?? 0
+    }
+
+    /// After the filters changed: the selected row stays while they still show it, otherwise the first chat is.
+    private static func reselectChats(_ key: String?, _ state: inout InteractiveState) {
+        if let key, ChatsScreen.rows(state, now: state.now).contains(where: { $0.key == key }) {
+            select(key, fallback: 0, &state)
+        } else {
+            selectFirstChat(&state)
+        }
+    }
+
+    private static func handleChats(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        let rows = ChatsScreen.rows(state, now: state.now)
+        let row = rows.indices.contains(state.selection) ? rows[state.selection] : nil
+        let kept = selectedKey(state)
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .enter:
+            switch row {
+            case .header(let group, let account): return startNewChat(in: group, defaultAccount: account, &state)
+            case .chat(let chat): return open(chat, &state)
+            case nil: break
+            }
+        case .tab:
+            guard case .chat(let chat) = row else { break }
+            push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.instances.map(\.name))), &state)
+        case .right:
+            if case .chat(let chat) = row { push(.actions(chat), &state) }
+        case .shiftTab:
+            let names = state.data.instances.map(\.name)
+            if let account = state.chatsAccount {
+                state.chatsAccount = names.firstIndex(of: account).flatMap { names.indices.contains($0 + 1) ? names[$0 + 1] : nil }
+            } else {
+                state.chatsAccount = names.first
+            }
+            reselectChats(kept, &state)
+        case .controlA:
+            state.chatsAll.toggle()
+            reselectChats(kept, &state)
+        case .escape:
+            if state.filter.isEmpty {
+                pop(&state)
+            } else {
+                state.filter = ""
+                reselectChats(kept, &state)
+            }
+        case .backspace:
+            if !state.filter.isEmpty {
+                state.filter.removeLast()
+                reselectChats(kept, &state)
+            }
+        case .character("/") where state.filter.isEmpty:
+            state.commandMenu = ""
+        case .character(let character):
+            state.filter.append(character)
+            reselectChats(kept, &state)
+        default: break
+        }
+        return []
+    }
+
+    /// ⏎ on a project header (spec §5.4): a new chat in its folder, with the Default Account or after asking.
+    private static func startNewChat(in group: ChatGroup, defaultAccount: String?,
+                                     _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard let folder = ChatGroups.folder(of: group) else {
+            state.message = StyledLine("This project's folder no longer exists.", .error)
+            return []
+        }
+        if let defaultAccount { return launch(.newChat(folder, defaultAccount), &state) }
+        push(.accountPicker(AccountPicker(purpose: .newChat(folder, group.title), choices: state.data.instances.map(\.name))), &state)
+        return []
+    }
+
+    // MARK: Chat actions
+
+    private static func handleActions(_ key: TerminalKey, _ chat: ChatSummary,
+                                      _ state: inout InteractiveState) -> [InteractiveEffect] {
+        let items = ActionsScreen.items(for: chat, instances: state.data.instances)
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .escape, .left: pop(&state)
+        case .enter:
+            guard items.indices.contains(state.selection) else { break }
+            let item = items[state.selection]
+            let purpose: AccountPicker.Purpose = switch item.kind {
+            case .continueWith: .continueChat(chat)
+            case .linkInto: .link(chat)
+            case .unlinkFrom: .unlink(chat)
+            }
+            push(.accountPicker(AccountPicker(purpose: purpose, choices: item.choices)), &state)
+        default: break
+        }
+        return []
     }
 
     // MARK: Other screens
