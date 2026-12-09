@@ -10,6 +10,10 @@ nonisolated enum CLIHelp {
           workdeck chats [--all] [--account NAME]
           workdeck sessions
           workdeck limits
+          workdeck resume ID [--as NAME] [--here] [--force]
+          workdeck new FOLDER [--as NAME] [--here]
+
+          --here   run in this terminal instead of tmux
 
         """
 }

@@ -7,6 +7,9 @@ nonisolated enum CLICommand: Equatable, Sendable {
     case sessions
     case limits
     case chats(all: Bool, account: String?)
+    /// `--here` is accepted and changes nothing until tmux arrives.
+    case resume(id: String, account: String?, force: Bool)
+    case new(folder: String, account: String?)
 
     /// `arguments` without the program name. The first one names the command; the rest are its options.
     static func parse(_ arguments: [String]) -> Result<CLICommand, CLIUsageError> {
@@ -21,6 +24,10 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return parseNoOptions(options, command: name, result: .limits)
         case "chats":
             return parseChats(options)
+        case "resume":
+            return parseLaunch(options, command: name, operand: "a chat ID", allowsForce: true)
+        case "new":
+            return parseLaunch(options, command: name, operand: "a folder", allowsForce: false)
         default:
             if name.hasPrefix("-") {
                 return .failure(CLIUsageError(message: "Unknown option \"\(name)\". See workdeck --help."))
@@ -59,6 +66,38 @@ nonisolated enum CLICommand: Equatable, Sendable {
             index = options.index(after: index)
         }
         return .success(.chats(all: all, account: account))
+    }
+
+    /// `resume ID` and `new FOLDER` with `--as NAME`, `--here` and, for `resume`, `--force`, in any order.
+    private static func parseLaunch(_ options: [String], command: String, operand: String, allowsForce: Bool) -> Result<CLICommand, CLIUsageError> {
+        var value: String?
+        var account: String?
+        var force = false
+        var index = options.startIndex
+        while index < options.endIndex {
+            let option = options[index]
+            switch option {
+            case "--as":
+                let next = options.index(after: index)
+                guard next < options.endIndex, !options[next].hasPrefix("-") else {
+                    return .failure(CLIUsageError(message: "--as needs an account name."))
+                }
+                account = options[next]
+                index = next
+            case "--here":
+                break
+            case "--force" where allowsForce:
+                force = true
+            default:
+                if isHelp(option) { return .success(.help) }
+                if option.hasPrefix("-") { return .failure(unknownOption(option, command: command)) }
+                guard value == nil else { return .failure(unknownArgument(option, command: command)) }
+                value = option
+            }
+            index = options.index(after: index)
+        }
+        guard let value else { return .failure(CLIUsageError(message: "\(command) needs \(operand).")) }
+        return .success(allowsForce ? .resume(id: value, account: account, force: force) : .new(folder: value, account: account))
     }
 
     private static func isHelp(_ option: String) -> Bool {

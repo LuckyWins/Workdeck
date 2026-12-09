@@ -6,6 +6,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 
 ### New
 - The workdeck command lists your Claude Code chats, live sessions and plan limits in a terminal, also over SSH. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
+- `workdeck resume ID` and `workdeck new FOLDER` continue or start a Claude Code chat in the terminal, with the account of your choice.
 
 ### Improved
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.

@@ -79,6 +79,15 @@ personal
   no data yet
 ```
 
+### workdeck resume and workdeck new
+
+```bash
+workdeck resume ID [--as NAME] [--here] [--force]
+workdeck new FOLDER [--as NAME] [--here]
+```
+
+`resume` continues a chat in this terminal with the project's Default Account, or with `--as NAME` (the chat is linked into that account first, as in the Chats window). A chat that a live session has open is refused unless you pass `--force`. `new` starts a chat in FOLDER, with the Default Account of the project that last ran there, else `main`. `--here` is accepted and changes nothing yet. The exit code is `claude`'s; 1 when a command is refused, 2 for wrong usage.
+
 A window that is not running says `starts with your next message`. Names from your accounts and projects are printed without control characters, so a strange name cannot move the cursor or recolor your terminal.
 
 ## Where the data comes from

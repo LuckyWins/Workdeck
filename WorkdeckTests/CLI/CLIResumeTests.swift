@@ -1,0 +1,150 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+@MainActor
+private final class RecordingLauncher: ClaudeLaunching {
+    var launched: [[String]] = []
+    var status: Int32 = 0
+
+    func run(_ arguments: [String]) -> Int32 {
+        launched.append(arguments)
+        return status
+    }
+}
+
+@MainActor
+struct CLIResumeTests {
+    let environment = CLIEnvironment.test()
+    private let launcher = RecordingLauncher()
+    var home: URL { environment.home }
+    var project: URL { home.appending(path: "project") }
+    var work: ClaudeInstance { .extra(named: "work", home: home) }
+
+    init() throws {
+        _ = try ClaudeInstanceStore(defaults: environment.appDefaults, home: home).add("work")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try writeTranscript("c1", in: .main(home: home))
+    }
+
+    private func writeTranscript(_ id: String, in instance: ClaudeInstance, age: TimeInterval = 60) throws {
+        let url = instance.projectsDirectory.appending(path: "-project/\(id).jsonl")
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let user = String(data: try JSONSerialization.data(withJSONObject: ["type": "user", "cwd": project.path]), encoding: .utf8)!
+        try (user + "\n" + #"{"type":"ai-title","aiTitle":"Secret plan"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-age)], ofItemAtPath: url.path)
+    }
+
+    private func openElsewhere() {
+        let liveness = environment.liveness as! FakeLiveness
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 21; $0.cwd = project.path }, to: environment.sessionsDirectory)
+        liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
+    }
+
+    private func resume(_ id: String, as account: String? = nil, force: Bool = false) async -> CLIResult {
+        await CLIResume.resume(id: id, account: account, force: force, environment: environment, launcher: launcher)
+    }
+
+    @Test func unknownChat() async {
+        let result = await resume("x")
+        #expect(result.err == "No chat with ID \"x\".\n")
+        #expect(result.code == 1)
+        #expect(launcher.launched.isEmpty)
+    }
+
+    @Test func unknownAccount() async {
+        let result = await resume("c1", as: "nope")
+        #expect(result.err == "No account named \"nope\". Accounts: main, work.\n")
+        #expect(result.code == 1)
+    }
+
+    @Test func resumesWithTheOwnerAndReturnsClaudesStatus() async {
+        launcher.status = 7
+        let result = await resume("c1")
+        #expect(result.code == 7)
+        #expect(launcher.launched.count == 1)
+        #expect(launcher.launched[0].last?.contains("c1") == true)
+    }
+
+    @Test func defaultAccountIsTheProjectsDefault() async throws {
+        environment.appDefaults.set(["-project": "work"], forKey: ChatDefaultAccounts.key)
+        let result = await resume("c1")
+        #expect(result.code == 0)
+        #expect(FileManager.default.fileExists(atPath: work.projectsDirectory.appending(path: "-project/c1.jsonl").path))
+        #expect(ChatLinkStore(defaults: environment.appDefaults).links.count == 1)
+    }
+
+    @Test func asLinksIntoThatAccount() async {
+        _ = await resume("c1", as: "work")
+        #expect(FileManager.default.fileExists(atPath: work.projectsDirectory.appending(path: "-project/c1.jsonl").path))
+    }
+
+    @Test func linkConflictPrintsTheWindowsMessage() async throws {
+        try writeTranscript("c1", in: work, age: 3600)
+        let result = await resume("c1", as: "work")
+        #expect(result.err == "work already has its own chat with this ID.\n")
+        #expect(result.code == 1)
+        #expect(launcher.launched.isEmpty)
+    }
+
+    @Test func missingFolderIsRefused() async throws {
+        try FileManager.default.removeItem(at: project)
+        let result = await resume("c1")
+        #expect(result.err == "This chat's project folder no longer exists.\n")
+        #expect(result.code == 1)
+    }
+
+    @Test func openChatIsRefusedWithTheIDWhenStderrIsNotATerminal() async {
+        openElsewhere()
+        let result = await resume("c1")
+        #expect(result.err == "\"c1\" is open in another window on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.\n")
+        #expect(result.code == 1)
+        #expect(launcher.launched.isEmpty)
+    }
+
+    @Test func openChatShowsTheTitleOnATerminal() async {
+        var terminal = environment
+        terminal.isErrorTerminal = true
+        openElsewhere()
+        let result = await CLIResume.resume(id: "c1", account: nil, force: false, environment: terminal, launcher: launcher)
+        #expect(result.err.hasPrefix("\"Secret plan\" is open in "))
+    }
+
+    @Test func forceLaunchesAnOpenChat() async {
+        openElsewhere()
+        let result = await resume("c1", force: true)
+        #expect(result.code == 0)
+        #expect(launcher.launched.count == 1)
+    }
+
+    @Test func newWithAMissingFolder() async {
+        let result = await CLIResume.new(folder: "/nowhere/here", account: nil, environment: environment, launcher: launcher)
+        #expect(result.err == "No folder at \"/nowhere/here\".\n")
+        #expect(result.code == 1)
+        #expect(launcher.launched.isEmpty)
+    }
+
+    @Test func newUsesMainWithoutHistory() async throws {
+        let empty = home.appending(path: "empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let result = await CLIResume.new(folder: empty.path, account: nil, environment: environment, launcher: launcher)
+        #expect(result.code == 0)
+        #expect(launcher.launched.count == 1)
+        #expect(!launcher.launched[0].joined(separator: " ").contains("CLAUDE_CONFIG_DIR"))
+    }
+
+    @Test func newUsesTheProjectsDefaultAccount() async {
+        environment.appDefaults.set(["-project": "work"], forKey: ChatDefaultAccounts.key)
+        let result = await CLIResume.new(folder: project.path, account: nil, environment: environment, launcher: launcher)
+        #expect(result.code == 0)
+        #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
+    }
+
+    @Test func newAsOverridesAndChecksTheAccount() async {
+        let unknown = await CLIResume.new(folder: project.path, account: "nope", environment: environment, launcher: launcher)
+        #expect(unknown.err == "No account named \"nope\". Accounts: main, work.\n")
+        let result = await CLIResume.new(folder: project.path, account: "work", environment: environment, launcher: launcher)
+        #expect(result.code == 0)
+        #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
+    }
+}

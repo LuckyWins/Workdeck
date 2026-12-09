@@ -9,7 +9,7 @@ nonisolated struct CLIResult: Equatable, Sendable {
 
 /// The logic of `workdeck`, kept here so it is unit-testable from the app's tests.
 enum CLIRunner {
-    static func run(_ arguments: [String], environment: CLIEnvironment) async -> CLIResult {
+    static func run(_ arguments: [String], environment: CLIEnvironment, launcher: ClaudeLaunching = HereLauncher()) async -> CLIResult {
         switch CLICommand.parse(arguments) {
         case .failure(let error):
             return CLIResult(out: "", err: error.message + "\n", code: 2)
@@ -18,13 +18,17 @@ enum CLIRunner {
         case .success(.interactive):
             // The view draws on a terminal; without one it is wrong usage.
             guard environment.isTerminal else { return CLIResult(out: CLIHelp.text, err: "", code: 2) }
-            let code = await InteractiveLoop(environment: environment, terminal: SystemTerminal(), launcher: HereLauncher()).run()
+            let code = await InteractiveLoop(environment: environment, terminal: SystemTerminal(), launcher: launcher).run()
             return CLIResult(out: "", err: "", code: code)
         case .success(.sessions):
             let lines = CLISessions.lines(CLISessions.live(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)
         case .success(.chats(let all, let account)):
             return await CLIChats.run(all: all, account: account, environment: environment)
+        case .success(.resume(let id, let account, let force)):
+            return await CLIResume.resume(id: id, account: account, force: force, environment: environment, launcher: launcher)
+        case .success(.new(let folder, let account)):
+            return await CLIResume.new(folder: folder, account: account, environment: environment, launcher: launcher)
         case .success(.limits):
             let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)

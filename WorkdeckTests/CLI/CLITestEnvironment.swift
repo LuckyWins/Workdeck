@@ -18,6 +18,7 @@ extension CLIEnvironment {
             liveness: FakeLiveness(),
             now: { fixedNow },
             isTerminal: true,
+            isErrorTerminal: false,
             variables: ["TERM": "xterm-256color"],
             macName: { "mac-mini" }
         )

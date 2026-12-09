@@ -43,6 +43,30 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["help", "frobnicate"]) == .success(.help))
     }
 
+    @Test func resumeParses() {
+        #expect(CLICommand.parse(["resume", "abc"]) == .success(.resume(id: "abc", account: nil, force: false)))
+        #expect(CLICommand.parse(["resume", "abc", "--as", "work", "--here", "--force"]) == .success(.resume(id: "abc", account: "work", force: true)))
+        #expect(CLICommand.parse(["resume", "--force", "abc"]) == .success(.resume(id: "abc", account: nil, force: true)))
+    }
+
+    @Test func newParses() {
+        #expect(CLICommand.parse(["new", "~/p", "--as", "work"]) == .success(.new(folder: "~/p", account: "work")))
+        #expect(CLICommand.parse(["new", "~/p", "--here"]) == .success(.new(folder: "~/p", account: nil)))
+    }
+
+    @Test func resumeAndNewUsageErrors() {
+        #expect(CLICommand.parse(["resume"]) == .failure(CLIUsageError(message: "resume needs a chat ID.")))
+        #expect(CLICommand.parse(["new"]) == .failure(CLIUsageError(message: "new needs a folder.")))
+        #expect(CLICommand.parse(["new", "a", "--force"]) == .failure(CLIUsageError(message: "Unknown option \"--force\" for new. See workdeck --help.")))
+        #expect(CLICommand.parse(["resume", "a", "b"]) == .failure(CLIUsageError(message: "Unexpected argument \"b\" for resume. See workdeck --help.")))
+        #expect(CLICommand.parse(["resume", "a", "--as"]) == .failure(CLIUsageError(message: "--as needs an account name.")))
+        #expect(CLICommand.parse(["resume", "--help"]) == .success(.help))
+    }
+
+    @Test func helpListsResumeAndNew() {
+        #expect(CLIHelp.text.contains("  workdeck limits\n  workdeck resume ID [--as NAME] [--here] [--force]\n  workdeck new FOLDER [--as NAME] [--here]\n\n  --here   run in this terminal instead of tmux\n"))
+    }
+
     @Test @MainActor func helpExitsZero() async {
         let result = await CLIRunner.run(["help"], environment: .test())
         #expect(result.code == 0)

@@ -18,6 +18,8 @@ struct CLIEnvironment {
     var now: () -> Date
     /// Whether stdout is a terminal: chat titles are printed only then.
     var isTerminal: Bool
+    /// Whether stderr is a terminal: a chat's title is part of a refusal only then.
+    var isErrorTerminal: Bool
     /// The process's environment variables (`TERM`, `COLORTERM`, `NO_COLOR` pick the view's colors).
     var variables: [String: String]
     /// The Mac's name for the view's title, asked only when the view loads its data.
@@ -36,6 +38,7 @@ struct CLIEnvironment {
             liveness: SystemProcessLiveness(),
             now: { Date() },
             isTerminal: isatty(STDOUT_FILENO) == 1,
+            isErrorTerminal: isatty(STDERR_FILENO) == 1,
             variables: ProcessInfo.processInfo.environment,
             macName: localMacName
         )
