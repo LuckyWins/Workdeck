@@ -117,14 +117,40 @@ nonisolated enum WorkdeckTmux {
         }
     }
 
-    /// The session one of whose panes runs the process `pid`: the pane's process is `pid` itself, or `pid`'s parent
-    /// (`claude` started by the pane's login zsh without `exec`). By process, not by name: `/clear` gives a chat a new session ID
-    /// while its tmux session keeps the old name. `parent` is asked only when no pane runs `pid` itself.
+    /// How many of a process's ancestors `sessionName(runningProcess:parent:in:)` looks at. `claude` is the pane's
+    /// process or its child (the pane's login zsh without `exec`); a Codex installed through npm is a native binary
+    /// under `node` under that zsh, and a version manager's shim can add a level.
+    static let ancestorLimit = 4
+
+    /// The session one of whose panes runs the process `pid`: the pane's process is `pid` itself or one of its first
+    /// `ancestorLimit` ancestors (parent, grandparent…). By process, not by name: `/clear` gives a chat a new session
+    /// ID while its tmux session keeps the old name. Only a process inside a pane has the pane's process as an
+    /// ancestor. `parent` is asked one level at a time, only while no pane has matched; the walk stops at PID 1 or
+    /// below, an unknown parent or a PID seen already.
     static func sessionName(runningProcess pid: Int32?, parent: (Int32) -> Int32?, in sessions: [TmuxSession]) -> String? {
-        guard let pid, pid > 1 else { return nil }
-        if let session = sessions.first(where: { $0.panePID == pid }) { return session.name }
-        guard let parentPID = parent(pid), parentPID > 1 else { return nil }
-        return sessions.first { $0.panePID == parentPID }?.name
+        guard let pid, pid > 1, sessions.contains(where: { $0.panePID != nil }) else { return nil }
+        var current = pid
+        var seen: Set<Int32> = [pid]
+        for depth in 0...ancestorLimit {
+            if let session = sessions.first(where: { $0.panePID == current }) { return session.name }
+            guard depth < ancestorLimit, let next = parent(current), next > 1, seen.insert(next).inserted else { break }
+            current = next
+        }
+        return nil
+    }
+
+    /// `pid`'s first `ancestorLimit` ancestors, nearest first, as `sessionName(runningProcess:parent:in:)` walks them:
+    /// what a caller reads ahead of time (the command's interactive view) to match later without asking again.
+    static func ancestors(of pid: Int32, parent: (Int32) -> Int32?) -> [Int32] {
+        guard pid > 1 else { return [] }
+        var chain: [Int32] = []
+        var current = pid
+        var seen: Set<Int32> = [pid]
+        while chain.count < ancestorLimit, let next = parent(current), next > 1, seen.insert(next).inserted {
+            chain.append(next)
+            current = next
+        }
+        return chain
     }
 
     /// The session running a live session with the chat ID `id` (`sessionName(runningProcess:parent:in:)`), trying each

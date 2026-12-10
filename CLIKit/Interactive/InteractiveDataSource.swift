@@ -48,19 +48,24 @@ struct InteractiveDataSource {
         )
     }
 
-    /// The live sessions, and each one's parent process, which `InteractiveData.tmuxName(for:)` matches against the
-    /// tmux panes.
+    /// The live sessions, and each one's ancestors (`WorkdeckTmux.ancestors(of:parent:)`) as process → parent, which
+    /// `InteractiveData.tmuxName(for:)` matches against the tmux panes.
     func loadSessions(into data: inout InteractiveData, _ environment: CLIEnvironment) {
         data.sessions = CLISessions.live(in: environment)
         var parents: [Int32: Int32] = [:]
         for case let pid? in data.sessions.map(\.pid) where parents[pid] == nil {
-            parents[pid] = environment.parentPID(pid)
+            var child = pid
+            for ancestor in WorkdeckTmux.ancestors(of: pid, parent: environment.parentPID) {
+                parents[child] = ancestor
+                child = ancestor
+            }
         }
         data.parentPIDs = parents
     }
 
-    /// The sessions in Workdeck's tmux, listed on a dispatch queue (it waits for a process, up to `TmuxSessions.callTimeout`, which
-    /// must not hold a thread of the cooperative pool); empty when tmux is missing or no server runs.
+    /// The sessions in Workdeck's tmux, listed on a dispatch queue (it waits for a process, up to
+    /// `TmuxSessions.callTimeout`, which must not hold a thread of the cooperative pool); empty when tmux is missing
+    /// or no server runs.
     func tmuxSessions(_ environment: CLIEnvironment) async -> [TmuxSession] {
         guard let tmux = environment.currentTmux() else { return [] }
         let call = environment.tmuxCall

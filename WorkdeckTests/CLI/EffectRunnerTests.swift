@@ -797,10 +797,12 @@ struct InteractiveDataSourceTests {
         #expect(await source.tmuxSessions(environment).isEmpty)
     }
 
-    /// Each live session's process has its parent read with the sessions, for matching it to a tmux pane.
+    /// Each live session's process has its ancestors read with the sessions, up to `WorkdeckTmux.ancestorLimit`, for
+    /// matching it to a tmux pane (a Codex under `node` under the pane's shell).
     @Test func parentsAreReadWithTheSessions() {
         var environment = CLIEnvironment.test()
-        environment.parentPID = { $0 == 21 ? 20 : nil }
+        let parents: [Int32: Int32] = [21: 20, 20: 10, 10: 5, 5: 3, 3: 2]
+        environment.parentPID = { parents[$0] }
         let liveness = environment.liveness as! FakeLiveness
         writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 21 }, to: environment.sessionsDirectory)
         writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c2") { $0.pid = 31 }, to: environment.sessionsDirectory)
@@ -808,7 +810,9 @@ struct InteractiveDataSourceTests {
         liveness.startTimes[31] = fixedNow.addingTimeInterval(-3600)
         let data = InteractiveDataSource().loadWithoutChats(environment)
         #expect(Set(data.sessions.map(\.id)) == ["c1", "c2"])
-        #expect(data.parentPIDs == [21: 20])
+        #expect(data.parentPIDs == [21: 20, 20: 10, 10: 5, 5: 3])
+        let pane = [TmuxSession(name: "chat", panePID: 5)]
+        #expect(WorkdeckTmux.sessionName(runningProcess: 21, parent: { data.parentPIDs[$0] }, in: pane) == "chat")
     }
 
     /// The name before the first dot, without asking a resolver.

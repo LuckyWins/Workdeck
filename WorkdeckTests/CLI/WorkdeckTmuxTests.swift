@@ -114,6 +114,53 @@ struct WorkdeckTmuxTests {
         #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { _ in nil }, in: [TmuxSession(name: "x")]) == nil)
     }
 
+    /// A process deeper under the pane (a Codex installed through npm: the native binary under `node` under the pane's
+    /// zsh, a shim between) is found up to `ancestorLimit` levels up, asking one parent at a time; a deeper one is not.
+    @Test func aSessionIsFoundThroughItsAncestors() {
+        #expect(WorkdeckTmux.ancestorLimit == 4)
+        let listed = [TmuxSession(name: "codex", panePID: 100)]
+        // 900 → 800 → 700 → 100 (the pane): depth 3. 960 → 950 → 940 → 930 → 920 → 100: depth 5, from 950 depth 4.
+        let parents: [Int32: Int32] = [900: 800, 800: 700, 700: 100, 100: 1,
+                                       960: 950, 950: 940, 940: 930, 930: 920, 920: 100]
+        var asked: [Int32] = []
+        func name(_ pid: Int32) -> String? {
+            WorkdeckTmux.sessionName(runningProcess: pid, parent: { asked.append($0); return parents[$0] }, in: listed)
+        }
+        #expect(name(900) == "codex")
+        #expect(asked == [900, 800, 700])
+        asked = []
+        #expect(name(950) == "codex")
+        #expect(asked == [950, 940, 930, 920])
+        asked = []
+        #expect(name(960) == nil)
+        #expect(asked == [960, 950, 940, 930])
+        #expect(WorkdeckTmux.ancestors(of: 900, parent: { parents[$0] }) == [800, 700, 100])
+        #expect(WorkdeckTmux.ancestors(of: 960, parent: { parents[$0] }) == [950, 940, 930, 920])
+        #expect(WorkdeckTmux.ancestors(of: 1, parent: { parents[$0] }).isEmpty)
+    }
+
+    /// A cycle, a missing parent or PID 1 ends the walk; nothing is asked twice, and no list with a pane PID asks none.
+    @Test func theAncestorWalkStopsSafely() {
+        let listed = [TmuxSession(name: "chat", panePID: 100)]
+        var asked: [Int32] = []
+        let cycle: [Int32: Int32] = [500: 600, 600: 500]
+        #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { asked.append($0); return cycle[$0] }, in: listed) == nil)
+        #expect(asked == [500, 600])
+        asked = []
+        #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { asked.append($0); return $0 == 500 ? 500 : nil }, in: listed) == nil)
+        #expect(asked == [500])
+        asked = []
+        #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { asked.append($0); return $0 == 500 ? 1 : 100 }, in: listed) == nil)
+        #expect(asked == [500])
+        asked = []
+        for sessions in [[], [TmuxSession(name: "x")]] {
+            #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { asked.append($0); return 100 }, in: sessions) == nil)
+        }
+        #expect(asked.isEmpty)
+        #expect(WorkdeckTmux.ancestors(of: 500, parent: { cycle[$0] }) == [600])
+        #expect(WorkdeckTmux.ancestors(of: 500, parent: { _ in nil }).isEmpty)
+    }
+
     /// A chat's pane runs in true color: `COLORTERM=truecolor` through `env`, which replaces itself; the command stays
     /// separate arguments after it. The configuration passes 24-bit color to the terminal.
     @Test func thePaneCommandAnnouncesTrueColor() {
