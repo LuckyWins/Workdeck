@@ -85,4 +85,35 @@ struct TmuxServerStarterTests {
             #expect(starter.start() == "Couldn't start Workdeck's tmux.")
         }
     }
+
+    @Test func anUnwritableSupportFolderSaysSo() throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        try FileManager.default.createDirectory(at: support.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("x".utf8).write(to: support)
+        let runner = RecordingRunner()
+        let starter = TmuxServerStarter(supportDirectory: support, runner: runner, environment: [:],
+                                        isExecutable: { _ in true })
+        #expect(starter.start() == "Couldn't start Workdeck's tmux.")
+        #expect(runner.recorded.isEmpty)
+    }
+}
+
+struct SystemProgramRunnerTests {
+    @Test func exitStatusIsReturned() {
+        let runner = SystemProgramRunner()
+        #expect(runner.run(["/usr/bin/true"], environment: [:]) == 0)
+        #expect(runner.run(["/usr/bin/false"], environment: [:]) == 1)
+    }
+
+    @Test func aMissingProgramIsNil() {
+        #expect(SystemProgramRunner().run(["/nonexistent/tmux"], environment: [:]) == nil)
+    }
+
+    @Test func aProgramThatDoesNotEndInTimeIsNil() {
+        let started = ContinuousClock.now
+        let status = SystemProgramRunner(timeout: .milliseconds(200)).run(["/bin/sleep", "5"], environment: [:])
+        #expect(status == nil)
+        #expect(ContinuousClock.now - started < .seconds(3))
+    }
 }

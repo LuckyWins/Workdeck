@@ -8,7 +8,11 @@ nonisolated protocol ProgramRunning: Sendable {
 
 /// Runs a program with no input and no output, waiting at most `timeout` seconds.
 nonisolated struct SystemProgramRunner: ProgramRunning {
-    var timeout: TimeInterval = 10
+    var timeout: Duration
+
+    init(timeout: Duration = .seconds(10)) {
+        self.timeout = timeout
+    }
 
     func run(_ arguments: [String], environment: [String: String]) -> Int32? {
         guard let path = arguments.first else { return nil }
@@ -26,8 +30,13 @@ nonisolated struct SystemProgramRunner: ProgramRunning {
         } catch {
             return nil
         }
-        if ended.wait(timeout: .now() + timeout) == .timedOut {
+        let parts = timeout.components
+        let seconds = Double(parts.seconds) + Double(parts.attoseconds) / 1e18
+        if ended.wait(timeout: .now() + seconds) == .timedOut {
             process.terminate()
+            if ended.wait(timeout: .now() + 1) == .timedOut {
+                kill(process.processIdentifier, SIGKILL)
+            }
             return nil
         }
         return process.terminationStatus
@@ -62,8 +71,7 @@ nonisolated final class TmuxServerStarter: Sendable {
         let configuration = supportDirectory.appending(path: "tmux.conf")
         do {
             try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
-            try Data(WorkdeckTmux.configuration.utf8).write(to: configuration, options: .atomic)
-            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: configuration.path)
+            try Self.writePrivately(Data(WorkdeckTmux.configuration.utf8), to: configuration)
         } catch {
             return "Couldn't start Workdeck's tmux."
         }
@@ -71,5 +79,21 @@ nonisolated final class TmuxServerStarter: Sendable {
         if serverEnvironment["LANG"] == nil { serverEnvironment["LANG"] = "en_US.UTF-8" }
         let arguments = WorkdeckTmux.startServerArguments(tmux, configuration: configuration)
         return runner.run(arguments, environment: serverEnvironment) == 0 ? nil : "Couldn't start Workdeck's tmux."
+    }
+
+    /// Writes a temporary file created with mode 0600, then renames it over `url`: no moment with a wider mode.
+    private static func writePrivately(_ data: Data, to url: URL) throws {
+        let temporary = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(UUID().uuidString)")
+        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        } catch {
+            unlink(temporary.path)
+            throw error
+        }
     }
 }
