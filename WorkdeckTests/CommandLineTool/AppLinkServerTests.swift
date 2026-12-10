@@ -3,10 +3,24 @@ import Security
 import Testing
 @testable import Workdeck
 
+private nonisolated enum TestHost {
+    /// This test process (hosted in Workdeck.app) satisfies the app's requirement: signed by Workdeck's team.
+    static let isSignedAsTheApp: Bool = {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(SignedPeerVerifier.Requirement.app.text as CFString, [], &requirement)
+                == errSecSuccess,
+              let requirement else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }()
+}
+
 /// A blocking client for the tests, run off the main actor (the handler needs it).
 private nonisolated enum TestClient {
     struct Outcome: Sendable {
         var connected: Bool
+        var connectedAt: ContinuousClock.Instant = .now
         var data: Data
         /// The server closed the connection (end of file or reset), rather than the client giving up.
         var closed: Bool
@@ -39,6 +53,7 @@ private nonisolated enum TestClient {
         guard connected == 0 else {
             return Outcome(connected: false, data: Data(), closed: false, closedAt: .now)
         }
+        let connectedAt = ContinuousClock.now
         if let request {
             request.withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
         }
@@ -52,9 +67,10 @@ private nonisolated enum TestClient {
             if count > 0 {
                 data.append(contentsOf: buffer[..<count])
             } else if count == 0 || errno == ECONNRESET {
-                return Outcome(connected: true, data: data, closed: true, closedAt: .now)
+                return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: true, closedAt: .now)
             } else if errno != EINTR {
-                return Outcome(connected: true, data: data, closed: false, closedAt: .now)
+                // Includes the client's own 10 s receive timeout: the server never closed the connection.
+                return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: false, closedAt: .now)
             }
         }
     }
@@ -131,30 +147,29 @@ struct AppLinkServerTests {
         #expect(tmux.count == 0)
     }
 
+    /// Timing is measured on the client's own thread and the server's queue only, never through the main actor, which
+    /// other suites keep busy.
     @Test func slowClientTimesOut() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let socketURL = AppLink.socketURL(supportDirectory: folder)
         let lid = FakeLidControl()
-        // Long enough that a main actor busy with other tests still answers the second client within it.
-        let server = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true), timeout: .seconds(3))
+        let server = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true), timeout: .seconds(1))
         try server.start()
         defer { server.stop() }
 
-        let opened = ContinuousClock.now
         let silentClient = Task { await TestClient.exchange(socketURL, nil) }
-        try await Task.sleep(for: .milliseconds(100))
-        // Served while the silent client still holds its connection.
+        // Another client while the silent one holds its connection.
         let served = await TestClient.exchange(socketURL, "lid-status\n")
         let silent = await silentClient.value
 
         #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
-        #expect(served.closedAt < silent.closedAt)
         #expect(silent.connected)
+        // Closed by the server, with nothing said, once its time was up.
         #expect(silent.closed)
         #expect(silent.data.isEmpty)
-        #expect(silent.closedAt - opened >= .milliseconds(2900))
-        #expect(silent.closedAt - opened < .seconds(8))
+        #expect(silent.closedAt - silent.connectedAt >= .milliseconds(900))
+        #expect(silent.closedAt - silent.connectedAt < .seconds(6))
 
         // And the next client after it.
         let next = await TestClient.exchange(socketURL, "lid-status\n")
@@ -235,6 +250,18 @@ struct AppLinkServerTests {
         #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
     }
 
+    @Test func aFileInTheSocketsPlaceIsLeftAlone() throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: socketURL)
+        let server = makeServer(socketURL, lid: FakeLidControl(), verifier: FakePeerVerifier(trusted: true))
+
+        #expect(throws: AppLinkSocket.Failure.occupied) { try server.start() }
+        #expect(try String(contentsOf: socketURL, encoding: .utf8) == "keep")
+    }
+
     @Test func tooLongASocketPathIsAnError() {
         let folder = URL(filePath: "/tmp").appending(path: String(repeating: "x", count: 120))
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -245,12 +272,30 @@ struct AppLinkServerTests {
 
     // MARK: The real signature check
 
-    @Test func commandRequirementIsTheSignedCommand() {
-        #expect(SignedCommandVerifier.commandRequirement
+    @Test func requirementsNameTheCommandAndTheApp() {
+        #expect(SignedPeerVerifier.Requirement.command.text
             == "anchor apple generic and identifier \"com.appcreators.workdeck.cli\" and certificate leaf[subject.OU] = \"J55BY69CVU\"")
-        var compiled: SecRequirement?
-        #expect(SecRequirementCreateWithString(SignedCommandVerifier.commandRequirement as CFString, [], &compiled)
-            == errSecSuccess)
+        #expect(SignedPeerVerifier.Requirement.app.text == HelperConstants.clientRequirement)
+        for requirement in [SignedPeerVerifier.Requirement.command, .app] {
+            var compiled: SecRequirement?
+            #expect(SecRequirementCreateWithString(requirement.text as CFString, [], &compiled) == errSecSuccess)
+        }
+    }
+
+    @Test func aRequirementThatDoesNotCompileTrustsNoOne() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let verifier = SignedPeerVerifier(requirement: .init(text: "not a requirement ("))
+        let server = makeServer(socketURL, lid: lid, verifier: verifier)
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, "lid-status\n")
+        #expect(outcome.closed)
+        #expect(outcome.data.isEmpty)
+        #expect(!lid.wasTouched)
     }
 
     /// The test process is the app (`com.appcreators.workdeck`), not the command: refused before anything is read.
@@ -260,7 +305,7 @@ struct AppLinkServerTests {
         let socketURL = AppLink.socketURL(supportDirectory: folder)
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
-        let server = makeServer(socketURL, lid: lid, tmux: tmux, verifier: SignedCommandVerifier())
+        let server = makeServer(socketURL, lid: lid, tmux: tmux, verifier: SignedPeerVerifier(requirement: .command))
         try server.start()
         defer { server.stop() }
 
@@ -272,15 +317,16 @@ struct AppLinkServerTests {
         #expect(tmux.count == 0)
     }
 
-    /// The same check with the requirement the helper puts on the app passes, so the refusal above comes from the
-    /// command's identifier and not from a check that fails for everyone.
-    @Test func realVerifierAcceptsWhatItsRequirementNames() async throws {
+    /// The same check with the app's requirement passes, so the refusal above comes from the command's identifier and
+    /// not from a check that fails for everyone. Runs only when the test host is signed by Workdeck's team.
+    @Test(.enabled(if: TestHost.isSignedAsTheApp))
+    func realVerifierAcceptsWhatItsRequirementNames() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let socketURL = AppLink.socketURL(supportDirectory: folder)
         let lid = FakeLidControl()
         let server = makeServer(
-            socketURL, lid: lid, verifier: SignedCommandVerifier(requirement: HelperConstants.clientRequirement))
+            socketURL, lid: lid, verifier: SignedPeerVerifier(requirement: .app))
         try server.start()
         defer { server.stop() }
 

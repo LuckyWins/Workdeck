@@ -1,48 +1,5 @@
 import Foundation
 import OSLog
-import Security
-
-/// Decides whether the process on the other end of an accepted socket may be served.
-nonisolated protocol PeerVerifying: Sendable {
-    func isTrusted(_ socket: Int32) -> Bool
-}
-
-/// Serves only this user's `workdeck` command signed by Workdeck's team (CLI spec §7.3): the uid from
-/// `LOCAL_PEERCRED`, then the code behind the peer's audit token (`LOCAL_PEERTOKEN`, taken at connect, so a reused
-/// PID cannot pass for it) checked against the requirement.
-nonisolated struct SignedCommandVerifier: PeerVerifying {
-    static let commandRequirement =
-        "anchor apple generic and identifier \"\(HelperConstants.appIdentifier).cli\" and certificate leaf[subject.OU] = \"\(HelperConstants.teamIdentifier)\""
-
-    private let requirement: String
-
-    /// `requirement` is for tests that need a check this test process passes; the app always uses the default.
-    init(requirement: String = Self.commandRequirement) {
-        self.requirement = requirement
-    }
-
-    func isTrusted(_ socket: Int32) -> Bool {
-        var credentials = xucred()
-        var credentialsLength = socklen_t(MemoryLayout<xucred>.size)
-        guard getsockopt(socket, SOL_LOCAL, LOCAL_PEERCRED, &credentials, &credentialsLength) == 0,
-              credentials.cr_version == XUCRED_VERSION,
-              credentials.cr_uid == getuid() else { return false }
-
-        var token = audit_token_t()
-        var tokenLength = socklen_t(MemoryLayout<audit_token_t>.size)
-        guard getsockopt(socket, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &tokenLength) == 0,
-              Int(tokenLength) == MemoryLayout<audit_token_t>.size else { return false }
-        let tokenData = withUnsafeBytes(of: token) { Data($0) }
-
-        var code: SecCode?
-        let attributes = [kSecGuestAttributeAudit: tokenData] as CFDictionary
-        guard SecCodeCopyGuestWithAttributes(nil, attributes, [], &code) == errSecSuccess, let code else { return false }
-        var compiled: SecRequirement?
-        guard SecRequirementCreateWithString(requirement as CFString, [], &compiled) == errSecSuccess,
-              let compiled else { return false }
-        return SecCodeCheckValidity(code, [], compiled) == errSecSuccess
-    }
-}
 
 /// The app's end of the `workdeck` command's socket (CLI spec §7.3): one request line per connection, answered with one
 /// JSON line, then closed. Sockets are accepted, checked and read on a background queue; only the request line reaches
@@ -58,7 +15,7 @@ final class AppLinkServer {
 
     init(
         socketURL: URL,
-        verifier: PeerVerifying = SignedCommandVerifier(),
+        verifier: PeerVerifying = SignedPeerVerifier(requirement: .command),
         handler: AppLinkHandler,
         timeout: Duration = .seconds(2)
     ) {
@@ -106,6 +63,8 @@ nonisolated enum AppLinkSocket {
     enum Failure: Error {
         case folder
         case pathTooLong
+        /// Something other than a socket is at the socket's path: left alone.
+        case occupied
         case socket
     }
 
@@ -131,11 +90,16 @@ nonisolated enum AppLinkSocket {
               folderInfo.st_uid == getuid(),
               chmod(folder.path(percentEncoded: false), 0o700) == 0 else { throw Failure.folder }
 
+        // A socket file left by an earlier run is replaced; anything else there is not removed.
+        var existing = stat()
+        if lstat(path, &existing) == 0 {
+            guard existing.st_mode & S_IFMT == S_IFSOCK else { throw Failure.occupied }
+            unlink(path)
+        }
+
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         guard descriptor >= 0 else { throw Failure.socket }
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
-        // A socket file left by an earlier run.
-        unlink(path)
         let bound = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
@@ -171,6 +135,8 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
     private let timeout: Duration
     private let answer: @Sendable (String) async -> AppLinkResponse
     private var source: DispatchSourceRead?
+    /// The accept source is suspended for a moment after the process ran out of descriptors.
+    private var isAcceptPaused = false
     private var connections: [ObjectIdentifier: AppLinkConnection] = [:]
 
     init(
@@ -196,7 +162,14 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
     /// Closes the listening socket and every open connection; an answer still on its way is dropped.
     func cancel() {
         queue.sync {
-            source?.cancel()
+            if let source {
+                source.cancel()
+                // A suspended source runs its cancel handler (which closes the socket) only once resumed.
+                if isAcceptPaused {
+                    isAcceptPaused = false
+                    source.resume()
+                }
+            }
             source = nil
             let open = Array(connections.values)
             connections.removeAll()
@@ -206,16 +179,37 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
         }
     }
 
+    /// At most a backlog's worth per event: the source fires again for the rest, so a flood never holds the queue
+    /// (or `cancel`, which waits for it) for long.
     private func acceptPending() {
-        guard source != nil else { return }
-        while true {
+        guard let source, !isAcceptPaused else { return }
+        for _ in 0..<AppLinkSocket.backlog {
             let client = accept(descriptor, nil, nil)
-            if client < 0 {
-                if errno == EINTR || errno == ECONNABORTED { continue }
+            if client >= 0 {
+                serve(client)
+                continue
+            }
+            switch errno {
+            case EINTR, ECONNABORTED:
+                continue
+            case EMFILE, ENFILE:
+                // The waiting connection keeps the source readable: pause instead of spinning.
+                isAcceptPaused = true
+                source.suspend()
+                queue.asyncAfter(deadline: .now() + Self.acceptPause) { [weak self] in self?.resumeAccepting() }
+                return
+            default:
                 return
             }
-            serve(client)
         }
+    }
+
+    static let acceptPause = DispatchTimeInterval.milliseconds(100)
+
+    private func resumeAccepting() {
+        guard isAcceptPaused, let source else { return }
+        isAcceptPaused = false
+        source.resume()
     }
 
     private func serve(_ client: Int32) {
