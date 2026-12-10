@@ -221,15 +221,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory)
 
     /// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6).
-    private(set) lazy var workdeckTmux = WorkdeckTmuxController(
-        tmux: { WorkdeckTmuxController.installedTmux() },
-        starter: tmuxStarter,
-        // The bundled command, never one from `PATH`.
-        workdeck: CommandLineToolLink.standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main).toolURL,
-        launcher: TerminalAppLauncher.standard(),
-        scripts: SystemScriptRunner(),
-        scriptFolder: TerminalAppLauncher.standard().directory
-    )
+    private(set) lazy var workdeckTmux: WorkdeckTmuxController = {
+        let launcher = TerminalAppLauncher.standard()
+        return WorkdeckTmuxController(
+            tmux: { WorkdeckTmuxController.installedTmux() },
+            starter: tmuxStarter,
+            // The bundled command, never one from `PATH`.
+            workdeck: CommandLineToolLink.standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main).toolURL,
+            launcher: launcher,
+            scripts: SystemScriptRunner(),
+            // Next to Terminal's own scripts.
+            scriptFolder: launcher.directory
+        )
+    }()
 
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {

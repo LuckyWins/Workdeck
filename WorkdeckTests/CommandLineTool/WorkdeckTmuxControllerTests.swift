@@ -45,12 +45,14 @@ final class WorkdeckTmuxControllerTests {
         tmux.sessions = sessions
     }
 
-    /// `new-session` adds the session it names, as tmux does.
-    private func newSessionsAreListed() {
+    /// `new-session` adds the session it names with a pane running `panePID`, as tmux does.
+    private func newSessionsAreListed(panePID: Int32 = 500) {
         tmux.onCall = { [weak tmux] arguments in
             guard let tmux, arguments.count > 4, arguments[4] == "new-session",
                   let flag = arguments.firstIndex(of: "-s"), flag + 1 < arguments.count else { return }
-            tmux.sessions = (tmux.sessions ?? []) + [arguments[flag + 1]]
+            let name = arguments[flag + 1]
+            tmux.sessions = (tmux.sessions ?? []) + [name]
+            tmux.panePIDs[name] = panePID
         }
     }
 
@@ -219,6 +221,22 @@ final class WorkdeckTmuxControllerTests {
         #expect(await controller(launcher: FakeTerminalLauncher(fails: true)).run("claude", baseName: "abc", in: directory) == nil)
         #expect(scriptFiles.isEmpty)
         #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "kill-session", "-t", "=abc"])
+    }
+
+    @Test func aFailedRunNeverEndsAnotherSessionOfThatName() async {
+        serverRuns()
+        newSessionsAreListed(panePID: 500)
+        let created = tmux.onCall
+        // While Terminal is asked to open, the session's process ends and another session takes its name.
+        tmux.onCall = { [weak tmux] arguments in
+            created?(arguments)
+            if arguments.count > 4, arguments[4] == "list-clients" { tmux?.panePIDs["abc"] = 600 }
+        }
+        let launcher = FakeTerminalLauncher(fails: true)
+        #expect(await controller(launcher: launcher).run("claude", baseName: "abc", in: URL(filePath: "/p/x")) == nil)
+        #expect(tmux.commands.contains("list-clients"))
+        #expect(!tmux.commands.contains("kill-session"))
+        #expect(scriptFiles.isEmpty)
     }
 
     @Test func unavailableWithoutTmux() async {

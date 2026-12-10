@@ -79,6 +79,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         URL(filePath: "/tmp/tmux-\(getuid())/\(WorkdeckTmux.socketName)")
     }
 
+    /// Looks for the binary on every read, so it is not observed: a view reads it again when it appears.
     var isAvailable: Bool { tmux() != nil }
 
     func refresh() async {
@@ -138,27 +139,40 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
         let call = self.call
         let path = script.path
-        let name = await Task.detached {
-            TmuxSessions.open(baseName: baseName, directory: directory, columns: 120, rows: 36,
-                              command: ["/bin/zsh", path], tmux: tmux, call: call)
-        }.value
-        guard let name else {
+        // The session's name and the process of the pane it was created with.
+        let opened: (name: String, panePID: Int32?)? = await Self.offThePool {
+            guard let name = TmuxSessions.open(baseName: baseName, directory: directory, columns: 120, rows: 36,
+                                               command: ["/bin/zsh", path], tmux: tmux, call: call) else { return nil }
+            return (name, TmuxSessions.panes(tmux: tmux, call: call)?.first { $0.name == name }?.panePID)
+        }
+        guard let opened else {
             try? FileManager.default.removeItem(at: script)
             WorkdeckLog.cli.error("tmux run: the session did not start")
             return nil
         }
+        let name = opened.name
         guard await attach(name: name) else {
             // Nothing may keep running that the caller was told did not start: a chat resumed there and again
             // elsewhere would have two writers.
-            await Task.detached {
-                _ = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.killSession(name: name)))
-            }.value
+            await end(name, panePID: opened.panePID, tmux: tmux)
             try? FileManager.default.removeItem(at: script)
-            WorkdeckLog.cli.error("tmux run: the session was not attached and was ended")
+            WorkdeckLog.cli.error("tmux run: the session was not attached")
             return nil
         }
         WorkdeckLog.cli.notice("tmux run: started a session")
         return name
+    }
+
+    /// Ends the session `name` while it still runs the pane `run` created (`panePID`): its process may have ended
+    /// meanwhile and another session taken the name.
+    private func end(_ name: String, panePID: Int32?, tmux: URL) async {
+        guard let panePID else { return }
+        let call = self.call
+        await Self.offThePool {
+            guard TmuxSessions.panes(tmux: tmux, call: call)?
+                .contains(where: { $0.name == name && $0.panePID == panePID }) == true else { return }
+            _ = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.killSession(name: name)))
+        }
     }
 
     /// The panes listed now, off the main actor; `nil` without tmux or a server.
@@ -166,10 +180,10 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         guard let tmux = tmux() else { return nil }
         let call = self.call
         let socket = self.socket
-        return await Task.detached {
+        return await Self.offThePool {
             guard FileManager.default.fileExists(atPath: socket.path) else { return nil }
             return TmuxSessions.panes(tmux: tmux, call: call)
-        }.value
+        }
     }
 
     /// The terminals of the clients attached to the session `name`, listed off the main actor; `nil` when the session
@@ -178,13 +192,23 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         guard let tmux = tmux() else { return nil }
         let call = self.call
         let socket = self.socket
-        return await Task.detached {
+        return await Self.offThePool {
             guard FileManager.default.fileExists(atPath: socket.path),
                   let panes = TmuxSessions.panes(tmux: tmux, call: call),
                   panes.contains(where: { $0.name == name }) else { return nil }
             let clients = TmuxSessions.clients(tmux: tmux, call: call) ?? []
             return clients.filter { $0.sessionName == name }.map(\.tty)
-        }.value
+        }
+    }
+
+    /// Runs `work` on a global queue: a short tmux call waits on a semaphore for up to `TmuxSessions.callTimeout`,
+    /// which must hold neither the main actor nor a thread of the cooperative pool.
+    private nonisolated static func offThePool<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: work())
+            }
+        }
     }
 
     /// Writes `ShellCommand.script(running:)` to a new `<UUID>.command` in `scriptFolder`, created with mode 0700 so no
