@@ -75,7 +75,7 @@ struct AppLinkHandlerTests {
             batteryPercent: 10, threshold: 20, thermal: "fair", notice: nil))
 
         // Refused below the threshold: the notice is the subtitle's text.
-        await controller.set(true)
+        #expect(await controller.set(true) == nil)
         #expect(controller.report.notice == "Battery is below 20%")
         #expect(!controller.report.isActive)
 
@@ -83,6 +83,77 @@ struct AppLinkHandlerTests {
         await controller.refresh()
         #expect(controller.report.unavailable == "Helper is missing")
         #expect(controller.report.notice == "Helper is missing")
+    }
+
+    @Test func aSwitchThatCannotApplyAnswersWhy() async {
+        let lid = FakeLidControl()
+        lid.setError = "Closed-Lid Mode is changing right now. Try again in a moment."
+        let handler = AppLinkHandler(lid: lid, tmux: FakeTmuxStart().closure)
+
+        #expect(await handler.answer("lid-off") == AppLinkResponse(
+            error: "Closed-Lid Mode is changing right now. Try again in a moment.", lid: FakeLidControl.sample))
+        #expect(lid.setCalls == [false])
+    }
+
+    private func makeController(helper: FakeHelperClient) -> LidSleepController {
+        LidSleepController(
+            helper: helper, installer: FakeHelperInstaller(), powerMonitor: FakePowerSourceMonitor(),
+            thermalMonitor: FakeThermalMonitor(), settings: AppSettings(defaults: makeTestDefaults()),
+            appVersion: "1.0 (1)")
+    }
+
+    /// Starts `enable` and returns once it waits in the helper, the controller busy.
+    private func enableUntilHeld(_ controller: LidSleepController, _ helper: FakeHelperClient) async -> Task<Void, Never> {
+        helper.holdSets = true
+        let enabling = Task { await controller.enable() }
+        for _ in 0..<10_000 where !helper.isSetHeld {
+            await Task.yield()
+        }
+        #expect(helper.isSetHeld)
+        #expect(controller.isBusy)
+        return enabling
+    }
+
+    /// The switch is disabled while the controller is busy; a request waits for it instead of being dropped, so the
+    /// Mac never stays awake while the report says off.
+    @Test func lidOffDuringABusySwitchIsAppliedAfterIt() async {
+        let helper = FakeHelperClient()
+        let controller = makeController(helper: helper)
+        let enabling = await enableUntilHeld(controller, helper)
+
+        let handler = AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure)
+        let answering = Task { await handler.answer("lid-off") }
+        try? await Task.sleep(for: .milliseconds(150))
+        // Still waiting: nothing applied yet.
+        #expect(helper.setCalls == [true])
+        helper.holdSets = false
+        helper.releaseHeldSets()
+        await enabling.value
+        let response = await answering.value
+
+        #expect(response.error == nil)
+        #expect(response.lid?.isActive == false)
+        #expect(response.lid?.isWanted == false)
+        #expect(!controller.isActive)
+        #expect(!controller.isWanted)
+        #expect(!helper.sleepDisabled)
+        #expect(helper.setCalls == [true, false])
+    }
+
+    @Test func aSwitchStillBusyAppliesNothing() async {
+        let helper = FakeHelperClient()
+        let controller = makeController(helper: helper)
+        let enabling = await enableUntilHeld(controller, helper)
+
+        #expect(await controller.set(false, settle: .milliseconds(200))
+            == "Closed-Lid Mode is changing right now. Try again in a moment.")
+        helper.holdSets = false
+        helper.releaseHeldSets()
+        await enabling.value
+        // The change in flight stands, and the remembered choice with it.
+        #expect(controller.isActive)
+        #expect(controller.isWanted)
+        #expect(helper.setCalls == [true])
     }
 
     @Test func thermalNames() {

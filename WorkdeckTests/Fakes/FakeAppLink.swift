@@ -9,6 +9,8 @@ final class FakeLidControl: LidControlling {
     private(set) var setCalls: [Bool] = []
     /// The report after a `set`.
     var afterSet: LidReport?
+    /// What `set` answers: `nil` when applied.
+    var setError: String?
 
     init(_ report: LidReport = FakeLidControl.sample) {
         current = report
@@ -19,9 +21,10 @@ final class FakeLidControl: LidControlling {
         return current
     }
 
-    func set(_ on: Bool) async {
+    func set(_ on: Bool) async -> String? {
         setCalls.append(on)
-        if let afterSet { current = afterSet }
+        if setError == nil, let afterSet { current = afterSet }
+        return setError
     }
 
     var wasTouched: Bool { reportReads > 0 || !setCalls.isEmpty }

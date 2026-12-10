@@ -34,8 +34,26 @@ extension LidSleepController: LidControlling {
         )
     }
 
-    func set(_ on: Bool) async {
+    func set(_ on: Bool) async -> String? {
+        await set(on, settle: Self.settleWait)
+    }
+
+    /// How long a request waits for the controller to finish what it is doing.
+    static let settleWait: Duration = .seconds(10)
+    static let busyText = "Closed-Lid Mode is changing right now. Try again in a moment."
+
+    /// Applies `on` through the switch's path once the controller is not busy. The switch is disabled while it is busy
+    /// (`canToggle`); a change called meanwhile would be dropped (`disable` forgets the choice but leaves the mode on,
+    /// and the call in flight then carries on with the old choice).
+    func set(_ on: Bool, settle: Duration) async -> String? {
+        let deadline = ContinuousClock.now + settle
+        while isBusy {
+            guard ContinuousClock.now < deadline else { return Self.busyText }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        // No suspension between this check and `setEnabled` marking the controller busy.
         await setEnabled(on)
+        return nil
     }
 
     nonisolated static func thermalName(_ state: ProcessInfo.ThermalState) -> String {

@@ -5,7 +5,8 @@ import OSLog
 @MainActor
 protocol LidControlling: AnyObject {
     var report: LidReport { get }
-    func set(_ on: Bool) async
+    /// Switches as the switch would; `nil` once applied, else why nothing was applied.
+    func set(_ on: Bool) async -> String?
 }
 
 /// Answers the command's requests: four known lines, nothing else runs (CLI spec §7.3).
@@ -32,12 +33,9 @@ final class AppLinkHandler {
         switch known {
         case .lidStatus:
             return AppLinkResponse(lid: lid.report)
-        case .lidOn:
-            await lid.set(true)
-            return AppLinkResponse(lid: lid.report)
-        case .lidOff:
-            await lid.set(false)
-            return AppLinkResponse(lid: lid.report)
+        case .lidOn, .lidOff:
+            let error = await lid.set(known == .lidOn)
+            return AppLinkResponse(error: error, lid: lid.report)
         case .startTmux:
             return AppLinkResponse(error: await tmux())
         }
