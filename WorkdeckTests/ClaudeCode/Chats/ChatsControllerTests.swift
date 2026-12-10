@@ -56,16 +56,31 @@ struct ChatsControllerTests {
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
-    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], now: @escaping () -> Date = { fixedNow }) async -> ChatsController {
+    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: FakeWorkdeckTmux? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }) async -> ChatsController {
         let instances = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
             launcher: FakeTerminalLauncher()
         )
         await instances.add(named: "work")
-        let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), defaults: defaults, now: now)
+        // As the app wires it: the setting, and tmux installed.
+        let runsInTmux = { (settings?.runsTerminalChatsInTmux ?? false) && (tmux?.isAvailable ?? false) }
+        let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, defaults: defaults, now: now)
         await controller.reload()
         return controller
+    }
+
+    /// The Claude Code settings with Run Terminal chats in tmux on or off.
+    private func tmuxSetting(_ isOn: Bool) -> ClaudeCodeSettings {
+        let settings = ClaudeCodeSettings(defaults: defaults)
+        settings.runsTerminalChatsInTmux = isOn
+        return settings
+    }
+
+    private func liveSession(_ id: String = "c1", pid: Int32 = 4242) -> ClaudeSession {
+        var session = ClaudeSession(id: id, status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        session.pid = pid
+        return session
     }
 
     @Test func continueLinksThenOpensTerminal() async throws {
@@ -466,5 +481,201 @@ struct ChatsControllerTests {
         try FileManager.default.removeItem(at: project)
         await controller.reload()
         #expect(!controller.projectExists(try #require(controller.chats.first)))
+    }
+
+    // MARK: Workdeck's tmux (CLI spec §6.1, §6.2)
+
+    @Test func aChatInTmuxIsTaggedAndAttaches() async throws {
+        try makeChat("c1")
+        try makeChat("c2", modified: fixedNow.addingTimeInterval(-60))
+        var clock = fixedNow
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["c1": "c1"]
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux, now: { clock })
+        #expect(controller.livePIDs == [4242, 4343])
+        await controller.refreshTmux()
+        #expect(tmux.refreshes == 1)
+        let inTmux = try #require(controller.chats.first { $0.id == "c1" })
+        let elsewhere = try #require(controller.chats.first { $0.id == "c2" })
+        #expect(controller.tmuxName(of: inTmux) == "c1")
+        #expect(controller.tmuxName(of: elsewhere) == nil)
+        await controller.attach(inTmux)
+        #expect(tmux.attached == ["c1"])
+        // A double click attaches once; a chat open elsewhere has nothing to attach to.
+        await controller.attach(inTmux)
+        await controller.attach(elsewhere)
+        #expect(tmux.attached == ["c1"])
+        // A session that has just ended: the panes are listed again, so the row offers Terminal; nothing else opens.
+        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
+        tmux.attachResult = false
+        await controller.attach(inTmux)
+        #expect(tmux.attached == ["c1", "c1"])
+        #expect(tmux.refreshes == 2)
+        #expect(launcher.commands.isEmpty)
+        #expect(tmux.runs.isEmpty)
+    }
+
+    @Test func withoutTmuxNoPanesAreListed() async throws {
+        try makeChat()
+        let tmux = FakeWorkdeckTmux()
+        tmux.isAvailable = false
+        let controller = await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        await controller.refreshTmux()
+        #expect(tmux.refreshes == 0)
+        let without = await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()])
+        await without.refreshTmux()
+        #expect(without.tmuxName(of: try #require(without.chats.first)) == nil)
+    }
+
+    @Test func continuingAChatInTmuxWithAnotherAccountAsks() async throws {
+        try makeChat(title: "Secret plans")
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["c1": "c1"]
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true))
+        let chat = try #require(controller.chats.first)
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(chat, in: work)
+        let pending = try #require(controller.pendingContinue)
+        #expect(pending.inTmux)
+        #expect(tmux.runs.isEmpty)
+        #expect(tmux.attached.isEmpty)
+        #expect(launcher.commands.isEmpty)
+        // Attach to It. Tapping a button dismisses the alert, which clears the pending value before the action runs.
+        controller.pendingContinue = nil
+        await controller.attach(pending.chat)
+        #expect(tmux.attached == ["c1"])
+        // Continue Anyway: linked first, exactly as in plain Terminal, then a separate session next to the open one.
+        let link = work.projectsDirectory.appending(path: "-project/c1.jsonl")
+        var linkedWhenRun = false
+        tmux.runGate = { linkedWhenRun = FileManager.default.fileExists(atPath: link.path) }
+        await controller.confirm(pending)
+        #expect(linkedWhenRun)
+        let command = try #require(ShellCommand.claude(work, in: project, resuming: "c1", trueColorInTmux: true))
+        #expect(tmux.runs == [.init(command: command, baseName: "c1", directory: project)])
+        #expect(tmux.started == ["c1-2"])
+        #expect(controller.chats.first?.linkedInto == ["work"])
+        #expect(launcher.commands.isEmpty)
+        #expect(!tmux.runs.contains { "\($0)".contains("Secret") })
+    }
+
+    @Test func aChatOpenElsewhereKeepsTheTwoButtonAlert() async throws {
+        try makeChat()
+        let tmux = FakeWorkdeckTmux()
+        let controller = await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux, settings: tmuxSetting(true))
+        await controller.continueChat(try #require(controller.chats.first), in: try #require(controller.instances.instances.last))
+        let pending = try #require(controller.pendingContinue)
+        #expect(!pending.inTmux)
+    }
+
+    @Test func withTheSwitchOnChatsRunInTmux() async throws {
+        try makeChat(title: "Secret plans")
+        var clock = fixedNow
+        let tmux = FakeWorkdeckTmux()
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        let chat = try #require(controller.chats.first)
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(chat, in: work)
+        let resumed = try #require(tmux.runs.first)
+        #expect(resumed == .init(command: try #require(ShellCommand.claude(work, in: project, resuming: "c1", trueColorInTmux: true)), baseName: "c1", directory: project))
+        #expect(resumed.command.contains("CLAUDE_CODE_TMUX_TRUECOLOR=1"))
+        #expect(controller.chats.first?.linkedInto == ["work"])
+        await controller.newChat(in: try #require(controller.groups.first), on: work)
+        #expect(tmux.runs.count == 2)
+        let new = try #require(tmux.runs.last)
+        #expect(UUID(uuidString: new.baseName) != nil)
+        #expect(new.baseName == new.baseName.lowercased())
+        #expect(new.command == ShellCommand.claude(work, in: project, sessionID: new.baseName, trueColorInTmux: true))
+        #expect(new.command.contains("--session-id \(new.baseName)"))
+        #expect(new.command.contains("CLAUDE_CODE_TMUX_TRUECOLOR=1"))
+        #expect(new.directory == project)
+        #expect(tmux.started == ["c1", new.baseName])
+        #expect(launcher.commands.isEmpty)
+        #expect(!tmux.runs.contains { "\($0)".contains("Secret") })
+        // VS Code is no Terminal chat: it opens as before.
+        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
+        await controller.openInVSCode(try #require(controller.chats.first), in: work)
+        #expect(vscode.opened.count == 1)
+        #expect(tmux.runs.count == 2)
+    }
+
+    @Test func aClickWhileAChatStartsInTmuxIsIgnored() async throws {
+        try makeChat()
+        var clock = fixedNow
+        let tmux = FakeWorkdeckTmux()
+        let entered = AsyncStream<Void>.makeStream()
+        let gate = AsyncStream<Void>.makeStream()
+        // Only the first run waits: a second one would fail the test, never hang it.
+        var held = false
+        tmux.runGate = {
+            guard !held else { return }
+            held = true
+            entered.continuation.yield()
+            for await _ in gate.stream { break }
+        }
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        let chat = try #require(controller.chats.first)
+        let work = try #require(controller.instances.instances.last)
+        let first = Task { await controller.continueChat(chat, in: work) }
+        for await _ in entered.stream { break }
+        // Starting Workdeck's tmux can outlast the double-click interval.
+        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval + 5)
+        await controller.continueChat(chat, in: work)
+        #expect(tmux.runs.count == 1)
+        gate.continuation.yield()
+        await first.value
+        #expect(tmux.started == ["c1"])
+        #expect(launcher.commands.isEmpty)
+    }
+
+    @Test func withoutTmuxTheSwitchFallsBackToTerminal() async throws {
+        try makeChat()
+        let tmux = FakeWorkdeckTmux()
+        tmux.isAvailable = false
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true))
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(try #require(controller.chats.first), in: work)
+        await controller.newChat(in: try #require(controller.groups.first), on: work)
+        #expect(tmux.runs.isEmpty)
+        #expect(launcher.commands == [
+            try #require(ShellCommand.claude(work, in: project, resuming: "c1")),
+            try #require(ShellCommand.claude(work, in: project)),
+        ])
+    }
+
+    @Test func aChatThatDoesNotStartInTmuxOpensInTerminal() async throws {
+        try makeChat()
+        let tmux = FakeWorkdeckTmux()
+        tmux.runSucceeds = false
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true))
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(try #require(controller.chats.first), in: work)
+        await controller.newChat(in: try #require(controller.groups.first), on: work)
+        #expect(tmux.runs.count == 2)
+        #expect(launcher.commands == [
+            try #require(ShellCommand.claude(work, in: project, resuming: "c1")),
+            try #require(ShellCommand.claude(work, in: project)),
+        ])
+        #expect(controller.chats.first?.linkedInto == ["work"])
+    }
+
+    @Test func withTheSwitchOffNothingChanges() async throws {
+        try makeChat()
+        let tmux = FakeWorkdeckTmux()
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(false))
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(try #require(controller.chats.first), in: work)
+        await controller.newChat(in: try #require(controller.groups.first), on: work)
+        #expect(tmux.runs.isEmpty)
+        #expect(launcher.commands == [
+            try #require(ShellCommand.claude(work, in: project, resuming: "c1")),
+            try #require(ShellCommand.claude(work, in: project)),
+        ])
     }
 }

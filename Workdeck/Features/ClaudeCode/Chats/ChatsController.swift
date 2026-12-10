@@ -33,6 +33,8 @@ final class ChatsController {
         var target: ClaudeInstance
         var hostName: String
         var destination = Destination.terminal
+        /// The chat runs in Workdeck's tmux on this Mac: the alert offers to attach to it.
+        var inTmux = false
     }
 
     static let selectedProjectKey = "claudeChats.selectedProject"
@@ -70,12 +72,19 @@ final class ChatsController {
     /// Where the workspace files for other accounts' VS Code windows go.
     @ObservationIgnored private let vscodeWorkspaces: URL
     @ObservationIgnored private let liveSessions: () -> [ClaudeSession]
+    /// Workdeck's tmux: which chats run there, attaching to them, and running chats there (CLI spec §6).
+    @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
+    /// Run Terminal chats in tmux is on and tmux is installed (CLI spec §6.2).
+    @ObservationIgnored private let runsInTmux: () -> Bool
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let linkStore: ChatLinkStore
     @ObservationIgnored private let now: () -> Date
     /// What opened last (a chat ID, or "project:" and a project directory name) and when, to drop a double click's
     /// second open.
     @ObservationIgnored private var lastOpen: (key: String, at: Date)?
+    /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
+    /// Workdeck's tmux takes.
+    @ObservationIgnored private var opening: Set<String> = []
 
     init(
         instances: ClaudeInstancesController,
@@ -84,6 +93,8 @@ final class ChatsController {
         liveSessions: @escaping () -> [ClaudeSession],
         vscode: any VSCodeLaunching = SystemVSCodeLauncher(appURL: nil, runner: SystemProcessRunner()),
         vscodeWorkspaces: URL = WorkdeckPaths.standard().supportDirectory.appending(path: "vscode"),
+        tmux: (any WorkdeckTmuxing)? = nil,
+        runsInTmux: @escaping () -> Bool = { false },
         defaults: UserDefaults = .standard,
         now: @escaping () -> Date = { Date() }
     ) {
@@ -93,6 +104,8 @@ final class ChatsController {
         self.liveSessions = liveSessions
         self.vscode = vscode
         self.vscodeWorkspaces = vscodeWorkspaces
+        self.tmux = tmux
+        self.runsInTmux = runsInTmux
         self.defaults = defaults
         linkStore = ChatLinkStore(defaults: defaults)
         self.now = now
@@ -198,10 +211,13 @@ final class ChatsController {
         let key = "project:\(group.id)"
         guard !isRepeatOpen(key), let folder = projectFolder(of: group) else { return }
         lastOpen = (key, now())
+        opening.insert(key)
+        defer { opening.remove(key) }
         await launch(in: folder, on: target, destination: destination, resuming: nil, subject: "new chat in \(folder.lastPathComponent)")
     }
 
     private func isRepeatOpen(_ key: String) -> Bool {
+        if opening.contains(key) { return true }
         guard let lastOpen, lastOpen.key == key else { return false }
         return now().timeIntervalSince(lastOpen.at) < Self.repeatOpenInterval
     }
@@ -219,6 +235,38 @@ final class ChatsController {
 
     func liveSession(of chat: ChatSummary) -> ClaudeSession? {
         liveSessions().first { $0.id == chat.id }
+    }
+
+    /// The processes of the live sessions; the window lists tmux's panes again when one starts or ends.
+    var livePIDs: Set<Int32> {
+        Set(liveSessions().compactMap(\.pid))
+    }
+
+    /// The tmux session the chat's live session runs in, by its process in the panes `refreshTmux()` listed; `nil`
+    /// when it is not open or open elsewhere.
+    func tmuxName(of chat: ChatSummary) -> String? {
+        guard let tmux, let session = liveSession(of: chat) else { return nil }
+        return tmux.sessionName(for: session)
+    }
+
+    /// Lists Workdeck's tmux panes again, off the main actor.
+    func refreshTmux() async {
+        guard let tmux, tmux.isAvailable else { return }
+        await tmux.refresh()
+    }
+
+    /// Brings the chat in Workdeck's tmux forward: the Terminal tab attached to it, else a new Terminal window
+    /// attaching to it. A session that has just ended is dropped from the list, so the row offers Terminal again.
+    func attach(_ chat: ChatSummary) async {
+        guard let tmux, let name = tmuxName(of: chat), !isRepeatOpen(chat.id) else { return }
+        lastOpen = (chat.id, now())
+        opening.insert(chat.id)
+        defer { opening.remove(chat.id) }
+        if await tmux.attach(name: name) {
+            WorkdeckLog.chats.notice("Attached to chat \(chat.id.prefix(8), privacy: .public) in Workdeck's tmux")
+        } else {
+            await tmux.refresh()
+        }
     }
 
     func owner(of chat: ChatSummary) -> ClaudeInstance? {
@@ -243,7 +291,8 @@ final class ChatsController {
     func continueChat(_ chat: ChatSummary, in target: ClaudeInstance, destination: Destination = .terminal) async {
         guard !isRepeatOpen(chat.id) else { return }
         if let session = liveSession(of: chat) {
-            pendingContinue = PendingContinue(chat: chat, target: target, hostName: session.hostName, destination: destination)
+            pendingContinue = PendingContinue(chat: chat, target: target, hostName: session.hostName, destination: destination,
+                                              inTmux: tmux?.sessionName(for: session) != nil)
             return
         }
         await perform(chat, in: target, destination: destination)
@@ -298,6 +347,8 @@ final class ChatsController {
         actionError = nil
         guard let owner = owner(of: chat), let cwd = chat.cwd else { return }
         lastOpen = (chat.id, now())
+        opening.insert(chat.id)
+        defer { opening.remove(chat.id) }
         if target != owner {
             do {
                 try ChatLinker.link(chat, from: owner, into: target)
@@ -316,10 +367,12 @@ final class ChatsController {
     }
 
     /// Opens Terminal running `claude` (resuming `sessionID` when given) or VS Code on `target`'s account in `folder`.
+    /// With Run Terminal chats in tmux on, Terminal attaches to a new session of Workdeck's tmux running it.
     /// `subject` names what opens in the log, e.g. "chat 1a2b3c4d" or "new chat in project".
     private func launch(in folder: URL, on target: ClaudeInstance, destination: Destination, resuming sessionID: String?, subject: String) async {
         switch destination {
         case .terminal:
+            if await runInTmux(in: folder, on: target, resuming: sessionID, subject: subject) { return }
             guard let command = ShellCommand.claude(target, in: folder, resuming: sessionID) else { return }
             if await launcher.open(command) {
                 WorkdeckLog.chats.notice("Opened Terminal for \(subject, privacy: .public) in \(target.name, privacy: .public)")
@@ -343,5 +396,24 @@ final class ChatsController {
                 WorkdeckLog.chats.error("Could not open VS Code for \(subject, privacy: .public)")
             }
         }
+    }
+
+    /// Runs `claude` in a new session of Workdeck's tmux and attaches Terminal to it, when Run Terminal chats in tmux
+    /// is on (CLI spec §6.2). The session is named by the chat's ID (`<id>-2`… while one of that name runs); a new
+    /// chat starts with a fresh ID that names its session too. `false` when the setting is off, tmux is missing or the
+    /// session did not start: the caller opens plain Terminal as before.
+    private func runInTmux(in folder: URL, on target: ClaudeInstance, resuming sessionID: String?, subject: String) async -> Bool {
+        guard let tmux, runsInTmux() else { return false }
+        let name = sessionID ?? UUID().uuidString.lowercased()
+        let command = sessionID == nil
+            ? ShellCommand.claude(target, in: folder, sessionID: name, trueColorInTmux: true)
+            : ShellCommand.claude(target, in: folder, resuming: name, trueColorInTmux: true)
+        guard let command else { return false }
+        guard await tmux.run(command, baseName: name, in: folder) != nil else {
+            WorkdeckLog.chats.error("Could not start \(subject, privacy: .public) in Workdeck's tmux; opening Terminal")
+            return false
+        }
+        WorkdeckLog.chats.notice("Opened \(subject, privacy: .public) in Workdeck's tmux in \(target.name, privacy: .public)")
+        return true
     }
 }

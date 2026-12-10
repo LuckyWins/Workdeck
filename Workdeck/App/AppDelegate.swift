@@ -117,6 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launcher: TerminalAppLauncher.standard(),
         liveSessions: { [unowned self] in self.claudeCode.sessions.store.sessions },
         vscode: SystemVSCodeLauncher.standard(),
+        tmux: workdeckTmux,
+        runsInTmux: { [unowned self] in self.claudeCode.settings.runsTerminalChatsInTmux && self.workdeckTmux.isAvailable },
     )
 
     /// The Instances window: compares and copies skills, MCP servers, plugins and instructions (Instances spec §2).
