@@ -8,21 +8,22 @@ nonisolated struct FrameRenderer {
     private struct Frame {
         /// The lines as written, escape codes included, so a change of style alone also counts as a change.
         var encoded: [String]
-        /// Each line's width in columns, to find the frame's top after the terminal rewraps it.
-        var widths: [Int]
+        /// Each line's text as shown, to find the frame's top after the terminal rewraps it.
+        var texts: [String]
         var terminalWidth: Int
     }
 
     private var drawn: Frame?
 
-    /// The output that turns the frame on screen into `lines`. Each line is cut to `width - 1` columns, so the
-    /// terminal never wraps it.
+    /// The output that turns the frame on screen into `lines`. Each line loses its trailing spaces, which show
+    /// nothing, and is cut to `width - 1` columns, so the terminal never wraps it and a narrower terminal rewraps
+    /// only what is shown.
     mutating func draw(_ lines: [StyledLine], width: Int, mode: ColorMode) -> String {
         guard !lines.isEmpty else { return erase(width: width) }
-        let cut = lines.map { $0.cut(to: max(0, width - 1)) }
+        let cut = lines.map { $0.trimmingTrailingSpaces().cut(to: max(0, width - 1)) }
         let frame = Frame(
             encoded: cut.map { ANSI.encode($0, mode: mode) },
-            widths: cut.map { CLIText.displayWidth($0.plainText) },
+            texts: cut.map(\.plainText),
             terminalWidth: width
         )
         defer { drawn = frame }
@@ -81,7 +82,23 @@ nonisolated struct FrameRenderer {
     /// width each line takes one row; narrower, the terminal rewraps each line above into as many rows as it now
     /// needs, and the last line's start stays on that line's first row.
     private static func rowsAboveCursor(_ frame: Frame, width: Int) -> Int {
-        guard width > 0, width < frame.terminalWidth else { return frame.widths.count - 1 }
-        return frame.widths.dropLast().reduce(0) { $0 + max(1, ($1 + width - 1) / width) }
+        guard width > 0, width < frame.terminalWidth else { return frame.texts.count - 1 }
+        return frame.texts.dropLast().reduce(0) { $0 + rows(of: $1, width: width) }
+    }
+
+    /// The rows a terminal `width` columns wide wraps `text` into: a character that does not fit at the end of a
+    /// row, a wide one included, starts the next.
+    private static func rows(of text: String, width: Int) -> Int {
+        var rows = 1
+        var used = 0
+        for character in text {
+            let columns = CLIText.displayWidth(String(character))
+            if used > 0, used + columns > width {
+                rows += 1
+                used = 0
+            }
+            used += columns
+        }
+        return rows
     }
 }

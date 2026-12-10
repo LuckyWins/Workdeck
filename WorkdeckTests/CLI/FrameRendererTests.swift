@@ -111,4 +111,30 @@ struct FrameRendererTests {
         _ = renderer.draw(lines(["a", "b"]), width: 20, mode: .none)
         #expect(renderer.draw(lines(["a", "b"]), width: 40, mode: .none) == "\u{1B}[1A\r\u{1B}[2Ka\r\n\u{1B}[2Kb\u{1B}[J\r")
     }
+
+    @Test func trailingSpacesAreNotWrittenNorCountedWhenTheTerminalNarrows() {
+        var renderer = FrameRenderer()
+        // 30 columns of text padded to 70: only the text is written, and at 40 columns it still takes one row.
+        #expect(renderer.draw(lines([repeated("a", 30) + repeated(" ", 40), "hint"]), width: 80, mode: .none)
+            == "\u{1B}[2K\(repeated("a", 30))\r\n\u{1B}[2Khint\r")
+        #expect(renderer.erase(width: 40) == "\u{1B}[1A\r\u{1B}[J")
+    }
+
+    @Test func paddingIsNotCutAsIfItWereText() {
+        var renderer = FrameRenderer()
+        #expect(renderer.draw(lines(["abc" + repeated(" ", 10)]), width: 5, mode: .none) == "\u{1B}[2Kabc\r")
+    }
+
+    @Test func aWideCharacterThatDoesNotFitStartsTheNextRow() {
+        var renderer = FrameRenderer()
+        // 9 + 5 × 2 + 1 = 20 columns: at 10 columns `日` cannot take the 10th, so the rows are 9, 10 and 1 wide.
+        _ = renderer.draw(lines([repeated("a", 9) + repeated("日", 5) + "a", "hint"]), width: 80, mode: .none)
+        #expect(renderer.erase(width: 10) == "\u{1B}[3A\r\u{1B}[J")
+    }
+
+    @Test func aLineAsWideAsTheTerminalTakesOneRow() {
+        var renderer = FrameRenderer()
+        _ = renderer.draw(lines([repeated("a", 40), "hint"]), width: 80, mode: .none)
+        #expect(renderer.erase(width: 40) == "\u{1B}[1A\r\u{1B}[J")
+    }
 }

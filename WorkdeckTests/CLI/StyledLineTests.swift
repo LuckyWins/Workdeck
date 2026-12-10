@@ -80,4 +80,11 @@ struct StyledLineTests {
             #expect(CLIText.displayWidth(StyledLine([StyledSpan("ab", .dim), StyledSpan("日本語のタイトル", .plain)]).cut(to: width).plainText) <= width)
         }
     }
+
+    @Test func trimmingTrailingSpacesDropsSpansOfOnlySpaces() {
+        let line = StyledLine([StyledSpan("a b ", .plain), StyledSpan("dev  ", .account(0)), StyledSpan("   ", .dim)])
+        #expect(line.trimmingTrailingSpaces() == StyledLine([StyledSpan("a b ", .plain), StyledSpan("dev", .account(0))]))
+        #expect(StyledLine("   ").trimmingTrailingSpaces() == StyledLine(spans: []))
+        #expect(StyledLine(" x").trimmingTrailingSpaces() == StyledLine(" x"))
+    }
 }

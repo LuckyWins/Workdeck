@@ -90,6 +90,19 @@ nonisolated struct StyledLine: Equatable, Sendable {
         return StyledLine(spans: result)
     }
 
+    /// The line without the spaces at its end, and without the spans that held only those.
+    func trimmingTrailingSpaces() -> StyledLine {
+        var spans = spans
+        while var last = spans.popLast() {
+            while last.text.last == " " { last.text.removeLast() }
+            if !last.text.isEmpty {
+                spans.append(last)
+                break
+            }
+        }
+        return StyledLine(spans: spans)
+    }
+
     /// The longest start of `text` that takes at most `width` columns, in whole characters, so neither a combining
     /// mark nor a joined emoji is split.
     private static func prefix(of text: String, fitting width: Int) -> String {
