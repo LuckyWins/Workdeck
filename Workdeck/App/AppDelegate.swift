@@ -305,8 +305,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let starter = TmuxServerStarter(supportDirectory: support)
         let handler = AppLinkHandler(
             lid: lidSleep,
-            // Starting tmux waits for a process: never on the main actor.
-            tmux: { await Task.detached { starter.start() }.value }
+            tmux: { await starter.startInBackground() }
         )
         let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
         do {

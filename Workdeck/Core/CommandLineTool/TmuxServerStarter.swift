@@ -50,6 +50,8 @@ nonisolated final class TmuxServerStarter: Sendable {
     private let runner: ProgramRunning
     private let environment: [String: String]
     private let isExecutable: @Sendable (String) -> Bool
+    /// `start` waits for a process: it runs here, never on the main actor or the cooperative pool, one at a time.
+    private let queue = DispatchQueue(label: "com.appcreators.workdeck.tmux-start")
 
     init(
         supportDirectory: URL,
@@ -79,6 +81,13 @@ nonisolated final class TmuxServerStarter: Sendable {
         if serverEnvironment["LANG"] == nil { serverEnvironment["LANG"] = "en_US.UTF-8" }
         let arguments = WorkdeckTmux.startServerArguments(tmux, configuration: configuration)
         return runner.run(arguments, environment: serverEnvironment) == 0 ? nil : "Couldn't start Workdeck's tmux."
+    }
+
+    /// `start()` on the starter's own serial queue; starts asked for together run one after another.
+    func startInBackground() async -> String? {
+        await withCheckedContinuation { continuation in
+            queue.async { continuation.resume(returning: self.start()) }
+        }
     }
 
     /// Writes a temporary file created with mode 0600, then renames it over `url`: no moment with a wider mode.

@@ -19,6 +19,27 @@ private final class RecordingRunner: ProgramRunning, @unchecked Sendable {
     }
 }
 
+/// A runner that takes a moment and notes how many runs overlap and whether one ran on the main thread.
+private final class SlowRunner: ProgramRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var running = 0
+    private(set) var mostAtOnce = 0
+    private(set) var runs = 0
+    private(set) var ranOnMainThread = false
+
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        lock.withLock {
+            running += 1
+            runs += 1
+            mostAtOnce = max(mostAtOnce, running)
+            if pthread_main_np() != 0 { ranOnMainThread = true }
+        }
+        usleep(50_000)
+        lock.withLock { running -= 1 }
+        return 0
+    }
+}
+
 struct TmuxServerStarterTests {
     private func makeSupport() -> URL {
         FileManager.default.temporaryDirectory
@@ -84,6 +105,24 @@ struct TmuxServerStarterTests {
                                             environment: [:], isExecutable: { _ in true })
             #expect(starter.start() == "Couldn't start Workdeck's tmux.")
         }
+    }
+
+    /// Off the main actor and the cooperative pool, one start at a time.
+    @Test @MainActor func backgroundStartsRunOneAtATime() async {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let runner = SlowRunner()
+        let starter = TmuxServerStarter(supportDirectory: support, runner: runner, environment: ["PATH": "/usr/bin"],
+                                        isExecutable: { _ in true })
+        async let first = starter.startInBackground()
+        async let second = starter.startInBackground()
+        async let third = starter.startInBackground()
+        let results = await [first, second, third]
+
+        #expect(results == [nil, nil, nil])
+        #expect(runner.runs == 3)
+        #expect(runner.mostAtOnce == 1)
+        #expect(!runner.ranOnMainThread)
     }
 
     @Test func anUnwritableSupportFolderSaysSo() throws {
