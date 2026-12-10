@@ -101,6 +101,16 @@ nonisolated enum WorkdeckTmux {
         guard let parentPID = parent(pid), parentPID > 1 else { return nil }
         return sessions.first { $0.panePID == parentPID }?.name
     }
+
+    /// The session running a live session with the chat ID `id` (`sessionName(runningProcess:parent:in:)`), trying each
+    /// of them: the chat may be live in Terminal and in Workdeck's tmux at once. `nil` when none runs in tmux.
+    static func sessionName(runningChat id: String, live: [ClaudeSession], parent: (Int32) -> Int32?,
+                            in sessions: [TmuxSession]) -> String? {
+        for session in live where session.id == id {
+            if let name = sessionName(runningProcess: session.pid, parent: parent, in: sessions) { return name }
+        }
+        return nil
+    }
 }
 
 /// A pane of Workdeck's tmux: its session's name and the process the pane runs, the login shell that runs `claude` or

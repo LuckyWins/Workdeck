@@ -165,7 +165,7 @@ A window that is not running says `starts with your next message`. Names from yo
 workdeck attach ID
 ```
 
-Attaches this terminal to a chat running in Workdeck's tmux. ID is the chat's ID, which finds the tmux session it runs in whatever that session's name, or the name of a session in Workdeck's tmux. Ctrl-\ detaches. Exit 1 when no such chat runs there.
+Attaches this terminal to a chat running in Workdeck's tmux. ID is the chat's ID, which finds the tmux session it runs in whatever that session's name, or the name of a session in Workdeck's tmux. While the chat is live only outside Workdeck's tmux (in Terminal, say), the name is not used: the command says where the chat runs, as Live does, and exits 1. Ctrl-\ detaches. Exit 1 when no such chat runs there.
 
 ### workdeck lid
 

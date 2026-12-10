@@ -104,6 +104,22 @@ struct WorkdeckTmuxTests {
         #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { _ in nil }, in: [TmuxSession(name: "x")]) == nil)
     }
 
+    /// Every live session with the chat's ID is tried, so a chat open in Terminal and in tmux is found in tmux.
+    @Test func aChatIsFoundInTmuxWhateverElseRunsIt() {
+        let listed = [TmuxSession(name: "chat", panePID: 500)]
+        func live(_ id: String, _ pid: Int32?) -> ClaudeSession {
+            var session = ClaudeSession(id: id, status: .idle, since: fixedNow, lastEventAt: fixedNow)
+            session.pid = pid
+            return session
+        }
+        let terminal = live("c1", 900), tmux = live("c1", 500), other = live("c2", 500)
+        for sessions in [[terminal, tmux], [tmux, terminal]] {
+            #expect(WorkdeckTmux.sessionName(runningChat: "c1", live: sessions, parent: { _ in nil }, in: listed) == "chat")
+        }
+        #expect(WorkdeckTmux.sessionName(runningChat: "c1", live: [terminal, other], parent: { _ in nil }, in: listed) == nil)
+        #expect(WorkdeckTmux.sessionName(runningChat: "c1", live: [live("c1", nil)], parent: { _ in nil }, in: listed) == nil)
+    }
+
     /// A session split into several panes is found by any of them, not only its active one; its name counts as taken
     /// once.
     @Test func aSplitSessionIsFoundByEveryPane() {

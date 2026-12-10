@@ -237,8 +237,11 @@ final class TmuxRunnerTests {
         inTmux.pid = 600
         #expect(runner.session(for: "old-id", live: [inTerminal, inTmux], parentPID: { parents[$0] }) == .success("c2"))
 
+        // No server: a chat live elsewhere still gets the Live note, a name nothing.
         rig.tmux.sessions = nil
-        #expect(target("new-id") == .failure(.noSession("new-id")))
+        #expect(runner.session(for: "old-id", live: [inTerminal], parentPID: { parents[$0] }) == .failure(.runsElsewhere(note)))
+        #expect(target("new-id") == .failure(.runsElsewhere(InteractiveModel.note(for: cleared))))
+        #expect(target("c2") == .failure(.noSession("c2")))
     }
 
     /// A chat's pane split from tmux's mouse menu: the chat is found in its pane whichever pane is active.

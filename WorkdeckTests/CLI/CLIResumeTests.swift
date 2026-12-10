@@ -292,6 +292,32 @@ struct CLIResumeTests {
         #expect(!run.tmux.commands.contains("new-session"))
     }
 
+    /// Live in Terminal and in Workdeck's tmux at once, the Terminal one listed first: resume attaches to the tmux one.
+    /// The session store keeps one session per ID, so the second comes from the Codex folder, which is read too.
+    @Test func resumeAttachesWhenAnyLiveSessionOfTheChatIsInTmux() async throws {
+        let liveness = environment.liveness as! FakeLiveness
+        writeSessionEvent(hookEvent(.sessionStart, at: -30, session: "c1") { $0.pid = 21; $0.cwd = project.path },
+                          to: environment.sessionsDirectory)
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 30; $0.cwd = project.path },
+                          to: environment.codexSessionsDirectory)
+        liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
+        liveness.startTimes[30] = fixedNow.addingTimeInterval(-3600)
+        #expect(CLISessions.live(in: environment).map(\.pid) == [21, 30])
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 30]
+        #expect(await run.resume("c1") == CLIResult(out: "", err: "", code: 0))
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+        #expect(!run.tmux.commands.contains("new-session"))
+
+        // Not in tmux after all: refused without `--force`.
+        run.tmux.panePIDs = ["c1": 40]
+        let refused = await run.resume("c1")
+        #expect(refused.code == 1)
+        #expect(refused.err.contains("Use --force to continue anyway."))
+        #expect(run.launcher.launched.count == 1)
+    }
+
     /// After `/clear` the live session has a new ID while its tmux session keeps the old name: resuming the new ID
     /// attaches there, its `claude` being a child of the pane's shell.
     @Test func resumeAttachesByProcessAfterClear() async throws {

@@ -16,11 +16,12 @@ enum CLIResume {
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
         let live = CLISessions.live(in: environment)
-        // A chat whose live session runs in Workdeck's tmux is attached to: starting it again would write to it from
-        // two places. Matched by the pane's process, not the name, which `/clear` leaves on another conversation.
-        // Asked before the chats are read, so a new chat that has no transcript yet is found too.
-        if let tmux, let session = live.first(where: { $0.id == id && $0.pid != nil }), let listed = tmux.sessions(),
-           let name = WorkdeckTmux.sessionName(runningProcess: session.pid, parent: environment.parentPID, in: listed) {
+        // A chat with a live session in Workdeck's tmux is attached to, even while it is open elsewhere too: starting
+        // it again would write to it from one more place. Matched by the pane's process, not the name, which `/clear`
+        // leaves on another conversation. Asked before the chats are read, so a new chat that has no transcript yet is
+        // found too; tmux is listed only when a live session has the ID.
+        if let tmux, live.contains(where: { $0.id == id && $0.pid != nil }), let listed = tmux.sessions(),
+           let name = WorkdeckTmux.sessionName(runningChat: id, live: live, parent: environment.parentPID, in: listed) {
             return finished(tmux.attach(name: name))
         }
         let links = ChatLinkStore(defaults: environment.appDefaults)

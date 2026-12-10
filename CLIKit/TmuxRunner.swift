@@ -192,19 +192,18 @@ struct TmuxRunner {
     /// The session to attach for `target` (`workdeck attach`). While a live session has that chat ID, only the tmux
     /// session running it (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`), else `runsElsewhere` with the Live
     /// note: after `/clear` in tmux the session named by the old ID runs another conversation, and the old one may be
-    /// open in Terminal. Without a live session, the session named `target`; `noSession` without one.
+    /// open in Terminal. The note also when no server runs. Without a live session, the session named `target`;
+    /// `noSession` without one.
     func session(for target: String, live: [ClaudeSession], parentPID: (Int32) -> Int32?) -> Result<String, TmuxRunError> {
-        guard let listed = sessions() else { return .failure(.noSession(target)) }
-        let running = live.filter { $0.id == target }
-        if let first = running.first {
-            for session in running {
-                if let name = WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: listed) {
-                    return .success(name)
-                }
+        let listed = sessions()
+        if let first = live.first(where: { $0.id == target }) {
+            if let listed, let name = WorkdeckTmux.sessionName(runningChat: target, live: live, parent: parentPID, in: listed) {
+                return .success(name)
             }
             return .failure(.runsElsewhere(InteractiveModel.note(for: first)))
         }
-        guard WorkdeckTmux.sessionName(forChat: target) == target, listed.contains(where: { $0.name == target }) else {
+        guard let listed, WorkdeckTmux.sessionName(forChat: target) == target,
+              listed.contains(where: { $0.name == target }) else {
             return .failure(.noSession(target))
         }
         return .success(target)
