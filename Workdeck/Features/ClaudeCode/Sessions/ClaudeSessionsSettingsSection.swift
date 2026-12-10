@@ -5,8 +5,16 @@ struct ClaudeSessionsSettingsSection: View {
     @Bindable var settings: ClaudeCodeSettings
     let tmux: any WorkdeckTmuxing
 
-    /// Read when the section appears: tmux may have been installed since Settings last opened.
-    @State private var tmuxAvailable = false
+    /// Read when the section is made, so the caption never flashes "Needs tmux", and again when it appears: tmux may
+    /// have been installed since Settings last opened.
+    @State private var tmuxAvailable: Bool
+
+    init(controller: ClaudeSessionsController, settings: ClaudeCodeSettings, tmux: any WorkdeckTmuxing) {
+        self.controller = controller
+        self.settings = settings
+        self.tmux = tmux
+        _tmuxAvailable = State(initialValue: tmux.isAvailable)
+    }
 
     var body: some View {
         Section {
