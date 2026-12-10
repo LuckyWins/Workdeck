@@ -163,14 +163,17 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         return name
     }
 
-    /// Ends the session `name` while it still runs the pane `run` created (`panePID`): its process may have ended
-    /// meanwhile and another session taken the name.
+    /// Ends the session `name` that `run` created. With the process of its pane known (`panePID`), only while that pane
+    /// still runs there: the process may have ended meanwhile and another session taken the name. Without it, by its
+    /// exact name: the session was created moments ago under a free name, and left running it would be a second writer
+    /// beside the chat the caller opens instead.
     private func end(_ name: String, panePID: Int32?, tmux: URL) async {
-        guard let panePID else { return }
         let call = self.call
         await Self.offThePool {
-            guard TmuxSessions.panes(tmux: tmux, call: call)?
-                .contains(where: { $0.name == name && $0.panePID == panePID }) == true else { return }
+            if let panePID {
+                guard TmuxSessions.panes(tmux: tmux, call: call)?
+                    .contains(where: { $0.name == name && $0.panePID == panePID }) == true else { return }
+            }
             _ = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.killSession(name: name)))
         }
     }

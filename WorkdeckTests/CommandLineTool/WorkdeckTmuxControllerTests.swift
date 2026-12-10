@@ -239,6 +239,20 @@ final class WorkdeckTmuxControllerTests {
         #expect(scriptFiles.isEmpty)
     }
 
+    @Test func aFailedRunEndsASessionWhosePaneWasNotListed() async {
+        serverRuns()
+        // The session is listed without its pane's process.
+        tmux.onCall = { [weak tmux] arguments in
+            guard let tmux, arguments.count > 4, arguments[4] == "new-session",
+                  let flag = arguments.firstIndex(of: "-s"), flag + 1 < arguments.count else { return }
+            tmux.sessions = (tmux.sessions ?? []) + [arguments[flag + 1]]
+        }
+        let launcher = FakeTerminalLauncher(fails: true)
+        #expect(await controller(launcher: launcher).run("claude", baseName: "abc", in: URL(filePath: "/p/x")) == nil)
+        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "kill-session", "-t", "=abc"])
+        #expect(scriptFiles.isEmpty)
+    }
+
     @Test func unavailableWithoutTmux() async {
         serverRuns(["abc"])
         tmux.panePIDs = ["abc": 100]
