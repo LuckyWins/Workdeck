@@ -1,0 +1,212 @@
+import Foundation
+import Observation
+import OSLog
+
+/// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6), behind a protocol so they test with a fake.
+@MainActor
+protocol WorkdeckTmuxing: AnyObject {
+    /// tmux is installed.
+    var isAvailable: Bool { get }
+    /// Lists the panes again, off the main actor.
+    func refresh() async
+    /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
+    func sessionName(for session: ClaudeSession) -> String?
+    /// Brings forward a Terminal or iTerm2 tab attached to the session, else opens a Terminal window attaching to it.
+    /// `false` when the session has ended or Terminal could not be opened.
+    func attach(name: String) async -> Bool
+    /// Runs `command` in a new session named `baseName` or the first free `<baseName>-N`, then attaches to it.
+    /// The session's name, or `nil` when it could not be started or attached.
+    func run(_ command: String, baseName: String, in directory: URL) async -> String?
+}
+
+/// The app's handle on Workdeck's tmux server: which live sessions run there (by pane process, never by name),
+/// attaching to one at the Mac, and running a command there. A command reaches tmux only as the path of a private
+/// script that deletes itself, so nothing of a chat or a note is in tmux's arguments.
+@MainActor
+@Observable
+final class WorkdeckTmuxController: WorkdeckTmuxing {
+    /// Every pane listed by the last `refresh()`; empty without tmux or a server.
+    private(set) var panes: [TmuxSession] = []
+
+    @ObservationIgnored private let tmux: () -> URL?
+    @ObservationIgnored private let starter: TmuxServerStarter
+    @ObservationIgnored private let workdeck: URL
+    @ObservationIgnored private let launcher: any TerminalLaunching
+    @ObservationIgnored private let scripts: any ScriptRunning
+    @ObservationIgnored private let scriptFolder: URL
+    @ObservationIgnored private let call: TmuxCall
+    @ObservationIgnored private let parentPID: @Sendable (Int32) -> Int32?
+    @ObservationIgnored private let workspace: any WorkspaceOpening
+    @ObservationIgnored private let socket: URL
+    /// Counts refreshes, so an older one that ends late never replaces a newer list.
+    @ObservationIgnored private var refreshes = 0
+
+    /// `tmux` finds the binary when called (`installedTmux()`); `workdeck` is the bundled command a Terminal window
+    /// attaches with; `scriptFolder` holds the scripts `run` writes. `socket` is the server's socket: without it no
+    /// tmux call is made.
+    init(
+        tmux: @escaping () -> URL?,
+        starter: TmuxServerStarter,
+        workdeck: URL,
+        launcher: any TerminalLaunching,
+        scripts: any ScriptRunning,
+        scriptFolder: URL,
+        call: @escaping TmuxCall = TmuxSessions.runProcess,
+        parentPID: @escaping @Sendable (Int32) -> Int32? = CodexProcess.parentPID,
+        workspace: any WorkspaceOpening = SystemWorkspace(),
+        socket: URL = WorkdeckTmuxController.standardSocket()
+    ) {
+        self.tmux = tmux
+        self.starter = starter
+        self.workdeck = workdeck
+        self.launcher = launcher
+        self.scripts = scripts
+        self.scriptFolder = scriptFolder
+        self.call = call
+        self.parentPID = parentPID
+        self.workspace = workspace
+        self.socket = socket
+    }
+
+    /// tmux as the app finds it: the Homebrew locations, then the app's `PATH`.
+    nonisolated static func installedTmux() -> URL? {
+        WorkdeckTmux.binary(path: ProcessInfo.processInfo.environment["PATH"],
+                            isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+    }
+
+    /// Where tmux puts the socket of the server `-L workdeck`: every call drops `TMUX_TMPDIR`, so it is under `/tmp`.
+    nonisolated static func standardSocket() -> URL {
+        URL(filePath: "/tmp/tmux-\(getuid())/\(WorkdeckTmux.socketName)")
+    }
+
+    var isAvailable: Bool { tmux() != nil }
+
+    func refresh() async {
+        refreshes += 1
+        let generation = refreshes
+        let listed = await listPanes() ?? []
+        guard generation == refreshes else { return }
+        panes = listed
+    }
+
+    func sessionName(for session: ClaudeSession) -> String? {
+        WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: panes)
+    }
+
+    func attach(name: String) async -> Bool {
+        guard WorkdeckTmux.sessionName(forChat: name) == name else {
+            WorkdeckLog.cli.notice("tmux attach: refused a session name")
+            return false
+        }
+        guard let ttys = await clientTTYs(of: name) else {
+            WorkdeckLog.cli.notice("tmux attach: the session has ended")
+            return false
+        }
+        for tty in ttys {
+            for bundleID in [TerminalTabScript.terminal, TerminalTabScript.iTerm] {
+                // A closed terminal is never scripted: AppleScript would launch it.
+                guard workspace.isRunning(bundleID: bundleID),
+                      let source = TerminalTabScript.source(forBundleID: bundleID, tty: tty) else { continue }
+                if await scripts.run(source) {
+                    WorkdeckLog.cli.notice("tmux attach: brought an attached tab forward")
+                    return true
+                }
+            }
+        }
+        // The bundled command, never one from `PATH`.
+        let command = ShellCommand.quoted(workdeck.path) + " attach " + ShellCommand.quoted(name)
+        guard await launcher.open(command) else {
+            WorkdeckLog.cli.error("tmux attach: Terminal did not open")
+            return false
+        }
+        WorkdeckLog.cli.notice("tmux attach: opened a Terminal window")
+        return true
+    }
+
+    func run(_ command: String, baseName: String, in directory: URL) async -> String? {
+        guard WorkdeckTmux.sessionName(forChat: baseName) != nil, let tmux = tmux() else {
+            WorkdeckLog.cli.notice("tmux run: no tmux or no safe name")
+            return nil
+        }
+        if await starter.startInBackground() != nil {
+            WorkdeckLog.cli.error("tmux run: the server did not start")
+            return nil
+        }
+        guard let script = writeScript(running: command) else {
+            WorkdeckLog.cli.error("tmux run: the script was not written")
+            return nil
+        }
+        let call = self.call
+        let path = script.path
+        let name = await Task.detached {
+            TmuxSessions.open(baseName: baseName, directory: directory, columns: 120, rows: 36,
+                              command: ["/bin/zsh", path], tmux: tmux, call: call)
+        }.value
+        guard let name else {
+            try? FileManager.default.removeItem(at: script)
+            WorkdeckLog.cli.error("tmux run: the session did not start")
+            return nil
+        }
+        guard await attach(name: name) else {
+            // Nothing may keep running that the caller was told did not start: a chat resumed there and again
+            // elsewhere would have two writers.
+            await Task.detached {
+                _ = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.killSession(name: name)))
+            }.value
+            try? FileManager.default.removeItem(at: script)
+            WorkdeckLog.cli.error("tmux run: the session was not attached and was ended")
+            return nil
+        }
+        WorkdeckLog.cli.notice("tmux run: started a session")
+        return name
+    }
+
+    /// The panes listed now, off the main actor; `nil` without tmux or a server.
+    private func listPanes() async -> [TmuxSession]? {
+        guard let tmux = tmux() else { return nil }
+        let call = self.call
+        let socket = self.socket
+        return await Task.detached {
+            guard FileManager.default.fileExists(atPath: socket.path) else { return nil }
+            return TmuxSessions.panes(tmux: tmux, call: call)
+        }.value
+    }
+
+    /// The terminals of the clients attached to the session `name`, listed off the main actor; `nil` when the session
+    /// is not listed (ended, or no server or tmux).
+    private func clientTTYs(of name: String) async -> [String]? {
+        guard let tmux = tmux() else { return nil }
+        let call = self.call
+        let socket = self.socket
+        return await Task.detached {
+            guard FileManager.default.fileExists(atPath: socket.path),
+                  let panes = TmuxSessions.panes(tmux: tmux, call: call),
+                  panes.contains(where: { $0.name == name }) else { return nil }
+            let clients = TmuxSessions.clients(tmux: tmux, call: call) ?? []
+            return clients.filter { $0.sessionName == name }.map(\.tty)
+        }.value
+    }
+
+    /// Writes `ShellCommand.script(running:)` to a new `<UUID>.command` in `scriptFolder`, created with mode 0700 so no
+    /// moment has a wider one; the script deletes itself when it runs. `nil` when it could not be written.
+    private func writeScript(running command: String) -> URL? {
+        do {
+            try FileManager.default.createDirectory(at: scriptFolder, withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+        } catch {
+            return nil
+        }
+        let script = scriptFolder.appending(path: "\(UUID().uuidString).command")
+        let descriptor = open(script.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o700)
+        guard descriptor >= 0 else { return nil }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try handle.write(contentsOf: Data(ShellCommand.script(running: command).utf8))
+            try handle.close()
+        } catch {
+            try? FileManager.default.removeItem(at: script)
+            return nil
+        }
+        return script
+    }
+}

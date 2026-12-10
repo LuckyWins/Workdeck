@@ -216,6 +216,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         link: .standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main)
     )
 
+    /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
+    /// one starter, so starts asked for together run one after another.
+    private let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory)
+
+    /// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6).
+    private(set) lazy var workdeckTmux = WorkdeckTmuxController(
+        tmux: { WorkdeckTmuxController.installedTmux() },
+        starter: tmuxStarter,
+        // The bundled command, never one from `PATH`.
+        workdeck: CommandLineToolLink.standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main).toolURL,
+        launcher: TerminalAppLauncher.standard(),
+        scripts: SystemScriptRunner(),
+        scriptFolder: TerminalAppLauncher.standard().directory
+    )
+
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -302,7 +317,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startAppLink() {
         let support = WorkdeckPaths.standard().supportDirectory
-        let starter = TmuxServerStarter(supportDirectory: support)
+        let starter = tmuxStarter
         let handler = AppLinkHandler(
             lid: lidSleep,
             tmux: { await starter.startInBackground() }

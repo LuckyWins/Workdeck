@@ -1,0 +1,242 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// Starts no server: records each start and answers with `status`.
+private final class StartRecorder: ProgramRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    let status: Int32?
+
+    init(status: Int32? = 0) { self.status = status }
+
+    var starts: Int { lock.withLock { count } }
+
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        lock.withLock { count += 1 }
+        return status
+    }
+}
+
+@MainActor
+final class WorkdeckTmuxControllerTests {
+    let folder = makeTemporaryDirectory()
+    let tmux: FakeTmux
+    let scripts = FakeScriptRunner()
+    let workspace = FakeWorkspace()
+    /// A space and a quote, so the attach command's quoting shows.
+    let workdeck = URL(filePath: "/Users/me/My Apps/Andreu's/Workdeck.app/Contents/Helpers/workdeck")
+
+    init() throws {
+        tmux = try FakeTmux()
+        workspace.running = [TerminalTabScript.terminal, TerminalTabScript.iTerm]
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private var scriptFolder: URL { folder.appending(path: "Workdeck-Terminal") }
+    private var socket: URL { folder.appending(path: "tmux-socket") }
+
+    /// The server's socket, as when the app has started it.
+    private func serverRuns(_ sessions: [String] = []) {
+        FileManager.default.createFile(atPath: socket.path, contents: Data())
+        tmux.sessions = sessions
+    }
+
+    /// `new-session` adds the session it names, as tmux does.
+    private func newSessionsAreListed() {
+        tmux.onCall = { [weak tmux] arguments in
+            guard let tmux, arguments.count > 4, arguments[4] == "new-session",
+                  let flag = arguments.firstIndex(of: "-s"), flag + 1 < arguments.count else { return }
+            tmux.sessions = (tmux.sessions ?? []) + [arguments[flag + 1]]
+        }
+    }
+
+    private func controller(
+        installed: Bool = true,
+        launcher: FakeTerminalLauncher = FakeTerminalLauncher(),
+        starts: StartRecorder = StartRecorder(),
+        parentPID: @escaping @Sendable (Int32) -> Int32? = { _ in nil }
+    ) -> WorkdeckTmuxController {
+        let binary = tmux.binary
+        return WorkdeckTmuxController(
+            tmux: { installed ? binary : nil },
+            starter: TmuxServerStarter(supportDirectory: folder.appending(path: "Support"), runner: starts,
+                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }),
+            workdeck: workdeck,
+            launcher: launcher,
+            scripts: scripts,
+            scriptFolder: scriptFolder,
+            call: tmux.call,
+            parentPID: parentPID,
+            workspace: workspace,
+            socket: socket
+        )
+    }
+
+    private func session(pid: Int32?) -> ClaudeSession {
+        ClaudeSession(id: "99a83430-b796-4858-b498-b3fa5310f721", cwd: "/p/Workdeck", status: .idle, since: fixedNow,
+                      pid: pid, lastEventAt: fixedNow)
+    }
+
+    private var scriptFiles: [URL] {
+        (try? FileManager.default.contentsOfDirectory(at: scriptFolder, includingPropertiesForKeys: nil)) ?? []
+    }
+
+    private let attachABC = "'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach 'abc'"
+
+    @Test func sessionsMatchByPaneProcess() async {
+        serverRuns(["abc", "def"])
+        tmux.panePIDs = ["abc": 100, "def": 200]
+        let workdeckTmux = controller(parentPID: { $0 == 300 ? 200 : nil })
+        await workdeckTmux.refresh()
+        #expect(workdeckTmux.panes.map(\.name) == ["abc", "def"])
+        #expect(workdeckTmux.sessionName(for: session(pid: 100)) == "abc")
+        #expect(workdeckTmux.sessionName(for: session(pid: 300)) == "def")
+        #expect(workdeckTmux.sessionName(for: session(pid: 400)) == nil)
+        #expect(workdeckTmux.sessionName(for: session(pid: nil)) == nil)
+    }
+
+    @Test func withoutAServerNothingIsAsked() async {
+        tmux.sessions = ["abc"]
+        let workdeckTmux = controller()
+        await workdeckTmux.refresh()
+        #expect(workdeckTmux.panes.isEmpty)
+        #expect(await workdeckTmux.attach(name: "abc") == false)
+        #expect(tmux.calls.isEmpty)
+    }
+
+    @Test func anAttachedTerminalTabComesForward() async {
+        serverRuns(["abc", "other"])
+        tmux.clients = [TmuxClient(tty: "/dev/ttys001", sessionName: "other"),
+                        TmuxClient(tty: "/dev/ttys003", sessionName: "abc")]
+        scripts.result = true
+        let launcher = FakeTerminalLauncher()
+        #expect(await controller(launcher: launcher).attach(name: "abc"))
+        #expect(launcher.commands.isEmpty)
+        #expect(scripts.sources.count == 1)
+        let source = scripts.sources.first ?? ""
+        #expect(source.contains(TerminalTabScript.terminal))
+        #expect(source.contains("\"/dev/ttys003\""))
+        #expect(!source.contains("/dev/ttys001"))
+    }
+
+    @Test func anSSHClientOpensATerminalWindow() async {
+        serverRuns(["abc"])
+        tmux.clients = [TmuxClient(tty: "/dev/ttys009", sessionName: "abc")]
+        scripts.result = false
+        let launcher = FakeTerminalLauncher()
+        #expect(await controller(launcher: launcher).attach(name: "abc"))
+        // Terminal first, then iTerm2: neither has a tab for the SSH login's terminal.
+        #expect(scripts.sources.count == 2)
+        #expect(scripts.sources.first?.contains(TerminalTabScript.terminal) == true)
+        #expect(scripts.sources.last?.contains(TerminalTabScript.iTerm) == true)
+        #expect(launcher.commands == [attachABC])
+    }
+
+    @Test func aClosedTerminalAppIsNeverScripted() async {
+        serverRuns(["abc"])
+        tmux.clients = [TmuxClient(tty: "/dev/ttys003", sessionName: "abc")]
+        workspace.running = [TerminalTabScript.iTerm]
+        scripts.result = false
+        let launcher = FakeTerminalLauncher()
+        #expect(await controller(launcher: launcher).attach(name: "abc"))
+        #expect(scripts.sources.count == 1)
+        #expect(scripts.sources.first?.contains(TerminalTabScript.iTerm) == true)
+        #expect(launcher.commands == [attachABC])
+    }
+
+    @Test func noClientOpensATerminalWindow() async {
+        serverRuns(["abc"])
+        let launcher = FakeTerminalLauncher()
+        #expect(await controller(launcher: launcher).attach(name: "abc"))
+        #expect(scripts.sources.isEmpty)
+        #expect(launcher.commands == [attachABC])
+    }
+
+    @Test func anEndedSessionOrAFailedTerminalAttachesNothing() async {
+        serverRuns(["other"])
+        let launcher = FakeTerminalLauncher()
+        #expect(await controller(launcher: launcher).attach(name: "abc") == false)
+        #expect(launcher.commands.isEmpty)
+        #expect(scripts.sources.isEmpty)
+
+        tmux.sessions = ["abc"]
+        #expect(await controller(launcher: FakeTerminalLauncher(fails: true)).attach(name: "abc") == false)
+        // A name tmux could hold but `workdeck attach` refuses is never put in a command.
+        #expect(await controller(launcher: launcher).attach(name: "a;b") == false)
+        #expect(launcher.commands.isEmpty)
+    }
+
+    @Test func runWritesAPrivateScriptAndOpensUnderAFreeName() async throws {
+        serverRuns(["abc"])
+        newSessionsAreListed()
+        let command = "cd '/p/x' && claude --resume abc -- 'a secret note $HOME'"
+        let launcher = FakeTerminalLauncher()
+        let starts = StartRecorder()
+        let directory = URL(filePath: "/p/x")
+        let name = await controller(launcher: launcher, starts: starts).run(command, baseName: "abc", in: directory)
+        #expect(name == "abc-2")
+        #expect(starts.starts == 1)
+
+        let script = try #require(scriptFiles.first)
+        #expect(scriptFiles.count == 1)
+        #expect(script.pathExtension == "command")
+        #expect(try String(contentsOf: script, encoding: .utf8) == ShellCommand.script(running: command))
+        let mode = try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+
+        let create = try #require(tmux.calls.first { $0.count > 4 && $0[4] == "new-session" })
+        #expect(create == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "abc-2", "-c", "/p/x",
+                           "-x", "120", "-y", "36", "--",
+                           "/usr/bin/env", "COLORTERM=truecolor", "/bin/zsh",
+                           scriptFolder.appending(path: script.lastPathComponent).path])
+        for argument in tmux.calls.joined() {
+            #expect(!argument.contains("secret"))
+            #expect(!argument.contains("claude"))
+        }
+        #expect(launcher.commands == ["'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach 'abc-2'"])
+    }
+
+    @Test func aFailedRunRemovesTheScript() async {
+        let directory = URL(filePath: "/p/x")
+        // The server does not start: nothing is written and tmux is not asked.
+        serverRuns()
+        #expect(await controller(starts: StartRecorder(status: 1)).run("claude", baseName: "abc", in: directory) == nil)
+        #expect(scriptFiles.isEmpty)
+        #expect(tmux.calls.isEmpty)
+
+        // `new-session` fails.
+        tmux.failsNewSession = true
+        #expect(await controller().run("claude", baseName: "abc", in: directory) == nil)
+        #expect(scriptFiles.isEmpty)
+        tmux.failsNewSession = false
+
+        // Terminal does not open: the session is ended, so the chat never runs where nobody sees it.
+        newSessionsAreListed()
+        #expect(await controller(launcher: FakeTerminalLauncher(fails: true)).run("claude", baseName: "abc", in: directory) == nil)
+        #expect(scriptFiles.isEmpty)
+        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "kill-session", "-t", "=abc"])
+    }
+
+    @Test func unavailableWithoutTmux() async {
+        serverRuns(["abc"])
+        tmux.panePIDs = ["abc": 100]
+        let launcher = FakeTerminalLauncher()
+        let starts = StartRecorder()
+        let workdeckTmux = controller(installed: false, launcher: launcher, starts: starts)
+        #expect(workdeckTmux.isAvailable == false)
+        #expect(controller().isAvailable)
+        await workdeckTmux.refresh()
+        #expect(workdeckTmux.panes.isEmpty)
+        #expect(workdeckTmux.sessionName(for: session(pid: 100)) == nil)
+        #expect(await workdeckTmux.attach(name: "abc") == false)
+        #expect(await workdeckTmux.run("claude", baseName: "abc", in: URL(filePath: "/p/x")) == nil)
+        #expect(tmux.calls.isEmpty)
+        #expect(starts.starts == 0)
+        #expect(launcher.commands.isEmpty)
+        #expect(scriptFiles.isEmpty)
+    }
+}

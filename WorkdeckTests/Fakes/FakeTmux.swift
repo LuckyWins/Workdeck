@@ -6,7 +6,8 @@ import Foundation
 /// folder doing the same through real child processes (`call` is `TmuxSessions.runProcess`), for the few tests of that
 /// path. Either way it records each call's arguments and answers `list-panes` with a line per pane of `sessions`: the
 /// first pane's process from `panePIDs` (none when absent), then a line for each of `morePanes` (exit 1, as with no
-/// server, while `sessions` is `nil`), and `new-session` with success unless `failsNewSession`.
+/// server, while `sessions` is `nil`), `list-clients` with a line per client of `clients` (exit 1 likewise), and
+/// `new-session` with success unless `failsNewSession`.
 final class FakeTmux: @unchecked Sendable {
     let binary: URL
     /// The script's folder, removed with the fake.
@@ -15,6 +16,7 @@ final class FakeTmux: @unchecked Sendable {
     private var storedSessions: [String]?
     private var storedPanePIDs: [String: Int32] = [:]
     private var storedMorePanes: [String: [Int32]] = [:]
+    private var storedClients: [TmuxClient] = []
     private var storedFails = false
     private var recorded: [[String]] = []
     private var storedOnCall: (@Sendable ([String]) -> Void)?
@@ -63,6 +65,22 @@ final class FakeTmux: @unchecked Sendable {
         }
     }
 
+    /// The clients attached to the server, each with its terminal and its session.
+    var clients: [TmuxClient] {
+        get { lock.withLock { storedClients } }
+        set {
+            lock.withLock { storedClients = newValue }
+            writeSessionsFile()
+        }
+    }
+
+    /// `list-clients`' answer: `tty<TAB>session` per client; `nil` while no server runs.
+    private var clientsOutput: String? {
+        let (sessions, clients) = lock.withLock { (storedSessions, storedClients) }
+        guard sessions != nil else { return nil }
+        return clients.map { "\($0.tty)\t\($0.sessionName)\n" }.joined()
+    }
+
     /// `list-panes -a`'s answer: `name<TAB>pane PID` per pane, the first pane's PID empty when it has none.
     private var listOutput: String? {
         let (sessions, pids, more) = lock.withLock { (storedSessions, storedPanePIDs, storedMorePanes) }
@@ -75,11 +93,13 @@ final class FakeTmux: @unchecked Sendable {
 
     private func writeSessionsFile() {
         guard let folder else { return }
-        let file = folder.appending(path: "sessions")
-        if let output = listOutput {
-            try? Data(output.utf8).write(to: file)
-        } else {
-            try? FileManager.default.removeItem(at: file)
+        for (name, output) in [("sessions", listOutput), ("clients", clientsOutput)] {
+            let file = folder.appending(path: name)
+            if let output {
+                try? Data(output.utf8).write(to: file)
+            } else {
+                try? FileManager.default.removeItem(at: file)
+            }
         }
     }
 
@@ -135,6 +155,9 @@ final class FakeTmux: @unchecked Sendable {
         case "list-panes":
             guard let output = listOutput else { return TmuxCallResult(status: 1, output: "") }
             return TmuxCallResult(status: 0, output: output)
+        case "list-clients":
+            guard let output = clientsOutput else { return TmuxCallResult(status: 1, output: "") }
+            return TmuxCallResult(status: 0, output: output)
         case "new-session":
             return TmuxCallResult(status: failsNewSession ? 1 : 0, output: "")
         default:
@@ -153,6 +176,9 @@ final class FakeTmux: @unchecked Sendable {
         list-panes)
             [ -f "$folder/sessions" ] || exit 1
             while IFS= read -r name; do printf '%s\\n' "$name"; done < "$folder/sessions" ;;
+        list-clients)
+            [ -f "$folder/clients" ] || exit 1
+            while IFS= read -r client; do printf '%s\\n' "$client"; done < "$folder/clients" ;;
         new-session) [ -f "$folder/fails" ] && exit 1 ;;
         esac
         exit 0

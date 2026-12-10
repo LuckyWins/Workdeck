@@ -83,6 +83,10 @@ nonisolated enum WorkdeckTmux {
         ["attach-session", "-t", "=" + name]
     }
 
+    static func killSession(name: String) -> [String] {
+        ["kill-session", "-t", "=" + name]
+    }
+
     /// One line per pane of every window of every session: the session's name and the pane's process, a tab between
     /// them. Not `list-sessions`, which gives only the active pane of each session's current window: tmux's mouse menu
     /// can split a chat's pane, and the chat must still be found in whichever pane it runs.
