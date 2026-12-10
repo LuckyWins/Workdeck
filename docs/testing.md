@@ -252,6 +252,14 @@ C9–C14 can run without SSH and without touching real chats: set `HOME` and `WO
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
 
+### 2026-12-10 — build of `bf31636`, macOS 27.0.1, MacBook Pro — job control in a local pseudo-terminal (`/usr/bin/expect`; a scratch driver around `HereLauncher` and `SystemTerminal` with a stub instead of `claude`), the view through `/Applications`
+
+| # | Result | Notes |
+|---|---|---|
+| C9 | ✅ Pass | `/q` and `/ex` each showed ` › /exit      Leave Workdeck`, and ⏎ left the view with exit code 0; `/` lists `/exit` last, no `/quit` row. |
+| C12 | ✅ Pass | Ctrl-Z in the stub, then `fg`: the stub read the next line, the view came back in the foreground. Ctrl-Z, `bg`, then a command that left the terminal with an ended foreground group for 4 s while the stub ended in the background: the view did not take the terminal (it stopped on `SIGTTOU`) and came back on `fg`; the build before `98da6bf` took the terminal from the shell here. With no job-control shell (the driver leading the session, as with `ssh -t host workdeck`): Ctrl-Z was discarded, the stub went on, the view came back. |
+| C14 | ✅ Pass | `workdeck chats --account DEV` listed dev's chats (account names ignore case). |
+
 ### 2026-12-10 — build of `f4c0716`, macOS 27.0.1, MacBook Pro — interactive view in a local pseudo-terminal (`/usr/bin/expect`, no SSH), after the final fixes
 
 Real data for navigation only (no ⏎ on a chat, no account picked); a fixture home with one chat and a stub `claude` for ⏎. `claudeChats.links` was the same before and after.
