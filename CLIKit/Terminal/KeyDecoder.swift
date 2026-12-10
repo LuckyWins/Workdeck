@@ -95,23 +95,40 @@ nonisolated struct KeyDecoder {
         case UInt8(ascii: "["):
             return controlSequence(bytes)
         case UInt8(ascii: "O"):
-            guard bytes.count > 2 else { return .incomplete }
-            // Not followed by a final byte: drop `ESC O` alone and decode what follows on its own.
-            guard (0x40...0x7E).contains(bytes[start + 2]) else { return .decoded(nil, length: 2) }
-            let key: TerminalKey? = switch bytes[start + 2] {
-            case UInt8(ascii: "A"): .up
-            case UInt8(ascii: "B"): .down
-            case UInt8(ascii: "C"): .right
-            case UInt8(ascii: "D"): .left
-            case UInt8(ascii: "H"): .home
-            case UInt8(ascii: "F"): .end
-            default: nil
-            }
-            return .decoded(key, length: 3)
+            return singleShift(bytes)
         default:
             // Escape followed by anything else (another Escape, or Alt with a key): the Escape alone, then the rest.
             return .decoded(.escape, length: 1)
         }
+    }
+
+    /// `ESC O`, parameter bytes (a modifier, as in `ESC O 2 P` for Shift-F1), a final byte. Arrows and Home/End
+    /// decode with their modifier ignored; any other key is dropped whole. A byte that is neither drops `ESC O` and
+    /// what came after it, and is decoded on its own.
+    private static func singleShift(_ bytes: ArraySlice<UInt8>) -> Step {
+        let start = bytes.startIndex
+        var index = start + 2
+        while index < bytes.endIndex {
+            let byte = bytes[index]
+            switch byte {
+            case 0x30...0x3F:
+                index += 1
+            case 0x40...0x7E:
+                let key: TerminalKey? = switch byte {
+                case UInt8(ascii: "A"): .up
+                case UInt8(ascii: "B"): .down
+                case UInt8(ascii: "C"): .right
+                case UInt8(ascii: "D"): .left
+                case UInt8(ascii: "H"): .home
+                case UInt8(ascii: "F"): .end
+                default: nil
+                }
+                return .decoded(key, length: index - start + 1)
+            default:
+                return .decoded(nil, length: index - start)
+            }
+        }
+        return bytes.count > longestSequence ? .decoded(nil, length: bytes.count) : .incomplete
     }
 
     /// `ESC [`, parameter bytes, intermediate bytes, a final byte. Modifiers on arrows and Home/End are ignored;

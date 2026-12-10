@@ -93,15 +93,24 @@ struct KeyDecoderTests {
         #expect(keys(Array("é".utf8)) == [.character("é")])
     }
 
-    @Test func ss3TakesAThirdByteOnlyWhenItIsFinal() {
+    @Test func ss3TakesParameterBytesThenAFinalByte() {
         // `ESC O` and then a whole arrow: the arrow survives.
         #expect(keys(Array("\u{1B}O\u{1B}[A".utf8)) == [.up])
-        // `ESC O` dropped alone; what follows is decoded on its own.
-        #expect(keys(Array("\u{1B}O2P".utf8)) == [.character("2"), .character("P")])
+        // Shift-F1 as some terminals send it: one key, dropped, never the characters `2P`.
+        #expect(keys(Array("\u{1B}O2P".utf8)) == [])
+        #expect(keys(Array("\u{1B}O2Px".utf8)) == [.character("x")])
+        // A modifier on an arrow is ignored, as with `ESC [`.
+        #expect(keys(Array("\u{1B}O5A".utf8)) == [.up])
+        // Not a sequence after all: `ESC O` and its parameters go, the byte is decoded on its own.
+        #expect(keys(Array("\u{1B}O2\u{1B}[B".utf8)) == [.down])
         var decoder = KeyDecoder()
         #expect(decoder.feed(Array("\u{1B}O".utf8)) == [])
         #expect(decoder.hasPendingEscape)
         #expect(decoder.feed([0x42]) == [.down])
+        #expect(decoder.feed(Array("\u{1B}O2".utf8)) == [])
+        #expect(decoder.hasPendingEscape)
+        #expect(decoder.feed([0x50]) == [])
+        #expect(!decoder.hasPendingEscape)
     }
 
     @Test func flushingAPartialSequenceTypesNothing() {
