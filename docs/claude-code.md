@@ -54,11 +54,11 @@ With more than one instance, every instance gets Workdeck's status line and sess
 
 ### Chats in tmux
 
-Turn on **Run Terminal chats in tmux** in Settings → Claude Code · Sessions (off by default; it needs tmux: `brew install tmux`, otherwise the switch is off and says so). Chats Workdeck opens in Terminal then run in Workdeck's own tmux, so they keep running when the window closes, and you can attach to them over SSH with `workdeck` ([the command](cli.md)). With it on:
+Turn on **Run Terminal chats in tmux** in Settings → Claude Code · Sessions (off by default; it needs tmux: `brew install tmux`, otherwise the switch is disabled and its caption says `Needs tmux: brew install tmux`). Chats Workdeck opens in Terminal then run in Workdeck's own tmux, so they keep running when the window closes, and you can attach to them over SSH with `workdeck` ([the command](cli.md)). With it on:
 
 - Continuing a chat and starting a new one from the Chats window open a Terminal window attached to the chat in tmux. Without tmux, or if tmux does not start, they open a plain Terminal window as before.
 - A chat that runs in Workdeck's tmux shows `● tmux` in the Chats window, and **Attach** replaces **Terminal** on hover. Attach brings forward the tab already attached, else opens a window.
-- **Continue with Another Account…** in the chat's `…` menu works for it too. Continuing such a chat, or any chat open somewhere else, asks first: `This chat is open in Workdeck's tmux on this Mac. Writing to it from two places corrupts it.` with **Attach to It**, **Continue Anyway** and **Cancel**.
+- **Continue with Another Account…** in the chat's `…` menu works for it too. Continuing such a chat asks first: `This chat is open in Workdeck's tmux on this Mac. Writing to it from two places corrupts it.` with **Attach to It**, **Continue Anyway** and **Cancel**. A chat open somewhere else asks as before, with **Continue Anyway** and **Cancel**.
 - A click on that chat's session in the notch attaches to it.
 - A quick-note hand-off (⌘↩) to Claude Code or Codex starts in tmux too ([Quick notes](quick-notes.md)).
 

@@ -376,7 +376,7 @@ Usage:
   workdeck sessions
   workdeck resume ID [--as NAME] [--here]
   workdeck new FOLDER [--as NAME] [--here]
-  workdeck attach ID
+  workdeck attach [--session] ID
   workdeck limits
   workdeck lid [on|off|status]
 
@@ -391,7 +391,7 @@ Usage:
 
 A session in Workdeck's tmux is a session like any other in the notch and the Chats window; only opening it changes.
 
-- **Notch:** a click on it focuses the Terminal tab already attached to it (tmux knows the TTY of each attached client, and `TerminalTab` already finds a tab by TTY). With none attached, a new Terminal window opens running `workdeck attach <id>` (through `TerminalAppLauncher`, like the Chats window's Terminal).
+- **Notch:** a click on it focuses the Terminal tab already attached to it (tmux knows the TTY of each attached client, and `TerminalTab` already finds a tab by TTY). With none attached, a new Terminal window opens running `workdeck attach --session <name>` (through `TerminalAppLauncher`, like the Chats window's Terminal): the session's exact name, since a chat continued anyway is still live outside tmux until its new `claude` reports, and `attach <id>` would refuse it.
 - **Chats window:** a chat open in Workdeck's tmux offers **Attach** on hover in place of **Terminal**:
 
 ```
@@ -490,7 +490,7 @@ To check early in the build:
 2. **Folder access of the app's tmux chats.** A chat in the server the app started reaches protected folders as Workdeck, so macOS may ask on the Mac's screen ("Workdeck would like to access files in your Documents folder") the first time one does, where nobody may be over SSH. Check first in part 3, once the app starts the server, with the user at the Mac; the answer decides whether Settings or the CLI says to allow it ahead.
 3. **Claude Code keys inside tmux:** Ctrl-\ unused by Claude Code, Shift-Enter and other extended keys arriving, true color, the spinner.
 4. **Reading the app's `UserDefaults` from another process** (`UserDefaults(suiteName:)` with the app's domain, or `CFPreferences`), and writing `claudeChats.links` while the app runs.
-5. **Matching a live session to its tmux session:** by process, never by name: the hook's `CLAUDE_PID` against tmux's pane process (`#{pane_pid}`), equal when the login zsh hands over to `claude`, else `claude`'s parent (read with `sysctl`) is the pane's process. A name cannot be trusted: `/clear` gives the conversation a new session ID while its tmux session keeps the old name. So a new tmux session is named by the chat's ID, or `<id>-2`, `<id>-3`… while a session has that name, and opening a chat never joins a session that runs (Continue anyway starts a separate one); `resume` attaches only when the chat's live session is in Workdeck's tmux by this match, and `workdeck attach` takes a chat ID or a session name.
+5. **Matching a live session to its tmux session:** by process, never by name: the hook's `CLAUDE_PID` against tmux's pane process (`#{pane_pid}`), equal when the login zsh hands over to `claude`, else one of its first four ancestors (read with `sysctl`) is the pane's process: `claude`'s parent, or for a Codex installed through npm the native binary's grandparent (`node` between). A name cannot be trusted: `/clear` gives the conversation a new session ID while its tmux session keeps the old name. So a new tmux session is named by the chat's ID, or `<id>-2`, `<id>-3`… while a session has that name, and opening a chat never joins a session that runs (Continue anyway starts a separate one); `resume` attaches only when the chat's live session is in Workdeck's tmux by this match, and `workdeck attach` takes a chat ID or a session name (`--session`: only that exact name, no chat looked for).
 6. **Focusing the Terminal tab of a tmux client** (§6.1): `TerminalTab` finds tabs by the TTY of the session's process; for a tmux session that TTY is the pane's, so the lookup has to go through tmux's client TTYs instead. Check with Terminal and iTerm2.
 7. **The app finding tmux:** the app does not get the shell's `PATH`; it looks in `/opt/homebrew/bin` and `/usr/local/bin`, or asks a login shell once.
 

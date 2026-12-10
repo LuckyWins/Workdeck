@@ -268,7 +268,7 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | T1 | Setting on, continue a chat | Turn on Run Terminal chats in tmux (Settings → Claude Code · Sessions); continue a chat from the Chats window; close the Terminal window. | Terminal opens attached to a tmux chat; after closing, the chat keeps running and the notch and Live show it. |
 | T2 | Attach from the notch | Click that session in the notch; with that window open, click again (Terminal and, if installed, iTerm2). | A new Terminal window attaches; the second click brings that tab forward. |
 | T3 | Chats window | Open Chats… while the chat runs in tmux. | The chat shows `● tmux` and Attach instead of Terminal. |
-| T4 | Another account | Continue that chat with another account (`…` menu, or Attach's alert). | The alert with Attach to It, Continue Anyway and Cancel. |
+| T4 | Another account | Continue that chat with another account (Continue with Another Account… in its `…` menu). | The chooser lists every account but the chat's owner; choosing one shows the alert with Attach to It, Continue Anyway and Cancel. |
 | T5 | Quick note hand-off | A quick note to Claude Code with ⌘↩. | The agent runs in Workdeck's tmux inside a Terminal window. |
 | T6 | Two places | Attach to the same chat over `ssh localhost` and in Terminal at once. | Both attach to the one chat. |
 
