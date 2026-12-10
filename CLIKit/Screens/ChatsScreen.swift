@@ -32,10 +32,7 @@ nonisolated enum ChatsScreen {
 
     static func rows(_ state: InteractiveState, now: Date) -> [Row] {
         groups(state, now: now).flatMap { group -> [Row] in
-            let account = state.data.defaultAccounts[group.id].flatMap { name in
-                state.data.instances.contains { $0.name == name } ? name : nil
-            }
-            return [.header(group, defaultAccount: account)] + group.chats.map(Row.chat)
+            [.header(group, defaultAccount: state.data.defaultAccount(forProject: group.id))] + group.chats.map(Row.chat)
         }
     }
 

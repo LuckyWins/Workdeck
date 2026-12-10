@@ -9,11 +9,8 @@ enum CLIResume {
         let links = ChatLinkStore(defaults: environment.appDefaults)
         let chats = await ChatIndex().scan(instances, links: links.links)
         guard let chat = chats.first(where: { $0.id == id }) else { return refusal("No chat with ID \"\(id)\".") }
-        if let account, let unknown = unknownAccount(account, in: instances) { return unknown }
-        let targetName = account ?? ContinueFlow.defaultTarget(
-            for: chat,
-            data: InteractiveData(macName: environment.macName(), instances: instances, defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
-        )
+        if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
+        let targetName = account ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
         guard let target = instances.first(where: { $0.name == targetName }),
               let owner = instances.first(where: { $0.name == chat.owner }) else {
             return refusal("No account named \"\(targetName)\".")
@@ -31,14 +28,14 @@ enum CLIResume {
 
     static func new(folder: String, account: String?, environment: CLIEnvironment, launcher: ClaudeLaunching) async -> CLIResult {
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
-        if let account, let unknown = unknownAccount(account, in: instances) { return unknown }
+        if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let url = resolved(folder, home: environment.home)
         let targetName: String
         if let account {
             targetName = account
         } else {
             let links = ChatLinkStore(defaults: environment.appDefaults).links
-            targetName = await defaultAccount(for: url, instances: instances, links: links, defaults: environment.appDefaults)
+            targetName = await defaultAccount(for: url, data: accounts(instances, environment: environment), links: links)
         }
         guard let target = instances.first(where: { $0.name == targetName }) else {
             return refusal("No account named \"\(targetName)\".")
@@ -49,17 +46,19 @@ enum CLIResume {
         }
     }
 
-    /// The Default Account of the project whose newest chat ran in `folder`, `main` without one.
-    private static func defaultAccount(for folder: URL, instances: [ClaudeInstance], links: Set<String>,
-                                       defaults: UserDefaults) async -> String {
-        let path = folder.path
-        let chats = await ChatIndex().scan(instances, links: links)
-        let newest = chats.filter { $0.cwd.map { URL(filePath: $0).path } == path }.max { $0.modifiedAt < $1.modifiedAt }
-        if let newest, let account = ChatDefaultAccounts.all(in: defaults)[newest.projectDirectoryName],
-           instances.contains(where: { $0.name == account }) {
-            return account
-        }
-        return ClaudeInstance.mainName
+    /// The instances and each project's Default Account, as the view reads them (no Mac name: nothing is drawn).
+    private static func accounts(_ instances: [ClaudeInstance], environment: CLIEnvironment) -> InteractiveData {
+        InteractiveData(macName: "", instances: instances, defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
+    }
+
+    /// The Default Account of the project whose newest chat ran in `folder`, `main` without one. Both sides are
+    /// compared with symbolic links resolved, so a folder reached through a link finds its chats.
+    private static func defaultAccount(for folder: URL, data: InteractiveData, links: Set<String>) async -> String {
+        let path = folder.resolvingSymlinksInPath().path
+        let chats = await ChatIndex().scan(data.instances, links: links)
+        let newest = chats.filter { $0.cwd.map { URL(filePath: $0).resolvingSymlinksInPath().path } == path }
+            .max { $0.modifiedAt < $1.modifiedAt }
+        return newest.flatMap { data.defaultAccount(forProject: $0.projectDirectoryName) } ?? ClaudeInstance.mainName
     }
 
     /// `~` and relative paths, as the shell would have read them.
@@ -67,12 +66,6 @@ enum CLIResume {
         if folder == "~" { return home }
         if folder.hasPrefix("~/") { return home.appending(path: String(folder.dropFirst(2))).standardizedFileURL }
         return URL(filePath: folder).standardizedFileURL
-    }
-
-    private static func unknownAccount(_ account: String, in instances: [ClaudeInstance]) -> CLIResult? {
-        guard !instances.contains(where: { $0.name == account }) else { return nil }
-        let known = instances.map(\.name).joined(separator: ", ")
-        return refusal("No account named \"\(account)\". Accounts: \(known).")
     }
 
     /// `claude`'s exit code, or 1 with the message when the login shell could not be started.

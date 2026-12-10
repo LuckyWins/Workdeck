@@ -16,4 +16,10 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var defaultAccounts: [String: String] = [:]
     /// The warning and critical percentages (`LimitsThresholds.read`).
     var thresholds: [Int] = [80, 95]
+
+    /// The project's Default Account while it names an instance; the view, `resume` and `new` all ask here.
+    func defaultAccount(forProject directoryName: String) -> String? {
+        guard let name = defaultAccounts[directoryName], instances.contains(where: { $0.name == name }) else { return nil }
+        return name
+    }
 }

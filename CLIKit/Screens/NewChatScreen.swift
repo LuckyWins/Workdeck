@@ -20,12 +20,7 @@ nonisolated enum NewChatScreen {
         let titles = ChatGroups.titles(state.data.chats)
         return ChatGroups.grouped(state.data.chats, query: state.filter, titles: titles)
             .filter { ChatGroups.folder(of: $0) != nil }
-            .map { group in
-                let account = state.data.defaultAccounts[group.id].flatMap { name in
-                    state.data.instances.contains { $0.name == name } ? name : nil
-                }
-                return Row(group: group, defaultAccount: account)
-            }
+            .map { Row(group: $0, defaultAccount: state.data.defaultAccount(forProject: $0.id)) }
     }
 
     /// Rows of the list that fit: the terminal less its spare row, the header line and the footer. PgUp and PgDn move

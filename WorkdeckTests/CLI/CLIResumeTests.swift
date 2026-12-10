@@ -150,6 +150,16 @@ struct CLIResumeTests {
         #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
     }
 
+    /// The folder given through a symbolic link finds the project's chats, recorded with the real path.
+    @Test func newFindsTheDefaultAccountThroughASymbolicLink() async throws {
+        environment.appDefaults.set(["-project": "work"], forKey: ChatDefaultAccounts.key)
+        let link = home.appending(path: "shortcut")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: project)
+        let result = await CLIResume.new(folder: link.path, account: nil, environment: environment, launcher: launcher)
+        #expect(result.code == 0)
+        #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
+    }
+
     @Test func newAsOverridesAndChecksTheAccount() async {
         let unknown = await CLIResume.new(folder: project.path, account: "nope", environment: environment, launcher: launcher)
         #expect(unknown.err == "No account named \"nope\". Accounts: main, work.\n")

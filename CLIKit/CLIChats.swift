@@ -5,10 +5,7 @@ import Foundation
 enum CLIChats {
     static func run(all: Bool, account: String?, environment: CLIEnvironment) async -> CLIResult {
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
-        if let account, !instances.contains(where: { $0.name == account }) {
-            let known = instances.map(\.name).joined(separator: ", ")
-            return CLIResult(out: "", err: "No account named \"\(account)\". Accounts: \(known).\n", code: 1)
-        }
+        if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let links = ChatLinkStore(defaults: environment.appDefaults).links
         let scanned = await ChatIndex().scan(instances, links: links)
         let now = environment.now()

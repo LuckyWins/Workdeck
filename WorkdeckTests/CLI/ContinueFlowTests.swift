@@ -29,10 +29,14 @@ struct ContinueFlowTests {
     @Test func defaultTargetIsTheDefaultAccountOrTheOwner() {
         var data = F.data()
         #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "main")
+        #expect(data.defaultAccount(forProject: workdeck) == nil)
         data.defaultAccounts = [workdeck: "work"]
         #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "work")
+        #expect(data.defaultAccount(forProject: workdeck) == "work")
+        // An account removed in the app since is no Default Account.
         data.defaultAccounts = [workdeck: "gone"]
         #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "main")
+        #expect(data.defaultAccount(forProject: workdeck) == nil)
     }
 
     @Test func enterContinuesWithTheDefaultAccount() {

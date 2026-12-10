@@ -4,10 +4,7 @@ import Foundation
 nonisolated enum ContinueFlow {
     /// The project's Default Account while it names an instance, otherwise the chat's owner.
     static func defaultTarget(for chat: ChatSummary, data: InteractiveData) -> String {
-        if let account = data.defaultAccounts[chat.projectDirectoryName], data.instances.contains(where: { $0.name == account }) {
-            return account
-        }
-        return chat.owner
+        data.defaultAccount(forProject: chat.projectDirectoryName) ?? chat.owner
     }
 
     /// Continues `chat` in `target`: the effect at once, or the warning box while a live session has the chat's ID.

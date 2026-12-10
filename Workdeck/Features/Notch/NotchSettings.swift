@@ -105,9 +105,9 @@ final class NotchSettings {
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         mode = defaults.string(forKey: Keys.mode).flatMap(LimitsDisplayMode.init(rawValue:)) ?? .withSessions
-        let first = Self.normalizedFirst(defaults.object(forKey: Keys.firstThreshold) as? Int ?? 80)
-        firstThreshold = first
-        secondThreshold = Self.normalizedSecond(defaults.object(forKey: Keys.secondThreshold) as? Int ?? 95, above: first)
+        let thresholds = LimitsThresholds.read(from: defaults)
+        firstThreshold = thresholds[0]
+        secondThreshold = thresholds[1]
         notifyOnReset = defaults.object(forKey: Keys.notifyOnReset) as? Bool ?? true
         showForecast = defaults.object(forKey: Keys.showForecast) as? Bool ?? true
         collapsesOtherAccounts = defaults.bool(forKey: Keys.collapsesOtherAccounts)

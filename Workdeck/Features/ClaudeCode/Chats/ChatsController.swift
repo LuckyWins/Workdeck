@@ -132,7 +132,7 @@ final class ChatsController {
 
     /// Projects with chats in the period, newest first, with how many chats each has there.
     var projectChips: [ProjectChip] {
-        let titles = projectTitles
+        let titles = ChatGroups.titles(chats)
         var chips: [ProjectChip] = []
         for chat in periodChats {
             if let index = chips.firstIndex(where: { $0.id == chat.projectDirectoryName }) {
@@ -155,11 +155,7 @@ final class ChatsController {
         let query = search.trimmingCharacters(in: .whitespaces)
         let project = visibleProject
         let shown = periodChats.filter { project == nil || $0.projectDirectoryName == project }
-        return ChatGroups.grouped(shown, query: query, titles: projectTitles)
-    }
-
-    private var projectTitles: [String: String] {
-        ChatGroups.titles(chats)
+        return ChatGroups.grouped(shown, query: query, titles: ChatGroups.titles(chats))
     }
 
     /// Account chips are shown once there is more than one account to tell apart.

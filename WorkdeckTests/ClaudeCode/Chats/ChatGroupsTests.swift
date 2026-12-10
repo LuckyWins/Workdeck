@@ -44,6 +44,20 @@ struct ChatGroupsTests {
         #expect(titles["-p3"] == "other")
     }
 
+    /// Titles from every chat: a filter that leaves one of two `app` folders keeps `work/app`, not `app`.
+    @Test func filteredSubsetKeepsTheTitlesOfAllChats() {
+        let chats = [
+            chat("a", project: "-p1", cwd: "/work/app", title: "Fix login", age: 10),
+            chat("b", project: "-p2", cwd: "/play/app", title: "Other", age: 20),
+        ]
+        let titles = ChatGroups.titles(chats)
+        let subset = chats.filter { $0.id == "a" }
+        #expect(ChatGroups.grouped(subset, query: "", titles: titles).map(\.title) == ["work/app"])
+        #expect(ChatGroups.grouped(subset, query: "").map(\.title) == ["app"])
+        // The search sees the same titles: `play` finds the second project only through its parent folder.
+        #expect(ChatGroups.grouped(chats, query: "play", titles: titles).map(\.id) == ["-p2"])
+    }
+
     @Test func folderIsTheNewestChatsCwdWhileItExists() {
         let existing = ChatGroup(id: "-p", title: "p", chats: [
             chat("a", project: "-p", cwd: nil, age: 1),
