@@ -88,7 +88,9 @@ final class EffectRunner {
             let result = await appLink.setLid(on)
             state.data.lid = result.view
             state.message = result.error.map { StyledLine($0, .error) }
-            return Outcome()
+            // Keys typed during the wait were meant for the old state: replayed, a ⏎ would flip the mode back.
+            terminal.flushInput()
+            return Outcome(dropsTypeAhead: true)
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {

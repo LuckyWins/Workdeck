@@ -382,6 +382,8 @@ nonisolated enum InteractiveModel {
     // MARK: Closed-Lid Mode
 
     /// ⏎ turns it on, or asks before turning it off (spec §5.8); nothing while the helper is not ready to turn it on.
+    /// A remembered choice that is on while the helper is not ready still shows its approval or unavailable text and
+    /// still offers turning off, as the app's switch does.
     private static func handleLid(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
         guard key == .enter else { return handleOther(key, &state) }
         guard let view = state.data.lid else { return [] }

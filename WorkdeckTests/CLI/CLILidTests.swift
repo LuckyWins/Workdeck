@@ -32,6 +32,14 @@ struct CLILidTests {
         #expect(CLILid.run(.status, yes: false, environment: environment, appLink: link).out == onLines)
     }
 
+    @Test func anAnswerWithoutAStateExitsOne() {
+        link.answer = .success(AppLinkResponse())
+        for action in [LidAction.status, .on] {
+            let result = CLILid.run(action, yes: false, environment: environment, appLink: link)
+            #expect(result == CLIResult(out: "", err: "Workdeck's answer was unreadable.\n", code: 1))
+        }
+    }
+
     @Test func notRunningExitsOneAndStartsNothing() {
         link.answer = .failure(.notRunning)
         let result = CLILid.run(.status, yes: false, environment: environment, appLink: link)

@@ -38,7 +38,7 @@ enum CLILid {
         switch action ?? .status {
         case .status:
             switch link.send(.lidStatus, timeout: AppLinkClient.statusTimeout) {
-            case .success(let response): return printed(LidView.from(.success(response)), code: 0)
+            case .success(let response): return answered(response)
             case .failure(let error): return CLIResult(out: "", err: error.message + "\n", code: 1)
             }
         case .off where !yes:
@@ -51,7 +51,7 @@ enum CLILid {
         case let change:
             let on = change == .on
             switch link.send(on ? .lidOn : .lidOff, timeout: AppLinkClient.lidTimeout) {
-            case .success(let response): return printed(LidView.from(.success(response)), code: 0)
+            case .success(let response): return answered(response)
             case .failure(.notRunning): return CLIResult(out: "", err: AppLinkError.notRunning.message + "\n", code: 1)
             case .failure(let error):
                 // The state after a request that failed midway, so nothing is claimed about what did not change.
@@ -63,6 +63,14 @@ enum CLILid {
                 return result
             }
         }
+    }
+
+    /// The state an answer carries; one without a state is a failure.
+    private static func answered(_ response: AppLinkResponse) -> CLIResult {
+        if response.lid == nil {
+            return CLIResult(out: "", err: "Workdeck's answer was unreadable.\n", code: 1)
+        }
+        return printed(LidView.from(.success(response)), code: 0)
     }
 
     private static func printed(_ view: LidView, code: Int32) -> CLIResult {

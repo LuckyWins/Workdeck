@@ -105,6 +105,27 @@ struct LidScreenTests {
         #expect(state.screen == .lid)
     }
 
+    @Test func theWarningBoxFitsANarrowTerminal() {
+        var state = state(.report(report(isOn: true)))
+        _ = press(.enter, &state)
+        let box = InteractiveModel.lines(state, width: 50, height: 40, now: fixedNow).map(\.plainText)
+        #expect(box.allSatisfy { CLIText.displayWidth($0) < 50 })
+        #expect(box.contains { $0.contains("Turn off Closed-Lid Mode?") })
+        #expect(box.contains { $0.contains("1. Turn off") })
+        #expect(box.contains { $0.contains("2. Cancel") })
+    }
+
+    /// A remembered choice that is on while the helper needs approval still shows the approval text and still turns off.
+    @Test func aStuckRememberedChoiceCanStillBeTurnedOff() {
+        let stuck = LidView.report(report(isOn: true, needsApproval: true))
+        #expect(text(stuck, width: 120)[1].hasPrefix(" Approve Workdeck's helper"))
+        #expect(text(stuck, width: 120).last == " ⏎ turn off · esc back")
+        var state = state(stuck)
+        _ = press(.enter, &state)
+        #expect(state.screen == .confirmLidOff)
+        #expect(press(.character("1"), &state) == [.setLid(false)])
+    }
+
     @Test func cancelAndEscapeKeepItOn() {
         var state = state(.report(report(isOn: true)))
         _ = press(.enter, &state)

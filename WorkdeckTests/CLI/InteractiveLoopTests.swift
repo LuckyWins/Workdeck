@@ -209,6 +209,70 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// Keys typed while a lid request waits are dropped: ⏎ ⏎ ⏎ ends with one request, not a flipped mode.
+    @Test func keysTypedWhileTheSwitchChangesAreDropped() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        var isOn = false
+        link.respond = { request in
+            if request == .lidOn {
+                isOn = true
+                self.send("\r\r")
+            }
+            return .success(AppLinkResponse(lid: LidReport(
+                isActive: isOn, isWanted: isOn, needsApproval: false, unavailable: nil, onBattery: false,
+                batteryPercent: nil, threshold: 20, thermal: "nominal", notice: nil)))
+        }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/lid\r")
+        await waitUntil { loop.state.data.lid != nil }
+        send("\r")
+        await waitUntil { loop.state.data.lid?.isOn == true }
+        await idle(.milliseconds(300))
+        #expect(loop.state.screen == .lid)
+        #expect(link.timeline.events.filter { $0.hasPrefix("lid") } == ["lid-status", "lid-on"])
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// A status read that started before the switch changed and ends after it is dropped.
+    @Test func aStaleLidReadIsDropped() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        link.answer = .success(AppLinkResponse(lid: report(isOn: true)))
+        var reads = 0
+        var gate: CheckedContinuation<Void, Never>?
+        let loop = InteractiveLoop(
+            environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link,
+            lidPeriod: .milliseconds(50),
+            lidRead: {
+                reads += 1
+                let number = reads
+                if number == 2 { await withCheckedContinuation { gate = $0 } }
+                // The first two reads, the gated one included, saw the switch off; later ones see it on.
+                return .report(self.report(isOn: number > 2))
+            })
+        let running = await start(loop)
+        send("/lid\r")
+        await waitUntil { loop.state.data.lid != nil }
+        // The next read starts on a tick and waits at the gate.
+        await waitUntil { gate != nil }
+        send("\r")
+        await waitUntil { loop.state.data.lid?.isOn == true }
+        gate?.resume()
+        await idle(.milliseconds(100))
+        // The released read was made before the change: whatever it carried, the view still shows the applied state.
+        #expect(loop.state.data.lid == .report(report(isOn: true)))
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    private func report(isOn: Bool) -> LidReport {
+        LidReport(isActive: isOn, isWanted: isOn, needsApproval: false, unavailable: nil, onBattery: false,
+                  batteryPercent: nil, threshold: 20, thermal: "nominal", notice: nil)
+    }
+
     /// An app that does not answer never freezes the view: keys work while the status request waits.
     @Test func anUnansweringAppDoesNotFreezeTheView() async throws {
         let tmux = try FakeTmux()

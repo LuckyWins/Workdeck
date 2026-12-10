@@ -8,7 +8,6 @@ final class InteractiveLoop {
     private static let sessionsPeriod: Duration = .seconds(2)
     private static let limitsPeriod: Duration = .seconds(10)
     private static let chatsPeriod: Duration = .seconds(30)
-    private static let lidPeriod: Duration = .seconds(5)
     /// How long a lone Escape waits for the rest of a key's sequence: long enough for one sent over a slow SSH link.
     static let escapeWait: DispatchTimeInterval = .milliseconds(100)
 
@@ -20,6 +19,8 @@ final class InteractiveLoop {
     private var isLoadingTmux = false
     private var isTmuxReloadPending = false
     private var isLoadingLid = false
+    private let lidPeriod: Duration
+    private let lidRead: @MainActor () async -> LidView
     /// Counts the effects run: an answer read before one changed the switch is stale and dropped.
     private var lidGeneration = 0
     private var lidLoadedAt = ContinuousClock.now
@@ -49,7 +50,9 @@ final class InteractiveLoop {
 
     /// `TerminalRestore.install()` comes first, before the terminal enters raw mode (`CLIRunner` calls it).
     init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, input: Int32 = STDIN_FILENO,
-         appLink: (any AppLinking)? = nil) {
+         appLink: (any AppLinking)? = nil, lidPeriod: Duration = .seconds(5),
+         lidRead: (@MainActor () async -> LidView)? = nil) {
+        self.lidPeriod = lidPeriod
         self.environment = environment
         self.terminal = terminal
         inputDescriptor = input
@@ -64,6 +67,7 @@ final class InteractiveLoop {
         )
         let now = ContinuousClock.now
         loaded = (now, now, now)
+        self.lidRead = lidRead ?? { [effects] in await effects.lidView() }
     }
 
     /// Shows the view until it quits, then erases it and gives the terminal back as it was; returns the exit code.
@@ -259,7 +263,7 @@ final class InteractiveLoop {
             loaded.chats = now
             reloadChats()
         }
-        if state.screen == .lid || state.screen == .confirmLidOff, now - lidLoadedAt >= Self.lidPeriod {
+        if state.screen == .lid || state.screen == .confirmLidOff, now - lidLoadedAt >= lidPeriod {
             reloadLid()
         }
         if isWorking {
@@ -324,7 +328,7 @@ final class InteractiveLoop {
         lidLoadedAt = ContinuousClock.now
         let generation = lidGeneration
         Task {
-            let view = await effects.lidView()
+            let view = await lidRead()
             isLoadingLid = false
             lidLoadedAt = ContinuousClock.now
             guard !isRunningEffect, !isFinished, generation == lidGeneration, view != state.data.lid else { return }
