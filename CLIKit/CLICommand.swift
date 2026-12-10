@@ -57,7 +57,7 @@ nonisolated enum CLICommand: Equatable, Sendable {
                 guard next < options.endIndex, !options[next].hasPrefix("-") else {
                     return .failure(CLIUsageError(message: "--account needs an account name."))
                 }
-                account = options[next]
+                account = accountName(options[next])
                 index = next
             default:
                 if isHelp(option) { return .success(.help) }
@@ -66,6 +66,11 @@ nonisolated enum CLICommand: Equatable, Sendable {
             index = options.index(after: index)
         }
         return .success(.chats(all: all, account: account))
+    }
+
+    /// Account names are lowercase (`ClaudeInstance.check`), so `--as Work` means `work`.
+    private static func accountName(_ option: String) -> String {
+        option.lowercased()
     }
 
     /// `resume ID` and `new FOLDER` with `--as NAME`, `--here` and, for `resume`, `--force`, in any order.
@@ -82,7 +87,7 @@ nonisolated enum CLICommand: Equatable, Sendable {
                 guard next < options.endIndex, !options[next].hasPrefix("-") else {
                     return .failure(CLIUsageError(message: "--as needs an account name."))
                 }
-                account = options[next]
+                account = accountName(options[next])
                 index = next
             case "--here":
                 break

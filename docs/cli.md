@@ -81,7 +81,7 @@ Exit codes: 0 done, 1 something went wrong, 2 the command line was not understoo
 workdeck chats [--all] [--account NAME]
 ```
 
-Your Claude Code chats of the last 30 days across every account: the title, the project, the account (`+name` marks an account the chat is linked into), the age, and tags (`open` for a live session, `split`, `no folder`). `--all` also lists older chats; `--account NAME` keeps the chats that account owns or has linked in. An unknown account exits with 1 and names the accounts there are.
+Your Claude Code chats of the last 30 days across every account: the title, the project, the account (`+name` marks an account the chat is linked into), the age, and tags (`open` for a live session, `split`, `no folder`). `--all` also lists older chats; `--account NAME` keeps the chats that account owns or has linked in (account names ignore case here and in `--as`). An unknown account exits with 1 and names the accounts there are.
 
 In a terminal:
 

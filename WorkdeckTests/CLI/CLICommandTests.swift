@@ -54,6 +54,12 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["new", "~/p", "--here"]) == .success(.new(folder: "~/p", account: nil)))
     }
 
+    @Test func accountNamesIgnoreCase() {
+        #expect(CLICommand.parse(["resume", "abc", "--as", "Work"]) == .success(.resume(id: "abc", account: "work", force: false)))
+        #expect(CLICommand.parse(["new", "~/p", "--as", "MAIN"]) == .success(.new(folder: "~/p", account: "main")))
+        #expect(CLICommand.parse(["chats", "--account", "Personal"]) == .success(.chats(all: false, account: "personal")))
+    }
+
     @Test func resumeAndNewUsageErrors() {
         #expect(CLICommand.parse(["resume"]) == .failure(CLIUsageError(message: "resume needs a chat ID.")))
         #expect(CLICommand.parse(["new"]) == .failure(CLIUsageError(message: "new needs a folder.")))
