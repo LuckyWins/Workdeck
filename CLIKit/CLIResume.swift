@@ -30,7 +30,8 @@ enum CLIResume {
             ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
-        if !force, let session = live.first(where: { $0.id == chat.id }) {
+        // Read again: the chats' scan above may have taken a while, and the chat may have been opened meanwhile.
+        if !force, let session = CLISessions.live(in: environment).first(where: { $0.id == chat.id }) {
             // A title is display-only: shown on a terminal, never in piped output.
             let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
             return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
