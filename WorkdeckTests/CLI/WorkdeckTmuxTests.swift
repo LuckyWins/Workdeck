@@ -66,7 +66,7 @@ struct WorkdeckTmuxTests {
         let expected = [
             "set -g prefix None", "unbind C-b", "bind -n 'C-\\' detach-client", "set -g status off",
             "set -g mouse on", "set -g history-limit 50000", "set -g default-terminal tmux-256color",
-            "set-environment -g COLORTERM truecolor", "set -s extended-keys on",
+            "set -s extended-keys on",
             "set -as terminal-features ',*:extkeys'", "set -g window-size latest", "set -s exit-empty off",
             "set -s escape-time 10", "set -g set-titles off",
         ]
@@ -102,6 +102,16 @@ struct WorkdeckTmuxTests {
         #expect(name(nil) == nil)
         #expect(asked == [700, 800, 900])
         #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { _ in nil }, in: [TmuxSession(name: "x")]) == nil)
+    }
+
+    /// A chat's pane gets the COLORTERM of the terminal that started it, or none (tmux 3.6+ would announce true color),
+    /// through `env`, which replaces itself; the command stays separate arguments after it.
+    @Test func thePaneCommandCarriesTheStartingTerminalsColorTerm() {
+        let command = ["/bin/zsh", "-c", "x; y"]
+        #expect(WorkdeckTmux.paneCommand(command, colorTerm: nil) == ["/usr/bin/env", "-u", "COLORTERM"] + command)
+        #expect(WorkdeckTmux.paneCommand(command, colorTerm: "") == ["/usr/bin/env", "-u", "COLORTERM"] + command)
+        #expect(WorkdeckTmux.paneCommand(command, colorTerm: "truecolor") == ["/usr/bin/env", "COLORTERM=truecolor"] + command)
+        #expect(!WorkdeckTmux.configuration.contains("COLORTERM"))
     }
 
     /// Every live session with the chat's ID is tried, so a chat open in Terminal and in tmux is found in tmux.

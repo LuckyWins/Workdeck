@@ -15,9 +15,8 @@ nonisolated enum WorkdeckTmux {
         "set -g history-limit 50000",
         "set -g default-terminal tmux-256color",
         // No `terminal-features ',*:RGB'`: tmux's own detection gives true color to terminals that have it (iTerm2)
-        // and turns it into 256 colors for those that do not (Terminal.app). tmux 3.6 and later set COLORTERM in panes;
-        // under an older one Claude Code would fall back to 256 colors.
-        "set-environment -g COLORTERM truecolor",
+        // and turns it into 256 colors for those that do not (Terminal.app). COLORTERM is not set here: each chat gets
+        // its starting terminal's (`paneCommand`).
         "set -s extended-keys on",
         "set -as terminal-features ',*:extkeys'",
         "set -g window-size latest",
@@ -64,6 +63,16 @@ nonisolated enum WorkdeckTmux {
         var number = 2
         while taken.contains("\(base)-\(number)") { number += 1 }
         return sessionName(forChat: "\(base)-\(number)")
+    }
+
+    /// The command a chat's pane runs: `command` with the COLORTERM of the terminal that started the chat, or none.
+    /// tmux 3.6 and later put `COLORTERM=truecolor` in every pane whatever the configuration says, and their conversion
+    /// of 24-bit colors shifts them in a terminal without true color, such as Terminal.app, where `claude` outside tmux
+    /// picks its own 256 colors. `env` replaces itself, so the pane's process is still the shell that runs `claude`
+    /// (`sessionName(runningProcess:parent:in:)`).
+    static func paneCommand(_ command: [String], colorTerm: String?) -> [String] {
+        guard let colorTerm, !colorTerm.isEmpty else { return ["/usr/bin/env", "-u", "COLORTERM"] + command }
+        return ["/usr/bin/env", "COLORTERM=" + colorTerm] + command
     }
 
     /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`).

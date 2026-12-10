@@ -211,7 +211,7 @@ final class EffectRunner {
         }
         let terminal = terminal
         return TmuxRunner(tmux: tmux, client: appLink, launcher: launcher, size: terminal.size,
-                          call: environment.tmuxCall) { line in
+                          colorTerm: environment.variables["COLORTERM"], call: environment.tmuxCall) { line in
             terminal.write(line + "\r\n")
         }
     }

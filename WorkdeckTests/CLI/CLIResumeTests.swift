@@ -256,8 +256,23 @@ struct CLIResumeTests {
         // The size is this terminal's, whatever runs the tests.
         let created = try #require(run.tmux.calls.last)
         #expect(Array(created.prefix(10)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path])
-        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == command)
+        // No COLORTERM in this terminal: none in the chat's pane either.
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "-u", "COLORTERM"] + command)
         #expect(run.launcher.launched == [run.attachArguments("c1")])
+    }
+
+    /// `resume` and `new` give the chat's pane this terminal's COLORTERM.
+    @Test func resumeAndNewPassThisTerminalsColorTerm() async throws {
+        var run = try InTmux(environment)
+        run.environment.variables["COLORTERM"] = "truecolor"
+        run.tmux.sessions = []
+        #expect(await run.resume("c1").code == 0)
+        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
+        let resumed = try #require(run.tmux.calls.last)
+        #expect(Array(resumed.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + command)
+        #expect(await run.new(project).code == 0)
+        let started = try #require(run.tmux.calls.last)
+        #expect(Array(started.drop(while: { $0 != "--" }).dropFirst().prefix(3)) == ["/usr/bin/env", "COLORTERM=truecolor", "/bin/zsh"])
     }
 
     /// `--here` with `SSH_CONNECTION` set: the warning on stderr first, then `claude` here, tmux untouched.

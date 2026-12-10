@@ -95,10 +95,11 @@ struct EffectRunnerTests {
     }
 
     /// With `withTmux`, the environment has the fake tmux (in memory); without it, tmux is not installed.
-    private func makeRunner(withTmux: Bool = false) -> EffectRunner {
+    private func makeRunner(withTmux: Bool = false, colorTerm: String? = nil) -> EffectRunner {
         var environment = environment
         environment.tmux = withTmux ? tmux.binary : nil
         environment.tmuxCall = tmux.call
+        environment.variables["COLORTERM"] = colorTerm
         return EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
                             linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
     }
@@ -118,9 +119,9 @@ struct EffectRunnerTests {
 
     @discardableResult
     private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState,
-                         withTmux: Bool = false) async -> EffectRunner.Outcome {
+                         withTmux: Bool = false, colorTerm: String? = nil) async -> EffectRunner.Outcome {
         var renderer = drawnRenderer()
-        return await makeRunner(withTmux: withTmux).perform(effect, state: &state, renderer: &renderer)
+        return await makeRunner(withTmux: withTmux, colorTerm: colorTerm).perform(effect, state: &state, renderer: &renderer)
     }
 
     private func arguments(_ instance: ClaudeInstance, resuming id: String? = "c1") throws -> [String] {
@@ -558,13 +559,27 @@ struct EffectRunnerTests {
         await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
         #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
         let command = try arguments(main)
+        // Without COLORTERM in the view's terminal the chat gets none (tmux would announce true color).
         #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path,
-                                    "-x", "80", "-y", "24", "--"] + command)
+                                    "-x", "80", "-y", "24", "--", "/usr/bin/env", "-u", "COLORTERM"] + command)
         #expect(launcher.launched == [attachArguments("c1")])
         #expect(terminal.events == tmuxEvents)
         #expect(state.isLaunching == false)
         #expect(state.message == nil)
         #expect(state.stack == [.home])
+    }
+
+    /// A chat continued or started from the view gets the view's terminal's COLORTERM in its pane.
+    @Test func aTmuxChatGetsTheViewsColorTerm() async throws {
+        tmux.sessions = []
+        var state = await loadedState()
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true,
+                      colorTerm: "truecolor")
+        let continued = try #require(tmux.calls.last)
+        #expect(Array(continued.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + (try arguments(main)))
+        await perform(.newChat(project, "work", here: false), &state, withTmux: true, colorTerm: "24bit")
+        let started = try #require(tmux.calls.last)
+        #expect(Array(started.drop(while: { $0 != "--" }).dropFirst().prefix(2)) == ["/usr/bin/env", "COLORTERM=24bit"])
     }
 
     /// Continue anyway on a chat that runs in Workdeck's tmux: a separate session (`c1-2`), never the one that runs,
@@ -656,7 +671,7 @@ struct EffectRunnerTests {
         #expect(UUID(uuidString: id) != nil)
         #expect(id == id.lowercased())
         let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(work, in: project, sessionID: id)))
-        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == command)
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "-u", "COLORTERM"] + command)
         #expect(command[2].contains("--session-id " + id))
         #expect(launcher.launched == [attachArguments(id)])
         #expect(terminal.events == tmuxEvents)

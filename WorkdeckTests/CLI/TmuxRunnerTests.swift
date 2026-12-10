@@ -18,9 +18,9 @@ private struct Rig {
         launcher = TimelineLauncher(timeline: timeline)
     }
 
-    func runner() -> TmuxRunner {
+    func runner(colorTerm: String? = nil) -> TmuxRunner {
         TmuxRunner(tmux: tmux.binary, client: link, launcher: launcher, size: (columns: 120, rows: 40),
-                   call: tmux.call) { [timeline] line in
+                   colorTerm: colorTerm, call: tmux.call) { [timeline] line in
             timeline.record("output " + line)
         }
     }
@@ -72,9 +72,19 @@ final class TmuxRunnerTests {
         ])
         let escaped = folder.path.replacingOccurrences(of: "#", with: "##")
         #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", id, "-c", escaped,
-                                        "-x", "120", "-y", "40", "--"] + (try command()))
+                                        "-x", "120", "-y", "40", "--", "/usr/bin/env", "-u", "COLORTERM"] + (try command()))
         #expect(rig.launcher.launched == [rig.attachArguments(id)])
         #expect(TmuxRunner.detachLine == " Detach with Ctrl-\\ : the chat keeps running and stays in Live.")
+    }
+
+    /// The chat's pane gets this terminal's COLORTERM, continued or new.
+    @Test func aChatGetsTheStartingTerminalsColorTerm() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = []
+        let runner = rig.runner(colorTerm: "truecolor")
+        #expect(runner.openNewChat(id: id, in: folder, target: main) == .success(id))
+        let created = try #require(rig.tmux.calls.last)
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + (try command()))
     }
 
     /// Opening never joins a session that runs: a taken name gives the first free `<id>-N`.
@@ -98,7 +108,7 @@ final class TmuxRunnerTests {
         rig.tmux.sessions = []
         var waits: [TmuxRunner.Wait] = []
         let runner = TmuxRunner(tmux: rig.tmux.binary, client: rig.link, launcher: rig.launcher, size: (columns: 80, rows: 24),
-                                call: rig.tmux.call, onWait: { waits.append($0) }) { _ in }
+                                colorTerm: nil, call: rig.tmux.call, onWait: { waits.append($0) }) { _ in }
         _ = runner.openNewChat(id: id, in: folder, target: main)
         #expect(waits == [.chat])
         rig.link.startsApp = true
