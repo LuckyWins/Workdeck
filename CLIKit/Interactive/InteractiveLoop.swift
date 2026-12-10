@@ -17,6 +17,7 @@ final class InteractiveLoop {
     private let inputDescriptor: Int32
     private let dataSource = InteractiveDataSource()
     private var isLoadingTmux = false
+    private var isTmuxReloadPending = false
     private let effects: EffectRunner
     private let colorMode: ColorMode
 
@@ -276,13 +277,22 @@ final class InteractiveLoop {
     }
 
     /// Lists Workdeck's tmux sessions off the main actor, one list at a time; a result that arrives while an effect
-    /// runs is dropped, since the effect reloads everything itself.
+    /// runs is dropped. A reload asked for while a list is in flight (that list may have started before an effect
+    /// changed the sessions) starts one more list as soon as the current one ends.
     private func reloadTmux() {
-        guard !isLoadingTmux, environment.tmux != nil else { return }
+        guard environment.tmux != nil else { return }
+        guard !isLoadingTmux else {
+            isTmuxReloadPending = true
+            return
+        }
         isLoadingTmux = true
         Task {
             let names = await dataSource.tmuxSessions(environment)
             isLoadingTmux = false
+            if isTmuxReloadPending {
+                isTmuxReloadPending = false
+                reloadTmux()
+            }
             guard !isRunningEffect, !isFinished, names != state.data.tmuxSessions else { return }
             var data = state.data
             data.tmuxSessions = names

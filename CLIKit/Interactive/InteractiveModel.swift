@@ -82,7 +82,8 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
         case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
         case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
-        case .confirm(let confirmation): DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
+        case .confirm(let confirmation):
+            DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }

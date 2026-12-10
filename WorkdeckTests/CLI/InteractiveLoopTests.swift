@@ -177,6 +177,28 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// The sessions in Workdeck's tmux are listed when the view starts and again once an effect is over, even when a
+    /// listing was in flight while the effect changed them.
+    @Test func tmuxSessionsAreListedAtStartAndAfterAnEffect() async throws {
+        let tmux = try FakeTmux()
+        tmux.sessions = ["other"]
+        var environment = environment
+        environment.tmux = tmux.binary
+        environment.tmuxCall = tmux.call
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        link.ensured = .failure(.appDidNotStart)
+        link.whileWaiting = { tmux.sessions = ["other", "made"] }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        await waitUntil { loop.state.data.tmuxSessions == ["other"] }
+        #expect(loop.state.data.tmuxSessions == ["other"])
+        send("\r")
+        await waitUntil { loop.state.data.tmuxSessions == ["other", "made"] }
+        #expect(loop.state.data.tmuxSessions == ["other", "made"])
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// Before it waits for the app, the view says it is starting the chat; keys typed during the wait, Ctrl-C included,
     /// are dropped before the tmux client starts, so they never reach the new chat or end the view.
     @Test func aTmuxLaunchSaysItIsStartingAndDropsTheWaitsKeys() async throws {
