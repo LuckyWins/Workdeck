@@ -106,12 +106,18 @@ struct CLIEnvironment {
         process.arguments = ["-g", bundle.path(percentEncoded: false)]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
+        let finished = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in finished.signal() }
         do {
             try process.run()
         } catch {
             return false
         }
-        process.waitUntilExit()
+        // `open` that hangs is killed after 10 s.
+        if finished.wait(timeout: .now() + 10) == .timedOut {
+            process.terminate()
+            return false
+        }
         return process.terminationStatus == 0
     }
 }

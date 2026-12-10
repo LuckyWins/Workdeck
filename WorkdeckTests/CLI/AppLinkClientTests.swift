@@ -16,6 +16,7 @@ private final class TestServer: @unchecked Sendable {
     private var descriptor: Int32 = -1
     private let lock = NSLock()
     private var received: [String] = []
+    private var stopped = false
 
     var requests: [String] { lock.withLock { received } }
 
@@ -25,7 +26,9 @@ private final class TestServer: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     }
 
-    func start(reply: [UInt8]) {
+    /// `chunks` are written one by one, `pause` apart; `listenDelay` binds the socket file first and listens later (a
+    /// refused connect with the file present); `readsRequest: false` accepts and then neither reads nor answers.
+    func start(chunks: [[UInt8]], pause: TimeInterval = 0, listenDelay: TimeInterval = 0, readsRequest: Bool = true) {
         let path = socketURL.path(percentEncoded: false)
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -39,22 +42,32 @@ private final class TestServer: @unchecked Sendable {
                 bind(listener, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
         }
-        listen(listener, 8)
         descriptor = listener
+        let reply = chunks
         Thread.detachNewThread { [self] in
-            while true {
+            if listenDelay > 0 { Thread.sleep(forTimeInterval: listenDelay) }
+            listen(listener, 8)
+            defer { close(listener) }
+            while !lock.withLock({ stopped }) {
+                var waiting = pollfd(fd: listener, events: Int16(POLLIN), revents: 0)
+                if poll(&waiting, 1, 100) <= 0 { continue }
                 let connection = accept(listener, nil, nil)
-                if connection < 0 { return }
+                if connection < 0 { continue }
                 var on: Int32 = 1
                 setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
                 // Wait briefly for a request line; a connect-only probe sends none.
                 var item = pollfd(fd: connection, events: Int16(POLLIN), revents: 0)
-                if poll(&item, 1, 300) > 0 {
+                if !readsRequest {
+                    Thread.sleep(forTimeInterval: 1.5)
+                } else if poll(&item, 1, 300) > 0 {
                     var buffer = [UInt8](repeating: 0, count: 256)
                     let count = read(connection, &buffer, buffer.count)
                     if count > 0 {
                         lock.withLock { received.append(String(decoding: buffer[0..<count], as: UTF8.self)) }
-                        _ = reply.withUnsafeBytes { write(connection, $0.baseAddress, reply.count) }
+                        for (index, chunk) in reply.enumerated() {
+                            if index > 0, pause > 0 { Thread.sleep(forTimeInterval: pause) }
+                            _ = chunk.withUnsafeBytes { write(connection, $0.baseAddress, chunk.count) }
+                        }
                     }
                 }
                 if reply.isEmpty { Thread.sleep(forTimeInterval: 1.5) }
@@ -63,10 +76,13 @@ private final class TestServer: @unchecked Sendable {
         }
     }
 
+    func start(reply: [UInt8]) { start(chunks: reply.isEmpty ? [] : [reply]) }
+
     func start(json: String) { start(reply: Array((json + "\n").utf8)) }
 
+    /// Ends the accept thread (it closes the listener) and removes the folder.
     func stop() {
-        if descriptor >= 0 { close(descriptor) }
+        lock.withLock { stopped = true }
         try? FileManager.default.removeItem(at: folder)
     }
 }
@@ -135,6 +151,80 @@ struct AppLinkClientTests {
         server.start(reply: [])
         let result = client(server.socketURL).send(.lidStatus, timeout: .milliseconds(500))
         #expect(result == .failure(.failed("Workdeck didn't answer in time.")))
+    }
+
+    @Test func aBusyServerIsWaitedForNotTakenForNotRunning() throws {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(chunks: [Array(#"{"lid":null}"#.utf8) + [0x0A]], listenDelay: 0.6)
+        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        #expect(throws: Never.self) { try result.get() }
+    }
+
+    @Test func ensureAppWaitsForABusyAppWithoutOpeningIt() {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(chunks: [], listenDelay: 0.6)
+        let opened = OpenedBundles()
+        let result = client(server.socketURL) { environment in
+            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
+            environment.openApp = { opened.add($0); return true }
+        }.ensureApp()
+        #expect(failure(result) == nil)
+        #expect(opened.urls.isEmpty)
+    }
+
+    @Test func aFailedOpenIsAppDidNotStartAtOnce() {
+        let folder = "/tmp/wd-none-\(UUID().uuidString.prefix(6))"
+        let started = ContinuousClock.now
+        let result = client(URL(fileURLWithPath: folder), wait: .seconds(5)) { environment in
+            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
+            environment.openApp = { _ in false }
+        }.ensureApp()
+        #expect(failure(result) == .appDidNotStart)
+        #expect(ContinuousClock.now - started < .seconds(2))
+    }
+
+    @Test func anAnswerSplitAcrossTwoWritesIsJoined() throws {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(chunks: [Array(#"{"lid":{"isActive":true,"isWanted":true,"#.utf8), Array(("\"needsApproval\":false,\"onBattery\":false,\"threshold\":20,\"thermal\":\"nominal\"}}\n").utf8)], pause: 0.2)
+        #expect(try client(server.socketURL).send(.lidStatus, timeout: .seconds(2)).get().lid?.threshold == 20)
+    }
+
+    @Test func aCompleteAnswerWithoutANewlineIsDecoded() throws {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(reply: Array(#"{"error":"nope"}"#.utf8))
+        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        #expect(result == .failure(.failed("nope")))
+    }
+
+    @Test func anIncompleteAnswerWithoutANewlineFails() {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(reply: Array(#"{"error":"no"#.utf8))
+        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        #expect(result == .failure(.failed("Workdeck's answer was unreadable.")))
+    }
+
+    @Test func aServerThatClosesWithoutAnAnswerIsClosed() {
+        let server = TestServer()
+        defer { server.stop() }
+        // Reads the request, writes nothing, hangs up.
+        server.start(chunks: [[]])
+        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        #expect(result == .failure(.failed("Workdeck closed the connection.")))
+    }
+
+    @Test func aServerThatNeverReadsIsBoundedByTheTimeout() {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(chunks: [[0x7B]], readsRequest: false)
+        let started = ContinuousClock.now
+        let result = client(server.socketURL).send(.lidStatus, timeout: .milliseconds(400))
+        #expect(result == .failure(.failed("Workdeck didn't answer in time.")))
+        #expect(ContinuousClock.now - started < .seconds(1.4))
     }
 
     @Test func anUntrustedServerIsRefusedBeforeTheRequestIsWritten() async throws {

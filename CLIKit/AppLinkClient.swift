@@ -58,8 +58,10 @@ struct AppLinkClient {
             return .failure(.failed("Something other than Workdeck answers on its socket."))
         }
         let deadline = ContinuousClock.now.advanced(by: timeout)
-        guard write(Array((request.rawValue + "\n").utf8), to: descriptor, deadline: deadline) else {
-            return .failure(Self.timedOut)
+        switch write(Array((request.rawValue + "\n").utf8), to: descriptor, deadline: deadline) {
+        case .done: break
+        case .timedOut: return .failure(Self.timedOut)
+        case .closed: return .failure(Self.closedByApp)
         }
         let line: [UInt8]
         switch readLine(from: descriptor, deadline: deadline) {
@@ -84,7 +86,7 @@ struct AppLinkClient {
         if answersConnect() { return .success(()) }
         guard environment.consoleUserIsMe() else { return .failure(.nobodyLoggedIn) }
         guard let bundle = environment.appBundle else { return .failure(.appNotFound) }
-        _ = environment.openApp(bundle)
+        guard environment.openApp(bundle) else { return .failure(.appDidNotStart) }
         let deadline = ContinuousClock.now.advanced(by: wait)
         while ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.2)
@@ -96,6 +98,9 @@ struct AppLinkClient {
     // MARK: - Socket
 
     private static let timedOut = AppLinkError.failed("Workdeck didn't answer in time.")
+    private static let closedByApp = AppLinkError.failed("Workdeck closed the connection.")
+    /// How long a refused connect is retried: a busy app's backlog is full, and a stale socket file answers the same.
+    private static let busyPatience: Duration = .seconds(2)
 
     private func answersConnect() -> Bool {
         guard case .success(let descriptor) = connect() else { return false }
@@ -103,16 +108,27 @@ struct AppLinkClient {
         return true
     }
 
-    /// A connected, non-blocking socket; `.notRunning` when nothing listens.
+    /// A connected, non-blocking socket. No socket file is `.notRunning` at once; a refused connect with the file present
+    /// (a busy app, or a stale file after a crash) is retried for `busyPatience`, then also `.notRunning`.
     private func connect() -> Result<Int32, AppLinkError> {
+        let deadline = ContinuousClock.now.advanced(by: Self.busyPatience)
+        while true {
+            let (result, code) = connectOnce()
+            if case .success = result { return result }
+            guard code == ECONNREFUSED || code == EAGAIN, ContinuousClock.now < deadline else { return result }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+    }
+
+    private func connectOnce() -> (Result<Int32, AppLinkError>, Int32) {
         let path = socketURL.path(percentEncoded: false)
         var address = sockaddr_un()
         let bytes = Array(path.utf8)
         guard bytes.count < MemoryLayout.size(ofValue: address.sun_path) else {
-            return .failure(.failed("The socket's path is too long."))
+            return (.failure(.failed("The socket's path is too long.")), ENAMETOOLONG)
         }
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        guard descriptor >= 0 else { return .failure(.failed("Workdeck's socket could not be opened.")) }
+        guard descriptor >= 0 else { return (.failure(.failed("Workdeck's socket could not be opened.")), errno) }
         var on: Int32 = 1
         setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
         _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
@@ -127,10 +143,11 @@ struct AppLinkClient {
             }
         }
         if result != 0 {
+            let code = errno
             close(descriptor)
-            return .failure(.notRunning)
+            return (.failure(.notRunning), code)
         }
-        return .success(descriptor)
+        return (.success(descriptor), 0)
     }
 
     private func millisecondsLeft(until deadline: ContinuousClock.Instant) -> Int32 {
@@ -140,21 +157,32 @@ struct AppLinkClient {
         return Int32(clamping: max(0, milliseconds))
     }
 
-    private func write(_ bytes: [UInt8], to descriptor: Int32, deadline: ContinuousClock.Instant) -> Bool {
+    private enum WriteOutcome { case done, timedOut, closed }
+
+    private func write(_ bytes: [UInt8], to descriptor: Int32, deadline: ContinuousClock.Instant) -> WriteOutcome {
         var offset = 0
         while offset < bytes.count {
             let count = bytes.withUnsafeBytes { Darwin.write(descriptor, $0.baseAddress! + offset, bytes.count - offset) }
             if count > 0 {
                 offset += count
-            } else if count < 0, errno == EAGAIN || errno == EINTR {
+            } else if count == 0 {
+                // A write of a non-empty buffer never returns 0 on a socket; treat it as closed.
+                return .closed
+            } else if errno == EINTR {
+                continue
+            } else if errno == EAGAIN {
                 var item = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
                 let left = millisecondsLeft(until: deadline)
-                if left == 0 || poll(&item, 1, left) <= 0 { return false }
+                if left == 0 { return .timedOut }
+                let ready = poll(&item, 1, left)
+                if ready < 0, errno == EINTR { continue }
+                if ready <= 0 { return .timedOut }
             } else {
-                return false
+                // EPIPE, ECONNRESET and the like: the app hung up.
+                return .closed
             }
         }
-        return true
+        return .done
     }
 
     /// Reads until a newline or the end of the answer, at most `maxAnswerBytes`.
@@ -171,7 +199,7 @@ struct AppLinkClient {
             let count = read(descriptor, &buffer, buffer.count)
             if count < 0 {
                 if errno == EAGAIN || errno == EINTR { continue }
-                return .failure(.failed("Workdeck's answer was unreadable."))
+                return .failure(Self.closedByApp)
             }
             if count == 0 { break }
             answer.append(contentsOf: buffer[0..<count])
@@ -182,6 +210,8 @@ struct AppLinkClient {
             if answer.count > Self.maxAnswerBytes { break }
         }
         if answer.count > Self.maxAnswerBytes { return .failure(.failed("Workdeck's answer was too long.")) }
+        // An answer without a newline is decoded as it is when it is a complete JSON object, else it fails.
+        if answer.isEmpty { return .failure(Self.closedByApp) }
         return .success(answer)
     }
 }
