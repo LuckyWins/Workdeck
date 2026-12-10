@@ -53,7 +53,7 @@ Press ⏎ on a chat to continue it in this terminal with the project's Default A
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/help` (the keys) and `/quit`.
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -67,7 +67,7 @@ Type `/` for the commands: `/chats` (every chat by project, with a filter you ty
 | Ctrl-C | quit from anywhere |
 | type | filter the list |
 
-The view fits any window: at 10 rows or 50 columns it drops the least important parts, and it redraws when you resize the window. Ctrl-C, `/quit`, a `kill`, and a dropped SSH connection all give the terminal back as it was.
+The view fits any window: at 10 rows or 50 columns it drops the least important parts, and it redraws when you resize the window. Ctrl-C, `/exit`, a `kill`, and a dropped SSH connection all give the terminal back as it was.
 
 Until tmux support arrives, `claude` runs in the terminal you opened the view in. If an SSH connection drops, that `claude` ends with it. Its chat is saved, and `workdeck resume ID` continues it after you reconnect.
 

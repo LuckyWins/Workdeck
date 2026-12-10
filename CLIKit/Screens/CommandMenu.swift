@@ -7,13 +7,18 @@ nonisolated enum CommandMenu {
         ("/limits", "Plan limits of every account"),
         ("/new", "Start a chat in a project"),
         ("/help", "Keys and commands"),
-        ("/quit", "Leave Workdeck"),
+        ("/exit", "Leave Workdeck"),
     ]
 
-    /// The commands whose name starts with `/` and what was typed, in the list's order.
+    /// Other names a command answers to, as in Claude Code: typing one shows the command's row, not a row of its own.
+    static let aliases = ["/quit": "/exit"]
+
+    /// The commands whose name or an alias starts with `/` and what was typed, in the list's order.
     static func matches(_ typed: String) -> [(name: String, summary: String)] {
         let query = "/" + typed.lowercased()
-        return commands.filter { $0.name.hasPrefix(query) }
+        return commands.filter { command in
+            command.name.hasPrefix(query) || aliases.contains { $0.value == command.name && $0.key.hasPrefix(query) }
+        }
     }
 
     /// The widest name: the summaries line up there however much is typed.

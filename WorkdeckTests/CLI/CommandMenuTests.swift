@@ -38,7 +38,7 @@ struct CommandMenuTests {
             "   /limits    Plan limits of every account",
             "   /new       Start a chat in a project",
             "   /help      Keys and commands",
-            "   /quit      Leave Workdeck",
+            "   /exit      Leave Workdeck",
         ])
         let styled = InteractiveModel.lines(state, width: 80, height: 40, now: fixedNow)
         #expect(try #require(styled.line(containing: "/chats")).role(of: "/chats ") == .selected)
@@ -61,12 +61,21 @@ struct CommandMenuTests {
         let lines = screen(state, height: 10)
         #expect(lines.count <= 9)
         #expect(lines.suffix(6).first == " /▏")
-        #expect(lines.last == "   /quit      Leave Workdeck")
+        #expect(lines.last == "   /exit      Leave Workdeck")
+    }
+
+    /// `/quit` is `/exit` under another name: typing it shows `/exit`'s row, and ⏎ quits.
+    @Test func quitIsAnAliasOfExit() {
+        var state = F.state()
+        _ = press([.character("/")] + typed("q"), &state)
+        #expect(screen(state).suffix(2) == [" /q▏", " › /exit      Leave Workdeck"])
+        #expect(press(typed("uit") + [.enter], &state) == [.quit])
+        #expect(!screen(F.state()).joined().contains("/quit"))
     }
 
     @Test func enterRunsTheSelectedCommand() {
         var state = F.state()
-        #expect(press([.character("/")] + typed("quit") + [.enter], &state) == [.quit])
+        #expect(press([.character("/")] + typed("exit") + [.enter], &state) == [.quit])
         state = F.state()
         _ = press([.character("/")] + typed("ch") + [.enter], &state)
         #expect(state.screen == .chats)
@@ -109,7 +118,7 @@ struct CommandMenuTests {
         var state = F.state()
         _ = press([.character("/")] + typed("help") + [.enter], &state)
         let text = screen(state).joined(separator: "\n")
-        for word in ["Keys", "ctrl-c", "tab", "esc", "pgup pgdn", "Commands", "/limits", "/quit", "Leave Workdeck"] {
+        for word in ["Keys", "ctrl-c", "tab", "esc", "pgup pgdn", "Commands", "/limits", "/exit", "Leave Workdeck"] {
             #expect(text.contains(word))
         }
     }

@@ -239,7 +239,7 @@ Needs `make install` and Settings → General → Command Line Tool → **Instal
 | C6 | Nothing created | Before the commands, note the contents of `~/Library/Application Support/Workdeck`; compare after. | No new folder or file from the commands. |
 | C7 | Settings over SSH | `workdeck chats --account NAME` with a second account set up in the app. | The account is found, so the app's settings are read in the SSH session. |
 | C8 | Odd names and errors | `workdeck chats --account nobody`, `workdeck nonsense`, `workdeck --help`. | Exit codes 1, 2 and 0; a message on stderr for the first two. |
-| C9 | Quit | `workdeck`, press Ctrl-C; again, type `/quit` and ⏎. | The view is erased each time and the prompt is clean: `stty -a` shows `icanon` and `echo`, the cursor is visible. |
+| C9 | Quit | `workdeck`, press Ctrl-C; again, type `/exit` and ⏎; again with `/quit`. | The view is erased each time and the prompt is clean: `stty -a` shows `icanon` and `echo`, the cursor is visible. |
 | C10 | Killed or hung up | With the view open, `kill -TERM` its process; again with `kill -HUP` (a dropped SSH connection) and `kill -INT`. | The shell prompt is back, `stty -a` on that terminal shows `icanon` and `echo`, typing works. |
 | C11 | Small and resized window | `stty rows 12 cols 50`, then `workdeck`; with it open, change the window to 20 rows, then 10 rows by 40 columns, then back to 24×80. | The frame never wraps a line or leaves stale rows, lists scroll inside it, and it redraws at each new size. |
 | C12 | Continue with another account | Home → select a chat → Tab → choose another account. | The chat is linked into that account, `claude --resume <id>` runs there (`CLAUDE_CONFIG_DIR` set), and Home comes back with the list reloaded when `claude` exits. |

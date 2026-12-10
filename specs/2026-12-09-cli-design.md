@@ -153,7 +153,7 @@ General rules for every screen: drawn inline below the prompt, never taller than
    /lid       Closed-Lid Mode
 ```
 
-Commands in this version: `/chats`, `/limits`, `/lid`, `/new` (a new chat in a project, §5.4), `/help`, `/quit`.
+Commands in this version: `/chats`, `/limits`, `/lid`, `/new` (a new chat in a project, §5.4), `/help`, `/exit`. As in Claude Code, `/quit` is another name for `/exit`: typing it shows `/exit`'s row.
 
 ### 5.3 Chats
 

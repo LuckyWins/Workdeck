@@ -141,7 +141,7 @@ nonisolated enum InteractiveModel {
         case "limits": screen = .limits
         case "new": screen = .newChat
         case "help": screen = .help
-        case "quit": return [.quit]
+        case "exit": return [.quit]
         default:
             state.message = StyledLine("No command \"/\(CLIText.sanitized(name))\".", .error)
             return []
