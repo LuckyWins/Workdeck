@@ -260,6 +260,8 @@ Mark each run with the date, build commit, and macOS version. Record only scenar
 | C12 | ✅ Pass | Ctrl-Z in the stub, then `fg`: the stub read the next line, the view came back in the foreground. Ctrl-Z, `bg`, then a command that left the terminal with an ended foreground group for 4 s while the stub ended in the background: the view did not take the terminal (it stopped on `SIGTTOU`) and came back on `fg`; the build before `98da6bf` took the terminal from the shell here. With no job-control shell (the driver leading the session, as with `ssh -t host workdeck`): Ctrl-Z was discarded, the stub went on, the view came back. |
 | C14 | ✅ Pass | `workdeck chats --account DEV` listed dev's chats (account names ignore case). |
 
+On `6f576ca`: a fixture home and a stub `claude` that ends without a new line. Answering the view's cursor question (`ESC[6n`) with column 13: the view wrote `\r\n` and a cleared line, the stub's last line stayed whole above the frame. Not answering: after 300 ms the row of spaces as before. `claudeChats.links` unchanged.
+
 ### 2026-12-10 — build of `f4c0716`, macOS 27.0.1, MacBook Pro — interactive view in a local pseudo-terminal (`/usr/bin/expect`, no SSH), after the final fixes
 
 Real data for navigation only (no ⏎ on a chat, no account picked); a fixture home with one chat and a stub `claude` for ⏎. `claudeChats.links` was the same before and after.
