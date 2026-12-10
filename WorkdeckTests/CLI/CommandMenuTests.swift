@@ -18,8 +18,9 @@ struct CommandMenuTests {
     }
 
     @Test func matchesStartWithTheTypedText() {
-        #expect(CommandMenu.matches("li").map(\.name) == ["/limits"])
-        #expect(CommandMenu.matches("").count == 5)
+        #expect(CommandMenu.matches("li").map(\.name) == ["/limits", "/lid"])
+        #expect(CommandMenu.matches("lid").map(\.name) == ["/lid"])
+        #expect(CommandMenu.matches("").count == 6)
         #expect(CommandMenu.matches("xyz").isEmpty)
         #expect(CommandMenu.matches("C").map(\.name) == ["/chats"])
     }
@@ -29,13 +30,14 @@ struct CommandMenuTests {
         var state = F.state()
         _ = press([.character("/")] + typed("li"), &state)
         let lines = screen(state)
-        #expect(lines.suffix(2) == [" /li▏", " › /limits    Plan limits of every account"])
+        #expect(lines.suffix(3) == [" /li▏", " › /limits    Plan limits of every account", "   /lid       Closed-Lid Mode"])
         _ = press([.backspace, .backspace], &state)
         let all = screen(state)
-        #expect(all.suffix(6) == [
+        #expect(all.suffix(7) == [
             " /▏",
             " › /chats     Browse chats by project",
             "   /limits    Plan limits of every account",
+            "   /lid       Closed-Lid Mode",
             "   /new       Start a chat in a project",
             "   /help      Keys and commands",
             "   /exit      Leave Workdeck",
@@ -52,15 +54,15 @@ struct CommandMenuTests {
         var state = F.state()
         _ = press([.character("/")] + typed("li"), &state)
         state.message = StyledLine("Something.", .error)
-        #expect(screen(state).suffix(3) == [" /li▏", " › /limits    Plan limits of every account", " Something."])
+        #expect(screen(state).suffix(4) == [" /li▏", " › /limits    Plan limits of every account", "   /lid       Closed-Lid Mode", " Something."])
     }
 
     @Test func menuFitsAShortTerminal() {
         var state = F.state()
         _ = press([.character("/")], &state)
-        let lines = screen(state, height: 10)
-        #expect(lines.count <= 9)
-        #expect(lines.suffix(6).first == " /▏")
+        let lines = screen(state, height: 11)
+        #expect(lines.count <= 10)
+        #expect(lines.suffix(7).first == " /▏")
         #expect(lines.last == "   /exit      Leave Workdeck")
     }
 
@@ -138,11 +140,11 @@ struct CommandMenuTests {
         _ = press([.character("/"), .up, .up], &state)
         #expect(state.commandSelection == 0)
         _ = press([.down, .down, .down, .down, .down, .down, .down], &state)
-        #expect(state.commandSelection == 4)
+        #expect(state.commandSelection == 5)
         _ = press([.character("l")], &state)
         #expect(state.commandSelection == 0)
-        _ = press([.down], &state)
-        #expect(state.commandSelection == 0)
+        _ = press([.down, .down, .down], &state)
+        #expect(state.commandSelection == 1)
         _ = press([.character("i"), .character("m"), .enter], &state)
         #expect(state.screen == .limits)
         _ = press([.character("/"), .down, .down, .backspace], &state)

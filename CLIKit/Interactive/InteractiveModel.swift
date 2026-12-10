@@ -51,6 +51,10 @@ nonisolated enum InteractiveModel {
             }
         }
         case .newChat: return handleNewChat(key, &state)
+        case .lid: return handleLid(key, &state)
+        case .confirmLidOff: return handleChoice(key, count: LidScreen.offChoices.count, &state) { index, _ in
+            index == 0 ? [.setLid(false)] : []
+        }
         default: return handleOther(key, &state)
         }
     }
@@ -71,6 +75,8 @@ nonisolated enum InteractiveModel {
         case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
         case .limits: LimitsScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
         case .help: HelpScreen.lines(state, width: width, height: height)
+        case .lid: LidScreen.lines(state, width: width, height: height)
+        case .confirmLidOff: LidScreen.offLines(state, width: width, height: height)
         case .note(let text): DialogScreens.noteLines(text, state: state)
         case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width, height: height)
         case .confirm(let confirmation):
@@ -99,6 +105,7 @@ nonisolated enum InteractiveModel {
         case .newChat: NewChatScreen.rows(state).map(\.key)
         case .installTmux: DialogScreens.installChoices.indices.map { "install:\($0)" }
         case .runHere: DialogScreens.runHereChoices.indices.map { "runHere:\($0)" }
+        case .confirmLidOff: LidScreen.offChoices.indices.map { "lidOff:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
         default: []
@@ -156,6 +163,7 @@ nonisolated enum InteractiveModel {
         case "limits": screen = .limits
         case "new": screen = .newChat
         case "help": screen = .help
+        case "lid": screen = .lid
         case "exit": return [.quit]
         default:
             state.message = StyledLine("No command \"/\(CLIText.sanitized(name))\".", .error)
@@ -165,6 +173,11 @@ nonisolated enum InteractiveModel {
         while state.stack.count > 1 { pop(&state) }
         push(screen, &state)
         if screen == .chats { selectFirstChat(&state) }
+        if screen == .lid {
+            // The last answer may be old: the screen says it is asking until the new one is in.
+            state.data.lid = nil
+            return [.loadLid]
+        }
         return []
     }
 
@@ -366,6 +379,20 @@ nonisolated enum InteractiveModel {
         return choose(index, &state)
     }
 
+    // MARK: Closed-Lid Mode
+
+    /// ⏎ turns it on, or asks before turning it off (spec §5.8); nothing while the helper is not ready to turn it on.
+    private static func handleLid(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard key == .enter else { return handleOther(key, &state) }
+        guard let view = state.data.lid else { return [] }
+        if view.isOn {
+            push(.confirmLidOff, &state)
+        } else if view.canTurnOn {
+            return [.setLid(true)]
+        }
+        return []
+    }
+
     // MARK: New chat
 
     private static func handleNewChat(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
@@ -508,7 +535,7 @@ nonisolated enum InteractiveModel {
                 state.filter.removeLast()
                 state.selection = 0
             }
-        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat].contains(screen):
+        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat, .lid].contains(screen):
             openCommandMenu(&state)
         case .character(let character) where filters(screen):
             state.filter.append(character)

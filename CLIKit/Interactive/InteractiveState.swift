@@ -6,6 +6,10 @@ nonisolated enum Screen: Equatable, Sendable {
     case chats
     case limits
     case help
+    /// `/lid`: Closed-Lid Mode, asked of the running app (spec §5.8).
+    case lid
+    /// The warning before turning Closed-Lid Mode off.
+    case confirmLidOff
     /// `/new`: the projects a new chat can start in.
     case newChat
     case accountPicker(AccountPicker)
@@ -109,4 +113,8 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case unlink(ChatSummary, String)
     /// `brew install tmux` in this terminal, then the data is read again.
     case installTmux
+    /// Reads Closed-Lid Mode from the app again.
+    case loadLid
+    /// Turns Closed-Lid Mode on or off through the app, then reads it.
+    case setLid(Bool)
 }

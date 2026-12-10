@@ -178,6 +178,54 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// `/lid` opens at once, reads the app in the background, and ⏎ turns the switch on with the notice drawn first.
+    @Test func lidOpensReadsAndSwitches() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        var isOn = false
+        var frameWhileTurningOn: String?
+        link.respond = { request in
+            if request == .lidOn {
+                frameWhileTurningOn = self.terminal.writes.last
+                isOn = true
+            }
+            return .success(AppLinkResponse(lid: LidReport(
+                isActive: isOn, isWanted: isOn, needsApproval: false, unavailable: nil, onBattery: false,
+                batteryPercent: nil, threshold: 20, thermal: "nominal", notice: nil)))
+        }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/lid\r")
+        await waitUntil { loop.state.data.lid != nil }
+        #expect(loop.state.screen == .lid)
+        #expect(terminal.writes.last?.contains("○ Off") == true)
+        send("\r")
+        await waitUntil { loop.state.data.lid?.isOn == true }
+        #expect(frameWhileTurningOn?.contains("Turning Closed-Lid Mode on…") == true)
+        #expect(terminal.writes.last?.contains("● On") == true)
+        #expect(!link.timeline.events.contains("ensure-app"))
+        #expect(link.timeline.events.filter { $0.hasPrefix("lid") } == ["lid-status", "lid-on"])
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// An app that does not answer never freezes the view: keys work while the status request waits.
+    @Test func anUnansweringAppDoesNotFreezeTheView() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        link.answer = .failure(.notRunning)
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/lid\r")
+        await waitUntil { loop.state.data.lid != nil }
+        #expect(loop.state.data.lid == .unreachable(AppLinkError.notRunning.message))
+        send("\u{1B}")
+        await waitUntil { loop.state.stack == [.home] }
+        #expect(loop.state.stack == [.home])
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// The sessions in Workdeck's tmux are listed when the view starts and again once an effect is over, even when a
     /// listing was in flight while the effect changed them.
     @Test func tmuxSessionsAreListedAtStartAndAfterAnEffect() async throws {

@@ -5,6 +5,7 @@ nonisolated enum CommandMenu {
     static let commands: [(name: String, summary: String)] = [
         ("/chats", "Browse chats by project"),
         ("/limits", "Plan limits of every account"),
+        ("/lid", "Closed-Lid Mode"),
         ("/new", "Start a chat in a project"),
         ("/help", "Keys and commands"),
         ("/exit", "Leave Workdeck"),

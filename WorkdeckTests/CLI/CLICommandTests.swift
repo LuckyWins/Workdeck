@@ -84,10 +84,34 @@ struct CLICommandTests {
               workdeck resume ID [--as NAME] [--here] [--force]
               workdeck new FOLDER [--as NAME] [--here]
               workdeck attach ID
+              workdeck lid [on|off|status] [--yes]
 
               --here   run in this terminal instead of tmux
 
             """))
+    }
+
+    @Test func lidParses() {
+        #expect(CLICommand.parse(["lid"]) == .success(.lid(nil, yes: false)))
+        #expect(CLICommand.parse(["lid", "status"]) == .success(.lid(.status, yes: false)))
+        #expect(CLICommand.parse(["lid", "on"]) == .success(.lid(.on, yes: false)))
+        #expect(CLICommand.parse(["lid", "off", "--yes"]) == .success(.lid(.off, yes: true)))
+        #expect(CLICommand.parse(["lid", "--yes", "off"]) == .success(.lid(.off, yes: true)))
+        #expect(CLICommand.parse(["lid", "--help"]) == .success(.help))
+    }
+
+    @Test func lidRejectsWhatItDoesNotKnow() {
+        #expect(CLICommand.parse(["lid", "sideways"])
+            == .failure(CLIUsageError(message: "Unexpected argument \"sideways\" for lid. See workdeck --help.")))
+        #expect(CLICommand.parse(["lid", "on", "off"])
+            == .failure(CLIUsageError(message: "Unexpected argument \"off\" for lid. See workdeck --help.")))
+        #expect(CLICommand.parse(["lid", "--force"])
+            == .failure(CLIUsageError(message: "Unknown option \"--force\" for lid. See workdeck --help.")))
+    }
+
+    @Test @MainActor func lidSidewaysExitsTwo() async {
+        let result = await CLIRunner.run(["lid", "sideways"], environment: .test())
+        #expect(result.code == 2)
     }
 
     @Test @MainActor func helpExitsZero() async {

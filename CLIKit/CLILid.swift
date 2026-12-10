@@ -1,0 +1,71 @@
+import Foundation
+
+nonisolated enum LidAction: Equatable, Sendable {
+    case on, off, status
+}
+
+extension AppLinking {
+    /// `send` off the main actor when the link is the real client, which only waits on a socket; a link of tests answers
+    /// where it is. The view stays alive while the app takes seconds to answer.
+    func sendOffMainActor(_ request: AppLinkRequest, timeout: Duration) async -> Result<AppLinkResponse, AppLinkError> {
+        if let client = self as? AppLinkClient {
+            return await Task.detached { client.send(request, timeout: timeout) }.value
+        }
+        return send(request, timeout: timeout)
+    }
+
+    /// The switch's state by a `lid-status` request.
+    func lidStatus() async -> LidView {
+        LidView.from(await sendOffMainActor(.lidStatus, timeout: AppLinkClient.statusTimeout))
+    }
+
+    /// Turns the switch on or off, then the state the app is in: a request that timed out or failed midway is followed
+    /// by a status read, so the view never claims nothing changed. A failure carries its text for the message line.
+    func setLid(_ on: Bool) async -> (view: LidView, error: String?) {
+        switch await sendOffMainActor(on ? .lidOn : .lidOff, timeout: AppLinkClient.lidTimeout) {
+        case .success(let response): return (LidView.from(.success(response)), nil)
+        case .failure(.notRunning): return (.unreachable(AppLinkError.notRunning.message), nil)
+        case .failure(let error): return (await lidStatus(), error.message)
+        }
+    }
+}
+
+/// `workdeck lid [on|off|status] [--yes]` (spec §5.8, §5.9): Closed-Lid Mode through the running app, which it never
+/// starts.
+enum CLILid {
+    static func run(_ action: LidAction?, yes: Bool, environment: CLIEnvironment, appLink: (any AppLinking)? = nil) -> CLIResult {
+        let link = appLink ?? AppLinkClient.standard(environment)
+        switch action ?? .status {
+        case .status:
+            switch link.send(.lidStatus, timeout: AppLinkClient.statusTimeout) {
+            case .success(let response): return printed(LidView.from(.success(response)), code: 0)
+            case .failure(let error): return CLIResult(out: "", err: error.message + "\n", code: 1)
+            }
+        case .off where !yes:
+            return CLIResult(out: "", err: """
+                \(LidScreen.warningTitle)
+                \(LidScreen.warningText)
+                Run workdeck lid off --yes to turn it off.
+
+                """, code: 1)
+        case let change:
+            let on = change == .on
+            switch link.send(on ? .lidOn : .lidOff, timeout: AppLinkClient.lidTimeout) {
+            case .success(let response): return printed(LidView.from(.success(response)), code: 0)
+            case .failure(.notRunning): return CLIResult(out: "", err: AppLinkError.notRunning.message + "\n", code: 1)
+            case .failure(let error):
+                // The state after a request that failed midway, so nothing is claimed about what did not change.
+                var result = CLIResult(out: "", err: error.message + "\n", code: 1)
+                if case .success(let response) = link.send(.lidStatus, timeout: AppLinkClient.statusTimeout),
+                   response.lid != nil {
+                    result.out = printed(LidView.from(.success(response)), code: 1).out
+                }
+                return result
+            }
+        }
+    }
+
+    private static func printed(_ view: LidView, code: Int32) -> CLIResult {
+        CLIResult(out: LidScreen.plainLines(view).joined(separator: "\n") + "\n", err: "", code: code)
+    }
+}

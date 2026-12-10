@@ -65,6 +65,8 @@ enum CLIRunner {
                                        launcher: launcher, appLink: appLink, streams: streams)
         case .success(.attach(let id)):
             return CLIResume.attach(id: id, environment: environment, launcher: launcher, appLink: appLink, streams: streams)
+        case .success(.lid(let action, let yes)):
+            return CLILid.run(action, yes: yes, environment: environment, appLink: appLink)
         case .success(.limits):
             let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)

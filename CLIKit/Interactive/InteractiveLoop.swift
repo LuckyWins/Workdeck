@@ -8,6 +8,7 @@ final class InteractiveLoop {
     private static let sessionsPeriod: Duration = .seconds(2)
     private static let limitsPeriod: Duration = .seconds(10)
     private static let chatsPeriod: Duration = .seconds(30)
+    private static let lidPeriod: Duration = .seconds(5)
     /// How long a lone Escape waits for the rest of a key's sequence: long enough for one sent over a slow SSH link.
     static let escapeWait: DispatchTimeInterval = .milliseconds(100)
 
@@ -18,6 +19,10 @@ final class InteractiveLoop {
     private let dataSource = InteractiveDataSource()
     private var isLoadingTmux = false
     private var isTmuxReloadPending = false
+    private var isLoadingLid = false
+    /// Counts the effects run: an answer read before one changed the switch is stale and dropped.
+    private var lidGeneration = 0
+    private var lidLoadedAt = ContinuousClock.now
     private let effects: EffectRunner
     private let colorMode: ColorMode
 
@@ -175,6 +180,11 @@ final class InteractiveLoop {
                     quit()
                     return
                 }
+                if effect == .loadLid {
+                    // Read in the background: the screen shows at once and keys keep working while the app answers.
+                    reloadLid()
+                    continue
+                }
                 if effect.runsClaude {
                     // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read
                     // with ⏎ and waiting for the rest of its sequence included.
@@ -194,6 +204,7 @@ final class InteractiveLoop {
 
     private func run(_ effect: InteractiveEffect) async {
         isRunningEffect = true
+        lidGeneration += 1
         // The effect works on copies: other handlers may run while it waits, and must not see a half-changed state.
         var state = self.state
         var renderer = self.renderer
@@ -248,6 +259,9 @@ final class InteractiveLoop {
             loaded.chats = now
             reloadChats()
         }
+        if state.screen == .lid || state.screen == .confirmLidOff, now - lidLoadedAt >= Self.lidPeriod {
+            reloadLid()
+        }
         if isWorking {
             state.spinnerFrame += 1
         }
@@ -296,6 +310,26 @@ final class InteractiveLoop {
             guard !isRunningEffect, !isFinished, names != state.data.tmuxSessions else { return }
             var data = state.data
             data.tmuxSessions = names
+            InteractiveModel.replaceData(data, &state)
+            redraw()
+        }
+    }
+
+    /// Asks the app about Closed-Lid Mode off the main actor, one request at a time, so an app that does not answer never
+    /// freezes the view. The answer is dropped while an effect runs, after one ran since the request started (it may have
+    /// changed the switch), or once the view is finished.
+    private func reloadLid() {
+        guard !isLoadingLid else { return }
+        isLoadingLid = true
+        lidLoadedAt = ContinuousClock.now
+        let generation = lidGeneration
+        Task {
+            let view = await effects.lidView()
+            isLoadingLid = false
+            lidLoadedAt = ContinuousClock.now
+            guard !isRunningEffect, !isFinished, generation == lidGeneration, view != state.data.lid else { return }
+            var data = state.data
+            data.lid = view
             InteractiveModel.replaceData(data, &state)
             redraw()
         }

@@ -24,6 +24,8 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     /// The names (chat IDs) of the sessions in Workdeck's tmux (`TmuxRunner.sessions`); empty when tmux is missing or
     /// no server runs.
     var tmuxSessions: Set<String> = []
+    /// What the app said about Closed-Lid Mode; `nil` until `/lid` has asked.
+    var lid: LidView?
     /// Whether the view runs over SSH (`CLIEnvironment.isSSH`).
     var isSSH = false
 

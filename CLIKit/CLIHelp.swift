@@ -13,6 +13,7 @@ nonisolated enum CLIHelp {
           workdeck resume ID [--as NAME] [--here] [--force]
           workdeck new FOLDER [--as NAME] [--here]
           workdeck attach ID
+          workdeck lid [on|off|status] [--yes]
 
           --here   run in this terminal instead of tmux
 

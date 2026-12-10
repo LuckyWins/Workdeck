@@ -80,6 +80,15 @@ final class EffectRunner {
         case .installTmux:
             state.isLaunching = false
             keepsTerminal = installTmux(state: &state, renderer: &renderer)
+        case .loadLid:
+            // The app is only read: nothing else is reloaded.
+            state.data.lid = await appLink.lidStatus()
+            return Outcome()
+        case .setLid(let on):
+            let result = await appLink.setLid(on)
+            state.data.lid = result.view
+            state.message = result.error.map { StyledLine($0, .error) }
+            return Outcome()
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -97,6 +106,7 @@ final class EffectRunner {
         // The tmux sessions are listed by the loop, which lists them again once the effect is over.
         var loaded = await dataSource.load(environment)
         loaded.tmuxSessions = state.data.tmuxSessions
+        loaded.lid = state.data.lid
         InteractiveModel.replaceData(loaded, &state)
         if ranClaude { InteractiveModel.returnHome(&state) }
         // Keys typed while the view waited for the app or tmux were meant for the chat, a second ⏎ among them: none
@@ -105,12 +115,19 @@ final class EffectRunner {
         return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: refused)
     }
 
+    /// Asks the app about Closed-Lid Mode, off the main actor when the link is the real one.
+    func lidView() async -> LidView {
+        await appLink.lidStatus()
+    }
+
     /// The message line the view draws before running `effect`, when it may wait seconds for the app or tmux.
     nonisolated static func notice(before effect: InteractiveEffect) -> StyledLine? {
         switch effect {
         case .continueChat(_, _, here: false), .newChat(_, _, here: false):
             StyledLine("Starting the chat in Workdeck's tmux…", .dim)
         case .attach: StyledLine("Attaching…", .dim)
+        // The request can take up to ~30 s with the view waiting (the app waits for the switch, then applies).
+        case .setLid(let on): StyledLine("Turning Closed-Lid Mode \(on ? "on" : "off")…", .dim)
         default: nil
         }
     }

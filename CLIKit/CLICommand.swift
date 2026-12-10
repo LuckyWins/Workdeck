@@ -12,6 +12,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
     case new(folder: String, account: String?, here: Bool)
     /// Attach to the chat with this ID in Workdeck's tmux.
     case attach(id: String)
+    /// Closed-Lid Mode through the running app; `yes` confirms turning it off.
+    case lid(LidAction?, yes: Bool)
 
     /// `arguments` without the program name. The first one names the command; the rest are its options.
     static func parse(_ arguments: [String]) -> Result<CLICommand, CLIUsageError> {
@@ -32,6 +34,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return parseLaunch(options, command: name, operand: "a folder", allowsForce: false)
         case "attach":
             return parseAttach(options)
+        case "lid":
+            return parseLid(options)
         default:
             if name.hasPrefix("-") {
                 return .failure(CLIUsageError(message: "Unknown option \"\(name)\". See workdeck --help."))
@@ -118,6 +122,24 @@ nonisolated enum CLICommand: Equatable, Sendable {
         }
         guard let id else { return .failure(CLIUsageError(message: "attach needs a chat ID.")) }
         return .success(.attach(id: id))
+    }
+
+    /// `lid [on|off|status] [--yes]`.
+    private static func parseLid(_ options: [String]) -> Result<CLICommand, CLIUsageError> {
+        var action: LidAction?
+        var yes = false
+        for option in options {
+            switch option {
+            case "--yes": yes = true
+            case "on", "off", "status":
+                guard action == nil else { return .failure(unknownArgument(option, command: "lid")) }
+                action = option == "on" ? .on : (option == "off" ? .off : .status)
+            default:
+                if isHelp(option) { return .success(.help) }
+                return .failure(unknownArgument(option, command: "lid"))
+            }
+        }
+        return .success(.lid(action, yes: yes))
     }
 
     private static func isHelp(_ option: String) -> Bool {

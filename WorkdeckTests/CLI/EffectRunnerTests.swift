@@ -121,6 +121,38 @@ struct EffectRunnerTests {
         ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(instance, in: project, resuming: id)))
     }
 
+    private func lidReport(isOn: Bool) -> LidReport {
+        LidReport(isActive: isOn, isWanted: isOn, needsApproval: false, unavailable: nil, onBattery: false, batteryPercent: nil,
+                  threshold: 20, thermal: "nominal", notice: nil)
+    }
+
+    /// The switch's effects only ask the app: no chat scan, the other data stays, `ensure-app` is never called.
+    @Test func settingTheLidAsksTheAppAndKeepsTheData() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        let chats = state.data.chats
+        link.answer = .success(AppLinkResponse(lid: lidReport(isOn: true)))
+        await perform(.setLid(true), &state)
+        #expect(state.data.lid == .report(lidReport(isOn: true)))
+        #expect(state.data.chats == chats)
+        #expect(state.message == nil)
+        #expect(link.timeline.events == ["lid-on"])
+        await perform(.loadLid, &state)
+        #expect(link.timeline.events == ["lid-on", "lid-status"])
+    }
+
+    @Test func aFailedSwitchShowsTheMessageAndTheState() async throws {
+        var state = await loadedState()
+        link.respond = { request in
+            request == .lidOff ? .failure(.failed("Closed-Lid Mode is changing right now. Try again in a moment."))
+                : .success(AppLinkResponse(lid: self.lidReport(isOn: true)))
+        }
+        await perform(.setLid(false), &state)
+        #expect(state.message == StyledLine("Closed-Lid Mode is changing right now. Try again in a moment.", .error))
+        #expect(state.data.lid == .report(lidReport(isOn: true)))
+        #expect(link.timeline.events == ["lid-off", "lid-status"])
+    }
+
     @Test func continuingWithTheOwnerRunsClaudeHereAndReloads() async throws {
         var state = await loadedState()
         let chat = try #require(state.data.chats.first)

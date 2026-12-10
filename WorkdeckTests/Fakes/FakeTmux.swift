@@ -182,6 +182,8 @@ final class FakeAppLinking: AppLinking {
     var answer: Result<AppLinkResponse, AppLinkError> = .success(AppLinkResponse())
     /// What happens while the app is being reached, such as keys typed meanwhile.
     var whileWaiting: () -> Void = {}
+    /// Answers a request itself when set, e.g. a status before a change and another after.
+    var respond: ((AppLinkRequest) -> Result<AppLinkResponse, AppLinkError>)?
 
     init(timeline: TmuxTimeline) {
         self.timeline = timeline
@@ -195,7 +197,7 @@ final class FakeAppLinking: AppLinking {
 
     func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
         timeline.record(request.rawValue)
-        return answer
+        return respond?(request) ?? answer
     }
 }
 
