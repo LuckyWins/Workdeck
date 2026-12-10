@@ -161,6 +161,9 @@ nonisolated final class TmuxServerStarter: Sendable {
             return "Couldn't start Workdeck's tmux."
         }
         var serverEnvironment = WorkdeckTmux.environment(environment)
+        // The app's launch context (bundle ID, XPC service) would make the server look like a part of the app.
+        serverEnvironment["__CFBundleIdentifier"] = nil
+        serverEnvironment["XPC_SERVICE_NAME"] = nil
         if serverEnvironment["LANG"] == nil { serverEnvironment["LANG"] = "en_US.UTF-8" }
         let arguments = WorkdeckTmux.startServerArguments(tmux, configuration: configuration)
         return runner.run(arguments, environment: serverEnvironment) == 0 ? nil : "Couldn't start Workdeck's tmux."

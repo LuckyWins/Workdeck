@@ -38,7 +38,7 @@ struct CLIEnvironment {
     var parentPID: @Sendable (Int32) -> Int32?
     /// The tmux binary (`WorkdeckTmux.binary`); `nil` when tmux is not installed.
     var tmux: URL?
-    /// Runs the short tmux calls (`TmuxRunner.runProcess`); tests answer in memory.
+    /// Runs the short tmux calls (`TmuxSessions.runProcess`); tests answer in memory.
     var tmuxCall: TmuxCall
     /// Whether a path is an executable file: where tmux and Homebrew are looked for. Tests answer in memory.
     var isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
@@ -77,7 +77,7 @@ struct CLIEnvironment {
             openApp: openApp,
             parentPID: CodexProcess.parentPID,
             tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }),
-            tmuxCall: TmuxRunner.runProcess
+            tmuxCall: TmuxSessions.runProcess
         )
     }
 

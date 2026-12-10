@@ -99,6 +99,20 @@ nonisolated enum WorkdeckTmux {
         }
     }
 
+    /// One line per client attached to the server: its terminal device and its session's name, a tab between them.
+    static let listClients = ["list-clients", "-F", "#{client_tty}\t#{session_name}"]
+
+    /// `listClients`' lines, one `TmuxClient` each; a line without a tab or with an empty part is dropped.
+    static func clients(fromList output: String) -> [TmuxClient] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            guard let tab = line.firstIndex(of: "\t") else { return nil }
+            let tty = String(line[..<tab])
+            let name = String(line[line.index(after: tab)..<line.endIndex])
+            guard !tty.isEmpty, !name.isEmpty else { return nil }
+            return TmuxClient(tty: tty, sessionName: name)
+        }
+    }
+
     /// The session one of whose panes runs the process `pid`: the pane's process is `pid` itself, or `pid`'s parent
     /// (`claude` started by the pane's login zsh without `exec`). By process, not by name: `/clear` gives a chat a new session ID
     /// while its tmux session keeps the old name. `parent` is asked only when no pane runs `pid` itself.
@@ -127,4 +141,10 @@ nonisolated struct TmuxSession: Equatable, Sendable {
     var name: String
     /// `nil` when tmux gave none that reads as a PID.
     var panePID: Int32?
+}
+
+/// A client attached to Workdeck's tmux: the terminal device it draws on and the session it shows.
+nonisolated struct TmuxClient: Equatable, Sendable {
+    var tty: String
+    var sessionName: String
 }

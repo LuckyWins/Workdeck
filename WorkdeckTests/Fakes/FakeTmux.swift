@@ -3,7 +3,7 @@ import Foundation
 
 /// Workdeck's tmux for tests, never a real one. In memory (the default), `call` answers without starting a process,
 /// so a test on the main actor never waits on one. With `script: true`, `binary` is a `/bin/sh` script in a temporary
-/// folder doing the same through real child processes (`call` is `TmuxRunner.runProcess`), for the few tests of that
+/// folder doing the same through real child processes (`call` is `TmuxSessions.runProcess`), for the few tests of that
 /// path. Either way it records each call's arguments and answers `list-panes` with a line per pane of `sessions`: the
 /// first pane's process from `panePIDs` (none when absent), then a line for each of `morePanes` (exit 1, as with no
 /// server, while `sessions` is `nil`), and `new-session` with success unless `failsNewSession`.
@@ -105,7 +105,7 @@ final class FakeTmux: @unchecked Sendable {
 
     /// What `TmuxRunner` runs its short calls with.
     var call: TmuxCall {
-        guard folder == nil else { return TmuxRunner.runProcess }
+        guard folder == nil else { return TmuxSessions.runProcess }
         return { [self] arguments in answer(arguments) }
     }
 

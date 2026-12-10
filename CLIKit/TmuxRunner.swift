@@ -16,16 +16,6 @@ extension AppLinkClient: AppLinking {
     }
 }
 
-/// A short tmux call's exit status and standard output.
-nonisolated struct TmuxCallResult: Equatable, Sendable {
-    var status: Int32
-    var output: String
-}
-
-/// Runs a short tmux call (`list-panes`, `new-session`) to its end: `arguments[0]` is the executable. `nil` when it
-/// cannot start or does not end in time. `TmuxRunner.runProcess` runs a child process; tests answer in memory.
-typealias TmuxCall = @Sendable (_ arguments: [String]) -> TmuxCallResult?
-
 /// Why a chat could not be run in or attached from Workdeck's tmux; `message` is the view's message line and the
 /// commands' stderr.
 nonisolated enum TmuxRunError: Error, Equatable {
@@ -77,7 +67,7 @@ struct TmuxRunner {
     /// Said while the chat's session starts (`Wait.chat`); the view's notice too.
     nonisolated static let startingChat = "Starting the chat in Workdeck's tmux…"
     /// How long a short tmux call may take.
-    nonisolated static let callTimeout: Duration = .seconds(10)
+    nonisolated static let callTimeout: Duration = TmuxSessions.callTimeout
 
     let tmux: URL
     let client: any AppLinking
@@ -91,7 +81,7 @@ struct TmuxRunner {
     let output: (String) -> Void
 
     init(tmux: URL, client: any AppLinking, launcher: ClaudeLaunching, size: (columns: Int, rows: Int),
-         call: @escaping TmuxCall = TmuxRunner.runProcess, onWait: @escaping (Wait) -> Void = { _ in },
+         call: @escaping TmuxCall = TmuxSessions.runProcess, onWait: @escaping (Wait) -> Void = { _ in },
          output: @escaping (String) -> Void) {
         self.tmux = tmux
         self.client = client
@@ -167,12 +157,9 @@ struct TmuxRunner {
     /// named by its ID or the first free `<id>-N` among the sessions listed now, so it never joins one that runs; the
     /// server runs (`ensureServer`). Returns its name.
     func open(chatID id: String, directory: URL, command: [String]) -> Result<String, TmuxRunError> {
-        guard WorkdeckTmux.sessionName(forChat: id) != nil else { return .failure(.notStarted) }
-        let taken = Set((sessions() ?? []).map(\.name))
-        guard let name = WorkdeckTmux.newSessionName(forChat: id, taken: taken) else { return .failure(.notStarted) }
-        let create = WorkdeckTmux.newSession(name: name, directory: directory, columns: size.columns, rows: size.rows,
-                                             command: WorkdeckTmux.paneCommand(command))
-        return call(WorkdeckTmux.clientArguments(tmux, create))?.status == 0 ? .success(name) : .failure(.notStarted)
+        guard let name = TmuxSessions.open(baseName: id, directory: directory, columns: size.columns, rows: size.rows,
+                                           command: command, tmux: tmux, call: call) else { return .failure(.notStarted) }
+        return .success(name)
     }
 
     /// The panes in Workdeck's tmux, by session; `nil` when no server runs or tmux fails.
@@ -182,11 +169,8 @@ struct TmuxRunner {
 
     /// Every pane in Workdeck's tmux with its session's name; `nil` when no server runs or tmux fails. With the
     /// default `call` it waits for a short process, so callers that must not wait call it off the main actor.
-    nonisolated static func sessions(tmux: URL, call: TmuxCall = TmuxRunner.runProcess) -> [TmuxSession]? {
-        guard let result = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)), result.status == 0 else {
-            return nil
-        }
-        return WorkdeckTmux.sessions(fromList: result.output)
+    nonisolated static func sessions(tmux: URL, call: TmuxCall = TmuxSessions.runProcess) -> [TmuxSession]? {
+        TmuxSessions.panes(tmux: tmux, call: call)
     }
 
     /// The session to attach for `target` (`workdeck attach`). While a live session has that chat ID, only the tmux
@@ -207,66 +191,5 @@ struct TmuxRunner {
             return .failure(.noSession(target))
         }
         return .success(target)
-    }
-
-    // MARK: - Short calls
-
-    /// Runs `arguments` as a child process to its end with no input and standard error dropped (tmux's own errors
-    /// never land on the view or the commands' output); `nil` when it cannot start or does not end within
-    /// `callTimeout`. Waits on a semaphore, so no run loop turns meanwhile.
-    nonisolated static func runProcess(_ arguments: [String]) -> TmuxCallResult? {
-        guard let path = arguments.first else { return nil }
-        let process = Process()
-        process.executableURL = URL(filePath: path)
-        process.arguments = Array(arguments.dropFirst())
-        let pipe = Pipe()
-        process.standardInput = FileHandle.nullDevice
-        process.standardOutput = pipe
-        process.standardError = FileHandle.nullDevice
-        let ended = DispatchSemaphore(value: 0)
-        process.terminationHandler = { _ in ended.signal() }
-        do {
-            try process.run()
-        } catch {
-            return nil
-        }
-        // Read while it runs, so a long answer cannot fill the pipe and stall it.
-        let captured = CapturedOutput()
-        let reader = pipe.fileHandleForReading
-        DispatchQueue.global().async {
-            captured.finish(with: reader.readDataToEndOfFile())
-        }
-        if ended.wait(timeout: .now() + seconds(callTimeout)) == .timedOut {
-            process.terminate()
-            if ended.wait(timeout: .now() + 1) == .timedOut {
-                kill(process.processIdentifier, SIGKILL)
-            }
-            return nil
-        }
-        // The end of the output comes with the exit, unless something it started keeps the pipe open.
-        guard let output = captured.wait(seconds: 1) else { return nil }
-        return TmuxCallResult(status: process.terminationStatus, output: String(decoding: output, as: UTF8.self))
-    }
-
-    private nonisolated static func seconds(_ duration: Duration) -> Double {
-        let parts = duration.components
-        return Double(parts.seconds) + Double(parts.attoseconds) / 1e18
-    }
-}
-
-/// A short call's standard output, handed from the thread that reads it.
-private nonisolated final class CapturedOutput: @unchecked Sendable {
-    private let lock = NSLock()
-    private let done = DispatchSemaphore(value: 0)
-    private var data = Data()
-
-    func finish(with data: Data) {
-        lock.withLock { self.data = data }
-        done.signal()
-    }
-
-    func wait(seconds: Double) -> Data? {
-        guard done.wait(timeout: .now() + seconds) == .success else { return nil }
-        return lock.withLock { data }
     }
 }

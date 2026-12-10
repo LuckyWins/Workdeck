@@ -73,12 +73,15 @@ struct TmuxServerStarterTests {
         let support = makeSupport()
         defer { cleanUp(support) }
         let runner = RecordingRunner()
-        let base = ["TMUX": "x", "TMUX_TMPDIR": "/y", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"]
+        let base = ["TMUX": "x", "TMUX_TMPDIR": "/y", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8",
+                    "__CFBundleIdentifier": "com.appcreators.workdeck", "XPC_SERVICE_NAME": "z"]
         _ = TmuxServerStarter(supportDirectory: support, runner: runner, environment: base,
                               isExecutable: { _ in true }).start()
         let kept = runner.recorded.first?.environment
         #expect(kept?["TMUX"] == nil)
         #expect(kept?["TMUX_TMPDIR"] == nil)
+        #expect(kept?["__CFBundleIdentifier"] == nil)
+        #expect(kept?["XPC_SERVICE_NAME"] == nil)
         #expect(kept?["LANG"] == "de_DE.UTF-8")
 
         let missing = RecordingRunner()
