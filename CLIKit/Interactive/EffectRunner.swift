@@ -154,6 +154,8 @@ final class EffectRunner {
         }
         switch status {
         case nil: state.message = StyledLine("brew could not be started.", .error)
+        case 0? where environment.currentTmux() == nil:
+            state.message = StyledLine("brew finished, but tmux wasn't found on this Mac.", .error)
         case 0?: state.message = nil
         case let code?: state.message = StyledLine("brew install tmux ended with an error (status \(code)).", .error)
         }

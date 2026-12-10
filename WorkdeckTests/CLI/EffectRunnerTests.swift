@@ -518,6 +518,15 @@ struct EffectRunnerTests {
         #expect(state.message == StyledLine("brew install tmux ended with an error (status 1).", .error))
     }
 
+    /// brew ended well but tmux is still not where it is looked for: said, not silently ignored.
+    @Test func brewWithoutTmuxAfterwardsSaysSo() async {
+        var state = await loadedState()
+        var renderer = drawnRenderer()
+        await makeRunner(installed: Installed(["/opt/homebrew/bin/brew"])).perform(.installTmux, state: &state, renderer: &renderer)
+        #expect(state.message == StyledLine("brew finished, but tmux wasn't found on this Mac.", .error))
+        #expect(state.data.tmux == nil)
+    }
+
     @Test func withoutHomebrewSaysWhere() async {
         var state = await loadedState()
         var renderer = drawnRenderer()
