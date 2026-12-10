@@ -93,6 +93,11 @@ final class LidSleepController {
         settings.batteryThreshold
     }
 
+    /// The Mac's heat as the safeguard reads it; for the command's report.
+    var thermalState: ProcessInfo.ThermalState {
+        thermalMonitor.current
+    }
+
     /// The remembered choice: on until the user turns it off or a safeguard does (closed-lid persistence spec §3.1).
     var isWanted: Bool {
         settings.closedLidModeWanted

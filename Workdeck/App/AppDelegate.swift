@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = AppSettings()
@@ -239,8 +240,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // What a quit from the menu would also do, except restoring sleep.
             demo.stop()
             recap.save()
+            appLink?.stop()
         }
         Task { await lidSleep.refresh() }
+        startAppLink()
         instances.onAdded = { [unowned self] in claudeCode.instanceAdded($0) }
         instances.onRemoving = { [unowned self] in claudeCode.instanceRemoving($0) }
         claudeCode.onOpenChats = { [unowned self] sessionID in
@@ -294,9 +297,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keeps the SIGTERM handler alive (closed-lid persistence spec §3.4).
     private var restartSignal: (any DispatchSourceSignal)?
 
+    /// The `workdeck` command's socket into the app: Closed-Lid Mode and Workdeck's tmux server (CLI spec §7.3).
+    private var appLink: AppLinkServer?
+
+    private func startAppLink() {
+        let support = WorkdeckPaths.standard().supportDirectory
+        let starter = TmuxServerStarter(supportDirectory: support)
+        let handler = AppLinkHandler(
+            lid: lidSleep,
+            // Starting tmux waits for a process: never on the main actor.
+            tmux: { await Task.detached { starter.start() }.value }
+        )
+        let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
+        do {
+            try server.start()
+            appLink = server
+        } catch {
+            // The app goes on; only the command's Closed-Lid and tmux requests are unavailable. The reason is named
+            // without the error's text, which may hold the home folder's path.
+            let reason = (error as? AppLinkSocket.Failure).map { "\($0)" } ?? "folder"
+            WorkdeckLog.cli.error("socket did not start: \(reason, privacy: .public)")
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         demo.stop()
         recap.save()
+        appLink?.stop()
         lidSleep.prepareForTermination()
     }
 }

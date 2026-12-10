@@ -13,4 +13,6 @@ nonisolated enum WorkdeckLog {
     static let updates = Logger(subsystem: subsystem, category: "updates")
     /// Quick notes: counts and errors only, never a note's text or title.
     static let notes = Logger(subsystem: subsystem, category: "notes")
+    /// The `workdeck` command's socket into the app: request names and refusals only.
+    static let cli = Logger(subsystem: subsystem, category: "cli")
 }
