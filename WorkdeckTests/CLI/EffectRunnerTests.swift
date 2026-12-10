@@ -422,6 +422,16 @@ struct HereLauncherTests {
         #expect(HereLauncher.stopAction(signal: SIGSTOP, workdeckHoldsTerminal: false) == .suspendWith)
     }
 
+    /// After `bg` the shell holds the terminal, and so does a command of the user's that has just ended (its group's
+    /// ID with no process left, or `NO_PID`, 100000): `workdeck` then never takes it back.
+    @Test func whoHoldsTheTerminalAfterAStop() {
+        #expect(HereLauncher.holder(foregroundGroup: 500, ownGroup: 500, childGroup: 600) == .workdeck)
+        #expect(HereLauncher.holder(foregroundGroup: 600, ownGroup: 500, childGroup: 600) == .child)
+        #expect(HereLauncher.holder(foregroundGroup: 400, ownGroup: 500, childGroup: 600) == .shell)
+        #expect(HereLauncher.holder(foregroundGroup: 100000, ownGroup: 500, childGroup: 600) == .shell)
+        #expect(HereLauncher.holder(foregroundGroup: -1, ownGroup: 500, childGroup: -1) == .shell)
+    }
+
     /// A closed standard descriptor is not inherited, so the spawn does not fail with `EBADF`.
     @Test func closedDescriptorsAreNotInherited() throws {
         let file = open("/dev/null", O_RDONLY)

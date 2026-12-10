@@ -38,6 +38,9 @@ struct HereLauncher: ClaudeLaunching {
         guard let child = Self.spawn(path, arguments) else { return nil }
         var status: Int32 = 0
         var waited = true
+        // Who held the terminal when `workdeck` last continued after a stop: the shell after `bg`, until `workdeck`
+        // holds it again.
+        var holder = TerminalHolder.workdeck
         while true {
             if waitpid(child, &status, WUNTRACED) == -1 {
                 if errno == EINTR { continue }
@@ -48,11 +51,12 @@ struct HereLauncher: ClaudeLaunching {
             let holdsTerminal = tcgetpgrp(STDIN_FILENO) == getpgrp()
             if Self.stopAction(signal: Self.stopSignal(status), workdeckHoldsTerminal: holdsTerminal) == .continueInForeground,
                Self.continueInForeground(child) {
+                holder = .workdeck
                 continue
             }
-            Self.suspendWith(child)
+            holder = Self.suspendWith(child)
         }
-        if wasForeground, Self.childHoldsTerminal(child) {
+        if wasForeground, holder != .shell, Self.childHoldsTerminal(child) {
             Self.giveTerminal(to: ownGroup)
         }
         return waited ? Self.exitStatus(status) : nil
@@ -65,6 +69,24 @@ struct HereLauncher: ClaudeLaunching {
         /// Give the child the terminal and continue it: it stopped only because it touched the terminal while
         /// `workdeck`'s group held it (`bg`, then `fg`, brought `workdeck` back but not the child's own group).
         case continueInForeground
+    }
+
+    /// Who holds the terminal when `workdeck` continues after stopping with the child.
+    nonisolated enum TerminalHolder: Equatable {
+        /// `fg`, or the stop never happened.
+        case workdeck
+        /// The stop was discarded (no shell doing job control) and the child's group kept the terminal.
+        case child
+        /// `bg`: the user's shell, or a command it runs, holds it. A group that has just ended counts too, since only
+        /// the shell gives the terminal away while `workdeck` is stopped.
+        case shell
+    }
+
+    /// The holder from the terminal's foreground group when `workdeck` continues.
+    nonisolated static func holder(foregroundGroup: pid_t, ownGroup: pid_t, childGroup: pid_t) -> TerminalHolder {
+        if foregroundGroup == ownGroup { return .workdeck }
+        if childGroup > 0, foregroundGroup == childGroup { return .child }
+        return .shell
     }
 
     /// `SIGTTIN` or `SIGTTOU` while `workdeck` holds the terminal continues the child in the foreground, so a single
@@ -112,14 +134,16 @@ struct HereLauncher: ClaudeLaunching {
     /// user's shell takes the terminal, then continue the child once `workdeck` continues. Only `fg` (the terminal is
     /// `workdeck`'s again) hands the terminal to the child; after `bg` it stays with the shell, and the child stops
     /// again when it touches the terminal, which brings this back. Without a shell that does job control, the system
-    /// discards the stop and the child just continues.
-    private static func suspendWith(_ child: pid_t) {
+    /// discards the stop and the child just continues. Returns who held the terminal when `workdeck` continued.
+    private static func suspendWith(_ child: pid_t) -> TerminalHolder {
         let childGroup = getpgid(child)
         kill(0, SIGTSTP)
-        if childGroup > 0, tcgetpgrp(STDIN_FILENO) == getpgrp() {
+        let holder = Self.holder(foregroundGroup: tcgetpgrp(STDIN_FILENO), ownGroup: getpgrp(), childGroup: childGroup)
+        if childGroup > 0, holder == .workdeck {
             giveTerminal(to: childGroup)
         }
         kill(childGroup > 0 ? -childGroup : child, SIGCONT)
+        return holder
     }
 
     /// Hands the terminal to the child's own group and continues it; `false` when the child has no group of its own
@@ -135,7 +159,8 @@ struct HereLauncher: ClaudeLaunching {
 
     /// Whether the terminal is still the ended child's: its foreground group is the child's own (zsh names the group
     /// after itself, and it execs `claude` in the same process) or a group with no process left. When the user's shell
-    /// holds it (`workdeck` went on in the background after `bg`), `workdeck` must not take it.
+    /// holds it (`workdeck` went on in the background after `bg`), `workdeck` must not take it; `run` does not ask then,
+    /// since a command of the user's that has just ended also leaves a group with no process left.
     private static func childHoldsTerminal(_ child: pid_t) -> Bool {
         let group = tcgetpgrp(STDIN_FILENO)
         guard group > 0, group != getpgrp() else { return false }
