@@ -51,7 +51,7 @@ Press ⏎ on a chat to continue it in this terminal with the project's Default A
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on or off after a question; Esc leaves), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -71,11 +71,13 @@ The view fits any window: at 10 rows or 50 columns it drops the least important 
 
 A chat you start or continue from the view, or with `resume` and `new`, runs in Workdeck's own tmux server, so it keeps running when an SSH connection drops. The view attaches you to it; press **Ctrl-\** to detach and get Home back while the chat goes on. Home lists it under Live, and ⏎ on it attaches again. `workdeck attach ID` does the same from the command line. Workdeck's tmux is separate from yours: it does not read your `~/.tmux.conf` and never touches your own sessions.
 
-Over SSH a `claude` started in the SSH login is not logged in: macOS keeps the Keychain and some protected folders closed to SSH logins. That is why chats over SSH always run in Workdeck's tmux, which the app starts in your Mac's login session. If the app is not running, the command starts it with `open -g` (no window comes to the front). If nobody is logged in at the Mac's screen, it says so and asks you to log in there first.
+Over SSH a `claude` started in the SSH login is not logged in: macOS keeps the Keychain and some protected folders closed to SSH logins. That is why chats over SSH always run in Workdeck's tmux, which the app starts in your Mac's login session. If the app is not running, the command starts it with `open -g` (no window comes to the front). If nobody is logged in at the Mac's screen, it says `Workdeck's chats need someone logged in at this Mac's screen (or automatic login).` `workdeck lid` and `/lid` never start the app: they say `Workdeck isn't running on this Mac. Start it, then try again (open -a Workdeck).`
 
-`--here` (and the question the view asks before running a chat in this terminal) skips tmux. Over SSH it warns that `claude` may not find its login: run `security unlock-keychain` first, and turn on **Allow full disk access for remote users** in System Settings → General → Sharing → Remote Login if the folder is protected. If a connection drops, the `claude` run here ends with it; its chat is saved, and `workdeck resume ID` continues it.
+`--here` runs `claude` in this terminal instead of tmux. Over SSH it warns that `claude` may not find its login: run `security unlock-keychain` first, and turn on **Allow full disk access for remote users** in System Settings → General → Sharing → Remote Login if a folder is protected. A `claude` run here ends when the connection drops; its chat is saved, and `workdeck resume ID` continues it.
 
-When tmux is missing, the view says so and `i` installs it with Homebrew (the Run here question is offered meanwhile).
+Without tmux, `resume` and `new` at the Mac run `claude` in this terminal. Over SSH, without `--here`, they exit 1 and say that a chat there needs Workdeck's tmux: `brew install tmux`, or `--here` after `security unlock-keychain`.
+
+When tmux is missing, the view says so. Press `i` (with the filter empty) and it asks `Install tmux with Homebrew?` (`Runs: brew install tmux`, Install or Cancel), then runs `brew install tmux` in this terminal; without Homebrew it says `Install Homebrew from https://brew.sh, then run: brew install tmux`. Continuing or starting a chat while tmux is missing asks Run here, Install tmux first or Cancel; over SSH the question adds the two `security unlock-keychain` lines, with Install tmux first selected.
 
 ### The app link
 
@@ -169,7 +171,7 @@ Attaches this terminal to a chat running in Workdeck's tmux. Ctrl-\ detaches. Ex
 workdeck lid [on|off|status] [--yes]
 ```
 
-Closed-Lid Mode from the terminal, as in the popover. `status` (the default) prints whether it is on, the power source and the heat. `on` and `off` ask first; without `--yes` they print the question and exit 1 with nothing changed. Turning it off while the lid is closed makes the Mac sleep at once and drops an SSH connection.
+Closed-Lid Mode from the terminal, as in the popover. `status` (the default) prints whether it is on, the power source and the heat. `on` runs at once; `off` asks first, and without `--yes` it prints the question and exits 1 with nothing changed. Turning it off while the lid is closed makes the Mac sleep at once and drops an SSH connection.
 
 ```
 Closed-Lid Mode
