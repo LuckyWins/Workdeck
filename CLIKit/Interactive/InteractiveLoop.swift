@@ -248,7 +248,7 @@ final class InteractiveLoop {
         if now - loaded.sessions >= Self.sessionsPeriod {
             loaded.sessions = now
             var data = state.data
-            data.sessions = dataSource.sessions(environment)
+            dataSource.loadSessions(into: &data, environment)
             InteractiveModel.replaceData(data, &state)
             reloadTmux()
         }

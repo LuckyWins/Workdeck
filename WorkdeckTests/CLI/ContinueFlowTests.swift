@@ -300,10 +300,12 @@ struct ContinueFlowTests {
 
     @Test func openChatElsewhereKeepsTwoChoices() {
         var data = F.data()
-        data.tmuxSessions = ["some-other-chat"]
+        data.sessions[1].pid = 4242
+        // A session named by the chat's ID whose pane runs something else: not where the chat runs.
+        data.tmuxSessions = [TmuxSession(name: "chat-migrate", panePID: 999), TmuxSession(name: "some-other-chat", panePID: 777)]
         var state = F.state(data)
         press(.down, .down, .enter, in: &state)
-        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", inTmux: false)))
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", tmuxName: nil)))
         let lines = text(state)
         #expect(lines.contains { $0.contains("1. Continue anyway") })
         #expect(lines.contains { $0.contains("2. Cancel") })
@@ -312,7 +314,8 @@ struct ContinueFlowTests {
 
     @Test func openChatInTmuxOffersAttachFirst() throws {
         var data = F.data()
-        data.tmuxSessions = ["chat-migrate"]
+        data.sessions[1].pid = 4242
+        data.tmuxSessions = [TmuxSession(name: "chat-migrate", panePID: 4242)]
         data.tmux = URL(filePath: "/opt/homebrew/bin/tmux")
         func warned() -> InteractiveState {
             var state = F.state(data)
@@ -320,7 +323,7 @@ struct ContinueFlowTests {
             return state
         }
         var state = warned()
-        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", inTmux: true)))
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", tmuxName: "chat-migrate")))
         let lines = text(state)
         #expect(lines == [
             "╭──────────────────────────────────────────────────╮",
@@ -351,6 +354,19 @@ struct ContinueFlowTests {
             #expect(state.stack == [.home])
             #expect(!state.isLaunching)
         }
+    }
+
+    /// After `/clear` the chat runs in a tmux session named by the conversation before it; `claude` there is a child
+    /// of the pane's shell. The box attaches to that session.
+    @Test func afterClearTheBoxAttachesToTheSessionItRunsIn() {
+        var data = F.data()
+        data.sessions[1].pid = 4243
+        data.parentPIDs = [4243: 4242]
+        data.tmuxSessions = [TmuxSession(name: "chat-before-clear", panePID: 4242)]
+        var state = F.state(data)
+        press(.down, .down, .enter, in: &state)
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", tmuxName: "chat-before-clear")))
+        #expect(press(.character("1"), in: &state) == [.attach("chat-before-clear")])
     }
 
     @Test func pickedAccountIsWarnedAboutToo() {

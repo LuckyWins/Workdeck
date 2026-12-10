@@ -28,10 +28,14 @@ struct CLIEnvironment {
     var isSSH: Bool
     /// The `.app` that contains this executable, `nil` outside one.
     var appBundle: URL?
-    /// Whether this user is the one logged in at the Mac's screen.
-    var consoleUserIsMe: () -> Bool
+    /// Whether this user is the one logged in at the Mac's screen. `@Sendable`: the app link's client calls it on
+    /// whatever thread it runs on.
+    var consoleUserIsMe: @Sendable () -> Bool
     /// Starts the app in the background (`open -g`); whether `open` exited 0.
-    var openApp: (URL) -> Bool
+    var openApp: @Sendable (URL) -> Bool
+    /// A process's parent (`sysctl`), so a live session whose `claude` is a child of a tmux pane's shell is found in
+    /// Workdeck's tmux; `nil` when the process is gone. Tests answer in memory.
+    var parentPID: @Sendable (Int32) -> Int32?
     /// The tmux binary (`WorkdeckTmux.binary`); `nil` when tmux is not installed.
     var tmux: URL?
     /// Runs the short tmux calls (`TmuxRunner.runProcess`); tests answer in memory.
@@ -71,6 +75,7 @@ struct CLIEnvironment {
             appBundle: appBundle(ofExecutable: Bundle.main.executableURL),
             consoleUserIsMe: consoleUserIsMe,
             openApp: openApp,
+            parentPID: CodexProcess.parentPID,
             tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }),
             tmuxCall: TmuxRunner.runProcess
         )

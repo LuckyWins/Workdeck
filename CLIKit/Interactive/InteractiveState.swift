@@ -53,8 +53,11 @@ nonisolated struct Confirmation: Equatable, Sendable {
     var chat: ChatSummary
     var target: String
     var host: String
-    /// Whether the session is in Workdeck's tmux, where the box offers attaching first.
-    var inTmux = false
+    /// The session of Workdeck's tmux the live one runs in (`InteractiveData.tmuxName(for:)`), where the box offers
+    /// attaching first; `nil` outside it.
+    var tmuxName: String?
+
+    var inTmux: Bool { tmuxName != nil }
 }
 
 /// Where a screen under the top one was left, so going back returns there.
@@ -107,7 +110,7 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case continueChat(ChatSummary, String, here: Bool)
     /// A new chat in the folder with the account.
     case newChat(URL, String, here: Bool)
-    /// Attach to the session with this chat ID in Workdeck's tmux.
+    /// Attach to the session of Workdeck's tmux with this name (which is not always the chat's ID).
     case attach(String)
     case link(ChatSummary, String)
     case unlink(ChatSummary, String)

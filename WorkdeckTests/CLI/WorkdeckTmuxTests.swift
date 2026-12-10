@@ -73,7 +73,43 @@ struct WorkdeckTmuxTests {
         #expect(WorkdeckTmux.configuration == expected.joined(separator: "\n") + "\n")
     }
 
-    @Test func sessionNamesFromListOutput() {
-        #expect(WorkdeckTmux.sessionNames(fromList: "a\nb\n\n") == ["a", "b"])
+    /// Each session's name and its pane's process, a tab between them; a PID that does not read keeps the name.
+    @Test func sessionsFromListOutput() {
+        #expect(WorkdeckTmux.listSessions == ["list-sessions", "-F", "#{session_name}\t#{pane_pid}"])
+        #expect(WorkdeckTmux.sessions(fromList: "a\t101\nb\t202\n\n") == [
+            TmuxSession(name: "a", panePID: 101), TmuxSession(name: "b", panePID: 202),
+        ])
+        #expect(WorkdeckTmux.sessions(fromList: "a\t\nb\tx\nc\n\t7\n") == [
+            TmuxSession(name: "a"), TmuxSession(name: "b"), TmuxSession(name: "c"),
+        ])
+    }
+
+    /// A live session is in a tmux session when its process is the pane's, or its parent is (`claude` a child of the
+    /// pane's login zsh); never by name, and never without a PID.
+    @Test func aSessionIsFoundByItsPanesProcess() {
+        let listed = [TmuxSession(name: "old-id", panePID: 500), TmuxSession(name: "other", panePID: 600)]
+        var asked: [Int32] = []
+        let parents: [Int32: Int32] = [700: 600, 800: 1]
+        func name(_ pid: Int32?) -> String? {
+            WorkdeckTmux.sessionName(runningProcess: pid, parent: { asked.append($0); return parents[$0] }, in: listed)
+        }
+        #expect(name(500) == "old-id")
+        #expect(asked.isEmpty)
+        #expect(name(700) == "other")
+        #expect(name(800) == nil)
+        #expect(name(900) == nil)
+        #expect(name(nil) == nil)
+        #expect(asked == [700, 800, 900])
+        #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { _ in nil }, in: [TmuxSession(name: "x")]) == nil)
+    }
+
+    /// A new session takes the chat's ID while it is free, then the first free `<id>-N`; never an unsafe name.
+    @Test func newSessionNamesSkipTakenOnes() {
+        let id = "4f1e2d3c-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+        #expect(WorkdeckTmux.newSessionName(forChat: id, taken: ["other"]) == id)
+        #expect(WorkdeckTmux.newSessionName(forChat: id, taken: [id]) == id + "-2")
+        #expect(WorkdeckTmux.newSessionName(forChat: id, taken: [id, id + "-2", id + "-4"]) == id + "-3")
+        #expect(WorkdeckTmux.newSessionName(forChat: "a.b", taken: []) == nil)
+        #expect(WorkdeckTmux.sessionName(forChat: id + "-2") == id + "-2")
     }
 }

@@ -77,14 +77,18 @@ final class TmuxRunnerTests {
         #expect(TmuxRunner.detachLine == " Detach with Ctrl-\\ : the chat keeps running and stays in Live.")
     }
 
-    @Test func startAttachesWhenTheSessionRunsAlready() throws {
+    /// Opening never joins a session that runs: a taken name gives the first free `<id>-N`.
+    @Test func aTakenNameGetsTheNextFreeOne() throws {
         let rig = try Rig()
-        rig.tmux.sessions = [id, "other"]
+        rig.tmux.sessions = [id, id + "-2", "other"]
         let runner = rig.runner()
-        #expect(runner.openNewChat(id: id, in: folder, target: main) == .success(id))
-        #expect(runner.attach(name: id) == .success(0))
-        #expect(rig.timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "output " + TmuxRunner.detachLine, "launch"])
-        #expect(!rig.tmux.commands.contains("new-session"))
+        #expect(runner.openNewChat(id: id, in: folder, target: main) == .success(id + "-3"))
+        #expect(runner.attach(name: id + "-3") == .success(0))
+        #expect(rig.timeline.events == [
+            "ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session", "output " + TmuxRunner.detachLine, "launch",
+        ])
+        #expect(Array(try #require(rig.tmux.calls.last).prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", id + "-3"])
+        #expect(rig.launcher.launched == [rig.attachArguments(id + "-3")])
     }
 
     /// Review focus 1: a launch whose app link fails runs no tmux at all.
@@ -163,8 +167,8 @@ final class TmuxRunnerTests {
         let rig = try Rig()
         rig.tmux.sessions = ["a.b"]
         let runner = rig.runner()
-        #expect(failure(runner.open(name: "a.b", directory: folder, command: ["/bin/zsh"])) == .notStarted)
-        #expect(failure(runner.open(name: "a:b", directory: folder, command: ["/bin/zsh"])) == .notStarted)
+        #expect(runner.open(chatID: "a.b", directory: folder, command: ["/bin/zsh"]) == .failure(.notStarted))
+        #expect(runner.open(chatID: "a:b", directory: folder, command: ["/bin/zsh"]) == .failure(.notStarted))
         #expect(runner.openNewChat(id: "a b", in: folder, target: main) == .failure(.launch(.unsafeID)))
         #expect(failure(runner.checkSession("a.b")) == .noSession("a.b"))
         #expect(failure(runner.checkSession("x; rm -rf ~")) == .noSession("x; rm -rf ~"))
@@ -174,8 +178,31 @@ final class TmuxRunnerTests {
         #expect(rig.timeline.events.isEmpty)
     }
 
-    /// Through real child processes: the names, or `nil` without a server or a binary that runs.
-    @Test func sessionsAreTheServersNamesOrNilWithoutOne() throws {
+    /// `workdeck attach X`: the session running the live session with chat ID X (after `/clear` its tmux name is the
+    /// old ID), else the session named X, else none.
+    @Test func attachFindsAChatIDOrASessionName() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = ["old-id", "c2"]
+        rig.tmux.panePIDs = ["old-id": 500, "c2": 600]
+        let runner = rig.runner()
+        var cleared = ClaudeSession(id: "new-id", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        cleared.pid = 501
+        let parents: [Int32: Int32] = [501: 500]
+        func target(_ value: String) -> Result<String, TmuxRunError> {
+            runner.session(for: value, live: [cleared], parentPID: { parents[$0] })
+        }
+        #expect(target("new-id") == .success("old-id"))
+        #expect(target("c2") == .success("c2"))
+        #expect(target("old-id") == .success("old-id"))
+        #expect(target("c3") == .failure(.noSession("c3")))
+        #expect(target("a.b") == .failure(.noSession("a.b")))
+        rig.tmux.sessions = nil
+        #expect(target("new-id") == .failure(.noSession("new-id")))
+    }
+
+    /// Through real child processes: the sessions with their panes' processes, or `nil` without a server or a binary
+    /// that runs.
+    @Test func sessionsAreTheServersOrNilWithoutOne() throws {
         let rig = try Rig(script: true)
         rig.tmux.sessions = nil
         #expect(rig.runner().sessions() == nil)
@@ -183,8 +210,9 @@ final class TmuxRunnerTests {
         rig.tmux.sessions = []
         #expect(rig.runner().sessions() == [])
         rig.tmux.sessions = ["c1", "4f1e2d"]
-        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary) == ["c1", "4f1e2d"])
-        #expect(rig.tmux.calls.allSatisfy { $0 == ["-N", "-u", "-L", "workdeck", "list-sessions", "-F", "#{session_name}"] })
+        rig.tmux.panePIDs = ["c1": 4242]
+        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary) == [TmuxSession(name: "c1", panePID: 4242), TmuxSession(name: "4f1e2d")])
+        #expect(rig.tmux.calls.allSatisfy { $0 == ["-N", "-u", "-L", "workdeck", "list-sessions", "-F", "#{session_name}\t#{pane_pid}"] })
         #expect(TmuxRunner.sessions(tmux: rig.tmux.binary.deletingLastPathComponent().appending(path: "missing")) == nil)
     }
 }

@@ -4,14 +4,16 @@ import Foundation
 /// Workdeck's tmux for tests, never a real one. In memory (the default), `call` answers without starting a process,
 /// so a test on the main actor never waits on one. With `script: true`, `binary` is a `/bin/sh` script in a temporary
 /// folder doing the same through real child processes (`call` is `TmuxRunner.runProcess`), for the few tests of that
-/// path. Either way it records each call's arguments and answers `list-sessions` with `sessions` (exit 1, as with no
-/// server, while `nil`) and `new-session` with success unless `failsNewSession`.
+/// path. Either way it records each call's arguments and answers `list-sessions` with `sessions` and each one's pane
+/// process from `panePIDs` (none when absent; exit 1, as with no server, while `sessions` is `nil`) and `new-session`
+/// with success unless `failsNewSession`.
 final class FakeTmux: @unchecked Sendable {
     let binary: URL
     /// The script's folder, removed with the fake.
     private let folder: URL?
     private let lock = NSLock()
     private var storedSessions: [String]?
+    private var storedPanePIDs: [String: Int32] = [:]
     private var storedFails = false
     private var recorded: [[String]] = []
     private var storedOnCall: (@Sendable ([String]) -> Void)?
@@ -38,13 +40,32 @@ final class FakeTmux: @unchecked Sendable {
         get { lock.withLock { storedSessions } }
         set {
             lock.withLock { storedSessions = newValue }
-            guard let folder else { return }
-            let file = folder.appending(path: "sessions")
-            if let newValue {
-                try? Data(newValue.map { $0 + "\n" }.joined().utf8).write(to: file)
-            } else {
-                try? FileManager.default.removeItem(at: file)
-            }
+            writeSessionsFile()
+        }
+    }
+
+    /// The process of each session's pane, by name.
+    var panePIDs: [String: Int32] {
+        get { lock.withLock { storedPanePIDs } }
+        set {
+            lock.withLock { storedPanePIDs = newValue }
+            writeSessionsFile()
+        }
+    }
+
+    /// `list-sessions`' answer: `name<TAB>pane PID` per line, the PID empty when it has none.
+    private var listOutput: String? {
+        let (sessions, pids) = lock.withLock { (storedSessions, storedPanePIDs) }
+        return sessions.map { names in names.map { "\($0)\t\(pids[$0].map(String.init) ?? "")\n" }.joined() }
+    }
+
+    private func writeSessionsFile() {
+        guard let folder else { return }
+        let file = folder.appending(path: "sessions")
+        if let output = listOutput {
+            try? Data(output.utf8).write(to: file)
+        } else {
+            try? FileManager.default.removeItem(at: file)
         }
     }
 
@@ -98,8 +119,8 @@ final class FakeTmux: @unchecked Sendable {
         guard isClient, tmuxArguments.count > 4 else { return TmuxCallResult(status: 127, output: "") }
         switch tmuxArguments[4] {
         case "list-sessions":
-            guard let sessions else { return TmuxCallResult(status: 1, output: "") }
-            return TmuxCallResult(status: 0, output: sessions.map { $0 + "\n" }.joined())
+            guard let output = listOutput else { return TmuxCallResult(status: 1, output: "") }
+            return TmuxCallResult(status: 0, output: output)
         case "new-session":
             return TmuxCallResult(status: failsNewSession ? 1 : 0, output: "")
         default:

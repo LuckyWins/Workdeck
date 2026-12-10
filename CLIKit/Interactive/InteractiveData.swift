@@ -21,17 +21,21 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var chatsScanned = true
     /// The tmux binary (`CLIEnvironment.tmux`); `nil` when tmux is not installed.
     var tmux: URL?
-    /// The names (chat IDs) of the sessions in Workdeck's tmux (`TmuxRunner.sessions`); empty when tmux is missing or
-    /// no server runs.
-    var tmuxSessions: Set<String> = []
+    /// The sessions in Workdeck's tmux with their panes' processes (`TmuxRunner.sessions`); empty when tmux is missing
+    /// or no server runs.
+    var tmuxSessions: [TmuxSession] = []
+    /// Each live session's process → its parent (`CLIEnvironment.parentPID`), read with the sessions, for `tmuxName`.
+    var parentPIDs: [Int32: Int32] = [:]
     /// What the app said about Closed-Lid Mode; `nil` until `/lid` has asked.
     var lid: LidView?
     /// Whether the view runs over SSH (`CLIEnvironment.isSSH`).
     var isSSH = false
 
-    /// Whether `session` runs in Workdeck's tmux, where ⏎ attaches to it.
-    func isInWorkdecksTmux(_ session: ClaudeSession) -> Bool {
-        tmuxSessions.contains(session.id)
+    /// The name of the session of Workdeck's tmux that `session` runs in, where ⏎ attaches; `nil` outside it. By
+    /// process (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`): after `/clear` the chat's ID is new, the tmux
+    /// session's name is not.
+    func tmuxName(for session: ClaudeSession) -> String? {
+        WorkdeckTmux.sessionName(runningProcess: session.pid, parent: { parentPIDs[$0] }, in: tmuxSessions)
     }
 
     /// The project's Default Account while it names an instance; the view, `resume` and `new` all ask here.

@@ -303,11 +303,11 @@ final class InteractiveLoopTests {
         link.whileWaiting = { tmux.sessions = ["other", "made"] }
         let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
         let running = await start(loop)
-        await waitUntil { loop.state.data.tmuxSessions == ["other"] }
-        #expect(loop.state.data.tmuxSessions == ["other"])
+        await waitUntil { loop.state.data.tmuxSessions.map(\.name) == ["other"] }
+        #expect(loop.state.data.tmuxSessions.map(\.name) == ["other"])
         send("\r")
-        await waitUntil { loop.state.data.tmuxSessions == ["other", "made"] }
-        #expect(loop.state.data.tmuxSessions == ["other", "made"])
+        await waitUntil { loop.state.data.tmuxSessions.map(\.name) == ["other", "made"] }
+        #expect(loop.state.data.tmuxSessions.map(\.name) == ["other", "made"])
         send("\u{03}")
         #expect(await running.value == 0)
     }

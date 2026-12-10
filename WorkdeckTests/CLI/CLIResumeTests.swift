@@ -35,10 +35,11 @@ struct CLIResumeTests {
         try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-age)], ofItemAtPath: url.path)
     }
 
-    private func openElsewhere() {
+    /// A live session of the chat `id` whose `claude` is the process `pid`.
+    private func openElsewhere(_ id: String = "c1", pid: Int32 = 21) {
         let liveness = environment.liveness as! FakeLiveness
-        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 21; $0.cwd = project.path }, to: environment.sessionsDirectory)
-        liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: id) { $0.pid = pid; $0.cwd = project.path }, to: environment.sessionsDirectory)
+        liveness.startTimes[pid] = fixedNow.addingTimeInterval(-3600)
     }
 
     private func resume(_ id: String, as account: String? = nil, force: Bool = false) async -> CLIResult {
@@ -246,8 +247,9 @@ struct CLIResumeTests {
         run.launcher.status = 0
         let result = await run.resume("c1")
         #expect(result == CLIResult(out: "", err: "", code: 0))
+        // No live session: tmux is listed only to name the new session.
         #expect(run.timeline.events == [
-            "tmux list-sessions", "ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session",
+            "ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session",
             "out " + TmuxRunner.detachLine + "\n", "launch",
         ])
         let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
@@ -280,6 +282,7 @@ struct CLIResumeTests {
         openElsewhere()
         let run = try InTmux(environment)
         run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 21]
         run.launcher.status = 0
         let result = await run.resume("c1")
         #expect(result == CLIResult(out: "", err: "", code: 0))
@@ -287,6 +290,38 @@ struct CLIResumeTests {
         #expect(run.timeline.events == ["tmux list-sessions", "out " + TmuxRunner.detachLine + "\n", "launch"])
         #expect(run.launcher.launched == [run.attachArguments("c1")])
         #expect(!run.tmux.commands.contains("new-session"))
+    }
+
+    /// After `/clear` the live session has a new ID while its tmux session keeps the old name: resuming the new ID
+    /// attaches there, its `claude` being a child of the pane's shell.
+    @Test func resumeAttachesByProcessAfterClear() async throws {
+        openElsewhere("c2", pid: 31)
+        var run = try InTmux(environment)
+        run.environment.parentPID = { $0 == 31 ? 30 : nil }
+        run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 30]
+        let result = await run.resume("c2")
+        #expect(result == CLIResult(out: "", err: "", code: 0))
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+        #expect(!run.tmux.commands.contains("new-session"))
+    }
+
+    /// A session named by the chat's ID that runs another conversation (after `/clear`) is never joined: the chat
+    /// gets `<id>-2`.
+    @Test func resumeStartsANewSessionWhenTheNameRunsAnotherChat() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 30]
+        let result = await run.resume("c1")
+        #expect(result == CLIResult(out: "", err: "", code: 0))
+        #expect(Array(try #require(run.tmux.calls.last).prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1-2"])
+        #expect(run.launcher.launched == [run.attachArguments("c1-2")])
+
+        // Open in another window: still refused without `--force`, then a session of its own.
+        openElsewhere()
+        #expect(await run.resume("c1").code == 1)
+        _ = await run.resume("c1", force: true)
+        #expect(run.launcher.launched.last == run.attachArguments("c1-2"))
     }
 
     /// Open elsewhere, `--force`: a session of its own in Workdeck's tmux, attached.
@@ -302,8 +337,10 @@ struct CLIResumeTests {
 
     /// The tmux client's status is the exit code, an error's too.
     @Test func theTmuxClientsStatusIsTheExitCode() async throws {
+        openElsewhere()
         let run = try InTmux(environment)
         run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 21]
         run.launcher.status = 1
         #expect(await run.resume("c1") == CLIResult(out: "", err: "", code: 1))
         run.launcher.status = nil
@@ -341,7 +378,7 @@ struct CLIResumeTests {
         run.link.ensured = .failure(.nobodyLoggedIn)
         let result = await run.resume("c1", as: "work")
         #expect(result == CLIResult(out: "", err: "Workdeck's chats need someone logged in at this Mac's screen (or automatic login).\n", code: 1))
-        #expect(run.timeline.events == ["tmux list-sessions", "ensure-app"])
+        #expect(run.timeline.events == ["ensure-app"])
         #expect(run.launcher.launched.isEmpty)
         #expect(ChatLinkStore(defaults: environment.appDefaults).links.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: work.projectsDirectory.appending(path: "-project/c1.jsonl").path))
@@ -361,6 +398,18 @@ struct CLIResumeTests {
                                           appLink: run.link, streams: run.timeline.streams)
         #expect(unknown == CLIResult(out: "", err: "No chat \"nope\" is in Workdeck's tmux.\n", code: 1))
         #expect(run.launcher.launched.count == 1)
+    }
+
+    /// By chat ID: the tmux session its live session runs in, whatever that session's name.
+    @Test func attachByChatID() async throws {
+        openElsewhere("c2", pid: 31)
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 31]
+        let attached = await CLIRunner.run(["attach", "c2"], environment: run.environment, launcher: run.launcher,
+                                           appLink: run.link, streams: run.timeline.streams)
+        #expect(attached.code == 0)
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
 
     @Test func attachWithoutTmuxSaysSo() async {

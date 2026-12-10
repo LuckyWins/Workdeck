@@ -32,9 +32,9 @@ nonisolated enum TmuxRunError: Error, Equatable {
     case app(AppLinkError)
     /// The chat's own checks or its link refused it (`ChatLaunch`).
     case launch(ChatLaunchError)
-    /// No session of Workdeck's tmux has this chat's ID.
+    /// No session of Workdeck's tmux has this name or runs the chat with this ID.
     case noSession(String)
-    /// `new-session` failed, or the name is not a chat's ID.
+    /// `new-session` failed, or the chat's ID makes no session name.
     case notStarted
     /// The tmux client could not be started or waited for.
     case clientNotStarted
@@ -54,8 +54,9 @@ nonisolated enum TmuxRunError: Error, Equatable {
 /// comes before `attach(name:)` (`openChat`, `openNewChat`, `checkSession`), so the view hands the terminal over only
 /// to write the detach line and run the tmux client. The app starts the server (asked over its socket); every call
 /// here passes `-N` (`WorkdeckTmux.clientArguments`), so a server is never started from this process, and a failed
-/// app link runs no tmux and links nothing. Session names are chat IDs, never titles, and every folder and command
-/// stays a separate argument.
+/// app link runs no tmux and links nothing. Opening a chat always creates a session, named by the chat's ID or
+/// `<id>-2`, `<id>-3`… when that name is taken (`WorkdeckTmux.newSessionName`), never by a title; it never attaches
+/// to one that runs. Every folder and command stays a separate argument.
 struct TmuxRunner {
     /// Written before attaching (spec §5.5).
     nonisolated static let detachLine = " Detach with Ctrl-\\ : the chat keeps running and stays in Live."
@@ -83,12 +84,13 @@ struct TmuxRunner {
         self.output = output
     }
 
-    /// Continues `chat` with `target`, up to the attach: its ID must name a session and its folder exist, the app's
-    /// server must run, then the chat is linked into `target` when needed (`ChatLaunch.prepare`, so a refusal by the app
-    /// leaves no link) and its session created unless it runs already. Returns the session's name.
+    /// Continues `chat` with `target` in a session of its own, up to the attach: its ID must make a session name and
+    /// its folder exist, the app's server must run, then the chat is linked into `target` when needed
+    /// (`ChatLaunch.prepare`, so a refusal by the app leaves no link) and its session created, `<id>-2` and on while a
+    /// session has its ID. Returns the session's name.
     func openChat(_ chat: ChatSummary, target: ClaudeInstance, owner: ClaudeInstance,
                   linkStore: ChatLinkStore) -> Result<String, TmuxRunError> {
-        guard let name = WorkdeckTmux.sessionName(forChat: chat.id) else { return .failure(.launch(.unsafeID)) }
+        guard WorkdeckTmux.sessionName(forChat: chat.id) != nil else { return .failure(.launch(.unsafeID)) }
         let folder: URL
         switch ChatLaunch.folder(of: chat) {
         case .success(let url): folder = url
@@ -96,7 +98,7 @@ struct TmuxRunner {
         }
         if case .failure(let error) = ensureServer() { return .failure(error) }
         switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
-        case .success(let command): return open(name: name, directory: folder, command: command).map { name }
+        case .success(let command): return open(chatID: chat.id, directory: folder, command: command)
         case .failure(let error): return .failure(.launch(error))
         }
     }
@@ -110,12 +112,13 @@ struct TmuxRunner {
         case .failure(let error): return .failure(.launch(error))
         }
         if case .failure(let error) = ensureServer() { return .failure(error) }
-        return open(name: id, directory: folder, command: command).map { id }
+        return open(chatID: id, directory: folder, command: command)
     }
 
     /// Whether Workdeck's tmux has the session `name`: `noSession` when it has none or no server runs.
     func checkSession(_ name: String) -> Result<Void, TmuxRunError> {
-        guard WorkdeckTmux.sessionName(forChat: name) == name, sessions()?.contains(name) == true else {
+        guard WorkdeckTmux.sessionName(forChat: name) == name,
+              sessions()?.contains(where: { $0.name == name }) == true else {
             return .failure(.noSession(name))
         }
         return .success(())
@@ -143,28 +146,46 @@ struct TmuxRunner {
         }
     }
 
-    /// Creates the session `name` running `command` in `directory` unless one with that name runs already; the server
-    /// runs (`ensureServer`).
-    func open(name: String, directory: URL, command: [String]) -> Result<Void, TmuxRunError> {
-        guard WorkdeckTmux.sessionName(forChat: name) == name else { return .failure(.notStarted) }
-        if sessions()?.contains(name) == true { return .success(()) }
+    /// Creates a session for the chat `id` running `command` in `directory`, named by its ID or the first free
+    /// `<id>-N` among the sessions listed now, so it never joins one that runs; the server runs (`ensureServer`).
+    /// Returns its name.
+    func open(chatID id: String, directory: URL, command: [String]) -> Result<String, TmuxRunError> {
+        guard WorkdeckTmux.sessionName(forChat: id) != nil else { return .failure(.notStarted) }
+        let taken = Set((sessions() ?? []).map(\.name))
+        guard let name = WorkdeckTmux.newSessionName(forChat: id, taken: taken) else { return .failure(.notStarted) }
         let create = WorkdeckTmux.newSession(name: name, directory: directory, columns: size.columns, rows: size.rows,
                                              command: command)
-        return call(WorkdeckTmux.clientArguments(tmux, create))?.status == 0 ? .success(()) : .failure(.notStarted)
+        return call(WorkdeckTmux.clientArguments(tmux, create))?.status == 0 ? .success(name) : .failure(.notStarted)
     }
 
-    /// The names of the sessions in Workdeck's tmux; `nil` when no server runs or tmux fails.
-    func sessions() -> Set<String>? {
+    /// The sessions in Workdeck's tmux; `nil` when no server runs or tmux fails.
+    func sessions() -> [TmuxSession]? {
         Self.sessions(tmux: tmux, call: call)
     }
 
-    /// The names of the sessions in Workdeck's tmux; `nil` when no server runs or tmux fails. With the default `call`
-    /// it waits for a short process, so callers that must not wait call it off the main actor.
-    nonisolated static func sessions(tmux: URL, call: TmuxCall = TmuxRunner.runProcess) -> Set<String>? {
+    /// The sessions in Workdeck's tmux with their panes' processes; `nil` when no server runs or tmux fails. With the
+    /// default `call` it waits for a short process, so callers that must not wait call it off the main actor.
+    nonisolated static func sessions(tmux: URL, call: TmuxCall = TmuxRunner.runProcess) -> [TmuxSession]? {
         guard let result = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)), result.status == 0 else {
             return nil
         }
-        return WorkdeckTmux.sessionNames(fromList: result.output)
+        return WorkdeckTmux.sessions(fromList: result.output)
+    }
+
+    /// The session to attach for `target` (`workdeck attach`): the one running the live session with that chat ID
+    /// (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`), else the session named `target`; `noSession` without
+    /// either.
+    func session(for target: String, live: [ClaudeSession], parentPID: (Int32) -> Int32?) -> Result<String, TmuxRunError> {
+        guard let listed = sessions() else { return .failure(.noSession(target)) }
+        for session in live where session.id == target {
+            if let name = WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: listed) {
+                return .success(name)
+            }
+        }
+        guard WorkdeckTmux.sessionName(forChat: target) == target, listed.contains(where: { $0.name == target }) else {
+            return .failure(.noSession(target))
+        }
+        return .success(target)
     }
 
     // MARK: - Short calls

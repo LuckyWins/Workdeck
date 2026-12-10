@@ -185,16 +185,31 @@ struct InteractiveModelTests {
 
     @Test func enterOnALiveRowInWorkdecksTmuxAttaches() {
         var data = F.data()
-        data.tmuxSessions = ["chat-migrate"]
+        data.sessions[1].pid = 4242
+        data.tmuxSessions = [TmuxSession(name: "chat-migrate", panePID: 4242)]
         var state = F.state(data)
         state.selection = 1
         #expect(press(.enter, in: &state) == [.attach("chat-migrate")])
         #expect(state.stack == [.home])
     }
 
+    /// After `/clear` the live session's ID is new while its tmux session keeps the old name: ⏎ attaches to that
+    /// name, found by the pane's process (here `claude`'s parent, the pane's shell).
+    @Test func enterOnALiveRowAttachesAfterClear() {
+        var data = F.data()
+        data.sessions[1].pid = 4243
+        data.parentPIDs = [4243: 4242]
+        data.tmuxSessions = [TmuxSession(name: "chat-before-clear", panePID: 4242)]
+        var state = F.state(data)
+        state.selection = 1
+        #expect(press(.enter, in: &state) == [.attach("chat-before-clear")])
+    }
+
+    /// A tmux session named by the live session's ID whose pane runs another process is not where it runs.
     @Test func enterOnAnyOtherLiveRowShowsTheNote() {
         var data = F.data()
-        data.tmuxSessions = ["chat-migrate"]
+        data.sessions[0].pid = 100
+        data.tmuxSessions = [TmuxSession(name: "chat-migrate", panePID: 4242), TmuxSession(name: "s-workdeck", panePID: 200)]
         var state = F.state(data)
         state.selection = 0
         #expect(press(.enter, in: &state) == [])

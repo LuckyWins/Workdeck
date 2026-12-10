@@ -15,9 +15,9 @@ nonisolated enum ContinueFlow {
             return []
         }
         if let session = state.data.sessions.first(where: { $0.id == chat.id }) {
-            let inTmux = state.data.isInWorkdecksTmux(session)
+            let tmuxName = state.data.tmuxName(for: session)
             InteractiveModel.push(
-                .confirm(Confirmation(chat: chat, target: target, host: session.hostName, inTmux: inTmux)), &state
+                .confirm(Confirmation(chat: chat, target: target, host: session.hostName, tmuxName: tmuxName)), &state
             )
             return []
         }

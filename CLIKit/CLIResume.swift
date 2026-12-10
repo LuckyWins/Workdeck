@@ -15,9 +15,12 @@ enum CLIResume {
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
-        // A chat running in Workdeck's tmux is attached to, open or not: starting it again would write to it from two
-        // places. Asked before the chats are read, so a new chat that has no transcript yet is found too.
-        if let tmux, let name = WorkdeckTmux.sessionName(forChat: id), tmux.sessions()?.contains(name) == true {
+        let live = CLISessions.live(in: environment)
+        // A chat whose live session runs in Workdeck's tmux is attached to: starting it again would write to it from
+        // two places. Matched by the pane's process, not the name, which `/clear` leaves on another conversation.
+        // Asked before the chats are read, so a new chat that has no transcript yet is found too.
+        if let tmux, let session = live.first(where: { $0.id == id && $0.pid != nil }), let listed = tmux.sessions(),
+           let name = WorkdeckTmux.sessionName(runningProcess: session.pid, parent: environment.parentPID, in: listed) {
             return finished(tmux.attach(name: name))
         }
         let links = ChatLinkStore(defaults: environment.appDefaults)
@@ -27,7 +30,7 @@ enum CLIResume {
             ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
-        if !force, let session = CLISessions.live(in: environment).first(where: { $0.id == chat.id }) {
+        if !force, let session = live.first(where: { $0.id == chat.id }) {
             // A title is display-only: shown on a terminal, never in piped output.
             let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
             return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
@@ -82,14 +85,17 @@ enum CLIResume {
         return refusal(sshWithoutTmux)
     }
 
-    /// `workdeck attach ID`: the chat with this ID in Workdeck's tmux, in this terminal.
+    /// `workdeck attach ID`: the chat with this ID running in Workdeck's tmux, or the session of that name, in this
+    /// terminal.
     static func attach(id: String, environment: CLIEnvironment, launcher: ClaudeLaunching,
                        appLink: (any AppLinking)? = nil, streams: CLIStreams = .standard) -> CLIResult {
         guard let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) else {
             return refusal(TmuxRunner.notInstalled)
         }
-        if case .failure(let error) = tmux.checkSession(id) { return refusal(error.message) }
-        return finished(tmux.attach(name: id))
+        switch tmux.session(for: id, live: CLISessions.live(in: environment), parentPID: environment.parentPID) {
+        case .success(let name): return finished(tmux.attach(name: name))
+        case .failure(let error): return refusal(error.message)
+        }
     }
 
     /// A runner for Workdeck's tmux whose detach line goes to stdout at once; `nil` without tmux.

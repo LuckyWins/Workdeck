@@ -4,8 +4,8 @@ import Testing
 
 @MainActor
 extension CLIEnvironment {
-    /// Every folder inside a fresh temporary home, none of them created; nothing alive, `fixedNow`, a terminal
-    /// with 256 colors on a Mac named `mac-mini`, without tmux.
+    /// Every folder inside a fresh temporary home, none of them created; nothing alive, no process parents,
+    /// `fixedNow`, a terminal with 256 colors on a Mac named `mac-mini`, without tmux.
     static func test() -> CLIEnvironment {
         let home = makeTemporaryDirectory()
         let support = home.appending(path: "Library/Application Support/Workdeck")
@@ -26,6 +26,8 @@ extension CLIEnvironment {
             appBundle: nil,
             consoleUserIsMe: { true },
             openApp: { _ in false },
+            // No process's parent is read: a test that needs one answers it.
+            parentPID: { _ in nil },
             tmux: nil,
             // A test that sets `tmux` sets this too (`FakeTmux.call`): no tmux process runs by accident.
             tmuxCall: { arguments in

@@ -543,6 +543,24 @@ struct EffectRunnerTests {
         #expect(state.stack == [.home])
     }
 
+    /// Continue anyway on a chat that runs in Workdeck's tmux: a separate session (`c1-2`), never the one that runs,
+    /// and the link into the other account is made for it alone. Attaching instead links nothing.
+    @Test func continuingAnywayStartsASeparateSessionAndLinksOnlyThen() async throws {
+        tmux.sessions = ["c1"]
+        tmux.panePIDs = ["c1": 500]
+        var state = await loadedState()
+        await perform(.attach("c1"), &state, withTmux: true)
+        #expect(links.isEmpty)
+        #expect(launcher.launched == [attachArguments("c1")])
+
+        state.isLaunching = true
+        await perform(.continueChat(try #require(state.data.chats.first), "work", here: false), &state, withTmux: true)
+        let created = try #require(tmux.calls.last)
+        #expect(Array(created.prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1-2"])
+        #expect(links == ["work/c1"])
+        #expect(launcher.launched.last == attachArguments("c1-2"))
+    }
+
     /// The link into another account is made once the app's server runs, before the session starts `claude`.
     @Test func theLinkIsMadeBeforeTheSessionStarts() async throws {
         tmux.sessions = []
@@ -708,14 +726,28 @@ struct InteractiveDataSourceTests {
         #expect(await source.tmuxSessions(environment).isEmpty)
 
         environment.tmux = URL(filePath: "/opt/homebrew/bin/tmux")
-        environment.tmuxCall = { _ in TmuxCallResult(status: 0, output: "chat-a\nchat-b\n") }
-        #expect(await source.tmuxSessions(environment) == ["chat-a", "chat-b"])
+        environment.tmuxCall = { _ in TmuxCallResult(status: 0, output: "chat-a\t11\nchat-b\t12\n") }
+        #expect(await source.tmuxSessions(environment) == [TmuxSession(name: "chat-a", panePID: 11), TmuxSession(name: "chat-b", panePID: 12)])
 
         // No server running: tmux fails.
         environment.tmuxCall = { _ in TmuxCallResult(status: 1, output: "") }
         #expect(await source.tmuxSessions(environment).isEmpty)
         environment.tmuxCall = { _ in nil }
         #expect(await source.tmuxSessions(environment).isEmpty)
+    }
+
+    /// Each live session's process has its parent read with the sessions, for matching it to a tmux pane.
+    @Test func parentsAreReadWithTheSessions() {
+        var environment = CLIEnvironment.test()
+        environment.parentPID = { $0 == 21 ? 20 : nil }
+        let liveness = environment.liveness as! FakeLiveness
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 21 }, to: environment.sessionsDirectory)
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c2") { $0.pid = 31 }, to: environment.sessionsDirectory)
+        liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
+        liveness.startTimes[31] = fixedNow.addingTimeInterval(-3600)
+        let data = InteractiveDataSource().loadWithoutChats(environment)
+        #expect(Set(data.sessions.map(\.id)) == ["c1", "c2"])
+        #expect(data.parentPIDs == [21: 20])
     }
 
     /// The name before the first dot, without asking a resolver.

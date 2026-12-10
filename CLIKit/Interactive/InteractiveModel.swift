@@ -211,7 +211,7 @@ nonisolated enum InteractiveModel {
         case .enter:
             switch item {
             case .session(let session):
-                if state.data.isInWorkdecksTmux(session) { return [.attach(session.id)] }
+                if let name = state.data.tmuxName(for: session) { return [.attach(name)] }
                 push(.note(note(for: session)), &state)
             case .chat(let chat): return open(chat, &state)
             case nil: break
@@ -345,13 +345,14 @@ nonisolated enum InteractiveModel {
         return []
     }
 
-    /// Without tmux choice 0 continues anyway and the last cancels; in Workdeck's tmux choice 0 attaches first.
+    /// Without tmux choice 0 continues anyway and the last cancels; in Workdeck's tmux choice 0 attaches to the
+    /// session the chat runs in, and continuing anyway starts a separate one.
     private static func confirm(_ index: Int, _ confirmation: Confirmation, _ state: inout InteractiveState) -> [InteractiveEffect] {
         let choices = DialogScreens.confirmChoices(inTmux: confirmation.inTmux)
         guard choices.indices.contains(index) else { return [] }
         pop(&state)
-        if confirmation.inTmux {
-            if index == 0 { return [.attach(confirmation.chat.id)] }
+        if let name = confirmation.tmuxName {
+            if index == 0 { return [.attach(name)] }
             guard index == 1 else { return [] }
         } else {
             guard index == 0 else { return [] }

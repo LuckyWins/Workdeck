@@ -24,10 +24,9 @@ struct InteractiveDataSource {
 
     /// Everything but the chats, read at once without scanning a transcript, so the view shows before the scan ends.
     func loadWithoutChats(_ environment: CLIEnvironment) -> InteractiveData {
-        InteractiveData(
+        var data = InteractiveData(
             macName: environment.macName(),
             instances: ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances,
-            sessions: sessions(environment),
             limits: limits(environment),
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
             thresholds: thresholds(environment),
@@ -35,6 +34,8 @@ struct InteractiveDataSource {
             tmux: environment.currentTmux(),
             isSSH: environment.isSSH
         )
+        loadSessions(into: &data, environment)
+        return data
     }
 
     func chats(_ environment: CLIEnvironment) async -> Chats {
@@ -47,16 +48,27 @@ struct InteractiveDataSource {
         )
     }
 
-    func sessions(_ environment: CLIEnvironment) -> [ClaudeSession] {
-        CLISessions.live(in: environment)
+    /// The live sessions, and each one's parent process, which `InteractiveData.tmuxName(for:)` matches against the
+    /// tmux panes.
+    func loadSessions(into data: inout InteractiveData, _ environment: CLIEnvironment) {
+        data.sessions = CLISessions.live(in: environment)
+        var parents: [Int32: Int32] = [:]
+        for case let pid? in data.sessions.map(\.pid) where parents[pid] == nil {
+            parents[pid] = environment.parentPID(pid)
+        }
+        data.parentPIDs = parents
     }
 
-    /// The sessions in Workdeck's tmux, listed off the main actor (it spawns a process); empty when tmux is missing or
-    /// no server runs.
-    func tmuxSessions(_ environment: CLIEnvironment) async -> Set<String> {
+    /// The sessions in Workdeck's tmux, listed on a dispatch queue (it waits for a process, up to `callTimeout`, which
+    /// must not hold a thread of the cooperative pool); empty when tmux is missing or no server runs.
+    func tmuxSessions(_ environment: CLIEnvironment) async -> [TmuxSession] {
         guard let tmux = environment.currentTmux() else { return [] }
         let call = environment.tmuxCall
-        return await Task.detached { TmuxRunner.sessions(tmux: tmux, call: call) ?? [] }.value
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: TmuxRunner.sessions(tmux: tmux, call: call) ?? [])
+            }
+        }
     }
 
     func limits(_ environment: CLIEnvironment) -> [CLILimitsBlock] {

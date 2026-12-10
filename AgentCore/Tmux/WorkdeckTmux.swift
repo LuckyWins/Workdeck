@@ -52,6 +52,17 @@ nonisolated enum WorkdeckTmux {
         HookPayloadFilter.isSafeIdentifier(id) && !id.contains(".") && !id.contains(":") ? id : nil
     }
 
+    /// The name of a new session for the chat `id`: the ID while no session in `taken` has it, else the first free
+    /// `<id>-2`, `<id>-3`… (after `/clear` the session of that name runs another conversation). `nil` for an ID that
+    /// is no safe name.
+    static func newSessionName(forChat id: String, taken: Set<String>) -> String? {
+        guard let base = sessionName(forChat: id) else { return nil }
+        guard taken.contains(base) else { return base }
+        var number = 2
+        while taken.contains("\(base)-\(number)") { number += 1 }
+        return sessionName(forChat: "\(base)-\(number)")
+    }
+
     /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`).
     static func newSession(name: String, directory: URL, columns: Int, rows: Int, command: [String]) -> [String] {
         let folder = directory.path.replacingOccurrences(of: "#", with: "##")
@@ -62,9 +73,34 @@ nonisolated enum WorkdeckTmux {
         ["attach-session", "-t", "=" + name]
     }
 
-    static let listSessions = ["list-sessions", "-F", "#{session_name}"]
+    /// Each session's name and the process of its pane, a tab between them.
+    static let listSessions = ["list-sessions", "-F", "#{session_name}\t#{pane_pid}"]
 
-    static func sessionNames(fromList output: String) -> Set<String> {
-        Set(output.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.isEmpty })
+    /// `listSessions`' lines; a line whose PID does not read keeps its name, so the name still counts as taken.
+    static func sessions(fromList output: String) -> [TmuxSession] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            guard let tab = line.lastIndex(of: "\t") else { return line.isEmpty ? nil : TmuxSession(name: String(line)) }
+            let name = String(line[..<tab])
+            guard !name.isEmpty else { return nil }
+            return TmuxSession(name: name, panePID: Int32(line[line.index(after: tab)...]))
+        }
     }
+
+    /// The session whose pane runs the process `pid`: the pane's process is `pid` itself, or `pid`'s parent (`claude`
+    /// started by the pane's login zsh without `exec`). By process, not by name: `/clear` gives a chat a new session ID
+    /// while its tmux session keeps the old name. `parent` is asked only when no pane runs `pid` itself.
+    static func sessionName(runningProcess pid: Int32?, parent: (Int32) -> Int32?, in sessions: [TmuxSession]) -> String? {
+        guard let pid, pid > 1 else { return nil }
+        if let session = sessions.first(where: { $0.panePID == pid }) { return session.name }
+        guard let parentPID = parent(pid), parentPID > 1 else { return nil }
+        return sessions.first { $0.panePID == parentPID }?.name
+    }
+}
+
+/// A session of Workdeck's tmux: its name and the process its (only) pane runs, the login shell that runs `claude` or
+/// `claude` itself when the shell hands over to it.
+nonisolated struct TmuxSession: Equatable, Sendable {
+    var name: String
+    /// `nil` when tmux gave none that reads as a PID.
+    var panePID: Int32?
 }
