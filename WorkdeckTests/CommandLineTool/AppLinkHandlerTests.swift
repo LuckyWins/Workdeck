@@ -95,9 +95,11 @@ struct AppLinkHandlerTests {
         #expect(lid.setCalls == [false])
     }
 
-    private func makeController(helper: FakeHelperClient) -> LidSleepController {
+    private func makeController(
+        helper: FakeHelperClient, installer: FakeHelperInstaller = FakeHelperInstaller()
+    ) -> LidSleepController {
         LidSleepController(
-            helper: helper, installer: FakeHelperInstaller(), powerMonitor: FakePowerSourceMonitor(),
+            helper: helper, installer: installer, powerMonitor: FakePowerSourceMonitor(),
             thermalMonitor: FakeThermalMonitor(), settings: AppSettings(defaults: makeTestDefaults()),
             appVersion: "1.0 (1)")
     }
@@ -154,6 +156,45 @@ struct AppLinkHandlerTests {
         #expect(controller.isActive)
         #expect(controller.isWanted)
         #expect(helper.setCalls == [true])
+    }
+
+    /// Where the switch is disabled, the command changes nothing either and says why.
+    @Test func lidOnWithApprovalPendingAnswersHowToApprove() async {
+        let helper = FakeHelperClient()
+        let installer = FakeHelperInstaller(status: .requiresApproval)
+        let controller = makeController(helper: helper, installer: installer)
+        let handler = AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure)
+
+        let response = await handler.answer("lid-on")
+        #expect(response.error == "Approve Workdeck's helper in System Settings › General › Login Items on this Mac.")
+        #expect(response.lid?.needsApproval == true)
+        #expect(installer.registerCount == 0)
+        #expect(helper.setCalls.isEmpty)
+        #expect(!controller.isWanted)
+
+        installer.status = .unavailable("Workdeck's helper is missing.")
+        await controller.refresh()
+        #expect(await handler.answer("lid-on").error == "Workdeck's helper is missing.")
+        #expect(installer.registerCount == 0)
+        #expect(helper.setCalls.isEmpty)
+        #expect(!controller.isWanted)
+    }
+
+    /// A choice remembered while approval is pending can be taken back, as with the switch.
+    @Test func lidOffOfARememberedChoiceWithApprovalPendingIsApplied() async {
+        let helper = FakeHelperClient()
+        let installer = FakeHelperInstaller(status: .notRegistered)
+        installer.statusAfterRegister = .requiresApproval
+        let controller = makeController(helper: helper, installer: installer)
+        await controller.enable()
+        #expect(controller.isWanted)
+        #expect(controller.helperStatus == .requiresApproval)
+
+        let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure).answer("lid-off")
+        #expect(response.error == nil)
+        #expect(response.lid?.isWanted == false)
+        #expect(!controller.isWanted)
+        #expect(helper.setCalls.isEmpty)
     }
 
     @Test func thermalNames() {

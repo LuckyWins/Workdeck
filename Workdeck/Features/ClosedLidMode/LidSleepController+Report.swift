@@ -41,17 +41,25 @@ extension LidSleepController: LidControlling {
     /// How long a request waits for the controller to finish what it is doing.
     static let settleWait: Duration = .seconds(10)
     static let busyText = "Closed-Lid Mode is changing right now. Try again in a moment."
+    static let approvalText = "Approve Workdeck's helper in System Settings › General › Login Items on this Mac."
 
-    /// Applies `on` through the switch's path once the controller is not busy. The switch is disabled while it is busy
-    /// (`canToggle`); a change called meanwhile would be dropped (`disable` forgets the choice but leaves the mode on,
-    /// and the call in flight then carries on with the old choice).
+    /// Applies `on` through the switch's path, only where the switch could (`canToggle`). The switch is disabled while
+    /// the controller is busy, so a request waits for it: a change called meanwhile would be dropped (`disable` forgets
+    /// the choice but leaves the mode on, and the call in flight then carries on with the old choice).
     func set(_ on: Bool, settle: Duration) async -> String? {
         let deadline = ContinuousClock.now + settle
         while isBusy {
             guard ContinuousClock.now < deadline else { return Self.busyText }
             try? await Task.sleep(for: .milliseconds(50))
         }
-        // No suspension between this check and `setEnabled` marking the controller busy.
+        guard canToggle else {
+            switch helperStatus {
+            case .requiresApproval: return Self.approvalText
+            case let .unavailable(message): return message
+            case .notRegistered, .enabled: return Self.busyText
+            }
+        }
+        // No suspension between these checks and `setEnabled` marking the controller busy.
         await setEnabled(on)
         return nil
     }
