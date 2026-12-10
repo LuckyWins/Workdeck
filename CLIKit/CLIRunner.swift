@@ -6,9 +6,13 @@ nonisolated struct CLIResult: Equatable, Sendable {
     var err: String
     var code: Int32
 
-    /// `No account named "x". Accounts: main, work.` on stderr with 1, or `nil` when an instance has the name.
+    /// `noAccount(name, in: instances)`, or `nil` when an instance has the name.
     static func unknownAccount(_ name: String, in instances: [ClaudeInstance]) -> CLIResult? {
-        guard !instances.contains(where: { $0.name == name }) else { return nil }
+        instances.contains { $0.name == name } ? nil : noAccount(name, in: instances)
+    }
+
+    /// `No account named "x". Accounts: main, work.` on stderr with 1, the names sanitized.
+    static func noAccount(_ name: String, in instances: [ClaudeInstance]) -> CLIResult {
         let known = instances.map { CLIText.sanitized($0.name) }.joined(separator: ", ")
         return CLIResult(out: "", err: "No account named \"\(CLIText.sanitized(name))\". Accounts: \(known).\n", code: 1)
     }

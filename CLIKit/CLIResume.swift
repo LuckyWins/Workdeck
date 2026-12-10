@@ -11,10 +11,8 @@ enum CLIResume {
         guard let chat = chats.first(where: { $0.id == id }) else { return refusal("No chat with ID \"\(id)\".") }
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let targetName = account ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
-        guard let target = instances.first(where: { $0.name == targetName }),
-              let owner = instances.first(where: { $0.name == chat.owner }) else {
-            return refusal("No account named \"\(targetName)\".")
-        }
+        guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
+        guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
         if !force, let session = CLISessions.live(in: environment).first(where: { $0.id == chat.id }) {
             // A title is display-only: shown on a terminal, never in piped output.
             let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
@@ -37,9 +35,7 @@ enum CLIResume {
             let links = ChatLinkStore(defaults: environment.appDefaults).links
             targetName = await defaultAccount(for: url, data: accounts(instances, environment: environment), links: links)
         }
-        guard let target = instances.first(where: { $0.name == targetName }) else {
-            return refusal("No account named \"\(targetName)\".")
-        }
+        guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         switch ChatLaunch.newChat(folder: url, target: target) {
         case .success(let arguments): return launched(arguments, launcher: launcher)
         case .failure: return refusal("No folder at \"\(folder)\".")

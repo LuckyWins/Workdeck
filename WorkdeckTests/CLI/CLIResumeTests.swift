@@ -58,6 +58,14 @@ struct CLIResumeTests {
         #expect(result.code == 1)
     }
 
+    /// Every refusal naming an account goes through one helper: sanitized, with the accounts there are.
+    @Test func noAccountIsSanitizedAndListsTheAccounts() {
+        let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: home).instances
+        #expect(CLIResult.noAccount("bad\u{1B}[2J\u{202E}name", in: instances)
+            == CLIResult(out: "", err: "No account named \"bad[2Jname\". Accounts: main, work.\n", code: 1))
+        #expect(CLIResult.unknownAccount("work", in: instances) == nil)
+    }
+
     @Test func resumesWithTheOwnerAndReturnsClaudesStatus() async {
         launcher.status = 7
         let result = await resume("c1")

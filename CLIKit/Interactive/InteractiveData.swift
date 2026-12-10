@@ -22,7 +22,6 @@ nonisolated struct InteractiveData: Equatable, Sendable {
 
     /// The project's Default Account while it names an instance; the view, `resume` and `new` all ask here.
     func defaultAccount(forProject directoryName: String) -> String? {
-        guard let name = defaultAccounts[directoryName], instances.contains(where: { $0.name == name }) else { return nil }
-        return name
+        ChatDefaultAccounts.instance(forProject: directoryName, in: defaultAccounts, instances: instances)?.name
     }
 }

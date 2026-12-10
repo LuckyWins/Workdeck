@@ -174,7 +174,7 @@ final class ChatsController {
 
     /// The account a project opens on without asking; `nil` without one or when that instance is gone.
     func defaultAccount(forProject id: String) -> ClaudeInstance? {
-        defaultAccounts[id].flatMap { name in instances.instances.first { $0.name == name } }
+        ChatDefaultAccounts.instance(forProject: id, in: defaultAccounts, instances: instances.instances)
     }
 
     func defaultAccount(for chat: ChatSummary) -> ClaudeInstance? {
