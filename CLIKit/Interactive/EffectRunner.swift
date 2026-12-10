@@ -77,6 +77,9 @@ final class EffectRunner {
             guard let runner = tmuxRunner(&state) else { break }
             (keepsTerminal, ranClaude, refused) = attachInTmux(runner.checkSession(id).map { id }, runner: runner, state: &state,
                                                       renderer: &renderer)
+        case .installTmux:
+            state.isLaunching = false
+            keepsTerminal = installTmux(state: &state, renderer: &renderer)
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -110,6 +113,25 @@ final class EffectRunner {
         case .attach: StyledLine("Attaching…", .dim)
         default: nil
         }
+    }
+
+    /// `brew install tmux` in this terminal, handed over as `claude` here is. Without Homebrew nothing runs and the
+    /// message line says where to get it. A failed install says so; the data is read again either way, since tmux may
+    /// be there now.
+    private func installTmux(state: inout InteractiveState, renderer: inout FrameRenderer) -> Bool {
+        guard let brew = environment.brew() else {
+            state.message = StyledLine(DialogScreens.homebrewMissing, .error)
+            return true
+        }
+        let (status, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) {
+            launcher.run([brew.path, "install", "tmux"])
+        }
+        switch status {
+        case nil: state.message = StyledLine("brew could not be started.", .error)
+        case 0?: state.message = nil
+        case let code?: state.message = StyledLine("brew install tmux ended with an error (status \(code)).", .error)
+        }
+        return keepsTerminal
     }
 
     /// Runs `claude` here; the login shell's status 127 means it did not find `claude`.
@@ -154,7 +176,7 @@ final class EffectRunner {
     /// A runner for Workdeck's tmux whose detach line goes through the terminal (by then handed over, so `\r\n`);
     /// `nil` with the message line when tmux is not installed.
     private func tmuxRunner(_ state: inout InteractiveState) -> TmuxRunner? {
-        guard let tmux = environment.tmux else {
+        guard let tmux = environment.currentTmux() else {
             state.message = StyledLine(TmuxRunner.notInstalled, .error)
             return nil
         }

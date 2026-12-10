@@ -11,6 +11,7 @@ enum CLIResume {
     static func resume(id: String, account: String?, force: Bool, here: Bool = false, environment: CLIEnvironment,
                        launcher: ClaudeLaunching, appLink: (any AppLinking)? = nil,
                        streams: CLIStreams = .standard) async -> CLIResult {
+        if let refused = refusalWithoutTmux(here: here, environment: environment) { return refused }
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
@@ -46,6 +47,7 @@ enum CLIResume {
     static func new(folder: String, account: String?, here: Bool = false, environment: CLIEnvironment,
                     launcher: ClaudeLaunching, appLink: (any AppLinking)? = nil,
                     streams: CLIStreams = .standard) async -> CLIResult {
+        if let refused = refusalWithoutTmux(here: here, environment: environment) { return refused }
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let url = resolved(folder, home: environment.home)
@@ -70,6 +72,14 @@ enum CLIResume {
         case .success(let arguments): return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams)
         case .failure: return refusal("No folder at \"\(folder)\".")
         }
+    }
+
+    /// Over SSH without tmux and without `--here`, 1 with the way out (spec §5.5); at the Mac, `claude` runs here.
+    nonisolated static let sshWithoutTmux = "tmux is not installed. Over SSH a chat needs Workdeck's tmux to reach Claude Code's login: brew install tmux, or pass --here after security unlock-keychain."
+
+    private static func refusalWithoutTmux(here: Bool, environment: CLIEnvironment) -> CLIResult? {
+        guard !here, environment.isSSH, environment.tmux == nil else { return nil }
+        return refusal(sshWithoutTmux)
     }
 
     /// `workdeck attach ID`: the chat with this ID in Workdeck's tmux, in this terminal.

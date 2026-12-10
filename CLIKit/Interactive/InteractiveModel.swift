@@ -40,6 +40,16 @@ nonisolated enum InteractiveModel {
         case .chats: return handleChats(key, &state)
         case .actions(let chat): return handleActions(key, chat, &state)
         case .confirm(let confirmation): return handleConfirm(key, confirmation, &state)
+        case .installTmux: return handleChoice(key, count: DialogScreens.installChoices.count, &state) { index, state in
+            index == 0 ? ContinueFlow.install(&state) : []
+        }
+        case .runHere(let question): return handleChoice(key, count: DialogScreens.runHereChoices.count, &state) { index, state in
+            switch index {
+            case 0: state.isLaunching = true; return [question.then]
+            case 1: push(.installTmux, &state); return []
+            default: return []
+            }
+        }
         case .newChat: return handleNewChat(key, &state)
         default: return handleOther(key, &state)
         }
@@ -65,6 +75,8 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width, height: height)
         case .confirm(let confirmation):
             DialogScreens.confirmationLines(state, confirmation: confirmation, width: width, height: height)
+        case .installTmux: DialogScreens.installLines(state, width: width, height: height)
+        case .runHere(let question): DialogScreens.runHereLines(state, question: question, width: width, height: height)
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
@@ -85,6 +97,8 @@ nonisolated enum InteractiveModel {
         case .confirm(let confirmation):
             DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
+        case .installTmux: DialogScreens.installChoices.indices.map { "install:\($0)" }
+        case .runHere: DialogScreens.runHereChoices.indices.map { "runHere:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
         default: []
@@ -198,6 +212,8 @@ nonisolated enum InteractiveModel {
             if !state.filter.isEmpty { setHomeFilter(String(state.filter.dropLast()), &state) }
         case .character("/") where state.filter.isEmpty:
             openCommandMenu(&state)
+        case .character("i") where state.filter.isEmpty && state.data.tmux == nil:
+            push(.installTmux, &state)
         case .character(let character):
             setHomeFilter(state.filter + String(character), &state)
         default: break
@@ -286,7 +302,7 @@ nonisolated enum InteractiveModel {
         popFlow(&state)
         switch picker.purpose {
         case .continueChat(let chat): return ContinueFlow.start(chat, target: account, state: &state)
-        case .newChat(let folder, _): return ContinueFlow.launchNew(in: folder, account: account, state: &state)
+        case .newChat(let folder, let project): return ContinueFlow.launchNew(in: folder, project: project, account: account, state: &state)
         case .link(let chat): return [.link(chat, account)]
         case .unlink(let chat): return [.unlink(chat, account)]
         }
@@ -328,6 +344,26 @@ nonisolated enum InteractiveModel {
             guard index == 0 else { return [] }
         }
         return ContinueFlow.launch(confirmation.chat, target: confirmation.target, state: &state)
+    }
+
+    // MARK: Without tmux
+
+    /// A box of `count` choices: ↑↓, a digit or ⏎ chooses, Esc cancels. The box closes first, then `choose` runs.
+    private static func handleChoice(_ key: TerminalKey, count: Int, _ state: inout InteractiveState,
+                                     _ choose: (Int, inout InteractiveState) -> [InteractiveEffect]) -> [InteractiveEffect] {
+        var index: Int?
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .enter: index = state.selection
+        case .character(let character):
+            if let digit = character.wholeNumberValue, character.isASCII, digit >= 1 { index = digit - 1 }
+        case .escape: pop(&state)
+        default: break
+        }
+        guard let index, index < count else { return [] }
+        pop(&state)
+        return choose(index, &state)
     }
 
     // MARK: New chat
@@ -415,7 +451,9 @@ nonisolated enum InteractiveModel {
             state.message = StyledLine("This project's folder no longer exists.", .error)
             return []
         }
-        if let defaultAccount { return ContinueFlow.launchNew(in: folder, account: defaultAccount, state: &state) }
+        if let defaultAccount {
+            return ContinueFlow.launchNew(in: folder, project: group.title, account: defaultAccount, state: &state)
+        }
         push(.accountPicker(AccountPicker(purpose: .newChat(folder, group.title), choices: state.data.instances.map(\.name))), &state)
         return []
     }

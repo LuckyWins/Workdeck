@@ -207,18 +207,18 @@ struct InteractiveModelTests {
 
     @Test func enterOnAChatContinuesWithTheDefaultAccountOrTheOwner() {
         var state = F.state()
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: false)])
         #expect(state.isLaunching)
 
         var data = F.data()
         data.defaultAccounts = ["-Users-test-Projects-Workdeck": "work"]
         state = F.state(data)
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: false)])
 
         // A Default Account naming a removed instance falls back to the owner.
         data.defaultAccounts = ["-Users-test-Projects-Workdeck": "gone"]
         state = F.state(data)
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: false)])
     }
 
     @Test func enterWhileLaunchingIsIgnored() {
@@ -249,7 +249,7 @@ struct InteractiveModelTests {
         #expect(state.isLaunching)
         state.isLaunching = false
         press(.tab, .down, in: &state)
-        #expect(press(.enter, in: &state) == [.continueChat(chat, "work", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(chat, "work", here: false)])
         #expect(state.stack == [.home])
 
         // Tab on a Live row does nothing.
@@ -265,7 +265,7 @@ struct InteractiveModelTests {
         let cases: [(AccountPicker.Purpose, InteractiveEffect)] = [
             (.link(chat), .link(chat, "work")),
             (.unlink(chat), .unlink(chat, "work")),
-            (.newChat(folder, "site"), .newChat(folder, "work", here: true)),
+            (.newChat(folder, "site"), .newChat(folder, "work", here: false)),
         ]
         for (purpose, effect) in cases {
             var state = F.state()
@@ -321,5 +321,127 @@ struct InteractiveModelTests {
         InteractiveModel.replaceData(F.data(chats: [newer] + F.chats), &state)
         press(.escape, in: &state)
         #expect(InteractiveModel.selectedKey(state) == "chat:work/chat-release")
+    }
+
+    // MARK: Without tmux
+
+    private func withoutTmux(isSSH: Bool = false) -> InteractiveState {
+        var data = F.data()
+        data.tmux = nil
+        data.isSSH = isSSH
+        return F.state(data)
+    }
+
+    private func lines(_ state: InteractiveState) -> [String] {
+        InteractiveModel.lines(state, width: 80, height: 40, now: fixedNow, calendar: F.utc).map(\.plainText)
+    }
+
+    @Test func iOpensTheInstallQuestionOnlyWithAnEmptyFilter() {
+        var state = withoutTmux()
+        press(.character("i"), in: &state)
+        #expect(state.screen == .installTmux)
+        #expect(state.filter.isEmpty)
+        #expect(lines(state).contains("│ Install tmux with Homebrew?                      │"))
+        #expect(lines(state).contains("│ Runs: brew install tmux                          │"))
+        #expect(lines(state).contains("│ ❯ 1. Install                                     │"))
+        #expect(lines(state).contains("│   2. Cancel                                      │"))
+        press(.escape, in: &state)
+        #expect(state.screen == .home)
+
+        // With a filter, `i` filters as always.
+        type("ai", in: &state)
+        #expect(state.screen == .home)
+        #expect(state.filter == "ai")
+
+        // With tmux nothing opens.
+        var withTmux = F.state()
+        press(.character("i"), in: &withTmux)
+        #expect(withTmux.screen == .home)
+        #expect(withTmux.filter == "i")
+    }
+
+    @Test func theInstallQuestionRunsBrewOrCancels() {
+        var state = withoutTmux()
+        press(.character("i"), .character("2"), in: &state)
+        #expect(state.screen == .home)
+        #expect(!state.isLaunching)
+        press(.character("i"), in: &state)
+        #expect(press(.enter, in: &state) == [.installTmux])
+        #expect(state.isLaunching)
+        #expect(state.screen == .home)
+    }
+
+    @Test func continuingWithoutTmuxAsks() {
+        var state = withoutTmux()
+        let chat = F.chats[0]
+        #expect(press(.enter, in: &state) == [])
+        #expect(!state.isLaunching)
+        let question = RunHereQuestion(title: "Run \"Fix due date colors\" in this terminal?",
+                                       then: .continueChat(chat, "main", here: true))
+        #expect(state.screen == .runHere(question))
+        #expect(lines(state) == [
+            "╭──────────────────────────────────────────────────╮",
+            "│ Run \"Fix due date colors\" in this terminal?      │",
+            "│ It ends when this connection closes.             │",
+            "│                                                  │",
+            "│ ❯ 1. Run here                                    │",
+            "│   2. Install tmux first                          │",
+            "│   3. Cancel                                      │",
+            "│                                                  │",
+            "│ 1–3 or ↑↓ ⏎ choose · esc cancel                  │",
+            "╰──────────────────────────────────────────────────╯",
+        ])
+
+        var run = state
+        #expect(press(.character("1"), in: &run) == [question.then])
+        #expect(run.isLaunching)
+        #expect(run.screen == .home)
+
+        var install = state
+        #expect(press(.character("2"), in: &install) == [])
+        #expect(install.screen == .installTmux)
+        // Esc from the install box goes back to Home, not to the question.
+        press(.escape, in: &install)
+        #expect(install.screen == .home)
+        press(.enter, .character("2"), .enter, in: &install)
+        #expect(install.screen == .home)
+
+        var cancel = state
+        #expect(press(.character("3"), in: &cancel) == [])
+        #expect(cancel.screen == .home)
+        #expect(!cancel.isLaunching)
+        #expect(press(.escape, in: &state) == [])
+        #expect(state.screen == .home)
+
+        // A new chat asks too, naming the project.
+        var new = withoutTmux()
+        press(.character("/"), .character("n"), .enter, in: &new)
+        #expect(new.screen == .newChat)
+        // No Default Account: the account picker, then the question.
+        press(.enter, .enter, in: &new)
+        guard case .runHere(let newQuestion) = new.screen else {
+            Issue.record("Expected the Run here question, got \(new.screen)")
+            return
+        }
+        #expect(newQuestion.title.hasPrefix("Start a chat in "))
+        #expect(newQuestion.title.hasSuffix(" in this terminal?"))
+        guard case .newChat(_, _, here: true) = newQuestion.then else {
+            Issue.record("Expected a new chat run here, got \(newQuestion.then)")
+            return
+        }
+    }
+
+    @Test func overSSHTheQuestionAddsTheLoginLinesAndSelectsInstall() {
+        var state = withoutTmux(isSSH: true)
+        press(.enter, in: &state)
+        #expect(state.selection == 1)
+        let drawn = lines(state)
+        #expect(drawn.contains("│ Over SSH, Claude Code can't reach its login      │"))
+        #expect(drawn.contains("│ unless you run security unlock-keychain first.   │"))
+        #expect(drawn.contains("│   1. Run here                                    │"))
+        #expect(drawn.contains("│ ❯ 2. Install tmux first                          │"))
+        // ⏎ takes the selected choice.
+        press(.enter, in: &state)
+        #expect(state.screen == .installTmux)
     }
 }

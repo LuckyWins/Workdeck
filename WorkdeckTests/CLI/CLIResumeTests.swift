@@ -176,6 +176,34 @@ struct CLIResumeTests {
         #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
     }
 
+    @Test func resumeOverSSHWithoutTmuxRefuses() async {
+        var ssh = environment
+        ssh.isSSH = true
+        let message = "tmux is not installed. Over SSH a chat needs Workdeck's tmux to reach Claude Code's login: brew install tmux, or pass --here after security unlock-keychain.\n"
+        let resumed = await CLIResume.resume(id: "c1", account: nil, force: false, environment: ssh, launcher: launcher)
+        #expect(resumed == CLIResult(out: "", err: message, code: 1))
+        let started = await CLIResume.new(folder: project.path, account: nil, environment: ssh, launcher: launcher)
+        #expect(started == CLIResult(out: "", err: message, code: 1))
+        #expect(launcher.launched.isEmpty)
+
+        // `--here` goes on, with the warning.
+        var errors = ""
+        let streams = CLIStreams(out: { _ in }, err: { errors += $0 })
+        let here = await CLIResume.resume(id: "c1", account: nil, force: false, here: true, environment: ssh,
+                                          launcher: launcher, streams: streams)
+        #expect(here.code == 0)
+        #expect(errors == CLIResume.sshWarning + "\n")
+        #expect(launcher.launched.count == 1)
+    }
+
+    @Test func resumeAtTheMacWithoutTmuxRunsHere() async {
+        let resumed = await resume("c1")
+        #expect(resumed.code == 0)
+        let started = await CLIResume.new(folder: project.path, account: nil, environment: environment, launcher: launcher)
+        #expect(started.code == 0)
+        #expect(launcher.launched.count == 2)
+    }
+
     // MARK: Workdeck's tmux
 
     /// Runs `resume`, `new` or `attach` with the fake tmux installed, a fake app link and a launcher in the timeline.

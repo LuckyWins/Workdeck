@@ -28,9 +28,16 @@ nonisolated enum QuestionBox {
     /// and the bottom border always stay.
     static func lines(title: [StyledSpan], choices: [[StyledSpan]], selected: Int, hint: [StyledSpan], border: StyleRole,
                       width: Int, height: Int = .max) -> [StyledLine] {
+        lines(titleLines: wrap(title, to: max(0, width - 4)), choices: choices, selected: selected, hint: hint,
+              border: border, width: width, height: height)
+    }
+
+    /// The box with a title that is already in lines (each wrapped by display width, a line longer than the box is cut).
+    static func lines(titleLines given: [[StyledSpan]], choices: [[StyledSpan]], selected: Int, hint: [StyledSpan],
+                      border: StyleRole, width: Int, height: Int = .max) -> [StyledLine] {
         guard width >= 4, height > 0 else { return [] }
         let inside = width - 4
-        var titleLines = wrap(title, to: inside)
+        var titleLines = given.flatMap { wrap($0, to: inside) }
         // The borders and the hint; with them, one choice at least.
         let frame = 3
         let hasBlanks = frame + titleLines.count + choices.count + 2 <= height

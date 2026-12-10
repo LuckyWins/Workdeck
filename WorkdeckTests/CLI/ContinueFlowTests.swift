@@ -43,11 +43,11 @@ struct ContinueFlowTests {
         var data = F.data()
         data.defaultAccounts = [workdeck: "work"]
         var state = F.state(data)
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: false)])
         #expect(state.isLaunching)
     }
 
-    /// With tmux installed a chat runs in Workdeck's tmux; without it, here (until the Run here question).
+    /// With tmux installed a chat runs in Workdeck's tmux; without it the view asks first.
     @Test func chatsRunInTmuxWhileItIsInstalled() {
         var data = F.data()
         data.tmux = URL(filePath: "/opt/homebrew/bin/tmux")
@@ -61,7 +61,10 @@ struct ContinueFlowTests {
 
         data.tmux = nil
         state = F.state(data)
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])
+        // Without tmux the question comes first (`continuingWithoutTmuxAsks`).
+        #expect(press(.enter, in: &state) == [])
+        #expect(state.screen == .runHere(RunHereQuestion(
+            title: "Run \"Fix due date colors\" in this terminal?", then: .continueChat(F.chats[0], "main", here: true))))
     }
 
     // MARK: The account box
@@ -121,13 +124,13 @@ struct ContinueFlowTests {
         #expect(press(.character("3"), in: &state).isEmpty)
         #expect(press(.character("0"), in: &state).isEmpty)
         #expect(state.screen == .accountPicker(AccountPicker(purpose: .continueChat(F.chats[0]), choices: ["main", "work"])))
-        #expect(press(.character("2"), in: &state) == [.continueChat(F.chats[0], "work", here: true)])
+        #expect(press(.character("2"), in: &state) == [.continueChat(F.chats[0], "work", here: false)])
         #expect(state.stack == [.home])
 
         state = F.state()
         press(.tab, .down, in: &state)
         #expect(text(state).contains { $0.contains("❯ 2. work") })
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: false)])
     }
 
     @Test func escapeCancelsWithoutAnEffect() {
@@ -277,12 +280,12 @@ struct ContinueFlowTests {
             return state
         }
         var state = warned()
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[2], "main", here: true)])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[2], "main", here: false)])
         #expect(state.isLaunching)
         #expect(state.stack == [.home])
 
         state = warned()
-        #expect(press(.character("1"), in: &state) == [.continueChat(F.chats[2], "main", here: true)])
+        #expect(press(.character("1"), in: &state) == [.continueChat(F.chats[2], "main", here: false)])
 
         for keys: [TerminalKey] in [[.character("2")], [.escape], [.down, .enter]] {
             state = warned()
@@ -424,7 +427,7 @@ struct ContinueFlowTests {
         #expect(state.filter == "api")
         #expect(text(state).first?.hasSuffix("filter: api▏") == true)
         #expect(InteractiveModel.selectedKey(state) == "project:-Users-test-Projects-api-server")
-        #expect(press(.enter, in: &state) == [.newChat(URL(filePath: "/Users/test/Projects/api-server"), "work", here: true)])
+        #expect(press(.enter, in: &state) == [.newChat(URL(filePath: "/Users/test/Projects/api-server"), "work", here: false)])
         #expect(state.isLaunching)
 
         state = newState(data)
@@ -432,7 +435,7 @@ struct ContinueFlowTests {
         let picker = try #require({ if case .accountPicker(let p) = state.screen { p } else { nil } }())
         #expect(picker.purpose == .newChat(URL(filePath: "/Users/test/Projects/Workdeck"), "Workdeck"))
         #expect(text(state)[1] == "│ Start a new chat in Workdeck with which account? │")
-        #expect(press(.character("2"), in: &state) == [.newChat(URL(filePath: "/Users/test/Projects/Workdeck"), "work", here: true)])
+        #expect(press(.character("2"), in: &state) == [.newChat(URL(filePath: "/Users/test/Projects/Workdeck"), "work", here: false)])
         #expect(state.stack == [.home, .newChat])
 
         state = newState(data)

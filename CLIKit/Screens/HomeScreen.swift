@@ -43,7 +43,7 @@ nonisolated enum HomeScreen {
         let selectedSession = sessions.indices.contains(state.selection) ? state.selection : nil
         let selectedChat = selectedSession == nil ? state.selection - sessions.count : nil
 
-        let box = boxLines(state.data, width: contentWidth, now: now, calendar: calendar)
+        let box = boxLines(state.data, width: contentWidth, now: now, calendar: calendar) + tmuxWarning(state.data)
         let footer = ScreenParts.footer(hint: hint, state: state)
         let live = Section(
             header: StyledLine([StyledSpan(" "), StyledSpan("Live", .bold)]),
@@ -87,6 +87,15 @@ nonisolated enum HomeScreen {
             limitsLine($0, data: data, nameWidth: nameWidth, inside: inside, now: now, calendar: calendar)
         }
         return ScreenParts.box(title: title, lines: lines, width: width)
+    }
+
+    /// Under the box while tmux is missing (spec §5.5).
+    static func tmuxWarning(_ data: InteractiveData) -> [StyledLine] {
+        guard data.tmux == nil else { return [] }
+        return [
+            StyledLine([StyledSpan(" ! tmux is not installed: chats over SSH need it.", .waiting)]),
+            StyledLine([StyledSpan("   Press i to install it with Homebrew.", .dim)]),
+        ]
     }
 
     /// `codex` for Codex's block, otherwise the instance's name.

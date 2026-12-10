@@ -31,7 +31,9 @@ extension CLIEnvironment {
             tmuxCall: { arguments in
                 Issue.record("CLIEnvironment.test() runs no tmux: set tmuxCall too. Called with \(arguments)")
                 return nil
-            }
+            },
+            // Nothing is installed: a test that wants tmux or Homebrew says where.
+            isExecutable: { _ in false }
         )
     }
 }

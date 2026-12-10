@@ -32,7 +32,7 @@ struct InteractiveDataSource {
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
             thresholds: thresholds(environment),
             chatsScanned: false,
-            tmux: environment.tmux,
+            tmux: environment.currentTmux(),
             isSSH: environment.isSSH
         )
     }
@@ -54,7 +54,7 @@ struct InteractiveDataSource {
     /// The sessions in Workdeck's tmux, listed off the main actor (it spawns a process); empty when tmux is missing or
     /// no server runs.
     func tmuxSessions(_ environment: CLIEnvironment) async -> Set<String> {
-        guard let tmux = environment.tmux else { return [] }
+        guard let tmux = environment.currentTmux() else { return [] }
         let call = environment.tmuxCall
         return await Task.detached { TmuxRunner.sessions(tmux: tmux, call: call) ?? [] }.value
     }

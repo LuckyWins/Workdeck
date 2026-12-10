@@ -417,6 +417,55 @@ struct EffectRunnerTests {
         WorkdeckTmux.clientArguments(tmux.binary, WorkdeckTmux.attach(name: name))
     }
 
+    /// What is installed in the fake file system: a runner whose `isExecutable` answers from it.
+    private final class Installed {
+        var paths: Set<String>
+        init(_ paths: Set<String>) { self.paths = paths }
+    }
+
+    private func makeRunner(installed: Installed) -> EffectRunner {
+        var environment = environment
+        environment.tmuxCall = tmux.call
+        environment.isExecutable = { installed.paths.contains($0) }
+        return EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
+                            linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
+    }
+
+    /// `brew install tmux` runs in this terminal handed over as for `claude`, then the data is read again and tmux
+    /// is found without restarting the view.
+    @Test func installRunsBrewThenReloads() async throws {
+        let installed = Installed(["/opt/homebrew/bin/brew"])
+        launcher.whileRunning = { installed.paths.insert("/opt/homebrew/bin/tmux") }
+        var state = await loadedState()
+        #expect(state.data.tmux == nil)
+        var renderer = drawnRenderer()
+        let outcome = await makeRunner(installed: installed).perform(.installTmux, state: &state, renderer: &renderer)
+        #expect(launcher.launched == [["/opt/homebrew/bin/brew", "install", "tmux"]])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(outcome == EffectRunner.Outcome())
+        #expect(state.isLaunching == false)
+        #expect(state.message == nil)
+        #expect(state.data.tmux == URL(filePath: "/opt/homebrew/bin/tmux"))
+        #expect(state.screen == .home)
+
+        // Homebrew on an Intel Mac, and a failed install says so.
+        let intel = Installed(["/usr/local/bin/brew"])
+        launcher.status = 1
+        _ = await makeRunner(installed: intel).perform(.installTmux, state: &state, renderer: &renderer)
+        #expect(launcher.launched.last == ["/usr/local/bin/brew", "install", "tmux"])
+        #expect(state.message == StyledLine("brew install tmux ended with an error (status 1).", .error))
+    }
+
+    @Test func withoutHomebrewSaysWhere() async {
+        var state = await loadedState()
+        var renderer = drawnRenderer()
+        await makeRunner(installed: Installed([])).perform(.installTmux, state: &state, renderer: &renderer)
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.message == StyledLine("Install Homebrew from https://brew.sh, then run: brew install tmux", .error))
+        #expect(state.isLaunching == false)
+    }
+
     /// `here: true` is part 2's path, unchanged, even with tmux installed: no app, no tmux.
     @Test func hereRunsAsBefore() async throws {
         tmux.sessions = []

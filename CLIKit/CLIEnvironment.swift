@@ -36,6 +36,19 @@ struct CLIEnvironment {
     var tmux: URL?
     /// Runs the short tmux calls (`TmuxRunner.runProcess`); tests answer in memory.
     var tmuxCall: TmuxCall
+    /// Whether a path is an executable file: where tmux and Homebrew are looked for. Tests answer in memory.
+    var isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+
+    /// The tmux binary now: the one found at start, else a new search, so a tmux installed while the view runs is seen
+    /// without restarting it. The commands keep using `tmux`.
+    func currentTmux() -> URL? {
+        tmux ?? WorkdeckTmux.binary(path: variables["PATH"], isExecutable: isExecutable)
+    }
+
+    /// Homebrew's `brew`, where it installs: Apple silicon's folder first.
+    func brew() -> URL? {
+        ["/opt/homebrew/bin/brew", "/usr/local/bin/brew"].first(where: isExecutable).map { URL(filePath: $0) }
+    }
 
     static func standard() -> CLIEnvironment {
         let variables = ProcessInfo.processInfo.environment

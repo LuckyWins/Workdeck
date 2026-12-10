@@ -26,6 +26,34 @@ nonisolated enum DialogScreens {
         ) + message
     }
 
+    static let runHereChoices = ["Run here", "Install tmux first", "Cancel"]
+    static let installChoices = ["Install", "Cancel"]
+    static let sshLines = ["Over SSH, Claude Code can't reach its login", "unless you run security unlock-keychain first."]
+    static let homebrewMissing = "Install Homebrew from https://brew.sh, then run: brew install tmux"
+
+    /// The Run here question of spec §5.5: accent border, the two SSH lines after the title over SSH.
+    static func runHereLines(_ state: InteractiveState, question: RunHereQuestion, width: Int, height: Int) -> [StyledLine] {
+        var title = [[StyledSpan(question.title)], [StyledSpan("It ends when this connection closes.")]]
+        if state.data.isSSH { title += sshLines.map { [StyledSpan($0)] } }
+        let message = ScreenParts.messageLines(state)
+        return QuestionBox.lines(
+            titleLines: title, choices: runHereChoices.map { [StyledSpan($0)] }, selected: state.selection,
+            hint: QuestionBox.hint(choiceCount: runHereChoices.count), border: .accent,
+            width: QuestionBox.width(forTerminal: width), height: height - 1 - message.count
+        ) + message
+    }
+
+    /// `Install tmux with Homebrew?`
+    static func installLines(_ state: InteractiveState, width: Int, height: Int) -> [StyledLine] {
+        let message = ScreenParts.messageLines(state)
+        return QuestionBox.lines(
+            titleLines: [[StyledSpan("Install tmux with Homebrew?")], [StyledSpan("Runs: brew install tmux", .dim)]],
+            choices: installChoices.map { [StyledSpan($0)] }, selected: state.selection,
+            hint: QuestionBox.hint(choiceCount: installChoices.count), border: .accent,
+            width: QuestionBox.width(forTerminal: width), height: height - 1 - message.count
+        ) + message
+    }
+
     /// A note's lines, then `esc back`.
     static func noteLines(_ text: String, state: InteractiveState) -> [StyledLine] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { StyledLine(" " + CLIText.sanitized(String($0))) }

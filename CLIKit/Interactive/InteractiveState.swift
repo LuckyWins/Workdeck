@@ -15,6 +15,18 @@ nonisolated enum Screen: Equatable, Sendable {
     case note(String)
     /// A chat's actions, the Chats window's `…` menu.
     case actions(ChatSummary)
+    /// `Install tmux with Homebrew?` (spec §5.5).
+    case installTmux
+    /// Continuing or starting a chat without tmux: run it in this terminal, install tmux first, or cancel.
+    case runHere(RunHereQuestion)
+}
+
+/// The question asked before a chat runs in this terminal because tmux is missing (spec §5.5).
+nonisolated struct RunHereQuestion: Equatable, Sendable {
+    /// The question's first line, e.g. `Run "Fix due date colors" in this terminal?`.
+    var title: String
+    /// The effect `1. Run here` runs, with `here: true`.
+    var then: InteractiveEffect
 }
 
 /// The question box that picks an account (spec §5.4).
@@ -95,4 +107,6 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case attach(String)
     case link(ChatSummary, String)
     case unlink(ChatSummary, String)
+    /// `brew install tmux` in this terminal, then the data is read again.
+    case installTmux
 }

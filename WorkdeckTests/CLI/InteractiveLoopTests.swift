@@ -140,7 +140,8 @@ final class InteractiveLoopTests {
         let loop = makeLoop()
         let running = await start(loop)
         launcher.whileRunning = { self.send("xyz") }
-        send("\rabc")
+        // ⏎ asks (no tmux), 1 runs here.
+        send("\r1abc")
         await waitUntil { !launcher.launched.isEmpty && !loop.state.isLaunching }
         await idle(.milliseconds(200))
         #expect(launcher.launched.count == 1)
@@ -263,7 +264,7 @@ final class InteractiveLoopTests {
         await waitUntil { loop.state.screen == .chats }
         try #require(loop.state.screen == .chats)
         try FileManager.default.removeItem(at: project)
-        send("\r\u{1B}")
+        send("\r1\u{1B}")
         await waitUntil { loop.state.message != nil }
         await idle(.milliseconds(250))
         #expect(loop.state.message == StyledLine("This chat's project folder no longer exists.", .error))

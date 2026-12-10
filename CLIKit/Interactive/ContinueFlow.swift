@@ -24,21 +24,37 @@ nonisolated enum ContinueFlow {
         return launch(chat, target: target, state: &state)
     }
 
-    /// The effect, marking the launch so a second ⏎ is ignored until the loop has run `claude`.
+    /// The effect, marking the launch so a second ⏎ is ignored until the loop has run `claude`. Without tmux the
+    /// Run here question comes first (spec §5.5) and nothing is marked until it is answered.
     static func launch(_ chat: ChatSummary, target: String, state: inout InteractiveState) -> [InteractiveEffect] {
+        guard state.data.tmux != nil else {
+            let title = "Run \"\(CLIChats.displayTitle(chat))\" in this terminal?"
+            return ask(RunHereQuestion(title: title, then: .continueChat(chat, target, here: true)), &state)
+        }
         state.isLaunching = true
-        return [.continueChat(chat, target, here: runsHere(state.data))]
+        return [.continueChat(chat, target, here: false)]
     }
 
-    /// A new chat in `folder` with `account`, marked like `launch`.
-    static func launchNew(in folder: URL, account: String, state: inout InteractiveState) -> [InteractiveEffect] {
+    /// A new chat in `folder` of the project labelled `project`, with `account`, handled like `launch`.
+    static func launchNew(in folder: URL, project: String, account: String, state: inout InteractiveState) -> [InteractiveEffect] {
+        guard state.data.tmux != nil else {
+            let title = "Start a chat in \(CLIText.sanitized(project)) in this terminal?"
+            return ask(RunHereQuestion(title: title, then: .newChat(folder, account, here: true)), &state)
+        }
         state.isLaunching = true
-        return [.newChat(folder, account, here: runsHere(state.data))]
+        return [.newChat(folder, account, here: false)]
     }
 
-    /// Whether a chat runs in this terminal instead of Workdeck's tmux. Interim, until the view asks first when tmux
-    /// is missing (the Run here question, spec §5.5): with tmux installed it runs there, without it here, as before.
-    static func runsHere(_ data: InteractiveData) -> Bool {
-        data.tmux == nil
+    /// `brew install tmux` in this terminal, marked like a launch since it takes the terminal too.
+    static func install(_ state: inout InteractiveState) -> [InteractiveEffect] {
+        state.isLaunching = true
+        return [.installTmux]
+    }
+
+    private static func ask(_ question: RunHereQuestion, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        InteractiveModel.push(.runHere(question), &state)
+        // Over SSH a chat run here cannot reach Claude Code's login: installing tmux is the way.
+        if state.data.isSSH { state.selection = 1 }
+        return []
     }
 }

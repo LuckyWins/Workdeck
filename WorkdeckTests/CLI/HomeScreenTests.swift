@@ -217,6 +217,19 @@ struct HomeScreenTests {
         #expect(projectColumns[0] == projectColumns[1])
     }
 
+    @Test func homeWarnsOnceWithoutTmux() throws {
+        var data = F.data()
+        data.tmux = nil
+        let lines = F.home(F.state(data))
+        let warning = try #require(lines.firstIndex { $0.plainText == " ! tmux is not installed: chats over SSH need it." })
+        // Under the box, before the sections.
+        #expect(lines[warning - 1].plainText.hasPrefix("╰"))
+        #expect(lines[warning].spans.first?.role == .waiting)
+        #expect(lines[warning + 1].plainText == "   Press i to install it with Homebrew.")
+        #expect(lines[warning + 1].spans.first?.role == .dim)
+        #expect(!F.home().contains { $0.plainText.contains("tmux is not installed") })
+    }
+
     @Test func homeFitsTenRows() throws {
         var state = F.state()
         // On the newest chat: the box, Recent chats from the top, the hint; Live has no room left.

@@ -280,7 +280,7 @@ final class InteractiveLoop {
     /// runs is dropped. A reload asked for while a list is in flight (that list may have started before an effect
     /// changed the sessions) starts one more list as soon as the current one ends.
     private func reloadTmux() {
-        guard environment.tmux != nil else { return }
+        guard environment.currentTmux() != nil else { return }
         guard !isLoadingTmux else {
             isTmuxReloadPending = true
             return
@@ -345,7 +345,7 @@ final class InteractiveLoop {
 private extension InteractiveEffect {
     var runsClaude: Bool {
         switch self {
-        case .continueChat, .newChat, .attach: true
+        case .continueChat, .newChat, .attach, .installTmux: true
         default: false
         }
     }
