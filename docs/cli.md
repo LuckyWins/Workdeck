@@ -2,9 +2,9 @@
 
 `workdeck` shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH. It reads the files Workdeck and your agents already write, so it needs the app installed, with Claude Code connected in Settings (status line and session hooks).
 
-[Install](#install-and-path) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
+[Install](#install-and-path) · [The interactive view](#the-interactive-view) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
 
-Coming later: an interactive view (plain `workdeck` prints the help for now), chats that keep running in tmux after an SSH disconnect, `/lid` for Closed-Lid Mode, and continuing a chat from the terminal.
+Coming later: chats that keep running in tmux after an SSH disconnect, `/lid` for Closed-Lid Mode, and attaching to a live session.
 
 ## Install and PATH
 
@@ -15,6 +15,60 @@ To put `~/.local/bin` on your `PATH`, add this line to `~/.zshrc`:
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
 ```
+
+## The interactive view
+
+Plain `workdeck` opens a view below your prompt (no full-screen takeover) and erases it when you leave. Colors follow your terminal: `NO_COLOR` turns them off, `COLORTERM=truecolor` gives full color, `TERM=dumb` plain text.
+
+**Home** shows your accounts' limits, the live sessions and your recent chats:
+
+```
+╭─ Workdeck · mac-mini ────────────────────────────────────────╮
+│ main     5h ██░░░░░░░░░░ 18%  ↺ 2h 10m  week 44%             │
+│ work     5h ░░░░░░░░░░░░  –              week 16%             │
+╰──────────────────────────────────────────────────────────────╯
+
+ Live
+   ✻ Workdeck      main   working · Edit NotesPanel.swift  ✦2
+   · api-server    work   idle · 12m
+
+ Recent chats
+ › Fix due date colors      Workdeck      main        2m    open
+   Migrate auth tokens      api-server    main+work   1d
+
+ ↑↓ select · ⏎ open · tab account · / commands · type to filter
+```
+
+Press ⏎ on a chat to continue it in this terminal with the project's Default Account; **Tab** asks for the account instead (the chat is linked into it first, as in the Chats window). A chat that a live session has open asks before it is continued. When `claude` exits you are back in the view, on the screen you left, with the list reloaded.
+
+```
+╭──────────────────────────────────────────────────╮
+│ Continue "Fix due date colors" with which        │
+│ account?                                         │
+│                                                  │
+│ ❯ 1. main       5h 18% · wk 44%   owner          │
+│   2. work       5h  –  · wk 16%   links it in    │
+│                                                  │
+│ 1–3 or ↑↓ ⏎ choose · esc cancel                  │
+╰──────────────────────────────────────────────────╯
+```
+
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account), `/help` (the keys) and `/quit`.
+
+| Key | Does |
+|---|---|
+| ↑ ↓ | move |
+| ⏎ | open or act |
+| Esc | go back, or clear the filter |
+| Tab | pick the account |
+| `/` | commands |
+| 1 2 3 | pick a choice in a question |
+| Ctrl-C | quit from anywhere |
+| type | filter the list |
+
+The view fits any window: at 10 rows or 50 columns it drops the least important parts, and it redraws when you resize the window. Ctrl-C, `/quit`, a `kill`, and a dropped SSH connection all give the terminal back as it was.
+
+Until tmux support arrives, `claude` runs in the terminal you opened the view in. If an SSH connection drops, that `claude` ends with it. Its chat is saved, and `workdeck resume ID` continues it after you reconnect.
 
 ## Commands
 

@@ -86,4 +86,11 @@ struct CLICommandTests {
         #expect(result.code == 2)
         #expect(result.out == CLIHelp.text)
     }
+
+    @Test func homeOverrideNeedsAnAbsolutePath() {
+        let real = FileManager.default.homeDirectoryForCurrentUser
+        #expect(CLIEnvironment.homeFolder(variables: ["WORKDECK_CLI_HOME": "/tmp/fixture-home"]).path == "/tmp/fixture-home")
+        #expect(CLIEnvironment.homeFolder(variables: ["WORKDECK_CLI_HOME": "relative"]) == real)
+        #expect(CLIEnvironment.homeFolder(variables: [:]) == real)
+    }
 }
