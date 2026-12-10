@@ -20,7 +20,7 @@ export PATH="$HOME/.local/bin:$PATH"
 
 Plain `workdeck` opens a view below your prompt (no full-screen takeover) and erases it when you leave. Colors follow your terminal: `NO_COLOR` turns them off, `COLORTERM=truecolor` gives full color, `TERM=dumb` plain text.
 
-**Home** shows your accounts' limits, the live sessions and your recent chats:
+**Home** shows your accounts' limits, the live sessions and your recent chats (the chats follow a moment later, once they are read):
 
 ```
 ╭─ Workdeck · mac-mini ────────────────────────────────────────╮
@@ -39,7 +39,7 @@ Plain `workdeck` opens a view below your prompt (no full-screen takeover) and er
  ↑↓ select · ⏎ open · tab account · / commands · type to filter
 ```
 
-Press ⏎ on a chat to continue it in this terminal with the project's Default Account; **Tab** asks for the account instead (the chat is linked into it first, as in the Chats window). A chat that a live session has open asks before it is continued. When `claude` exits you are back in the view, on the screen you left, with the list reloaded.
+Press ⏎ on a chat to continue it in this terminal with the project's Default Account, or the chat's owner when the project has none; **Tab** asks for the account instead (the chat is linked into it first, as in the Chats window). A chat that a live session has open asks before it is continued. When `claude` exits you are back on Home, with the list reloaded and that chat at the top.
 
 ```
 ╭──────────────────────────────────────────────────╮
@@ -49,15 +49,16 @@ Press ⏎ on a chat to continue it in this terminal with the project's Default A
 │ ❯ 1. main       5h 18% · wk 44%   owner          │
 │   2. work       5h  –  · wk 16%   links it in    │
 │                                                  │
-│ 1–3 or ↑↓ ⏎ choose · esc cancel                  │
+│ 1–2 or ↑↓ ⏎ choose · esc cancel                  │
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account), `/help` (the keys) and `/quit`.
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/help` (the keys) and `/quit`.
 
 | Key | Does |
 |---|---|
 | ↑ ↓ | move |
+| PgUp PgDn | move a page in Chats and New chat, scroll Limits and Help |
 | ⏎ | open or act |
 | Esc | go back, or clear the filter |
 | Tab | pick the account |

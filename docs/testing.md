@@ -240,10 +240,10 @@ Needs `make install` and Settings → General → Command Line Tool → **Instal
 | C7 | Settings over SSH | `workdeck chats --account NAME` with a second account set up in the app. | The account is found, so the app's settings are read in the SSH session. |
 | C8 | Odd names and errors | `workdeck chats --account nobody`, `workdeck nonsense`, `workdeck --help`. | Exit codes 1, 2 and 0; a message on stderr for the first two. |
 | C9 | Quit | `workdeck`, press Ctrl-C; again, type `/quit` and ⏎. | The view is erased each time and the prompt is clean: `stty -a` shows `icanon` and `echo`, the cursor is visible. |
-| C10 | Killed or hung up | With the view open, `kill -TERM` its process; again with `kill -HUP` (a dropped SSH connection). | The shell prompt is back, `stty -a` on that terminal shows `icanon` and `echo`, typing works. |
-| C11 | Small and resized window | `stty rows 12 cols 50`, then `workdeck`; with it open, change the window to 20 rows, then 10 rows by 40 columns. | The frame never wraps a line or leaves stale rows, lists scroll inside it, and it redraws at each new size. |
+| C10 | Killed or hung up | With the view open, `kill -TERM` its process; again with `kill -HUP` (a dropped SSH connection) and `kill -INT`. | The shell prompt is back, `stty -a` on that terminal shows `icanon` and `echo`, typing works. |
+| C11 | Small and resized window | `stty rows 12 cols 50`, then `workdeck`; with it open, change the window to 20 rows, then 10 rows by 40 columns, then back to 24×80. | The frame never wraps a line or leaves stale rows, lists scroll inside it, and it redraws at each new size. |
 | C12 | Continue with another account | Home → select a chat → Tab → choose another account. | The chat is linked into that account, `claude --resume <id>` runs there (`CLAUDE_CONFIG_DIR` set), and Home comes back with the list reloaded when `claude` exits. |
-| C13 | New chat | `/new` → ⏎ on a project → choose an account. | `claude` starts without arguments in the project folder on that account; the view comes back on the project list. |
+| C13 | New chat | `/new` → ⏎ on a project → choose an account. | `claude` starts without arguments in the project folder on that account; when it exits, Home comes back with the list reloaded. |
 | C14 | Resume and new commands | `workdeck resume ID --as NAME`; `workdeck resume ID` for a chat a live session has open; `--force`; `--as nobody`; `workdeck new FOLDER --as NAME`; a missing folder; no ID. | Exit codes are `claude`'s, 1 for a refusal (the open-chat message names the chat and says `--force`; the unknown account lists the accounts; a missing folder is named), 2 for no ID. |
 
 C9–C14 can run without SSH and without touching real chats: set `HOME` and `WORKDECK_CLI_HOME` to a temporary folder holding fixture transcripts (`.claude/projects/<project>/<id>.jsonl` with a `cwd` and an `ai-title` line, the same for one extra account such as `.claude-personal`) and a `.zshrc` that puts a stub `claude` first on `PATH` (it prints its arguments and `CLAUDE_CONFIG_DIR`). `WORKDECK_CLI_HOME` is a testing aid read only by the command's environment: Foundation ignores `HOME`, so without it the command still reads the real home folder. Drive the view with `/usr/bin/expect` (change the window with `stty rows N columns M < <the pty's slave device>`). Linking writes the app's real `claudeChats.links`: note `defaults read com.appcreators.workdeck claudeChats.links` first and write the same value back afterwards. Session files and snapshots still come from the real `~/Library/Application Support/Workdeck`, read only. Over real SSH the checks run again on the Mac mini with the finished build.
@@ -251,6 +251,16 @@ C9–C14 can run without SSH and without touching real chats: set `HOME` and `WO
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
+
+### 2026-12-10 — build of `f4c0716`, macOS 27.0.1, MacBook Pro — interactive view in a local pseudo-terminal (`/usr/bin/expect`, no SSH), after the final fixes
+
+Real data for navigation only (no ⏎ on a chat, no account picked); a fixture home with one chat and a stub `claude` for ⏎. `claudeChats.links` was the same before and after.
+
+| # | Result | Notes |
+|---|---|---|
+| C9 | ✅ Pass | The first frame showed the box and `Reading chats…`, the chats followed; `/li` drew ` /li▏` with ` › /limits    Plan limits of every account` under it; `/limits`, `/help` (lists `pgup pgdn`) and `/chats` opened, PgDn/PgUp and Esc worked. Ctrl-C left `icanon echo`. |
+| C10 | ✅ Pass | `kill -INT` from outside left `icanon echo`. Stopped with `kill -TSTP`, then `bg`, then `kill -TERM`: the process ended (not stopped on `SIGTTOU` in its handler) and the shell kept `icanon echo`. |
+| C12 | ✅ Pass | Fixture: `/chats` → ⏎ on the fixture chat ran the stub with `--resume <id>` in its folder (owner, nothing linked); Home came back. Ctrl-Z in the stub, `bg` then `fg` at once: the single `fg` gave the stub the terminal (it read the next line); with the old stop handling it stopped again. |
 
 ### 2026-12-10 — build of `a071341` plus the `WORKDECK_CLI_HOME` override, macOS 27.0.1, MacBook Pro — interactive view in a local pseudo-terminal (`/usr/bin/expect`, no SSH)
 
@@ -262,7 +272,7 @@ Fixture home with `main` and `personal` transcripts and a stub `claude`; `claude
 | C10 | ✅ Pass | `kill -TERM` (`zsh: terminated`) and `kill -HUP` (`zsh: hangup`) left a working shell with `icanon echo`. |
 | C11 | ✅ Pass | At 12x50 the frame was 11 rows with every line cut (`wee…`, `tab account · / commands ·…`); live resize to 20x50 grew it with the Live and Recent sections, to 10x40 shrank it to the box plus two chats, back to 24x80 restored it. Replayed through a small terminal emulator (autowrap on): no wrapped characters in any frame. Checked with a crude emulator, not by eye in a real terminal. |
 | C12 | ✅ Pass | ⏎ continued with `main` (stub: `--resume <id>`); Tab then `2` linked into `personal` (`CLAUDE_CONFIG_DIR` set, hard link in the fixture, row shows `main+pers…`); Home came back after the stub exited. |
-| C13 | ✅ Pass | `/new` → project → account `2`: stub ran without arguments in the project folder with `personal`. The view returned on the project list, not Home. |
+| C13 | ✅ Pass | `/new` → project → account `2`: stub ran without arguments in the project folder with `personal`. The view returned on the project list, not Home; since fixed (spec §5.5: Home comes back), checked again below from `/chats`. |
 | C14 | ✅ Pass | `resume … --as dev` exit 0; the open chat refused with exit 1; `--force --as personal` exit 0; `--as nobody` exit 1 listing the accounts; `new … --as dev` exit 0; a missing folder exit 1; `resume` without an ID exit 2. |
 
 ### 2026-12-10 — commit `96af989`, macOS 27.0.1, MacBook Pro — command line over `ssh localhost`
