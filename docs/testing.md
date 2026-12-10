@@ -263,6 +263,15 @@ C15–C21 and C25 are the user's manual checks over `ssh localhost` (they need a
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
 
+### 2026-12-10 — builds of `5351630` and `ae92e91`, macOS 27.0.1, MacBook Pro — the user over `ssh localhost` from Terminal.app, after the fixes (tmux started as its own process, matching by pane process, true colour)
+
+| # | Result | Notes |
+|---|---|---|
+| C16 | ✅ Pass | On `ae92e91`: the mascot and the blue of commands look as in Terminal.app outside tmux. Cause of the earlier difference: Claude Code clamps to 256 colours under tmux unless `CLAUDE_CODE_TMUX_TRUECOLOR` is set (its env-vars docs); Workdeck's tmux now passes true colour and sets it for the chat. |
+| C21 | ✅ Pass | On `5351630`: `/clear` in the chat, a message, Ctrl-\, then Live ⏎ attached to the same tmux session. |
+| C25 | ✅ Pass | On `5351630`, a fresh Workdeck tmux server: logged in over SSH; the project was in `~/Development` (not a protected folder), so no folder prompt appeared. A project under `~/Documents` is still to try. |
+| Closed-Lid Mode | ✅ Pass | On, Workdeck quit and started again, turned off right away: it stayed off (the takeover-retry fix). |
+
 ### 2026-12-10 — build of `9fc1a14`, macOS 27.0.1, MacBook Pro — the user over `ssh localhost` from Terminal.app (temporary `authorized_keys` entry, removed afterwards)
 
 | # | Result | Notes |
