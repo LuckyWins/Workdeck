@@ -335,6 +335,22 @@ struct CLIResumeTests {
         #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
 
+    /// While the app starts, stderr says so whatever it is; the chat's start only on a terminal.
+    @Test func resumeAndNewSayWhatTheyWaitFor() async throws {
+        var run = try InTmux(environment)
+        run.tmux.sessions = []
+        run.link.startsApp = true
+        _ = await run.resume("c1")
+        #expect(run.timeline.events.prefix(3) == ["ensure-app", "err Starting Workdeck on this Mac…\n", "start-tmux"])
+
+        run.environment.isErrorTerminal = true
+        run.link.startsApp = false
+        _ = await run.new(project)
+        let events = run.timeline.events
+        let start = try #require(events.lastIndex(of: "ensure-app"))
+        #expect(Array(events[start...].prefix(3)) == ["ensure-app", "err Starting the chat in Workdeck's tmux…\n", "start-tmux"])
+    }
+
     /// The tmux client's status is the exit code, an error's too.
     @Test func theTmuxClientsStatusIsTheExitCode() async throws {
         openElsewhere()

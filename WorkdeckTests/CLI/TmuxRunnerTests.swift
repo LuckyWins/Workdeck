@@ -91,6 +91,29 @@ final class TmuxRunnerTests {
         #expect(rig.launcher.launched == [rig.attachArguments(id + "-3")])
     }
 
+    /// What a launch waits for, in order: the app only when it has to be started, then the chat; nothing while
+    /// attaching.
+    @Test func theWaitsAreSaid() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = []
+        var waits: [TmuxRunner.Wait] = []
+        let runner = TmuxRunner(tmux: rig.tmux.binary, client: rig.link, launcher: rig.launcher, size: (columns: 80, rows: 24),
+                                call: rig.tmux.call, onWait: { waits.append($0) }) { _ in }
+        _ = runner.openNewChat(id: id, in: folder, target: main)
+        #expect(waits == [.chat])
+        rig.link.startsApp = true
+        waits = []
+        _ = runner.openNewChat(id: id, in: folder, target: main)
+        #expect(waits == [.app, .chat])
+        waits = []
+        _ = runner.checkSession(id)
+        _ = runner.attach(name: id)
+        #expect(waits.isEmpty)
+        rig.link.ensured = .failure(.appDidNotStart)
+        _ = runner.openNewChat(id: id, in: folder, target: main)
+        #expect(waits == [.app])
+    }
+
     /// Review focus 1: a launch whose app link fails runs no tmux at all.
     @Test func launchWithoutTheAppRunsNoTmux() throws {
         let rig = try Rig()
@@ -110,7 +133,8 @@ final class TmuxRunnerTests {
     @Test func aServerThatDidNotStartRunsNoTmux() throws {
         let rig = try Rig()
         rig.tmux.sessions = []
-        rig.link.answer = .success(AppLinkResponse(error: "Couldn't start Workdeck's tmux."))
+        // The client turns an answer carrying an error into this failure.
+        rig.link.answer = .failure(.failed("Couldn't start Workdeck's tmux."))
         #expect(rig.runner().openNewChat(id: id, in: folder, target: main) == .failure(.app(.failed("Couldn't start Workdeck's tmux."))))
         rig.link.answer = .failure(.failed("Workdeck didn't answer in time."))
         #expect(failure(rig.runner().ensureServer()) == .app(.failed("Workdeck didn't answer in time.")))

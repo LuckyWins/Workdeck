@@ -3,8 +3,9 @@ import Foundation
 
 /// The app's link as `TmuxRunner` and the view use it, behind a protocol so tests answer without a socket.
 protocol AppLinking {
-    /// Whether the app answers, starting it when it does not (`AppLinkClient.ensureApp()`).
-    func ensureApp() -> Result<Void, AppLinkError>
+    /// Whether the app answers, starting it when it does not (`AppLinkClient.ensureApp(starting:)`); `starting` runs
+    /// just before the app is started.
+    func ensureApp(starting: () -> Void) -> Result<Void, AppLinkError>
     func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError>
 }
 
@@ -58,10 +59,20 @@ nonisolated enum TmuxRunError: Error, Equatable {
 /// `<id>-2`, `<id>-3`… when that name is taken (`WorkdeckTmux.newSessionName`), never by a title; it never attaches
 /// to one that runs. Every folder and command stays a separate argument.
 struct TmuxRunner {
+    /// What a launch waits for, so the commands can say it on stderr: the app being started, then the chat.
+    nonisolated enum Wait: Equatable, Sendable {
+        case app
+        case chat
+    }
+
     /// Written before attaching (spec §5.5).
     nonisolated static let detachLine = " Detach with Ctrl-\\ : the chat keeps running and stays in Live."
     /// Why nothing runs in tmux, in the view and the commands.
     nonisolated static let notInstalled = "tmux is not installed on this Mac."
+    /// Said while the app starts (`Wait.app`).
+    nonisolated static let startingApp = "Starting Workdeck on this Mac…"
+    /// Said while the chat's session starts (`Wait.chat`); the view's notice too.
+    nonisolated static let startingChat = "Starting the chat in Workdeck's tmux…"
     /// How long a short tmux call may take.
     nonisolated static let callTimeout: Duration = .seconds(10)
 
@@ -71,16 +82,20 @@ struct TmuxRunner {
     /// The new session's window size: this terminal's, so the chat is drawn for it from the start.
     let size: (columns: Int, rows: Int)
     let call: TmuxCall
+    /// Told what a launch waits for: the commands write it on stderr; the view has said so already.
+    let onWait: (Wait) -> Void
     /// Writes the detach line: through the view's terminal, or to stdout for the commands.
     let output: (String) -> Void
 
     init(tmux: URL, client: any AppLinking, launcher: ClaudeLaunching, size: (columns: Int, rows: Int),
-         call: @escaping TmuxCall = TmuxRunner.runProcess, output: @escaping (String) -> Void) {
+         call: @escaping TmuxCall = TmuxRunner.runProcess, onWait: @escaping (Wait) -> Void = { _ in },
+         output: @escaping (String) -> Void) {
         self.tmux = tmux
         self.client = client
         self.launcher = launcher
         self.size = size
         self.call = call
+        self.onWait = onWait
         self.output = output
     }
 
@@ -135,15 +150,14 @@ struct TmuxRunner {
         return .success(status)
     }
 
-    /// Asks the app for its tmux server, starting the app when it is not running.
+    /// Asks the app for its tmux server, starting the app when it is not running. The client turns an answer that
+    /// carries an error into a failure.
     func ensureServer() -> Result<Void, TmuxRunError> {
-        if case .failure(let error) = client.ensureApp() { return .failure(.app(error)) }
-        switch client.send(.startTmux, timeout: AppLinkClient.tmuxTimeout) {
-        case .failure(let error): return .failure(.app(error))
-        case .success(let response):
-            if let error = response.error { return .failure(.app(.failed(CLIText.sanitized(error)))) }
-            return .success(())
-        }
+        if case .failure(let error) = client.ensureApp(starting: { onWait(.app) }) { return .failure(.app(error)) }
+        onWait(.chat)
+        return client.send(.startTmux, timeout: AppLinkClient.tmuxTimeout)
+            .map { _ in () }
+            .mapError { TmuxRunError.app($0) }
     }
 
     /// Creates a session for the chat `id` running `command` in `directory`, named by its ID or the first free

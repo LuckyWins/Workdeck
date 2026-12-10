@@ -103,11 +103,13 @@ nonisolated struct AppLinkClient: Sendable {
     }
 
     /// Whether the app answers: its socket accepts a connection. Starts it when it does not (`open -g`) and waits for
-    /// the socket; starts nothing when nobody is logged in at the Mac's screen.
-    func ensureApp() -> Result<Void, AppLinkError> {
+    /// the socket; starts nothing when nobody is logged in at the Mac's screen. `starting` runs just before `open`, so
+    /// the command can say why it waits.
+    func ensureApp(starting: () -> Void = {}) -> Result<Void, AppLinkError> {
         if answersConnect() { return .success(()) }
         guard consoleUserIsMe() else { return .failure(.nobodyLoggedIn) }
         guard let bundle = appBundle else { return .failure(.appNotFound) }
+        starting()
         guard openApp(bundle) else { return .failure(.appDidNotStart) }
         let deadline = ContinuousClock.now.advanced(by: wait)
         while ContinuousClock.now < deadline {

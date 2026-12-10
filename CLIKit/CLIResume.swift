@@ -3,7 +3,7 @@ import Foundation
 /// `workdeck resume ID`, `workdeck new FOLDER` and `workdeck attach ID`: continue or start a chat in Workdeck's tmux
 /// and attach to it, or with `--here` (or without tmux) run `claude` in this terminal. The links, checks and the
 /// command come from `ChatLaunch`, as in the interactive view; the exit code is the tmux client's (0 after a detach)
-/// or `claude`'s.
+/// or `claude`'s. While the app or the chat's session starts, stderr says so.
 enum CLIResume {
     /// Printed on stderr before `claude` runs here over SSH (spec §5.5).
     nonisolated static let sshWarning = "Over SSH, Claude Code can't reach its login unless you run security unlock-keychain first."
@@ -98,12 +98,19 @@ enum CLIResume {
         }
     }
 
-    /// A runner for Workdeck's tmux whose detach line goes to stdout at once; `nil` without tmux.
+    /// A runner for Workdeck's tmux whose detach line goes to stdout at once; `nil` without tmux. The app starting is
+    /// said on stderr always, the chat's session starting only on a terminal.
     private static func tmuxRunner(_ environment: CLIEnvironment, launcher: ClaudeLaunching, appLink: (any AppLinking)?,
                                    streams: CLIStreams) -> TmuxRunner? {
         guard let tmux = environment.tmux else { return nil }
+        let isErrorTerminal = environment.isErrorTerminal
         return TmuxRunner(tmux: tmux, client: appLink ?? AppLinkClient.standard(environment), launcher: launcher,
-                          size: SystemTerminal().size, call: environment.tmuxCall) { line in
+                          size: SystemTerminal().size, call: environment.tmuxCall, onWait: { wait in
+            switch wait {
+            case .app: streams.err(TmuxRunner.startingApp + "\n")
+            case .chat: if isErrorTerminal { streams.err(TmuxRunner.startingChat + "\n") }
+            }
+        }) { line in
             streams.out(line + "\n")
         }
     }

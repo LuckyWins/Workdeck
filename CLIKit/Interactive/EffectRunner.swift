@@ -133,7 +133,7 @@ final class EffectRunner {
     nonisolated static func notice(before effect: InteractiveEffect) -> StyledLine? {
         switch effect {
         case .continueChat(_, _, here: false), .newChat(_, _, here: false):
-            StyledLine("Starting the chat in Workdeck's tmux…", .dim)
+            StyledLine(TmuxRunner.startingChat, .dim)
         case .attach: StyledLine("Attaching…", .dim)
         // The request can take up to ~30 s with the view waiting (the app waits for the switch, then applies).
         case .setLid(let on): StyledLine("Turning Closed-Lid Mode \(on ? "on" : "off")…", .dim)

@@ -269,6 +269,20 @@ struct AppLinkClientTests {
         #expect(opened.urls == [bundle])
     }
 
+    /// `starting` runs once, just before the app is opened, and never while it answers.
+    @Test func ensureAppSaysWhenItStartsTheApp() async {
+        let server = TestServer()
+        defer { server.stop() }
+        let bundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
+        let started = LockedValue(0)
+        let missing = client(server.socketURL, wait: .milliseconds(300), appBundle: bundle, openApp: { _ in true })
+        _ = await blocking { missing.ensureApp(starting: { started.value += 1 }) }
+        #expect(started.value == 1)
+        server.start(json: "{}")
+        _ = await blocking { missing.ensureApp(starting: { started.value += 1 }) }
+        #expect(started.value == 1)
+    }
+
     @Test func ensureAppWithTheAppRunningOpensNothing() async {
         let server = TestServer()
         defer { server.stop() }

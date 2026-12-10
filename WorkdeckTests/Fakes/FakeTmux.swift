@@ -210,8 +210,12 @@ final class FakeAppLinking: AppLinking {
         self.timeline = timeline
     }
 
-    func ensureApp() -> Result<Void, AppLinkError> {
+    /// Whether `ensureApp` starts the app, telling its caller first as the real client does.
+    var startsApp = false
+
+    func ensureApp(starting: () -> Void) -> Result<Void, AppLinkError> {
         timeline.record("ensure-app")
+        if startsApp { starting() }
         whileWaiting()
         return ensured
     }
