@@ -37,7 +37,7 @@ Plain `workdeck` opens a view below your prompt (no full-screen takeover) and er
  ↑↓ select · ⏎ open · tab account · / commands · type to filter
 ```
 
-Press ⏎ on a chat to continue it in this terminal with the project's Default Account, or the chat's owner when the project has none; **Tab** asks for the account instead (the chat is linked into it first, as in the Chats window). A chat that a live session has open asks before it is continued. When `claude` exits you are back on Home, with the list reloaded and that chat at the top.
+Press ⏎ on a chat to continue it with the project's Default Account, or the chat's owner when the project has none; **Tab** asks for the account instead (the chat is linked into it first, as in the Chats window). With tmux installed the chat runs in Workdeck's tmux and the view attaches you to it ([Running in tmux](#running-in-tmux)); without tmux it asks Run here, Install tmux first or Cancel, and Run here continues it in this terminal. A chat that a live session has open asks before it is continued. When `claude` exits or you detach, you are back on Home, with the list reloaded and that chat at the top.
 
 ```
 ╭──────────────────────────────────────────────────╮
