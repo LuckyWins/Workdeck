@@ -2,6 +2,11 @@ import SwiftUI
 
 struct ClaudeSessionsSettingsSection: View {
     @Bindable var controller: ClaudeSessionsController
+    @Bindable var settings: ClaudeCodeSettings
+    let tmux: any WorkdeckTmuxing
+
+    /// Read when the section appears: tmux may have been installed since Settings last opened.
+    @State private var tmuxAvailable = false
 
     var body: some View {
         Section {
@@ -16,12 +21,20 @@ struct ClaudeSessionsSettingsSection: View {
             if let review = controller.hooksReview {
                 SettingsChangeReview(review: review, onCancel: controller.cancelHooksReview, onConfirm: controller.confirmHooksReview)
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Run Terminal chats in tmux", isOn: $settings.runsTerminalChatsInTmux)
+                    .disabled(!TmuxSettingText.isEnabled(tmuxAvailable: tmuxAvailable))
+                Text(TmuxSettingText.caption(tmuxAvailable: tmuxAvailable))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             SettingsHeader("Claude Code · Sessions", agent: .claudeCode)
         } footer: {
             Text(footer)
                 .foregroundStyle(controller.hooksError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
         }
+        .onAppear { tmuxAvailable = tmux.isAvailable }
     }
 
     private var footer: String {
@@ -32,5 +45,16 @@ struct ClaudeSessionsSettingsSection: View {
             return "The session hook command is missing from the app bundle."
         }
         return "Adds hooks to ~/.claude/settings.json that tell Workdeck when sessions and agents start, stop and which tool they run. Prompts and answers are never stored; for tool calls only the tool name, a short target (file name, start of a command with secret-looking values masked, domain, search text) and, for file edits, how many lines were added and removed are kept."
+    }
+}
+
+/// The texts and enabled state of "Run Terminal chats in tmux" (CLI spec §6.2).
+nonisolated enum TmuxSettingText {
+    static func isEnabled(tmuxAvailable: Bool) -> Bool { tmuxAvailable }
+
+    static func caption(tmuxAvailable: Bool) -> String {
+        tmuxAvailable
+            ? "Chats Workdeck opens in Terminal keep running when the window closes, and you can attach to them over SSH with workdeck."
+            : "Needs tmux: brew install tmux"
     }
 }

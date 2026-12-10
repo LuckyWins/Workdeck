@@ -13,6 +13,7 @@ struct SettingsView: View {
     let updates: UpdateController
     let feedback: FeedbackSender
     let commandLineTool: CommandLineToolController
+    let tmux: any WorkdeckTmuxing
 
     @State private var diagnosticsState = DiagnosticsCopyState.idle
 
@@ -74,7 +75,7 @@ struct SettingsView: View {
             )
 
             ClaudeLimitsSettingsSection(controller: claudeCode.limits)
-            ClaudeSessionsSettingsSection(controller: claudeCode.sessions)
+            ClaudeSessionsSettingsSection(controller: claudeCode.sessions, settings: claudeCode.settings, tmux: tmux)
             InstancesSettingsSection(controller: instances, claudeCode: claudeCode)
             CodexSettingsSection(controller: codex)
             NotesSettingsSection(controller: notes, shortcuts: notesShortcuts)

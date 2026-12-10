@@ -24,6 +24,7 @@ final class ClaudeCodeSettings {
         static let firedAlertKeys = "claudeLimits.firedAlertKeys"
         static let fetchFromAPI = "claudeLimits.fetchFromAPI"
         static let hookEventsVersion = "claudeSessions.hookEventsVersion"
+        static let runsTerminalChatsInTmux = "claudeSessions.runTerminalChatsInTmux"
     }
 
     @ObservationIgnored private let defaults: UserDefaults
@@ -134,6 +135,11 @@ final class ClaudeCodeSettings {
         didSet { defaults.set(hookEventsVersion, forKey: Keys.hookEventsVersion) }
     }
 
+    /// Opt-in: chats Workdeck opens in Terminal run in Workdeck's tmux.
+    var runsTerminalChatsInTmux: Bool {
+        didSet { defaults.set(runsTerminalChatsInTmux, forKey: Keys.runsTerminalChatsInTmux) }
+    }
+
     init(defaults: UserDefaults = .standard, notch: NotchSettings? = nil) {
         self.defaults = defaults
         self.notch = notch ?? NotchSettings(defaults: defaults)
@@ -142,5 +148,6 @@ final class ClaudeCodeSettings {
         firedAlertKeys = Set(defaults.stringArray(forKey: Keys.firedAlertKeys) ?? [])
         fetchFromAPI = defaults.bool(forKey: Keys.fetchFromAPI)
         hookEventsVersion = defaults.integer(forKey: Keys.hookEventsVersion)
+        runsTerminalChatsInTmux = defaults.bool(forKey: Keys.runsTerminalChatsInTmux)
     }
 }
