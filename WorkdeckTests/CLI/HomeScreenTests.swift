@@ -272,6 +272,27 @@ struct HomeScreenTests {
         #expect(box.dropFirst().dropLast().allSatisfy { $0.plainText.hasSuffix(" │") })
     }
 
+    /// The widest name the box keeps (12 columns) at 50 columns: every box line is 49 columns with its right border,
+    /// the limits cut before it.
+    @Test func twelveCharacterNameKeepsTheBoxAtFiftyColumns() throws {
+        var data = F.data()
+        data.instances.append(ClaudeInstance.extra(named: "research-lab", home: F.home))
+        data.limits.insert(CLILimitsBlock(name: "research-lab", age: 120, windows: F.limits()[0].windows), at: 2)
+        let box = Array(F.home(F.state(data), width: 50).prefix(6))
+        #expect(box.first?.plainText.hasPrefix("╭─ Workdeck") == true)
+        #expect(box.last?.plainText.hasPrefix("╰") == true)
+        for line in box {
+            #expect(CLIText.displayWidth(line.plainText) == 49, "\(line.plainText)")
+        }
+        let inner = box.dropFirst().dropLast()
+        #expect(inner.count == 4)
+        #expect(inner.allSatisfy { $0.plainText.hasSuffix(" │") })
+        let lab = try #require(box.line(containing: "research-lab"))
+        #expect(lab.plainText.hasPrefix("│ research-lab 5h ███████░░░░░ 62%"))
+        #expect(lab.plainText.hasSuffix("… │"))
+        #expect(lab.role(of: "research-lab") == .account(2))
+    }
+
     @Test func longStepIsShortenedSoTheAgentCountStays() throws {
         let session = F.session("s", project: "Workdeck", status: .working,
                                 action: "Run the whole test suite of the project with coverage on", agents: 3)
