@@ -84,9 +84,10 @@ final class InteractiveLoopTests {
         _ = bytes.withUnsafeBufferPointer { Darwin.write(writeEnd, $0.baseAddress, $0.count) }
     }
 
-    /// Lets the main queue run the loop's sources until `condition` holds, two seconds at most.
+    /// Lets the main queue run the loop's sources until `condition` holds, ten seconds at most: it returns as soon as it
+    /// holds, and other suites' tests may keep the main actor busy meanwhile.
     private func waitUntil(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(10)
         while !condition(), ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(5))
         }

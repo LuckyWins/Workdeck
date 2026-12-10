@@ -88,10 +88,11 @@ struct EffectRunnerTests {
         try (user + "\n" + #"{"type":"ai-title","aiTitle":"\#(title)"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// With `withTmux`, the environment has the fake tmux; without it, tmux is not installed.
+    /// With `withTmux`, the environment has the fake tmux (in memory); without it, tmux is not installed.
     private func makeRunner(withTmux: Bool = false) -> EffectRunner {
         var environment = environment
         environment.tmux = withTmux ? tmux.binary : nil
+        environment.tmuxCall = tmux.call
         return EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
                             linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
     }
@@ -430,6 +431,41 @@ struct EffectRunnerTests {
         #expect(state.stack == [.home])
     }
 
+    /// The link into another account is made once the app's server runs, before the session starts `claude`.
+    @Test func theLinkIsMadeBeforeTheSessionStarts() async throws {
+        tmux.sessions = []
+        let linkedAtStart = LockedValue<Bool?>(nil)
+        let mainTranscript = transcript("c1", in: main)
+        let workTranscript = transcript("c1", in: work)
+        tmux.onCall = { arguments in
+            guard arguments.count > 4, arguments[4] == "new-session" else { return }
+            linkedAtStart.value = ChatLinker.fileIdentity(workTranscript) == ChatLinker.fileIdentity(mainTranscript)
+        }
+        var state = await loadedState()
+        await perform(.continueChat(try #require(state.data.chats.first), "work", here: false), &state, withTmux: true)
+        #expect(linkedAtStart.value == true)
+        #expect(links == ["work/c1"])
+        #expect(launcher.launched == [attachArguments("c1")])
+    }
+
+    /// The app refusing comes before the link: nothing is linked, nothing runs, and the frame is never touched.
+    @Test func aFailedAppLinkIsTheMessageLine() async throws {
+        tmux.sessions = []
+        link.ensured = .failure(.appDidNotStart)
+        var state = await loadedState()
+        _ = InteractiveModel.runCommand("chats", &state)
+        state.isLaunching = true
+        await perform(.continueChat(try #require(state.data.chats.first), "work", here: false), &state, withTmux: true)
+        #expect(state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(tmux.calls.isEmpty)
+        #expect(links.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: transcript("c1", in: work).path))
+        #expect(terminal.events.isEmpty)
+        #expect(state.stack == [.home, .chats])
+        #expect(state.isLaunching == false)
+    }
+
     @Test func newChatUsesItsSessionIDAsTheTmuxName() async throws {
         tmux.sessions = []
         var state = await loadedState()
@@ -461,28 +497,31 @@ struct EffectRunnerTests {
         #expect(state.isLaunching == false)
     }
 
-    /// The app link's refusal is the message line: nothing launched, the screen kept, the view goes on.
-    @Test func aFailedAppLinkIsTheMessageLine() async throws {
-        tmux.sessions = []
-        link.ensured = .failure(.appDidNotStart)
-        var state = await loadedState()
-        _ = InteractiveModel.runCommand("chats", &state)
-        state.isLaunching = true
-        await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
-        #expect(state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
-        #expect(launcher.launched.isEmpty)
-        #expect(tmux.calls.isEmpty)
-        #expect(terminal.events == [erase, "restore", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
-        #expect(state.stack == [.home, .chats])
-        #expect(state.isLaunching == false)
-    }
-
+    /// A session that is gone is said without handing the terminal over.
     @Test func attachingToAGoneSessionSaysSo() async throws {
         tmux.sessions = ["c1"]
         var state = await loadedState()
+        _ = InteractiveModel.runCommand("chats", &state)
         await perform(.attach("c2"), &state, withTmux: true)
         #expect(state.message == StyledLine("No chat \"c2\" is in Workdeck's tmux.", .error))
         #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.stack == [.home, .chats])
+    }
+
+    /// The tmux client ending with an error is said; Home comes back as after any chat.
+    @Test func aTmuxClientErrorIsSaid() async throws {
+        tmux.sessions = ["c1"]
+        launcher.status = 1
+        var state = await loadedState()
+        await perform(.attach("c1"), &state, withTmux: true)
+        #expect(state.message == StyledLine("The chat in Workdeck's tmux ended with an error (status 1).", .error))
+        #expect(terminal.events == tmuxEvents)
+        #expect(state.stack == [.home])
+
+        launcher.status = nil
+        await perform(.attach("c1"), &state, withTmux: true)
+        #expect(state.message == StyledLine("Couldn't start tmux.", .error))
     }
 
     /// The model asks for tmux only while it is installed; if it is gone meanwhile, nothing runs.
@@ -498,7 +537,7 @@ struct EffectRunnerTests {
         #expect(link.timeline.events.isEmpty)
     }
 
-    /// A chat whose ID is no tmux session name is refused before anything is linked.
+    /// A chat whose ID is no tmux session name is refused before anything is linked or asked.
     @Test func anIDThatNamesNoSessionLinksNothing() async throws {
         var state = await loadedState()
         var chat = try #require(state.data.chats.first)
@@ -507,6 +546,7 @@ struct EffectRunnerTests {
         #expect(state.message == StyledLine("This chat can't be continued from here.", .error))
         #expect(links.isEmpty)
         #expect(link.timeline.events.isEmpty)
+        #expect(terminal.events.isEmpty)
     }
 
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {

@@ -50,6 +50,14 @@ struct WorkdeckTmuxTests {
         #expect(Array(arguments[(separator + 1)...]) == command)
     }
 
+    /// tmux would read `#{…}` in the folder as a format: `#` is doubled there, and only there.
+    @Test func newSessionEscapesFormatsInTheFolder() {
+        let folder = URL(filePath: "/Users/test/C#Sharp/#{session_name}")
+        let arguments = WorkdeckTmux.newSession(name: "n", directory: folder, columns: 80, rows: 24, command: ["/bin/zsh", "-c", "echo #"])
+        #expect(arguments[5] == "/Users/test/C##Sharp/##{session_name}")
+        #expect(arguments.last == "echo #")
+    }
+
     @Test func attachMatchesTheNameExactly() {
         #expect(WorkdeckTmux.attach(name: "abc") == ["attach-session", "-t", "=abc"])
     }

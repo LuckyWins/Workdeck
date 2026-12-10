@@ -25,7 +25,8 @@ extension CLIEnvironment {
             appBundle: nil,
             consoleUserIsMe: { true },
             openApp: { _ in false },
-            tmux: nil
+            tmux: nil,
+            tmuxCall: TmuxRunner.runProcess
         )
     }
 }

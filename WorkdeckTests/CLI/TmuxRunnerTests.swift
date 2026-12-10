@@ -2,138 +2,183 @@ import Foundation
 import Testing
 @testable import Workdeck
 
-/// The runner with a fake tmux script, a fake app link and a launcher that starts nothing.
+/// A runner with a fake tmux (in memory, or the script through real child processes), a fake app link and a launcher
+/// that starts nothing, all recording in one timeline.
 @MainActor
-struct TmuxRunnerTests {
+private struct Rig {
     let tmux: FakeTmux
     let timeline: TmuxTimeline
     let link: FakeAppLinking
     let launcher: TimelineLauncher
-    /// A folder and a command with spaces and quotes: each stays one argument.
-    let folder = URL(filePath: "/Users/test/Projects/My 'App'")
-    let command = ShellCommand.loginShellArguments(running: "cd '/Users/test/Projects/My '\\''App'\\''' && claude --resume c1")
 
-    init() throws {
-        tmux = try FakeTmux()
+    init(script: Bool = false) throws {
+        tmux = try FakeTmux(script: script)
         timeline = TmuxTimeline(tmux: tmux)
         link = FakeAppLinking(timeline: timeline)
         launcher = TimelineLauncher(timeline: timeline)
     }
 
-    private func runner() -> TmuxRunner {
-        TmuxRunner(tmux: tmux.binary, client: link, launcher: launcher, size: (columns: 120, rows: 40)) { [timeline] line in
+    func runner() -> TmuxRunner {
+        TmuxRunner(tmux: tmux.binary, client: link, launcher: launcher, size: (columns: 120, rows: 40),
+                   call: tmux.call) { [timeline] line in
             timeline.record("output " + line)
         }
     }
 
-    private func attachArguments(_ name: String) -> [String] {
+    func attachArguments(_ name: String) -> [String] {
         ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.binary.path, "-N", "-u", "-L", "workdeck",
          "attach-session", "-t", "=" + name]
     }
+}
 
-    @Test func startCreatesTheSessionThenAttaches() {
-        tmux.sessions = ["other"]
-        #expect(runner().start(name: "c1", directory: folder, command: command) == .success(0))
-        #expect(timeline.events == [
+@MainActor
+struct TmuxRunnerTests {
+    /// A folder with spaces, quotes and a `#`: each stays one argument, and tmux gets the `#` doubled.
+    let folder: URL
+    let id = "4f1e2d3c-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
+    var main: ClaudeInstance { .main(home: folder.deletingLastPathComponent()) }
+
+    init() throws {
+        folder = makeTemporaryDirectory().appending(path: "My 'App' #1")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    /// `Result<Void, _>` is not `Equatable`: its error, `nil` on success.
+    private func failure(_ result: Result<Void, TmuxRunError>) -> TmuxRunError? {
+        if case .failure(let error) = result { error } else { nil }
+    }
+
+    private func command() throws -> [String] {
+        ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(main, in: folder, sessionID: id)))
+    }
+
+    /// The order every launch keeps: the app's server, the session, then the detach line and the client.
+    @Test(arguments: [false, true])
+    func startCreatesTheSessionThenAttaches(script: Bool) throws {
+        let rig = try Rig(script: script)
+        rig.tmux.sessions = ["other"]
+        let runner = rig.runner()
+        #expect(runner.openNewChat(id: id, in: folder, target: main) == .success(id))
+        #expect(runner.attach(name: id) == .success(0))
+        #expect(rig.timeline.events == [
             "ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session",
             "output " + TmuxRunner.detachLine, "launch",
         ])
-        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", folder.path,
-                                    "-x", "120", "-y", "40", "--"] + command)
-        #expect(command.prefix(2) == ["/bin/zsh", "-c"])
-        #expect(launcher.launched == [attachArguments("c1")])
+        let escaped = folder.path.replacingOccurrences(of: "#", with: "##")
+        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", id, "-c", escaped,
+                                        "-x", "120", "-y", "40", "--"] + (try command()))
+        #expect(rig.launcher.launched == [rig.attachArguments(id)])
         #expect(TmuxRunner.detachLine == " Detach with Ctrl-\\ : the chat keeps running and stays in Live.")
     }
 
-    @Test func startAttachesWhenTheSessionRunsAlready() {
-        tmux.sessions = ["c1", "other"]
-        #expect(runner().start(name: "c1", directory: folder, command: command) == .success(0))
-        #expect(timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "output " + TmuxRunner.detachLine, "launch"])
-        #expect(!tmux.commands.contains("new-session"))
-        #expect(launcher.launched == [attachArguments("c1")])
+    @Test func startAttachesWhenTheSessionRunsAlready() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = [id, "other"]
+        let runner = rig.runner()
+        #expect(runner.openNewChat(id: id, in: folder, target: main) == .success(id))
+        #expect(runner.attach(name: id) == .success(0))
+        #expect(rig.timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "output " + TmuxRunner.detachLine, "launch"])
+        #expect(!rig.tmux.commands.contains("new-session"))
     }
 
     /// Review focus 1: a launch whose app link fails runs no tmux at all.
-    @Test func launchWithoutTheAppRunsNoTmux() {
-        tmux.sessions = []
-        link.ensured = .failure(.nobodyLoggedIn)
-        let result = runner().start(name: "c1", directory: folder, command: command)
+    @Test func launchWithoutTheAppRunsNoTmux() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = []
+        rig.link.ensured = .failure(.nobodyLoggedIn)
+        let result = rig.runner().openNewChat(id: id, in: folder, target: main)
         #expect(result == .failure(.app(.nobodyLoggedIn)))
         if case .failure(let error) = result {
             #expect(error.message == "Workdeck's chats need someone logged in at this Mac's screen (or automatic login).")
         }
-        #expect(timeline.events == ["ensure-app"])
-        #expect(tmux.calls.isEmpty)
-        #expect(launcher.launched.isEmpty)
+        #expect(rig.timeline.events == ["ensure-app"])
+        #expect(rig.tmux.calls.isEmpty)
+        #expect(rig.launcher.launched.isEmpty)
     }
 
     /// The app answers, but its tmux does not start (or it does not answer): no tmux call either.
-    @Test func aServerThatDidNotStartRunsNoTmux() {
-        tmux.sessions = []
-        link.answer = .success(AppLinkResponse(error: "Couldn't start Workdeck's tmux."))
-        #expect(runner().start(name: "c1", directory: folder, command: command) == .failure(.app(.failed("Couldn't start Workdeck's tmux."))))
-        link.answer = .failure(.failed("Workdeck didn't answer in time."))
-        #expect(runner().start(name: "c1", directory: folder, command: command) == .failure(.app(.failed("Workdeck didn't answer in time."))))
-        #expect(timeline.events == ["ensure-app", "start-tmux", "ensure-app", "start-tmux"])
-        #expect(launcher.launched.isEmpty)
+    @Test func aServerThatDidNotStartRunsNoTmux() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = []
+        rig.link.answer = .success(AppLinkResponse(error: "Couldn't start Workdeck's tmux."))
+        #expect(rig.runner().openNewChat(id: id, in: folder, target: main) == .failure(.app(.failed("Couldn't start Workdeck's tmux."))))
+        rig.link.answer = .failure(.failed("Workdeck didn't answer in time."))
+        #expect(failure(rig.runner().ensureServer()) == .app(.failed("Workdeck didn't answer in time.")))
+        #expect(rig.timeline.events == ["ensure-app", "start-tmux", "ensure-app", "start-tmux"])
+        #expect(rig.launcher.launched.isEmpty)
     }
 
-    @Test func aFailedNewSessionAttachesNothing() {
-        tmux.sessions = []
-        tmux.failsNewSession = true
-        let result = runner().start(name: "c1", directory: folder, command: command)
-        #expect(result == .failure(.notStarted))
+    /// A folder that is gone is said before the app is asked.
+    @Test func aMissingFolderAsksNothing() throws {
+        let rig = try Rig()
+        let gone = folder.appending(path: "gone")
+        #expect(rig.runner().openNewChat(id: id, in: gone, target: main) == .failure(.launch(.folderMissing)))
+        #expect(rig.timeline.events.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func aFailedNewSessionAttachesNothing(script: Bool) throws {
+        let rig = try Rig(script: script)
+        rig.tmux.sessions = []
+        rig.tmux.failsNewSession = true
+        #expect(rig.runner().openNewChat(id: id, in: folder, target: main) == .failure(.notStarted))
         #expect(TmuxRunError.notStarted.message == "Couldn't start the chat in Workdeck's tmux.")
-        #expect(timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session"])
-        #expect(launcher.launched.isEmpty)
+        #expect(rig.timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session"])
+        #expect(rig.launcher.launched.isEmpty)
     }
 
-    @Test func attachNeedsARunningSession() {
-        tmux.sessions = ["c1"]
-        #expect(runner().attach(name: "c2") == .failure(.noSession("c2")))
+    /// Attaching never asks the app: a session that runs has its server.
+    @Test func checkSessionNeedsARunningSession() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = ["c1"]
+        let runner = rig.runner()
+        #expect(failure(runner.checkSession("c2")) == .noSession("c2"))
         #expect(TmuxRunError.noSession("c2").message == "No chat \"c2\" is in Workdeck's tmux.")
-        #expect(launcher.launched.isEmpty)
+        #expect(failure(runner.checkSession("c1")) == nil)
+        rig.launcher.status = 3
+        #expect(runner.attach(name: "c1") == .success(3))
+        #expect(rig.launcher.launched == [rig.attachArguments("c1")])
+        #expect(rig.timeline.events == ["tmux list-sessions", "tmux list-sessions", "output " + TmuxRunner.detachLine, "launch"])
 
-        launcher.status = 3
-        #expect(runner().attach(name: "c1") == .success(3))
-        #expect(launcher.launched == [attachArguments("c1")])
-        // Attaching never asks the app: a session that runs has its server.
-        #expect(timeline.events == ["tmux list-sessions", "tmux list-sessions", "output " + TmuxRunner.detachLine, "launch"])
-
-        tmux.sessions = nil
-        #expect(runner().attach(name: "c1") == .failure(.noSession("c1")))
+        rig.tmux.sessions = nil
+        #expect(failure(runner.checkSession("c1")) == .noSession("c1"))
     }
 
     /// The client that could not be started is not an exit code.
-    @Test func aClientThatDidNotStartIsAnError() {
-        tmux.sessions = ["c1"]
-        launcher.status = nil
-        #expect(runner().attach(name: "c1") == .failure(.clientNotStarted))
-        #expect(runner().start(name: "c1", directory: folder, command: command) == .failure(.clientNotStarted))
+    @Test func aClientThatDidNotStartIsAnError() throws {
+        let rig = try Rig()
+        rig.launcher.status = nil
+        #expect(rig.runner().attach(name: "c1") == .failure(.clientNotStarted))
+        #expect(TmuxRunError.clientNotStarted.message == "Couldn't start tmux.")
     }
 
     /// Review focus 2: an ID that is not a safe session name never reaches tmux.
-    @Test func unsafeNamesNeverReachTmux() {
-        tmux.sessions = ["a.b"]
-        #expect(runner().start(name: "a.b", directory: folder, command: command) == .failure(.notStarted))
-        #expect(runner().start(name: "a:b", directory: folder, command: command) == .failure(.notStarted))
-        #expect(runner().attach(name: "a.b") == .failure(.noSession("a.b")))
-        #expect(runner().attach(name: "x; rm -rf ~") == .failure(.noSession("x; rm -rf ~")))
+    @Test func unsafeNamesNeverReachTmux() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = ["a.b"]
+        let runner = rig.runner()
+        #expect(failure(runner.open(name: "a.b", directory: folder, command: ["/bin/zsh"])) == .notStarted)
+        #expect(failure(runner.open(name: "a:b", directory: folder, command: ["/bin/zsh"])) == .notStarted)
+        #expect(runner.openNewChat(id: "a b", in: folder, target: main) == .failure(.launch(.unsafeID)))
+        #expect(failure(runner.checkSession("a.b")) == .noSession("a.b"))
+        #expect(failure(runner.checkSession("x; rm -rf ~")) == .noSession("x; rm -rf ~"))
+        #expect(runner.attach(name: "a.b") == .failure(.noSession("a.b")))
         #expect(TmuxRunError.noSession("x\u{1B}[2J").message == "No chat \"x[2J\" is in Workdeck's tmux.")
-        #expect(tmux.calls.isEmpty)
-        #expect(timeline.events.isEmpty)
+        #expect(rig.tmux.calls.isEmpty)
+        #expect(rig.timeline.events.isEmpty)
     }
 
-    @Test func sessionsAreTheServersNamesOrNilWithoutOne() {
-        tmux.sessions = nil
-        #expect(runner().sessions() == nil)
-        #expect(TmuxRunner.sessions(tmux: tmux.binary) == nil)
-        tmux.sessions = []
-        #expect(runner().sessions() == [])
-        tmux.sessions = ["c1", "4f1e2d"]
-        #expect(TmuxRunner.sessions(tmux: tmux.binary) == ["c1", "4f1e2d"])
-        #expect(tmux.calls.allSatisfy { $0 == ["-N", "-u", "-L", "workdeck", "list-sessions", "-F", "#{session_name}"] })
-        // A binary that cannot run lists nothing.
-        #expect(TmuxRunner.sessions(tmux: tmux.folder.appending(path: "missing")) == nil)
+    /// Through real child processes: the names, or `nil` without a server or a binary that runs.
+    @Test func sessionsAreTheServersNamesOrNilWithoutOne() throws {
+        let rig = try Rig(script: true)
+        rig.tmux.sessions = nil
+        #expect(rig.runner().sessions() == nil)
+        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary) == nil)
+        rig.tmux.sessions = []
+        #expect(rig.runner().sessions() == [])
+        rig.tmux.sessions = ["c1", "4f1e2d"]
+        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary) == ["c1", "4f1e2d"])
+        #expect(rig.tmux.calls.allSatisfy { $0 == ["-N", "-u", "-L", "workdeck", "list-sessions", "-F", "#{session_name}"] })
+        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary.deletingLastPathComponent().appending(path: "missing")) == nil)
     }
 }

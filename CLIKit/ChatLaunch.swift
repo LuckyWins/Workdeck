@@ -41,9 +41,13 @@ enum ChatLaunch {
     /// folder and the transcript are checked now, since either may have gone since the chats were listed.
     static func prepare(chat: ChatSummary, target: ClaudeInstance, owner: ClaudeInstance,
                         linkStore: ChatLinkStore) -> Result<[String], ChatLaunchError> {
-        guard let cwd = chat.cwd, isFolder(URL(filePath: cwd)) else { return .failure(.chatFolderMissing) }
+        let folder: URL
+        switch self.folder(of: chat) {
+        case .success(let url): folder = url
+        case .failure(let error): return .failure(error)
+        }
         // Checked before the ID becomes part of any path.
-        guard let command = ShellCommand.claude(target, in: URL(filePath: cwd), resuming: chat.id) else {
+        guard let command = ShellCommand.claude(target, in: folder, resuming: chat.id) else {
             return .failure(.unsafeID)
         }
         guard FileManager.default.fileExists(atPath: transcript(of: chat, in: owner).path) else {
@@ -57,6 +61,12 @@ enum ChatLaunch {
             }
         }
         return .success(ShellCommand.loginShellArguments(running: command))
+    }
+
+    /// The chat's project folder while it exists.
+    static func folder(of chat: ChatSummary) -> Result<URL, ChatLaunchError> {
+        guard let cwd = chat.cwd, isFolder(URL(filePath: cwd)) else { return .failure(.chatFolderMissing) }
+        return .success(URL(filePath: cwd))
     }
 
     /// The arguments that start a new chat with `target` in `folder`, while the folder exists; with `sessionID`, the

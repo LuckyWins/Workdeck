@@ -1,34 +1,109 @@
 import Foundation
 @testable import Workdeck
 
-/// A tmux binary for tests: a script in a temporary folder that records each call's arguments and answers
-/// `list-sessions` with `sessions` (exit 1, as with no server, while `nil`) and `new-session` with success unless
-/// `failsNewSession`. It never starts anything.
-final class FakeTmux {
-    let folder = makeTemporaryDirectory()
-    var binary: URL { folder.appending(path: "tmux") }
-    private var log: URL { folder.appending(path: "calls") }
+/// Workdeck's tmux for tests, never a real one. In memory (the default), `call` answers without starting a process,
+/// so a test on the main actor never waits on one. With `script: true`, `binary` is a `/bin/sh` script in a temporary
+/// folder doing the same through real child processes (`call` is `TmuxRunner.runProcess`), for the few tests of that
+/// path. Either way it records each call's arguments and answers `list-sessions` with `sessions` (exit 1, as with no
+/// server, while `nil`) and `new-session` with success unless `failsNewSession`.
+final class FakeTmux: @unchecked Sendable {
+    let binary: URL
+    /// The script's folder, removed with the fake.
+    private let folder: URL?
+    private let lock = NSLock()
+    private var storedSessions: [String]?
+    private var storedFails = false
+    private var recorded: [[String]] = []
+    private var storedOnCall: (@Sendable ([String]) -> Void)?
+
+    init(script: Bool = false) throws {
+        guard script else {
+            folder = nil
+            binary = URL(filePath: "/fake/bin/tmux")
+            return
+        }
+        let folder = makeTemporaryDirectory()
+        self.folder = folder
+        binary = folder.appending(path: "tmux")
+        try Self.script.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+    }
+
+    deinit {
+        if let folder { try? FileManager.default.removeItem(at: folder) }
+    }
 
     /// The running sessions' names; `nil` when no server runs.
     var sessions: [String]? {
-        didSet {
+        get { lock.withLock { storedSessions } }
+        set {
+            lock.withLock { storedSessions = newValue }
+            guard let folder else { return }
             let file = folder.appending(path: "sessions")
-            if let sessions {
-                try? Data(sessions.map { $0 + "\n" }.joined().utf8).write(to: file)
+            if let newValue {
+                try? Data(newValue.map { $0 + "\n" }.joined().utf8).write(to: file)
             } else {
                 try? FileManager.default.removeItem(at: file)
             }
         }
     }
 
-    var failsNewSession = false {
-        didSet {
+    var failsNewSession: Bool {
+        get { lock.withLock { storedFails } }
+        set {
+            lock.withLock { storedFails = newValue }
+            guard let folder else { return }
             let file = folder.appending(path: "fails")
-            if failsNewSession {
+            if newValue {
                 FileManager.default.createFile(atPath: file.path, contents: Data())
             } else {
                 try? FileManager.default.removeItem(at: file)
             }
+        }
+    }
+
+    /// Called with each in-memory call's arguments before it is answered, to look at the disk as tmux would.
+    var onCall: (@Sendable ([String]) -> Void)? {
+        get { lock.withLock { storedOnCall } }
+        set { lock.withLock { storedOnCall = newValue } }
+    }
+
+    /// What `TmuxRunner` runs its short calls with.
+    var call: TmuxCall {
+        guard folder == nil else { return TmuxRunner.runProcess }
+        return { [self] arguments in answer(arguments) }
+    }
+
+    /// Each call's arguments as tmux got them (after `/usr/bin/env -u TMUX -u TMUX_TMPDIR <binary>`), in order.
+    var calls: [[String]] {
+        guard let folder else { return lock.withLock { recorded } }
+        guard let text = try? String(contentsOf: folder.appending(path: "calls"), encoding: .utf8) else { return [] }
+        return text.split(separator: "\u{1E}", omittingEmptySubsequences: true).map { call in
+            call.split(separator: "\u{1F}", omittingEmptySubsequences: false).dropLast().map(String.init)
+        }
+    }
+
+    /// Each call's tmux command (`list-sessions`, `new-session`), after `-N -u -L workdeck`.
+    var commands: [String] {
+        calls.map { $0.count > 4 ? $0[4] : "" }
+    }
+
+    private func answer(_ arguments: [String]) -> TmuxCallResult? {
+        let prefix = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", binary.path]
+        // Anything not run as the command runs tmux is recorded whole and fails, so a test sees it.
+        let isClient = arguments.starts(with: prefix)
+        let tmuxArguments = isClient ? Array(arguments.dropFirst(prefix.count)) : arguments
+        lock.withLock { recorded.append(tmuxArguments) }
+        onCall?(tmuxArguments)
+        guard isClient, tmuxArguments.count > 4 else { return TmuxCallResult(status: 127, output: "") }
+        switch tmuxArguments[4] {
+        case "list-sessions":
+            guard let sessions else { return TmuxCallResult(status: 1, output: "") }
+            return TmuxCallResult(status: 0, output: sessions.map { $0 + "\n" }.joined())
+        case "new-session":
+            return TmuxCallResult(status: failsNewSession ? 1 : 0, output: "")
+        default:
+            return TmuxCallResult(status: 0, output: "")
         }
     }
 
@@ -48,28 +123,25 @@ final class FakeTmux {
         exit 0
 
         """
+}
 
-    init() throws {
-        try Self.script.write(to: binary, atomically: true, encoding: .utf8)
-        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+/// A value a fake's callback sets from wherever it runs.
+final class LockedValue<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+
+    init(_ value: Value) {
+        stored = value
     }
 
-    /// Each call's arguments as tmux got them (after `/usr/bin/env -u TMUX -u TMUX_TMPDIR <binary>`), in order.
-    var calls: [[String]] {
-        guard let text = try? String(contentsOf: log, encoding: .utf8) else { return [] }
-        return text.split(separator: "\u{1E}", omittingEmptySubsequences: true).map { call in
-            call.split(separator: "\u{1F}", omittingEmptySubsequences: false).dropLast().map(String.init)
-        }
-    }
-
-    /// Each call's tmux command (`list-sessions`, `new-session`), after `-N -u -L workdeck`.
-    var commands: [String] {
-        calls.map { $0.count > 4 ? $0[4] : "" }
+    var value: Value {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
     }
 }
 
-/// What the tmux tests watch, in the order it happened. The fake tmux's calls are read from its log whenever
-/// something else is recorded: each call has ended by then.
+/// What the tmux tests watch, in the order it happened. The fake tmux's calls are read from it whenever something else
+/// is recorded: each call has ended by then.
 @MainActor
 final class TmuxTimeline {
     let tmux: FakeTmux

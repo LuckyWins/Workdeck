@@ -52,8 +52,10 @@ nonisolated enum WorkdeckTmux {
         HookPayloadFilter.isSafeIdentifier(id) && !id.contains(".") && !id.contains(":") ? id : nil
     }
 
+    /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`).
     static func newSession(name: String, directory: URL, columns: Int, rows: Int, command: [String]) -> [String] {
-        ["new-session", "-d", "-s", name, "-c", directory.path, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
+        let folder = directory.path.replacingOccurrences(of: "#", with: "##")
+        return ["new-session", "-d", "-s", name, "-c", folder, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
     }
 
     static func attach(name: String) -> [String] {

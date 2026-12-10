@@ -43,21 +43,10 @@ final class EffectRunner {
                 }
                 break
             }
-            // Checked before anything is linked: the chat's ID names its tmux session.
             guard let runner = tmuxRunner(&state) else { break }
-            guard let name = WorkdeckTmux.sessionName(forChat: chat.id) else {
-                state.message = StyledLine(ChatLaunchError.unsafeID.message, .error)
-                break
-            }
-            switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
-            case .success(let arguments):
-                // `prepare` refuses a chat without its folder.
-                guard let cwd = chat.cwd else { break }
-                (keepsTerminal, ranClaude) = runInTmux(state: &state, renderer: &renderer) {
-                    runner.start(name: name, directory: URL(filePath: cwd), command: arguments)
-                }
-            case .failure(let error): state.message = StyledLine(error.message, .error)
-            }
+            (keepsTerminal, ranClaude) = attachInTmux(
+                runner.openChat(chat, target: target, owner: owner, linkStore: linkStore), runner: runner,
+                state: &state, renderer: &renderer)
         case .newChat(let folder, let account, let here):
             state.isLaunching = false
             guard let target = instance(account, &state) else { break }
@@ -73,17 +62,13 @@ final class EffectRunner {
             guard let runner = tmuxRunner(&state) else { break }
             // The chat's ID up front: it names the tmux session before `claude` has written anything.
             let id = UUID().uuidString.lowercased()
-            switch ChatLaunch.newChat(folder: folder, target: target, sessionID: id) {
-            case .success(let arguments):
-                (keepsTerminal, ranClaude) = runInTmux(state: &state, renderer: &renderer) {
-                    runner.start(name: id, directory: folder, command: arguments)
-                }
-            case .failure(let error): state.message = StyledLine(error.message, .error)
-            }
+            (keepsTerminal, ranClaude) = attachInTmux(runner.openNewChat(id: id, in: folder, target: target), runner: runner,
+                                                      state: &state, renderer: &renderer)
         case .attach(let id):
             state.isLaunching = false
             guard let runner = tmuxRunner(&state) else { break }
-            (keepsTerminal, ranClaude) = runInTmux(state: &state, renderer: &renderer) { runner.attach(name: id) }
+            (keepsTerminal, ranClaude) = attachInTmux(runner.checkSession(id).map { id }, runner: runner, state: &state,
+                                                      renderer: &renderer)
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -114,29 +99,40 @@ final class EffectRunner {
         return keepsTerminal
     }
 
-    /// Runs a tmux runner's start or attach with the terminal handed over, as `claude` here; a failure (the app, no
-    /// session, tmux itself) is the message line, with nothing launched. Returns whether the view keeps the terminal
-    /// and whether the chat ran, so Home comes back.
-    private func runInTmux(state: inout InteractiveState, renderer: inout FrameRenderer,
-                           _ run: () -> Result<Int32, TmuxRunError>) -> (keepsTerminal: Bool, ran: Bool) {
-        let (result, keepsTerminal) = handingOverTheTerminal(renderer: &renderer, run)
-        switch result {
-        case .success: return (keepsTerminal, true)
+    /// Attaches to the session `opened` names with the terminal handed over, as `claude` here. Everything that can
+    /// fail (the app, the checks, the link, the new session) has run before: a refusal is the message line and the
+    /// frame stays as it is. Returns whether the view keeps the terminal and whether the chat ran, so Home comes back.
+    private func attachInTmux(_ opened: Result<String, TmuxRunError>, runner: TmuxRunner, state: inout InteractiveState,
+                              renderer: inout FrameRenderer) -> (keepsTerminal: Bool, ran: Bool) {
+        let name: String
+        switch opened {
+        case .success(let value): name = value
+        case .failure(let error):
+            state.message = StyledLine(error.message, .error)
+            return (true, false)
+        }
+        let (attached, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) { runner.attach(name: name) }
+        switch attached {
+        case .success(0): break
+        case .success(let status):
+            state.message = StyledLine("The chat in Workdeck's tmux ended with an error (status \(status)).", .error)
         case .failure(let error):
             state.message = StyledLine(error.message, .error)
             return (keepsTerminal, false)
         }
+        return (keepsTerminal, true)
     }
 
     /// A runner for Workdeck's tmux whose detach line goes through the terminal (by then handed over, so `\r\n`);
     /// `nil` with the message line when tmux is not installed.
     private func tmuxRunner(_ state: inout InteractiveState) -> TmuxRunner? {
         guard let tmux = environment.tmux else {
-            state.message = StyledLine(Self.tmuxMissing, .error)
+            state.message = StyledLine(TmuxRunner.notInstalled, .error)
             return nil
         }
         let terminal = terminal
-        return TmuxRunner(tmux: tmux, client: appLink, launcher: launcher, size: terminal.size) { line in
+        return TmuxRunner(tmux: tmux, client: appLink, launcher: launcher, size: terminal.size,
+                          call: environment.tmuxCall) { line in
             terminal.write(line + "\r\n")
         }
     }
@@ -144,8 +140,8 @@ final class EffectRunner {
     /// Hands the terminal to a child with the frame erased and the terminal as it was before the view, runs `body`,
     /// then takes it back on a fresh line with the input modes the child may have left on turned off, dropping the
     /// keys typed for the child that it did not read. Returns `body`'s result and whether raw mode came back.
-    private func handingOverTheTerminal<Result>(renderer: inout FrameRenderer,
-                                                _ body: () -> Result) -> (result: Result, keepsTerminal: Bool) {
+    private func handingOverTheTerminal<Value>(renderer: inout FrameRenderer,
+                                               _ body: () -> Value) -> (result: Value, keepsTerminal: Bool) {
         terminal.write(renderer.erase(width: terminal.size.columns))
         terminal.restore()
         let result = body()
@@ -160,9 +156,6 @@ final class EffectRunner {
         terminal.write(ANSI.hideCursor)
         return (result, true)
     }
-
-    /// A chat asked to run in tmux without tmux installed (the model asks for tmux only while it is).
-    nonisolated static let tmuxMissing = "tmux is not installed on this Mac."
 
     /// The status a shell gives for a command it cannot find.
     nonisolated static let commandNotFound: Int32 = 127

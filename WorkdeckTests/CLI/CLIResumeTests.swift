@@ -194,10 +194,11 @@ struct CLIResumeTests {
             launcher = TimelineLauncher(timeline: timeline)
             self.environment = environment
             self.environment.tmux = tmux.binary
+            self.environment.tmuxCall = tmux.call
         }
 
-        func resume(_ id: String, force: Bool = false, here: Bool = false) async -> CLIResult {
-            await CLIResume.resume(id: id, account: nil, force: force, here: here, environment: environment,
+        func resume(_ id: String, as account: String? = nil, force: Bool = false, here: Bool = false) async -> CLIResult {
+            await CLIResume.resume(id: id, account: account, force: force, here: here, environment: environment,
                                    launcher: launcher, appLink: link, streams: timeline.streams)
         }
 
@@ -254,9 +255,31 @@ struct CLIResumeTests {
         run.launcher.status = 0
         let result = await run.resume("c1")
         #expect(result == CLIResult(out: "", err: "", code: 0))
-        #expect(run.timeline.events == ["tmux list-sessions", "tmux list-sessions", "out " + TmuxRunner.detachLine + "\n", "launch"])
+        // Listed once.
+        #expect(run.timeline.events == ["tmux list-sessions", "out " + TmuxRunner.detachLine + "\n", "launch"])
         #expect(run.launcher.launched == [run.attachArguments("c1")])
         #expect(!run.tmux.commands.contains("new-session"))
+    }
+
+    /// Open elsewhere, `--force`: a session of its own in Workdeck's tmux, attached.
+    @Test func forceStartsAnOpenChatInTmux() async throws {
+        openElsewhere()
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["other"]
+        let result = await run.resume("c1", force: true)
+        #expect(result == CLIResult(out: "", err: "", code: 0))
+        #expect(run.tmux.commands == ["list-sessions", "list-sessions", "new-session"])
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+    }
+
+    /// The tmux client's status is the exit code, an error's too.
+    @Test func theTmuxClientsStatusIsTheExitCode() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.launcher.status = 1
+        #expect(await run.resume("c1") == CLIResult(out: "", err: "", code: 1))
+        run.launcher.status = nil
+        #expect(await run.resume("c1") == CLIResult(out: "", err: "Couldn't start tmux.\n", code: 1))
     }
 
     /// Open elsewhere and not in Workdeck's tmux: still refused without `--force`.
@@ -283,14 +306,17 @@ struct CLIResumeTests {
         #expect(run.launcher.launched == [run.attachArguments(id)])
     }
 
+    /// The app refusing comes before the link into another account: nothing is linked or started.
     @Test func aFailedAppLinkExitsWithOneAndStartsNothing() async throws {
         let run = try InTmux(environment)
         run.tmux.sessions = []
         run.link.ensured = .failure(.nobodyLoggedIn)
-        let result = await run.resume("c1")
+        let result = await run.resume("c1", as: "work")
         #expect(result == CLIResult(out: "", err: "Workdeck's chats need someone logged in at this Mac's screen (or automatic login).\n", code: 1))
         #expect(run.timeline.events == ["tmux list-sessions", "ensure-app"])
         #expect(run.launcher.launched.isEmpty)
+        #expect(ChatLinkStore(defaults: environment.appDefaults).links.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: work.projectsDirectory.appending(path: "-project/c1.jsonl").path))
     }
 
     @Test func attachCommand() async throws {

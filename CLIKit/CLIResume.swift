@@ -31,15 +31,14 @@ enum CLIResume {
             let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
             return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
         }
-        // Checked before anything is linked: the chat's ID names its tmux session.
-        let sessionName = WorkdeckTmux.sessionName(forChat: chat.id)
-        if tmux != nil, sessionName == nil { return refusal(ChatLaunchError.unsafeID.message) }
+        if let tmux {
+            switch tmux.openChat(chat, target: target, owner: owner, linkStore: links) {
+            case .success(let name): return finished(tmux.attach(name: name))
+            case .failure(let error): return refusal(error.message)
+            }
+        }
         switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: links) {
-        case .success(let arguments):
-            guard let tmux else { return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams) }
-            // `prepare` refuses a chat without its folder.
-            guard let sessionName, let cwd = chat.cwd else { return refusal(ChatLaunchError.unsafeID.message) }
-            return finished(tmux.start(name: sessionName, directory: URL(filePath: cwd), command: arguments))
+        case .success(let arguments): return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams)
         case .failure(let error): return refusal(error.message)
         }
     }
@@ -61,9 +60,10 @@ enum CLIResume {
         if !here, let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) {
             // The chat's ID up front: it names the tmux session before `claude` has written anything.
             let id = UUID().uuidString.lowercased()
-            switch ChatLaunch.newChat(folder: url, target: target, sessionID: id) {
-            case .success(let arguments): return finished(tmux.start(name: id, directory: url, command: arguments))
-            case .failure: return refusal("No folder at \"\(folder)\".")
+            switch tmux.openNewChat(id: id, in: url, target: target) {
+            case .success(let name): return finished(tmux.attach(name: name))
+            case .failure(.launch(.folderMissing)): return refusal("No folder at \"\(folder)\".")
+            case .failure(let error): return refusal(error.message)
             }
         }
         switch ChatLaunch.newChat(folder: url, target: target) {
@@ -76,8 +76,9 @@ enum CLIResume {
     static func attach(id: String, environment: CLIEnvironment, launcher: ClaudeLaunching,
                        appLink: (any AppLinking)? = nil, streams: CLIStreams = .standard) -> CLIResult {
         guard let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) else {
-            return refusal(EffectRunner.tmuxMissing)
+            return refusal(TmuxRunner.notInstalled)
         }
+        if case .failure(let error) = tmux.checkSession(id) { return refusal(error.message) }
         return finished(tmux.attach(name: id))
     }
 
@@ -86,7 +87,7 @@ enum CLIResume {
                                    streams: CLIStreams) -> TmuxRunner? {
         guard let tmux = environment.tmux else { return nil }
         return TmuxRunner(tmux: tmux, client: appLink ?? AppLinkClient.standard(environment), launcher: launcher,
-                          size: SystemTerminal().size) { line in
+                          size: SystemTerminal().size, call: environment.tmuxCall) { line in
             streams.out(line + "\n")
         }
     }

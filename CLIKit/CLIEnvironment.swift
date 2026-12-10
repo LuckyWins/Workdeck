@@ -34,6 +34,8 @@ struct CLIEnvironment {
     var openApp: (URL) -> Bool
     /// The tmux binary (`WorkdeckTmux.binary`); `nil` when tmux is not installed.
     var tmux: URL?
+    /// Runs the short tmux calls (`TmuxRunner.runProcess`); tests answer in memory.
+    var tmuxCall: TmuxCall
 
     static func standard() -> CLIEnvironment {
         let variables = ProcessInfo.processInfo.environment
@@ -56,7 +58,8 @@ struct CLIEnvironment {
             appBundle: appBundle(ofExecutable: Bundle.main.executableURL),
             consoleUserIsMe: consoleUserIsMe,
             openApp: openApp,
-            tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
+            tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }),
+            tmuxCall: TmuxRunner.runProcess
         )
     }
 
