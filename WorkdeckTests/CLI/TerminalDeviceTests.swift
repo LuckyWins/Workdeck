@@ -97,6 +97,11 @@ struct TerminalDeviceTests {
         #expect(system.written == [ANSI.reportCursorPosition])
         system.input = []
         #expect(terminal.cursorColumn(timeout: 100) == nil)
+        // An interrupted read is asked again; a report cut off by the time running out gives no column.
+        system.input = [[], Array("\u{1B}[3;9R".utf8)]
+        #expect(terminal.cursorColumn(timeout: 1000) == 9)
+        system.input = [Array("\u{1B}[3;".utf8)]
+        #expect(terminal.cursorColumn(timeout: 100) == nil)
     }
 
     @Test func cursorReportParsing() {

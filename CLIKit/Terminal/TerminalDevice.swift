@@ -33,7 +33,8 @@ final class SystemTerminal: TerminalDevice {
         var flushInput: () -> Void
         var write: (String) -> Void
         var windowSize: () -> (columns: Int, rows: Int)?
-        /// The input that arrives within the time, in milliseconds; `nil` when none does.
+        /// The input that arrives within the time, in milliseconds: empty when interrupted first (ask again), `nil`
+        /// when none arrives or the input has ended.
         var read: (Int32) -> [UInt8]?
         /// Raw mode on, with the attributes a crash should put back, or off (`nil`).
         var rawModeChanged: (termios?) -> Void
@@ -62,9 +63,13 @@ final class SystemTerminal: TerminalDevice {
                 },
                 read: { milliseconds in
                     var pending = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
-                    guard poll(&pending, 1, max(0, milliseconds)) > 0 else { return nil }
+                    let ready = poll(&pending, 1, max(0, milliseconds))
+                    if ready == -1, errno == EINTR { return [] }
+                    guard ready > 0 else { return nil }
                     var buffer = [UInt8](repeating: 0, count: 64)
                     let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
+                    // A program that ran before may have left the terminal non-blocking.
+                    if count == -1, errno == EINTR || errno == EAGAIN { return [] }
                     return count > 0 ? Array(buffer.prefix(count)) : nil
                 },
                 rawModeChanged: { attributes in
