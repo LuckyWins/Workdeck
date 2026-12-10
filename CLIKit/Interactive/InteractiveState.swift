@@ -82,12 +82,15 @@ nonisolated struct InteractiveState: Equatable, Sendable {
     }
 }
 
-/// What the view asks the loop to do; accounts are instance names, resolved where the effect runs.
+/// What the view asks the loop to do; accounts are instance names, resolved where the effect runs. `here` runs
+/// `claude` in this terminal; otherwise the chat runs in Workdeck's tmux and the view attaches to it (spec §5.5).
 nonisolated enum InteractiveEffect: Equatable, Sendable {
     case quit
-    case continueChat(ChatSummary, String)
+    case continueChat(ChatSummary, String, here: Bool)
     /// A new chat in the folder with the account.
-    case newChat(URL, String)
+    case newChat(URL, String, here: Bool)
+    /// Attach to the session with this chat ID in Workdeck's tmux.
+    case attach(String)
     case link(ChatSummary, String)
     case unlink(ChatSummary, String)
 }

@@ -300,7 +300,7 @@ final class InteractiveLoop {
 private extension InteractiveEffect {
     var runsClaude: Bool {
         switch self {
-        case .continueChat, .newChat: true
+        case .continueChat, .newChat, .attach: true
         default: false
         }
     }

@@ -44,19 +44,28 @@ struct CLICommandTests {
     }
 
     @Test func resumeParses() {
-        #expect(CLICommand.parse(["resume", "abc"]) == .success(.resume(id: "abc", account: nil, force: false)))
-        #expect(CLICommand.parse(["resume", "abc", "--as", "work", "--here", "--force"]) == .success(.resume(id: "abc", account: "work", force: true)))
-        #expect(CLICommand.parse(["resume", "--force", "abc"]) == .success(.resume(id: "abc", account: nil, force: true)))
+        #expect(CLICommand.parse(["resume", "abc"]) == .success(.resume(id: "abc", account: nil, force: false, here: false)))
+        #expect(CLICommand.parse(["resume", "abc", "--as", "work", "--here", "--force"])
+            == .success(.resume(id: "abc", account: "work", force: true, here: true)))
+        #expect(CLICommand.parse(["resume", "--force", "abc"]) == .success(.resume(id: "abc", account: nil, force: true, here: false)))
     }
 
     @Test func newParses() {
-        #expect(CLICommand.parse(["new", "~/p", "--as", "work"]) == .success(.new(folder: "~/p", account: "work")))
-        #expect(CLICommand.parse(["new", "~/p", "--here"]) == .success(.new(folder: "~/p", account: nil)))
+        #expect(CLICommand.parse(["new", "~/p", "--as", "work"]) == .success(.new(folder: "~/p", account: "work", here: false)))
+        #expect(CLICommand.parse(["new", "~/p", "--here"]) == .success(.new(folder: "~/p", account: nil, here: true)))
+    }
+
+    @Test func attachParses() {
+        #expect(CLICommand.parse(["attach", "abc"]) == .success(.attach(id: "abc")))
+        #expect(CLICommand.parse(["attach", "abc", "--help"]) == .success(.help))
+        #expect(CLICommand.parse(["attach"]) == .failure(CLIUsageError(message: "attach needs a chat ID.")))
+        #expect(CLICommand.parse(["attach", "a", "b"]) == .failure(CLIUsageError(message: "Unexpected argument \"b\" for attach. See workdeck --help.")))
+        #expect(CLICommand.parse(["attach", "a", "--here"]) == .failure(CLIUsageError(message: "Unknown option \"--here\" for attach. See workdeck --help.")))
     }
 
     /// The name is kept as typed, so a refusal can name it that way; the lookup ignores case.
     @Test func accountNamesAreKeptAsTyped() {
-        #expect(CLICommand.parse(["resume", "abc", "--as", "Work"]) == .success(.resume(id: "abc", account: "Work", force: false)))
+        #expect(CLICommand.parse(["resume", "abc", "--as", "Work"]) == .success(.resume(id: "abc", account: "Work", force: false, here: false)))
         #expect(CLICommand.parse(["chats", "--account", "Personal"]) == .success(.chats(all: false, account: "Personal")))
     }
 
@@ -69,8 +78,16 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["resume", "--help"]) == .success(.help))
     }
 
-    @Test func helpListsResumeAndNew() {
-        #expect(CLIHelp.text.contains("  workdeck limits\n  workdeck resume ID [--as NAME] [--here] [--force]\n  workdeck new FOLDER [--as NAME] [--here]\n\n  --here   run in this terminal instead of tmux\n"))
+    @Test func helpListsResumeNewAndAttach() {
+        #expect(CLIHelp.text.contains("""
+              workdeck limits
+              workdeck resume ID [--as NAME] [--here] [--force]
+              workdeck new FOLDER [--as NAME] [--here]
+              workdeck attach ID
+
+              --here   run in this terminal instead of tmux
+
+            """))
     }
 
     @Test @MainActor func helpExitsZero() async {

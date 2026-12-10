@@ -19,6 +19,8 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     /// `false` until the first scan of the transcripts is done: the lists say they are reading, not that there is
     /// nothing.
     var chatsScanned = true
+    /// The tmux binary (`CLIEnvironment.tmux`); `nil` when tmux is not installed.
+    var tmux: URL?
 
     /// The project's Default Account while it names an instance; the view, `resume` and `new` all ask here.
     func defaultAccount(forProject directoryName: String) -> String? {

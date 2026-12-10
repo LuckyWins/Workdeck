@@ -1,15 +1,27 @@
 import Foundation
 
-/// `workdeck resume ID` and `workdeck new FOLDER`: continue or start a chat in this terminal. The links, checks and
-/// the command come from `ChatLaunch`, as in the interactive view; the exit code is `claude`'s.
+/// `workdeck resume ID`, `workdeck new FOLDER` and `workdeck attach ID`: continue or start a chat in Workdeck's tmux
+/// and attach to it, or with `--here` (or without tmux) run `claude` in this terminal. The links, checks and the
+/// command come from `ChatLaunch`, as in the interactive view; the exit code is the tmux client's (0 after a detach)
+/// or `claude`'s.
 enum CLIResume {
-    static func resume(id: String, account: String?, force: Bool, environment: CLIEnvironment,
-                       launcher: ClaudeLaunching) async -> CLIResult {
+    /// Printed on stderr before `claude` runs here over SSH (spec §5.5).
+    nonisolated static let sshWarning = "Over SSH, Claude Code can't reach its login unless you run security unlock-keychain first."
+
+    static func resume(id: String, account: String?, force: Bool, here: Bool = false, environment: CLIEnvironment,
+                       launcher: ClaudeLaunching, appLink: (any AppLinking)? = nil,
+                       streams: CLIStreams = .standard) async -> CLIResult {
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
+        if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
+        let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
+        // A chat running in Workdeck's tmux is attached to, open or not: starting it again would write to it from two
+        // places. Asked before the chats are read, so a new chat that has no transcript yet is found too.
+        if let tmux, let name = WorkdeckTmux.sessionName(forChat: id), tmux.sessions()?.contains(name) == true {
+            return finished(tmux.attach(name: name))
+        }
         let links = ChatLinkStore(defaults: environment.appDefaults)
         let chats = await ChatIndex().scan(instances, links: links.links)
         guard let chat = chats.first(where: { $0.id == id }) else { return refusal("No chat with ID \"\(id)\".") }
-        if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let targetName = account.map(CLIResult.accountName)
             ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
@@ -19,13 +31,22 @@ enum CLIResume {
             let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
             return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
         }
+        // Checked before anything is linked: the chat's ID names its tmux session.
+        let sessionName = WorkdeckTmux.sessionName(forChat: chat.id)
+        if tmux != nil, sessionName == nil { return refusal(ChatLaunchError.unsafeID.message) }
         switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: links) {
-        case .success(let arguments): return launched(arguments, launcher: launcher)
+        case .success(let arguments):
+            guard let tmux else { return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams) }
+            // `prepare` refuses a chat without its folder.
+            guard let sessionName, let cwd = chat.cwd else { return refusal(ChatLaunchError.unsafeID.message) }
+            return finished(tmux.start(name: sessionName, directory: URL(filePath: cwd), command: arguments))
         case .failure(let error): return refusal(error.message)
         }
     }
 
-    static func new(folder: String, account: String?, environment: CLIEnvironment, launcher: ClaudeLaunching) async -> CLIResult {
+    static func new(folder: String, account: String?, here: Bool = false, environment: CLIEnvironment,
+                    launcher: ClaudeLaunching, appLink: (any AppLinking)? = nil,
+                    streams: CLIStreams = .standard) async -> CLIResult {
         let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         let url = resolved(folder, home: environment.home)
@@ -37,9 +58,44 @@ enum CLIResume {
             targetName = await defaultAccount(for: url, data: accounts(instances, environment: environment), links: links)
         }
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
+        if !here, let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) {
+            // The chat's ID up front: it names the tmux session before `claude` has written anything.
+            let id = UUID().uuidString.lowercased()
+            switch ChatLaunch.newChat(folder: url, target: target, sessionID: id) {
+            case .success(let arguments): return finished(tmux.start(name: id, directory: url, command: arguments))
+            case .failure: return refusal("No folder at \"\(folder)\".")
+            }
+        }
         switch ChatLaunch.newChat(folder: url, target: target) {
-        case .success(let arguments): return launched(arguments, launcher: launcher)
+        case .success(let arguments): return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams)
         case .failure: return refusal("No folder at \"\(folder)\".")
+        }
+    }
+
+    /// `workdeck attach ID`: the chat with this ID in Workdeck's tmux, in this terminal.
+    static func attach(id: String, environment: CLIEnvironment, launcher: ClaudeLaunching,
+                       appLink: (any AppLinking)? = nil, streams: CLIStreams = .standard) -> CLIResult {
+        guard let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) else {
+            return refusal(EffectRunner.tmuxMissing)
+        }
+        return finished(tmux.attach(name: id))
+    }
+
+    /// A runner for Workdeck's tmux whose detach line goes to stdout at once; `nil` without tmux.
+    private static func tmuxRunner(_ environment: CLIEnvironment, launcher: ClaudeLaunching, appLink: (any AppLinking)?,
+                                   streams: CLIStreams) -> TmuxRunner? {
+        guard let tmux = environment.tmux else { return nil }
+        return TmuxRunner(tmux: tmux, client: appLink ?? AppLinkClient.standard(environment), launcher: launcher,
+                          size: SystemTerminal().size) { line in
+            streams.out(line + "\n")
+        }
+    }
+
+    /// The tmux client's exit code, or 1 with the message when the chat could not be run or attached.
+    private static func finished(_ result: Result<Int32, TmuxRunError>) -> CLIResult {
+        switch result {
+        case .success(let code): CLIResult(out: "", err: "", code: code)
+        case .failure(let error): refusal(error.message)
         }
     }
 
@@ -65,8 +121,11 @@ enum CLIResume {
         return URL(filePath: folder).standardizedFileURL
     }
 
-    /// `claude`'s exit code, or 1 with the message when the login shell could not be started.
-    private static func launched(_ arguments: [String], launcher: ClaudeLaunching) -> CLIResult {
+    /// `claude`'s exit code, or 1 with the message when the login shell could not be started. Over SSH the warning
+    /// comes first, on stderr at once.
+    private static func launchedHere(_ arguments: [String], environment: CLIEnvironment, launcher: ClaudeLaunching,
+                                     streams: CLIStreams) -> CLIResult {
+        if environment.isSSH { streams.err(sshWarning + "\n") }
         guard let code = launcher.run(arguments) else { return refusal(ChatLaunchError.shellNotStarted.message) }
         return CLIResult(out: "", err: "", code: code)
     }

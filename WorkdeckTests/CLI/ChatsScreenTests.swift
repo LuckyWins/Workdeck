@@ -164,7 +164,7 @@ struct ChatsScreenTests {
         var other = chatsState()
         press(.down, .down, in: &other)
         #expect(InteractiveModel.selectedKey(other) == "project:" + apiServer)
-        #expect(press(.enter, in: &other) == [.newChat(URL(filePath: "/Users/test/Projects/api-server"), "work")])
+        #expect(press(.enter, in: &other) == [.newChat(URL(filePath: "/Users/test/Projects/api-server"), "work", here: true)])
         #expect(other.isLaunching)
     }
 
@@ -182,7 +182,7 @@ struct ChatsScreenTests {
 
     @Test func returnAndTabOnAChatAsOnHome() {
         var state = chatsState()
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main")])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])
         var other = chatsState()
         press(.down, .down, .down, in: &other)
         #expect(InteractiveModel.selectedKey(other) == "chat:main/chat-migrate")

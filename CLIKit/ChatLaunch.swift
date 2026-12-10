@@ -59,11 +59,11 @@ enum ChatLaunch {
         return .success(ShellCommand.loginShellArguments(running: command))
     }
 
-    /// The arguments that start a new chat with `target` in `folder`, while the folder exists.
-    static func newChat(folder: URL, target: ClaudeInstance) -> Result<[String], ChatLaunchError> {
-        guard isFolder(folder), let command = ShellCommand.claude(target, in: folder) else {
-            return .failure(.folderMissing)
-        }
+    /// The arguments that start a new chat with `target` in `folder`, while the folder exists; with `sessionID`, the
+    /// chat gets that ID (`claude --session-id`), so its tmux session can be named by it before `claude` starts.
+    static func newChat(folder: URL, target: ClaudeInstance, sessionID: String? = nil) -> Result<[String], ChatLaunchError> {
+        guard isFolder(folder) else { return .failure(.folderMissing) }
+        guard let command = ShellCommand.claude(target, in: folder, sessionID: sessionID) else { return .failure(.unsafeID) }
         return .success(ShellCommand.loginShellArguments(running: command))
     }
 

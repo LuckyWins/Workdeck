@@ -176,6 +176,145 @@ struct CLIResumeTests {
         #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
     }
 
+    // MARK: Workdeck's tmux
+
+    /// Runs `resume`, `new` or `attach` with the fake tmux installed, a fake app link and a launcher in the timeline.
+    @MainActor
+    struct InTmux {
+        let tmux: FakeTmux
+        let timeline: TmuxTimeline
+        let link: FakeAppLinking
+        let launcher: TimelineLauncher
+        var environment: CLIEnvironment
+
+        init(_ environment: CLIEnvironment) throws {
+            tmux = try FakeTmux()
+            timeline = TmuxTimeline(tmux: tmux)
+            link = FakeAppLinking(timeline: timeline)
+            launcher = TimelineLauncher(timeline: timeline)
+            self.environment = environment
+            self.environment.tmux = tmux.binary
+        }
+
+        func resume(_ id: String, force: Bool = false, here: Bool = false) async -> CLIResult {
+            await CLIResume.resume(id: id, account: nil, force: force, here: here, environment: environment,
+                                   launcher: launcher, appLink: link, streams: timeline.streams)
+        }
+
+        func new(_ folder: URL) async -> CLIResult {
+            await CLIResume.new(folder: folder.path, account: nil, environment: environment, launcher: launcher,
+                                appLink: link, streams: timeline.streams)
+        }
+
+        func attachArguments(_ name: String) -> [String] {
+            WorkdeckTmux.clientArguments(tmux.binary, WorkdeckTmux.attach(name: name))
+        }
+    }
+
+    @Test func resumeInTmuxByDefault() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = []
+        run.launcher.status = 0
+        let result = await run.resume("c1")
+        #expect(result == CLIResult(out: "", err: "", code: 0))
+        #expect(run.timeline.events == [
+            "tmux list-sessions", "ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session",
+            "out " + TmuxRunner.detachLine + "\n", "launch",
+        ])
+        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
+        // The size is this terminal's, whatever runs the tests.
+        let created = try #require(run.tmux.calls.last)
+        #expect(Array(created.prefix(10)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path])
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == command)
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+    }
+
+    /// `--here` with `SSH_CONNECTION` set: the warning on stderr first, then `claude` here, tmux untouched.
+    @Test func resumeHereOverSSHWarnsFirst() async throws {
+        var run = try InTmux(environment)
+        run.environment.isSSH = true
+        run.launcher.status = 4
+        let result = await run.resume("c1", here: true)
+        #expect(result.code == 4)
+        #expect(run.timeline.events == ["err Over SSH, Claude Code can't reach its login unless you run security unlock-keychain first.\n", "launch"])
+        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
+        #expect(run.launcher.launched == [command])
+
+        // At the Mac, no warning.
+        run.environment.isSSH = false
+        _ = await run.resume("c1", here: true)
+        #expect(run.timeline.events.filter { $0.hasPrefix("err ") }.count == 1)
+    }
+
+    /// A chat with a live session that runs in Workdeck's tmux is attached to: no new session, no `--force`.
+    @Test func resumeAttachesWhenTheChatIsInWorkdecksTmux() async throws {
+        openElsewhere()
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.launcher.status = 0
+        let result = await run.resume("c1")
+        #expect(result == CLIResult(out: "", err: "", code: 0))
+        #expect(run.timeline.events == ["tmux list-sessions", "tmux list-sessions", "out " + TmuxRunner.detachLine + "\n", "launch"])
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+        #expect(!run.tmux.commands.contains("new-session"))
+    }
+
+    /// Open elsewhere and not in Workdeck's tmux: still refused without `--force`.
+    @Test func openChatOutsideWorkdecksTmuxIsStillRefused() async throws {
+        openElsewhere()
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["other"]
+        let result = await run.resume("c1")
+        #expect(result.code == 1)
+        #expect(result.err.hasSuffix("Use --force to continue anyway.\n"))
+        #expect(run.launcher.launched.isEmpty)
+    }
+
+    @Test func newRunsInTmuxWithItsSessionID() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = []
+        let result = await run.new(project)
+        #expect(result.code == 0)
+        let created = try #require(run.tmux.calls.last)
+        #expect(created[4] == "new-session")
+        let id = created[7]
+        #expect(UUID(uuidString: id) != nil && id == id.lowercased())
+        #expect(created.last?.contains("--session-id " + id) == true)
+        #expect(run.launcher.launched == [run.attachArguments(id)])
+    }
+
+    @Test func aFailedAppLinkExitsWithOneAndStartsNothing() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = []
+        run.link.ensured = .failure(.nobodyLoggedIn)
+        let result = await run.resume("c1")
+        #expect(result == CLIResult(out: "", err: "Workdeck's chats need someone logged in at this Mac's screen (or automatic login).\n", code: 1))
+        #expect(run.timeline.events == ["tmux list-sessions", "ensure-app"])
+        #expect(run.launcher.launched.isEmpty)
+    }
+
+    @Test func attachCommand() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.launcher.status = 0
+        let attached = await CLIRunner.run(["attach", "c1"], environment: run.environment, launcher: run.launcher,
+                                           appLink: run.link, streams: run.timeline.streams)
+        #expect(attached == CLIResult(out: "", err: "", code: 0))
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+        #expect(run.timeline.events.contains("out " + TmuxRunner.detachLine + "\n"))
+
+        let unknown = await CLIRunner.run(["attach", "nope"], environment: run.environment, launcher: run.launcher,
+                                          appLink: run.link, streams: run.timeline.streams)
+        #expect(unknown == CLIResult(out: "", err: "No chat \"nope\" is in Workdeck's tmux.\n", code: 1))
+        #expect(run.launcher.launched.count == 1)
+    }
+
+    @Test func attachWithoutTmuxSaysSo() async {
+        let result = await CLIRunner.run(["attach", "c1"], environment: environment, launcher: launcher, streams: CLIStreams(out: { _ in }, err: { _ in }))
+        #expect(result == CLIResult(out: "", err: "tmux is not installed on this Mac.\n", code: 1))
+        #expect(launcher.launched.isEmpty)
+    }
+
     @Test func newAsOverridesAndChecksTheAccount() async {
         let unknown = await CLIResume.new(folder: project.path, account: "nope", environment: environment, launcher: launcher)
         #expect(unknown.err == "No account named \"nope\". Accounts: main, work.\n")

@@ -7,9 +7,11 @@ nonisolated enum CLICommand: Equatable, Sendable {
     case sessions
     case limits
     case chats(all: Bool, account: String?)
-    /// `--here` is accepted and changes nothing until tmux arrives.
-    case resume(id: String, account: String?, force: Bool)
-    case new(folder: String, account: String?)
+    /// `here`: run `claude` in this terminal instead of Workdeck's tmux.
+    case resume(id: String, account: String?, force: Bool, here: Bool)
+    case new(folder: String, account: String?, here: Bool)
+    /// Attach to the chat with this ID in Workdeck's tmux.
+    case attach(id: String)
 
     /// `arguments` without the program name. The first one names the command; the rest are its options.
     static func parse(_ arguments: [String]) -> Result<CLICommand, CLIUsageError> {
@@ -28,6 +30,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return parseLaunch(options, command: name, operand: "a chat ID", allowsForce: true)
         case "new":
             return parseLaunch(options, command: name, operand: "a folder", allowsForce: false)
+        case "attach":
+            return parseAttach(options)
         default:
             if name.hasPrefix("-") {
                 return .failure(CLIUsageError(message: "Unknown option \"\(name)\". See workdeck --help."))
@@ -73,6 +77,7 @@ nonisolated enum CLICommand: Equatable, Sendable {
         var value: String?
         var account: String?
         var force = false
+        var here = false
         var index = options.startIndex
         while index < options.endIndex {
             let option = options[index]
@@ -85,7 +90,7 @@ nonisolated enum CLICommand: Equatable, Sendable {
                 account = options[next]
                 index = next
             case "--here":
-                break
+                here = true
             case "--force" where allowsForce:
                 force = true
             default:
@@ -97,7 +102,22 @@ nonisolated enum CLICommand: Equatable, Sendable {
             index = options.index(after: index)
         }
         guard let value else { return .failure(CLIUsageError(message: "\(command) needs \(operand).")) }
-        return .success(allowsForce ? .resume(id: value, account: account, force: force) : .new(folder: value, account: account))
+        return .success(allowsForce
+            ? .resume(id: value, account: account, force: force, here: here)
+            : .new(folder: value, account: account, here: here))
+    }
+
+    /// `attach ID`, without options.
+    private static func parseAttach(_ options: [String]) -> Result<CLICommand, CLIUsageError> {
+        var id: String?
+        for option in options {
+            if isHelp(option) { return .success(.help) }
+            if option.hasPrefix("-") { return .failure(unknownOption(option, command: "attach")) }
+            guard id == nil else { return .failure(unknownArgument(option, command: "attach")) }
+            id = option
+        }
+        guard let id else { return .failure(CLIUsageError(message: "attach needs a chat ID.")) }
+        return .success(.attach(id: id))
     }
 
     private static func isHelp(_ option: String) -> Bool {

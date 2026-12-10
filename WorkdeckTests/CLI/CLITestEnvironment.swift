@@ -4,7 +4,7 @@ import Foundation
 @MainActor
 extension CLIEnvironment {
     /// Every folder inside a fresh temporary home, none of them created; nothing alive, `fixedNow`, a terminal
-    /// with 256 colors on a Mac named `mac-mini`.
+    /// with 256 colors on a Mac named `mac-mini`, without tmux.
     static func test() -> CLIEnvironment {
         let home = makeTemporaryDirectory()
         let support = home.appending(path: "Library/Application Support/Workdeck")
@@ -24,7 +24,8 @@ extension CLIEnvironment {
             isSSH: false,
             appBundle: nil,
             consoleUserIsMe: { true },
-            openApp: { _ in false }
+            openApp: { _ in false },
+            tmux: nil
         )
     }
 }

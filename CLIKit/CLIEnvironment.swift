@@ -32,6 +32,8 @@ struct CLIEnvironment {
     var consoleUserIsMe: () -> Bool
     /// Starts the app in the background (`open -g`); whether `open` exited 0.
     var openApp: (URL) -> Bool
+    /// The tmux binary (`WorkdeckTmux.binary`); `nil` when tmux is not installed.
+    var tmux: URL?
 
     static func standard() -> CLIEnvironment {
         let variables = ProcessInfo.processInfo.environment
@@ -53,7 +55,8 @@ struct CLIEnvironment {
             isSSH: !(variables["SSH_CONNECTION"] ?? "").isEmpty,
             appBundle: appBundle(ofExecutable: Bundle.main.executableURL),
             consoleUserIsMe: consoleUserIsMe,
-            openApp: openApp
+            openApp: openApp,
+            tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) })
         )
     }
 

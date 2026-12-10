@@ -54,6 +54,8 @@ struct EffectRunnerTests {
     let environment = CLIEnvironment.test()
     private let terminal = FakeTerminal()
     private let launcher: FakeLauncher
+    let tmux: FakeTmux
+    let link: FakeAppLinking
     var home: URL { environment.home }
     var project: URL { home.appending(path: "project") }
     var main: ClaudeInstance { .main(home: home) }
@@ -68,6 +70,8 @@ struct EffectRunnerTests {
 
     init() throws {
         launcher = FakeLauncher(terminal: terminal)
+        tmux = try FakeTmux()
+        link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
         _ = try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).add("work")
         try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
         try writeTranscript("c1", in: main)
@@ -84,8 +88,12 @@ struct EffectRunnerTests {
         try (user + "\n" + #"{"type":"ai-title","aiTitle":"\#(title)"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
-    private func makeRunner() -> EffectRunner {
-        EffectRunner(environment: environment, terminal: terminal, launcher: launcher, linkStore: ChatLinkStore(defaults: environment.appDefaults))
+    /// With `withTmux`, the environment has the fake tmux; without it, tmux is not installed.
+    private func makeRunner(withTmux: Bool = false) -> EffectRunner {
+        var environment = environment
+        environment.tmux = withTmux ? tmux.binary : nil
+        return EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
+                            linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
     }
 
     /// The view as the loop starts it, with the launch the model marked when it asked for one.
@@ -101,9 +109,9 @@ struct EffectRunnerTests {
         return renderer
     }
 
-    private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState) async {
+    private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState, withTmux: Bool = false) async {
         var renderer = drawnRenderer()
-        await makeRunner().perform(effect, state: &state, renderer: &renderer)
+        await makeRunner(withTmux: withTmux).perform(effect, state: &state, renderer: &renderer)
     }
 
     private func arguments(_ instance: ClaudeInstance, resuming id: String? = "c1") throws -> [String] {
@@ -114,7 +122,7 @@ struct EffectRunnerTests {
         var state = await loadedState()
         let chat = try #require(state.data.chats.first)
         state.data.chats = []
-        await perform(.continueChat(chat, "main"), &state)
+        await perform(.continueChat(chat, "main", here: true), &state)
         #expect(launcher.launched == [try arguments(main)])
         #expect(terminal.events == [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
@@ -126,7 +134,7 @@ struct EffectRunnerTests {
     /// Keys typed while `claude` ran that it did not read go nowhere: the flush comes after it returns, in raw mode.
     @Test func inputIsFlushedAfterClaudeReturns() async throws {
         var state = await loadedState()
-        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: true), &state)
         let launch = try #require(terminal.events.firstIndex(of: "launch"))
         let raw = try #require(terminal.events.firstIndex(of: "raw"))
         let flush = try #require(terminal.events.firstIndex(of: "flush"))
@@ -141,7 +149,7 @@ struct EffectRunnerTests {
         launcher.whileRunning = {
             linkedWhileRunning = ChatLinker.fileIdentity(transcript("c1", in: work)) == ChatLinker.fileIdentity(transcript("c1", in: main))
         }
-        await perform(.continueChat(chat, "work"), &state)
+        await perform(.continueChat(chat, "work", here: true), &state)
         #expect(linkedWhileRunning)
         #expect(links == ["work/c1"])
         let launched = try #require(launcher.launched.first)
@@ -156,7 +164,7 @@ struct EffectRunnerTests {
         var state = await loadedState()
         let chat = try #require(state.data.chats.first { $0.owner == "main" })
         try writeTranscript("c1", in: work, title: "Its own")
-        await perform(.continueChat(chat, "work"), &state)
+        await perform(.continueChat(chat, "work", here: true), &state)
         #expect(state.message == StyledLine("work already has its own chat with this ID.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(terminal.events.isEmpty)
@@ -170,7 +178,7 @@ struct EffectRunnerTests {
         // A file where work's projects folder belongs: the link cannot be made.
         try FileManager.default.createDirectory(at: work.directory, withIntermediateDirectories: true)
         try Data().write(to: work.projectsDirectory)
-        await perform(.continueChat(chat, "work"), &state)
+        await perform(.continueChat(chat, "work", here: true), &state)
         #expect(state.message == StyledLine("Could not link the chat into work.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(state.isLaunching == false)
@@ -182,7 +190,7 @@ struct EffectRunnerTests {
         let chat = try #require(state.data.chats.first)
         #expect(chat.projectExists)
         try FileManager.default.removeItem(at: project)
-        await perform(.continueChat(chat, "work"), &state)
+        await perform(.continueChat(chat, "work", here: true), &state)
         #expect(state.message == StyledLine("This chat's project folder no longer exists.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(terminal.events.isEmpty)
@@ -197,7 +205,7 @@ struct EffectRunnerTests {
         var state = await loadedState()
         let chat = try #require(state.data.chats.first)
         try FileManager.default.removeItem(at: transcript("c1", in: main))
-        await perform(.continueChat(chat, "work"), &state)
+        await perform(.continueChat(chat, "work", here: true), &state)
         #expect(state.message == StyledLine("This chat no longer exists.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(state.isLaunching == false)
@@ -208,7 +216,7 @@ struct EffectRunnerTests {
         var state = await loadedState()
         var chat = try #require(state.data.chats.first)
         chat.id = "c1; rm -rf ~"
-        await perform(.continueChat(chat, "work"), &state)
+        await perform(.continueChat(chat, "work", here: true), &state)
         #expect(state.message == StyledLine("This chat can't be continued from here.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(state.isLaunching == false)
@@ -247,7 +255,7 @@ struct EffectRunnerTests {
 
     @Test func newChatRunsClaudeInTheFolderWithTheAccount() async throws {
         var state = await loadedState()
-        await perform(.newChat(project, "work"), &state)
+        await perform(.newChat(project, "work", here: true), &state)
         #expect(launcher.launched == [try arguments(work, resuming: nil)])
         #expect(terminal.events == [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
@@ -257,7 +265,7 @@ struct EffectRunnerTests {
     @Test func aCursorLeftMidLineGetsANewLine() async throws {
         var state = await loadedState()
         terminal.column = 12
-        await perform(.newChat(project, "work"), &state)
+        await perform(.newChat(project, "work", here: true), &state)
         #expect(terminal.events.contains("write \r\n\u{1B}[2K"))
         #expect(!terminal.events.contains(freshLine))
     }
@@ -272,7 +280,7 @@ struct EffectRunnerTests {
     @Test func newChatInAVanishedFolderLaunchesNothing() async throws {
         var state = await loadedState()
         try FileManager.default.removeItem(at: project)
-        await perform(.newChat(project, "main"), &state)
+        await perform(.newChat(project, "main", here: true), &state)
         #expect(state.message == StyledLine("This project's folder no longer exists.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(terminal.events.isEmpty)
@@ -281,7 +289,7 @@ struct EffectRunnerTests {
 
     @Test func anAccountRemovedMeanwhileIsNamed() async throws {
         var state = await loadedState()
-        await perform(.continueChat(try #require(state.data.chats.first), "gone"), &state)
+        await perform(.continueChat(try #require(state.data.chats.first), "gone", here: true), &state)
         #expect(state.message == StyledLine("No account named \"gone\".", .error))
         #expect(launcher.launched.isEmpty)
         #expect(state.isLaunching == false)
@@ -290,14 +298,14 @@ struct EffectRunnerTests {
     @Test func claudeMissingFromThePathIsSaid() async throws {
         var state = await loadedState()
         launcher.status = 127
-        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: true), &state)
         #expect(state.message == StyledLine("claude wasn't found in your login shell's PATH.", .error))
         #expect(state.isLaunching == false)
 
         // Any other status says nothing (the next key clears a message, as here).
         state.message = nil
         launcher.status = 1
-        await perform(.newChat(project, "main"), &state)
+        await perform(.newChat(project, "main", here: true), &state)
         #expect(state.message == nil)
     }
 
@@ -305,7 +313,7 @@ struct EffectRunnerTests {
     @Test func aShellThatCouldNotStartIsSaid() async throws {
         var state = await loadedState()
         launcher.status = nil
-        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: true), &state)
         #expect(state.message == StyledLine("Could not start your login shell.", .error))
         #expect(state.isLaunching == false)
         #expect(terminal.events.contains("raw"))
@@ -330,7 +338,7 @@ struct EffectRunnerTests {
             try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
                                                    ofItemAtPath: transcript("c1", in: main).path)
         }
-        await perform(.continueChat(chat, "main"), &state)
+        await perform(.continueChat(chat, "main", here: true), &state)
         #expect(state.stack == [.home])
         #expect(state.filter.isEmpty)
         #expect(state.saved.isEmpty)
@@ -339,7 +347,7 @@ struct EffectRunnerTests {
         // From `/new`, the same.
         _ = InteractiveModel.runCommand("new", &state)
         #expect(state.stack == [.home, .newChat])
-        await perform(.newChat(project, "work"), &state)
+        await perform(.newChat(project, "work", here: true), &state)
         #expect(state.stack == [.home])
         #expect(state.filter.isEmpty)
         #expect(InteractiveModel.selectedKey(state) == "chat:main/c1")
@@ -352,12 +360,12 @@ struct EffectRunnerTests {
         _ = InteractiveModel.runCommand("chats", &state)
         let chat = try #require(state.data.chats.first)
         try FileManager.default.removeItem(at: project)
-        await perform(.continueChat(chat, "main"), &state)
+        await perform(.continueChat(chat, "main", here: true), &state)
         #expect(state.stack == [.home, .chats])
         #expect(state.message == StyledLine("This chat's project folder no longer exists.", .error))
 
         _ = InteractiveModel.runCommand("new", &state)
-        await perform(.newChat(project, "main"), &state)
+        await perform(.newChat(project, "main", here: true), &state)
         #expect(state.stack == [.home, .newChat])
         #expect(launcher.launched.isEmpty)
     }
@@ -380,11 +388,132 @@ struct EffectRunnerTests {
         #expect(state.selection == tall - 1)
     }
 
+    // MARK: Workdeck's tmux
+
+    /// The terminal handed over and taken back as for `claude` here, with the detach line written in between.
+    var tmuxEvents: [String] {
+        [erase, "restore", "write " + TmuxRunner.detachLine + "\r\n", "launch", "raw", resets, "cursor", freshLine, "flush",
+         "write \u{1B}[?25l"]
+    }
+
+    private func attachArguments(_ name: String) -> [String] {
+        WorkdeckTmux.clientArguments(tmux.binary, WorkdeckTmux.attach(name: name))
+    }
+
+    /// `here: true` is part 2's path, unchanged, even with tmux installed: no app, no tmux.
+    @Test func hereRunsAsBefore() async throws {
+        tmux.sessions = []
+        var state = await loadedState()
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: true), &state, withTmux: true)
+        await perform(.newChat(project, "work", here: true), &state, withTmux: true)
+        #expect(launcher.launched == [try arguments(main), try arguments(work, resuming: nil)])
+        let once = [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"]
+        #expect(terminal.events == once + once)
+        #expect(link.timeline.events.isEmpty)
+        #expect(tmux.calls.isEmpty)
+    }
+
+    @Test func continuingInTmuxStartsTheSessionThenAttaches() async throws {
+        tmux.sessions = []
+        var state = await loadedState()
+        _ = InteractiveModel.runCommand("chats", &state)
+        state.isLaunching = true
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
+        #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session"])
+        let command = try arguments(main)
+        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path,
+                                    "-x", "80", "-y", "24", "--"] + command)
+        #expect(launcher.launched == [attachArguments("c1")])
+        #expect(terminal.events == tmuxEvents)
+        #expect(state.isLaunching == false)
+        #expect(state.message == nil)
+        #expect(state.stack == [.home])
+    }
+
+    @Test func newChatUsesItsSessionIDAsTheTmuxName() async throws {
+        tmux.sessions = []
+        var state = await loadedState()
+        await perform(.newChat(project, "work", here: false), &state, withTmux: true)
+        let created = try #require(tmux.calls.last)
+        #expect(created.prefix(6) == ["-N", "-u", "-L", "workdeck", "new-session", "-d"])
+        let id = created[7]
+        #expect(created[6] == "-s")
+        #expect(UUID(uuidString: id) != nil)
+        #expect(id == id.lowercased())
+        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(work, in: project, sessionID: id)))
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == command)
+        #expect(command[2].contains("--session-id " + id))
+        #expect(launcher.launched == [attachArguments(id)])
+        #expect(terminal.events == tmuxEvents)
+    }
+
+    /// Review focus 5: after a detach (or the chat's end), the view comes back exactly as after `claude` here.
+    @Test func attachRestoresTheViewLikeRunningHere() async throws {
+        tmux.sessions = ["c1"]
+        var state = await loadedState()
+        _ = InteractiveModel.runCommand("chats", &state)
+        await perform(.attach("c1"), &state, withTmux: true)
+        #expect(launcher.launched == [attachArguments("c1")])
+        #expect(terminal.events == tmuxEvents)
+        #expect(link.timeline.events == ["tmux list-sessions"])
+        #expect(state.stack == [.home])
+        #expect(state.message == nil)
+        #expect(state.isLaunching == false)
+    }
+
+    /// The app link's refusal is the message line: nothing launched, the screen kept, the view goes on.
+    @Test func aFailedAppLinkIsTheMessageLine() async throws {
+        tmux.sessions = []
+        link.ensured = .failure(.appDidNotStart)
+        var state = await loadedState()
+        _ = InteractiveModel.runCommand("chats", &state)
+        state.isLaunching = true
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
+        #expect(state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(tmux.calls.isEmpty)
+        #expect(terminal.events == [erase, "restore", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(state.stack == [.home, .chats])
+        #expect(state.isLaunching == false)
+    }
+
+    @Test func attachingToAGoneSessionSaysSo() async throws {
+        tmux.sessions = ["c1"]
+        var state = await loadedState()
+        await perform(.attach("c2"), &state, withTmux: true)
+        #expect(state.message == StyledLine("No chat \"c2\" is in Workdeck's tmux.", .error))
+        #expect(launcher.launched.isEmpty)
+    }
+
+    /// The model asks for tmux only while it is installed; if it is gone meanwhile, nothing runs.
+    @Test func withoutTmuxNothingRunsInIt() async throws {
+        var state = await loadedState()
+        await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state)
+        #expect(state.message == StyledLine("tmux is not installed on this Mac.", .error))
+        await perform(.newChat(project, "main", here: false), &state)
+        await perform(.attach("c1"), &state)
+        #expect(state.message == StyledLine("tmux is not installed on this Mac.", .error))
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(link.timeline.events.isEmpty)
+    }
+
+    /// A chat whose ID is no tmux session name is refused before anything is linked.
+    @Test func anIDThatNamesNoSessionLinksNothing() async throws {
+        var state = await loadedState()
+        var chat = try #require(state.data.chats.first)
+        chat.id = "c1.old"
+        await perform(.continueChat(chat, "work", here: false), &state, withTmux: true)
+        #expect(state.message == StyledLine("This chat can't be continued from here.", .error))
+        #expect(links.isEmpty)
+        #expect(link.timeline.events.isEmpty)
+    }
+
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {
         var state = await loadedState()
         terminal.refusesRawMode = true
         var renderer = drawnRenderer()
-        let keeps = await makeRunner().perform(.continueChat(try #require(state.data.chats.first), "main"), state: &state, renderer: &renderer)
+        let keeps = await makeRunner().perform(.continueChat(try #require(state.data.chats.first), "main", here: true), state: &state, renderer: &renderer)
         #expect(keeps == false)
         #expect(state.isLaunching == false)
     }

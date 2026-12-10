@@ -172,12 +172,6 @@ nonisolated enum InteractiveModel {
         ContinueFlow.start(chat, target: ContinueFlow.defaultTarget(for: chat, data: state.data), state: &state)
     }
 
-    /// Marks the launch so the next ⏎ is ignored until the loop has run `claude`.
-    private static func launch(_ effect: InteractiveEffect, _ state: inout InteractiveState) -> [InteractiveEffect] {
-        state.isLaunching = true
-        return [effect]
-    }
-
     // MARK: Home
 
     private static func handleHome(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
@@ -289,7 +283,7 @@ nonisolated enum InteractiveModel {
         popFlow(&state)
         switch picker.purpose {
         case .continueChat(let chat): return ContinueFlow.start(chat, target: account, state: &state)
-        case .newChat(let folder, _): return launch(.newChat(folder, account), &state)
+        case .newChat(let folder, _): return ContinueFlow.launchNew(in: folder, account: account, state: &state)
         case .link(let chat): return [.link(chat, account)]
         case .unlink(let chat): return [.unlink(chat, account)]
         }
@@ -412,7 +406,7 @@ nonisolated enum InteractiveModel {
             state.message = StyledLine("This project's folder no longer exists.", .error)
             return []
         }
-        if let defaultAccount { return launch(.newChat(folder, defaultAccount), &state) }
+        if let defaultAccount { return ContinueFlow.launchNew(in: folder, account: defaultAccount, state: &state) }
         push(.accountPicker(AccountPicker(purpose: .newChat(folder, group.title), choices: state.data.instances.map(\.name))), &state)
         return []
     }

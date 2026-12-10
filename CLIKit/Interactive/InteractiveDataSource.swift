@@ -31,7 +31,8 @@ struct InteractiveDataSource {
             limits: limits(environment),
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
             thresholds: thresholds(environment),
-            chatsScanned: false
+            chatsScanned: false,
+            tmux: environment.tmux
         )
     }
 

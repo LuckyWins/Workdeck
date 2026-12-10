@@ -185,18 +185,18 @@ struct InteractiveModelTests {
 
     @Test func enterOnAChatContinuesWithTheDefaultAccountOrTheOwner() {
         var state = F.state()
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main")])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])
         #expect(state.isLaunching)
 
         var data = F.data()
         data.defaultAccounts = ["-Users-test-Projects-Workdeck": "work"]
         state = F.state(data)
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work")])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "work", here: true)])
 
         // A Default Account naming a removed instance falls back to the owner.
         data.defaultAccounts = ["-Users-test-Projects-Workdeck": "gone"]
         state = F.state(data)
-        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main")])
+        #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])
     }
 
     @Test func enterWhileLaunchingIsIgnored() {
@@ -227,7 +227,7 @@ struct InteractiveModelTests {
         #expect(state.isLaunching)
         state.isLaunching = false
         press(.tab, .down, in: &state)
-        #expect(press(.enter, in: &state) == [.continueChat(chat, "work")])
+        #expect(press(.enter, in: &state) == [.continueChat(chat, "work", here: true)])
         #expect(state.stack == [.home])
 
         // Tab on a Live row does nothing.
@@ -243,7 +243,7 @@ struct InteractiveModelTests {
         let cases: [(AccountPicker.Purpose, InteractiveEffect)] = [
             (.link(chat), .link(chat, "work")),
             (.unlink(chat), .unlink(chat, "work")),
-            (.newChat(folder, "site"), .newChat(folder, "work")),
+            (.newChat(folder, "site"), .newChat(folder, "work", here: true)),
         ]
         for (purpose, effect) in cases {
             var state = F.state()

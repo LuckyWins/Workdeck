@@ -24,6 +24,18 @@ nonisolated enum ContinueFlow {
     /// The effect, marking the launch so a second ⏎ is ignored until the loop has run `claude`.
     static func launch(_ chat: ChatSummary, target: String, state: inout InteractiveState) -> [InteractiveEffect] {
         state.isLaunching = true
-        return [.continueChat(chat, target)]
+        return [.continueChat(chat, target, here: runsHere(state.data))]
+    }
+
+    /// A new chat in `folder` with `account`, marked like `launch`.
+    static func launchNew(in folder: URL, account: String, state: inout InteractiveState) -> [InteractiveEffect] {
+        state.isLaunching = true
+        return [.newChat(folder, account, here: runsHere(state.data))]
+    }
+
+    /// Whether a chat runs in this terminal instead of Workdeck's tmux. Interim, until the view asks first when tmux
+    /// is missing (the Run here question, spec §5.5): with tmux installed it runs there, without it here, as before.
+    static func runsHere(_ data: InteractiveData) -> Bool {
+        data.tmux == nil
     }
 }

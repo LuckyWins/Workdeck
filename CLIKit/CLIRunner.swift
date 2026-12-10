@@ -23,9 +23,24 @@ nonisolated struct CLIResult: Equatable, Sendable {
     }
 }
 
+/// What `workdeck` writes at once while it runs, before a chat takes the terminal: the detach line on stdout, the SSH
+/// warning on stderr. Everything else is in the `CLIResult`, printed when it ends.
+struct CLIStreams {
+    var out: (String) -> Void
+    var err: (String) -> Void
+
+    static var standard: CLIStreams {
+        CLIStreams(
+            out: { try? FileHandle.standardOutput.write(contentsOf: Data($0.utf8)) },
+            err: { try? FileHandle.standardError.write(contentsOf: Data($0.utf8)) }
+        )
+    }
+}
+
 /// The logic of `workdeck`, kept here so it is unit-testable from the app's tests.
 enum CLIRunner {
-    static func run(_ arguments: [String], environment: CLIEnvironment, launcher: ClaudeLaunching = HereLauncher()) async -> CLIResult {
+    static func run(_ arguments: [String], environment: CLIEnvironment, launcher: ClaudeLaunching = HereLauncher(),
+                    appLink: (any AppLinking)? = nil, streams: CLIStreams = .standard) async -> CLIResult {
         switch CLICommand.parse(arguments) {
         case .failure(let error):
             return CLIResult(out: "", err: error.message + "\n", code: 2)
@@ -42,10 +57,14 @@ enum CLIRunner {
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)
         case .success(.chats(let all, let account)):
             return await CLIChats.run(all: all, account: account, environment: environment)
-        case .success(.resume(let id, let account, let force)):
-            return await CLIResume.resume(id: id, account: account, force: force, environment: environment, launcher: launcher)
-        case .success(.new(let folder, let account)):
-            return await CLIResume.new(folder: folder, account: account, environment: environment, launcher: launcher)
+        case .success(.resume(let id, let account, let force, let here)):
+            return await CLIResume.resume(id: id, account: account, force: force, here: here, environment: environment,
+                                          launcher: launcher, appLink: appLink, streams: streams)
+        case .success(.new(let folder, let account, let here)):
+            return await CLIResume.new(folder: folder, account: account, here: here, environment: environment,
+                                       launcher: launcher, appLink: appLink, streams: streams)
+        case .success(.attach(let id)):
+            return CLIResume.attach(id: id, environment: environment, launcher: launcher, appLink: appLink, streams: streams)
         case .success(.limits):
             let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)
