@@ -40,6 +40,14 @@ struct ShellCommandTests {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc")?.contains("TRUECOLOR") == false)
     }
 
+    @Test func aPromptWithTrueColorKeepsThePromptQuotedAfterDashes() {
+        let prompt = "-x it's $HOME\nnext"
+        let command = ShellCommand.claude(.extra(named: "work", home: home), in: home, prompt: prompt, trueColorInTmux: true)
+        #expect(command == "cd '/Users/test' && CLAUDE_CONFIG_DIR='/Users/test/.claude-work' CLAUDE_CODE_TMUX_TRUECOLOR=1 claude -- "
+            + ShellCommand.quoted(prompt))
+        #expect(ShellCommand.claude(.main(home: home), in: home, prompt: "hi") == "cd '/Users/test' && claude -- 'hi'")
+    }
+
     @Test func resumingAndANewIDTogetherIsRefused() {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc", sessionID: "def") == nil)
     }

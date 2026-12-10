@@ -158,7 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Codex is offered while its tool is on and the command is installed.
             codexBinary: { codexSettings.isEnabled ? CodexBinaryLocator.standard().locate() : nil },
             folderCandidates: { folders.candidates() },
-            now: { Date() }
+            now: { Date() },
+            tmux: workdeckTmux,
+            runsInTmux: { [unowned self] in self.claudeCode.settings.runsTerminalChatsInTmux && self.workdeckTmux.isAvailable }
         )
     }()
 

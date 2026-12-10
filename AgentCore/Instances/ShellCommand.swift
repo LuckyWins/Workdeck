@@ -34,10 +34,15 @@ nonisolated enum ShellCommand {
 
     /// Starts `claude` for the instance in `directory` with `prompt` as its first message (quick notes spec §5).
     /// The prompt goes through `quoted(_:)` only, after `--` so a prompt that starts with `-` is not read as a flag.
-    static func claude(_ instance: ClaudeInstance, in directory: URL, prompt: String) -> String {
+    /// `trueColorInTmux` is as above, for a hand-off that runs in Workdeck's tmux.
+    static func claude(_ instance: ClaudeInstance, in directory: URL, prompt: String,
+                       trueColorInTmux: Bool = false) -> String {
         var parts = ["cd", quoted(directory.path), "&&"]
         if !instance.isMain {
             parts.append("CLAUDE_CONFIG_DIR=" + quoted(instance.directory.path))
+        }
+        if trueColorInTmux {
+            parts.append("CLAUDE_CODE_TMUX_TRUECOLOR=1")
         }
         parts += ["claude", "--", quoted(prompt)]
         return parts.joined(separator: " ")

@@ -8,6 +8,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
 
 ### Improved
+- With Run Terminal chats in tmux on, a note you hand to Claude Code or Codex (⌘↩) runs in Workdeck's tmux too, and falls back to a plain Terminal window if tmux does not start.
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.
 - The notch stays empty while no Claude Code or Codex session is open, whatever your limits. The new default "With sessions" replaces "When active"; choose "Always" in Settings → Notch to keep the limit ring on screen.
 - The expanded notch opens on the tab you last clicked. On Notes, hovering shows your open notes without taking the keyboard from your app; click in the panel to type.
