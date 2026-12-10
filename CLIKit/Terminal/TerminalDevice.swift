@@ -13,6 +13,9 @@ nonisolated protocol TerminalDevice: AnyObject {
     func flushInput()
     func write(_ text: String)
     var size: (columns: Int, rows: Int) { get }
+    /// The cursor's column, 1 at a line's start, asked of the terminal; `nil` when raw mode is off or no answer comes
+    /// within `timeout` milliseconds. Keys typed meanwhile are dropped.
+    func cursorColumn(timeout milliseconds: Int32) -> Int?
 }
 
 nonisolated enum TerminalDeviceError: Error, Equatable {
@@ -30,6 +33,8 @@ final class SystemTerminal: TerminalDevice {
         var flushInput: () -> Void
         var write: (String) -> Void
         var windowSize: () -> (columns: Int, rows: Int)?
+        /// The input that arrives within the time, in milliseconds; `nil` when none does.
+        var read: (Int32) -> [UInt8]?
         /// Raw mode on, with the attributes a crash should put back, or off (`nil`).
         var rawModeChanged: (termios?) -> Void
 
@@ -54,6 +59,13 @@ final class SystemTerminal: TerminalDevice {
                     var size = winsize()
                     guard ioctl(STDOUT_FILENO, TIOCGWINSZ, &size) == 0 else { return nil }
                     return (Int(size.ws_col), Int(size.ws_row))
+                },
+                read: { milliseconds in
+                    var pending = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+                    guard poll(&pending, 1, max(0, milliseconds)) > 0 else { return nil }
+                    var buffer = [UInt8](repeating: 0, count: 64)
+                    let count = Darwin.read(STDIN_FILENO, &buffer, buffer.count)
+                    return count > 0 ? Array(buffer.prefix(count)) : nil
                 },
                 rawModeChanged: { attributes in
                     if let attributes {
@@ -102,6 +114,47 @@ final class SystemTerminal: TerminalDevice {
 
     func write(_ text: String) {
         calls.write(text)
+    }
+
+    /// Asks with `ESC[6n` and reads until the report (`ESC[row;columnR`) or the time is up.
+    func cursorColumn(timeout milliseconds: Int32) -> Int? {
+        guard isRaw else { return nil }
+        calls.write(ANSI.reportCursorPosition)
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(0, milliseconds)) * 1_000_000
+        var reply: [UInt8] = []
+        while reply.count < 1024 {
+            let now = DispatchTime.now().uptimeNanoseconds
+            guard now < deadline, let bytes = calls.read(Int32((deadline - now) / 1_000_000)) else { return nil }
+            reply += bytes
+            if let column = Self.cursorColumn(inReport: reply) { return column }
+        }
+        return nil
+    }
+
+    /// The column of the first cursor position report (`ESC [ row ; column R`) in `bytes`, which may hold typed keys
+    /// before it.
+    nonisolated static func cursorColumn(inReport bytes: [UInt8]) -> Int? {
+        let escape: UInt8 = 0x1B
+        for start in bytes.indices where bytes[start] == escape {
+            var index = start + 1
+            guard index < bytes.count, bytes[index] == UInt8(ascii: "[") else { continue }
+            index += 1
+            func number() -> Int? {
+                var value = 0
+                var digits = 0
+                while index < bytes.count, (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(bytes[index]), digits < 6 {
+                    value = value * 10 + Int(bytes[index] - UInt8(ascii: "0"))
+                    digits += 1
+                    index += 1
+                }
+                return digits > 0 ? value : nil
+            }
+            guard number() != nil, index < bytes.count, bytes[index] == UInt8(ascii: ";") else { continue }
+            index += 1
+            guard let column = number(), column > 0, index < bytes.count, bytes[index] == UInt8(ascii: "R") else { continue }
+            return column
+        }
+        return nil
     }
 
     /// The window's size, 80×24 for what the terminal does not report.

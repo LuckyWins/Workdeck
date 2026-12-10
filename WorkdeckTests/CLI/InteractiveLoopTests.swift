@@ -30,6 +30,8 @@ private final class PipeTerminal: TerminalDevice {
     }
 
     var size: (columns: Int, rows: Int) { (80, 24) }
+
+    func cursorColumn(timeout milliseconds: Int32) -> Int? { nil }
 }
 
 @MainActor

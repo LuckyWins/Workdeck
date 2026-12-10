@@ -80,7 +80,8 @@ final class EffectRunner {
         // the shell's prompt, and the resets never turn off the modes of the shell that holds the terminal.
         let isRaw = (try? terminal.enterRawMode()) != nil
         terminal.write(ANSI.resetInputModes)
-        terminal.write(Self.freshLine(columns: terminal.size.columns))
+        let column = terminal.cursorColumn(timeout: Self.cursorReportWait)
+        terminal.write(Self.freshLine(columns: terminal.size.columns, cursorColumn: column))
         guard isRaw else { return false }
         terminal.flushInput()
         terminal.write(ANSI.hideCursor)
@@ -90,11 +91,21 @@ final class EffectRunner {
     /// The status a shell gives for a command it cannot find.
     nonisolated static let commandNotFound: Int32 = 127
 
-    /// Puts the cursor at the start of an empty line wherever `claude` left it, as zsh does before its prompt: a row of
-    /// spaces as wide as the terminal wraps to the next line only when the cursor was not at a line's start; then `\r`
-    /// and a cleared line. The spaces leave nothing visible either way.
-    nonisolated static func freshLine(columns: Int) -> String {
-        String(repeating: " ", count: max(1, columns)) + "\r\u{1B}[2K"
+    /// How long to wait for the terminal to say where the cursor is: over SSH the answer crosses the network. One
+    /// that comes later is a key sequence the decoder drops.
+    nonisolated static let cursorReportWait: Int32 = 300
+
+    /// Puts the cursor at the start of an empty line wherever `claude` left it. With the cursor's column known, a new
+    /// line only when it is not at a line's start, so the frame never continues `claude`'s last line (a terminal that
+    /// rewraps when it narrows would join the two). Without it, as zsh does before its prompt: a row of spaces as wide
+    /// as the terminal wraps to the next line only when the cursor was not at a line's start. Then `\r` and a cleared
+    /// line.
+    nonisolated static func freshLine(columns: Int, cursorColumn: Int?) -> String {
+        switch cursorColumn {
+        case 1?: "\r\u{1B}[2K"
+        case .some: "\r\n\u{1B}[2K"
+        case nil: String(repeating: " ", count: max(1, columns)) + "\r\u{1B}[2K"
+        }
     }
 
     /// The instance named `name`, or `nil` with the message line saying it is gone (removed in the app meanwhile).

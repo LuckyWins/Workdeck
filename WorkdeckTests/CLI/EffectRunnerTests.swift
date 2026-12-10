@@ -8,10 +8,19 @@ private final class FakeTerminal: TerminalDevice {
     var events: [String] = []
     var refusesRawMode = false
     var rows = 24
+    /// What the terminal answers when asked where the cursor is; only in raw mode, as the real one.
+    var column: Int?
+    private var isRaw = false
 
     func enterRawMode() throws {
         events.append("raw")
         if refusesRawMode { throw TerminalDeviceError.rawModeRefused }
+        isRaw = true
+    }
+
+    func cursorColumn(timeout milliseconds: Int32) -> Int? {
+        events.append("cursor")
+        return isRaw ? column : nil
     }
 
     func restore() { events.append("restore") }
@@ -107,7 +116,7 @@ struct EffectRunnerTests {
         state.data.chats = []
         await perform(.continueChat(chat, "main"), &state)
         #expect(launcher.launched == [try arguments(main)])
-        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
         #expect(state.message == nil)
         #expect(state.data.chats.map(\.id) == ["c1"])
@@ -240,8 +249,24 @@ struct EffectRunnerTests {
         var state = await loadedState()
         await perform(.newChat(project, "work"), &state)
         #expect(launcher.launched == [try arguments(work, resuming: nil)])
-        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
+    }
+
+    /// `claude` left the cursor mid-line: a real new line, so the frame does not continue `claude`'s last line.
+    @Test func aCursorLeftMidLineGetsANewLine() async throws {
+        var state = await loadedState()
+        terminal.column = 12
+        await perform(.newChat(project, "work"), &state)
+        #expect(terminal.events.contains("write \r\n\u{1B}[2K"))
+        #expect(!terminal.events.contains(freshLine))
+    }
+
+    @Test func freshLineBreaksOnlyWhenTheCursorIsNotAtALineStart() {
+        #expect(EffectRunner.freshLine(columns: 80, cursorColumn: 1) == "\r\u{1B}[2K")
+        #expect(EffectRunner.freshLine(columns: 80, cursorColumn: 2) == "\r\n\u{1B}[2K")
+        #expect(EffectRunner.freshLine(columns: 80, cursorColumn: 80) == "\r\n\u{1B}[2K")
+        #expect(EffectRunner.freshLine(columns: 3, cursorColumn: nil) == "   \r\u{1B}[2K")
     }
 
     @Test func newChatInAVanishedFolderLaunchesNothing() async throws {

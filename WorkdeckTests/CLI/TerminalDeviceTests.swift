@@ -13,6 +13,8 @@ struct TerminalDeviceTests {
         var flushes = 0
         var armed: [termios?] = []
         var windowSize: (columns: Int, rows: Int)?
+        /// The input that arrives, one chunk per read; none left is a read that times out.
+        var input: [[UInt8]] = []
 
         init(attributes: termios?) {
             self.attributes = attributes
@@ -25,6 +27,7 @@ struct TerminalDeviceTests {
                 flushInput: { self.flushes += 1 },
                 write: { self.written.append($0) },
                 windowSize: { self.windowSize },
+                read: { _ in self.input.isEmpty ? nil : self.input.removeFirst() },
                 rawModeChanged: { self.armed.append($0) }
             )
         }
@@ -79,6 +82,31 @@ struct TerminalDeviceTests {
         #expect(system.setCalls[1].c_iflag == Self.cookedAttributes().c_iflag)
         #expect(system.armed.count == 2)
         #expect(system.armed[1] == nil)
+    }
+
+    /// The report may come in pieces and after typed keys; without an answer, or without raw mode, there is no column.
+    @Test func cursorColumnAsksAndReadsTheReport() throws {
+        let system = FakeSystem(attributes: Self.cookedAttributes())
+        let terminal = SystemTerminal(calls: system.calls)
+        #expect(terminal.cursorColumn(timeout: 100) == nil)
+        #expect(system.written.isEmpty)
+
+        try terminal.enterRawMode()
+        system.input = [Array("x\u{1B}[2".utf8), Array("4;17R".utf8)]
+        #expect(terminal.cursorColumn(timeout: 1000) == 17)
+        #expect(system.written == [ANSI.reportCursorPosition])
+        system.input = []
+        #expect(terminal.cursorColumn(timeout: 100) == nil)
+    }
+
+    @Test func cursorReportParsing() {
+        func column(_ text: String) -> Int? { SystemTerminal.cursorColumn(inReport: Array(text.utf8)) }
+        #expect(column("\u{1B}[1;1R") == 1)
+        #expect(column("ab\u{1B}[A\u{1B}[30;120R") == 120)
+        #expect(column("\u{1B}[24;") == nil)
+        #expect(column("\u{1B}[24;0R") == nil)
+        #expect(column("\u{1B}[;5R") == nil)
+        #expect(column("[24;5R") == nil)
     }
 
     @Test func restoreWithoutRawModeDoesNothing() {

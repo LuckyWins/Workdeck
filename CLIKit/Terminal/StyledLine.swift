@@ -133,6 +133,8 @@ nonisolated enum ANSI {
     static let hideCursor = "\u{1B}[?25l"
     static let showCursor = "\u{1B}[?25h"
     static let reset = "\u{1B}[0m"
+    /// Asks the terminal where the cursor is; it answers on the input as `ESC[row;columnR`.
+    static let reportCursorPosition = "\u{1B}[6n"
     /// Turns off the input modes a program killed before its own cleanup may leave on, which would change the bytes
     /// keys send: the kitty keyboard protocol, xterm's modifyOtherKeys, bracketed paste, focus reports and mouse
     /// reports. Never the alternate screen (`?1049l`): outside it, that moves the cursor to a position saved earlier.
