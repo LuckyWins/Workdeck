@@ -172,8 +172,10 @@ private struct ChatRow: View {
                 if inTmux {
                     Button("Attach") { Task { await controller.attach(chat) } }
                         .help("Attach to it in Terminal")
-                        // Continue with Another Account… in the menu chooses here.
-                        .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) { chooser(.terminal) }
+                        // Continue with Another Account… in the menu chooses here, among the accounts but the owner.
+                        .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) {
+                            chooser(.terminal, among: controller.targets(for: chat))
+                        }
                 } else {
                     Button("Terminal") { open(.terminal, on: account) }
                         .disabled(!canOpen)
@@ -233,10 +235,11 @@ private struct ChatRow: View {
         Binding(get: { choosing == destination }, set: { if !$0, choosing == destination { choosing = nil } })
     }
 
-    private func chooser(_ destination: ChatsController.Destination) -> some View {
+    /// `among` is every account unless given.
+    private func chooser(_ destination: ChatsController.Destination, among instances: [ClaudeInstance]? = nil) -> some View {
         AccountChooser(
             title: destination == .vscode ? "Open in VS Code as…" : "Open in Terminal as…",
-            instances: controller.instances.instances,
+            instances: instances ?? controller.instances.instances,
             plans: controller.instances.plans
         ) { instance in
             choosing = nil
