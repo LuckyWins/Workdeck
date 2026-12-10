@@ -41,7 +41,13 @@ nonisolated enum NewChatScreen {
         let visible = visibleRows(height: height, state: state)
         var lines = [StyledLine(spans: head)]
         if rows.isEmpty {
-            let text = state.filter.isEmpty ? "No projects." : "No projects match \"\(CLIText.sanitized(state.filter))\"."
+            let text = if !state.data.chatsScanned {
+                ScreenParts.readingChats
+            } else if state.filter.isEmpty {
+                "No projects."
+            } else {
+                "No projects match \"\(CLIText.sanitized(state.filter))\"."
+            }
             lines.append(StyledLine([ScreenParts.spaces(3), StyledSpan(text, .dim)]))
         }
         let range = ScreenParts.visibleRange(count: rows.count, selected: state.selection, visible: visible)

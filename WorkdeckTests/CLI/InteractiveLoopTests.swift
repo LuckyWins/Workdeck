@@ -1,0 +1,185 @@
+import Darwin
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// Records what the loop asks of the terminal; `flushInput` drains the pipe the keys come from, as `tcflush` drops
+/// what was typed. The test process's own terminal is never touched.
+private final class PipeTerminal: TerminalDevice {
+    let input: Int32
+    var events: [String] = []
+    var writes: [String] = []
+
+    init(input: Int32) {
+        self.input = input
+    }
+
+    func enterRawMode() throws { events.append("raw") }
+    func restore() { events.append("restore") }
+
+    func flushInput() {
+        events.append("flush")
+        var pending = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while poll(&pending, 1, 0) > 0, read(input, &buffer, buffer.count) > 0 {}
+    }
+
+    func write(_ text: String) {
+        events.append("write")
+        writes.append(text)
+    }
+
+    var size: (columns: Int, rows: Int) { (80, 24) }
+}
+
+@MainActor
+private final class CountingLauncher: ClaudeLaunching {
+    var launched: [[String]] = []
+    /// What happens while `claude` runs, such as keys typed for it.
+    var whileRunning: () -> Void = {}
+
+    func run(_ arguments: [String]) -> Int32? {
+        launched.append(arguments)
+        whileRunning()
+        return 0
+    }
+}
+
+/// The loop on a pipe instead of standard input, with one chat in a temporary home.
+@MainActor
+final class InteractiveLoopTests {
+    private let environment = CLIEnvironment.test()
+    private let readEnd: Int32
+    private let writeEnd: Int32
+    private let terminal: PipeTerminal
+    private let launcher = CountingLauncher()
+    private var project: URL { environment.home.appending(path: "project") }
+
+    init() throws {
+        var descriptors: [Int32] = [0, 0]
+        try #require(pipe(&descriptors) == 0)
+        readEnd = descriptors[0]
+        writeEnd = descriptors[1]
+        terminal = PipeTerminal(input: readEnd)
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        let transcript = ClaudeInstance.main(home: environment.home).projectsDirectory.appending(path: "-project/c1.jsonl")
+        try FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let user = String(data: try JSONSerialization.data(withJSONObject: ["type": "user", "cwd": project.path]), encoding: .utf8)!
+        try (user + "\n" + #"{"type":"ai-title","aiTitle":"Fix login"}"# + "\n").write(to: transcript, atomically: true, encoding: .utf8)
+    }
+
+    deinit {
+        close(writeEnd)
+        close(readEnd)
+    }
+
+    private func makeLoop() -> InteractiveLoop {
+        InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd)
+    }
+
+    private func send(_ text: String) {
+        let bytes = Array(text.utf8)
+        _ = bytes.withUnsafeBufferPointer { Darwin.write(writeEnd, $0.baseAddress, $0.count) }
+    }
+
+    /// Lets the main queue run the loop's sources until `condition` holds, two seconds at most.
+    private func waitUntil(_ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Lets the loop run for `duration` with nothing to wait for.
+    private func idle(_ duration: Duration) async {
+        let end = ContinuousClock.now + duration
+        while ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    /// Starts the loop and waits for the first chat scan.
+    private func start(_ loop: InteractiveLoop) async -> Task<Int32, Never> {
+        let running = Task { await loop.run() }
+        await waitUntil { loop.state.data.chatsScanned }
+        return running
+    }
+
+    /// Home draws before the chats are read: limits and sessions at once, the chats once the scan is done.
+    @Test func homeShowsBeforeTheChatScan() async throws {
+        let loop = makeLoop()
+        let running = await start(loop)
+        #expect(terminal.writes.first == ANSI.hideCursor)
+        let first = try #require(terminal.writes.dropFirst().first)
+        #expect(first.contains("Workdeck · mac-mini"))
+        #expect(first.contains("Reading chats…"))
+        await waitUntil { terminal.writes.last?.contains("Fix login") == true }
+        #expect(terminal.writes.last?.contains("Fix login") == true)
+        #expect(InteractiveModel.selectedKey(loop.state) == "chat:main/c1")
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// Ctrl-C quits from Home: the frame is erased, the cursor shown, the terminal restored, exit code 0.
+    @Test func controlCQuitsAndRestoresTheTerminal() async {
+        let loop = makeLoop()
+        let running = await start(loop)
+        send("\u{03}")
+        #expect(await running.value == 0)
+        #expect(terminal.events.first == "raw")
+        #expect(terminal.events.last == "restore")
+        #expect(terminal.writes.last == ANSI.showCursor)
+    }
+
+    /// ⏎ with keys typed right after it in the same read, and keys typed while `claude` runs: one launch, and none of
+    /// those keys reaches the view afterwards.
+    @Test func typeaheadAfterEnterGoesToClaudeOnly() async {
+        let loop = makeLoop()
+        let running = await start(loop)
+        launcher.whileRunning = { self.send("xyz") }
+        send("\rabc")
+        await waitUntil { !launcher.launched.isEmpty && !loop.state.isLaunching }
+        await idle(.milliseconds(200))
+        #expect(launcher.launched.count == 1)
+        #expect(loop.state.filter.isEmpty)
+        #expect(loop.state.stack == [.home])
+        #expect(terminal.events.contains("flush"))
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// A lone Escape waits for the rest of a sequence, then counts as Escape: here it clears the filter.
+    @Test func loneEscapeIsFlushedAfterTheWait() async {
+        let loop = makeLoop()
+        let running = await start(loop)
+        send("x")
+        await waitUntil { loop.state.filter == "x" }
+        #expect(loop.state.filter == "x")
+        let sent = ContinuousClock.now
+        send("\u{1B}")
+        await waitUntil { loop.state.filter.isEmpty }
+        #expect(loop.state.filter.isEmpty)
+        #expect(ContinuousClock.now - sent >= .milliseconds(90))
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// An Escape read with ⏎ belonged to the keys for `claude`: it does not pop the screen afterwards, here the
+    /// Chats screen a refused launch stays on.
+    @Test func escapeReadWithEnterIsDropped() async throws {
+        let loop = makeLoop()
+        let running = await start(loop)
+        send("/chats\r")
+        await waitUntil { loop.state.screen == .chats }
+        try #require(loop.state.screen == .chats)
+        try FileManager.default.removeItem(at: project)
+        send("\r\u{1B}")
+        await waitUntil { loop.state.message != nil }
+        await idle(.milliseconds(250))
+        #expect(loop.state.message == StyledLine("This chat's project folder no longer exists.", .error))
+        #expect(loop.state.stack == [.home, .chats])
+        #expect(launcher.launched.isEmpty)
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+}

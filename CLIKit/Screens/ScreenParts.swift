@@ -25,6 +25,9 @@ nonisolated enum ScreenParts {
 
     static let blank = StyledLine(spans: [])
 
+    /// An empty list of chats or projects before the first scan of the transcripts is done.
+    static let readingChats = "Reading chats…"
+
     // MARK: Text
 
     static func width(_ spans: [StyledSpan]) -> Int {

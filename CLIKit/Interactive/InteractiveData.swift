@@ -16,6 +16,9 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var defaultAccounts: [String: String] = [:]
     /// The warning and critical percentages (`LimitsThresholds.read`).
     var thresholds: [Int] = [80, 95]
+    /// `false` until the first scan of the transcripts is done: the lists say they are reading, not that there is
+    /// nothing.
+    var chatsScanned = true
 
     /// The project's Default Account while it names an instance; the view, `resume` and `new` all ask here.
     func defaultAccount(forProject directoryName: String) -> String? {

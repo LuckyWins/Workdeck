@@ -8,21 +8,26 @@ final class InteractiveLoop {
     private static let sessionsPeriod: Duration = .seconds(2)
     private static let limitsPeriod: Duration = .seconds(10)
     private static let chatsPeriod: Duration = .seconds(30)
-    /// How long a lone Escape waits for the rest of a key's sequence.
-    private static let escapeWait: DispatchTimeInterval = .milliseconds(50)
+    /// How long a lone Escape waits for the rest of a key's sequence: long enough for one sent over a slow SSH link.
+    static let escapeWait: DispatchTimeInterval = .milliseconds(100)
 
     private let environment: CLIEnvironment
     private let terminal: TerminalDevice
+    /// Where keys are read: standard input, a pipe in tests.
+    private let inputDescriptor: Int32
     private let dataSource = InteractiveDataSource()
     private let effects: EffectRunner
     private let colorMode: ColorMode
 
-    private var state = InteractiveState(data: InteractiveData(macName: "", instances: []))
+    /// Read by tests; only the loop changes it.
+    private(set) var state = InteractiveState(data: InteractiveData(macName: "", instances: [], chatsScanned: false))
     private var renderer = FrameRenderer()
     private var drawn: (lines: [StyledLine], columns: Int, rows: Int)?
     private var decoder = KeyDecoder()
     private var keys: [TerminalKey] = []
     private var isHandlingKeys = false
+    /// Whether a key was handled: until then the first chat scan selects the newest chat, as the view opens on it.
+    private var hasHandledKey = false
     private var isRunningEffect = false
     private var isLoadingChats = false
     private var isFinished = false
@@ -35,9 +40,11 @@ final class InteractiveLoop {
     private var tickInterval: DispatchTimeInterval?
     private var finished: CheckedContinuation<Void, Never>?
 
-    init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching) {
+    /// `TerminalRestore.install()` comes first, before the terminal enters raw mode (`CLIRunner` calls it).
+    init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, input: Int32 = STDIN_FILENO) {
         self.environment = environment
         self.terminal = terminal
+        inputDescriptor = input
         colorMode = ColorMode.from(environment.variables)
         effects = EffectRunner(
             environment: environment,
@@ -51,8 +58,9 @@ final class InteractiveLoop {
     }
 
     /// Shows the view until it quits, then erases it and gives the terminal back as it was; returns the exit code.
+    /// Home shows at once with the accounts' limits and the live sessions; the chats follow when the first scan of
+    /// the transcripts is done, while keys already work (Ctrl-C included).
     func run() async -> Int32 {
-        TerminalRestore.install()
         do {
             try terminal.enterRawMode()
         } catch {
@@ -61,15 +69,15 @@ final class InteractiveLoop {
             return 2
         }
         terminal.write(ANSI.hideCursor)
-        let data = await dataSource.load(environment)
-        state = InteractiveModel.initialState(data)
+        state = InteractiveModel.initialState(dataSource.loadWithoutChats(environment))
         state.now = environment.now()
         state.viewHeight = terminal.size.rows
         markLoaded()
-        redraw()
         await withCheckedContinuation { continuation in
             finished = continuation
             startSources()
+            redraw()
+            reloadChats()
         }
         return exitCode
     }
@@ -77,7 +85,7 @@ final class InteractiveLoop {
     // MARK: Event sources
 
     private func startSources() {
-        let input = DispatchSource.makeReadSource(fileDescriptor: STDIN_FILENO, queue: .main)
+        let input = DispatchSource.makeReadSource(fileDescriptor: inputDescriptor, queue: .main)
         input.setEventHandler { [weak self] in
             MainActor.assumeIsolated { self?.readInput() }
         }
@@ -117,10 +125,10 @@ final class InteractiveLoop {
 
     private func readInput() {
         // The source can fire for bytes that are gone (typed for `claude`, then flushed); a read must never block.
-        var pending = pollfd(fd: STDIN_FILENO, events: Int16(POLLIN), revents: 0)
+        var pending = pollfd(fd: inputDescriptor, events: Int16(POLLIN), revents: 0)
         guard poll(&pending, 1, 0) > 0 else { return }
         var buffer = [UInt8](repeating: 0, count: 4096)
-        let count = read(STDIN_FILENO, &buffer, buffer.count)
+        let count = read(inputDescriptor, &buffer, buffer.count)
         if count < 0, errno == EINTR || errno == EAGAIN { return }
         guard count > 0 else {
             // End of input or an error: the terminal is gone.
@@ -155,6 +163,7 @@ final class InteractiveLoop {
         defer { isHandlingKeys = false }
         while !keys.isEmpty, !isFinished {
             let key = keys.removeFirst()
+            hasHandledKey = true
             state.now = environment.now()
             for effect in InteractiveModel.handle(key, &state, now: state.now) {
                 if effect == .quit {
@@ -162,8 +171,11 @@ final class InteractiveLoop {
                     return
                 }
                 if effect.runsClaude {
-                    // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone.
+                    // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read
+                    // with ⏎ and waiting for the rest of its sequence included.
                     keys.removeAll()
+                    decoder = KeyDecoder()
+                    escapeGeneration += 1
                 }
                 await run(effect)
                 if isFinished { return }
@@ -180,6 +192,9 @@ final class InteractiveLoop {
         let keepsTerminal = await effects.perform(effect, state: &state, renderer: &renderer)
         self.state = state
         self.renderer = renderer
+        // A resize while the effect reloaded the data was ignored: the height follows the terminal now.
+        self.state.viewHeight = terminal.size.rows
+        InteractiveModel.replaceData(self.state.data, &self.state)
         isRunningEffect = false
         markLoaded()
         // `claude` erased the frame; the next draw starts a new one (the runner has set the new height).
@@ -221,7 +236,7 @@ final class InteractiveLoop {
     }
 
     /// Scans the chats off the main actor; a result that arrives while an effect runs is dropped, since the effect
-    /// reloads everything itself.
+    /// reloads everything itself. The first scan selects the newest chat while no key has been handled.
     private func reloadChats() {
         guard !isLoadingChats else { return }
         isLoadingChats = true
@@ -229,11 +244,14 @@ final class InteractiveLoop {
             let scanned = await dataSource.chats(environment)
             isLoadingChats = false
             guard !isRunningEffect, !isFinished else { return }
+            let isFirst = !state.data.chatsScanned
             var data = state.data
             data.instances = scanned.instances
             data.chats = scanned.chats
             data.defaultAccounts = scanned.defaultAccounts
+            data.chatsScanned = true
             InteractiveModel.replaceData(data, &state)
+            if isFirst, !hasHandledKey { InteractiveModel.selectNewestChat(&state) }
             redraw()
         }
     }

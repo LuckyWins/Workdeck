@@ -171,7 +171,13 @@ nonisolated enum HomeScreen {
     private static func chatRows(_ state: InteractiveState, selected: Int?, contentWidth: Int, now: Date) -> [StyledLine] {
         let chats = recentChats(state)
         guard !chats.isEmpty else {
-            let text = state.filter.isEmpty ? "No chats." : "No chats match \"\(CLIText.sanitized(state.filter))\"."
+            let text = if !state.data.chatsScanned {
+                ScreenParts.readingChats
+            } else if state.filter.isEmpty {
+                "No chats."
+            } else {
+                "No chats match \"\(CLIText.sanitized(state.filter))\"."
+            }
             return [StyledLine([ScreenParts.spaces(3), StyledSpan(text, .dim)])]
         }
         let open = Set(state.data.sessions.map(\.id))

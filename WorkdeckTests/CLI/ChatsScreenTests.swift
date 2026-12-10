@@ -96,6 +96,11 @@ struct ChatsScreenTests {
         #expect(screen(state).map(\.plainText).contains("   No chats in the last 30 days."))
         state.chatsAll = true
         #expect(screen(state).map(\.plainText).contains("   No chats."))
+        // Before the first scan of the transcripts, the lists say so instead.
+        state.data.chatsScanned = false
+        #expect(screen(state).map(\.plainText).contains("   Reading chats…"))
+        _ = InteractiveModel.runCommand("new", &state)
+        #expect(screen(state).map(\.plainText).contains("   Reading chats…"))
     }
 
     @Test func shiftTabCyclesTheAccountFilter() {

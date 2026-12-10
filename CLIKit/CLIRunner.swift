@@ -25,6 +25,7 @@ enum CLIRunner {
         case .success(.interactive):
             // The view draws on a terminal; without one it is wrong usage.
             guard environment.isTerminal else { return CLIResult(out: CLIHelp.text, err: "", code: 2) }
+            TerminalRestore.install()
             let code = await InteractiveLoop(environment: environment, terminal: SystemTerminal(), launcher: launcher).run()
             return CLIResult(out: "", err: "", code: code)
         case .success(.sessions):

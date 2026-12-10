@@ -14,14 +14,24 @@ struct InteractiveDataSource {
 
     func load(_ environment: CLIEnvironment) async -> InteractiveData {
         let chats = await self.chats(environment)
-        return InteractiveData(
+        var data = loadWithoutChats(environment)
+        data.instances = chats.instances
+        data.chats = chats.chats
+        data.defaultAccounts = chats.defaultAccounts
+        data.chatsScanned = true
+        return data
+    }
+
+    /// Everything but the chats, read at once without scanning a transcript, so the view shows before the scan ends.
+    func loadWithoutChats(_ environment: CLIEnvironment) -> InteractiveData {
+        InteractiveData(
             macName: environment.macName(),
-            instances: chats.instances,
-            chats: chats.chats,
+            instances: ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances,
             sessions: sessions(environment),
             limits: limits(environment),
-            defaultAccounts: chats.defaultAccounts,
-            thresholds: thresholds(environment)
+            defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
+            thresholds: thresholds(environment),
+            chatsScanned: false
         )
     }
 

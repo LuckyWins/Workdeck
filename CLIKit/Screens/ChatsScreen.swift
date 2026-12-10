@@ -78,7 +78,9 @@ nonisolated enum ChatsScreen {
             rowOfLine.append(index)
         }
         if rows.isEmpty {
-            let text = if !state.filter.isEmpty {
+            let text = if !state.data.chatsScanned {
+                ScreenParts.readingChats
+            } else if !state.filter.isEmpty {
                 "No chats match \"\(CLIText.sanitized(state.filter))\"."
             } else if state.chatsAll {
                 "No chats."

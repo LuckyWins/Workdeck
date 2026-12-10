@@ -23,7 +23,7 @@ nonisolated enum InteractiveModel {
     }
 
     /// On Home, the first of Recent chats, or the first row without one.
-    private static func selectNewestChat(_ state: inout InteractiveState) {
+    static func selectNewestChat(_ state: inout InteractiveState) {
         state.selection = HomeScreen.items(state).firstIndex { if case .chat = $0 { true } else { false } } ?? 0
     }
 
