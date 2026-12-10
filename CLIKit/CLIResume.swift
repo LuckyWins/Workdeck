@@ -107,8 +107,7 @@ enum CLIResume {
         guard let tmux = environment.tmux else { return nil }
         let isErrorTerminal = environment.isErrorTerminal
         return TmuxRunner(tmux: tmux, client: appLink ?? AppLinkClient.standard(environment), launcher: launcher,
-                          size: SystemTerminal().size, colorTerm: environment.variables["COLORTERM"],
-                          call: environment.tmuxCall, onWait: { wait in
+                          size: SystemTerminal().size, call: environment.tmuxCall, onWait: { wait in
             switch wait {
             case .app: streams.err(TmuxRunner.startingApp + "\n")
             case .chat: if isErrorTerminal { streams.err(TmuxRunner.startingChat + "\n") }

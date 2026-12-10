@@ -30,6 +30,16 @@ struct ShellCommandTests {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: nil, sessionID: nil) == "cd '/Users/test' && claude")
     }
 
+    /// In Workdeck's tmux `claude` gets `CLAUDE_CODE_TMUX_TRUECOLOR=1` as part of its own command, after the
+    /// instance's folder; never otherwise.
+    @Test func trueColorInTmuxIsSetOnClaudeItself() {
+        #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc", trueColorInTmux: true)
+            == "cd '/Users/test' && CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --resume abc")
+        #expect(ShellCommand.claude(.extra(named: "work", home: home), in: home, sessionID: "def", trueColorInTmux: true)
+            == "cd '/Users/test' && CLAUDE_CONFIG_DIR='/Users/test/.claude-work' CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --session-id def")
+        #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc")?.contains("TRUECOLOR") == false)
+    }
+
     @Test func resumingAndANewIDTogetherIsRefused() {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc", sessionID: "def") == nil)
     }

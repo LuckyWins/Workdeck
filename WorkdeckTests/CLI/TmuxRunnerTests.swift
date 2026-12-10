@@ -18,9 +18,9 @@ private struct Rig {
         launcher = TimelineLauncher(timeline: timeline)
     }
 
-    func runner(colorTerm: String? = nil) -> TmuxRunner {
+    func runner() -> TmuxRunner {
         TmuxRunner(tmux: tmux.binary, client: link, launcher: launcher, size: (columns: 120, rows: 40),
-                   colorTerm: colorTerm, call: tmux.call) { [timeline] line in
+                   call: tmux.call) { [timeline] line in
             timeline.record("output " + line)
         }
     }
@@ -55,7 +55,8 @@ final class TmuxRunnerTests {
     }
 
     private func command() throws -> [String] {
-        ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(main, in: folder, sessionID: id)))
+        ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(main, in: folder, sessionID: id,
+                                                                                    trueColorInTmux: true)))
     }
 
     /// The order every launch keeps: the app's server, the session, then the detach line and the client.
@@ -72,19 +73,20 @@ final class TmuxRunnerTests {
         ])
         let escaped = folder.path.replacingOccurrences(of: "#", with: "##")
         #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", id, "-c", escaped,
-                                        "-x", "120", "-y", "40", "--", "/usr/bin/env", "-u", "COLORTERM"] + (try command()))
+                                        "-x", "120", "-y", "40", "--", "/usr/bin/env", "COLORTERM=truecolor"] + (try command()))
         #expect(rig.launcher.launched == [rig.attachArguments(id)])
         #expect(TmuxRunner.detachLine == " Detach with Ctrl-\\ : the chat keeps running and stays in Live.")
     }
 
-    /// The chat's pane gets this terminal's COLORTERM, continued or new.
-    @Test func aChatGetsTheStartingTerminalsColorTerm() throws {
+    /// `claude` in tmux gets `CLAUDE_CODE_TMUX_TRUECOLOR=1` in its own command, after the login shell drops `CLAUDE*`.
+    @Test func claudeInTmuxIsToldToUseTrueColor() throws {
         let rig = try Rig()
         rig.tmux.sessions = []
-        let runner = rig.runner(colorTerm: "truecolor")
-        #expect(runner.openNewChat(id: id, in: folder, target: main) == .success(id))
+        #expect(rig.runner().openNewChat(id: id, in: folder, target: main) == .success(id))
         let created = try #require(rig.tmux.calls.last)
-        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + (try command()))
+        let inner = try #require(created.last)
+        #expect(inner.contains("CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --session-id " + id))
+        #expect(inner.hasPrefix("unset -m 'CLAUDE*'\n"))
     }
 
     /// Opening never joins a session that runs: a taken name gives the first free `<id>-N`.
@@ -108,7 +110,7 @@ final class TmuxRunnerTests {
         rig.tmux.sessions = []
         var waits: [TmuxRunner.Wait] = []
         let runner = TmuxRunner(tmux: rig.tmux.binary, client: rig.link, launcher: rig.launcher, size: (columns: 80, rows: 24),
-                                colorTerm: nil, call: rig.tmux.call, onWait: { waits.append($0) }) { _ in }
+                                call: rig.tmux.call, onWait: { waits.append($0) }) { _ in }
         _ = runner.openNewChat(id: id, in: folder, target: main)
         #expect(waits == [.chat])
         rig.link.startsApp = true

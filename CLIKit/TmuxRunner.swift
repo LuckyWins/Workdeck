@@ -84,8 +84,6 @@ struct TmuxRunner {
     let launcher: ClaudeLaunching
     /// The new session's window size: this terminal's, so the chat is drawn for it from the start.
     let size: (columns: Int, rows: Int)
-    /// This terminal's `COLORTERM`, which a chat started here gets in its pane (`WorkdeckTmux.paneCommand`).
-    let colorTerm: String?
     let call: TmuxCall
     /// Told what a launch waits for: the commands write it on stderr; the view has said so already.
     let onWait: (Wait) -> Void
@@ -93,13 +91,12 @@ struct TmuxRunner {
     let output: (String) -> Void
 
     init(tmux: URL, client: any AppLinking, launcher: ClaudeLaunching, size: (columns: Int, rows: Int),
-         colorTerm: String?, call: @escaping TmuxCall = TmuxRunner.runProcess, onWait: @escaping (Wait) -> Void = { _ in },
+         call: @escaping TmuxCall = TmuxRunner.runProcess, onWait: @escaping (Wait) -> Void = { _ in },
          output: @escaping (String) -> Void) {
         self.tmux = tmux
         self.client = client
         self.launcher = launcher
         self.size = size
-        self.colorTerm = colorTerm
         self.call = call
         self.onWait = onWait
         self.output = output
@@ -118,7 +115,7 @@ struct TmuxRunner {
         case .failure(let error): return .failure(.launch(error))
         }
         if case .failure(let error) = ensureServer() { return .failure(error) }
-        switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
+        switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore, inTmux: true) {
         case .success(let command): return open(chatID: chat.id, directory: folder, command: command)
         case .failure(let error): return .failure(.launch(error))
         }
@@ -128,7 +125,7 @@ struct TmuxRunner {
     /// names its session, up to the attach. Returns the session's name.
     func openNewChat(id: String, in folder: URL, target: ClaudeInstance) -> Result<String, TmuxRunError> {
         let command: [String]
-        switch ChatLaunch.newChat(folder: folder, target: target, sessionID: id) {
+        switch ChatLaunch.newChat(folder: folder, target: target, sessionID: id, inTmux: true) {
         case .success(let value): command = value
         case .failure(let error): return .failure(.launch(error))
         }
@@ -166,15 +163,15 @@ struct TmuxRunner {
             .mapError { TmuxRunError.app($0) }
     }
 
-    /// Creates a session for the chat `id` running `command` in `directory` with this terminal's COLORTERM, named by
-    /// its ID or the first free `<id>-N` among the sessions listed now, so it never joins one that runs; the server
-    /// runs (`ensureServer`). Returns its name.
+    /// Creates a session for the chat `id` running `command` in `directory` in true color (`WorkdeckTmux.paneCommand`),
+    /// named by its ID or the first free `<id>-N` among the sessions listed now, so it never joins one that runs; the
+    /// server runs (`ensureServer`). Returns its name.
     func open(chatID id: String, directory: URL, command: [String]) -> Result<String, TmuxRunError> {
         guard WorkdeckTmux.sessionName(forChat: id) != nil else { return .failure(.notStarted) }
         let taken = Set((sessions() ?? []).map(\.name))
         guard let name = WorkdeckTmux.newSessionName(forChat: id, taken: taken) else { return .failure(.notStarted) }
         let create = WorkdeckTmux.newSession(name: name, directory: directory, columns: size.columns, rows: size.rows,
-                                             command: WorkdeckTmux.paneCommand(command, colorTerm: colorTerm))
+                                             command: WorkdeckTmux.paneCommand(command))
         return call(WorkdeckTmux.clientArguments(tmux, create))?.status == 0 ? .success(name) : .failure(.notStarted)
     }
 

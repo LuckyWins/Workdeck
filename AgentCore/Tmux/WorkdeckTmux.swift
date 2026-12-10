@@ -14,9 +14,9 @@ nonisolated enum WorkdeckTmux {
         "set -g mouse on",
         "set -g history-limit 50000",
         "set -g default-terminal tmux-256color",
-        // No `terminal-features ',*:RGB'`: tmux's own detection gives true color to terminals that have it (iTerm2)
-        // and turns it into 256 colors for those that do not (Terminal.app). COLORTERM is not set here: each chat gets
-        // its starting terminal's (`paneCommand`).
+        // tmux passes 24-bit color to the attached terminal; `claude` uses it once told (`paneCommand`,
+        // `ShellCommand.claude(…, trueColorInTmux:)`).
+        "set -as terminal-features ',*:RGB'",
         "set -s extended-keys on",
         "set -as terminal-features ',*:extkeys'",
         "set -g window-size latest",
@@ -65,14 +65,12 @@ nonisolated enum WorkdeckTmux {
         return sessionName(forChat: "\(base)-\(number)")
     }
 
-    /// The command a chat's pane runs: `command` with the COLORTERM of the terminal that started the chat, or none.
-    /// tmux 3.6 and later put `COLORTERM=truecolor` in every pane whatever the configuration says, and their conversion
-    /// of 24-bit colors shifts them in a terminal without true color, such as Terminal.app, where `claude` outside tmux
-    /// picks its own 256 colors. `env` replaces itself, so the pane's process is still the shell that runs `claude`
-    /// (`sessionName(runningProcess:parent:in:)`).
-    static func paneCommand(_ command: [String], colorTerm: String?) -> [String] {
-        guard let colorTerm, !colorTerm.isEmpty else { return ["/usr/bin/env", "-u", "COLORTERM"] + command }
-        return ["/usr/bin/env", "COLORTERM=" + colorTerm] + command
+    /// The command a chat's pane runs: `command` with `COLORTERM=truecolor`, which tmux 3.6 and later set in every pane
+    /// anyway and older ones do not. True color also needs `CLAUDE_CODE_TMUX_TRUECOLOR=1` in `claude`'s own environment,
+    /// which `command` sets (the login shell drops `CLAUDE*` variables set before it). `env` replaces itself, so the
+    /// pane's process is still the shell that runs `claude` (`sessionName(runningProcess:parent:in:)`).
+    static func paneCommand(_ command: [String]) -> [String] {
+        ["/usr/bin/env", "COLORTERM=truecolor"] + command
     }
 
     /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`).

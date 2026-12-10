@@ -252,27 +252,34 @@ struct CLIResumeTests {
             "ensure-app", "start-tmux", "tmux list-panes", "tmux new-session",
             "out " + TmuxRunner.detachLine + "\n", "launch",
         ])
-        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
+        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project,
+                                                                                                  resuming: "c1", trueColorInTmux: true)))
         // The size is this terminal's, whatever runs the tests.
         let created = try #require(run.tmux.calls.last)
         #expect(Array(created.prefix(10)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path])
-        // No COLORTERM in this terminal: none in the chat's pane either.
-        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "-u", "COLORTERM"] + command)
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + command)
         #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
 
-    /// `resume` and `new` give the chat's pane this terminal's COLORTERM.
-    @Test func resumeAndNewPassThisTerminalsColorTerm() async throws {
-        var run = try InTmux(environment)
-        run.environment.variables["COLORTERM"] = "truecolor"
+    /// `resume` and `new` in Workdeck's tmux tell `claude` to use true color; with `--here` they do not.
+    @Test func resumeAndNewInTmuxUseTrueColorAndHereDoesNot() async throws {
+        let run = try InTmux(environment)
         run.tmux.sessions = []
         #expect(await run.resume("c1").code == 0)
-        let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
         let resumed = try #require(run.tmux.calls.last)
-        #expect(Array(resumed.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + command)
+        #expect(try #require(resumed.last).contains("CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --resume c1"))
         #expect(await run.new(project).code == 0)
         let started = try #require(run.tmux.calls.last)
         #expect(Array(started.drop(while: { $0 != "--" }).dropFirst().prefix(3)) == ["/usr/bin/env", "COLORTERM=truecolor", "/bin/zsh"])
+        #expect(try #require(started.last).contains("CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --session-id "))
+
+        let calls = run.tmux.calls.count
+        _ = await run.resume("c1", here: true)
+        _ = await CLIResume.new(folder: project.path, account: nil, here: true, environment: run.environment,
+                                launcher: run.launcher, appLink: run.link, streams: run.timeline.streams)
+        #expect(run.tmux.calls.count == calls)
+        let here = Array(run.launcher.launched.suffix(2))
+        #expect(here.count == 2 && here.allSatisfy { $0[0] == "/bin/zsh" && !$0[2].contains("CLAUDE_CODE_TMUX_TRUECOLOR") })
     }
 
     /// `--here` with `SSH_CONNECTION` set: the warning on stderr first, then `claude` here, tmux untouched.

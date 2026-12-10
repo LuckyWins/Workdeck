@@ -38,16 +38,17 @@ nonisolated enum ChatLaunchError: Error, Equatable, Sendable {
 /// written; the caller runs the arguments.
 enum ChatLaunch {
     /// The arguments that continue `chat` with `target`, linking it in first when `target` is not its `owner`. The
-    /// folder and the transcript are checked now, since either may have gone since the chats were listed.
+    /// folder and the transcript are checked now, since either may have gone since the chats were listed. `inTmux`
+    /// asks for true color in Workdeck's tmux (`ShellCommand.claude(…, trueColorInTmux:)`).
     static func prepare(chat: ChatSummary, target: ClaudeInstance, owner: ClaudeInstance,
-                        linkStore: ChatLinkStore) -> Result<[String], ChatLaunchError> {
+                        linkStore: ChatLinkStore, inTmux: Bool = false) -> Result<[String], ChatLaunchError> {
         let folder: URL
         switch self.folder(of: chat) {
         case .success(let url): folder = url
         case .failure(let error): return .failure(error)
         }
         // Checked before the ID becomes part of any path.
-        guard let command = ShellCommand.claude(target, in: folder, resuming: chat.id) else {
+        guard let command = ShellCommand.claude(target, in: folder, resuming: chat.id, trueColorInTmux: inTmux) else {
             return .failure(.unsafeID)
         }
         guard FileManager.default.fileExists(atPath: transcript(of: chat, in: owner).path) else {
@@ -71,9 +72,13 @@ enum ChatLaunch {
 
     /// The arguments that start a new chat with `target` in `folder`, while the folder exists; with `sessionID`, the
     /// chat gets that ID (`claude --session-id`), so its tmux session can be named by it before `claude` starts.
-    static func newChat(folder: URL, target: ClaudeInstance, sessionID: String? = nil) -> Result<[String], ChatLaunchError> {
+    /// `inTmux` as in `prepare`.
+    static func newChat(folder: URL, target: ClaudeInstance, sessionID: String? = nil,
+                        inTmux: Bool = false) -> Result<[String], ChatLaunchError> {
         guard isFolder(folder) else { return .failure(.folderMissing) }
-        guard let command = ShellCommand.claude(target, in: folder, sessionID: sessionID) else { return .failure(.unsafeID) }
+        guard let command = ShellCommand.claude(target, in: folder, sessionID: sessionID, trueColorInTmux: inTmux) else {
+            return .failure(.unsafeID)
+        }
         return .success(ShellCommand.loginShellArguments(running: command))
     }
 
