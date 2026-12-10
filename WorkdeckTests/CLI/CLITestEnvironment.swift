@@ -20,7 +20,11 @@ extension CLIEnvironment {
             isTerminal: true,
             isErrorTerminal: false,
             variables: ["TERM": "xterm-256color"],
-            macName: { "mac-mini" }
+            macName: { "mac-mini" },
+            isSSH: false,
+            appBundle: nil,
+            consoleUserIsMe: { true },
+            openApp: { _ in false }
         )
     }
 }

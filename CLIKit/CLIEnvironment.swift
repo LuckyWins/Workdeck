@@ -24,6 +24,14 @@ struct CLIEnvironment {
     var variables: [String: String]
     /// The Mac's name for the view's title, asked only when the view loads its data.
     var macName: () -> String
+    /// Whether this is an SSH login (`SSH_CONNECTION` is set).
+    var isSSH: Bool
+    /// The `.app` that contains this executable, `nil` outside one.
+    var appBundle: URL?
+    /// Whether this user is the one logged in at the Mac's screen.
+    var consoleUserIsMe: () -> Bool
+    /// Starts the app in the background (`open -g`); whether `open` exited 0.
+    var openApp: (URL) -> Bool
 
     static func standard() -> CLIEnvironment {
         let variables = ProcessInfo.processInfo.environment
@@ -41,7 +49,11 @@ struct CLIEnvironment {
             isTerminal: isatty(STDOUT_FILENO) == 1,
             isErrorTerminal: isatty(STDERR_FILENO) == 1,
             variables: variables,
-            macName: localMacName
+            macName: localMacName,
+            isSSH: !(variables["SSH_CONNECTION"] ?? "").isEmpty,
+            appBundle: appBundle(ofExecutable: Bundle.main.executableURL),
+            consoleUserIsMe: consoleUserIsMe,
+            openApp: openApp
         )
     }
 
@@ -68,5 +80,38 @@ struct CLIEnvironment {
     /// The name before the first dot: "mac-mini.local" and "mac-mini.example.com" → "mac-mini".
     nonisolated static func macName(fromHostName hostName: String) -> String {
         String(hostName.prefix { $0 != "." })
+    }
+
+    /// The first ancestor folder ending in `.app` of the executable's path with symlinks resolved
+    /// (`~/.local/bin/workdeck` links into `Workdeck.app/Contents/Helpers/`).
+    nonisolated static func appBundle(ofExecutable executable: URL?) -> URL? {
+        guard var url = executable?.resolvingSymlinksInPath() else { return nil }
+        while url.path != "/" {
+            url = url.deletingLastPathComponent()
+            if url.pathExtension == "app" { return url }
+        }
+        return nil
+    }
+
+    nonisolated static func consoleUserIsMe() -> Bool {
+        var uid: uid_t = 0
+        var gid: gid_t = 0
+        guard SCDynamicStoreCopyConsoleUser(nil, &uid, &gid) != nil else { return false }
+        return uid == getuid()
+    }
+
+    nonisolated static func openApp(_ bundle: URL) -> Bool {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = ["-g", bundle.path(percentEncoded: false)]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return false
+        }
+        process.waitUntilExit()
+        return process.terminationStatus == 0
     }
 }
