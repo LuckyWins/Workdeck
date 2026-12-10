@@ -796,6 +796,21 @@ struct NotesControllerTests {
         #expect(controller.failedCommand == ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration"))
     }
 
+    @Test func aFailedTmuxAndTerminalOfferThePlainCommand() async {
+        _ = listWithFolder()
+        let reminder = item("r1")
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        tmux.runSucceeds = false
+        let controller = makeController(launcher: FakeTerminalLauncher(fails: true), tmux: tmux)
+
+        let result = await controller.handOff(reminder)
+
+        #expect(result == .failed("Couldn't open Terminal"))
+        #expect(controller.failedCommand == ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration"))
+        #expect(controller.failedCommand?.contains("TMUX_TRUECOLOR") == false)
+    }
+
     @Test func aFailedLaunchCanBeTriedAgainAtOnce() async {
         _ = listWithFolder()
         let reminder = item("r1")

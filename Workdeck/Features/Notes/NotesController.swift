@@ -457,11 +457,13 @@ final class NotesController {
         let time = now()
         // Set before the wait: a second press during the launch must find it.
         lastHandOff = (item.id, time)
-        guard await open(command, in: URL(filePath: folder), inTmux: inTmux, plain: {
-            self.command(for: destination, in: URL(filePath: folder), prompt: item.title, inTmux: false) ?? command
-        }) else {
+        // What plain Terminal runs, and what the alert offers to copy when nothing opens.
+        let plainCommand = inTmux
+            ? self.command(for: destination, in: URL(filePath: folder), prompt: item.title, inTmux: false) ?? command
+            : command
+        guard await open(command, in: URL(filePath: folder), inTmux: inTmux, plain: plainCommand) else {
             lastHandOff = nil
-            failedCommand = command
+            failedCommand = plainCommand
             WorkdeckLog.notes.error("Could not open Terminal for \(destination.label, privacy: .public)")
             return .failed(Self.terminalFailure)
         }
@@ -480,12 +482,12 @@ final class NotesController {
 
     /// Runs the command in Workdeck's tmux when asked to; plain Terminal otherwise, and when tmux does not start, so the
     /// note still reaches the agent.
-    private func open(_ command: String, in folder: URL, inTmux: Bool, plain: () -> String) async -> Bool {
+    private func open(_ command: String, in folder: URL, inTmux: Bool, plain: String) async -> Bool {
         if inTmux, let tmux {
             if await tmux.run(command, baseName: UUID().uuidString.lowercased(), in: folder) != nil { return true }
             WorkdeckLog.notes.error("Could not start a hand-off in tmux; opening Terminal instead")
         }
-        return await launcher.open(inTmux ? plain() : command)
+        return await launcher.open(inTmux ? plain : command)
     }
 
     private func command(for destination: AgentDestination, in folder: URL, prompt: String, inTmux: Bool) -> String? {
