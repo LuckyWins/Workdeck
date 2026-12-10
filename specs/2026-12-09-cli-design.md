@@ -60,7 +60,7 @@ Decided with the user (2026-12-09):
 
 ### 3.1 Keeping sessions alive after SSH drops
 
-1. **tmux (chosen).** Workdeck starts `claude` in a tmux session on its own server socket (`tmux -L workdeck`) with its own configuration, so the user's own tmux is untouched. Reattaching shows the screen as it was, history included. Cost: tmux must be installed on each Mac (`brew install tmux`; free, ISC license, no paid tiers). Without it, the CLI warns and runs the chat in the current terminal (§5.5).
+1. **tmux (chosen).** Workdeck starts `claude` in a tmux session on its own server socket (`tmux -L workdeck`) with its own configuration, so the user's own tmux is untouched. Reattaching shows the screen as it was, history included. Cost: tmux must be installed on each Mac (`brew install tmux`; free, ISC license, no paid tiers). Without it, the CLI offers to install it; at the Mac's own screen it can still run a chat in the current terminal (§5.5).
 2. **A terminal host of Workdeck's own** (like `dtach`): a background process holds a pseudo-terminal with `claude` and the CLI attaches to it. Nothing to install, but on reattach the screen is not restored unless Workdeck emulates and keeps it — in effect writing tmux again. Rejected: large and risky for what tmux already does well.
 3. **The system's `/usr/bin/screen`.** Rejected: it is GNU screen 4.00.03 from 2006 (checked on macOS 27.0.1), without true color and with weak UTF-8, so Claude Code's interface would draw badly.
 
@@ -72,9 +72,9 @@ Decided with the user (2026-12-09):
 
 ### 3.3 Where Workdeck's tmux server runs
 
-Every chat in tmux inherits the context of the process that started the tmux server. A server started from an SSH shell stays in that SSH login after the connection closes: macOS may then deny its chats the login Keychain (where Claude Code keeps its login, so a chat fails on its next token refresh) and, unless Remote Login's "Allow full disk access for remote users" is on, the protected folders (Documents, Desktop, iCloud Drive). That would hit chats opened later from Terminal at the Mac too, since they join the same server.
+Every chat in tmux inherits the context of the process that started the tmux server. An SSH login has no access to the login Keychain, where Claude Code keeps its login, nor, unless Remote Login's "Allow full disk access for remote users" is on, to the protected folders (Documents, Desktop, iCloud Drive). Checked on 2026-12-10 (§11.1): `claude` started in an SSH login, in tmux or not, says `Not logged in · Please run /login` from the start, while a server started from the Mac's own login session reads and updates the login. A server started from SSH would also take those limits to chats opened later from Terminal at the Mac, since they join the same server.
 
-1. **The app starts it (chosen).** Only when needed (decided with the user, 2026-12-10): when the CLI asks over the socket (§7.3) before it starts or attaches a chat, and when the app itself opens a chat in tmux (§6.2). Never at the app's launch, so colleagues who never use the command or the switch run no tmux server. The app starts `tmux -L workdeck` with Workdeck's configuration if it is not running. The app runs in the Mac's login session, so every chat gets the same access as one started at the screen. When the app is not running, the CLI starts the server from SSH itself and says, once, that a chat may lose its login and folder access after the connection closes. When no one is logged in at the Mac's screen, the CLI says that Workdeck's chats need a login there (or automatic login) and starts nothing.
+1. **The app starts it (chosen).** Only when needed (decided with the user, 2026-12-10): when the CLI asks over the socket (§7.3) before it starts or attaches a chat, and when the app itself opens a chat in tmux (§6.2). Never at the app's launch, so colleagues who never use the command or the switch run no tmux server. The app starts `tmux -L workdeck` with Workdeck's configuration if it is not running. The app runs in the Mac's login session, so every chat gets the same access as one started at the screen. When the app is not running, the CLI starts it (`open -g` on the app the command belongs to; over SSH the app starts in the Mac's login session, checked 2026-12-10) and waits for its socket (decided with the user, 2026-12-10). The CLI never starts the tmux server itself. When no one is logged in at the Mac's screen, the CLI says that Workdeck's chats need a login there (or automatic login) and starts nothing.
 2. **A launch agent that keeps the server** (`SMAppService.agent`, tmux in the foreground under launchd). Works without the app, but adds a background item to Login Items, a launchd job to the bundle and more code. Rejected for now; the way to go if depending on the app proves a problem.
 3. **Always start it from wherever `workdeck` runs.** Rejected: the problem above.
 
@@ -227,7 +227,7 @@ Otherwise (open in Terminal, VS Code, Cursor… on that Mac) the choices are **1
 
 ### 5.5 Running in tmux
 
-With tmux installed, continuing or starting a chat creates a session on Workdeck's tmux server and attaches to it. One line comes first, then the chat takes the terminal:
+With tmux installed, continuing or starting a chat creates a session on Workdeck's tmux server and attaches to it. Over SSH this is the only way a chat reaches Claude Code's login (§3.3), so over SSH chats always run there (decided with the user, 2026-12-10); running in this terminal (**Run here**, `--here`) is for a terminal at the Mac's screen. One line comes first, then the chat takes the terminal:
 
 ```
  Detach with Ctrl-\ : the chat keeps running and stays in Live.
@@ -240,7 +240,7 @@ Workdeck's tmux configuration (my calls, see §12): no prefix key, Ctrl-\ detach
 **Without tmux** the home screen says so once per run, under the box:
 
 ```
- ! tmux is not installed: chats you start here end when SSH disconnects.
+ ! tmux is not installed: chats over SSH need it.
    Press i to install it with Homebrew.
 ```
 
@@ -256,6 +256,15 @@ Continuing a chat then asks, in the box of §5.4:
 │   3. Cancel                                      │
 ╰──────────────────────────────────────────────────╯
 ```
+
+Over SSH (`SSH_CONNECTION` is set) the box adds a line, and **Install tmux first** is the selected choice:
+
+```
+│ Over SSH, Claude Code can't reach its login      │
+│ unless you run security unlock-keychain first.   │
+```
+
+`--here` over SSH prints the same line on stderr before it runs `claude`.
 
 **Run here** replaces the Workdeck screen with `claude` until it exits, then comes back. **Install tmux** (`i` on Home, or this item) confirms, then runs `brew install tmux` in the terminal with its output visible and returns:
 
@@ -477,12 +486,13 @@ Where to test (decided with the user, 2026-12-09): everything runs on the develo
 
 To check early in the build:
 
-1. **Claude Code's login and folder access in tmux** (§3.3). Runs first in part 3, on the development MacBook over `ssh localhost` with the user present (Remote Login on, a temporary `authorized_keys` entry removed afterwards), before part 3 is built on it (decided 2026-12-10). Probe both servers: one started by the app, one started from SSH. In each, resume a chat over SSH, disconnect, let it work past a token refresh and read a project in `~/Documents`. The app-started one must pass; the SSH-started one tells what the CLI's warning has to say. `docs/cli.md` covers `security unlock-keychain` and Remote Login's full disk access option.
-2. **Claude Code keys inside tmux:** Ctrl-\ unused by Claude Code, Shift-Enter and other extended keys arriving, true color, the spinner.
-3. **Reading the app's `UserDefaults` from another process** (`UserDefaults(suiteName:)` with the app's domain, or `CFPreferences`), and writing `claudeChats.links` while the app runs.
-4. **Matching a live session to its tmux session:** the hook's `CLAUDE_PID` against tmux's pane process, when `claude` replaces the shell in the pane.
-5. **Focusing the Terminal tab of a tmux client** (§6.1): `TerminalTab` finds tabs by the TTY of the session's process; for a tmux session that TTY is the pane's, so the lookup has to go through tmux's client TTYs instead. Check with Terminal and iTerm2.
-6. **The app finding tmux:** the app does not get the shell's `PATH`; it looks in `/opt/homebrew/bin` and `/usr/local/bin`, or asks a login shell once.
+1. **Claude Code's login and folder access in tmux** (§3.3). Done on 2026-12-10 over `ssh localhost` with the user present. An SSH login, with a terminal or without, and a tmux server started from it: the login Keychain refuses (`security` exit 36, "User interaction is not allowed"), `~/Documents` is refused, and `claude -p` says `Not logged in · Please run /login`. A tmux server started from the Mac's login session: the Keychain item reads and Claude Code updates it, `~/Documents` reads. `open -g -a` over SSH starts an app in the login session. Hence §3.3 and §5.5: the app starts the server, the CLI starts the app, chats over SSH always run in the app's tmux. `docs/cli.md` covers `security unlock-keychain` and Remote Login's full disk access option.
+2. **Folder access of the app's tmux chats.** A chat in the server the app started reaches protected folders as Workdeck, so macOS may ask on the Mac's screen ("Workdeck would like to access files in your Documents folder") the first time one does, where nobody may be over SSH. Check first in part 3, once the app starts the server, with the user at the Mac; the answer decides whether Settings or the CLI says to allow it ahead.
+3. **Claude Code keys inside tmux:** Ctrl-\ unused by Claude Code, Shift-Enter and other extended keys arriving, true color, the spinner.
+4. **Reading the app's `UserDefaults` from another process** (`UserDefaults(suiteName:)` with the app's domain, or `CFPreferences`), and writing `claudeChats.links` while the app runs.
+5. **Matching a live session to its tmux session:** the hook's `CLAUDE_PID` against tmux's pane process, when `claude` replaces the shell in the pane.
+6. **Focusing the Terminal tab of a tmux client** (§6.1): `TerminalTab` finds tabs by the TTY of the session's process; for a tmux session that TTY is the pane's, so the lookup has to go through tmux's client TTYs instead. Check with Terminal and iTerm2.
+7. **The app finding tmux:** the app does not get the shell's `PATH`; it looks in `/opt/homebrew/bin` and `/usr/local/bin`, or asks a login shell once.
 
 ## 12. Left to the Builder
 
