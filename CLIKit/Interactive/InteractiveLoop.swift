@@ -177,6 +177,11 @@ final class InteractiveLoop {
                     // with ⏎ and waiting for the rest of its sequence included.
                     dropTypeAhead()
                 }
+                if let notice = EffectRunner.notice(before: effect) {
+                    // Starting the app can take seconds: the view says it is at work before it waits.
+                    state.message = notice
+                    redraw()
+                }
                 await run(effect)
                 if isFinished { return }
             }

@@ -176,6 +176,45 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// Before it waits for the app, the view says it is starting the chat; keys typed during the wait, Ctrl-C included,
+    /// are dropped before the tmux client starts, so they never reach the new chat or end the view.
+    @Test func aTmuxLaunchSaysItIsStartingAndDropsTheWaitsKeys() async throws {
+        let tmux = try FakeTmux()
+        tmux.sessions = []
+        var environment = environment
+        environment.tmux = tmux.binary
+        environment.tmuxCall = tmux.call
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        var frameWhileWaiting: String?
+        link.whileWaiting = {
+            frameWhileWaiting = self.terminal.writes.last
+            self.send("xyz\u{03}")
+        }
+        var pendingAtLaunch: Bool?
+        launcher.whileRunning = { pendingAtLaunch = self.hasPendingInput() }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("\r")
+        await waitUntil { !launcher.launched.isEmpty && !loop.state.isLaunching }
+        await idle(.milliseconds(200))
+        #expect(frameWhileWaiting?.contains("Starting the chat in Workdeck's tmux…") == true)
+        #expect(pendingAtLaunch == false)
+        #expect(launcher.launched == [WorkdeckTmux.clientArguments(tmux.binary, WorkdeckTmux.attach(name: "c1"))])
+        #expect(loop.state.message == nil)
+        #expect(loop.state.filter.isEmpty)
+        #expect(loop.state.stack == [.home])
+        // The Ctrl-C typed during the wait did not end the view.
+        #expect(terminal.events.last != "restore")
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// Whether keys wait in the pipe, unread.
+    private func hasPendingInput() -> Bool {
+        var pending = pollfd(fd: readEnd, events: Int16(POLLIN), revents: 0)
+        return poll(&pending, 1, 0) > 0
+    }
+
     /// A lone Escape waits for the rest of a sequence, then counts as Escape: here it clears the filter.
     @Test func loneEscapeIsFlushedAfterTheWait() async {
         let loop = makeLoop()

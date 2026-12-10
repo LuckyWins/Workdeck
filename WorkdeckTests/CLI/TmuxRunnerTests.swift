@@ -32,15 +32,21 @@ private struct Rig {
 }
 
 @MainActor
-struct TmuxRunnerTests {
+final class TmuxRunnerTests {
+    /// Removed after each test.
+    let home = makeTemporaryDirectory()
     /// A folder with spaces, quotes and a `#`: each stays one argument, and tmux gets the `#` doubled.
     let folder: URL
     let id = "4f1e2d3c-1a2b-4c3d-8e9f-0a1b2c3d4e5f"
-    var main: ClaudeInstance { .main(home: folder.deletingLastPathComponent()) }
+    var main: ClaudeInstance { .main(home: home) }
 
     init() throws {
-        folder = makeTemporaryDirectory().appending(path: "My 'App' #1")
+        folder = home.appending(path: "My 'App' #1")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: home)
     }
 
     /// `Result<Void, _>` is not `Equatable`: its error, `nil` on success.

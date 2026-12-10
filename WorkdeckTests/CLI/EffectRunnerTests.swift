@@ -393,10 +393,24 @@ struct EffectRunnerTests {
 
     // MARK: Workdeck's tmux
 
-    /// The terminal handed over and taken back as for `claude` here, with the detach line written in between.
+    /// The keys typed during the wait dropped, then the terminal handed over and taken back as for `claude` here,
+    /// with the detach line written in between.
     var tmuxEvents: [String] {
-        [erase, "restore", "write " + TmuxRunner.detachLine + "\r\n", "launch", "raw", resets, "cursor", freshLine, "flush",
-         "write \u{1B}[?25l"]
+        ["flush", erase, "restore", "write " + TmuxRunner.detachLine + "\r\n", "launch", "raw", resets, "cursor", freshLine,
+         "flush", "write \u{1B}[?25l"]
+    }
+
+    /// What the view says before it may wait for the app or tmux; nothing before anything else.
+    @Test func noticesNameTheWait() throws {
+        let chat = InteractiveFixtures.chats[0]
+        let starting = StyledLine("Starting the chat in Workdeck's tmux…", .dim)
+        #expect(EffectRunner.notice(before: .continueChat(chat, "main", here: false)) == starting)
+        #expect(EffectRunner.notice(before: .newChat(project, "main", here: false)) == starting)
+        #expect(EffectRunner.notice(before: .attach("c1")) == StyledLine("Attaching…", .dim))
+        #expect(EffectRunner.notice(before: .continueChat(chat, "main", here: true)) == nil)
+        #expect(EffectRunner.notice(before: .newChat(project, "main", here: true)) == nil)
+        #expect(EffectRunner.notice(before: .link(chat, "work")) == nil)
+        #expect(EffectRunner.notice(before: .quit) == nil)
     }
 
     private func attachArguments(_ name: String) -> [String] {
@@ -492,6 +506,8 @@ struct EffectRunnerTests {
         tmux.sessions = ["c1"]
         var state = await loadedState()
         _ = InteractiveModel.runCommand("chats", &state)
+        // The loop's notice goes once the chat has run.
+        state.message = EffectRunner.notice(before: .attach("c1"))
         await perform(.attach("c1"), &state, withTmux: true)
         #expect(launcher.launched == [attachArguments("c1")])
         #expect(terminal.events == tmuxEvents)

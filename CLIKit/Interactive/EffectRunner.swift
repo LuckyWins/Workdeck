@@ -99,6 +99,16 @@ final class EffectRunner {
         return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: refused)
     }
 
+    /// The message line the view draws before running `effect`, when it may wait seconds for the app or tmux.
+    nonisolated static func notice(before effect: InteractiveEffect) -> StyledLine? {
+        switch effect {
+        case .continueChat(_, _, here: false), .newChat(_, _, here: false):
+            StyledLine("Starting the chat in Workdeck's tmux…", .dim)
+        case .attach: StyledLine("Attaching…", .dim)
+        default: nil
+        }
+    }
+
     /// Runs `claude` here; the login shell's status 127 means it did not find `claude`.
     private func runHere(_ arguments: [String], state: inout InteractiveState, renderer: inout FrameRenderer) -> Bool {
         let (status, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) { launcher.run(arguments) }
@@ -123,9 +133,12 @@ final class EffectRunner {
             state.message = StyledLine(error.message, .error)
             return (true, false, true)
         }
+        // Keys typed while the view waited were typed blind, Ctrl-C included: they must not reach the new chat. Keys
+        // typed once the tmux client runs do.
+        terminal.flushInput()
         let (attached, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) { runner.attach(name: name) }
         switch attached {
-        case .success(0): break
+        case .success(0): state.message = nil
         case .success(let status):
             state.message = StyledLine("The chat in Workdeck's tmux ended with an error (status \(status)).", .error)
         case .failure(let error):

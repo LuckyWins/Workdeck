@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import Workdeck
 
 @MainActor
@@ -26,7 +27,11 @@ extension CLIEnvironment {
             consoleUserIsMe: { true },
             openApp: { _ in false },
             tmux: nil,
-            tmuxCall: TmuxRunner.runProcess
+            // A test that sets `tmux` sets this too (`FakeTmux.call`): no tmux process runs by accident.
+            tmuxCall: { arguments in
+                Issue.record("CLIEnvironment.test() runs no tmux: set tmuxCall too. Called with \(arguments)")
+                return nil
+            }
         )
     }
 }
