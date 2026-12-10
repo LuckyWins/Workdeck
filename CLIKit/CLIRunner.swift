@@ -65,6 +65,9 @@ enum CLIRunner {
                                        launcher: launcher, appLink: appLink, streams: streams)
         case .success(.attach(let id)):
             return CLIResume.attach(id: id, environment: environment, launcher: launcher, appLink: appLink, streams: streams)
+        case .success(.attachSession(let name)):
+            return CLIResume.attach(session: name, environment: environment, launcher: launcher, appLink: appLink,
+                                    streams: streams)
         case .success(.lid(let action, let yes)):
             return CLILid.run(action, yes: yes, environment: environment, appLink: appLink)
         case .success(.limits):

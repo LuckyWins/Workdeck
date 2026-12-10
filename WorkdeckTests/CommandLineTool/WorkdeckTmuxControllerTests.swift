@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Workdeck
 
@@ -87,7 +88,7 @@ final class WorkdeckTmuxControllerTests {
         (try? FileManager.default.contentsOfDirectory(at: scriptFolder, includingPropertiesForKeys: nil)) ?? []
     }
 
-    private let attachABC = "'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach 'abc'"
+    private let attachABC = "'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach --session 'abc'"
 
     @Test func sessionsMatchByPaneProcess() async {
         serverRuns(["abc", "def"])
@@ -103,9 +104,13 @@ final class WorkdeckTmuxControllerTests {
 
     @Test func withoutAServerNothingIsAsked() async {
         tmux.sessions = ["abc"]
-        let workdeckTmux = controller()
+        let asked = Mutex<[Int32]>([])
+        let workdeckTmux = controller(parentPID: { pid in asked.withLock { $0.append(pid) }; return 1 })
         await workdeckTmux.refresh()
         #expect(workdeckTmux.panes.isEmpty)
+        // No pane can match, so no process is looked up.
+        #expect(workdeckTmux.sessionName(for: session(pid: 300)) == nil)
+        #expect(asked.withLock { $0 }.isEmpty)
         #expect(await workdeckTmux.attach(name: "abc") == false)
         #expect(tmux.calls.isEmpty)
     }
@@ -199,7 +204,7 @@ final class WorkdeckTmuxControllerTests {
             #expect(!argument.contains("secret"))
             #expect(!argument.contains("claude"))
         }
-        #expect(launcher.commands == ["'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach 'abc-2'"])
+        #expect(launcher.commands == ["'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach --session 'abc-2'"])
     }
 
     @Test func aFailedRunRemovesTheScript() async {

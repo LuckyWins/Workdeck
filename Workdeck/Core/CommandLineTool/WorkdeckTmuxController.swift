@@ -91,7 +91,9 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     }
 
     func sessionName(for session: ClaudeSession) -> String? {
-        WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: panes)
+        // Without panes nothing can match: no process lookup (a Chats row asks several times per draw).
+        guard !panes.isEmpty else { return nil }
+        return WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: panes)
     }
 
     func attach(name: String) async -> Bool {
@@ -114,8 +116,9 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
                 }
             }
         }
-        // The bundled command, never one from `PATH`.
-        let command = ShellCommand.quoted(workdeck.path) + " attach " + ShellCommand.quoted(name)
+        // The bundled command, never one from `PATH`. `--session` attaches to this exact session: `attach ID` would
+        // refuse a chat still live outside tmux, as one continued anyway is until its new `claude` reports.
+        let command = ShellCommand.quoted(workdeck.path) + " attach --session " + ShellCommand.quoted(name)
         guard await launcher.open(command) else {
             WorkdeckLog.cli.error("tmux attach: Terminal did not open")
             return false
@@ -145,6 +148,8 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
                                                command: ["/bin/zsh", path], tmux: tmux, call: call) else { return nil }
             return (name, TmuxSessions.panes(tmux: tmux, call: call)?.first { $0.name == name }?.panePID)
         }
+        // A `new-session` that outlasts `TmuxSessions.callTimeout` yet creates the session reads as not started, and the
+        // caller opens a plain Terminal window beside it: accepted, as a tmux that hangs that long is rare.
         guard let opened else {
             try? FileManager.default.removeItem(at: script)
             WorkdeckLog.cli.error("tmux run: the session did not start")

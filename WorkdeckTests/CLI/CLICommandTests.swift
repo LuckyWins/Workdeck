@@ -63,6 +63,15 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["attach", "a", "--here"]) == .failure(CLIUsageError(message: "Unknown option \"--here\" for attach. See workdeck --help.")))
     }
 
+    /// `--session` makes the operand an exact tmux session name, in either order (the app's Terminal window).
+    @Test func attachSessionParses() {
+        #expect(CLICommand.parse(["attach", "--session", "c1-2"]) == .success(.attachSession(name: "c1-2")))
+        #expect(CLICommand.parse(["attach", "c1", "--session"]) == .success(.attachSession(name: "c1")))
+        #expect(CLICommand.parse(["attach", "--session"]) == .failure(CLIUsageError(message: "--session needs a session name.")))
+        #expect(CLICommand.parse(["attach", "--session", "a", "b"]) == .failure(CLIUsageError(message: "Unexpected argument \"b\" for attach. See workdeck --help.")))
+        #expect(CLICommand.parse(["attach", "--session", "--help"]) == .success(.help))
+    }
+
     /// The name is kept as typed, so a refusal can name it that way; the lookup ignores case.
     @Test func accountNamesAreKeptAsTyped() {
         #expect(CLICommand.parse(["resume", "abc", "--as", "Work"]) == .success(.resume(id: "abc", account: "Work", force: false, here: false)))
@@ -83,10 +92,11 @@ struct CLICommandTests {
               workdeck limits
               workdeck resume ID [--as NAME] [--here] [--force]
               workdeck new FOLDER [--as NAME] [--here]
-              workdeck attach ID
+              workdeck attach [--session] ID
               workdeck lid [on|off|status] [--yes]
 
-              --here   run in this terminal instead of tmux
+              --here     run in this terminal instead of tmux
+              --session  ID is the name of a session in Workdeck's tmux, not a chat's ID
 
             """))
     }

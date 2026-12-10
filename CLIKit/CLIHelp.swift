@@ -12,10 +12,11 @@ nonisolated enum CLIHelp {
           workdeck limits
           workdeck resume ID [--as NAME] [--here] [--force]
           workdeck new FOLDER [--as NAME] [--here]
-          workdeck attach ID
+          workdeck attach [--session] ID
           workdeck lid [on|off|status] [--yes]
 
-          --here   run in this terminal instead of tmux
+          --here     run in this terminal instead of tmux
+          --session  ID is the name of a session in Workdeck's tmux, not a chat's ID
 
         """
 }

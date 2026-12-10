@@ -1,9 +1,9 @@
 import Foundation
 
-/// `workdeck resume ID`, `workdeck new FOLDER` and `workdeck attach ID`: continue or start a chat in Workdeck's tmux
-/// and attach to it, or with `--here` (or without tmux) run `claude` in this terminal. The links, checks and the
-/// command come from `ChatLaunch`, as in the interactive view; the exit code is the tmux client's (0 after a detach)
-/// or `claude`'s. While the app or the chat's session starts, stderr says so.
+/// `workdeck resume ID`, `workdeck new FOLDER` and `workdeck attach [--session] ID`: continue or start a chat in
+/// Workdeck's tmux and attach to it, or with `--here` (or without tmux) run `claude` in this terminal. The links,
+/// checks and the command come from `ChatLaunch`, as in the interactive view; the exit code is the tmux client's (0
+/// after a detach) or `claude`'s. While the app or the chat's session starts, stderr says so.
 enum CLIResume {
     /// Printed on stderr before `claude` runs here over SSH (spec §5.5).
     nonisolated static let sshWarning = "Over SSH, Claude Code can't reach its login unless you run security unlock-keychain first."
@@ -98,6 +98,18 @@ enum CLIResume {
         case .success(let name): return finished(tmux.attach(name: name))
         case .failure(let error): return refusal(error.message)
         }
+    }
+
+    /// `workdeck attach --session NAME`: the session of Workdeck's tmux with exactly this name, in this terminal. No
+    /// chat is looked for: the app's Terminal window attaches to the session it has just started, while the chat it
+    /// continues may still be live outside tmux (Continue Anyway) and `attach ID` would refuse it.
+    static func attach(session name: String, environment: CLIEnvironment, launcher: ClaudeLaunching,
+                       appLink: (any AppLinking)? = nil, streams: CLIStreams = .standard) -> CLIResult {
+        guard let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) else {
+            return refusal(TmuxRunner.notInstalled)
+        }
+        if case .failure(let error) = tmux.checkSession(name) { return refusal(error.message) }
+        return finished(tmux.attach(name: name))
     }
 
     /// A runner for Workdeck's tmux whose detach line goes to stdout at once; `nil` without tmux. The app starting is

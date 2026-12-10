@@ -12,6 +12,9 @@ nonisolated enum CLICommand: Equatable, Sendable {
     case new(folder: String, account: String?, here: Bool)
     /// Attach to the chat with this ID in Workdeck's tmux.
     case attach(id: String)
+    /// Attach to the session of Workdeck's tmux with exactly this name, looking for no chat (`attach --session NAME`):
+    /// the app's Terminal window attaches to the session it just started, while the chat may still be live elsewhere.
+    case attachSession(name: String)
     /// Closed-Lid Mode through the running app; `yes` confirms turning it off.
     case lid(LidAction?, yes: Bool)
 
@@ -111,17 +114,24 @@ nonisolated enum CLICommand: Equatable, Sendable {
             : .new(folder: value, account: account, here: here))
     }
 
-    /// `attach ID`, without options.
+    /// `attach ID`, or `attach --session NAME` (in either order) for a session's exact name.
     private static func parseAttach(_ options: [String]) -> Result<CLICommand, CLIUsageError> {
-        var id: String?
+        var operand: String?
+        var exactSession = false
         for option in options {
             if isHelp(option) { return .success(.help) }
+            if option == "--session" {
+                exactSession = true
+                continue
+            }
             if option.hasPrefix("-") { return .failure(unknownOption(option, command: "attach")) }
-            guard id == nil else { return .failure(unknownArgument(option, command: "attach")) }
-            id = option
+            guard operand == nil else { return .failure(unknownArgument(option, command: "attach")) }
+            operand = option
         }
-        guard let id else { return .failure(CLIUsageError(message: "attach needs a chat ID.")) }
-        return .success(.attach(id: id))
+        guard let operand else {
+            return .failure(CLIUsageError(message: exactSession ? "--session needs a session name." : "attach needs a chat ID."))
+        }
+        return .success(exactSession ? .attachSession(name: operand) : .attach(id: operand))
     }
 
     /// `lid [on|off|status] [--yes]`.

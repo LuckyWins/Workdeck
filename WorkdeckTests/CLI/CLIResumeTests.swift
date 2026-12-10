@@ -476,6 +476,33 @@ struct CLIResumeTests {
         #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
 
+    /// `--session`: that exact session, even while a live session with that chat ID runs outside tmux (the app's
+    /// window after Continue Anyway, before the new `claude` has reported); a name not listed is refused.
+    @Test func attachSessionTakesTheExactName() async throws {
+        openElsewhere("c1", pid: 21)
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 500]
+        run.launcher.status = 0
+        let byID = await CLIRunner.run(["attach", "c1"], environment: run.environment, launcher: run.launcher,
+                                       appLink: run.link, streams: run.timeline.streams)
+        #expect(byID.code == 1)
+        #expect(run.launcher.launched.isEmpty)
+
+        let attached = await CLIRunner.run(["attach", "--session", "c1"], environment: run.environment,
+                                           launcher: run.launcher, appLink: run.link, streams: run.timeline.streams)
+        #expect(attached == CLIResult(out: "", err: "", code: 0))
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+
+        for name in ["c1-2", "a.b"] {
+            let refused = await CLIRunner.run(["attach", "--session", name], environment: run.environment,
+                                              launcher: run.launcher, appLink: run.link, streams: run.timeline.streams)
+            #expect(refused == CLIResult(out: "", err: "No chat \"\(name)\" is in Workdeck's tmux.\n", code: 1))
+        }
+        #expect(run.launcher.launched.count == 1)
+        #expect(!run.timeline.events.contains("ensure-app"))
+    }
+
     @Test func attachWithoutTmuxSaysSo() async {
         let result = await CLIRunner.run(["attach", "c1"], environment: environment, launcher: launcher, streams: CLIStreams(out: { _ in }, err: { _ in }))
         #expect(result == CLIResult(out: "", err: "tmux is not installed on this Mac.\n", code: 1))
