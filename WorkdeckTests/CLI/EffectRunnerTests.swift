@@ -432,6 +432,24 @@ struct HereLauncherTests {
         #expect(HereLauncher.holder(foregroundGroup: -1, ownGroup: 500, childGroup: -1) == .shell)
     }
 
+    /// The terminal goes back to `workdeck` from the child's own group always, from a group with no process left only
+    /// when the shell did not hold the terminal when `workdeck` last continued.
+    @Test func takesTheTerminalBackOnlyFromTheChild() {
+        func takes(_ holder: HereLauncher.TerminalHolder, foreground: pid_t, ended: Bool, wasForeground: Bool = true) -> Bool {
+            HereLauncher.takesTerminalBack(wasForeground: wasForeground, holder: holder, foregroundGroup: foreground,
+                                           ownGroup: 500, child: 600, groupHasEnded: ended)
+        }
+        #expect(takes(.workdeck, foreground: 600, ended: false))
+        #expect(takes(.shell, foreground: 600, ended: false))
+        #expect(takes(.workdeck, foreground: 700, ended: true))
+        #expect(takes(.child, foreground: 700, ended: true))
+        #expect(!takes(.shell, foreground: 700, ended: true))
+        #expect(!takes(.workdeck, foreground: 400, ended: false))
+        #expect(!takes(.workdeck, foreground: 500, ended: false))
+        #expect(!takes(.workdeck, foreground: -1, ended: false))
+        #expect(!takes(.workdeck, foreground: 600, ended: false, wasForeground: false))
+    }
+
     /// A closed standard descriptor is not inherited, so the spawn does not fail with `EBADF`.
     @Test func closedDescriptorsAreNotInherited() throws {
         let file = open("/dev/null", O_RDONLY)

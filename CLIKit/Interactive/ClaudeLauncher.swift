@@ -38,8 +38,8 @@ struct HereLauncher: ClaudeLaunching {
         guard let child = Self.spawn(path, arguments) else { return nil }
         var status: Int32 = 0
         var waited = true
-        // Who held the terminal when `workdeck` last continued after a stop: the shell after `bg`, until `workdeck`
-        // holds it again.
+        // Who held the terminal when `workdeck` last continued after a stop: the shell after `bg`. A later `fg` while
+        // the child runs leaves it at `.shell` until the child next stops; `workdeck` holds the terminal then anyway.
         var holder = TerminalHolder.workdeck
         while true {
             if waitpid(child, &status, WUNTRACED) == -1 {
@@ -56,7 +56,10 @@ struct HereLauncher: ClaudeLaunching {
             }
             holder = Self.suspendWith(child)
         }
-        if wasForeground, holder != .shell, Self.childHoldsTerminal(child) {
+        let foreground = tcgetpgrp(STDIN_FILENO)
+        let groupHasEnded = foreground > 0 && kill(-foreground, 0) == -1 && errno == ESRCH
+        if Self.takesTerminalBack(wasForeground: wasForeground, holder: holder, foregroundGroup: foreground,
+                                  ownGroup: ownGroup, child: child, groupHasEnded: groupHasEnded) {
             Self.giveTerminal(to: ownGroup)
         }
         return waited ? Self.exitStatus(status) : nil
@@ -87,6 +90,18 @@ struct HereLauncher: ClaudeLaunching {
         if foregroundGroup == ownGroup { return .workdeck }
         if childGroup > 0, foregroundGroup == childGroup { return .child }
         return .shell
+    }
+
+    /// Whether the terminal is still the ended child's, so `workdeck` takes it back: its foreground group is the child's
+    /// own (zsh names the group after itself, and it execs `claude` in the same process; the user's shell never gives
+    /// the terminal to that group), or a group with no process left, unless the shell held the terminal when `workdeck`
+    /// last continued: a command of the user's that has just ended leaves such a group too. Never when `workdeck` was
+    /// started in the background or holds the terminal already.
+    nonisolated static func takesTerminalBack(wasForeground: Bool, holder: TerminalHolder, foregroundGroup: pid_t,
+                                              ownGroup: pid_t, child: pid_t, groupHasEnded: Bool) -> Bool {
+        guard wasForeground, foregroundGroup > 0, foregroundGroup != ownGroup else { return false }
+        if foregroundGroup == child { return true }
+        return groupHasEnded && holder != .shell
     }
 
     /// `SIGTTIN` or `SIGTTOU` while `workdeck` holds the terminal continues the child in the foreground, so a single
@@ -155,16 +170,6 @@ struct HereLauncher: ClaudeLaunching {
         guard tcgetpgrp(STDIN_FILENO) == childGroup else { return false }
         kill(-childGroup, SIGCONT)
         return true
-    }
-
-    /// Whether the terminal is still the ended child's: its foreground group is the child's own (zsh names the group
-    /// after itself, and it execs `claude` in the same process) or a group with no process left. When the user's shell
-    /// holds it (`workdeck` went on in the background after `bg`), `workdeck` must not take it; `run` does not ask then,
-    /// since a command of the user's that has just ended also leaves a group with no process left.
-    private static func childHoldsTerminal(_ child: pid_t) -> Bool {
-        let group = tcgetpgrp(STDIN_FILENO)
-        guard group > 0, group != getpgrp() else { return false }
-        return group == child || (kill(-group, 0) == -1 && errno == ESRCH)
     }
 
     /// Makes `group` the terminal's foreground group. Blocking `SIGTTOU` lets a background process do it, as shells do.
