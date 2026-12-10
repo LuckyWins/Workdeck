@@ -50,6 +50,10 @@ Agreed on 2026-11-11. Spec: `specs/2026-11-11-polish-batch-design.md`; each item
 19. ~~**A shorter README**~~ Done (`c29f2e6`) (spec §8).
 20. **GitHub Sponsors.** `FUNDING.yml`, README and landing lines, a Sponsor button in Settings → About; after the sponsors profile is approved (spec §7).
 
+Agreed on 2026-12-10, right after the command line tool (parts 1–4 of `specs/2026-12-09-cli-design.md`); its own spec and plan.
+
+21. **Every setting from the command line.** Everything Settings offers, and adding and removing Claude Code instances (accounts), from `workdeck` over SSH as well as at the Mac. To settle in the spec: the running app must notice settings another process changes (the CLI spec's §13 already names this for the Default Account); adding an instance signs in through `claude` in this terminal instead of a Terminal `.command` script, and adds its `~/.zshrc` alias; connecting hooks and the status line shows the same `settings.json` diff as the app and asks before writing (asked on 2026-12-10).
+
 ## Distribution
 
 - **Command line tool on the landing page.** Once the CLI is complete (parts 2–4 of `specs/2026-12-09-cli-design.md`), add it to the landing tour as a new feature with a terminal animation; until then the README lists it and `site/index.html` deliberately does not (asked on 2026-12-09).

@@ -495,7 +495,7 @@ To check early in the build:
 ## 13. Later
 
 - `/stats`: this week and the activity grid in text.
-- The Instances window's compare and copy; adding and removing instances; connecting hooks and the status line.
+- The Instances window's compare and copy; adding and removing instances; connecting hooks and the status line. Every setting and adding instances from the terminal are planned right after part 4 (`TODO.md`, item 21).
 - Setting a project's Default Account from the terminal (needs the app to follow changes made by another process).
 - `--json` output (decide what to do about titles first).
 - Codex chats, once the app lists them.
