@@ -13,8 +13,12 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
 
     func refresh() async { refreshes += 1 }
     func sessionName(for session: ClaudeSession) -> String? { names[session.id] }
+    /// Set to hold `attach` until the test resumes it.
+    var attachGate: (() async -> Void)?
+
     func attach(name: String) async -> Bool {
         attached.append(name)
+        await attachGate?()
         return attachResult
     }
     func run(_ command: String, baseName: String, in directory: URL) async -> String? { nil }

@@ -122,12 +122,17 @@ final class CodexSessionsController {
 
     /// A chat in Workdeck's tmux is attached to; any other has its window brought forward.
     private func open(_ session: ClaudeSession) {
-        guard let tmux else {
+        guard let tmux, tmux.isAvailable else {
             activator.activate(session)
             return
         }
+        // A click while one is being opened is ignored, so a chat is never attached to twice.
+        guard openTask == nil else { return }
         let activator = activator
-        openTask = Task { await SessionOpening.open(session, tmux: tmux, activator: activator) }
+        openTask = Task {
+            await SessionOpening.open(session, tmux: tmux, activator: activator)
+            openTask = nil
+        }
     }
 
     /// Holds a power assertion while a connected Codex session works, if the shared setting is on.

@@ -65,4 +65,31 @@ struct ClaudeSessionsTmuxTests {
         controller.activateSession(id: "s1")
         #expect(activator.activated == ["s1"])
     }
+
+    @Test func aClickWhileOneIsOpeningIsIgnored() async {
+        tmux.names = ["s1": "workdeck-s1"]
+        let gate = AsyncStream<Void>.makeStream()
+        tmux.attachGate = { for await _ in gate.stream { break } }
+        let controller = makeController(tmux: tmux)
+        controller.activateSession(id: "s1")
+        await Task.yield()
+        controller.activateSession(id: "s1")
+        controller.activateProject(named: "Workdeck")
+        gate.continuation.yield()
+        await controller.openTask?.value
+        #expect(tmux.attached == ["workdeck-s1"])
+        #expect(controller.openTask == nil)
+        controller.activateSession(id: "s1")
+        gate.continuation.yield()
+        await controller.openTask?.value
+        #expect(tmux.attached.count == 2)
+    }
+
+    @Test func withTmuxUnavailableTheWindowIsActivatedAtOnce() {
+        tmux.isAvailable = false
+        let controller = makeController(tmux: tmux)
+        controller.activateSession(id: "s1")
+        #expect(activator.activated == ["s1"])
+        #expect(tmux.refreshes == 0)
+    }
 }
