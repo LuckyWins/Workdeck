@@ -66,7 +66,7 @@ struct WorkdeckTmuxTests {
         let expected = [
             "set -g prefix None", "unbind C-b", "bind -n 'C-\\' detach-client", "set -g status off",
             "set -g mouse on", "set -g history-limit 50000", "set -g default-terminal tmux-256color",
-            "set -as terminal-features ',*:RGB'", "set-environment -g COLORTERM truecolor", "set -s extended-keys on",
+            "set-environment -g COLORTERM truecolor", "set -s extended-keys on",
             "set -as terminal-features ',*:extkeys'", "set -g window-size latest", "set -s exit-empty off",
             "set -s escape-time 10", "set -g set-titles off",
         ]

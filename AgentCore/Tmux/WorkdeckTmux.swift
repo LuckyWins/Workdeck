@@ -14,8 +14,9 @@ nonisolated enum WorkdeckTmux {
         "set -g mouse on",
         "set -g history-limit 50000",
         "set -g default-terminal tmux-256color",
-        "set -as terminal-features ',*:RGB'",
-        // tmux 3.6 and later set it in panes; under an older one Claude Code would fall back to 256 colors.
+        // No `terminal-features ',*:RGB'`: tmux's own detection gives true color to terminals that have it (iTerm2)
+        // and turns it into 256 colors for those that do not (Terminal.app). tmux 3.6 and later set COLORTERM in panes;
+        // under an older one Claude Code would fall back to 256 colors.
         "set-environment -g COLORTERM truecolor",
         "set -s extended-keys on",
         "set -as terminal-features ',*:extkeys'",
