@@ -6,9 +6,10 @@ nonisolated enum ShellCommand {
         "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// Starts `claude` for the instance in `directory`, resuming `sessionID` when given; `nil` for an unsafe ID.
+    /// Starts `claude` for the instance in `directory`, resuming `sessionID` or starting a chat with the ID `newID`
+    /// when given; `nil` for an unsafe ID.
     /// It sets `CLAUDE_CONFIG_DIR` itself, so it does not depend on the alias.
-    static func claude(_ instance: ClaudeInstance, in directory: URL, resuming sessionID: String? = nil) -> String? {
+    static func claude(_ instance: ClaudeInstance, in directory: URL, resuming sessionID: String? = nil, sessionID newID: String? = nil) -> String? {
         var parts = ["cd", quoted(directory.path), "&&"]
         if !instance.isMain {
             parts.append("CLAUDE_CONFIG_DIR=" + quoted(instance.directory.path))
@@ -17,6 +18,10 @@ nonisolated enum ShellCommand {
         if let sessionID {
             guard HookPayloadFilter.isSafeIdentifier(sessionID) else { return nil }
             parts += ["--resume", sessionID]
+        }
+        if let newID {
+            guard HookPayloadFilter.isSafeIdentifier(newID) else { return nil }
+            parts += ["--session-id", newID]
         }
         return parts.joined(separator: " ")
     }

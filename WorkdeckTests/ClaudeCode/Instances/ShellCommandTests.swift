@@ -23,6 +23,13 @@ struct ShellCommandTests {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "x; rm -rf ~") == nil)
     }
 
+    @Test func newChatGetsItsSessionID() {
+        let command = ShellCommand.claude(.main(home: home), in: home, sessionID: "bd7757df-098f")
+        #expect(command == "cd '/Users/test' && claude --session-id bd7757df-098f")
+        #expect(ShellCommand.claude(.main(home: home), in: home, sessionID: "x; rm -rf ~") == nil)
+        #expect(ShellCommand.claude(.main(home: home), in: home, resuming: nil, sessionID: nil) == "cd '/Users/test' && claude")
+    }
+
     @Test func scriptRunsALoginShellAndDeletesItself() {
         #expect(ShellCommand.script(running: "cd '/a b' && claude") == "#!/bin/zsh\nrm -f -- \"$0\"\nunset -m 'CLAUDE*'\nexec /bin/zsh -il -c 'cd '\\''/a b'\\'' && claude'\n")
     }
