@@ -21,7 +21,7 @@ nonisolated enum AppLinkError: Error, Equatable {
 
 /// The command's end of the app's socket (CLI spec §7.3): one request line, one JSON line back. It checks that the app
 /// answers before it writes, and treats every string in the answer as untrusted text.
-struct AppLinkClient {
+nonisolated struct AppLinkClient: Sendable {
     /// A lid request can wait up to 10 s for the controller, then take the switch's own path.
     nonisolated static let lidTimeout: Duration = .seconds(30)
     /// The app's tmux start waits up to 11 s.
@@ -30,20 +30,42 @@ struct AppLinkClient {
     nonisolated static let maxAnswerBytes = 16 * 1024
 
     let socketURL: URL
-    let environment: CLIEnvironment
     let wait: Duration
     let verifier: PeerVerifying
+    let appBundle: URL?
+    let consoleUserIsMe: @Sendable () -> Bool
+    let openApp: @Sendable (URL) -> Bool
 
+    init(
+        socketURL: URL,
+        wait: Duration = .seconds(10),
+        verifier: PeerVerifying = SignedPeerVerifier(requirement: .app),
+        appBundle: URL?,
+        consoleUserIsMe: @escaping @Sendable () -> Bool,
+        openApp: @escaping @Sendable (URL) -> Bool
+    ) {
+        self.socketURL = socketURL
+        self.wait = wait
+        self.verifier = verifier
+        self.appBundle = appBundle
+        self.consoleUserIsMe = consoleUserIsMe
+        self.openApp = openApp
+    }
+
+    /// The same client from the command's environment. The environment's closures only read the Mac or start `open`;
+    /// the client calls them on whatever thread it runs on.
+    @MainActor
     init(
         socketURL: URL,
         environment: CLIEnvironment,
         wait: Duration = .seconds(10),
         verifier: PeerVerifying = SignedPeerVerifier(requirement: .app)
     ) {
-        self.socketURL = socketURL
-        self.environment = environment
-        self.wait = wait
-        self.verifier = verifier
+        nonisolated(unsafe) let isMe = environment.consoleUserIsMe
+        nonisolated(unsafe) let open = environment.openApp
+        self.init(
+            socketURL: socketURL, wait: wait, verifier: verifier, appBundle: environment.appBundle,
+            consoleUserIsMe: { isMe() }, openApp: { open($0) })
     }
 
     func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
@@ -84,9 +106,9 @@ struct AppLinkClient {
     /// the socket; starts nothing when nobody is logged in at the Mac's screen.
     func ensureApp() -> Result<Void, AppLinkError> {
         if answersConnect() { return .success(()) }
-        guard environment.consoleUserIsMe() else { return .failure(.nobodyLoggedIn) }
-        guard let bundle = environment.appBundle else { return .failure(.appNotFound) }
-        guard environment.openApp(bundle) else { return .failure(.appDidNotStart) }
+        guard consoleUserIsMe() else { return .failure(.nobodyLoggedIn) }
+        guard let bundle = appBundle else { return .failure(.appNotFound) }
+        guard openApp(bundle) else { return .failure(.appDidNotStart) }
         let deadline = ContinuousClock.now.advanced(by: wait)
         while ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.2)

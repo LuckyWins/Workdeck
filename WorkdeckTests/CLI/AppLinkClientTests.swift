@@ -92,137 +92,150 @@ private func failure(_ result: Result<Void, AppLinkError>) -> AppLinkError? {
     return nil
 }
 
-@MainActor
 private func client(
     _ socketURL: URL,
     trusted: Bool = true,
     wait: Duration = .milliseconds(300),
-    configure: (inout CLIEnvironment) -> Void = { _ in }
+    appBundle: URL? = nil,
+    consoleUserIsMe: @escaping @Sendable () -> Bool = { true },
+    openApp: @escaping @Sendable (URL) -> Bool = { _ in false }
 ) -> AppLinkClient {
-    var environment = CLIEnvironment.test()
-    configure(&environment)
-    return AppLinkClient(socketURL: socketURL, environment: environment, wait: wait, verifier: FakeVerifier(trusted: trusted))
+    AppLinkClient(
+        socketURL: socketURL, wait: wait, verifier: FakeVerifier(trusted: trusted),
+        appBundle: appBundle, consoleUserIsMe: consoleUserIsMe, openApp: openApp)
 }
 
-@MainActor
+private func send(_ client: AppLinkClient, _ request: AppLinkRequest, timeout: Duration) async -> Result<AppLinkResponse, AppLinkError> {
+    await blocking { client.send(request, timeout: timeout) }
+}
+
+private func ensure(_ client: AppLinkClient) async -> Result<Void, AppLinkError> {
+    await blocking { client.ensureApp() }
+}
+
+/// Runs a blocking call off the main actor and off the cooperative pool, so its waits delay no other test.
+private func blocking<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+    await withCheckedContinuation { continuation in
+        DispatchQueue.global().async { continuation.resume(returning: work()) }
+    }
+}
+
 struct AppLinkClientTests {
-    @Test func sendWritesTheRequestAndReadsTheAnswer() throws {
+    @Test func sendWritesTheRequestAndReadsTheAnswer() async throws {
         let server = TestServer()
         defer { server.stop() }
         server.start(json: #"{"lid":{"isActive":true,"isWanted":true,"needsApproval":false,"onBattery":false,"threshold":20,"thermal":"nominal"}}"#)
-        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(try result.get().lid?.isActive == true)
         #expect(server.requests == ["lid-status\n"])
     }
 
-    @Test func noSocketIsNotRunning() {
+    @Test func noSocketIsNotRunning() async {
         let result = client(URL(fileURLWithPath: "/tmp/wd-none-\(UUID().uuidString.prefix(6))")).send(.lidStatus, timeout: .seconds(1))
         #expect(result == .failure(.notRunning))
     }
 
-    @Test func anErrorAnswerBecomesFailed() {
+    @Test func anErrorAnswerBecomesFailed() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(json: #"{"error":"No tmux.\u001b[2J"}"#)
-        let result = client(server.socketURL).send(.startTmux, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .startTmux, timeout: .seconds(2))
         #expect(result == .failure(.failed("No tmux.[2J")))
     }
 
-    @Test func controlCharactersInTheLidTextsAreRemoved() throws {
+    @Test func controlCharactersInTheLidTextsAreRemoved() async throws {
         let server = TestServer()
         defer { server.stop() }
         server.start(json: #"{"lid":{"isActive":false,"isWanted":false,"needsApproval":false,"unavailable":"a\u001b[31mb","onBattery":false,"threshold":20,"thermal":"nominal","notice":"x\u0007y"}}"#)
-        let lid = try client(server.socketURL).send(.lidStatus, timeout: .seconds(2)).get().lid
+        let lid = try await send(client(server.socketURL), .lidStatus, timeout: .seconds(2)).get().lid
         #expect(lid?.unavailable == "a[31mb")
         #expect(lid?.notice == "xy")
     }
 
-    @Test func anOversizedAnswerFails() {
+    @Test func anOversizedAnswerFails() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(reply: Array(repeating: UInt8(ascii: "a"), count: 40_000))
-        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(result == .failure(.failed("Workdeck's answer was too long.")))
     }
 
-    @Test func aSilentServerTimesOut() {
+    @Test func aSilentServerTimesOut() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(reply: [])
-        let result = client(server.socketURL).send(.lidStatus, timeout: .milliseconds(500))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .milliseconds(500))
         #expect(result == .failure(.failed("Workdeck didn't answer in time.")))
     }
 
-    @Test func aBusyServerIsWaitedForNotTakenForNotRunning() throws {
+    @Test func aBusyServerIsWaitedForNotTakenForNotRunning() async throws {
         let server = TestServer()
         defer { server.stop() }
         server.start(chunks: [Array(#"{"lid":null}"#.utf8) + [0x0A]], listenDelay: 0.6)
-        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(throws: Never.self) { try result.get() }
     }
 
-    @Test func ensureAppWaitsForABusyAppWithoutOpeningIt() {
+    @Test func ensureAppWaitsForABusyAppWithoutOpeningIt() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(chunks: [], listenDelay: 0.6)
         let opened = OpenedBundles()
-        let result = client(server.socketURL) { environment in
-            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
-            environment.openApp = { opened.add($0); return true }
-        }.ensureApp()
+        let result = await ensure(client(server.socketURL,
+            appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
+            openApp: { opened.add($0); return true }))
         #expect(failure(result) == nil)
         #expect(opened.urls.isEmpty)
     }
 
-    @Test func aFailedOpenIsAppDidNotStartAtOnce() {
+    @Test func aFailedOpenIsAppDidNotStartAtOnce() async {
         let folder = "/tmp/wd-none-\(UUID().uuidString.prefix(6))"
         let started = ContinuousClock.now
-        let result = client(URL(fileURLWithPath: folder), wait: .seconds(5)) { environment in
-            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
-            environment.openApp = { _ in false }
-        }.ensureApp()
+        let result = await ensure(client(URL(fileURLWithPath: folder), wait: .seconds(5),
+            appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
+            openApp: { _ in false }))
         #expect(failure(result) == .appDidNotStart)
         #expect(ContinuousClock.now - started < .seconds(2))
     }
 
-    @Test func anAnswerSplitAcrossTwoWritesIsJoined() throws {
+    @Test func anAnswerSplitAcrossTwoWritesIsJoined() async throws {
         let server = TestServer()
         defer { server.stop() }
         server.start(chunks: [Array(#"{"lid":{"isActive":true,"isWanted":true,"#.utf8), Array(("\"needsApproval\":false,\"onBattery\":false,\"threshold\":20,\"thermal\":\"nominal\"}}\n").utf8)], pause: 0.2)
-        #expect(try client(server.socketURL).send(.lidStatus, timeout: .seconds(2)).get().lid?.threshold == 20)
+        #expect(try await send(client(server.socketURL), .lidStatus, timeout: .seconds(2)).get().lid?.threshold == 20)
     }
 
-    @Test func aCompleteAnswerWithoutANewlineIsDecoded() throws {
+    @Test func aCompleteAnswerWithoutANewlineIsDecoded() async throws {
         let server = TestServer()
         defer { server.stop() }
         server.start(reply: Array(#"{"error":"nope"}"#.utf8))
-        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(result == .failure(.failed("nope")))
     }
 
-    @Test func anIncompleteAnswerWithoutANewlineFails() {
+    @Test func anIncompleteAnswerWithoutANewlineFails() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(reply: Array(#"{"error":"no"#.utf8))
-        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(result == .failure(.failed("Workdeck's answer was unreadable.")))
     }
 
-    @Test func aServerThatClosesWithoutAnAnswerIsClosed() {
+    @Test func aServerThatClosesWithoutAnAnswerIsClosed() async {
         let server = TestServer()
         defer { server.stop() }
         // Reads the request, writes nothing, hangs up.
         server.start(chunks: [[]])
-        let result = client(server.socketURL).send(.lidStatus, timeout: .seconds(2))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(result == .failure(.failed("Workdeck closed the connection.")))
     }
 
-    @Test func aServerThatNeverReadsIsBoundedByTheTimeout() {
+    @Test func aServerThatNeverReadsIsBoundedByTheTimeout() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(chunks: [[0x7B]], readsRequest: false)
         let started = ContinuousClock.now
-        let result = client(server.socketURL).send(.lidStatus, timeout: .milliseconds(400))
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .milliseconds(400))
         #expect(result == .failure(.failed("Workdeck didn't answer in time.")))
         #expect(ContinuousClock.now - started < .seconds(1.4))
     }
@@ -231,77 +244,73 @@ struct AppLinkClientTests {
         let server = TestServer()
         defer { server.stop() }
         server.start(json: "{}")
-        let result = client(server.socketURL, trusted: false).send(.lidOn, timeout: .seconds(2))
+        let result = await send(client(server.socketURL, trusted: false), .lidOn, timeout: .seconds(2))
         #expect(result == .failure(.failed("Something other than Workdeck answers on its socket.")))
         try await Task.sleep(for: .milliseconds(500))
         #expect(server.requests.isEmpty)
     }
 
-    @Test func ensureAppStartsTheAppAndWaitsForItsSocket() {
+    @Test func ensureAppStartsTheAppAndWaitsForItsSocket() async {
         let server = TestServer()
         defer { server.stop() }
         let bundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
         let opened = OpenedBundles()
-        let result = client(server.socketURL, wait: .seconds(5)) { environment in
-            environment.appBundle = bundle
-            environment.openApp = { url in
+        let result = await ensure(client(server.socketURL, wait: .seconds(5),
+            appBundle: bundle,
+            openApp: { url in
                 opened.add(url)
                 Thread.detachNewThread {
                     Thread.sleep(forTimeInterval: 0.5)
                     server.start(json: "{}")
                 }
                 return true
-            }
-        }.ensureApp()
+            }))
         #expect(failure(result) == nil)
         #expect(opened.urls == [bundle])
     }
 
-    @Test func ensureAppWithTheAppRunningOpensNothing() {
+    @Test func ensureAppWithTheAppRunningOpensNothing() async {
         let server = TestServer()
         defer { server.stop() }
         server.start(json: "{}")
         let opened = OpenedBundles()
-        let result = client(server.socketURL) { environment in
-            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
-            environment.openApp = { opened.add($0); return true }
-        }.ensureApp()
+        let result = await ensure(client(server.socketURL,
+            appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
+            openApp: { opened.add($0); return true }))
         #expect(failure(result) == nil)
         #expect(opened.urls.isEmpty)
     }
 
-    @Test func ensureAppWithNobodyAtTheScreenOpensNothing() {
+    @Test func ensureAppWithNobodyAtTheScreenOpensNothing() async {
         let server = TestServer()
         defer { server.stop() }
         let opened = OpenedBundles()
-        let result = client(server.socketURL) { environment in
-            environment.consoleUserIsMe = { false }
-            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
-            environment.openApp = { opened.add($0); return true }
-        }.ensureApp()
+        let result = await ensure(client(server.socketURL,
+            appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
+            consoleUserIsMe: { false },
+            openApp: { opened.add($0); return true }))
         #expect(failure(result) == .nobodyLoggedIn)
         #expect(opened.urls.isEmpty)
     }
 
-    @Test func ensureAppOutsideAnAppBundle() {
+    @Test func ensureAppOutsideAnAppBundle() async {
         let server = TestServer()
         defer { server.stop() }
-        #expect(failure(client(server.socketURL).ensureApp()) == .appNotFound)
+        #expect(failure(await ensure(client(server.socketURL))) == .appNotFound)
     }
 
-    @Test func ensureAppGivesUp() {
+    @Test func ensureAppGivesUp() async {
         let server = TestServer()
         defer { server.stop() }
         let opened = OpenedBundles()
-        let result = client(server.socketURL, wait: .milliseconds(500)) { environment in
-            environment.appBundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
-            environment.openApp = { opened.add($0); return true }
-        }.ensureApp()
+        let result = await ensure(client(server.socketURL, wait: .milliseconds(500),
+            appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
+            openApp: { opened.add($0); return true }))
         #expect(failure(result) == .appDidNotStart)
         #expect(opened.urls.count == 1)
     }
 
-    @Test func theAppBundleIsTheFirstAppFolderOfTheExecutable() {
+    @Test func theAppBundleIsTheFirstAppFolderOfTheExecutable() async {
         let executable = URL(fileURLWithPath: "/Applications/Workdeck.app/Contents/Helpers/workdeck")
         #expect(CLIEnvironment.appBundle(ofExecutable: executable)?.lastPathComponent == "Workdeck.app")
         #expect(CLIEnvironment.appBundle(ofExecutable: URL(fileURLWithPath: "/usr/local/bin/workdeck")) == nil)
