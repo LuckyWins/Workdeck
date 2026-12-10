@@ -4,7 +4,7 @@ import Testing
 @testable import Workdeck
 
 /// Records what the loop asks of the terminal; `flushInput` drains the pipe the keys come from, as `tcflush` drops
-/// what was typed. The test process's own terminal is never touched.
+/// what was typed, and says whether a Ctrl-C was among it. The test process's own terminal is never touched.
 private final class PipeTerminal: TerminalDevice {
     let input: Int32
     var events: [String] = []
@@ -17,11 +17,17 @@ private final class PipeTerminal: TerminalDevice {
     func enterRawMode() throws { events.append("raw") }
     func restore() { events.append("restore") }
 
-    func flushInput() {
+    func flushInput() -> Bool {
         events.append("flush")
         var pending = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
         var buffer = [UInt8](repeating: 0, count: 4096)
-        while poll(&pending, 1, 0) > 0, read(input, &buffer, buffer.count) > 0 {}
+        var typedControlC = false
+        while poll(&pending, 1, 0) > 0 {
+            let count = read(input, &buffer, buffer.count)
+            guard count > 0 else { break }
+            if buffer[..<count].contains(0x03) { typedControlC = true }
+        }
+        return typedControlC
     }
 
     func write(_ text: String) {
@@ -312,8 +318,8 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
-    /// Before it waits for the app, the view says it is starting the chat; keys typed during the wait, Ctrl-C included,
-    /// are dropped before the tmux client starts, so they never reach the new chat or end the view.
+    /// Before it waits for the app, the view says it is starting the chat; keys typed during the wait are dropped
+    /// before the tmux client starts, so they never reach the new chat.
     @Test func aTmuxLaunchSaysItIsStartingAndDropsTheWaitsKeys() async throws {
         let tmux = try FakeTmux()
         tmux.sessions = []
@@ -324,7 +330,7 @@ final class InteractiveLoopTests {
         var frameWhileWaiting: String?
         link.whileWaiting = {
             frameWhileWaiting = self.terminal.writes.last
-            self.send("xyz\u{03}")
+            self.send("xyz\r")
         }
         var pendingAtLaunch: Bool?
         launcher.whileRunning = { pendingAtLaunch = self.hasPendingInput() }
@@ -339,10 +345,62 @@ final class InteractiveLoopTests {
         #expect(loop.state.message == nil)
         #expect(loop.state.filter.isEmpty)
         #expect(loop.state.stack == [.home])
-        // The Ctrl-C typed during the wait did not end the view.
         #expect(terminal.events.last != "restore")
         send("\u{03}")
         #expect(await running.value == 0)
+    }
+
+    /// A Ctrl-C typed while the view waits for the chat's session quits it as Ctrl-C does anywhere: nothing is
+    /// attached, and the chat keeps running in tmux.
+    @Test func aControlCTypedDuringATmuxLaunchQuits() async throws {
+        let tmux = try FakeTmux()
+        tmux.sessions = []
+        var environment = environment
+        environment.tmux = tmux.binary
+        environment.tmuxCall = tmux.call
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        link.whileWaiting = { self.send("x\u{03}") }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("\r")
+        #expect(await running.value == 0)
+        #expect(launcher.launched.isEmpty)
+        #expect(tmux.commands.contains("new-session"))
+        #expect(terminal.events.last == "restore")
+    }
+
+    /// The same while the app answers a lid request, and for a Ctrl-C read with the ⏎ that starts a chat.
+    @Test func aControlCTypedDuringALidRequestQuits() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        link.respond = { request in
+            if request == .lidOn { self.send("\u{03}") }
+            return .success(AppLinkResponse(lid: LidReport(
+                isActive: request == .lidOn, isWanted: request == .lidOn, needsApproval: false, unavailable: nil,
+                onBattery: false, batteryPercent: nil, threshold: 20, thermal: "nominal", notice: nil)))
+        }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/lid\r")
+        await waitUntil { loop.state.data.lid != nil }
+        send("\r")
+        #expect(await running.value == 0)
+        #expect(terminal.events.last == "restore")
+    }
+
+    @Test func aControlCReadWithEnterQuitsBeforeTheChatStarts() async throws {
+        let tmux = try FakeTmux()
+        tmux.sessions = []
+        var environment = environment
+        environment.tmux = tmux.binary
+        environment.tmuxCall = tmux.call
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("\r\u{03}")
+        #expect(await running.value == 0)
+        #expect(launcher.launched.isEmpty)
+        #expect(!link.timeline.events.contains("ensure-app"))
     }
 
     /// Whether keys wait in the pipe, unread.

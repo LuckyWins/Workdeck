@@ -165,8 +165,21 @@ struct TerminalDeviceTests {
         let system = FakeSystem(attributes: nil)
         let terminal = SystemTerminal(calls: system.calls)
         terminal.write(ANSI.hideCursor)
-        terminal.flushInput()
+        #expect(terminal.flushInput() == false)
         #expect(system.written == [ANSI.hideCursor])
         #expect(system.flushes == 1)
+    }
+
+    /// A flush reads what is pending first, so a Ctrl-C typed during a wait is still seen; then the rest is dropped.
+    @Test func aFlushSaysWhetherACtrlCWasTyped() {
+        let system = FakeSystem(attributes: nil)
+        let terminal = SystemTerminal(calls: system.calls)
+        system.input = [Array("ab".utf8), [], [0x03, 0x0D]]
+        #expect(terminal.flushInput())
+        #expect(system.input.isEmpty)
+        #expect(system.flushes == 1)
+        system.input = [Array("\r\u{1B}[A".utf8)]
+        #expect(terminal.flushInput() == false)
+        #expect(system.flushes == 2)
     }
 }

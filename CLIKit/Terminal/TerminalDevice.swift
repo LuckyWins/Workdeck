@@ -9,8 +9,10 @@ nonisolated protocol TerminalDevice: AnyObject {
     /// Puts back the attributes from before the first `enterRawMode()` and shows the cursor. Does nothing when raw
     /// mode is not on, so calling it twice is safe.
     func restore()
-    /// Drops typed input not read yet.
-    func flushInput()
+    /// Drops typed input not read yet; whether a Ctrl-C was among it, so the view can still quit on one typed while it
+    /// waited.
+    @discardableResult
+    func flushInput() -> Bool
     func write(_ text: String)
     var size: (columns: Int, rows: Int) { get }
     /// The cursor's column, 1 at a line's start, asked of the terminal; `nil` when raw mode is off or no answer comes
@@ -113,9 +115,21 @@ final class SystemTerminal: TerminalDevice {
         calls.rawModeChanged(nil)
     }
 
-    func flushInput() {
+    /// Reads what is pending without waiting (at most `flushReadLimit` reads), then drops whatever is left.
+    @discardableResult
+    func flushInput() -> Bool {
+        var pending: [UInt8] = []
+        for _ in 0..<Self.flushReadLimit {
+            guard let bytes = calls.read(0) else { break }
+            pending += bytes
+        }
         calls.flushInput()
+        var decoder = KeyDecoder()
+        return decoder.feed(pending).contains(.controlC)
     }
+
+    /// Enough reads for anything typed during a wait; a larger paste is dropped unread.
+    private static let flushReadLimit = 256
 
     func write(_ text: String) {
         calls.write(text)

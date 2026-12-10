@@ -8,6 +8,8 @@ private final class FakeTerminal: TerminalDevice {
     var events: [String] = []
     var refusesRawMode = false
     var rows = 24
+    /// Whether a Ctrl-C was typed and not read yet: the next flush drops it and says so.
+    var typedControlC = false
     /// What the terminal answers when asked where the cursor is; only in raw mode, as the real one.
     var column: Int?
     private var isRaw = false
@@ -24,7 +26,11 @@ private final class FakeTerminal: TerminalDevice {
     }
 
     func restore() { events.append("restore") }
-    func flushInput() { events.append("flush") }
+    func flushInput() -> Bool {
+        events.append("flush")
+        defer { typedControlC = false }
+        return typedControlC
+    }
     func write(_ text: String) { events.append("write " + text) }
     var size: (columns: Int, rows: Int) { (80, rows) }
 }
@@ -154,6 +160,15 @@ struct EffectRunnerTests {
         link.answer = .success(AppLinkResponse(lid: lidReport(isOn: true)))
         await perform(.setLid(false), &state)
         #expect(state.message == StyledLine("Closed-Lid Mode is still on.", .error))
+    }
+
+    /// A Ctrl-C typed while the app answered quits the view.
+    @Test func aControlCTypedDuringALidRequestQuits() async throws {
+        var state = await loadedState()
+        link.answer = .success(AppLinkResponse(lid: lidReport(isOn: true)))
+        terminal.typedControlC = true
+        #expect(await perform(.setLid(true), &state) == EffectRunner.Outcome(dropsTypeAhead: true, quits: true))
+        #expect(await perform(.setLid(true), &state) == EffectRunner.Outcome(dropsTypeAhead: true, quits: false))
     }
 
     @Test func aFailedSwitchShowsTheMessageAndTheState() async throws {
@@ -559,6 +574,29 @@ struct EffectRunnerTests {
         #expect(Array(created.prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1-2"])
         #expect(links == ["work/c1"])
         #expect(launcher.launched.last == attachArguments("c1-2"))
+    }
+
+    /// A Ctrl-C typed while the session started quits the view instead of attaching; the chat keeps running there.
+    @Test func aControlCTypedDuringATmuxLaunchQuitsWithoutAttaching() async throws {
+        tmux.sessions = []
+        var state = await loadedState()
+        terminal.typedControlC = true
+        let outcome = await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
+        #expect(outcome == EffectRunner.Outcome(keepsTerminal: true, dropsTypeAhead: false, quits: true))
+        #expect(tmux.commands == ["list-sessions", "new-session"])
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events == ["flush"])
+    }
+
+    /// The same Ctrl-C after a refused launch: the message is set, and the view quits.
+    @Test func aControlCTypedBeforeARefusalQuits() async throws {
+        tmux.sessions = []
+        link.ensured = .failure(.appDidNotStart)
+        var state = await loadedState()
+        terminal.typedControlC = true
+        let outcome = await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
+        #expect(outcome == EffectRunner.Outcome(keepsTerminal: true, dropsTypeAhead: true, quits: true))
+        #expect(launcher.launched.isEmpty)
     }
 
     /// The link into another account is made once the app's server runs, before the session starts `claude`.

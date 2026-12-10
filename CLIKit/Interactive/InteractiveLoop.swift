@@ -189,10 +189,11 @@ final class InteractiveLoop {
                     reloadLid()
                     continue
                 }
-                if effect.runsClaude {
-                    // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read
-                    // with ⏎ and waiting for the rest of its sequence included.
-                    dropTypeAhead()
+                // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read with ⏎
+                // and waiting for the rest of its sequence included. A Ctrl-C among them still quits.
+                if effect.runsClaude, dropTypeAhead() {
+                    quit()
+                    return
                 }
                 if let notice = EffectRunner.notice(before: effect) {
                     // Starting the app can take seconds: the view says it is at work before it waits.
@@ -224,19 +225,25 @@ final class InteractiveLoop {
         // `claude` erased the frame; the next draw starts a new one (the runner has set the new height).
         drawn = nil
         // A launch refused after a wait: the keys read meanwhile were typed for the chat too (the runner has flushed
-        // the rest).
-        if outcome.dropsTypeAhead { dropTypeAhead() }
+        // the rest). A Ctrl-C typed during the wait, read or flushed, quits as it does anywhere.
+        let interrupted = outcome.dropsTypeAhead && dropTypeAhead()
         if !outcome.keepsTerminal {
             exitCode = 1
+            quit()
+        } else if outcome.quits || interrupted {
             quit()
         }
     }
 
-    /// Forgets the keys read and not handled yet, and any Escape waiting for the rest of its sequence.
-    private func dropTypeAhead() {
+    /// Forgets the keys read and not handled yet, and any Escape waiting for the rest of its sequence; whether a
+    /// Ctrl-C was among them.
+    @discardableResult
+    private func dropTypeAhead() -> Bool {
+        let hadControlC = keys.contains(.controlC)
         keys.removeAll()
         decoder = KeyDecoder()
         escapeGeneration += 1
+        return hadControlC
     }
 
     // MARK: Ticks, resizes and reloads
@@ -298,7 +305,7 @@ final class InteractiveLoop {
     /// runs is dropped. A reload asked for while a list is in flight (that list may have started before an effect
     /// changed the sessions) starts one more list as soon as the current one ends.
     private func reloadTmux() {
-        guard environment.currentTmux() != nil else { return }
+        guard !isFinished, environment.currentTmux() != nil else { return }
         guard !isLoadingTmux else {
             isTmuxReloadPending = true
             return
