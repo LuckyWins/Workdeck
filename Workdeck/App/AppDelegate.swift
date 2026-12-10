@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: ClaudeSessionStore(directory: SessionsDirectory.standard(), liveness: SystemProcessLiveness(), interrupts: TranscriptInterruptReader.standard()),
                 hooksConnector: SessionHooksConnector.standard(),
                 activator: WindowActivator(workspace: SystemWorkspace(), vscodeWorkspaces: WorkdeckPaths.standard().supportDirectory.appending(path: "vscode")),
+                tmux: workdeckTmux,
                 sleepPreventer: PowerAssertionSleepPreventer(),
                 makeHooksConnector: { SessionHooksConnector.forInstance($0) },
                 mainSettingsURL: ClaudeSettingsFile.standard().url
@@ -86,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: ClaudeSessionStore(directory: SessionsDirectory.codex(), liveness: SystemProcessLiveness(), agent: .codex, oneSessionPerProcess: false),
             hooksConnector: CodexHooksConnector.standard(),
             activator: WindowActivator(workspace: SystemWorkspace()),
+            tmux: workdeckTmux,
             sleepPreventer: PowerAssertionSleepPreventer(),
             notch: notch.settings
         ),

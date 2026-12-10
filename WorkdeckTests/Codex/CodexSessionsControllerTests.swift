@@ -11,9 +11,9 @@ struct CodexSessionsControllerTests {
     let liveness = FakeLiveness()
     let notch = NotchSettings(defaults: makeTestDefaults())
 
-    private func makeController() -> CodexSessionsController {
+    private func makeController(tmux: (any WorkdeckTmuxing)? = nil) -> CodexSessionsController {
         let store = ClaudeSessionStore(directory: directory, liveness: liveness, agent: .codex, oneSessionPerProcess: false) { fixedNow.addingTimeInterval(30) }
-        let controller = CodexSessionsController(store: store, hooksConnector: hooks, activator: activator, sleepPreventer: sleepPreventer, notch: notch, frontmostBundleID: { nil })
+        let controller = CodexSessionsController(store: store, hooksConnector: hooks, activator: activator, tmux: tmux, sleepPreventer: sleepPreventer, notch: notch, frontmostBundleID: { nil })
         controller.isEnabled = { true }
         return controller
     }
@@ -55,6 +55,41 @@ struct CodexSessionsControllerTests {
         controller.activateSession(id: "c1")
         controller.activateProject(named: "elsewhere")
         #expect(activator.activated == ["c1"])
+    }
+
+    @Test func aCodexSessionInTmuxAttaches() async {
+        hooks.status = .connected
+        working("c1", project: "docs")
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["c1": "workdeck-c1"]
+        let controller = makeController(tmux: tmux)
+        controller.start()
+        controller.activateSession(id: "c1")
+        await controller.openTask?.value
+        #expect(tmux.refreshes == 1)
+        #expect(tmux.attached == ["workdeck-c1"])
+        #expect(activator.activated.isEmpty)
+        controller.activateProject(named: "docs")
+        await controller.openTask?.value
+        #expect(tmux.attached == ["workdeck-c1", "workdeck-c1"])
+        #expect(activator.activated.isEmpty)
+    }
+
+    @Test func aCodexSessionOutsideTmuxOrWithAGoneOneActivatesItsWindow() async {
+        hooks.status = .connected
+        working("c1", project: "docs")
+        let tmux = FakeWorkdeckTmux()
+        let controller = makeController(tmux: tmux)
+        controller.start()
+        controller.activateSession(id: "c1")
+        await controller.openTask?.value
+        #expect(tmux.attached.isEmpty)
+        tmux.names = ["c1": "workdeck-c1"]
+        tmux.attachResult = false
+        controller.activateSession(id: "c1")
+        await controller.openTask?.value
+        #expect(tmux.attached == ["workdeck-c1"])
+        #expect(activator.activated == ["c1", "c1"])
     }
 
     @Test func keepAwakeFollowsTheSharedSetting() {

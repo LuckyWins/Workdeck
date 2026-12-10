@@ -19,6 +19,9 @@ final class CodexSessionsController {
 
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
+    @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
+    /// The last click's work, for tests to await.
+    @ObservationIgnored private(set) var openTask: Task<Void, Never>?
     @ObservationIgnored private let sleepPreventer: any SleepPreventing
     @ObservationIgnored private let notch: NotchSettings
     @ObservationIgnored private let frontmostBundleID: @MainActor () -> String?
@@ -29,6 +32,7 @@ final class CodexSessionsController {
         store: ClaudeSessionStore,
         hooksConnector: any SessionHooksConnecting,
         activator: any WindowActivating,
+        tmux: (any WorkdeckTmuxing)? = nil,
         sleepPreventer: any SleepPreventing,
         notch: NotchSettings,
         frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
@@ -36,6 +40,7 @@ final class CodexSessionsController {
         self.store = store
         self.hooksConnector = hooksConnector
         self.activator = activator
+        self.tmux = tmux
         self.sleepPreventer = sleepPreventer
         self.notch = notch
         self.frontmostBundleID = frontmostBundleID
@@ -107,12 +112,22 @@ final class CodexSessionsController {
 
     func activateSession(id: String) {
         guard let session = store.sessions.first(where: { $0.id == id }) else { return }
-        activator.activate(session)
+        open(session)
     }
 
     func activateProject(named name: String) {
         guard let session = store.sessions.first(where: { $0.projectName == name }) else { return }
-        activator.activate(session)
+        open(session)
+    }
+
+    /// A chat in Workdeck's tmux is attached to; any other has its window brought forward.
+    private func open(_ session: ClaudeSession) {
+        guard let tmux else {
+            activator.activate(session)
+            return
+        }
+        let activator = activator
+        openTask = Task { await SessionOpening.open(session, tmux: tmux, activator: activator) }
     }
 
     /// Holds a power assertion while a connected Codex session works, if the shared setting is on.

@@ -32,6 +32,9 @@ final class ClaudeSessionsController {
 
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
+    @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
+    /// The last click's work, for tests to await.
+    @ObservationIgnored private(set) var openTask: Task<Void, Never>?
     @ObservationIgnored private let sleepPreventer: any SleepPreventing
     @ObservationIgnored private let frontmostBundleID: @MainActor () -> String?
     @ObservationIgnored private var previousSessions: [ClaudeSession] = []
@@ -46,6 +49,7 @@ final class ClaudeSessionsController {
         store: ClaudeSessionStore,
         hooksConnector: any SessionHooksConnecting,
         activator: any WindowActivating,
+        tmux: (any WorkdeckTmuxing)? = nil,
         sleepPreventer: any SleepPreventing,
         frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
         makeHooksConnector: ((ClaudeInstance) -> any SessionHooksConnecting)? = nil,
@@ -55,6 +59,7 @@ final class ClaudeSessionsController {
         self.store = store
         self.hooksConnector = hooksConnector
         self.activator = activator
+        self.tmux = tmux
         self.sleepPreventer = sleepPreventer
         self.frontmostBundleID = frontmostBundleID
         self.makeHooksConnector = makeHooksConnector
@@ -328,13 +333,23 @@ final class ClaudeSessionsController {
 
     func activateSession(id: String) {
         guard let session = store.sessions.first(where: { $0.id == id }) else { return }
-        activator.activate(session)
+        open(session)
     }
 
     /// Session alerts know only the project; sessions in one project share its window.
     func activateProject(named name: String) {
         guard let session = store.sessions.first(where: { $0.projectName == name }) else { return }
-        activator.activate(session)
+        open(session)
+    }
+
+    /// A chat in Workdeck's tmux is attached to; any other has its window brought forward.
+    private func open(_ session: ClaudeSession) {
+        guard let tmux else {
+            activator.activate(session)
+            return
+        }
+        let activator = activator
+        openTask = Task { await SessionOpening.open(session, tmux: tmux, activator: activator) }
     }
 
     /// Holds the power assertion while a connected session works, if the setting is on.
