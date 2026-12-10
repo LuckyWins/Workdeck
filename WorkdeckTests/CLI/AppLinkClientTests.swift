@@ -131,7 +131,8 @@ struct AppLinkClientTests {
     }
 
     @Test func noSocketIsNotRunning() async {
-        let result = client(URL(fileURLWithPath: "/tmp/wd-none-\(UUID().uuidString.prefix(6))")).send(.lidStatus, timeout: .seconds(1))
+        let result = await send(client(URL(fileURLWithPath: "/tmp/wd-none-\(UUID().uuidString.prefix(6))")), .lidStatus,
+                                timeout: .seconds(1))
         #expect(result == .failure(.notRunning))
     }
 
@@ -324,7 +325,7 @@ struct AppLinkClientTests {
         #expect(opened.urls.count == 1)
     }
 
-    @Test func theAppBundleIsTheFirstAppFolderOfTheExecutable() async {
+    @Test func theAppBundleIsTheFirstAppFolderOfTheExecutable() {
         let executable = URL(fileURLWithPath: "/Applications/Workdeck.app/Contents/Helpers/workdeck")
         #expect(CLIEnvironment.appBundle(ofExecutable: executable)?.lastPathComponent == "Workdeck.app")
         #expect(CLIEnvironment.appBundle(ofExecutable: URL(fileURLWithPath: "/usr/local/bin/workdeck")) == nil)

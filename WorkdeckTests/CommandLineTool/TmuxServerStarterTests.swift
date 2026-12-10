@@ -158,6 +158,26 @@ struct SystemProgramRunnerTests {
         #expect(ContinuousClock.now - started < .seconds(3))
     }
 
+    /// A program that ignores SIGTERM is killed after the second wait, and reaped: nothing of it is left.
+    @Test(arguments: [false, true]) func aProgramThatIgnoresSigtermIsKilledAndReaped(disclaims: Bool) throws {
+        let folder = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // `exec` keeps the shell's process, so the PID written is the one that ignores SIGTERM and sleeps.
+        let script = #"echo $$ > "$0.pid"; trap '' TERM; exec /bin/sleep 5"#
+        let started = ContinuousClock.now
+        let runner = SystemProgramRunner(timeout: .milliseconds(200), disclaimsResponsibility: disclaims)
+        #expect(runner.run(["/bin/sh", "-c", script, folder.appending(path: "child").path], environment: [:]) == nil)
+        #expect(ContinuousClock.now - started < .seconds(3))
+        let pid = try #require(Int32(try String(contentsOf: folder.appending(path: "child.pid"), encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines)))
+        // Reaped off the runner's thread: `kill(pid, 0)` finds a zombie too, so ESRCH means it is gone entirely.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while !(kill(pid, 0) == -1 && errno == ESRCH), ContinuousClock.now < deadline {
+            usleep(10_000)
+        }
+        #expect(kill(pid, 0) == -1 && errno == ESRCH)
+    }
+
     /// The given environment only, `arguments[0]` the executable, and nothing on standard input.
     @Test func environmentArgumentsAndInput() {
         let runner = SystemProgramRunner()
