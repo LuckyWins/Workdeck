@@ -87,6 +87,14 @@ struct CLIResumeTests {
         #expect(FileManager.default.fileExists(atPath: work.projectsDirectory.appending(path: "-project/c1.jsonl").path))
     }
 
+    /// Account names are lowercase, so `--as Work` is `work`; a refusal names the account as it was typed.
+    @Test func asIgnoresCaseAndRefusalsKeepTheTypedName() async {
+        _ = await resume("c1", as: "Work")
+        #expect(FileManager.default.fileExists(atPath: work.projectsDirectory.appending(path: "-project/c1.jsonl").path))
+        let result = await resume("c1", as: "Wrok")
+        #expect(result.err == "No account named \"Wrok\". Accounts: main, work.\n")
+    }
+
     @Test func linkConflictPrintsTheWindowsMessage() async throws {
         try writeTranscript("c1", in: work, age: 3600)
         let result = await resume("c1", as: "work")

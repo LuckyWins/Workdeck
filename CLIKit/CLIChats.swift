@@ -9,7 +9,7 @@ enum CLIChats {
         let links = ChatLinkStore(defaults: environment.appDefaults).links
         let scanned = await ChatIndex().scan(instances, links: links)
         let now = environment.now()
-        let chats = filtered(scanned, all: all, account: account, now: now)
+        let chats = filtered(scanned, all: all, account: account.map(CLIResult.accountName), now: now)
         guard !chats.isEmpty else {
             let text = all ? "No chats.\n" : "No chats in the last 30 days.\n"
             return CLIResult(out: text, err: "", code: 0)

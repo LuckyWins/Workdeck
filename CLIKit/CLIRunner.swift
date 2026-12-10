@@ -6,9 +6,14 @@ nonisolated struct CLIResult: Equatable, Sendable {
     var err: String
     var code: Int32
 
-    /// `noAccount(name, in: instances)`, or `nil` when an instance has the name.
+    /// The account a typed name means: account names are lowercase (`InstanceNameError.check`), so `Work` is `work`.
+    static func accountName(_ typed: String) -> String {
+        typed.lowercased()
+    }
+
+    /// `noAccount(name, in: instances)` naming it as typed, or `nil` when an instance has the name (case ignored).
     static func unknownAccount(_ name: String, in instances: [ClaudeInstance]) -> CLIResult? {
-        instances.contains { $0.name == name } ? nil : noAccount(name, in: instances)
+        instances.contains { $0.name == accountName(name) } ? nil : noAccount(name, in: instances)
     }
 
     /// `No account named "x". Accounts: main, work.` on stderr with 1, the names sanitized.

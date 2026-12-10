@@ -54,10 +54,10 @@ struct CLICommandTests {
         #expect(CLICommand.parse(["new", "~/p", "--here"]) == .success(.new(folder: "~/p", account: nil)))
     }
 
-    @Test func accountNamesIgnoreCase() {
-        #expect(CLICommand.parse(["resume", "abc", "--as", "Work"]) == .success(.resume(id: "abc", account: "work", force: false)))
-        #expect(CLICommand.parse(["new", "~/p", "--as", "MAIN"]) == .success(.new(folder: "~/p", account: "main")))
-        #expect(CLICommand.parse(["chats", "--account", "Personal"]) == .success(.chats(all: false, account: "personal")))
+    /// The name is kept as typed, so a refusal can name it that way; the lookup ignores case.
+    @Test func accountNamesAreKeptAsTyped() {
+        #expect(CLICommand.parse(["resume", "abc", "--as", "Work"]) == .success(.resume(id: "abc", account: "Work", force: false)))
+        #expect(CLICommand.parse(["chats", "--account", "Personal"]) == .success(.chats(all: false, account: "Personal")))
     }
 
     @Test func resumeAndNewUsageErrors() {

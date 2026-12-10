@@ -10,7 +10,8 @@ enum CLIResume {
         let chats = await ChatIndex().scan(instances, links: links.links)
         guard let chat = chats.first(where: { $0.id == id }) else { return refusal("No chat with ID \"\(id)\".") }
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
-        let targetName = account ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
+        let targetName = account.map(CLIResult.accountName)
+            ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
         if !force, let session = CLISessions.live(in: environment).first(where: { $0.id == chat.id }) {
@@ -30,7 +31,7 @@ enum CLIResume {
         let url = resolved(folder, home: environment.home)
         let targetName: String
         if let account {
-            targetName = account
+            targetName = CLIResult.accountName(account)
         } else {
             let links = ChatLinkStore(defaults: environment.appDefaults).links
             targetName = await defaultAccount(for: url, data: accounts(instances, environment: environment), links: links)

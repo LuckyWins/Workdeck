@@ -89,6 +89,13 @@ struct CLIChatsTests {
         let result = await CLIChats.run(all: false, account: "nope", environment: .test())
         #expect(result.code == 1)
         #expect(result.err == "No account named \"nope\". Accounts: main.\n")
+        #expect(await CLIChats.run(all: false, account: "Nope", environment: .test()).err.contains("\"Nope\""))
+    }
+
+    @MainActor
+    @Test func accountIgnoresCase() async {
+        let result = await CLIChats.run(all: false, account: "MAIN", environment: .test())
+        #expect(result == CLIResult(out: "No chats in the last 30 days.\n", err: "", code: 0))
     }
 
     @MainActor
