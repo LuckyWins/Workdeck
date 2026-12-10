@@ -14,7 +14,7 @@ It downloads the latest version into Applications, checks it is signed by Workde
 
 The first time you turn on Closed-Lid Mode, macOS asks you to approve Workdeck's helper: click **Open System Settings…** in the popover and allow Workdeck in **General → Login Items & Extensions**. See [Closed-Lid Mode](closed-lid-mode.md#first-run).
 
-The installer also links the `workdeck` command into `~/.local/bin` (see [The workdeck Command](cli.md)). If `~/.local/bin` is not on your `PATH`, it prints the line to add to `~/.zshrc`; tmux is only needed for later features, and it says so when it is missing.
+The installer also links the `workdeck` command into `~/.local/bin` (see [The workdeck Command](cli.md)). If `~/.local/bin` is not on your `PATH`, it prints the line to add to `~/.zshrc`; tmux keeps chats running when SSH drops, and it says so when it is missing.
 
 ## Updates
 

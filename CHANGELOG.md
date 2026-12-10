@@ -5,7 +5,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 ## Unreleased
 
 ### New
-- The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH, and continues a chat on any account. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
+- The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
 
 ### Improved
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.

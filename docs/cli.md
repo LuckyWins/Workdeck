@@ -2,9 +2,7 @@
 
 `workdeck` shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH. It reads the files Workdeck and your agents already write, so it needs the app installed, with Claude Code connected in Settings (status line and session hooks).
 
-[Install](#install-and-path) · [The interactive view](#the-interactive-view) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
-
-Coming later: chats that keep running in tmux after an SSH disconnect, `/lid` for Closed-Lid Mode, and attaching to a live session.
+[Install](#install-and-path) · [The interactive view](#the-interactive-view) · [Running in tmux](#running-in-tmux) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
 
 ## Install and PATH
 
@@ -53,7 +51,7 @@ Press ⏎ on a chat to continue it in this terminal with the project's Default A
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on or off after a question; Esc leaves), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -69,7 +67,19 @@ Type `/` for the commands: `/chats` (every chat by project, with a filter you ty
 
 The view fits any window: at 10 rows or 50 columns it drops the least important parts, and it redraws when you resize the window. Ctrl-C, `/exit`, a `kill`, and a dropped SSH connection all give the terminal back as it was.
 
-Until tmux support arrives, `claude` runs in the terminal you opened the view in. If an SSH connection drops, that `claude` ends with it. Its chat is saved, and `workdeck resume ID` continues it after you reconnect.
+## Running in tmux
+
+A chat you start or continue from the view, or with `resume` and `new`, runs in Workdeck's own tmux server, so it keeps running when an SSH connection drops. The view attaches you to it; press **Ctrl-\** to detach and get Home back while the chat goes on. Home lists it under Live, and ⏎ on it attaches again. `workdeck attach ID` does the same from the command line. Workdeck's tmux is separate from yours: it does not read your `~/.tmux.conf` and never touches your own sessions.
+
+Over SSH a `claude` started in the SSH login is not logged in: macOS keeps the Keychain and some protected folders closed to SSH logins. That is why chats over SSH always run in Workdeck's tmux, which the app starts in your Mac's login session. If the app is not running, the command starts it with `open -g` (no window comes to the front). If nobody is logged in at the Mac's screen, it says so and asks you to log in there first.
+
+`--here` (and the question the view asks before running a chat in this terminal) skips tmux. Over SSH it warns that `claude` may not find its login: run `security unlock-keychain` first, and turn on **Allow full disk access for remote users** in System Settings → General → Sharing → Remote Login if the folder is protected. If a connection drops, the `claude` run here ends with it; its chat is saved, and `workdeck resume ID` continues it.
+
+When tmux is missing, the view says so and `i` installs it with Homebrew (the Run here question is offered meanwhile).
+
+### The app link
+
+To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly four requests: the state of Closed-Lid Mode, turning it on, turning it off, and starting Workdeck's tmux server. Nothing else, no files, no chat content, no shell commands.
 
 ## Commands
 
@@ -141,9 +151,32 @@ workdeck resume ID [--as NAME] [--here] [--force]
 workdeck new FOLDER [--as NAME] [--here]
 ```
 
-`resume` continues a chat in this terminal with the project's Default Account, or with `--as NAME` (the chat is linked into that account first, as in the Chats window). A chat that a live session has open is refused unless you pass `--force`. `new` starts a chat in FOLDER, with the Default Account of the project that last ran there, else `main`. `--here` is accepted and changes nothing yet. The exit code is `claude`'s; 1 when a command is refused, 2 for wrong usage.
+`resume` continues a chat in this terminal with the project's Default Account, or with `--as NAME` (the chat is linked into that account first, as in the Chats window). A chat that a live session has open is refused unless you pass `--force`. `new` starts a chat in FOLDER, with the Default Account of the project that last ran there, else `main`. `--here` runs `claude` in this terminal instead of tmux. In tmux the command returns when you detach or the chat ends; otherwise the exit code is `claude`'s; 1 when a command is refused, 2 for wrong usage.
 
 A window that is not running says `starts with your next message`. Names from your accounts and projects are printed without control characters, so a strange name cannot move the cursor or recolor your terminal.
+
+### workdeck attach
+
+```bash
+workdeck attach ID
+```
+
+Attaches this terminal to a chat running in Workdeck's tmux. Ctrl-\ detaches. Exit 1 when no such chat runs there.
+
+### workdeck lid
+
+```bash
+workdeck lid [on|off|status] [--yes]
+```
+
+Closed-Lid Mode from the terminal, as in the popover. `status` (the default) prints whether it is on, the power source and the heat. `on` and `off` ask first; without `--yes` they print the question and exit 1 with nothing changed. Turning it off while the lid is closed makes the Mac sleep at once and drops an SSH connection.
+
+```
+Closed-Lid Mode
+● On · stays on after restarts until you turn it off
+Power   power adapter
+Heat    normal
+```
 
 ## Where the data comes from
 

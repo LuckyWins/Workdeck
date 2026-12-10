@@ -141,6 +141,10 @@ Watch the event files with `ls -la ~/Library/Application\ Support/Workdeck/sessi
 | C12 | Copy an MCP server | Instances window → MCP, click `+ Add` for a server that `main` has with an `env` value, Confirm. Then run `CLAUDE_CONFIG_DIR=$HOME/.claude-personal claude mcp list`. | Rows and the review show the server's `env` values as `•••`, never the secret. Terminal runs `claude mcp add-json` for personal and the server is in `claude mcp list` there; `~/.claude-personal/.claude.json` is changed by Claude Code, and the temporary script is gone. The window shows `●` for it in the personal column. |
 | C13 | Turn a skill off and on | Instances window → Skills, click personal's `●` of a test skill → Turn Off in personal, read the sheet, Confirm; then Turn On in personal. | The sheet shows the `settings.json` diff adding `"<skill>": "off"` under `skillOverrides`; after Confirm the cell says `off`, `~/.claude-personal/settings.json.workdeck-backup` holds the previous file, and `/skills` in a new `claude-personal` session no longer lists it. Turn On removes the entry (and `skillOverrides` when it is empty) and the skill is back. |
 | C14 | Remove a skill | Click the test skill's cell in personal → Remove from personal…, Confirm. | The sheet says the skill moves to Workdeck's Replaced folder; Confirm is red. `~/.claude-personal/skills/<skill>` is gone and is under `~/Library/Application Support/Workdeck/Replaced/personal/<date>/skills/<skill>`. |
+| C21 | Chat in tmux | Fixture home and stub `claude`: continue a fixture chat from the view. Ctrl-\; look at Live; ⏎ on the session. | The stub's output is inside Workdeck's tmux session; Ctrl-\ brings Home back with the chat still running; the session shows in Live and ⏎ attaches. Kill the session afterwards, never the server. |
+| C22 | tmux missing | On the Mac mini before tmux is installed: `workdeck`, continue a chat, press `i`. | The warning, `i` installing with Homebrew, the Run here question with its SSH lines (`security unlock-keychain`). |
+| C23 | `/lid` | `/lid` in the view, then Esc. | The real state, power and heat show; Esc leaves without changing anything (never press ⏎ on it). |
+| C24 | `lid` command | `workdeck lid status`; `workdeck lid off` without `--yes`. | The state prints; `off` prints the question and `Run workdeck lid off --yes`, exit 1, nothing changed. |
 | C15 | Disable, enable and uninstall a plugin | Plugins tab: Disable in personal, then Enable in personal, then Uninstall from personal…, Confirm each. | Terminal runs `CLAUDE_CONFIG_DIR=… claude plugin disable|enable <plugin> --scope user` and `… uninstall <plugin> --scope user --keep-data`; the cell follows (`off`, `●`, `+ Install`) and `~/.claude-personal/plugins/data/<id>/` is still there. |
 | C16 | Remove an MCP server | MCP tab: a server personal has → Remove from personal…, Confirm; then `CLAUDE_CONFIG_DIR=$HOME/.claude-personal claude mcp list`. | Terminal runs `claude mcp remove <name> --scope user` for personal; the list no longer has it and the cell says `+ Add`. |
 
@@ -251,6 +255,15 @@ C9–C14 can run without SSH and without touching real chats: set `HOME` and `WO
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
+
+### 2026-12-10 — build of `9fc1a14`, macOS 27.0.1, MacBook Pro — Closed-Lid Mode from the terminal, local pseudo-terminal (Python `pty`, `NO_COLOR`, the installed command), read-only
+
+C21 is left to the manual checks (the tmux server runs with the app's environment, so a fixture chat there would start the real `claude`); C22 is checked on the Mac mini.
+
+| # | Result | Notes |
+|---|---|---|
+| C23 | ✅ Pass | `/lid` + ⏎ on the command menu showed `Asking Workdeck…`, then `● On · stays on after restarts until you turn it off`, `Power power adapter`, `Heat normal` and `⏎ turn off · esc back`; Esc returned to Home, and the process ended on Ctrl-C. ⏎ was never pressed on the lid screen. |
+| C24 | ✅ Pass | `workdeck lid status` printed the same state, exit 0. `workdeck lid off` without `--yes` printed `Turn off Closed-Lid Mode?`, the sleep warning and `Run workdeck lid off --yes to turn it off.`, exit 1; `lid status` afterwards still On. |
 
 ### 2026-12-10 — build of `bf31636`, macOS 27.0.1, MacBook Pro — job control in a local pseudo-terminal (`/usr/bin/expect`; a scratch driver around `HereLauncher` and `SystemTerminal` with a stub instead of `claude`), the view through `/Applications`
 

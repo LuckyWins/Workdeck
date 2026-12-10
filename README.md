@@ -22,7 +22,7 @@ A minimal macOS menu bar toolbox for developers. Native SwiftUI, no account, no 
 - 🔔 **Alerts that come to you** — a session that finished or waits for a permission, a limit running low; click to jump to its window. [More](docs/claude-code.md#sessions)
 - 👥 **Out of limit? Switch accounts** — run a second Claude Code account and carry a chat on to it in one click. [More](docs/claude-code.md#instances-and-chats)
 - 💻 **Close the lid, the work goes on** — Closed-Lid Mode keeps the Mac awake with the lid closed: agents, builds and SSH finish while you're away. [More](docs/closed-lid-mode.md)
-- ⌨️ **In the terminal too** — `workdeck` in a terminal shows your chats, sessions and limits and continues a chat on any account, also over SSH. [More](docs/cli.md)
+- ⌨️ **In the terminal too** — `workdeck` in a terminal shows your chats, sessions and limits, continues a chat on any account, and keeps it running in tmux when SSH drops. [More](docs/cli.md)
 - 📝 **Quick notes to Reminders** — tap the right Option key, type, press Return; `#` picks a project, a date sets a reminder, ⌘↩ gives the note to Claude Code or Codex. [More](docs/quick-notes.md)
 - 📅 **Your week at a glance** — a recap on the first unlock of each week, and half a year of work in Statistics. [More](docs/claude-code.md#weekly-recap-and-statistics)
 - 🔀 **Every account, set up alike** — see which skills, MCP servers, plugins and `CLAUDE.md` each account has, and copy what's missing. [More](docs/claude-code.md#instances-window)
