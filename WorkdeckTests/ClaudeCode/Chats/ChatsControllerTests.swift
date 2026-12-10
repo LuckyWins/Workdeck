@@ -509,9 +509,15 @@ struct ChatsControllerTests {
         // A session that has just ended: the panes are listed again, so the row offers Terminal; nothing else opens.
         clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
         tmux.attachResult = false
-        await controller.attach(inTmux)
+        #expect(await controller.attach(inTmux) == false)
         #expect(tmux.attached == ["c1", "c1"])
         #expect(tmux.refreshes == 2)
+        // The row's next click right away is a new request, not the second half of a double click.
+        await controller.attach(inTmux)
+        #expect(tmux.attached == ["c1", "c1", "c1"])
+        tmux.names = [:]
+        await controller.continueChat(inTmux, in: try #require(controller.instances.instances.last))
+        #expect(controller.pendingContinue?.inTmux == false)
         #expect(launcher.commands.isEmpty)
         #expect(tmux.runs.isEmpty)
     }
@@ -558,6 +564,70 @@ struct ChatsControllerTests {
         #expect(controller.chats.first?.linkedInto == ["work"])
         #expect(launcher.commands.isEmpty)
         #expect(!tmux.runs.contains { "\($0)".contains("Secret") })
+    }
+
+    @Test func aChatInTmuxContinuesWithAnotherAccountFromItsMenu() async throws {
+        try makeChat("c1")
+        try makeChat("c2", modified: fixedNow.addingTimeInterval(-60))
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["c1": "c1"]
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux, settings: tmuxSetting(false))
+        let chat = try #require(controller.chats.first { $0.id == "c1" })
+        let work = try #require(controller.instances.instances.last)
+        // Attach takes Terminal's place, so the menu offers the accounts.
+        #expect(controller.canContinueWithAnotherAccount(chat))
+        #expect(!controller.canContinueWithAnotherAccount(try #require(controller.chats.first { $0.id == "c2" })))
+        await controller.continueChat(chat, in: work)
+        #expect(controller.pendingContinue?.inTmux == true)
+        // Cancel.
+        controller.pendingContinue = nil
+        #expect(launcher.commands.isEmpty)
+        #expect(tmux.attached.isEmpty)
+        // Continue Anyway, with the switch off: plain Terminal, linked first.
+        await controller.continueChat(chat, in: work)
+        let pending = try #require(controller.pendingContinue)
+        controller.pendingContinue = nil
+        await controller.confirm(pending)
+        #expect(launcher.commands == [try #require(ShellCommand.claude(work, in: project, resuming: "c1"))])
+        #expect(controller.chats.first { $0.id == "c1" }?.linkedInto == ["work"])
+        #expect(tmux.runs.isEmpty)
+        // With one account there is no other to continue with.
+        controller.instances.remove(work)
+        #expect(!controller.canContinueWithAnotherAccount(chat))
+    }
+
+    @Test func attachToItContinuesAChatWhoseSessionHasEnded() async throws {
+        try makeChat()
+        var clock = fixedNow
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["c1": "c1"]
+        let launcher = FakeTerminalLauncher()
+        let controller = await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(try #require(controller.chats.first), in: work)
+        let pending = try #require(controller.pendingContinue)
+        #expect(pending.inTmux)
+        // Still running: Attach to It attaches, after listing the panes again.
+        await controller.attachOrContinue(pending)
+        #expect(controller.pendingContinue == nil)
+        #expect(tmux.refreshes == 1)
+        #expect(tmux.attached == ["c1"])
+        // Still running, but Terminal did not open: nothing is continued beside it.
+        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
+        tmux.attachResult = false
+        await controller.attachOrContinue(pending)
+        #expect(tmux.attached == ["c1", "c1"])
+        #expect(tmux.runs.isEmpty)
+        #expect(launcher.commands.isEmpty)
+        // Ended since the alert opened: the chat is no longer open, so it continues as Continue Anyway would.
+        tmux.names = [:]
+        await controller.attachOrContinue(pending)
+        #expect(tmux.attached == ["c1", "c1"])
+        #expect(tmux.runs == [.init(command: try #require(ShellCommand.claude(work, in: project, resuming: "c1", trueColorInTmux: true)), baseName: "c1", directory: project)])
+        #expect(tmux.started == ["c1"])
+        #expect(controller.chats.first?.linkedInto == ["work"])
+        #expect(launcher.commands.isEmpty)
     }
 
     @Test func aChatOpenElsewhereKeepsTheTwoButtonAlert() async throws {

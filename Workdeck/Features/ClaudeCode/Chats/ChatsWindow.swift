@@ -52,7 +52,7 @@ struct ChatsWindow: View {
                 presenting: controller.pendingContinue
             ) { pending in
                 if pending.inTmux {
-                    Button("Attach to It") { Task { await controller.attach(pending.chat) } }
+                    Button("Attach to It") { Task { await controller.attachOrContinue(pending) } }
                 }
                 Button("Continue Anyway") { Task { await controller.confirm(pending) } }
                 Button("Cancel", role: .cancel) { controller.pendingContinue = nil }
@@ -172,6 +172,8 @@ private struct ChatRow: View {
                 if inTmux {
                     Button("Attach") { Task { await controller.attach(chat) } }
                         .help("Attach to it in Terminal")
+                        // Continue with Another Account… in the menu chooses here.
+                        .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) { chooser(.terminal) }
                 } else {
                     Button("Terminal") { open(.terminal, on: account) }
                         .disabled(!canOpen)
@@ -184,9 +186,9 @@ private struct ChatRow: View {
                         .help(account.map { "Open in VS Code as \($0.name)" } ?? "Open in VS Code as…")
                         .popover(isPresented: chooserBinding(.vscode), arrowEdge: .bottom) { chooser(.vscode) }
                 }
-                if hasLinkActions {
+                if hasMenuActions {
                     Menu {
-                        linkActions
+                        menuActions
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -199,7 +201,11 @@ private struct ChatRow: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
-        .contextMenu { linkActions }
+        .contextMenu { menuActions }
+        // The Terminal chooser hangs from Terminal or Attach; when one replaces the other it is closed.
+        .onChange(of: inTmux) {
+            if choosing == .terminal { choosing = nil }
+        }
         .help(canOpen ? "" : "The project folder is gone.")
         .alert(
             "Unlink from \(unlinking?.name ?? "")?",
@@ -238,7 +244,21 @@ private struct ChatRow: View {
         }
     }
 
-    /// The `…` and context menus manage links; opening is on the Terminal and VS Code buttons.
+    /// The `…` and context menus: continuing a chat in Workdeck's tmux with an account (its Attach button takes the
+    /// place of Terminal), and links.
+    @ViewBuilder
+    private var menuActions: some View {
+        if controller.canContinueWithAnotherAccount(chat) {
+            Button("Continue with Another Account…") { choosing = .terminal }
+                .disabled(!controller.projectExists(chat))
+            if hasLinkActions {
+                Divider()
+            }
+        }
+        linkActions
+    }
+
+    /// Opening is on the Terminal, Attach and VS Code buttons.
     @ViewBuilder
     private var linkActions: some View {
         ForEach(controller.linkTargets(for: chat)) { target in
@@ -261,6 +281,10 @@ private struct ChatRow: View {
 
     private var hasLinkActions: Bool {
         !controller.linkTargets(for: chat).isEmpty || !controller.linkedInstances(of: chat).isEmpty
+    }
+
+    private var hasMenuActions: Bool {
+        hasLinkActions || controller.canContinueWithAnotherAccount(chat)
     }
 
 }

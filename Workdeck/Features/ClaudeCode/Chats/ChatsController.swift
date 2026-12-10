@@ -256,17 +256,40 @@ final class ChatsController {
     }
 
     /// Brings the chat in Workdeck's tmux forward: the Terminal tab attached to it, else a new Terminal window
-    /// attaching to it. A session that has just ended is dropped from the list, so the row offers Terminal again.
-    func attach(_ chat: ChatSummary) async {
-        guard let tmux, let name = tmuxName(of: chat), !isRepeatOpen(chat.id) else { return }
+    /// attaching to it. A session that has just ended is dropped from the list, so the row offers Terminal again, and
+    /// a click there right away is not taken for a double click. `false` when nothing was attached.
+    @discardableResult
+    func attach(_ chat: ChatSummary) async -> Bool {
+        guard let tmux, let name = tmuxName(of: chat), !isRepeatOpen(chat.id) else { return false }
         lastOpen = (chat.id, now())
         opening.insert(chat.id)
         defer { opening.remove(chat.id) }
-        if await tmux.attach(name: name) {
-            WorkdeckLog.chats.notice("Attached to chat \(chat.id.prefix(8), privacy: .public) in Workdeck's tmux")
-        } else {
+        guard await tmux.attach(name: name) else {
+            lastOpen = nil
             await tmux.refresh()
+            return false
         }
+        WorkdeckLog.chats.notice("Attached to chat \(chat.id.prefix(8), privacy: .public) in Workdeck's tmux")
+        return true
+    }
+
+    /// Attach to It in the open-chat alert. A tmux session that has ended since the alert opened no longer holds the
+    /// chat, so the chat continues as Continue Anyway would continue it; one still running is never continued beside.
+    func attachOrContinue(_ pending: PendingContinue) async {
+        pendingContinue = nil
+        await refreshTmux()
+        if tmuxName(of: pending.chat) != nil {
+            if await attach(pending.chat) { return }
+            // Still listed: it runs, though Terminal did not open; continuing beside it would add a second writer.
+            if tmuxName(of: pending.chat) != nil { return }
+        }
+        await perform(pending.chat, in: pending.target, destination: pending.destination)
+    }
+
+    /// A chat in Workdeck's tmux offers Attach in place of Terminal; continuing it with an account goes through its
+    /// menu and asks first (CLI spec §6.1).
+    func canContinueWithAnotherAccount(_ chat: ChatSummary) -> Bool {
+        instances.instances.count > 1 && tmuxName(of: chat) != nil
     }
 
     func owner(of chat: ChatSummary) -> ClaudeInstance? {
