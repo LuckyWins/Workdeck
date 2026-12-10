@@ -21,6 +21,16 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var chatsScanned = true
     /// The tmux binary (`CLIEnvironment.tmux`); `nil` when tmux is not installed.
     var tmux: URL?
+    /// The names (chat IDs) of the sessions in Workdeck's tmux (`TmuxRunner.sessions`); empty when tmux is missing or
+    /// no server runs.
+    var tmuxSessions: Set<String> = []
+    /// Whether the view runs over SSH (`CLIEnvironment.isSSH`).
+    var isSSH = false
+
+    /// Whether `session` runs in Workdeck's tmux, where ⏎ attaches to it.
+    func isInWorkdecksTmux(_ session: ClaudeSession) -> Bool {
+        tmuxSessions.contains(session.id)
+    }
 
     /// The project's Default Account while it names an instance; the view, `resume` and `new` all ask here.
     func defaultAccount(forProject directoryName: String) -> String? {

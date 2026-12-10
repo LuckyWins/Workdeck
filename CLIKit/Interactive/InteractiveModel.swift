@@ -82,7 +82,7 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
         case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
         case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
-        case .confirm: DialogScreens.confirmChoices.indices.map { "confirm:\($0)" }
+        case .confirm(let confirmation): DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
@@ -182,7 +182,9 @@ nonisolated enum InteractiveModel {
         case .down: move(1, &state)
         case .enter:
             switch item {
-            case .session(let session): push(.note(note(for: session)), &state)
+            case .session(let session):
+                if state.data.isInWorkdecksTmux(session) { return [.attach(session.id)] }
+                push(.note(note(for: session)), &state)
             case .chat(let chat): return open(chat, &state)
             case nil: break
             }
@@ -313,11 +315,17 @@ nonisolated enum InteractiveModel {
         return []
     }
 
-    /// Choice 0 continues anyway, the last cancels.
+    /// Without tmux choice 0 continues anyway and the last cancels; in Workdeck's tmux choice 0 attaches first.
     private static func confirm(_ index: Int, _ confirmation: Confirmation, _ state: inout InteractiveState) -> [InteractiveEffect] {
-        guard DialogScreens.confirmChoices.indices.contains(index) else { return [] }
+        let choices = DialogScreens.confirmChoices(inTmux: confirmation.inTmux)
+        guard choices.indices.contains(index) else { return [] }
         pop(&state)
-        guard index == 0 else { return [] }
+        if confirmation.inTmux {
+            if index == 0 { return [.attach(confirmation.chat.id)] }
+            guard index == 1 else { return [] }
+        } else {
+            guard index == 0 else { return [] }
+        }
         return ContinueFlow.launch(confirmation.chat, target: confirmation.target, state: &state)
     }
 

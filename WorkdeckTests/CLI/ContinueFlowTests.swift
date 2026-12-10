@@ -295,6 +295,61 @@ struct ContinueFlowTests {
         #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal")))
     }
 
+    @Test func openChatElsewhereKeepsTwoChoices() {
+        var data = F.data()
+        data.tmuxSessions = ["some-other-chat"]
+        var state = F.state(data)
+        press(.down, .down, .enter, in: &state)
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", inTmux: false)))
+        let lines = text(state)
+        #expect(lines.contains { $0.contains("1. Continue anyway") })
+        #expect(lines.contains { $0.contains("2. Cancel") })
+        #expect(!lines.contains { $0.contains("Attach to it") || $0.contains("3.") })
+    }
+
+    @Test func openChatInTmuxOffersAttachFirst() throws {
+        var data = F.data()
+        data.tmuxSessions = ["chat-migrate"]
+        data.tmux = URL(filePath: "/opt/homebrew/bin/tmux")
+        func warned() -> InteractiveState {
+            var state = F.state(data)
+            press(.down, .down, .enter, in: &state)
+            return state
+        }
+        var state = warned()
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", inTmux: true)))
+        let lines = text(state)
+        #expect(lines == [
+            "╭──────────────────────────────────────────────────╮",
+            "│ ! \"Migrate auth tokens\" is open in Workdeck's    │",
+            "│ tmux on this Mac. Writing to it from two places  │",
+            "│ corrupts it.                                     │",
+            "│                                                  │",
+            "│ ❯ 1. Attach to it                                │",
+            "│   2. Continue anyway                             │",
+            "│   3. Cancel                                      │",
+            "│                                                  │",
+            "│ 1–3 or ↑↓ ⏎ choose · esc cancel                  │",
+            "╰──────────────────────────────────────────────────╯",
+        ])
+        #expect(press(.character("1"), in: &state) == [.attach("chat-migrate")])
+        #expect(state.stack == [.home])
+
+        state = warned()
+        #expect(press(.enter, in: &state) == [.attach("chat-migrate")])
+
+        state = warned()
+        #expect(press(.character("2"), in: &state) == [.continueChat(F.chats[2], "main", here: false)])
+        #expect(state.isLaunching)
+
+        for key in [TerminalKey.character("3"), .escape] {
+            state = warned()
+            #expect(press(key, in: &state).isEmpty)
+            #expect(state.stack == [.home])
+            #expect(!state.isLaunching)
+        }
+    }
+
     @Test func pickedAccountIsWarnedAboutToo() {
         var state = F.state()
         press(.down, .down, .tab, in: &state)

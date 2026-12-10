@@ -37,6 +37,8 @@ nonisolated struct Confirmation: Equatable, Sendable {
     var chat: ChatSummary
     var target: String
     var host: String
+    /// Whether the session is in Workdeck's tmux, where the box offers attaching first.
+    var inTmux = false
 }
 
 /// Where a screen under the top one was left, so going back returns there.

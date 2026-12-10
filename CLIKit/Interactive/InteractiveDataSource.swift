@@ -32,7 +32,8 @@ struct InteractiveDataSource {
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
             thresholds: thresholds(environment),
             chatsScanned: false,
-            tmux: environment.tmux
+            tmux: environment.tmux,
+            isSSH: environment.isSSH
         )
     }
 
@@ -48,6 +49,14 @@ struct InteractiveDataSource {
 
     func sessions(_ environment: CLIEnvironment) -> [ClaudeSession] {
         CLISessions.live(in: environment)
+    }
+
+    /// The sessions in Workdeck's tmux, listed off the main actor (it spawns a process); empty when tmux is missing or
+    /// no server runs.
+    func tmuxSessions(_ environment: CLIEnvironment) async -> Set<String> {
+        guard let tmux = environment.tmux else { return [] }
+        let call = environment.tmuxCall
+        return await Task.detached { TmuxRunner.sessions(tmux: tmux, call: call) ?? [] }.value
     }
 
     func limits(_ environment: CLIEnvironment) -> [CLILimitsBlock] {

@@ -600,6 +600,28 @@ struct InteractiveDataSourceTests {
         #expect(data.limits.map(\.name) == ["main", "work"])
     }
 
+    @Test func tmuxSessionsComeFromTheRunnerAndAreEmptyWithoutTmux() async {
+        var environment = CLIEnvironment.test()
+        environment.isSSH = true
+        let source = InteractiveDataSource()
+        // No tmux binary: nothing runs.
+        let data = await source.load(environment)
+        #expect(data.isSSH)
+        #expect(data.tmux == nil)
+        #expect(data.tmuxSessions.isEmpty)
+        #expect(await source.tmuxSessions(environment).isEmpty)
+
+        environment.tmux = URL(filePath: "/opt/homebrew/bin/tmux")
+        environment.tmuxCall = { _ in TmuxCallResult(status: 0, output: "chat-a\nchat-b\n") }
+        #expect(await source.tmuxSessions(environment) == ["chat-a", "chat-b"])
+
+        // No server running: tmux fails.
+        environment.tmuxCall = { _ in TmuxCallResult(status: 1, output: "") }
+        #expect(await source.tmuxSessions(environment).isEmpty)
+        environment.tmuxCall = { _ in nil }
+        #expect(await source.tmuxSessions(environment).isEmpty)
+    }
+
     /// The name before the first dot, without asking a resolver.
     @Test func macNameIsTheLocalHostNameAlone() {
         #expect(CLIEnvironment.macName(fromHostName: "mac-mini.local") == "mac-mini")

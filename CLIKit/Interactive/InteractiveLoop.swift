@@ -16,6 +16,7 @@ final class InteractiveLoop {
     /// Where keys are read: standard input, a pipe in tests.
     private let inputDescriptor: Int32
     private let dataSource = InteractiveDataSource()
+    private var isLoadingTmux = false
     private let effects: EffectRunner
     private let colorMode: ColorMode
 
@@ -80,6 +81,7 @@ final class InteractiveLoop {
             startSources()
             redraw()
             reloadChats()
+            reloadTmux()
         }
         return exitCode
     }
@@ -202,6 +204,7 @@ final class InteractiveLoop {
         InteractiveModel.replaceData(self.state.data, &self.state)
         isRunningEffect = false
         markLoaded()
+        reloadTmux()
         // `claude` erased the frame; the next draw starts a new one (the runner has set the new height).
         drawn = nil
         // A launch refused after a wait: the keys read meanwhile were typed for the chat too (the runner has flushed
@@ -231,6 +234,7 @@ final class InteractiveLoop {
             var data = state.data
             data.sessions = dataSource.sessions(environment)
             InteractiveModel.replaceData(data, &state)
+            reloadTmux()
         }
         if now - loaded.limits >= Self.limitsPeriod {
             loaded.limits = now
@@ -267,6 +271,22 @@ final class InteractiveLoop {
             data.chatsScanned = true
             InteractiveModel.replaceData(data, &state)
             if isFirst, !hasHandledKey { InteractiveModel.selectNewestChat(&state) }
+            redraw()
+        }
+    }
+
+    /// Lists Workdeck's tmux sessions off the main actor, one list at a time; a result that arrives while an effect
+    /// runs is dropped, since the effect reloads everything itself.
+    private func reloadTmux() {
+        guard !isLoadingTmux, environment.tmux != nil else { return }
+        isLoadingTmux = true
+        Task {
+            let names = await dataSource.tmuxSessions(environment)
+            isLoadingTmux = false
+            guard !isRunningEffect, !isFinished, names != state.data.tmuxSessions else { return }
+            var data = state.data
+            data.tmuxSessions = names
+            InteractiveModel.replaceData(data, &state)
             redraw()
         }
     }

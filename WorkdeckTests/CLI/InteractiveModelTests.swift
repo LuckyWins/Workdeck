@@ -183,6 +183,28 @@ struct InteractiveModelTests {
         #expect(state.stack.last == .note("landing runs in another window on this Mac and can't be attached from here."))
     }
 
+    @Test func enterOnALiveRowInWorkdecksTmuxAttaches() {
+        var data = F.data()
+        data.tmuxSessions = ["chat-migrate"]
+        var state = F.state(data)
+        state.selection = 1
+        #expect(press(.enter, in: &state) == [.attach("chat-migrate")])
+        #expect(state.stack == [.home])
+    }
+
+    @Test func enterOnAnyOtherLiveRowShowsTheNote() {
+        var data = F.data()
+        data.tmuxSessions = ["chat-migrate"]
+        var state = F.state(data)
+        state.selection = 0
+        #expect(press(.enter, in: &state) == [])
+        #expect(state.stack.last == .note(InteractiveModel.note(for: F.sessions[0])))
+        press(.escape, in: &state)
+        state.selection = 2
+        #expect(press(.enter, in: &state) == [])
+        #expect(state.stack.last == .note(InteractiveModel.note(for: F.sessions[2])))
+    }
+
     @Test func enterOnAChatContinuesWithTheDefaultAccountOrTheOwner() {
         var state = F.state()
         #expect(press(.enter, in: &state) == [.continueChat(F.chats[0], "main", here: true)])

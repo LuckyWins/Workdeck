@@ -91,7 +91,10 @@ final class EffectRunner {
         state.now = environment.now()
         // The window may have changed size while the chat ran: scrolling screens stop at their last row for this one.
         state.viewHeight = terminal.size.rows
-        InteractiveModel.replaceData(await dataSource.load(environment), &state)
+        // The tmux sessions are listed by the loop, which lists them again once the effect is over.
+        var loaded = await dataSource.load(environment)
+        loaded.tmuxSessions = state.data.tmuxSessions
+        InteractiveModel.replaceData(loaded, &state)
         if ranClaude { InteractiveModel.returnHome(&state) }
         // Keys typed while the view waited for the app or tmux were meant for the chat, a second ⏎ among them: none
         // reaches the view. Flushed after the reload, so what arrived meanwhile goes too.
