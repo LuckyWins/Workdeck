@@ -22,15 +22,23 @@ final class EffectRunner {
         self.appLink = appLink ?? AppLinkClient.standard(environment)
     }
 
-    /// Runs `effect`, then reloads the data. Returns `false` when the terminal could not be put back in raw mode after
-    /// the chat, so the view cannot go on.
+    /// What the loop does after an effect.
+    nonisolated struct Outcome: Equatable {
+        /// `false` when the terminal could not be put back in raw mode after the chat, so the view cannot go on.
+        var keepsTerminal = true
+        /// A launch in tmux was refused after the view waited for it: the keys typed meanwhile, read or not, go.
+        var dropsTypeAhead = false
+    }
+
+    /// Runs `effect`, then reloads the data.
     @discardableResult
-    func perform(_ effect: InteractiveEffect, state: inout InteractiveState, renderer: inout FrameRenderer) async -> Bool {
+    func perform(_ effect: InteractiveEffect, state: inout InteractiveState, renderer: inout FrameRenderer) async -> Outcome {
         var keepsTerminal = true
         var ranClaude = false
+        var refused = false
         switch effect {
         case .quit:
-            return true
+            return Outcome()
         case .continueChat(let chat, let account, let here):
             state.isLaunching = false
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
@@ -44,7 +52,7 @@ final class EffectRunner {
                 break
             }
             guard let runner = tmuxRunner(&state) else { break }
-            (keepsTerminal, ranClaude) = attachInTmux(
+            (keepsTerminal, ranClaude, refused) = attachInTmux(
                 runner.openChat(chat, target: target, owner: owner, linkStore: linkStore), runner: runner,
                 state: &state, renderer: &renderer)
         case .newChat(let folder, let account, let here):
@@ -62,12 +70,12 @@ final class EffectRunner {
             guard let runner = tmuxRunner(&state) else { break }
             // The chat's ID up front: it names the tmux session before `claude` has written anything.
             let id = UUID().uuidString.lowercased()
-            (keepsTerminal, ranClaude) = attachInTmux(runner.openNewChat(id: id, in: folder, target: target), runner: runner,
+            (keepsTerminal, ranClaude, refused) = attachInTmux(runner.openNewChat(id: id, in: folder, target: target), runner: runner,
                                                       state: &state, renderer: &renderer)
         case .attach(let id):
             state.isLaunching = false
             guard let runner = tmuxRunner(&state) else { break }
-            (keepsTerminal, ranClaude) = attachInTmux(runner.checkSession(id).map { id }, runner: runner, state: &state,
+            (keepsTerminal, ranClaude, refused) = attachInTmux(runner.checkSession(id).map { id }, runner: runner, state: &state,
                                                       renderer: &renderer)
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
@@ -85,7 +93,10 @@ final class EffectRunner {
         state.viewHeight = terminal.size.rows
         InteractiveModel.replaceData(await dataSource.load(environment), &state)
         if ranClaude { InteractiveModel.returnHome(&state) }
-        return keepsTerminal
+        // Keys typed while the view waited for the app or tmux were meant for the chat, a second ⏎ among them: none
+        // reaches the view. Flushed after the reload, so what arrived meanwhile goes too.
+        if refused { terminal.flushInput() }
+        return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: refused)
     }
 
     /// Runs `claude` here; the login shell's status 127 means it did not find `claude`.
@@ -101,15 +112,16 @@ final class EffectRunner {
 
     /// Attaches to the session `opened` names with the terminal handed over, as `claude` here. Everything that can
     /// fail (the app, the checks, the link, the new session) has run before: a refusal is the message line and the
-    /// frame stays as it is. Returns whether the view keeps the terminal and whether the chat ran, so Home comes back.
+    /// frame stays as it is. Returns whether the view keeps the terminal, whether the chat ran, so Home comes back, and
+    /// whether it was refused before the hand-over.
     private func attachInTmux(_ opened: Result<String, TmuxRunError>, runner: TmuxRunner, state: inout InteractiveState,
-                              renderer: inout FrameRenderer) -> (keepsTerminal: Bool, ran: Bool) {
+                              renderer: inout FrameRenderer) -> (keepsTerminal: Bool, ran: Bool, refused: Bool) {
         let name: String
         switch opened {
         case .success(let value): name = value
         case .failure(let error):
             state.message = StyledLine(error.message, .error)
-            return (true, false)
+            return (true, false, true)
         }
         let (attached, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) { runner.attach(name: name) }
         switch attached {
@@ -118,9 +130,9 @@ final class EffectRunner {
             state.message = StyledLine("The chat in Workdeck's tmux ended with an error (status \(status)).", .error)
         case .failure(let error):
             state.message = StyledLine(error.message, .error)
-            return (keepsTerminal, false)
+            return (keepsTerminal, false, false)
         }
-        return (keepsTerminal, true)
+        return (keepsTerminal, true, false)
     }
 
     /// A runner for Workdeck's tmux whose detach line goes through the terminal (by then handed over, so `\r\n`);

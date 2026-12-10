@@ -41,7 +41,8 @@ final class InteractiveLoop {
     private var finished: CheckedContinuation<Void, Never>?
 
     /// `TerminalRestore.install()` comes first, before the terminal enters raw mode (`CLIRunner` calls it).
-    init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, input: Int32 = STDIN_FILENO) {
+    init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, input: Int32 = STDIN_FILENO,
+         appLink: (any AppLinking)? = nil) {
         self.environment = environment
         self.terminal = terminal
         inputDescriptor = input
@@ -51,7 +52,8 @@ final class InteractiveLoop {
             terminal: terminal,
             launcher: launcher,
             linkStore: ChatLinkStore(defaults: environment.appDefaults),
-            dataSource: dataSource
+            dataSource: dataSource,
+            appLink: appLink
         )
         let now = ContinuousClock.now
         loaded = (now, now, now)
@@ -173,9 +175,7 @@ final class InteractiveLoop {
                 if effect.runsClaude {
                     // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read
                     // with ⏎ and waiting for the rest of its sequence included.
-                    keys.removeAll()
-                    decoder = KeyDecoder()
-                    escapeGeneration += 1
+                    dropTypeAhead()
                 }
                 await run(effect)
                 if isFinished { return }
@@ -189,7 +189,7 @@ final class InteractiveLoop {
         // The effect works on copies: other handlers may run while it waits, and must not see a half-changed state.
         var state = self.state
         var renderer = self.renderer
-        let keepsTerminal = await effects.perform(effect, state: &state, renderer: &renderer)
+        let outcome = await effects.perform(effect, state: &state, renderer: &renderer)
         self.state = state
         self.renderer = renderer
         // A resize while the effect reloaded the data was ignored: the height follows the terminal now.
@@ -199,10 +199,20 @@ final class InteractiveLoop {
         markLoaded()
         // `claude` erased the frame; the next draw starts a new one (the runner has set the new height).
         drawn = nil
-        if !keepsTerminal {
+        // A launch refused after a wait: the keys read meanwhile were typed for the chat too (the runner has flushed
+        // the rest).
+        if outcome.dropsTypeAhead { dropTypeAhead() }
+        if !outcome.keepsTerminal {
             exitCode = 1
             quit()
         }
+    }
+
+    /// Forgets the keys read and not handled yet, and any Escape waiting for the rest of its sequence.
+    private func dropTypeAhead() {
+        keys.removeAll()
+        decoder = KeyDecoder()
+        escapeGeneration += 1
     }
 
     // MARK: Ticks, resizes and reloads

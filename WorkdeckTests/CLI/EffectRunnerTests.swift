@@ -110,9 +110,11 @@ struct EffectRunnerTests {
         return renderer
     }
 
-    private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState, withTmux: Bool = false) async {
+    @discardableResult
+    private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState,
+                         withTmux: Bool = false) async -> EffectRunner.Outcome {
         var renderer = drawnRenderer()
-        await makeRunner(withTmux: withTmux).perform(effect, state: &state, renderer: &renderer)
+        return await makeRunner(withTmux: withTmux).perform(effect, state: &state, renderer: &renderer)
     }
 
     private func arguments(_ instance: ClaudeInstance, resuming id: String? = "c1") throws -> [String] {
@@ -448,20 +450,22 @@ struct EffectRunnerTests {
         #expect(launcher.launched == [attachArguments("c1")])
     }
 
-    /// The app refusing comes before the link: nothing is linked, nothing runs, and the frame is never touched.
+    /// The app refusing comes before the link: nothing is linked, nothing runs, and the frame is never touched; the
+    /// keys typed while the view waited are dropped.
     @Test func aFailedAppLinkIsTheMessageLine() async throws {
         tmux.sessions = []
         link.ensured = .failure(.appDidNotStart)
         var state = await loadedState()
         _ = InteractiveModel.runCommand("chats", &state)
         state.isLaunching = true
-        await perform(.continueChat(try #require(state.data.chats.first), "work", here: false), &state, withTmux: true)
+        let outcome = await perform(.continueChat(try #require(state.data.chats.first), "work", here: false), &state, withTmux: true)
+        #expect(outcome == EffectRunner.Outcome(keepsTerminal: true, dropsTypeAhead: true))
         #expect(state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
         #expect(launcher.launched.isEmpty)
         #expect(tmux.calls.isEmpty)
         #expect(links.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: transcript("c1", in: work).path))
-        #expect(terminal.events.isEmpty)
+        #expect(terminal.events == ["flush"])
         #expect(state.stack == [.home, .chats])
         #expect(state.isLaunching == false)
     }
@@ -505,7 +509,7 @@ struct EffectRunnerTests {
         await perform(.attach("c2"), &state, withTmux: true)
         #expect(state.message == StyledLine("No chat \"c2\" is in Workdeck's tmux.", .error))
         #expect(launcher.launched.isEmpty)
-        #expect(terminal.events.isEmpty)
+        #expect(terminal.events == ["flush"])
         #expect(state.stack == [.home, .chats])
     }
 
@@ -524,10 +528,10 @@ struct EffectRunnerTests {
         #expect(state.message == StyledLine("Couldn't start tmux.", .error))
     }
 
-    /// The model asks for tmux only while it is installed; if it is gone meanwhile, nothing runs.
+    /// The model asks for tmux only while it is installed; if it is gone meanwhile, nothing runs (and nothing waited).
     @Test func withoutTmuxNothingRunsInIt() async throws {
         var state = await loadedState()
-        await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state)
+        #expect(await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state).dropsTypeAhead == false)
         #expect(state.message == StyledLine("tmux is not installed on this Mac.", .error))
         await perform(.newChat(project, "main", here: false), &state)
         await perform(.attach("c1"), &state)
@@ -546,15 +550,15 @@ struct EffectRunnerTests {
         #expect(state.message == StyledLine("This chat can't be continued from here.", .error))
         #expect(links.isEmpty)
         #expect(link.timeline.events.isEmpty)
-        #expect(terminal.events.isEmpty)
+        #expect(terminal.events == ["flush"])
     }
 
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {
         var state = await loadedState()
         terminal.refusesRawMode = true
         var renderer = drawnRenderer()
-        let keeps = await makeRunner().perform(.continueChat(try #require(state.data.chats.first), "main", here: true), state: &state, renderer: &renderer)
-        #expect(keeps == false)
+        let outcome = await makeRunner().perform(.continueChat(try #require(state.data.chats.first), "main", here: true), state: &state, renderer: &renderer)
+        #expect(outcome == EffectRunner.Outcome(keepsTerminal: false, dropsTypeAhead: false))
         #expect(state.isLaunching == false)
     }
 }

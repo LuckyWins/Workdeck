@@ -151,6 +151,31 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// ⏎ with keys typed right after it, and keys typed (a second ⏎ among them) while the view waits for the app,
+    /// which then refuses: the refusal shows, nothing launches again, and none of those keys reaches the view.
+    @Test func typeaheadIsDroppedWhenTheAppRefuses() async throws {
+        let tmux = try FakeTmux()
+        var environment = environment
+        environment.tmux = tmux.binary
+        environment.tmuxCall = tmux.call
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        link.ensured = .failure(.appDidNotStart)
+        link.whileWaiting = { self.send("\rxyz") }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("\rabc")
+        await waitUntil { loop.state.message != nil }
+        await idle(.milliseconds(200))
+        #expect(loop.state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
+        #expect(link.timeline.events == ["ensure-app"])
+        #expect(launcher.launched.isEmpty)
+        #expect(loop.state.filter.isEmpty)
+        #expect(loop.state.stack == [.home])
+        #expect(terminal.events.contains("flush"))
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// A lone Escape waits for the rest of a sequence, then counts as Escape: here it clears the filter.
     @Test func loneEscapeIsFlushedAfterTheWait() async {
         let loop = makeLoop()

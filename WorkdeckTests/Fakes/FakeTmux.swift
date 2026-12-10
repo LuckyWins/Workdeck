@@ -180,6 +180,8 @@ final class FakeAppLinking: AppLinking {
     let timeline: TmuxTimeline
     var ensured: Result<Void, AppLinkError> = .success(())
     var answer: Result<AppLinkResponse, AppLinkError> = .success(AppLinkResponse())
+    /// What happens while the app is being reached, such as keys typed meanwhile.
+    var whileWaiting: () -> Void = {}
 
     init(timeline: TmuxTimeline) {
         self.timeline = timeline
@@ -187,6 +189,7 @@ final class FakeAppLinking: AppLinking {
 
     func ensureApp() -> Result<Void, AppLinkError> {
         timeline.record("ensure-app")
+        whileWaiting()
         return ensured
     }
 
