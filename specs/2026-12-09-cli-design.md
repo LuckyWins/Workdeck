@@ -17,7 +17,7 @@ Decided with the user (2026-12-09):
 - **Not wanted:** the notch and quick notes.
 - **Later:** statistics, the Instances window (compare, copy), adding an instance, connecting hooks and the status line.
 - **Sessions survive SSH** in tmux (§3.1). The CLI itself says when tmux is missing and offers to install it; `install.sh` says so too.
-- **The app owns Workdeck's tmux server** (§3.3), so every chat in it runs in the Mac's own login session, as if started at its screen. Without the app, the CLI starts the server itself and warns. A Mac with nobody logged in at its screen (after a reboot, without automatic login) is not supported.
+- **The app owns Workdeck's tmux server** (§3.3), so every chat in it runs in the Mac's own login session, as if started at its screen. It is started only when needed, never at the app's launch (decided 2026-12-10), so a Mac that never uses it runs no tmux. Without the app, the CLI starts the server itself and warns. A Mac with nobody logged in at its screen (after a reboot, without automatic login) is not supported.
 - **The app and tmux meet both ways** (§6): a click on such a session in the notch, or Attach in the Chats window, opens it in Terminal; a new setting, **Run Terminal chats in tmux** (off by default), makes the chats Workdeck opens in Terminal start in its tmux, so they can be picked up over SSH. A `claude` typed by hand stays outside tmux.
 - **Rendering:** a small terminal layer of Workdeck's own in Swift (§3.2). If it causes too much trouble, the fallback to discuss is TypeScript with Ink, as Claude Code is built.
 - **Install:** `workdeck` ships inside `Workdeck.app` and updates with it; `install.sh` always links it into `~/.local/bin`; Settings → General shows the link and installs it for `make install` users (§4).
@@ -74,7 +74,7 @@ Decided with the user (2026-12-09):
 
 Every chat in tmux inherits the context of the process that started the tmux server. A server started from an SSH shell stays in that SSH login after the connection closes: macOS may then deny its chats the login Keychain (where Claude Code keeps its login, so a chat fails on its next token refresh) and, unless Remote Login's "Allow full disk access for remote users" is on, the protected folders (Documents, Desktop, iCloud Drive). That would hit chats opened later from Terminal at the Mac too, since they join the same server.
 
-1. **The app starts it (chosen).** At launch, and when the CLI asks over the socket (§7.3), the app starts `tmux -L workdeck` with Workdeck's configuration if it is not running. The app runs in the Mac's login session, so every chat gets the same access as one started at the screen. When the app is not running, the CLI starts the server from SSH itself and says, once, that a chat may lose its login and folder access after the connection closes. When no one is logged in at the Mac's screen, the CLI says that Workdeck's chats need a login there (or automatic login) and starts nothing.
+1. **The app starts it (chosen).** Only when needed (decided with the user, 2026-12-10): when the CLI asks over the socket (§7.3) before it starts or attaches a chat, and when the app itself opens a chat in tmux (§6.2). Never at the app's launch, so colleagues who never use the command or the switch run no tmux server. The app starts `tmux -L workdeck` with Workdeck's configuration if it is not running. The app runs in the Mac's login session, so every chat gets the same access as one started at the screen. When the app is not running, the CLI starts the server from SSH itself and says, once, that a chat may lose its login and folder access after the connection closes. When no one is logged in at the Mac's screen, the CLI says that Workdeck's chats need a login there (or automatic login) and starts nothing.
 2. **A launch agent that keeps the server** (`SMAppService.agent`, tmux in the foreground under launchd). Works without the app, but adds a background item to Login Items, a launchd job to the bundle and more code. Rejected for now; the way to go if depending on the app proves a problem.
 3. **Always start it from wherever `workdeck` runs.** Rejected: the problem above.
 
@@ -477,7 +477,7 @@ Where to test (decided with the user, 2026-12-09): everything runs on the develo
 
 To check early in the build:
 
-1. **Claude Code's login and folder access in tmux** (§3.3). Probe both servers: one started by the app, one started from SSH. In each, resume a chat over SSH, disconnect, let it work past a token refresh and read a project in `~/Documents`. The app-started one must pass; the SSH-started one tells what the CLI's warning has to say. `docs/cli.md` covers `security unlock-keychain` and Remote Login's full disk access option.
+1. **Claude Code's login and folder access in tmux** (§3.3). Runs first in part 3, on the development MacBook over `ssh localhost` with the user present (Remote Login on, a temporary `authorized_keys` entry removed afterwards), before part 3 is built on it (decided 2026-12-10). Probe both servers: one started by the app, one started from SSH. In each, resume a chat over SSH, disconnect, let it work past a token refresh and read a project in `~/Documents`. The app-started one must pass; the SSH-started one tells what the CLI's warning has to say. `docs/cli.md` covers `security unlock-keychain` and Remote Login's full disk access option.
 2. **Claude Code keys inside tmux:** Ctrl-\ unused by Claude Code, Shift-Enter and other extended keys arriving, true color, the spinner.
 3. **Reading the app's `UserDefaults` from another process** (`UserDefaults(suiteName:)` with the app's domain, or `CFPreferences`), and writing `claudeChats.links` while the app runs.
 4. **Matching a live session to its tmux session:** the hook's `CLAUDE_PID` against tmux's pane process, when `claude` replaces the shell in the pane.
@@ -490,7 +490,7 @@ To check early in the build:
 - How the shared code is split into folders.
 - The terminal layer's internals (line diffing, input loop, timers) within §8.
 - The socket's wire format.
-- **My calls, open to change:** Ctrl-\ as the detach key with no tmux prefix (Ctrl-B belongs to Claude Code); tmux always used when installed, also outside SSH; ⏎ on a chat uses the Default Account or the owner without asking (the window asks); eight chats on Home; Ctrl-A for the period; titles only on a terminal (§5.9); confirming Closed-Lid off (§5.8); Codex hand-offs from quick notes also in tmux (§6.2); the exact texts.
+- **My calls, open to change:** Ctrl-\ as the detach key with no tmux prefix (Ctrl-B belongs to Claude Code; kept by the user for now, 2026-12-10); tmux always used when installed, also outside SSH; ⏎ on a chat uses the Default Account or the owner without asking (the window asks); eight chats on Home; Ctrl-A for the period; titles only on a terminal (§5.9); confirming Closed-Lid off (§5.8); Codex hand-offs from quick notes also in tmux (§6.2); the exact texts.
 
 ## 13. Later
 
