@@ -16,6 +16,8 @@ nonisolated enum ChatLaunchError: Error, Equatable, Sendable {
     case conflict(target: String)
     /// Linking into the target failed otherwise.
     case linkFailed(target: String)
+    /// The login shell that runs `claude` could not be started or waited for (`ClaudeLaunching.run` gave `nil`).
+    case shellNotStarted
 
     var message: String {
         switch self {
@@ -25,6 +27,7 @@ nonisolated enum ChatLaunchError: Error, Equatable, Sendable {
         case .unsafeID: "This chat can't be continued from here."
         case .conflict(let target): "\(target) already has its own chat with this ID."
         case .linkFailed(let target): "Could not link the chat into \(target)."
+        case .shellNotStarted: "Could not start your login shell."
         }
     }
 }

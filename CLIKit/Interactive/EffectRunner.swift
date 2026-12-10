@@ -61,17 +61,20 @@ final class EffectRunner {
     }
 
     /// Hands the terminal to `claude` with the frame erased and the terminal as it was before the view, then takes it
-    /// back on a fresh line, dropping the keys typed for `claude` that it did not read. The login shell's status 127
-    /// means it did not find `claude`.
+    /// back on a fresh line with the input modes `claude` may have left on turned off, dropping the keys typed for
+    /// `claude` that it did not read. The login shell's status 127 means it did not find `claude`.
     private func runHere(_ arguments: [String], state: inout InteractiveState, renderer: inout FrameRenderer) -> Bool {
         terminal.write(renderer.erase(width: terminal.size.columns))
         terminal.restore()
-        if launcher.run(arguments) == Self.commandNotFound {
-            state.message = StyledLine("claude wasn't found in your login shell's PATH.", .error)
+        switch launcher.run(arguments) {
+        case nil: state.message = StyledLine(ChatLaunchError.shellNotStarted.message, .error)
+        case Self.commandNotFound: state.message = StyledLine("claude wasn't found in your login shell's PATH.", .error)
+        default: break
         }
         // Raw mode first: in a job sent to the background meanwhile it waits for `fg`, so nothing is written over
-        // the shell's prompt.
+        // the shell's prompt, and the resets never turn off the modes of the shell that holds the terminal.
         let isRaw = (try? terminal.enterRawMode()) != nil
+        terminal.write(ANSI.resetInputModes)
         terminal.write(Self.freshLine(columns: terminal.size.columns))
         guard isRaw else { return false }
         terminal.flushInput()
@@ -79,7 +82,7 @@ final class EffectRunner {
         return true
     }
 
-    /// The status a shell gives for a command it cannot find (and `HereLauncher` when it cannot start the shell).
+    /// The status a shell gives for a command it cannot find.
     nonisolated static let commandNotFound: Int32 = 127
 
     /// Puts the cursor at the start of an empty line wherever `claude` left it, as zsh does before its prompt: a row of

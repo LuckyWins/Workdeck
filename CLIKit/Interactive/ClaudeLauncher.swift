@@ -3,8 +3,9 @@ import Foundation
 
 /// Runs `claude` in this terminal and waits for it; behind a protocol so the view is tested without starting anything.
 protocol ClaudeLaunching {
-    /// Runs `arguments[0]` with `arguments` (`ShellCommand.loginShellArguments`) and returns its exit status.
-    func run(_ arguments: [String]) -> Int32
+    /// Runs `arguments[0]` with `arguments` (`ShellCommand.loginShellArguments`) and returns its exit status, or `nil`
+    /// when it could not be started or waited for (`ChatLaunchError.shellNotStarted`).
+    func run(_ arguments: [String]) -> Int32?
 }
 
 /// Starts the command as a child of `workdeck` with its standard input, output, error and environment, and blocks
@@ -15,8 +16,8 @@ protocol ClaudeLaunching {
 /// `workdeck` takes it back when the child ends (otherwise its next `tcsetattr` would stop it). Ctrl-Z in `claude`
 /// suspends `workdeck` too, as it would any job: `fg` brings both back, `bg` leaves the terminal with the shell.
 struct HereLauncher: ClaudeLaunching {
-    func run(_ arguments: [String]) -> Int32 {
-        guard let path = arguments.first else { return 127 }
+    func run(_ arguments: [String]) -> Int32? {
+        guard let path = arguments.first else { return nil }
         let ownGroup = getpgrp()
         let wasForeground = tcgetpgrp(STDIN_FILENO) == ownGroup
 
@@ -34,21 +35,47 @@ struct HereLauncher: ClaudeLaunching {
             sigaction(SIGQUIT, &previousQuit, nil)
         }
 
-        guard let child = Self.spawn(path, arguments) else { return 127 }
+        guard let child = Self.spawn(path, arguments) else { return nil }
         var status: Int32 = 0
+        var waited = true
         while true {
             if waitpid(child, &status, WUNTRACED) == -1 {
                 if errno == EINTR { continue }
-                status = 127 << 8
+                waited = false
                 break
             }
             guard Self.isStopped(status) else { break }
+            let holdsTerminal = tcgetpgrp(STDIN_FILENO) == getpgrp()
+            if Self.stopAction(signal: Self.stopSignal(status), workdeckHoldsTerminal: holdsTerminal) == .continueInForeground,
+               Self.continueInForeground(child) {
+                continue
+            }
             Self.suspendWith(child)
         }
         if wasForeground, Self.childHoldsTerminal(child) {
             Self.giveTerminal(to: ownGroup)
         }
-        return Self.exitStatus(status)
+        return waited ? Self.exitStatus(status) : nil
+    }
+
+    /// What to do when the child stops.
+    nonisolated enum StopAction: Equatable {
+        /// Stop `workdeck` too, as a job: Ctrl-Z, or a stop while the shell holds the terminal.
+        case suspendWith
+        /// Give the child the terminal and continue it: it stopped only because it touched the terminal while
+        /// `workdeck`'s group held it (`bg`, then `fg`, brought `workdeck` back but not the child's own group).
+        case continueInForeground
+    }
+
+    /// `SIGTTIN` or `SIGTTOU` while `workdeck` holds the terminal continues the child in the foreground, so a single
+    /// `fg` is enough after `bg`; any other stop suspends `workdeck` with it.
+    nonisolated static func stopAction(signal: Int32, workdeckHoldsTerminal: Bool) -> StopAction {
+        (signal == SIGTTIN || signal == SIGTTOU) && workdeckHoldsTerminal ? .continueInForeground : .suspendWith
+    }
+
+    /// Standard input, output and error that are open: inheriting a closed one makes `posix_spawn` fail with `EBADF`.
+    nonisolated static func openDescriptors(_ descriptors: [Int32] = [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO]) -> [Int32] {
+        descriptors.filter { fcntl($0, F_GETFD) != -1 }
     }
 
     /// `posix_spawn` with the default actions for the signals `workdeck` ignores and an empty signal mask, since a
@@ -70,7 +97,7 @@ struct HereLauncher: ClaudeLaunching {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        for descriptor in [STDIN_FILENO, STDOUT_FILENO, STDERR_FILENO] {
+        for descriptor in openDescriptors() {
             posix_spawn_file_actions_addinherit_np(&actions, descriptor)
         }
 
@@ -95,6 +122,17 @@ struct HereLauncher: ClaudeLaunching {
         kill(childGroup > 0 ? -childGroup : child, SIGCONT)
     }
 
+    /// Hands the terminal to the child's own group and continues it; `false` when the child has no group of its own
+    /// or the terminal could not be handed over, so it would only stop again.
+    private static func continueInForeground(_ child: pid_t) -> Bool {
+        let childGroup = getpgid(child)
+        guard childGroup > 0, childGroup != getpgrp() else { return false }
+        giveTerminal(to: childGroup)
+        guard tcgetpgrp(STDIN_FILENO) == childGroup else { return false }
+        kill(-childGroup, SIGCONT)
+        return true
+    }
+
     /// Whether the terminal is still the ended child's: its foreground group is the child's own (zsh names the group
     /// after itself, and it execs `claude` in the same process) or a group with no process left. When the user's shell
     /// holds it (`workdeck` went on in the background after `bg`), `workdeck` must not take it.
@@ -116,9 +154,14 @@ struct HereLauncher: ClaudeLaunching {
         pthread_sigmask(SIG_SETMASK, &previous, nil)
     }
 
-    // `WIFSTOPPED`, `WIFEXITED` and friends are macros Swift cannot import.
+    // `WIFSTOPPED`, `WSTOPSIG` and friends are macros Swift cannot import.
     private static func isStopped(_ status: Int32) -> Bool {
         status & 0x7F == 0x7F
+    }
+
+    /// The signal that stopped the child.
+    private static func stopSignal(_ status: Int32) -> Int32 {
+        (status >> 8) & 0xFF
     }
 
     /// The exit code, or 128 plus the signal that ended it, as shells report it.

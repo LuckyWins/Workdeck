@@ -121,6 +121,13 @@ struct TerminalDeviceTests {
         #expect(terminal.size == (100, 40))
     }
 
+    /// `kill -INT` and `kill -QUIT` restore too: raw mode turns the keys off, not the signals.
+    @Test func restoreCoversInterruptAndQuit() {
+        for number in [SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGSEGV, SIGABRT] {
+            #expect(TerminalRestore.signals.contains(number))
+        }
+    }
+
     @Test func writesAndFlushesThroughTheSystem() {
         let system = FakeSystem(attributes: nil)
         let terminal = SystemTerminal(calls: system.calls)

@@ -5,9 +5,9 @@ import Testing
 @MainActor
 private final class RecordingLauncher: ClaudeLaunching {
     var launched: [[String]] = []
-    var status: Int32 = 0
+    var status: Int32? = 0
 
-    func run(_ arguments: [String]) -> Int32 {
+    func run(_ arguments: [String]) -> Int32? {
         launched.append(arguments)
         return status
     }
@@ -115,6 +115,16 @@ struct CLIResumeTests {
         let result = await resume("c1", force: true)
         #expect(result.code == 0)
         #expect(launcher.launched.count == 1)
+    }
+
+    /// Not 127, which is `claude` missing from the login shell's `PATH`.
+    @Test func aShellThatCouldNotStartExitsWithOne() async {
+        launcher.status = nil
+        let resumed = await resume("c1")
+        #expect(resumed == CLIResult(out: "", err: "Could not start your login shell.\n", code: 1))
+        let started = await CLIResume.new(folder: project.path, account: nil, environment: environment, launcher: launcher)
+        #expect(started == CLIResult(out: "", err: "Could not start your login shell.\n", code: 1))
+        #expect(launcher.launched.count == 2)
     }
 
     @Test func newWithAMissingFolder() async {

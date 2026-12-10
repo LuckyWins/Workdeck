@@ -24,7 +24,7 @@ enum CLIResume {
             return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
         }
         switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: links) {
-        case .success(let arguments): return CLIResult(out: "", err: "", code: launcher.run(arguments))
+        case .success(let arguments): return launched(arguments, launcher: launcher)
         case .failure(let error): return refusal(error.message)
         }
     }
@@ -44,7 +44,7 @@ enum CLIResume {
             return refusal("No account named \"\(targetName)\".")
         }
         switch ChatLaunch.newChat(folder: url, target: target) {
-        case .success(let arguments): return CLIResult(out: "", err: "", code: launcher.run(arguments))
+        case .success(let arguments): return launched(arguments, launcher: launcher)
         case .failure: return refusal("No folder at \"\(folder)\".")
         }
     }
@@ -73,6 +73,12 @@ enum CLIResume {
         guard !instances.contains(where: { $0.name == account }) else { return nil }
         let known = instances.map(\.name).joined(separator: ", ")
         return refusal("No account named \"\(account)\". Accounts: \(known).")
+    }
+
+    /// `claude`'s exit code, or 1 with the message when the login shell could not be started.
+    private static func launched(_ arguments: [String], launcher: ClaudeLaunching) -> CLIResult {
+        guard let code = launcher.run(arguments) else { return refusal(ChatLaunchError.shellNotStarted.message) }
+        return CLIResult(out: "", err: "", code: code)
     }
 
     private static func refusal(_ message: String) -> CLIResult {

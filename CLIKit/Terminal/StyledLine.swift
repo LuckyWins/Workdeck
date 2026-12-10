@@ -120,6 +120,10 @@ nonisolated enum ANSI {
     static let hideCursor = "\u{1B}[?25l"
     static let showCursor = "\u{1B}[?25h"
     static let reset = "\u{1B}[0m"
+    /// Turns off the input modes a program killed before its own cleanup may leave on, which would change the bytes
+    /// keys send: the kitty keyboard protocol, xterm's modifyOtherKeys, bracketed paste, focus reports and mouse
+    /// reports. Never the alternate screen (`?1049l`): outside it, that moves the cursor to a position saved earlier.
+    static let resetInputModes = "\u{1B}[=0;1u\u{1B}[>4;0m\u{1B}[?2004l\u{1B}[?1004l\u{1B}[?1000;1002;1003;1006l"
 
     /// The line's text with each styled span wrapped in its SGR and a reset; plain spans and `.none` carry no codes.
     static func encode(_ line: StyledLine, mode: ColorMode) -> String {

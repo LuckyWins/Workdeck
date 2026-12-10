@@ -155,9 +155,11 @@ private nonisolated enum TerminalOutput {
 }
 
 /// Puts the terminal back when the process ends without the view's own restore: `exit`, `SIGTERM`, `SIGHUP` (an SSH
-/// connection dropped) and crash signals. Nothing happens until `install()`; after it, only while raw mode is on.
+/// connection dropped), `SIGINT` and `SIGQUIT` sent with `kill` (raw mode turns the keys off) and crash signals.
+/// Nothing happens until `install()`; after it, only while raw mode is on.
 nonisolated enum TerminalRestore {
-    static let signals: [Int32] = [SIGTERM, SIGHUP, SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE]
+    /// `HereLauncher` ignores `SIGINT` and `SIGQUIT` while `claude` runs and puts these handlers back afterwards.
+    static let signals: [Int32] = [SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGSEGV, SIGBUS, SIGILL, SIGABRT, SIGTRAP, SIGFPE]
 
     /// Prepares the storage the handlers read, registers an `atexit` restore and installs the signal handlers. Call
     /// it once when the view opens, before the first `enterRawMode()`; later calls do nothing.
@@ -184,10 +186,14 @@ nonisolated enum TerminalRestore {
     }
 
     /// Restores the saved attributes and shows the cursor if raw mode is on; at most once until raw mode is on again.
-    /// Calls only async-signal-safe functions.
+    /// The attributes only while `workdeck` is the foreground job: in the background, `tcsetattr` would stop it with
+    /// `SIGTTOU` and would overwrite the settings of the shell that holds the terminal. Calls only async-signal-safe
+    /// functions.
     static func restoreNow() {
         guard armed.exchange(false, ordering: .sequentiallyConsistent) else { return }
-        tcsetattr(STDIN_FILENO, TCSANOW, savedAttributes)
+        if tcgetpgrp(STDIN_FILENO) == getpgrp() {
+            tcsetattr(STDIN_FILENO, TCSANOW, savedAttributes)
+        }
         TerminalOutput.writeAll(showCursorBytes.baseAddress!, count: showCursorBytes.count)
     }
 

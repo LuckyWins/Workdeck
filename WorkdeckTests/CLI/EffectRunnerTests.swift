@@ -26,13 +26,13 @@ private final class FakeLauncher: ClaudeLaunching {
     let terminal: FakeTerminal
     var launched: [[String]] = []
     var whileRunning: () -> Void = {}
-    var status: Int32 = 0
+    var status: Int32? = 0
 
     init(terminal: FakeTerminal) {
         self.terminal = terminal
     }
 
-    func run(_ arguments: [String]) -> Int32 {
+    func run(_ arguments: [String]) -> Int32? {
         launched.append(arguments)
         terminal.events.append("launch")
         whileRunning()
@@ -51,8 +51,10 @@ struct EffectRunnerTests {
     var work: ClaudeInstance { .extra(named: "work", home: home) }
     var links: Set<String> { ChatLinkStore(defaults: environment.appDefaults).links }
 
-    /// The erase of the two-line frame `drawnRenderer()` drew, and the line `claude` leaves the view on.
+    /// The erase of the two-line frame `drawnRenderer()` drew, the modes `claude` may leave on turned off, and the
+    /// line `claude` leaves the view on.
     let erase = "write \u{1B}[1A\r\u{1B}[J"
+    let resets = "write \u{1B}[=0;1u\u{1B}[>4;0m\u{1B}[?2004l\u{1B}[?1004l\u{1B}[?1000;1002;1003;1006l"
     let freshLine = "write " + String(repeating: " ", count: 80) + "\r\u{1B}[2K"
 
     init() throws {
@@ -105,7 +107,7 @@ struct EffectRunnerTests {
         state.data.chats = []
         await perform(.continueChat(chat, "main"), &state)
         #expect(launcher.launched == [try arguments(main)])
-        #expect(terminal.events == [erase, "restore", "launch", "raw", freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
         #expect(state.message == nil)
         #expect(state.data.chats.map(\.id) == ["c1"])
@@ -238,7 +240,7 @@ struct EffectRunnerTests {
         var state = await loadedState()
         await perform(.newChat(project, "work"), &state)
         #expect(launcher.launched == [try arguments(work, resuming: nil)])
-        #expect(terminal.events == [erase, "restore", "launch", "raw", freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, freshLine, "flush", "write \u{1B}[?25l"])
         #expect(state.isLaunching == false)
     }
 
@@ -272,6 +274,16 @@ struct EffectRunnerTests {
         launcher.status = 1
         await perform(.newChat(project, "main"), &state)
         #expect(state.message == nil)
+    }
+
+    /// The launcher's own failure is not `claude`'s 127: the shell never ran.
+    @Test func aShellThatCouldNotStartIsSaid() async throws {
+        var state = await loadedState()
+        launcher.status = nil
+        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        #expect(state.message == StyledLine("Could not start your login shell.", .error))
+        #expect(state.isLaunching == false)
+        #expect(terminal.events.contains("raw"))
     }
 
     /// A window resized while `claude` ran: the reload already sees the new height, so scrolling screens stop at
@@ -340,8 +352,33 @@ struct HereLauncherTests {
     @Test func returnsTheExitStatus() {
         #expect(HereLauncher().run(["/bin/sh", "-c", "exit 3"]) == 3)
         #expect(HereLauncher().run(["/bin/sh", "-c", "kill -TERM $$"]) == 128 + SIGTERM)
-        #expect(HereLauncher().run(["/nonexistent/sh"]) == 127)
-        #expect(HereLauncher().run([]) == 127)
+        #expect(HereLauncher().run(["/bin/sh", "-c", "exit 127"]) == 127)
+    }
+
+    /// The launcher's own failures are `nil`, never a status a shell could return.
+    @Test func failingToStartIsNil() {
+        #expect(HereLauncher().run(["/nonexistent/sh"]) == nil)
+        #expect(HereLauncher().run([]) == nil)
+    }
+
+    /// Only a stop for touching the terminal while `workdeck` holds it continues the child at once.
+    @Test func stopsForTheTerminalContinueTheChildInTheForeground() {
+        #expect(HereLauncher.stopAction(signal: SIGTTIN, workdeckHoldsTerminal: true) == .continueInForeground)
+        #expect(HereLauncher.stopAction(signal: SIGTTOU, workdeckHoldsTerminal: true) == .continueInForeground)
+        #expect(HereLauncher.stopAction(signal: SIGTTIN, workdeckHoldsTerminal: false) == .suspendWith)
+        #expect(HereLauncher.stopAction(signal: SIGTSTP, workdeckHoldsTerminal: true) == .suspendWith)
+        #expect(HereLauncher.stopAction(signal: SIGSTOP, workdeckHoldsTerminal: false) == .suspendWith)
+    }
+
+    /// A closed standard descriptor is not inherited, so the spawn does not fail with `EBADF`.
+    @Test func closedDescriptorsAreNotInherited() throws {
+        let file = open("/dev/null", O_RDONLY)
+        let descriptor = fcntl(file, F_DUPFD, 200)
+        close(file)
+        try #require(descriptor >= 200)
+        #expect(HereLauncher.openDescriptors([descriptor]) == [descriptor])
+        close(descriptor)
+        #expect(HereLauncher.openDescriptors([descriptor]).isEmpty)
     }
 
     /// The parent ignores Ctrl-C while it waits; the child must not inherit that, and the parent gets its action back.
