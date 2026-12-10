@@ -52,8 +52,8 @@ nonisolated struct AppLinkClient: Sendable {
         self.openApp = openApp
     }
 
-    /// The same client from the command's environment. The environment's closures only read the Mac or start `open`;
-    /// the client calls them on whatever thread it runs on.
+    /// The same client from the command's environment, whose closures are `@Sendable`: the client calls them on
+    /// whatever thread it runs on.
     @MainActor
     init(
         socketURL: URL,
@@ -61,11 +61,9 @@ nonisolated struct AppLinkClient: Sendable {
         wait: Duration = .seconds(10),
         verifier: PeerVerifying = SignedPeerVerifier(requirement: .app)
     ) {
-        nonisolated(unsafe) let isMe = environment.consoleUserIsMe
-        nonisolated(unsafe) let open = environment.openApp
         self.init(
             socketURL: socketURL, wait: wait, verifier: verifier, appBundle: environment.appBundle,
-            consoleUserIsMe: { isMe() }, openApp: { open($0) })
+            consoleUserIsMe: environment.consoleUserIsMe, openApp: environment.openApp)
     }
 
     func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {

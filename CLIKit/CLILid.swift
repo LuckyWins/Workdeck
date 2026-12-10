@@ -5,11 +5,16 @@ nonisolated enum LidAction: Equatable, Sendable {
 }
 
 extension AppLinking {
-    /// `send` off the main actor when the link is the real client, which only waits on a socket; a link of tests answers
-    /// where it is. The view stays alive while the app takes seconds to answer.
+    /// `send` on a dispatch queue when the link is the real client, which waits on a socket for up to ~30 s: never on
+    /// the main actor (the view stays alive meanwhile) nor on a thread of the cooperative pool. A link of tests answers
+    /// where it is.
     func sendOffMainActor(_ request: AppLinkRequest, timeout: Duration) async -> Result<AppLinkResponse, AppLinkError> {
         if let client = self as? AppLinkClient {
-            return await Task.detached { client.send(request, timeout: timeout) }.value
+            return await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: client.send(request, timeout: timeout))
+                }
+            }
         }
         return send(request, timeout: timeout)
     }
