@@ -259,6 +259,19 @@ Needs `make install` and Settings → General → Command Line Tool → **Instal
 
 C15–C21 and C25 are the user's manual checks over `ssh localhost` (they need a real `claude` login), C22 needs a Mac without tmux; C23 and C24 are read-only (C24's `lid on` only while the Mac refuses it) and can run in a pseudo-terminal. C9–C14 can run without SSH and without touching real chats: set `HOME` and `WORKDECK_CLI_HOME` to a temporary folder holding fixture transcripts (`.claude/projects/<project>/<id>.jsonl` with a `cwd` and an `ai-title` line, the same for one extra account such as `.claude-personal`) and a `.zshrc` that puts a stub `claude` first on `PATH` (it prints its arguments and `CLAUDE_CONFIG_DIR`). `WORKDECK_CLI_HOME` is a testing aid read only by the command's environment: Foundation ignores `HOME`, so without it the command still reads the real home folder. Drive the view with `/usr/bin/expect` (change the window with `stty rows N columns M < <the pty's slave device>`). Linking writes the app's real `claudeChats.links`: note `defaults read com.appcreators.workdeck claudeChats.links` first and write the same value back afterwards. Session files and snapshots still come from the real `~/Library/Application Support/Workdeck`, read only. Over real SSH the checks run again on the Mac mini with the finished build.
 
+### App and Workdeck's tmux
+
+By the user at the Mac after `make install`, with a real `claude` login and tmux installed.
+
+| # | Check | Steps | Expected |
+|---|---|---|---|
+| T1 | Setting on, continue a chat | Turn on Run Terminal chats in tmux (Settings → Claude Code · Sessions); continue a chat from the Chats window; close the Terminal window. | Terminal opens attached to a tmux chat; after closing, the chat keeps running and the notch and Live show it. |
+| T2 | Attach from the notch | Click that session in the notch; with that window open, click again (Terminal and, if installed, iTerm2). | A new Terminal window attaches; the second click brings that tab forward. |
+| T3 | Chats window | Open Chats… while the chat runs in tmux. | The chat shows `● tmux` and Attach instead of Terminal. |
+| T4 | Another account | Continue that chat with another account (`…` menu, or Attach's alert). | The alert with Attach to It, Continue Anyway and Cancel. |
+| T5 | Quick note hand-off | A quick note to Claude Code with ⌘↩. | The agent runs in Workdeck's tmux inside a Terminal window. |
+| T6 | Two places | Attach to the same chat over `ssh localhost` and in Terminal at once. | Both attach to the one chat. |
+
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.

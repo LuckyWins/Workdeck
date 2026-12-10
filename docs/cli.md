@@ -81,6 +81,10 @@ Without tmux, `resume` and `new` at the Mac run `claude` in this terminal. Over 
 
 When tmux is missing, the view says so. Press `i` (with the filter empty) and it asks `Install tmux with Homebrew?` (`Runs: brew install tmux`, Install or Cancel), then runs `brew install tmux` in this terminal; without Homebrew it says `Install Homebrew from https://brew.sh, then run: brew install tmux`. Continuing or starting a chat while tmux is missing asks Run here, Install tmux first or Cancel; over SSH the question adds the two `security unlock-keychain` lines, with Install tmux first selected.
 
+### The app's side
+
+With **Run Terminal chats in tmux** on (Settings → Claude Code · Sessions), the app uses the same tmux: continuing a chat or starting one from the Chats window, and a quick-note hand-off, run in Workdeck's tmux inside a Terminal window; a click on such a session in the notch, or **Attach** in the Chats window, brings forward the Terminal or iTerm2 tab attached to it, else opens a Terminal window running `workdeck attach`. Over SSH you can attach to the same chat while it is open at the Mac. See [Chats in tmux](claude-code.md#chats-in-tmux).
+
 ### The app link
 
 To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly four requests: the state of Closed-Lid Mode, turning it on, turning it off, and starting Workdeck's tmux server. Nothing else, no files, no chat content, no shell commands. Workdeck's tmux runs as its own process for macOS's privacy permissions: chats in it never use Workdeck's permissions (such as Reminders or controlling Terminal), and when one needs a protected folder, macOS asks at the Mac's screen for tmux, not Workdeck.
