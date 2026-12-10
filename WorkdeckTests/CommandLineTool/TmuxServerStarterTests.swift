@@ -139,20 +139,86 @@ struct TmuxServerStarterTests {
 }
 
 struct SystemProgramRunnerTests {
-    @Test func exitStatusIsReturned() {
-        let runner = SystemProgramRunner()
+    @Test(arguments: [false, true]) func exitStatusIsReturned(disclaims: Bool) {
+        let runner = SystemProgramRunner(disclaimsResponsibility: disclaims)
         #expect(runner.run(["/usr/bin/true"], environment: [:]) == 0)
         #expect(runner.run(["/usr/bin/false"], environment: [:]) == 1)
     }
 
-    @Test func aMissingProgramIsNil() {
-        #expect(SystemProgramRunner().run(["/nonexistent/tmux"], environment: [:]) == nil)
+    @Test(arguments: [false, true]) func aMissingProgramIsNil(disclaims: Bool) {
+        let runner = SystemProgramRunner(disclaimsResponsibility: disclaims)
+        #expect(runner.run(["/nonexistent/tmux"], environment: [:]) == nil)
+        #expect(runner.run([], environment: [:]) == nil)
     }
 
-    @Test func aProgramThatDoesNotEndInTimeIsNil() {
+    @Test(arguments: [false, true]) func aProgramThatDoesNotEndInTimeIsNil(disclaims: Bool) {
         let started = ContinuousClock.now
-        let status = SystemProgramRunner(timeout: .milliseconds(200)).run(["/bin/sleep", "5"], environment: [:])
-        #expect(status == nil)
+        let runner = SystemProgramRunner(timeout: .milliseconds(200), disclaimsResponsibility: disclaims)
+        #expect(runner.run(["/bin/sleep", "5"], environment: [:]) == nil)
         #expect(ContinuousClock.now - started < .seconds(3))
+    }
+
+    /// The given environment only, `arguments[0]` the executable, and nothing on standard input.
+    @Test func environmentArgumentsAndInput() {
+        let runner = SystemProgramRunner()
+        let script = #"[ "$WORKDECK_TEST" = "a b" ] && [ -z "$HOME" ] && [ "$0" = /bin/sh ] && ! read -r line"#
+        #expect(runner.run(["/bin/sh", "-c", script], environment: ["WORKDECK_TEST": "a b"]) == 0)
+        #expect(runner.run(["/bin/sh", "-c", script], environment: [:]) == 1)
+    }
+
+    /// Only standard input, output and error reach the program, each on `/dev/null`.
+    @Test func onlyTheStandardDescriptorsAreInherited() throws {
+        let file = open("/dev/null", O_RDONLY)
+        // At or above 200, clear of anything the test host uses; `F_DUPFD` leaves it open across `exec`.
+        let descriptor = fcntl(file, F_DUPFD, 200)
+        close(file)
+        defer { close(descriptor) }
+        try #require(descriptor >= 200)
+        let runner = SystemProgramRunner()
+        #expect(runner.run(["/bin/test", "-e", "/dev/fd/\(descriptor)"], environment: [:]) == 1)
+        for standard in 0...2 {
+            #expect(runner.run(["/bin/test", "-c", "/dev/fd/\(standard)"], environment: [:]) == 0)
+        }
+    }
+
+    @Test func theDisclaimFunctionIsFoundOnThisMac() {
+        #expect(ResponsibilityDisclaim.function != nil)
+    }
+
+    /// A program started with the disclaim is responsible for itself; without it, the test host's responsible
+    /// process is. `responsibility_get_pid_responsible_for_pid` is libSystem's, without a public header.
+    @Test func aDisclaimedProgramIsResponsibleForItself() throws {
+        typealias Responsible = @convention(c) (pid_t) -> pid_t
+        let symbol = try #require(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_get_pid_responsible_for_pid"))
+        let responsible = unsafeBitCast(symbol, to: Responsible.self)
+        for disclaims in [false, true] {
+            let child = try #require(SystemProgramRunner.spawn(["/bin/sleep", "5"], environment: [:],
+                                                               disclaimsResponsibility: disclaims))
+            defer {
+                kill(child, SIGKILL)
+                var status: Int32 = 0
+                waitpid(child, &status, 0)
+            }
+            #expect((responsible(child) == child) == disclaims)
+        }
+    }
+
+    /// Only Workdeck's tmux disclaims: chats in it never use the app's privacy permissions.
+    @Test func theStartersDefaultRunnerDisclaims() {
+        let starter = TmuxServerStarter(supportDirectory: FileManager.default.temporaryDirectory)
+        #expect((starter.runner as? SystemProgramRunner)?.disclaimsResponsibility == true)
+        #expect(SystemProgramRunner().disclaimsResponsibility == false)
+    }
+}
+
+// In `TerminationHandlerTests`, which runs its SIGTERM tests one at a time: this one ignores SIGTERM process-wide.
+extension TerminationHandlerTests {
+    /// The app ignores SIGTERM for its own handler; a program the runner starts gets the default action back, as it
+    /// would from `Process`, so tmux and the runner's own timeout can end it.
+    @Test(arguments: [false, true]) func aProgramTheRunnerStartsEndsOnSigterm(disclaims: Bool) {
+        signal(SIGTERM, SIG_IGN)
+        defer { signal(SIGTERM, SIG_DFL) }
+        let runner = SystemProgramRunner(disclaimsResponsibility: disclaims)
+        #expect(runner.run(["/bin/sh", "-c", "kill -TERM $$; exit 0"], environment: [:]) == SIGTERM)
     }
 }

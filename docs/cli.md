@@ -83,7 +83,7 @@ When tmux is missing, the view says so. Press `i` (with the filter empty) and it
 
 ### The app link
 
-To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly four requests: the state of Closed-Lid Mode, turning it on, turning it off, and starting Workdeck's tmux server. Nothing else, no files, no chat content, no shell commands.
+To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly four requests: the state of Closed-Lid Mode, turning it on, turning it off, and starting Workdeck's tmux server. Nothing else, no files, no chat content, no shell commands. Workdeck's tmux runs as its own process for macOS's privacy permissions: chats in it never use Workdeck's permissions (such as Reminders or controlling Terminal), and when one needs a protected folder, macOS asks at the Mac's screen for tmux, not Workdeck.
 
 ## Commands
 
