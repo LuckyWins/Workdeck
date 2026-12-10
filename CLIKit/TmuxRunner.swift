@@ -66,8 +66,6 @@ struct TmuxRunner {
     nonisolated static let startingApp = "Starting Workdeck on this Mac…"
     /// Said while the chat's session starts (`Wait.chat`); the view's notice too.
     nonisolated static let startingChat = "Starting the chat in Workdeck's tmux…"
-    /// How long a short tmux call may take.
-    nonisolated static let callTimeout: Duration = TmuxSessions.callTimeout
 
     let tmux: URL
     let client: any AppLinking
@@ -164,12 +162,6 @@ struct TmuxRunner {
 
     /// The panes in Workdeck's tmux, by session; `nil` when no server runs or tmux fails.
     func sessions() -> [TmuxSession]? {
-        Self.sessions(tmux: tmux, call: call)
-    }
-
-    /// Every pane in Workdeck's tmux with its session's name; `nil` when no server runs or tmux fails. With the
-    /// default `call` it waits for a short process, so callers that must not wait call it off the main actor.
-    nonisolated static func sessions(tmux: URL, call: TmuxCall = TmuxSessions.runProcess) -> [TmuxSession]? {
         TmuxSessions.panes(tmux: tmux, call: call)
     }
 

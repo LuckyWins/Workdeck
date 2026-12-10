@@ -21,7 +21,7 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var chatsScanned = true
     /// The tmux binary (`CLIEnvironment.tmux`); `nil` when tmux is not installed.
     var tmux: URL?
-    /// The sessions in Workdeck's tmux with their panes' processes (`TmuxRunner.sessions`); empty when tmux is missing
+    /// The sessions in Workdeck's tmux with their panes' processes (`TmuxSessions.panes`); empty when tmux is missing
     /// or no server runs.
     var tmuxSessions: [TmuxSession] = []
     /// Each live session's process → its parent (`CLIEnvironment.parentPID`), read with the sessions, for `tmuxName`.

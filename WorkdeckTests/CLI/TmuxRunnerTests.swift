@@ -278,16 +278,16 @@ final class TmuxRunnerTests {
         let rig = try Rig(script: true)
         rig.tmux.sessions = nil
         #expect(rig.runner().sessions() == nil)
-        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary) == nil)
+        #expect(TmuxSessions.panes(tmux: rig.tmux.binary) == nil)
         rig.tmux.sessions = []
         #expect(rig.runner().sessions() == [])
         rig.tmux.sessions = ["c1", "4f1e2d"]
         rig.tmux.panePIDs = ["c1": 4242]
         rig.tmux.morePanes = ["c1": [4343]]
-        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary) == [
+        #expect(TmuxSessions.panes(tmux: rig.tmux.binary) == [
             TmuxSession(name: "c1", panePID: 4242), TmuxSession(name: "c1", panePID: 4343), TmuxSession(name: "4f1e2d"),
         ])
         #expect(rig.tmux.calls.allSatisfy { $0 == ["-N", "-u", "-L", "workdeck", "list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"] })
-        #expect(TmuxRunner.sessions(tmux: rig.tmux.binary.deletingLastPathComponent().appending(path: "missing")) == nil)
+        #expect(TmuxSessions.panes(tmux: rig.tmux.binary.deletingLastPathComponent().appending(path: "missing")) == nil)
     }
 }

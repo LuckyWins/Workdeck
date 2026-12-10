@@ -59,14 +59,14 @@ struct InteractiveDataSource {
         data.parentPIDs = parents
     }
 
-    /// The sessions in Workdeck's tmux, listed on a dispatch queue (it waits for a process, up to `callTimeout`, which
+    /// The sessions in Workdeck's tmux, listed on a dispatch queue (it waits for a process, up to `TmuxSessions.callTimeout`, which
     /// must not hold a thread of the cooperative pool); empty when tmux is missing or no server runs.
     func tmuxSessions(_ environment: CLIEnvironment) async -> [TmuxSession] {
         guard let tmux = environment.currentTmux() else { return [] }
         let call = environment.tmuxCall
         return await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: TmuxRunner.sessions(tmux: tmux, call: call) ?? [])
+                continuation.resume(returning: TmuxSessions.panes(tmux: tmux, call: call) ?? [])
             }
         }
     }

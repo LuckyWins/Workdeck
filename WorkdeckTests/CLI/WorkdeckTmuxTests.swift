@@ -85,6 +85,16 @@ struct WorkdeckTmuxTests {
         ])
     }
 
+    /// One line per client: its terminal and its session, a tab between them; malformed lines are skipped.
+    @Test func clientsFromListOutput() {
+        #expect(WorkdeckTmux.listClients == ["list-clients", "-F", "#{client_tty}\t#{session_name}"])
+        #expect(WorkdeckTmux.clients(fromList: "/dev/ttys003\ta\n/dev/ttys007\tb-2\n\n") == [
+            TmuxClient(tty: "/dev/ttys003", sessionName: "a"), TmuxClient(tty: "/dev/ttys007", sessionName: "b-2"),
+        ])
+        #expect(WorkdeckTmux.clients(fromList: "/dev/ttys003\n\ta\n/dev/ttys004\t\n\n").isEmpty)
+        #expect(WorkdeckTmux.clients(fromList: "").isEmpty)
+    }
+
     /// A live session is in a tmux session when its process is the pane's, or its parent is (`claude` a child of the
     /// pane's login zsh); never by name, and never without a PID.
     @Test func aSessionIsFoundByItsPanesProcess() {
