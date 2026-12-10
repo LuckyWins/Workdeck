@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+private final class RecordingRunner: ProgramRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [(arguments: [String], environment: [String: String])] = []
+    let status: Int32?
+
+    init(status: Int32? = 0) { self.status = status }
+
+    var recorded: [(arguments: [String], environment: [String: String])] {
+        lock.withLock { calls }
+    }
+
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        lock.withLock { calls.append((arguments, environment)) }
+        return status
+    }
+}
+
+struct TmuxServerStarterTests {
+    private func makeSupport() -> URL {
+        FileManager.default.temporaryDirectory
+            .appending(path: "TmuxServerStarterTests-\(UUID().uuidString)")
+            .appending(path: "Support")
+    }
+
+    private func cleanUp(_ support: URL) {
+        try? FileManager.default.removeItem(at: support.deletingLastPathComponent())
+    }
+
+    @Test func startWritesTheConfigurationAndStartsTheServer() throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let runner = RecordingRunner()
+        let starter = TmuxServerStarter(
+            supportDirectory: support, runner: runner, environment: ["PATH": "/usr/bin"],
+            isExecutable: { $0 == "/opt/homebrew/bin/tmux" })
+        #expect(starter.start() == nil)
+
+        let conf = support.appending(path: "tmux.conf")
+        #expect(try String(contentsOf: conf, encoding: .utf8) == WorkdeckTmux.configuration)
+        let mode = try FileManager.default.attributesOfItem(atPath: conf.path)[.posixPermissions] as? Int
+        #expect(mode == 0o600)
+        #expect(runner.recorded.count == 1)
+        #expect(runner.recorded.first?.arguments
+            == WorkdeckTmux.startServerArguments(URL(filePath: "/opt/homebrew/bin/tmux"), configuration: conf))
+    }
+
+    @Test func environmentForTheServer() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let runner = RecordingRunner()
+        let base = ["TMUX": "x", "TMUX_TMPDIR": "/y", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8"]
+        _ = TmuxServerStarter(supportDirectory: support, runner: runner, environment: base,
+                              isExecutable: { _ in true }).start()
+        let kept = runner.recorded.first?.environment
+        #expect(kept?["TMUX"] == nil)
+        #expect(kept?["TMUX_TMPDIR"] == nil)
+        #expect(kept?["LANG"] == "de_DE.UTF-8")
+
+        let missing = RecordingRunner()
+        _ = TmuxServerStarter(supportDirectory: support, runner: missing, environment: ["PATH": "/usr/bin"],
+                              isExecutable: { _ in true }).start()
+        #expect(missing.recorded.first?.environment["LANG"] == "en_US.UTF-8")
+    }
+
+    @Test func withoutTmuxItSaysSo() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let runner = RecordingRunner()
+        let starter = TmuxServerStarter(supportDirectory: support, runner: runner,
+                                        environment: ["PATH": "/usr/bin"], isExecutable: { _ in false })
+        #expect(starter.start() == "tmux is not installed on this Mac.")
+        #expect(runner.recorded.isEmpty)
+    }
+
+    @Test func aFailedStartSaysSo() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        for status in [1, nil] as [Int32?] {
+            let starter = TmuxServerStarter(supportDirectory: support, runner: RecordingRunner(status: status),
+                                            environment: [:], isExecutable: { _ in true })
+            #expect(starter.start() == "Couldn't start Workdeck's tmux.")
+        }
+    }
+}
