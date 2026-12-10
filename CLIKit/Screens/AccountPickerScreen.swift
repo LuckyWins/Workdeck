@@ -39,13 +39,15 @@ nonisolated enum AccountPickerScreen {
             + ScreenParts.percent(week, level: LimitsLevel.of(week, thresholds: data.thresholds))
     }
 
-    static func lines(_ state: InteractiveState, picker: AccountPicker, width: Int) -> [StyledLine] {
+    /// The box and the message line in a terminal `height` rows tall, less its spare row.
+    static func lines(_ state: InteractiveState, picker: AccountPicker, width: Int, height: Int) -> [StyledLine] {
         let nameWidth = picker.choices.map { CLIText.displayWidth(CLIText.sanitized($0)) }.max() ?? 0
         let choices = picker.choices.map { choice($0, nameWidth: nameWidth, purpose: picker.purpose, data: state.data) }
+        let message = ScreenParts.messageLines(state)
         return QuestionBox.lines(
             title: [StyledSpan(question(picker.purpose))], choices: choices, selected: state.selection,
             hint: QuestionBox.hint(choiceCount: choices.count), border: .accent,
-            width: QuestionBox.width(forTerminal: width)
-        ) + (state.message.map { [StyledLine([StyledSpan(" ")] + $0.spans)] } ?? [])
+            width: QuestionBox.width(forTerminal: width), height: height - 1 - message.count
+        ) + message
     }
 }

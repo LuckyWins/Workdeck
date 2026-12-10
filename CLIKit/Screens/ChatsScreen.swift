@@ -39,9 +39,20 @@ nonisolated enum ChatsScreen {
         }
     }
 
+    /// Whether the blank lines around the list fit: on a short terminal they go first.
+    private static func isRoomy(height: Int, footerCount: Int) -> Bool {
+        max(0, height - 1) >= 3 + footerCount + 1
+    }
+
+    /// Lines of the list that fit (rows, and the blank lines between projects): the terminal less its spare row, the
+    /// header line, the footer, and the blank lines around the list while they fit. PgUp and PgDn move this many rows.
+    static func visibleRows(height: Int, state: InteractiveState) -> Int {
+        let footerCount = ScreenParts.footer(hint: hint, state: state).count
+        return max(0, height - 1 - 1 - footerCount - (isRoomy(height: height, footerCount: footerCount) ? 2 : 0))
+    }
+
     static func lines(_ state: InteractiveState, width: Int, height: Int, now: Date) -> [StyledLine] {
         let contentWidth = max(0, min(width - 1, maxWidth))
-        let maxLines = max(0, height - 1)
         let rows = rows(state, now: now)
         let footer = ScreenParts.footer(hint: hint, state: state)
         let head = headerLine(state, width: contentWidth)
@@ -82,8 +93,8 @@ nonisolated enum ChatsScreen {
         }
 
         // Blank lines around the list go first when the terminal is short.
-        let roomy = maxLines >= 3 + footer.count + 1
-        let visible = max(0, maxLines - 1 - footer.count - (roomy ? 2 : 0))
+        let roomy = isRoomy(height: height, footerCount: footer.count)
+        let visible = visibleRows(height: height, state: state)
         let selectedLine = rowOfLine.firstIndex(of: state.selection)
         let range = ScreenParts.visibleRange(count: drawn.count, selected: selectedLine, visible: visible)
         var result = [head]

@@ -334,7 +334,9 @@ struct HomeScreenTests {
     @Test func commandMenuReplacesTheHint() {
         var state = F.state()
         state.commandMenu = "li"
-        #expect(F.home(state).last?.plainText == " /li▏")
+        #expect(F.home(state).suffix(2).map(\.plainText) == [" /li▏", " › /limits    Plan limits of every account"])
+        #expect(!F.home(state).contains { $0.plainText.hasPrefix(" ↑↓ select") })
+        // Nothing matches: the typed line alone, sanitized.
         state.commandMenu = "li\u{1B}[2J\u{202E}"
         #expect(F.home(state).last?.plainText == " /li[2J▏")
     }

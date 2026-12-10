@@ -97,19 +97,22 @@ nonisolated enum ScreenParts {
         return StyledLine(spans: spans)
     }
 
-    /// The bottom of a screen: its hint line, or the command being typed after `/` while the menu is open, then the
-    /// message line.
+    /// The bottom of a screen: its hint line, or while the command menu is open the command being typed after `/`
+    /// with the commands it matches under it (spec §5.2), then the message line.
     static func footer(hint: StyledLine, state: InteractiveState) -> [StyledLine] {
         var lines: [StyledLine]
         if let typed = state.commandMenu {
             lines = [StyledLine([StyledSpan(" "), StyledSpan("/" + CLIText.sanitized(typed)), StyledSpan("▏", .accent)])]
+                + CommandMenu.lines(typed: typed, selected: state.commandSelection)
         } else {
             lines = [hint]
         }
-        if let message = state.message {
-            lines.append(StyledLine([StyledSpan(" ")] + message.spans))
-        }
-        return lines
+        return lines + messageLines(state)
+    }
+
+    /// The message line, indented like the hints; none without a message.
+    static func messageLines(_ state: InteractiveState) -> [StyledLine] {
+        state.message.map { [StyledLine([StyledSpan(" ")] + $0.spans)] } ?? []
     }
 
     // MARK: Accounts
@@ -217,6 +220,13 @@ nonisolated enum ScreenParts {
     }
 
     // MARK: Scrolling
+
+    /// Rows of a scrolling screen's body that fit (`/limits`, `/help`): the terminal less its spare row, the title and
+    /// its blank line, the blank line above the footer, and the footer as `footer(hint:state:)` draws it, a message
+    /// line or the open command menu included.
+    static func visibleRows(height: Int, state: InteractiveState) -> Int {
+        max(0, height - 1 - 2 - 1 - footer(hint: blank, state: state).count)
+    }
 
     /// The rows shown of a list of `count` when only `visible` fit: from the top, moved down just enough to keep
     /// `selected` in view, so rows are dropped from the end first.

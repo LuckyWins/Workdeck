@@ -90,5 +90,4 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case newChat(URL, String)
     case link(ChatSummary, String)
     case unlink(ChatSummary, String)
-    case reloadChats
 }

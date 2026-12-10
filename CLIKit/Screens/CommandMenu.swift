@@ -1,6 +1,6 @@
 import Foundation
 
-/// The commands `/` offers (spec §5.2), drawn above the footer while the menu is open.
+/// The commands `/` offers (spec §5.2), drawn under the command being typed while the menu is open.
 nonisolated enum CommandMenu {
     static let commands: [(name: String, summary: String)] = [
         ("/chats", "Browse chats by project"),
@@ -16,15 +16,16 @@ nonisolated enum CommandMenu {
         return commands.filter { $0.name.hasPrefix(query) }
     }
 
-    /// The `selected` match is the row ⏎ runs.
+    /// The widest name: the summaries line up there however much is typed.
+    private static let nameWidth = commands.map { CLIText.displayWidth($0.name) }.max() ?? 0
+
+    /// ` › /limits    Plan limits of every account`; the `selected` match is the row ⏎ runs.
     static func lines(typed: String, selected: Int = 0) -> [StyledLine] {
-        let matches = matches(typed)
-        let width = matches.map { CLIText.displayWidth($0.name) }.max() ?? 0
-        return matches.enumerated().map { index, command in
+        matches(typed).enumerated().map { index, command in
             let isSelected = index == selected
             return StyledLine(ScreenParts.marker(isSelected: isSelected) + [
-                StyledSpan(CLIText.padded(command.name, to: width), isSelected ? .selected : .plain),
-                ScreenParts.spaces(3),
+                StyledSpan(CLIText.padded(command.name, to: nameWidth), isSelected ? .selected : .plain),
+                ScreenParts.spaces(4),
                 StyledSpan(command.summary, .dim),
             ])
         }

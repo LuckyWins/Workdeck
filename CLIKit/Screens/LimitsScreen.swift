@@ -1,7 +1,8 @@
 import Foundation
 
 /// `/limits` (spec §5.7): one block per account, the bars of part 1's `workdeck limits` in level colors, and the
-/// legend of the thresholds. Taller than the terminal, ↑↓ scroll it (`state.selection` is the first row shown).
+/// legend of the thresholds. Taller than the terminal, ↑↓ and PgUp/PgDn scroll it (`state.selection` is the first row
+/// shown).
 nonisolated enum LimitsScreen {
     /// The rows under the header: each block's lines, a blank line between blocks. Their count does not depend on the
     /// width or the clock.
@@ -12,11 +13,6 @@ nonisolated enum LimitsScreen {
             rows += blockLines(block, state: state, now: now, calendar: calendar)
         }
         return rows
-    }
-
-    /// Rows of the body that fit: the terminal less its spare row, the header and its blank, the blank and the footer.
-    static func visibleRows(height: Int) -> Int {
-        max(0, height - 1 - 2 - 1 - 1)
     }
 
     private static func blockLines(_ block: CLILimitsBlock, state: InteractiveState, now: Date, calendar: Calendar) -> [StyledLine] {
@@ -69,7 +65,7 @@ nonisolated enum LimitsScreen {
         let footer = ScreenParts.footer(hint: legend(thresholds: state.data.thresholds), state: state)
         let head = [StyledLine([ScreenParts.spaces(1), StyledSpan("Limits", .bold)]), ScreenParts.blank]
         let body = rows(state, now: now, calendar: calendar)
-        let visible = max(0, height - 1 - head.count - footer.count - 1)
+        let visible = ScreenParts.visibleRows(height: height, state: state)
         let start = min(max(0, state.selection), max(0, body.count - visible))
         var lines = head
         if body.isEmpty {

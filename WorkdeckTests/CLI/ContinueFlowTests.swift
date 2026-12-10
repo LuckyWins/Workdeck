@@ -169,6 +169,59 @@ struct ContinueFlowTests {
         #expect(long.map { $0.map(\.text).joined() } == ["xxxxxxxxxx", "xxxxxxxxxx", "xxxxx"])
     }
 
+    // MARK: Short terminals
+
+    /// Three accounts at 10 rows: the blank lines go, the whole question and every choice stay.
+    @Test func pickerFitsTenRows() throws {
+        var data = F.data()
+        data.instances.append(.extra(named: "personal", home: F.home))
+        var state = F.state(data)
+        press(.tab, .down, .down, in: &state)
+        let lines = screen(state, height: 10).map(\.plainText)
+        #expect(lines == [
+            "╭──────────────────────────────────────────────────╮",
+            "│ Continue \"Fix due date colors\" with which        │",
+            "│ account?                                         │",
+            "│   1. main       5h 62% · wk 41%   owner          │",
+            "│   2. work       5h 12% · wk  8%   links it in    │",
+            "│ ❯ 3. personal   no data yet   links it in        │",
+            "│ 1–3 or ↑↓ ⏎ choose · esc cancel                  │",
+            "╰──────────────────────────────────────────────────╯",
+        ])
+        // Shorter still: the title gives way, then the choices scroll; the selected one and the hint stay.
+        let five = screen(state, height: 6).map(\.plainText)
+        #expect(five.count == 5)
+        #expect(five[1] == "│ Continue \"Fix due date colors\" with which…       │")
+        #expect(five[2].contains("❯ 3. personal"))
+        #expect(five.last?.hasPrefix("╰") == true)
+        #expect(five[3].contains("1–3 or ↑↓"))
+    }
+
+    /// A long title in the warning loses lines from its end at 10 rows, ending in `…`.
+    @Test func longWarningTitleIsShortenedToFit() throws {
+        let long = F.chat("chat-long", String(repeating: "Migrate every auth token ", count: 6), project: "api-server", age: 60)
+        var data = F.data(chats: [long])
+        data.sessions = [F.session("chat-long", project: "api-server", status: .waiting, termProgram: "Apple_Terminal")]
+        var state = F.state(data)
+        press(.enter, in: &state)
+        guard case .confirm = state.screen else {
+            Issue.record("No warning: \(state.screen)")
+            return
+        }
+        let full = screen(state, height: 40).map(\.plainText)
+        #expect(full.count > 9)
+        let lines = screen(state, height: 10).map(\.plainText)
+        #expect(lines.count == 9)
+        #expect(lines.first?.hasPrefix("╭") == true)
+        #expect(lines[4].contains("…"))
+        #expect(lines[5] == "│ ❯ 1. Continue anyway                             │")
+        #expect(lines[6] == "│   2. Cancel                                      │")
+        #expect(lines[7] == "│ 1–2 or ↑↓ ⏎ choose · esc cancel                  │")
+        #expect(lines[8].hasPrefix("╰"))
+        #expect(!lines.contains("│                                                  │"))
+        #expect(Set(lines.map { CLIText.displayWidth($0) }) == [52])
+    }
+
     // MARK: The open-chat warning
 
     @Test func openChatAsksFirst() throws {
@@ -270,6 +323,21 @@ struct ContinueFlowTests {
             " ↑↓ select · ⏎ new chat · esc back",
         ])
         #expect(try #require(lines.line(containing: "api-server")).role(of: "work") == .account(1))
+    }
+
+    @Test func pageKeysMoveThroughTheProjectsByAPage() {
+        let chats = (0..<20).map { F.chat("c\($0)", "Chat", project: "P\($0)", age: TimeInterval(60 * ($0 + 1))) }
+        var state = newState(F.data(chats: chats))
+        state.viewHeight = 10
+        let page = NewChatScreen.visibleRows(height: 10, state: state)
+        #expect(page == 7)
+        press(.pageDown, in: &state)
+        #expect(state.selection == page)
+        #expect(screen(state, height: 10).contains { $0.plainText.hasPrefix(" › P\(page)") })
+        press(.pageDown, .pageDown, .pageDown, in: &state)
+        #expect(state.selection == 19)
+        press(.pageUp, in: &state)
+        #expect(state.selection == 19 - page)
     }
 
     @Test func newFiltersAndStartsWithTheDefaultAccountOrAsks() throws {

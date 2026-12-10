@@ -2,13 +2,29 @@ import Foundation
 
 /// The interactive view as a pure state machine: keys change the state and ask for effects, screens draw it.
 /// Keys (spec §5): ↑↓ move, ⏎ acts, Esc goes back or clears a filter, Ctrl-C quits from anywhere, Tab picks the
-/// account, `/` opens commands, typing filters; in a question box a digit picks its choice.
+/// account, `/` opens commands, typing filters; in a question box a digit picks its choice. PgUp and PgDn move a page
+/// in the lists of Chats and New chat and scroll Limits and Help.
 nonisolated enum InteractiveModel {
     /// Home, with the newest chat selected (spec §5.1's mock).
     static func initialState(_ data: InteractiveData) -> InteractiveState {
         var state = InteractiveState(data: data)
-        state.selection = HomeScreen.items(state).firstIndex { if case .chat = $0 { true } else { false } } ?? 0
+        selectNewestChat(&state)
         return state
+    }
+
+    /// Home again once `claude` exits (spec §5.5): the screens above it, where they were left and the filter go, and
+    /// the newest chat is selected, which is the one just continued or started once the data is reloaded.
+    static func returnHome(_ state: inout InteractiveState) {
+        state.stack = [.home]
+        state.saved = []
+        state.filter = ""
+        state.commandMenu = nil
+        selectNewestChat(&state)
+    }
+
+    /// On Home, the first of Recent chats, or the first row without one.
+    private static func selectNewestChat(_ state: inout InteractiveState) {
+        state.selection = HomeScreen.items(state).firstIndex { if case .chat = $0 { true } else { false } } ?? 0
     }
 
     static func handle(_ key: TerminalKey, _ state: inout InteractiveState, now: Date) -> [InteractiveEffect] {
@@ -37,27 +53,24 @@ nonisolated enum InteractiveModel {
         select(key, fallback: state.selection, &state)
     }
 
+    /// The top screen's lines; the command menu is part of each screen's footer (`ScreenParts.footer`), so the
+    /// screen makes room for it.
     static func lines(_ state: InteractiveState, width: Int, height: Int, now: Date,
                       calendar: Calendar = .current) -> [StyledLine] {
-        // The command list takes rows above the footer, so the screen draws in what is left.
-        let menu = state.commandMenu.map { CommandMenu.lines(typed: $0, selected: state.commandSelection) } ?? []
-        let height = height - menu.count
-        var lines: [StyledLine] = switch state.screen {
+        let lines: [StyledLine] = switch state.screen {
         case .home: HomeScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
         case .limits: LimitsScreen.lines(state, width: width, height: height, now: now, calendar: calendar)
         case .help: HelpScreen.lines(state, width: width, height: height)
         case .note(let text): DialogScreens.noteLines(text, state: state)
-        case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width)
-        case .confirm(let confirmation): DialogScreens.confirmationLines(state, confirmation: confirmation, width: width)
+        case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width, height: height)
+        case .confirm(let confirmation):
+            DialogScreens.confirmationLines(state, confirmation: confirmation, width: width, height: height)
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
         }
-        if !menu.isEmpty, let footer = lines.indices.last {
-            lines.insert(contentsOf: menu, at: footer)
-        }
         // Never taller than the terminal less a row, never wider than its width less a column.
-        return lines.prefix(max(0, height + menu.count - 1)).map { $0.cut(to: max(0, width - 1)) }
+        return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
     }
 
     // MARK: Items and navigation
@@ -79,11 +92,23 @@ nonisolated enum InteractiveModel {
 
     /// The last first-row a scrolling screen can show: the view stops when its last row is, so every ↑ moves it.
     private static func scrollLimit(_ state: InteractiveState) -> Int {
-        switch state.screen {
-        case .limits: max(0, LimitsScreen.rows(state, now: state.now).count - LimitsScreen.visibleRows(height: state.viewHeight))
-        case .help: max(0, HelpScreen.rowCount - HelpScreen.visibleRows(height: state.viewHeight))
+        let visible = ScreenParts.visibleRows(height: state.viewHeight, state: state)
+        return switch state.screen {
+        case .limits: max(0, LimitsScreen.rows(state, now: state.now).count - visible)
+        case .help: max(0, HelpScreen.rowCount - visible)
         default: 0
         }
+    }
+
+    /// The rows PgUp and PgDn move: a page of the top screen's list as it is drawn; 1 on screens without one.
+    private static func pageSize(_ state: InteractiveState) -> Int {
+        let rows = switch state.screen {
+        case .chats: ChatsScreen.visibleRows(height: state.viewHeight, state: state)
+        case .newChat: NewChatScreen.visibleRows(height: state.viewHeight, state: state)
+        case .limits, .help: ScreenParts.visibleRows(height: state.viewHeight, state: state)
+        default: 1
+        }
+        return max(1, rows)
     }
 
     static func selectedKey(_ state: InteractiveState) -> String? {
@@ -334,6 +359,8 @@ nonisolated enum InteractiveModel {
         switch key {
         case .up: move(-1, &state)
         case .down: move(1, &state)
+        case .pageUp: move(-pageSize(state), &state)
+        case .pageDown: move(pageSize(state), &state)
         case .enter:
             switch row {
             case .header(let group, let account): return startNewChat(in: group, defaultAccount: account, &state)
@@ -420,12 +447,14 @@ nonisolated enum InteractiveModel {
         screen == .chats || screen == .newChat
     }
 
-    /// Navigation every other screen shares; Tasks 4–6 give each its own keys.
+    /// Navigation every other screen shares.
     private static func handleOther(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
         let screen = state.screen
         switch key {
         case .up: move(-1, &state)
         case .down: move(1, &state)
+        case .pageUp where [.newChat, .limits, .help].contains(screen): move(-pageSize(state), &state)
+        case .pageDown where [.newChat, .limits, .help].contains(screen): move(pageSize(state), &state)
         case .escape:
             if filters(screen), !state.filter.isEmpty {
                 state.filter = ""

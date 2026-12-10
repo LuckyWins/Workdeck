@@ -96,6 +96,37 @@ struct LimitsScreenTests {
         #expect(state.screen == .home)
     }
 
+    @Test func pageKeysScrollLimitsAndHelpByAPage() {
+        var state = limitsState()
+        state.viewHeight = 8
+        let page = ScreenParts.visibleRows(height: 8, state: state)
+        #expect(page == 3)
+        _ = InteractiveModel.handle(.pageDown, &state, now: fixedNow)
+        #expect(state.selection == page)
+        _ = InteractiveModel.handle(.pageDown, &state, now: fixedNow)
+        _ = InteractiveModel.handle(.pageDown, &state, now: fixedNow)
+        // Ten rows, three shown: the last page starts at row 7.
+        #expect(state.selection == 7)
+        _ = InteractiveModel.handle(.pageUp, &state, now: fixedNow)
+        #expect(state.selection == 4)
+
+        _ = InteractiveModel.runCommand("help", &state)
+        _ = InteractiveModel.handle(.pageDown, &state, now: fixedNow)
+        #expect(state.selection == page)
+        #expect(screen(state, height: 8).map(\.plainText)[2] == HelpScreen.rows()[page].plainText)
+    }
+
+    /// A message line takes a row of the body, and the scroll stops one row later for it.
+    @Test func messageCountsInTheVisibleRows() {
+        var state = limitsState()
+        state.viewHeight = 8
+        #expect(ScreenParts.visibleRows(height: 8, state: state) == 3)
+        state.message = StyledLine("Something.", .error)
+        #expect(ScreenParts.visibleRows(height: 8, state: state) == 2)
+        #expect(InteractiveModel.itemKeys(state).count == 9)
+        #expect(screen(state, height: 8).count == 7)
+    }
+
     /// ↓ stops at the last row, so the first ↑ after reaching the end moves the view.
     @Test func scrollStopsAtTheLastRow() {
         var state = limitsState()

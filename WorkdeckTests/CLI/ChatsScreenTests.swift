@@ -271,6 +271,22 @@ struct ChatsScreenTests {
         #expect(screen(state, height: 4).count <= 3)
     }
 
+    @Test func pageKeysMoveByAVisiblePage() {
+        let chats = (0..<30).map { F.chat("c\($0)", "Chat \($0)", project: "P", age: TimeInterval(60 * ($0 + 1))) }
+        var state = chatsState(data(chats: chats))
+        state.viewHeight = 12
+        let page = ChatsScreen.visibleRows(height: 12, state: state)
+        #expect(page == 7)
+        #expect(state.selection == 1)
+        press(.pageDown, in: &state)
+        #expect(state.selection == 1 + page)
+        #expect(screen(state, height: 12).contains { $0.plainText.hasPrefix(" › Chat \(page)") })
+        press(.pageUp, .pageUp, in: &state)
+        #expect(state.selection == 0)
+        for _ in 0..<10 { press(.pageDown, in: &state) }
+        #expect(state.selection == 30)
+    }
+
     @Test func titlesAreSanitized() throws {
         let chat = F.chat("x", "Bad\u{1B}[31m title", project: "Work\u{1B}deck", age: 60)
         var state = chatsState(data(chats: [chat]))

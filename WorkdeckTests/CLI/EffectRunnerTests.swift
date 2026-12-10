@@ -286,8 +286,59 @@ struct EffectRunnerTests {
         #expect(terminal.events.contains("raw"))
     }
 
+    /// Spec §5.5: when `claude` exits, Home comes back with the filter cleared and the newest chat, the one just
+    /// used, selected; nothing of the screens left is kept.
+    @Test func claudeExitingBringsHomeBack() async throws {
+        // c1 is older than c0 until `claude` continues it.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-3600)],
+                                              ofItemAtPath: transcript("c1", in: main).path)
+        try writeTranscript("c0", in: main, title: "Older")
+        var state = await loadedState()
+        #expect(state.data.chats.map(\.id) == ["c0", "c1"])
+        state.isLaunching = false
+        _ = InteractiveModel.runCommand("chats", &state)
+        for character in "Fix" { _ = InteractiveModel.handle(.character(character), &state, now: Date()) }
+        let chat = try #require(state.data.chats.first { $0.id == "c1" })
+        state.isLaunching = true
+        launcher.whileRunning = {
+            // `claude` writes to the chat it continues, so it is the newest afterwards.
+            try? FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)],
+                                                   ofItemAtPath: transcript("c1", in: main).path)
+        }
+        await perform(.continueChat(chat, "main"), &state)
+        #expect(state.stack == [.home])
+        #expect(state.filter.isEmpty)
+        #expect(state.saved.isEmpty)
+        #expect(InteractiveModel.selectedKey(state) == "chat:main/c1")
+
+        // From `/new`, the same.
+        _ = InteractiveModel.runCommand("new", &state)
+        #expect(state.stack == [.home, .newChat])
+        await perform(.newChat(project, "work"), &state)
+        #expect(state.stack == [.home])
+        #expect(state.filter.isEmpty)
+        #expect(InteractiveModel.selectedKey(state) == "chat:main/c1")
+    }
+
+    /// A refusal is a message on the screen the launch was asked from.
+    @Test func aRefusedLaunchKeepsItsScreen() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        _ = InteractiveModel.runCommand("chats", &state)
+        let chat = try #require(state.data.chats.first)
+        try FileManager.default.removeItem(at: project)
+        await perform(.continueChat(chat, "main"), &state)
+        #expect(state.stack == [.home, .chats])
+        #expect(state.message == StyledLine("This chat's project folder no longer exists.", .error))
+
+        _ = InteractiveModel.runCommand("new", &state)
+        await perform(.newChat(project, "main"), &state)
+        #expect(state.stack == [.home, .newChat])
+        #expect(launcher.launched.isEmpty)
+    }
+
     /// A window resized while `claude` ran: the reload already sees the new height, so scrolling screens stop at
-    /// their last row for it.
+    /// their last row for it. A link reloads the same way and stays on its screen.
     @Test func theNewHeightCountsBeforeTheReload() async throws {
         var state = await loadedState()
         state.isLaunching = false
@@ -296,7 +347,8 @@ struct EffectRunnerTests {
         let short = InteractiveModel.itemKeys(state).count
         state.selection = short - 1
         terminal.rows = 40
-        await perform(.continueChat(try #require(state.data.chats.first), "main"), &state)
+        await perform(.link(try #require(state.data.chats.first), "work"), &state)
+        #expect(state.screen == .help)
         #expect(state.viewHeight == 40)
         let tall = InteractiveModel.itemKeys(state).count
         #expect(tall < short)

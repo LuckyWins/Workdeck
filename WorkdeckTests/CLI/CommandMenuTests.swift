@@ -24,23 +24,35 @@ struct CommandMenuTests {
         #expect(CommandMenu.matches("C").map(\.name) == ["/chats"])
     }
 
-    @Test func menuIsDrawnAboveTheFooterAsInTheSpec() throws {
+    /// Spec §5.2 and Claude Code: the typed command, then the matches under it, summaries in one column.
+    @Test func menuIsDrawnUnderTheTypedCommandAsInTheSpec() throws {
         var state = F.state()
         _ = press([.character("/")] + typed("li"), &state)
         let lines = screen(state)
-        #expect(lines.suffix(2) == [" › /limits   Plan limits of every account", " /li▏"])
+        #expect(lines.suffix(2) == [" /li▏", " › /limits    Plan limits of every account"])
         _ = press([.backspace, .backspace], &state)
         let all = screen(state)
         #expect(all.suffix(6) == [
-            " › /chats    Browse chats by project",
-            "   /limits   Plan limits of every account",
-            "   /new      Start a chat in a project",
-            "   /help     Keys and commands",
-            "   /quit     Leave Workdeck",
             " /▏",
+            " › /chats     Browse chats by project",
+            "   /limits    Plan limits of every account",
+            "   /new       Start a chat in a project",
+            "   /help      Keys and commands",
+            "   /quit      Leave Workdeck",
         ])
         let styled = InteractiveModel.lines(state, width: 80, height: 40, now: fixedNow)
         #expect(try #require(styled.line(containing: "/chats")).role(of: "/chats ") == .selected)
+        // Typing narrows it without moving the summaries.
+        _ = press(typed("c"), &state)
+        #expect(screen(state).suffix(2) == [" /c▏", " › /chats     Browse chats by project"])
+    }
+
+    /// The message line, when there is one, comes last.
+    @Test func messageComesAfterTheMenu() {
+        var state = F.state()
+        _ = press([.character("/")] + typed("li"), &state)
+        state.message = StyledLine("Something.", .error)
+        #expect(screen(state).suffix(3) == [" /li▏", " › /limits    Plan limits of every account", " Something."])
     }
 
     @Test func menuFitsAShortTerminal() {
@@ -48,7 +60,8 @@ struct CommandMenuTests {
         _ = press([.character("/")], &state)
         let lines = screen(state, height: 10)
         #expect(lines.count <= 9)
-        #expect(lines.last == " /▏")
+        #expect(lines.suffix(6).first == " /▏")
+        #expect(lines.last == "   /quit      Leave Workdeck")
     }
 
     @Test func enterRunsTheSelectedCommand() {
@@ -96,7 +109,7 @@ struct CommandMenuTests {
         var state = F.state()
         _ = press([.character("/")] + typed("help") + [.enter], &state)
         let text = screen(state).joined(separator: "\n")
-        for word in ["Keys", "ctrl-c", "tab", "esc", "Commands", "/limits", "/quit", "Leave Workdeck"] {
+        for word in ["Keys", "ctrl-c", "tab", "esc", "pgup pgdn", "Commands", "/limits", "/quit", "Leave Workdeck"] {
             #expect(text.contains(word))
         }
     }
@@ -105,8 +118,8 @@ struct CommandMenuTests {
         var state = F.state()
         _ = press([.character("/"), .down], &state)
         let lines = screen(state)
-        #expect(lines.contains(" › /limits   Plan limits of every account"))
-        #expect(lines.contains("   /chats    Browse chats by project"))
+        #expect(lines.contains(" › /limits    Plan limits of every account"))
+        #expect(lines.contains("   /chats     Browse chats by project"))
         _ = press([.enter], &state)
         #expect(state.screen == .limits)
     }

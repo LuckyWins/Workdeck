@@ -1,7 +1,8 @@
 import Foundation
 
 /// Does what the view's model asks beyond drawing: runs `claude` in this terminal, links and unlinks chats, and reloads
-/// the data afterwards. Every launch clears `isLaunching`, a refused one too; a refusal is the view's message line.
+/// the data afterwards. Every launch clears `isLaunching`, a refused one too; a refusal is the view's message line and
+/// stays on its screen, while Home comes back once `claude` has run (spec §5.5).
 final class EffectRunner {
     private let environment: CLIEnvironment
     private let terminal: TerminalDevice
@@ -23,6 +24,7 @@ final class EffectRunner {
     @discardableResult
     func perform(_ effect: InteractiveEffect, state: inout InteractiveState, renderer: inout FrameRenderer) async -> Bool {
         var keepsTerminal = true
+        var ranClaude = false
         switch effect {
         case .quit:
             return true
@@ -30,14 +32,18 @@ final class EffectRunner {
             state.isLaunching = false
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
-            case .success(let arguments): keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
+            case .success(let arguments):
+                keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
+                ranClaude = true
             case .failure(let error): state.message = StyledLine(error.message, .error)
             }
         case .newChat(let folder, let account):
             state.isLaunching = false
             guard let target = instance(account, &state) else { break }
             switch ChatLaunch.newChat(folder: folder, target: target) {
-            case .success(let arguments): keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
+            case .success(let arguments):
+                keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
+                ranClaude = true
             case .failure(let error): state.message = StyledLine(error.message, .error)
             }
         case .link(let chat, let account):
@@ -50,13 +56,12 @@ final class EffectRunner {
         case .unlink(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             ChatLaunch.unlink(chat, from: owner, in: target, linkStore: linkStore)
-        case .reloadChats:
-            break
         }
         state.now = environment.now()
         // The window may have changed size while `claude` ran: scrolling screens stop at their last row for this one.
         state.viewHeight = terminal.size.rows
         InteractiveModel.replaceData(await dataSource.load(environment), &state)
+        if ranClaude { InteractiveModel.returnHome(&state) }
         return keepsTerminal
     }
 

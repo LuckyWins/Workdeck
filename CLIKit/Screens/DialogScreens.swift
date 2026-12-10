@@ -4,18 +4,20 @@ import Foundation
 nonisolated enum DialogScreens {
     static let confirmChoices = ["Continue anyway", "Cancel"]
 
-    /// The warning box of spec §5.4 without tmux: orange border, the last sentence orange.
-    static func confirmationLines(_ state: InteractiveState, confirmation: Confirmation, width: Int) -> [StyledLine] {
+    /// The warning box of spec §5.4 without tmux: orange border, the last sentence orange; with the message line, in
+    /// a terminal `height` rows tall less its spare row.
+    static func confirmationLines(_ state: InteractiveState, confirmation: Confirmation, width: Int, height: Int) -> [StyledLine] {
         let title = [
             StyledSpan("! ", .waiting),
             StyledSpan("\"\(CLIChats.displayTitle(confirmation.chat))\" is open in \(CLIText.sanitized(confirmation.host)) on this Mac. "),
             StyledSpan("Writing to it from two places corrupts it.", .waiting),
         ]
+        let message = ScreenParts.messageLines(state)
         return QuestionBox.lines(
             title: title, choices: confirmChoices.map { [StyledSpan($0)] }, selected: state.selection,
             hint: QuestionBox.hint(choiceCount: confirmChoices.count), border: .waiting,
-            width: QuestionBox.width(forTerminal: width)
-        ) + (state.message.map { [StyledLine([StyledSpan(" ")] + $0.spans)] } ?? [])
+            width: QuestionBox.width(forTerminal: width), height: height - 1 - message.count
+        ) + message
     }
 
     /// A note's lines, then `esc back`.

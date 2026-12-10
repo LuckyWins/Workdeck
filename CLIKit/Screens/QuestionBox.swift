@@ -22,18 +22,49 @@ nonisolated enum QuestionBox {
 
     /// The box: border, the title wrapped by display width, a blank line, the choices (`❯ 1. …` on the selected,
     /// `  2. …` on the others), a blank line, the hint. Every line is `width` columns wide.
+    ///
+    /// At most `height` lines: when it is taller, the blank lines go first, then the title loses lines from its end
+    /// (the last one kept ends in `…`), then the choices scroll around the selected one; the selected choice, the hint
+    /// and the bottom border always stay.
     static func lines(title: [StyledSpan], choices: [[StyledSpan]], selected: Int, hint: [StyledSpan], border: StyleRole,
-                      width: Int) -> [StyledLine] {
-        guard width >= 4 else { return [] }
-        var body = wrap(title, to: width - 4)
-        body.append([])
-        for (index, choice) in choices.enumerated() {
-            let marker = index == selected ? StyledSpan("❯", .selected) : StyledSpan(" ")
-            body.append([marker, StyledSpan(" \(index + 1). ")] + choice)
+                      width: Int, height: Int = .max) -> [StyledLine] {
+        guard width >= 4, height > 0 else { return [] }
+        let inside = width - 4
+        var titleLines = wrap(title, to: inside)
+        // The borders and the hint; with them, one choice at least.
+        let frame = 3
+        let hasBlanks = frame + titleLines.count + choices.count + 2 <= height
+        var shownChoices = choices.count
+        if !hasBlanks, frame + titleLines.count + choices.count > height {
+            let titleRoom = height - frame - choices.count
+            if titleRoom >= 1 {
+                titleLines = shortened(titleLines, to: titleRoom, width: inside)
+            } else {
+                // A line of the title while two lines are left for a choice and the top border.
+                titleLines = shortened(titleLines, to: height - frame >= 2 ? 1 : 0, width: inside)
+                shownChoices = max(1, height - frame - titleLines.count)
+            }
         }
-        body.append([])
+        var body = titleLines
+        if hasBlanks { body.append([]) }
+        for index in ScreenParts.visibleRange(count: choices.count, selected: selected, visible: shownChoices) {
+            let marker = index == selected ? StyledSpan("❯", .selected) : StyledSpan(" ")
+            body.append([marker, StyledSpan(" \(index + 1). ")] + choices[index])
+        }
+        if hasBlanks { body.append([]) }
         body.append(hint)
-        return ScreenParts.box(title: "", lines: body, width: width, border: border)
+        // Shorter than the borders, the choice and the hint: the top goes, never the bottom.
+        return Array(ScreenParts.box(title: "", lines: body, width: width, border: border).suffix(height))
+    }
+
+    /// The first `count` lines, the last of them ending in `…` when lines were dropped after it.
+    private static func shortened(_ lines: [[StyledSpan]], to count: Int, width: Int) -> [[StyledSpan]] {
+        guard lines.count > count else { return lines }
+        guard count > 0 else { return [] }
+        var kept = Array(lines.prefix(count))
+        let last = kept[count - 1]
+        kept[count - 1] = StyledLine(last + [StyledSpan("…", last.last?.role ?? .plain)]).cut(to: width).spans
+        return kept
     }
 
     /// The spans broken into lines of at most `width` columns at spaces, each word keeping its style; a word wider

@@ -28,6 +28,12 @@ nonisolated enum NewChatScreen {
             }
     }
 
+    /// Rows of the list that fit: the terminal less its spare row, the header line and the footer. PgUp and PgDn move
+    /// this many rows.
+    static func visibleRows(height: Int, state: InteractiveState) -> Int {
+        max(0, height - 1 - 1 - ScreenParts.footer(hint: hint, state: state).count)
+    }
+
     static func lines(_ state: InteractiveState, width: Int, height: Int) -> [StyledLine] {
         let contentWidth = max(0, min(width - 1, maxWidth))
         let rows = rows(state)
@@ -37,7 +43,7 @@ nonisolated enum NewChatScreen {
             head += [ScreenParts.spaces(max(2, contentWidth - ScreenParts.width(head) - ScreenParts.width(right)))] + right
         }
         let footer = ScreenParts.footer(hint: hint, state: state)
-        let visible = max(0, height - 1 - 1 - footer.count)
+        let visible = visibleRows(height: height, state: state)
         var lines = [StyledLine(spans: head)]
         if rows.isEmpty {
             let text = state.filter.isEmpty ? "No projects." : "No projects match \"\(CLIText.sanitized(state.filter))\"."
