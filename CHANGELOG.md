@@ -17,6 +17,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 ### Fixed
 - Limits that were last updated days ago show their age in days instead of hundreds of hours.
 - Quick notes: the panel grows and shrinks evenly from the middle when it switches tabs or comes back from a confirmation, instead of jumping from the left edge.
+- Closed-Lid Mode no longer turns itself back on when you turn it off just after Workdeck restarts.
 
 ## 1.4.1 — 2026-11-10
 

@@ -210,6 +210,8 @@ final class LidSleepController {
         for attempt in 0..<3 where !holdsHelper {
             if attempt > 0 {
                 try? await Task.sleep(for: takeoverRetryDelay)
+                // Turned off during the wait: never turn sleep off again behind the user's back.
+                guard isActive, isWanted else { return }
             }
             if (try? await helper.setSleepDisabled(true)) != nil {
                 holdsHelper = true
