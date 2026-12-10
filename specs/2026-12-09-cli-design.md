@@ -235,7 +235,7 @@ With tmux installed, continuing or starting a chat creates a session on Workdeck
 
 Detaching (or `claude` exiting, which ends its tmux session) brings the Workdeck home screen back.
 
-Workdeck's tmux configuration (my calls, see §12): no prefix key, Ctrl-\ detaches, no status bar, mouse on and a long history for scrolling, true color passed through, extended keys so Shift-Enter reaches Claude Code, `window-size latest` (§6.1). `claude` runs as the Chats window runs it: in the project folder, with `CLAUDE_CONFIG_DIR` for an extra instance, Claude Code's own variables cleared first, through an interactive login zsh so `PATH` matches the user's terminal.
+Workdeck's tmux configuration (my calls, see §12): no prefix key, Ctrl-\ detaches, no status bar, mouse on and a long history for scrolling, true color passed through (and `COLORTERM=truecolor` in its panes, which tmux before 3.6 does not set), extended keys so Shift-Enter reaches Claude Code, `window-size latest` (§6.1). `claude` runs as the Chats window runs it: in the project folder, with `CLAUDE_CONFIG_DIR` for an extra instance, Claude Code's own variables cleared first, through an interactive login zsh so `PATH` matches the user's terminal.
 
 **Without tmux** the home screen says so once per run, under the box:
 

@@ -15,6 +15,8 @@ nonisolated enum WorkdeckTmux {
         "set -g history-limit 50000",
         "set -g default-terminal tmux-256color",
         "set -as terminal-features ',*:RGB'",
+        // tmux 3.6 and later set it in panes; under an older one Claude Code would fall back to 256 colors.
+        "set-environment -g COLORTERM truecolor",
         "set -s extended-keys on",
         "set -as terminal-features ',*:extkeys'",
         "set -g window-size latest",
