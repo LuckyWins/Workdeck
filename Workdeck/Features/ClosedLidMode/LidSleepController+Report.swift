@@ -50,9 +50,19 @@ extension LidSleepController: LidControlling {
         let deadline = ContinuousClock.now + settle
         while isBusy {
             guard ContinuousClock.now < deadline else { return Self.busyText }
-            try? await Task.sleep(for: .milliseconds(50))
+            do {
+                try await Task.sleep(for: .milliseconds(50))
+            } catch {
+                return Self.busyText
+            }
         }
-        guard canToggle else {
+        // Already off: nothing to change, whatever the helper's state.
+        if !on, !isActive, !isWanted {
+            return nil
+        }
+        // With the helper not ready, the switch shows a remembered choice on and can only turn it off.
+        let helperReady = helperStatus == .enabled || helperStatus == .notRegistered
+        guard canToggle, helperReady || !on else {
             switch helperStatus {
             case .requiresApproval: return Self.approvalText
             case let .unavailable(message): return message

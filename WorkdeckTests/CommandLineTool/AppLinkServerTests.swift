@@ -250,6 +250,27 @@ struct AppLinkServerTests {
         #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
     }
 
+    /// A listener released without `stop`, even while it backs off, closes its socket instead of crashing.
+    @Test func aListenerReleasedWhilePausedClosesItsSocket() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let bound = try AppLinkSocket.listen(at: socketURL)
+        var listener: AppLinkListener? = AppLinkListener(
+            descriptor: bound.descriptor, verifier: FakePeerVerifier(trusted: true), timeout: .seconds(1),
+            answer: { _ in AppLinkResponse() })
+        listener?.resume()
+        listener?.pauseAcceptingForTests()
+        listener = nil
+
+        var refused = false
+        for _ in 0..<40 where !refused {
+            refused = !(await TestClient.exchange(socketURL, nil, endWriting: true).connected)
+            if !refused { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(refused)
+    }
+
     @Test func aFileInTheSocketsPlaceIsLeftAlone() throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

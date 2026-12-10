@@ -151,6 +151,20 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
         self.answer = answer
     }
 
+    /// Released without `cancel`: no block on the queue holds the listener any more, so its state is safe to touch.
+    /// A suspended source must be resumed before it is released, or libdispatch crashes.
+    deinit {
+        if let source {
+            source.cancel()
+            if isAcceptPaused {
+                source.resume()
+            }
+        }
+        for connection in connections.values {
+            connection.close()
+        }
+    }
+
     func resume() {
         let source = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         source.setEventHandler { [weak self] in self?.acceptPending() }
@@ -182,7 +196,7 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
     /// At most a backlog's worth per event: the source fires again for the rest, so a flood never holds the queue
     /// (or `cancel`, which waits for it) for long.
     private func acceptPending() {
-        guard let source, !isAcceptPaused else { return }
+        guard source != nil, !isAcceptPaused else { return }
         for _ in 0..<AppLinkSocket.backlog {
             let client = accept(descriptor, nil, nil)
             if client >= 0 {
@@ -194,9 +208,7 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
                 continue
             case EMFILE, ENFILE:
                 // The waiting connection keeps the source readable: pause instead of spinning.
-                isAcceptPaused = true
-                source.suspend()
-                queue.asyncAfter(deadline: .now() + Self.acceptPause) { [weak self] in self?.resumeAccepting() }
+                pauseAccepting()
                 return
             default:
                 return
@@ -205,6 +217,18 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
     }
 
     static let acceptPause = DispatchTimeInterval.milliseconds(100)
+
+    private func pauseAccepting() {
+        guard let source, !isAcceptPaused else { return }
+        isAcceptPaused = true
+        source.suspend()
+        queue.asyncAfter(deadline: .now() + Self.acceptPause) { [weak self] in self?.resumeAccepting() }
+    }
+
+    /// The back-off taken when the process is out of descriptors, which tests cannot cause safely.
+    func pauseAcceptingForTests() {
+        queue.sync { pauseAccepting() }
+    }
 
     private func resumeAccepting() {
         guard isAcceptPaused, let source else { return }

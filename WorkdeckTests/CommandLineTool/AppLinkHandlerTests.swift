@@ -197,6 +197,57 @@ struct AppLinkHandlerTests {
         #expect(helper.setCalls.isEmpty)
     }
 
+    /// The switch shows a choice remembered while approval is pending as on: it can only be turned off, and turning
+    /// it on again registers nothing.
+    @Test func lidOnOfARememberedChoiceWithApprovalPendingRegistersNothing() async {
+        let helper = FakeHelperClient()
+        let installer = FakeHelperInstaller(status: .notRegistered)
+        installer.statusAfterRegister = .requiresApproval
+        let controller = makeController(helper: helper, installer: installer)
+        await controller.enable()
+        #expect(installer.registerCount == 1)
+
+        let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure).answer("lid-on")
+        #expect(response.error == "Approve Workdeck's helper in System Settings › General › Login Items on this Mac.")
+        #expect(installer.registerCount == 1)
+        #expect(controller.isWanted)
+        #expect(helper.setCalls.isEmpty)
+    }
+
+    /// Turning off what is off is nothing to do, not an error, whatever the helper's state.
+    @Test func lidOffOfSomethingAlreadyOffIsNoError() async {
+        for status in [HelperStatus.requiresApproval, .unavailable("Workdeck's helper is missing."), .enabled] {
+            let helper = FakeHelperClient()
+            let installer = FakeHelperInstaller(status: status)
+            let controller = makeController(helper: helper, installer: installer)
+            let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure).answer("lid-off")
+            #expect(response.error == nil)
+            #expect(response.lid?.isActive == false)
+            #expect(response.lid?.isWanted == false)
+            #expect(installer.registerCount == 0)
+            #expect(helper.setCalls.isEmpty)
+        }
+    }
+
+    /// A cancelled request stops waiting at once and changes nothing.
+    @Test func aCancelledWaitAppliesNothing() async {
+        let helper = FakeHelperClient()
+        let controller = makeController(helper: helper)
+        let enabling = await enableUntilHeld(controller, helper)
+
+        let started = ContinuousClock.now
+        let waiting = Task { await controller.set(false, settle: .seconds(10)) }
+        waiting.cancel()
+        #expect(await waiting.value == "Closed-Lid Mode is changing right now. Try again in a moment.")
+        #expect(ContinuousClock.now - started < .seconds(5))
+        helper.holdSets = false
+        helper.releaseHeldSets()
+        await enabling.value
+        #expect(controller.isActive)
+        #expect(controller.isWanted)
+        #expect(helper.setCalls == [true])
+    }
+
     @Test func thermalNames() {
         #expect(LidSleepController.thermalName(.nominal) == "nominal")
         #expect(LidSleepController.thermalName(.fair) == "fair")
