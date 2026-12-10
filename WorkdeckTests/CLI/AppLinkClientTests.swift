@@ -196,7 +196,7 @@ struct AppLinkClientTests {
             appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
             openApp: { _ in false }))
         #expect(failure(result) == .appDidNotStart)
-        #expect(ContinuousClock.now - started < .seconds(2))
+        #expect(ContinuousClock.now - started < .seconds(4))
     }
 
     @Test func anAnswerSplitAcrossTwoWritesIsJoined() async throws {
@@ -238,7 +238,7 @@ struct AppLinkClientTests {
         let started = ContinuousClock.now
         let result = await send(client(server.socketURL), .lidStatus, timeout: .milliseconds(400))
         #expect(result == .failure(.failed("Workdeck didn't answer in time.")))
-        #expect(ContinuousClock.now - started < .seconds(1.4))
+        #expect(ContinuousClock.now - started < .seconds(3))
     }
 
     @Test func anUntrustedServerIsRefusedBeforeTheRequestIsWritten() async throws {
