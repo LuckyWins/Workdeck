@@ -23,10 +23,10 @@ nonisolated enum WorkdeckTmux {
         "set -g set-titles off",
     ].joined(separator: "\n") + "\n"
 
-    /// The Homebrew locations first, then each folder of `path`.
+    /// The Homebrew locations first, then each absolute folder of `path`.
     static func binary(path: String?, isExecutable: (String) -> Bool) -> URL? {
         var candidates = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
-        for folder in (path ?? "").split(separator: ":") where !folder.isEmpty {
+        for folder in (path ?? "").split(separator: ":") where folder.hasPrefix("/") {
             candidates.append(folder + "/tmux")
         }
         return candidates.first(where: isExecutable).map { URL(filePath: $0) }

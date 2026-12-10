@@ -30,6 +30,10 @@ struct ShellCommandTests {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: nil, sessionID: nil) == "cd '/Users/test' && claude")
     }
 
+    @Test func resumingAndANewIDTogetherIsRefused() {
+        #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc", sessionID: "def") == nil)
+    }
+
     @Test func scriptRunsALoginShellAndDeletesItself() {
         #expect(ShellCommand.script(running: "cd '/a b' && claude") == "#!/bin/zsh\nrm -f -- \"$0\"\nunset -m 'CLAUDE*'\nexec /bin/zsh -il -c 'cd '\\''/a b'\\'' && claude'\n")
     }

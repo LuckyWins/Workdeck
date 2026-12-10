@@ -10,6 +10,7 @@ struct WorkdeckTmuxTests {
         #expect(WorkdeckTmux.binary(path: "/x/bin:/y", isExecutable: { $0 == "/x/bin/tmux" })?.path == "/x/bin/tmux")
         #expect(WorkdeckTmux.binary(path: "/x/bin:/y", isExecutable: { _ in false }) == nil)
         #expect(WorkdeckTmux.binary(path: "/x/bin", isExecutable: { _ in true })?.path == "/opt/homebrew/bin/tmux")
+        #expect(WorkdeckTmux.binary(path: ".:bin::/x", isExecutable: { $0 == "./tmux" || $0 == "bin/tmux" }) == nil)
     }
 
     @Test func clientArgumentsAlwaysRefuseToStartAServer() {
@@ -54,7 +55,6 @@ struct WorkdeckTmuxTests {
     }
 
     @Test func configurationHasTheSpecsSettings() {
-        let lines = WorkdeckTmux.configuration.split(separator: "\n").map(String.init)
         let expected = [
             "set -g prefix None", "unbind C-b", "bind -n 'C-\\' detach-client", "set -g status off",
             "set -g mouse on", "set -g history-limit 50000", "set -g default-terminal tmux-256color",
@@ -62,7 +62,7 @@ struct WorkdeckTmuxTests {
             "set -as terminal-features ',*:extkeys'", "set -g window-size latest", "set -s exit-empty off",
             "set -s escape-time 10", "set -g set-titles off",
         ]
-        for line in expected { #expect(lines.contains(line), "missing \(line)") }
+        #expect(WorkdeckTmux.configuration == expected.joined(separator: "\n") + "\n")
     }
 
     @Test func sessionNamesFromListOutput() {
