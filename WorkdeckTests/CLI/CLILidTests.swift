@@ -54,15 +54,49 @@ struct CLILidTests {
         #expect(link.timeline.events == ["lid-on"])
     }
 
+    /// A safeguard refusal is answered as the app answers it: success, an Off report and the notice. The state does
+    /// not match the request, so it exits 1 with the notice on stderr and the state on stdout.
     @Test func aRefusalExitsOneWithItsTextAndTheState() {
-        link.respond = { request in
-            request == .lidOn ? .failure(.failed("Battery is below 20%.")) : .success(AppLinkResponse(lid: self.report(isOn: false)))
-        }
+        link.answer = .success(AppLinkResponse(lid: report(isOn: false, notice: "Battery is below 20%.")))
         let result = CLILid.run(.on, yes: false, environment: environment, appLink: link)
         #expect(result.code == 1)
         #expect(result.err == "Battery is below 20%.\n")
         #expect(result.out.contains("○ Off"))
+        #expect(link.timeline.events == ["lid-on"])
+    }
+
+    /// A state other than the one asked for, without a notice, says it is unchanged; both ways.
+    @Test func anUnchangedStateWithoutANoticeSaysSo() {
+        link.answer = .success(AppLinkResponse(lid: report(isOn: false)))
+        let on = CLILid.run(.on, yes: false, environment: environment, appLink: link)
+        #expect(on.code == 1)
+        #expect(on.err == "Closed-Lid Mode is still off.\n")
+        #expect(on.out.contains("○ Off"))
+
+        link.answer = .success(AppLinkResponse(lid: report(isOn: true)))
+        let off = CLILid.run(.off, yes: true, environment: environment, appLink: link)
+        #expect(off == CLIResult(out: onLines, err: "Closed-Lid Mode is still on.\n", code: 1))
+    }
+
+    /// A request the app refused outright (busy, approval): its text, then the state read again.
+    @Test func aFailedRequestExitsOneWithItsTextAndTheState() {
+        link.respond = { request in
+            request == .lidOn ? .failure(.failed("Closed-Lid Mode is changing right now. Try again in a moment."))
+                : .success(AppLinkResponse(lid: self.report(isOn: false)))
+        }
+        let result = CLILid.run(.on, yes: false, environment: environment, appLink: link)
+        #expect(result.code == 1)
+        #expect(result.err == "Closed-Lid Mode is changing right now. Try again in a moment.\n")
+        #expect(result.out.contains("○ Off"))
         #expect(link.timeline.events == ["lid-on", "lid-status"])
+    }
+
+    /// Only a report whose state differs from the request is a refusal; the notice is sanitized.
+    @Test func refusalTextComesFromTheReport() {
+        #expect(LidView.report(report(isOn: true)).refusal(ofRequest: true) == nil)
+        #expect(LidView.report(report(isOn: false, notice: "x\u{1B}[2Jy")).refusal(ofRequest: true) == "x[2Jy")
+        #expect(LidView.report(report(isOn: false, notice: "")).refusal(ofRequest: true) == "Closed-Lid Mode is still off.")
+        #expect(LidView.unreachable("gone").refusal(ofRequest: true) == nil)
     }
 
     @Test func offWithoutYesSendsNothing() {

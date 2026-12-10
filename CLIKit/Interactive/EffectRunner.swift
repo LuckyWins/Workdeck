@@ -87,7 +87,8 @@ final class EffectRunner {
         case .setLid(let on):
             let result = await appLink.setLid(on)
             state.data.lid = result.view
-            state.message = result.error.map { StyledLine($0, .error) }
+            // A failure's text, else why the state is not the one asked for (a safeguard refused it).
+            state.message = (result.error ?? result.view.refusal(ofRequest: on)).map { StyledLine($0, .error) }
             // Keys typed during the wait were meant for the old state: replayed, a ⏎ would flip the mode back.
             terminal.flushInput()
             return Outcome(dropsTypeAhead: true)

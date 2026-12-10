@@ -28,6 +28,15 @@ nonisolated enum LidView: Equatable, Sendable {
         if case .report(let report) = self { return !report.needsApproval && report.unavailable == nil }
         return false
     }
+
+    /// Why a request to turn it `on` (or off) did not take, when the state the app reports afterwards is not the one
+    /// asked for (a safeguard refused it): the report's notice, else that it is unchanged. `nil` when the state
+    /// matches or there is no report. `workdeck lid`'s stderr and the view's message line.
+    func refusal(ofRequest on: Bool) -> String? {
+        guard case .report(let report) = self, isOn != on else { return nil }
+        if let notice = report.notice.map(CLIText.sanitized), !notice.isEmpty { return notice }
+        return on ? "Closed-Lid Mode is still off." : "Closed-Lid Mode is still on."
+    }
 }
 
 /// `/lid` (spec §5.8): the switch, the power and heat lines, the hints. The same rows, unmarked, are what `workdeck lid`

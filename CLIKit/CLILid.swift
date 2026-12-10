@@ -51,7 +51,7 @@ enum CLILid {
         case let change:
             let on = change == .on
             switch link.send(on ? .lidOn : .lidOff, timeout: AppLinkClient.lidTimeout) {
-            case .success(let response): return answered(response)
+            case .success(let response): return answered(response, requested: on)
             case .failure(.notRunning): return CLIResult(out: "", err: AppLinkError.notRunning.message + "\n", code: 1)
             case .failure(let error):
                 // The state after a request that failed midway, so nothing is claimed about what did not change.
@@ -65,12 +65,19 @@ enum CLILid {
         }
     }
 
-    /// The state an answer carries; one without a state is a failure.
-    private static func answered(_ response: AppLinkResponse) -> CLIResult {
+    /// The state an answer carries; one without a state is a failure. After `on` or `off`, a state other than the one
+    /// asked for (a safeguard refused it) exits 1 with the reason on stderr (`LidView.refusal(ofRequest:)`).
+    private static func answered(_ response: AppLinkResponse, requested on: Bool? = nil) -> CLIResult {
         if response.lid == nil {
             return CLIResult(out: "", err: "Workdeck's answer was unreadable.\n", code: 1)
         }
-        return printed(LidView.from(.success(response)), code: 0)
+        let view = LidView.from(.success(response))
+        if let on, let refusal = view.refusal(ofRequest: on) {
+            var result = printed(view, code: 1)
+            result.err = refusal + "\n"
+            return result
+        }
+        return printed(view, code: 0)
     }
 
     private static func printed(_ view: LidView, code: Int32) -> CLIResult {

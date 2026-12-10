@@ -141,6 +141,21 @@ struct EffectRunnerTests {
         #expect(link.timeline.events == ["lid-on", "lid-status"])
     }
 
+    /// A safeguard refusal comes back as an Off report: its notice is the message line, else that nothing changed.
+    @Test func aRefusedSwitchSaysWhy() async throws {
+        var state = await loadedState()
+        var refused = lidReport(isOn: false)
+        refused.notice = "Battery is below 20%."
+        link.answer = .success(AppLinkResponse(lid: refused))
+        await perform(.setLid(true), &state)
+        #expect(state.message == StyledLine("Battery is below 20%.", .error))
+        #expect(state.data.lid == .report(refused))
+
+        link.answer = .success(AppLinkResponse(lid: lidReport(isOn: true)))
+        await perform(.setLid(false), &state)
+        #expect(state.message == StyledLine("Closed-Lid Mode is still on.", .error))
+    }
+
     @Test func aFailedSwitchShowsTheMessageAndTheState() async throws {
         var state = await loadedState()
         link.respond = { request in
