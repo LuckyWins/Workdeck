@@ -115,15 +115,16 @@ struct HereLauncher: ClaudeLaunching {
         descriptors.filter { fcntl($0, F_GETFD) != -1 }
     }
 
-    /// `posix_spawn` with the default actions for the signals `workdeck` ignores and an empty signal mask, since a
-    /// child inherits both, and with every descriptor but standard input, output and error closed.
+    /// `posix_spawn` with the default actions for the signals `workdeck` ignores, or may have been started ignoring
+    /// (`nohup workdeck` ignores SIGHUP), and an empty signal mask, since a child inherits both, and with every
+    /// descriptor but standard input, output and error closed.
     private static func spawn(_ path: String, _ arguments: [String]) -> pid_t? {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         var defaults = sigset_t()
         sigemptyset(&defaults)
-        for number in [SIGINT, SIGQUIT, SIGPIPE] {
+        for number in [SIGINT, SIGQUIT, SIGPIPE, SIGTERM, SIGHUP] {
             sigaddset(&defaults, number)
         }
         var mask = sigset_t()

@@ -896,3 +896,21 @@ struct HereLauncherTests {
         }
     }
 }
+
+// In `TerminationHandlerTests`, which runs its SIGTERM tests one at a time: this one ignores SIGTERM process-wide.
+extension TerminationHandlerTests {
+    /// A child run here does not inherit an ignored SIGTERM or SIGHUP (`nohup workdeck`, or a test ignoring SIGTERM
+    /// for a while): it still ends on them. The disposition is restored after.
+    @Test @MainActor func aChildRunHereEndsOnSignalsWorkdeckIgnores() {
+        for number in [SIGTERM, SIGHUP] {
+            var ignore = sigaction()
+            ignore.__sigaction_u = __sigaction_u(__sa_handler: SIG_IGN)
+            sigemptyset(&ignore.sa_mask)
+            var previous = sigaction()
+            sigaction(number, &ignore, &previous)
+            defer { sigaction(number, &previous, nil) }
+            let name = number == SIGTERM ? "TERM" : "HUP"
+            #expect(HereLauncher().run(["/bin/sh", "-c", "kill -\(name) $$; exit 0"]) == 128 + number)
+        }
+    }
+}
