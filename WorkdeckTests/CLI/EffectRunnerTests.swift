@@ -556,7 +556,7 @@ struct EffectRunnerTests {
         _ = InteractiveModel.runCommand("chats", &state)
         state.isLaunching = true
         await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
-        #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session"])
+        #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
         let command = try arguments(main)
         #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path,
                                     "-x", "80", "-y", "24", "--"] + command)
@@ -592,7 +592,7 @@ struct EffectRunnerTests {
         terminal.typedControlC = true
         let outcome = await perform(.continueChat(try #require(state.data.chats.first), "main", here: false), &state, withTmux: true)
         #expect(outcome == EffectRunner.Outcome(keepsTerminal: true, dropsTypeAhead: false, quits: true))
-        #expect(tmux.commands == ["list-sessions", "new-session"])
+        #expect(tmux.commands == ["list-panes", "new-session"])
         #expect(launcher.launched.isEmpty)
         #expect(terminal.events == ["flush"])
     }
@@ -672,7 +672,7 @@ struct EffectRunnerTests {
         await perform(.attach("c1"), &state, withTmux: true)
         #expect(launcher.launched == [attachArguments("c1")])
         #expect(terminal.events == tmuxEvents)
-        #expect(link.timeline.events == ["tmux list-sessions"])
+        #expect(link.timeline.events == ["tmux list-panes"])
         #expect(state.stack == [.home])
         #expect(state.message == nil)
         #expect(state.isLaunching == false)

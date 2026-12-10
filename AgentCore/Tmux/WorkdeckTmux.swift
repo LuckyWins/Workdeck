@@ -75,10 +75,13 @@ nonisolated enum WorkdeckTmux {
         ["attach-session", "-t", "=" + name]
     }
 
-    /// Each session's name and the process of its pane, a tab between them.
-    static let listSessions = ["list-sessions", "-F", "#{session_name}\t#{pane_pid}"]
+    /// One line per pane of every window of every session: the session's name and the pane's process, a tab between
+    /// them. Not `list-sessions`, which gives only the active pane of each session's current window: tmux's mouse menu
+    /// can split a chat's pane, and the chat must still be found in whichever pane it runs.
+    static let listPanes = ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]
 
-    /// `listSessions`' lines; a line whose PID does not read keeps its name, so the name still counts as taken.
+    /// `listPanes`' lines, one `TmuxSession` per pane, so a session with several panes comes several times; a line
+    /// whose PID does not read keeps its name, so the name still counts as taken.
     static func sessions(fromList output: String) -> [TmuxSession] {
         output.split(whereSeparator: \.isNewline).compactMap { line in
             guard let tab = line.lastIndex(of: "\t") else { return line.isEmpty ? nil : TmuxSession(name: String(line)) }
@@ -88,8 +91,8 @@ nonisolated enum WorkdeckTmux {
         }
     }
 
-    /// The session whose pane runs the process `pid`: the pane's process is `pid` itself, or `pid`'s parent (`claude`
-    /// started by the pane's login zsh without `exec`). By process, not by name: `/clear` gives a chat a new session ID
+    /// The session one of whose panes runs the process `pid`: the pane's process is `pid` itself, or `pid`'s parent
+    /// (`claude` started by the pane's login zsh without `exec`). By process, not by name: `/clear` gives a chat a new session ID
     /// while its tmux session keeps the old name. `parent` is asked only when no pane runs `pid` itself.
     static func sessionName(runningProcess pid: Int32?, parent: (Int32) -> Int32?, in sessions: [TmuxSession]) -> String? {
         guard let pid, pid > 1 else { return nil }
@@ -99,8 +102,9 @@ nonisolated enum WorkdeckTmux {
     }
 }
 
-/// A session of Workdeck's tmux: its name and the process its (only) pane runs, the login shell that runs `claude` or
-/// `claude` itself when the shell hands over to it.
+/// A pane of Workdeck's tmux: its session's name and the process the pane runs, the login shell that runs `claude` or
+/// `claude` itself when the shell hands over to it. A chat's session has one pane unless it was split (tmux's mouse
+/// menu), and then is listed once per pane.
 nonisolated struct TmuxSession: Equatable, Sendable {
     var name: String
     /// `nil` when tmux gave none that reads as a PID.

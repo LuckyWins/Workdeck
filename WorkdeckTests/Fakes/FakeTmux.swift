@@ -4,9 +4,9 @@ import Foundation
 /// Workdeck's tmux for tests, never a real one. In memory (the default), `call` answers without starting a process,
 /// so a test on the main actor never waits on one. With `script: true`, `binary` is a `/bin/sh` script in a temporary
 /// folder doing the same through real child processes (`call` is `TmuxRunner.runProcess`), for the few tests of that
-/// path. Either way it records each call's arguments and answers `list-sessions` with `sessions` and each one's pane
-/// process from `panePIDs` (none when absent; exit 1, as with no server, while `sessions` is `nil`) and `new-session`
-/// with success unless `failsNewSession`.
+/// path. Either way it records each call's arguments and answers `list-panes` with a line per pane of `sessions`: the
+/// first pane's process from `panePIDs` (none when absent), then a line for each of `morePanes` (exit 1, as with no
+/// server, while `sessions` is `nil`), and `new-session` with success unless `failsNewSession`.
 final class FakeTmux: @unchecked Sendable {
     let binary: URL
     /// The script's folder, removed with the fake.
@@ -14,6 +14,7 @@ final class FakeTmux: @unchecked Sendable {
     private let lock = NSLock()
     private var storedSessions: [String]?
     private var storedPanePIDs: [String: Int32] = [:]
+    private var storedMorePanes: [String: [Int32]] = [:]
     private var storedFails = false
     private var recorded: [[String]] = []
     private var storedOnCall: (@Sendable ([String]) -> Void)?
@@ -44,7 +45,7 @@ final class FakeTmux: @unchecked Sendable {
         }
     }
 
-    /// The process of each session's pane, by name.
+    /// The process of each session's first pane, by name.
     var panePIDs: [String: Int32] {
         get { lock.withLock { storedPanePIDs } }
         set {
@@ -53,10 +54,23 @@ final class FakeTmux: @unchecked Sendable {
         }
     }
 
-    /// `list-sessions`' answer: `name<TAB>pane PID` per line, the PID empty when it has none.
+    /// The processes of a session's further panes (split from tmux's mouse menu), by name.
+    var morePanes: [String: [Int32]] {
+        get { lock.withLock { storedMorePanes } }
+        set {
+            lock.withLock { storedMorePanes = newValue }
+            writeSessionsFile()
+        }
+    }
+
+    /// `list-panes -a`'s answer: `name<TAB>pane PID` per pane, the first pane's PID empty when it has none.
     private var listOutput: String? {
-        let (sessions, pids) = lock.withLock { (storedSessions, storedPanePIDs) }
-        return sessions.map { names in names.map { "\($0)\t\(pids[$0].map(String.init) ?? "")\n" }.joined() }
+        let (sessions, pids, more) = lock.withLock { (storedSessions, storedPanePIDs, storedMorePanes) }
+        return sessions.map { names in
+            names.map { name in
+                "\(name)\t\(pids[name].map(String.init) ?? "")\n" + (more[name] ?? []).map { "\(name)\t\($0)\n" }.joined()
+            }.joined()
+        }
     }
 
     private func writeSessionsFile() {
@@ -104,7 +118,7 @@ final class FakeTmux: @unchecked Sendable {
         }
     }
 
-    /// Each call's tmux command (`list-sessions`, `new-session`), after `-N -u -L workdeck`.
+    /// Each call's tmux command (`list-panes`, `new-session`), after `-N -u -L workdeck`.
     var commands: [String] {
         calls.map { $0.count > 4 ? $0[4] : "" }
     }
@@ -118,7 +132,7 @@ final class FakeTmux: @unchecked Sendable {
         onCall?(tmuxArguments)
         guard isClient, tmuxArguments.count > 4 else { return TmuxCallResult(status: 127, output: "") }
         switch tmuxArguments[4] {
-        case "list-sessions":
+        case "list-panes":
             guard let output = listOutput else { return TmuxCallResult(status: 1, output: "") }
             return TmuxCallResult(status: 0, output: output)
         case "new-session":
@@ -136,7 +150,7 @@ final class FakeTmux: @unchecked Sendable {
         for argument in "$@"; do printf '%s\\037' "$argument"; done >> "$folder/calls"
         printf '\\036' >> "$folder/calls"
         case "$5" in
-        list-sessions)
+        list-panes)
             [ -f "$folder/sessions" ] || exit 1
             while IFS= read -r name; do printf '%s\\n' "$name"; done < "$folder/sessions" ;;
         new-session) [ -f "$folder/fails" ] && exit 1 ;;

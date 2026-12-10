@@ -175,7 +175,7 @@ final class InteractiveLoopTests {
         await idle(.milliseconds(200))
         #expect(loop.state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
         // The view lists tmux sessions in the background as well: only the app link matters here.
-        #expect(link.timeline.events.filter { $0 != "tmux list-sessions" } == ["ensure-app"])
+        #expect(link.timeline.events.filter { $0 != "tmux list-panes" } == ["ensure-app"])
         #expect(launcher.launched.isEmpty)
         #expect(loop.state.filter.isEmpty)
         #expect(loop.state.stack == [.home])

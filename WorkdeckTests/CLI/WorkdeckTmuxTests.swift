@@ -14,7 +14,7 @@ struct WorkdeckTmuxTests {
     }
 
     @Test func clientArgumentsAlwaysRefuseToStartAServer() {
-        for command in [WorkdeckTmux.listSessions, WorkdeckTmux.attach(name: "a"), []] {
+        for command in [WorkdeckTmux.listPanes, WorkdeckTmux.attach(name: "a"), []] {
             #expect(WorkdeckTmux.clientArguments(tmux, command) ==
                 ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path, "-N", "-u", "-L", "workdeck"] + command)
         }
@@ -73,11 +73,12 @@ struct WorkdeckTmuxTests {
         #expect(WorkdeckTmux.configuration == expected.joined(separator: "\n") + "\n")
     }
 
-    /// Each session's name and its pane's process, a tab between them; a PID that does not read keeps the name.
+    /// Every pane of every session (`list-panes -a`): its session's name and its process, a tab between them, so a
+    /// split session comes once per pane; a PID that does not read keeps the name.
     @Test func sessionsFromListOutput() {
-        #expect(WorkdeckTmux.listSessions == ["list-sessions", "-F", "#{session_name}\t#{pane_pid}"])
-        #expect(WorkdeckTmux.sessions(fromList: "a\t101\nb\t202\n\n") == [
-            TmuxSession(name: "a", panePID: 101), TmuxSession(name: "b", panePID: 202),
+        #expect(WorkdeckTmux.listPanes == ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"])
+        #expect(WorkdeckTmux.sessions(fromList: "a\t101\nb\t202\na\t303\n\n") == [
+            TmuxSession(name: "a", panePID: 101), TmuxSession(name: "b", panePID: 202), TmuxSession(name: "a", panePID: 303),
         ])
         #expect(WorkdeckTmux.sessions(fromList: "a\t\nb\tx\nc\n\t7\n") == [
             TmuxSession(name: "a"), TmuxSession(name: "b"), TmuxSession(name: "c"),
@@ -101,6 +102,16 @@ struct WorkdeckTmuxTests {
         #expect(name(nil) == nil)
         #expect(asked == [700, 800, 900])
         #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { _ in nil }, in: [TmuxSession(name: "x")]) == nil)
+    }
+
+    /// A session split into several panes is found by any of them, not only its active one; its name counts as taken
+    /// once.
+    @Test func aSplitSessionIsFoundByEveryPane() {
+        let listed = WorkdeckTmux.sessions(fromList: "chat\t500\nchat\t510\nother\t600\n")
+        #expect(WorkdeckTmux.sessionName(runningProcess: 510, parent: { _ in nil }, in: listed) == "chat")
+        #expect(WorkdeckTmux.sessionName(runningProcess: 511, parent: { $0 == 511 ? 510 : nil }, in: listed) == "chat")
+        #expect(WorkdeckTmux.sessionName(runningProcess: 500, parent: { _ in nil }, in: listed) == "chat")
+        #expect(WorkdeckTmux.newSessionName(forChat: "chat", taken: Set(listed.map(\.name))) == "chat-2")
     }
 
     /// A new session takes the chat's ID while it is free, then the first free `<id>-N`; never an unsafe name.

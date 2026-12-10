@@ -249,7 +249,7 @@ struct CLIResumeTests {
         #expect(result == CLIResult(out: "", err: "", code: 0))
         // No live session: tmux is listed only to name the new session.
         #expect(run.timeline.events == [
-            "ensure-app", "start-tmux", "tmux list-sessions", "tmux new-session",
+            "ensure-app", "start-tmux", "tmux list-panes", "tmux new-session",
             "out " + TmuxRunner.detachLine + "\n", "launch",
         ])
         let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(.main(home: home), in: project, resuming: "c1")))
@@ -287,7 +287,7 @@ struct CLIResumeTests {
         let result = await run.resume("c1")
         #expect(result == CLIResult(out: "", err: "", code: 0))
         // Listed once.
-        #expect(run.timeline.events == ["tmux list-sessions", "out " + TmuxRunner.detachLine + "\n", "launch"])
+        #expect(run.timeline.events == ["tmux list-panes", "out " + TmuxRunner.detachLine + "\n", "launch"])
         #expect(run.launcher.launched == [run.attachArguments("c1")])
         #expect(!run.tmux.commands.contains("new-session"))
     }
@@ -331,7 +331,7 @@ struct CLIResumeTests {
         run.tmux.sessions = ["other"]
         let result = await run.resume("c1", force: true)
         #expect(result == CLIResult(out: "", err: "", code: 0))
-        #expect(run.tmux.commands == ["list-sessions", "list-sessions", "new-session"])
+        #expect(run.tmux.commands == ["list-panes", "list-panes", "new-session"])
         #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
 

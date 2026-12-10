@@ -22,7 +22,7 @@ nonisolated struct TmuxCallResult: Equatable, Sendable {
     var output: String
 }
 
-/// Runs a short tmux call (`list-sessions`, `new-session`) to its end: `arguments[0]` is the executable. `nil` when it
+/// Runs a short tmux call (`list-panes`, `new-session`) to its end: `arguments[0]` is the executable. `nil` when it
 /// cannot start or does not end in time. `TmuxRunner.runProcess` runs a child process; tests answer in memory.
 typealias TmuxCall = @Sendable (_ arguments: [String]) -> TmuxCallResult?
 
@@ -35,6 +35,8 @@ nonisolated enum TmuxRunError: Error, Equatable {
     case launch(ChatLaunchError)
     /// No session of Workdeck's tmux has this name or runs the chat with this ID.
     case noSession(String)
+    /// The chat with this ID is live outside Workdeck's tmux: the Live note (`InteractiveModel.note(for:)`).
+    case runsElsewhere(String)
     /// `new-session` failed, or the chat's ID makes no session name.
     case notStarted
     /// The tmux client could not be started or waited for.
@@ -45,6 +47,7 @@ nonisolated enum TmuxRunError: Error, Equatable {
         case .app(let error): error.message
         case .launch(let error): error.message
         case .noSession(let id): "No chat \"\(CLIText.sanitized(id))\" is in Workdeck's tmux."
+        case .runsElsewhere(let note): note
         case .notStarted: "Couldn't start the chat in Workdeck's tmux."
         case .clientNotStarted: "Couldn't start tmux."
         }
@@ -172,29 +175,34 @@ struct TmuxRunner {
         return call(WorkdeckTmux.clientArguments(tmux, create))?.status == 0 ? .success(name) : .failure(.notStarted)
     }
 
-    /// The sessions in Workdeck's tmux; `nil` when no server runs or tmux fails.
+    /// The panes in Workdeck's tmux, by session; `nil` when no server runs or tmux fails.
     func sessions() -> [TmuxSession]? {
         Self.sessions(tmux: tmux, call: call)
     }
 
-    /// The sessions in Workdeck's tmux with their panes' processes; `nil` when no server runs or tmux fails. With the
+    /// Every pane in Workdeck's tmux with its session's name; `nil` when no server runs or tmux fails. With the
     /// default `call` it waits for a short process, so callers that must not wait call it off the main actor.
     nonisolated static func sessions(tmux: URL, call: TmuxCall = TmuxRunner.runProcess) -> [TmuxSession]? {
-        guard let result = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)), result.status == 0 else {
+        guard let result = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)), result.status == 0 else {
             return nil
         }
         return WorkdeckTmux.sessions(fromList: result.output)
     }
 
-    /// The session to attach for `target` (`workdeck attach`): the one running the live session with that chat ID
-    /// (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`), else the session named `target`; `noSession` without
-    /// either.
+    /// The session to attach for `target` (`workdeck attach`). While a live session has that chat ID, only the tmux
+    /// session running it (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`), else `runsElsewhere` with the Live
+    /// note: after `/clear` in tmux the session named by the old ID runs another conversation, and the old one may be
+    /// open in Terminal. Without a live session, the session named `target`; `noSession` without one.
     func session(for target: String, live: [ClaudeSession], parentPID: (Int32) -> Int32?) -> Result<String, TmuxRunError> {
         guard let listed = sessions() else { return .failure(.noSession(target)) }
-        for session in live where session.id == target {
-            if let name = WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: listed) {
-                return .success(name)
+        let running = live.filter { $0.id == target }
+        if let first = running.first {
+            for session in running {
+                if let name = WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: listed) {
+                    return .success(name)
+                }
             }
+            return .failure(.runsElsewhere(InteractiveModel.note(for: first)))
         }
         guard WorkdeckTmux.sessionName(forChat: target) == target, listed.contains(where: { $0.name == target }) else {
             return .failure(.noSession(target))
