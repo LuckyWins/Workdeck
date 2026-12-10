@@ -69,7 +69,9 @@ The view fits any window: at 10 rows or 50 columns it drops the least important 
 
 ## Running in tmux
 
-A chat you start or continue from the view, or with `resume` and `new`, runs in Workdeck's own tmux server, so it keeps running when an SSH connection drops. The view attaches you to it; press **Ctrl-\** to detach and get Home back while the chat goes on. Home lists it under Live, and ⏎ on it attaches again. `workdeck attach ID` does the same from the command line. Workdeck's tmux is separate from yours: it does not read your `~/.tmux.conf` and never touches your own sessions.
+A chat you start or continue from the view, or with `resume` and `new`, runs in Workdeck's own tmux server, so it keeps running when an SSH connection drops. The view attaches you to it; press **Ctrl-\** to detach and get Home back while the chat goes on. Home lists it under Live, and ⏎ on it attaches again, also after `/clear` in the chat (Workdeck finds its tmux session by the process running in it, not by its name). `workdeck attach ID` does the same from the command line. Ctrl-C while the view waits for the app or tmux still quits the view; a chat already started keeps running in tmux and stays in Live. Workdeck's tmux is separate from yours: it does not read your `~/.tmux.conf` and never touches your own sessions.
+
+Each tmux session is named by its chat's ID. Continuing a chat never joins a session that is already running: when a session of that name runs another conversation (after `/clear`, Claude Code gives the conversation a new ID while its tmux session keeps the old name), the new one is named `ID-2`, `ID-3` and so on.
 
 Over SSH a `claude` started in the SSH login is not logged in: macOS keeps the Keychain and some protected folders closed to SSH logins. That is why chats over SSH always run in Workdeck's tmux, which the app starts in your Mac's login session. If the app is not running, the command starts it with `open -g` (no window comes to the front). If nobody is logged in at the Mac's screen, it says `Workdeck's chats need someone logged in at this Mac's screen (or automatic login).` `workdeck lid` and `/lid` never start the app: they say `Workdeck isn't running on this Mac. Start it, then try again (open -a Workdeck).`
 
@@ -153,7 +155,7 @@ workdeck resume ID [--as NAME] [--here] [--force]
 workdeck new FOLDER [--as NAME] [--here]
 ```
 
-`resume` continues a chat in this terminal with the project's Default Account, or with `--as NAME` (the chat is linked into that account first, as in the Chats window). A chat that a live session has open is refused unless you pass `--force`. `new` starts a chat in FOLDER, with the Default Account of the project that last ran there, else `main`. `--here` runs `claude` in this terminal instead of tmux. In tmux the command returns when you detach or the chat ends; otherwise the exit code is `claude`'s; 1 when a command is refused, 2 for wrong usage.
+`resume` continues a chat in Workdeck's tmux and attaches this terminal to it, with the project's Default Account, or with `--as NAME` (the chat is linked into that account first, as in the Chats window). When the chat already runs in Workdeck's tmux, it attaches to that session instead of starting the chat again. A chat that a live session has open anywhere else is refused unless you pass `--force`, which starts it in a tmux session of its own (named `ID-2` when `ID` is taken, see [Running in tmux](#running-in-tmux)). `new` starts a chat in FOLDER, with the Default Account of the project that last ran there, else `main`. `--here` runs `claude` in this terminal instead of tmux, as both do without tmux at the Mac. While Workdeck starts on the Mac, the command says `Starting Workdeck on this Mac…` on stderr, and on a terminal `Starting the chat in Workdeck's tmux…` before the chat starts. In tmux the command returns when you detach or the chat ends; otherwise the exit code is `claude`'s; 1 when a command is refused, 2 for wrong usage.
 
 A window that is not running says `starts with your next message`. Names from your accounts and projects are printed without control characters, so a strange name cannot move the cursor or recolor your terminal.
 
@@ -163,7 +165,7 @@ A window that is not running says `starts with your next message`. Names from yo
 workdeck attach ID
 ```
 
-Attaches this terminal to a chat running in Workdeck's tmux. Ctrl-\ detaches. Exit 1 when no such chat runs there.
+Attaches this terminal to a chat running in Workdeck's tmux. ID is the chat's ID, which finds the tmux session it runs in whatever that session's name, or the name of a session in Workdeck's tmux. Ctrl-\ detaches. Exit 1 when no such chat runs there.
 
 ### workdeck lid
 
@@ -171,7 +173,7 @@ Attaches this terminal to a chat running in Workdeck's tmux. Ctrl-\ detaches. Ex
 workdeck lid [on|off|status] [--yes]
 ```
 
-Closed-Lid Mode from the terminal, as in the popover. `status` (the default) prints whether it is on, the power source and the heat. `on` runs at once; `off` asks first, and without `--yes` it prints the question and exits 1 with nothing changed. Turning it off while the lid is closed makes the Mac sleep at once and drops an SSH connection.
+Closed-Lid Mode from the terminal, as in the popover. `status` (the default) prints whether it is on, the power source and the heat. `on` runs at once; `off` asks first, and without `--yes` it prints the question and exits 1 with nothing changed. When the state afterwards is not the one asked for (a safeguard such as the battery threshold refused it), it prints the state, says why on stderr (or `Closed-Lid Mode is still off.`) and exits 1; `/lid` shows the same line. Turning it off while the lid is closed makes the Mac sleep at once and drops an SSH connection.
 
 ```
 Closed-Lid Mode
@@ -197,4 +199,5 @@ Nothing is sent anywhere, and chat titles are never written to a file or a log.
 - **`workdeck: command not found`:** the link is missing or `~/.local/bin` is not on your `PATH`. See [Install and PATH](#install-and-path).
 - **`workdeck limits` says `no data yet`:** the status line has not reported for that account. Connect Claude Code in Workdeck's Settings and send a message in it; Codex needs one turn.
 - **`workdeck sessions` shows nothing while Claude Code runs:** connect **Session hooks** in Settings → Claude Code · Sessions, then start the session again.
+- **`Couldn't start the chat in Workdeck's tmux.`:** Workdeck's tmux needs tmux 3.2 or later (it uses `-N` and `extended-keys`). `tmux -V` shows the version; `brew upgrade tmux` updates it.
 - **No titles in `workdeck chats`:** the output is not a terminal. Over SSH, open a shell with `ssh host` and run the command in it; a command passed to `ssh` directly gets no terminal.

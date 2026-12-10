@@ -17,7 +17,7 @@ Decided with the user (2026-12-09):
 - **Not wanted:** the notch and quick notes.
 - **Later:** statistics, the Instances window (compare, copy), adding an instance, connecting hooks and the status line.
 - **Sessions survive SSH** in tmux (§3.1). The CLI itself says when tmux is missing and offers to install it; `install.sh` says so too.
-- **The app owns Workdeck's tmux server** (§3.3), so every chat in it runs in the Mac's own login session, as if started at its screen. It is started only when needed, never at the app's launch (decided 2026-12-10), so a Mac that never uses it runs no tmux. Without the app, the CLI starts the server itself and warns. A Mac with nobody logged in at its screen (after a reboot, without automatic login) is not supported.
+- **The app owns Workdeck's tmux server** (§3.3), so every chat in it runs in the Mac's own login session, as if started at its screen. It is started only when needed, never at the app's launch (decided 2026-12-10), so a Mac that never uses it runs no tmux. When the app is not running, the CLI starts the app, never the server itself. A Mac with nobody logged in at its screen (after a reboot, without automatic login) is not supported.
 - **The app and tmux meet both ways** (§6): a click on such a session in the notch, or Attach in the Chats window, opens it in Terminal; a new setting, **Run Terminal chats in tmux** (off by default), makes the chats Workdeck opens in Terminal start in its tmux, so they can be picked up over SSH. A `claude` typed by hand stays outside tmux.
 - **Rendering:** a small terminal layer of Workdeck's own in Swift (§3.2). If it causes too much trouble, the fallback to discuss is TypeScript with Ink, as Claude Code is built.
 - **Install:** `workdeck` ships inside `Workdeck.app` and updates with it; `install.sh` always links it into `~/.local/bin`; Settings → General shows the link and installs it for `make install` users (§4).
@@ -431,7 +431,7 @@ A `claude` typed by hand in any terminal stays outside tmux (§2).
 | Claude Code limits | `claude-usage[-<name>].json` | reads |
 | Codex limits | tails of `~/.codex/sessions` files (`token_count` lines) | reads as `CodexLimitsSource` does; never `~/.codex/auth.json` |
 | Closed-Lid Mode | the running app (§7.3) | asks |
-| tmux | server `-L workdeck` | asks the app to start the server (§3.3), starts it itself only without the app; starts, lists, attaches sessions |
+| tmux | server `-L workdeck` | asks the app to start the server (§3.3), starting the app when it is not running, never the server itself; starts sessions, lists them (name and pane process), attaches |
 
 The app's `UserDefaults` are read through its domain (`com.appcreators.workdeck`), injected so tests use `makeTestDefaults()`.
 
@@ -445,7 +445,7 @@ The Foundation-only parts the CLI needs move out of the app target into folders 
 
 ### 7.4 Privacy
 
-The app's rules hold in the CLI: chat titles are shown in the terminal and nowhere else (not in tmux session names, which use the session ID; not in the terminal's window title; not in logs). Logs name actions, projects and short session IDs, like `WorkdeckLog.chats`. Nothing is sent anywhere.
+The app's rules hold in the CLI: chat titles are shown in the terminal and nowhere else (not in tmux session names, which use the chat's session ID, or `<id>-2`, `<id>-3`… when a session already has that name; not in the terminal's window title; not in logs). Logs name actions, projects and short session IDs, like `WorkdeckLog.chats`. Nothing is sent anywhere.
 
 ## 8. Terminal Rendering
 
@@ -490,7 +490,7 @@ To check early in the build:
 2. **Folder access of the app's tmux chats.** A chat in the server the app started reaches protected folders as Workdeck, so macOS may ask on the Mac's screen ("Workdeck would like to access files in your Documents folder") the first time one does, where nobody may be over SSH. Check first in part 3, once the app starts the server, with the user at the Mac; the answer decides whether Settings or the CLI says to allow it ahead.
 3. **Claude Code keys inside tmux:** Ctrl-\ unused by Claude Code, Shift-Enter and other extended keys arriving, true color, the spinner.
 4. **Reading the app's `UserDefaults` from another process** (`UserDefaults(suiteName:)` with the app's domain, or `CFPreferences`), and writing `claudeChats.links` while the app runs.
-5. **Matching a live session to its tmux session:** the hook's `CLAUDE_PID` against tmux's pane process, when `claude` replaces the shell in the pane.
+5. **Matching a live session to its tmux session:** by process, never by name: the hook's `CLAUDE_PID` against tmux's pane process (`#{pane_pid}`), equal when the login zsh hands over to `claude`, else `claude`'s parent (read with `sysctl`) is the pane's process. A name cannot be trusted: `/clear` gives the conversation a new session ID while its tmux session keeps the old name. So a new tmux session is named by the chat's ID, or `<id>-2`, `<id>-3`… while a session has that name, and opening a chat never joins a session that runs (Continue anyway starts a separate one); `resume` attaches only when the chat's live session is in Workdeck's tmux by this match, and `workdeck attach` takes a chat ID or a session name.
 6. **Focusing the Terminal tab of a tmux client** (§6.1): `TerminalTab` finds tabs by the TTY of the session's process; for a tmux session that TTY is the pane's, so the lookup has to go through tmux's client TTYs instead. Check with Terminal and iTerm2.
 7. **The app finding tmux:** the app does not get the shell's `PATH`; it looks in `/opt/homebrew/bin` and `/usr/local/bin`, or asks a login shell once.
 
