@@ -3,7 +3,7 @@ import Foundation
 /// A chat's actions, the Chats window's `…` menu (spec §5.3).
 nonisolated struct ActionItem: Equatable, Sendable {
     nonisolated enum Kind: Equatable, Sendable {
-        case continueWith, linkInto, unlinkFrom
+        case continueWith, linkInto, unlinkFrom, defaultAccount
     }
 
     var kind: Kind
@@ -15,6 +15,7 @@ nonisolated struct ActionItem: Equatable, Sendable {
         case .continueWith: "Continue with…"
         case .linkInto: "Link into…"
         case .unlinkFrom: "Unlink from…"
+        case .defaultAccount: "Default account…"
         }
     }
 
@@ -23,6 +24,7 @@ nonisolated struct ActionItem: Equatable, Sendable {
         case .continueWith: "action:continue"
         case .linkInto: "action:link"
         case .unlinkFrom: "action:unlink"
+        case .defaultAccount: "action:default-account"
         }
     }
 }
@@ -56,6 +58,29 @@ nonisolated enum ActionsScreen {
                     if position > 0 { spans.append(StyledSpan(", ", .dim)) }
                     spans.append(StyledSpan(CLIText.sanitized(name), ScreenParts.accountRole(name, instances: state.data.instances)))
                 }
+            }
+            lines.append(StyledLine(spans: spans))
+        }
+        return lines + ScreenParts.footer(hint: hint, state: state)
+    }
+
+    // MARK: A project's actions
+
+    /// The project's only action, `Default account…` (settings spec §5.5).
+    static func projectItems() -> [ActionItem] {
+        [ActionItem(kind: .defaultAccount, choices: [])]
+    }
+
+    /// ` api-server`, then `Default account…` with the current one dimmed at the right.
+    static func projectLines(_ state: InteractiveState, project: String, width: Int, height: Int) -> [StyledLine] {
+        let title = ChatGroups.titles(state.data.chats)[project] ?? project
+        var lines = [StyledLine([StyledSpan(" "), StyledSpan(CLIText.sanitized(title), .bold)])]
+        for (index, item) in projectItems().enumerated() {
+            var spans = ScreenParts.marker(isSelected: index == state.selection)
+            spans.append(StyledSpan(item.label, index == state.selection ? .bold : .plain))
+            if let current = state.data.defaultAccount(forProject: project) {
+                spans.append(ScreenParts.spaces(10))
+                spans.append(StyledSpan(CLIText.sanitized(current), .dim))
             }
             lines.append(StyledLine(spans: spans))
         }

@@ -310,4 +310,61 @@ struct ChatsScreenTests {
         InteractiveModel.replaceData(data, &state)
         #expect(InteractiveModel.selectedKey(state) == "chat:main/chat-migrate")
     }
+
+    // MARK: Default account (settings spec §5.5)
+
+    /// The api-server header, selected.
+    private func apiHeaderState(_ data: InteractiveData? = nil) -> InteractiveState {
+        var state = chatsState(data)
+        press(.down, .down, .down, .up, in: &state)
+        #expect(InteractiveModel.selectedKey(state) == "project:" + apiServer)
+        return state
+    }
+
+    @Test func rightOnAHeaderOpensProjectActions() {
+        var state = apiHeaderState()
+        press(.right, in: &state)
+        #expect(state.screen == .projectActions(apiServer))
+        #expect(screen(state).map(\.plainText) == [
+            " api-server",
+            " › Default account…          work",
+            " esc back",
+        ])
+        let lines = screen(state)
+        #expect(lines[1].role(of: "work") == .dim)
+        press(.enter, in: &state)
+        #expect(state.screen == .accountPicker(AccountPicker(purpose: .defaultAccount(apiServer), choices: ["None", "main", "work"])))
+        // Esc goes back one screen at a time.
+        press(.escape, in: &state)
+        #expect(state.screen == .projectActions(apiServer))
+        press(.escape, in: &state)
+        #expect(state.screen == .chats)
+        #expect(InteractiveModel.selectedKey(state) == "project:" + apiServer)
+    }
+
+    @Test func withOneAccountRightOnAHeaderDoesNothing() {
+        var data = self.data(defaultAccounts: [apiServer: "main"])
+        data.instances = [F.instances[0]]
+        var state = chatsState(data)
+        press(.down, .down, .down, .up, in: &state)
+        press(.right, in: &state)
+        #expect(state.screen == .chats)
+    }
+
+    @Test func pickingAnAccountAsksToSetIt() {
+        var state = apiHeaderState()
+        press(.right, .enter, .down, in: &state)
+        #expect(press(.enter, in: &state) == [.setDefaultAccount(project: apiServer, account: "main")])
+        // The picker and the project's actions close, back on the list.
+        #expect(state.screen == .chats)
+    }
+
+    @Test func pickingNoneClearsIt() {
+        var state = apiHeaderState()
+        press(.right, in: &state)
+        #expect(press(.enter, .enter, in: &state) == [.setDefaultAccount(project: apiServer, account: nil)])
+        #expect(state.screen == .chats)
+        var byNumber = apiHeaderState()
+        #expect(press(.right, .enter, .character("3"), in: &byNumber) == [.setDefaultAccount(project: apiServer, account: "work")])
+    }
 }

@@ -53,6 +53,7 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): return handlePicker(key, picker, &state)
         case .chats: return handleChats(key, &state)
         case .actions(let chat): return handleActions(key, chat, &state)
+        case .projectActions(let project): return handleProjectActions(key, project, &state)
         case .confirm(let confirmation): return handleConfirm(key, confirmation, &state)
         case .installTmux: return handleChoice(key, count: DialogScreens.installChoices.count, &state) { index, state in
             index == 0 ? ContinueFlow.install(&state) : []
@@ -121,6 +122,7 @@ nonisolated enum InteractiveModel {
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
+        case .projectActions(let project): ActionsScreen.projectLines(state, project: project, width: width, height: height)
         case .settings: SettingsScreen.lines(state, width: width, height: height)
         case .batteryFloor: SettingsScreen.batteryFloorLines(state, width: width, height: height)
         case .fetchUsageWarning: SettingsScreen.fetchUsageLines(state, width: width, height: height)
@@ -143,6 +145,7 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
         case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
         case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
+        case .projectActions: ActionsScreen.projectItems().map(\.key)
         case .confirm(let confirmation):
             DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
@@ -375,13 +378,17 @@ nonisolated enum InteractiveModel {
         case .newChat(let folder, let project): return ContinueFlow.launchNew(in: folder, project: project, account: account, state: &state)
         case .link(let chat): return [.link(chat, account)]
         case .unlink(let chat): return [.unlink(chat, account)]
+        case .defaultAccount(let project): return [.setDefaultAccount(project: project, account: index == 0 ? nil : account)]
         }
     }
 
     /// Closes the picker and the Actions screen it came from, back to the screen the flow started on.
     private static func popFlow(_ state: inout InteractiveState) {
         pop(&state)
-        if case .actions = state.screen { pop(&state) }
+        switch state.screen {
+        case .actions, .projectActions: pop(&state)
+        default: break
+        }
     }
 
     // MARK: Open-chat warning
@@ -604,7 +611,12 @@ nonisolated enum InteractiveModel {
             guard case .chat(let chat) = row else { break }
             push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.instances.map(\.name))), &state)
         case .right:
-            if case .chat(let chat) = row { push(.actions(chat), &state) }
+            switch row {
+            case .chat(let chat): push(.actions(chat), &state)
+            // The window shows its picker only with more than one account.
+            case .header(let group, _) where state.data.instances.count > 1: push(.projectActions(group.id), &state)
+            default: break
+            }
         case .shiftTab:
             let names = state.data.instances.map(\.name)
             if let account = state.chatsAccount {
@@ -664,12 +676,30 @@ nonisolated enum InteractiveModel {
         case .enter:
             guard items.indices.contains(state.selection) else { break }
             let item = items[state.selection]
-            let purpose: AccountPicker.Purpose = switch item.kind {
+            let purpose: AccountPicker.Purpose? = switch item.kind {
             case .continueWith: .continueChat(chat)
             case .linkInto: .link(chat)
             case .unlinkFrom: .unlink(chat)
+            // Only a project's actions has it (`handleProjectActions`).
+            case .defaultAccount: nil
             }
-            push(.accountPicker(AccountPicker(purpose: purpose, choices: item.choices)), &state)
+            if let purpose { push(.accountPicker(AccountPicker(purpose: purpose, choices: item.choices)), &state) }
+        default: break
+        }
+        return []
+    }
+
+    // MARK: Project actions
+
+    private static func handleProjectActions(_ key: TerminalKey, _ project: String,
+                                             _ state: inout InteractiveState) -> [InteractiveEffect] {
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .escape, .left: pop(&state)
+        case .enter:
+            let names = ["None"] + state.data.instances.map(\.name)
+            push(.accountPicker(AccountPicker(purpose: .defaultAccount(project), choices: names)), &state)
         default: break
         }
         return []

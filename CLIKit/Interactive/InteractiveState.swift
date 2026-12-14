@@ -19,6 +19,8 @@ nonisolated enum Screen: Equatable, Sendable {
     case note(String)
     /// A chat's actions, the Chats window's `…` menu.
     case actions(ChatSummary)
+    /// A project's actions by its directory name (`ChatGroup.id`): only `Default account…` (settings spec §5.5).
+    case projectActions(String)
     /// `Install tmux with Homebrew?` (spec §5.5).
     case installTmux
     /// Continuing or starting a chat without tmux: run it in this terminal, install tmux first, or cancel.
@@ -112,6 +114,8 @@ nonisolated struct AccountPicker: Equatable, Sendable {
         case newChat(URL, String)
         case link(ChatSummary)
         case unlink(ChatSummary)
+        /// The project's Default Account, by its directory name; the first choice, `None`, clears it.
+        case defaultAccount(String)
     }
 
     var purpose: Purpose
@@ -213,4 +217,7 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case signIn(String)
     /// Removes the account through the app, as the window's Remove.
     case removeAccount(String)
+    /// Sets or clears (`nil`) a project's Default Account through the app, which checks both; the data is read again so
+    /// the header follows.
+    case setDefaultAccount(project: String, account: String?)
 }

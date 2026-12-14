@@ -1079,6 +1079,52 @@ struct EffectRunnerTests {
         #expect(state.data.settings == .report(accountsReport()))
     }
 
+    /// The project's Default Account goes through the app, then the data is read again so the header follows.
+    @Test func theHeaderFollowsAfterTheAnswer() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        #expect(state.data.defaultAccounts.isEmpty)
+        let defaults = environment.appDefaults
+        link.respond = { request in
+            defaults.set(["-project": "work"], forKey: ChatDefaultAccounts.key)
+            return .success(AppLinkResponse(settings: self.accountsReport()))
+        }
+        state.message = EffectRunner.notice(before: .setDefaultAccount(project: "-project", account: "work"))
+        #expect(state.message != nil)
+        let outcome = await perform(.setDefaultAccount(project: "-project", account: "work"), &state)
+        #expect(outcome == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(link.calls == [AppLinkCall(request: .defaultAccount, project: "-project", account: "work")])
+        #expect(state.data.defaultAccount(forProject: "-project") == "work")
+        #expect(state.message == nil)
+
+        // Clearing sends no account.
+        link.respond = { _ in
+            defaults.removeObject(forKey: ChatDefaultAccounts.key)
+            return .success(AppLinkResponse(settings: self.accountsReport()))
+        }
+        await perform(.setDefaultAccount(project: "-project", account: nil), &state)
+        #expect(link.calls.last == AppLinkCall(request: .defaultAccount, project: "-project"))
+        #expect(state.data.defaultAccount(forProject: "-project") == nil)
+    }
+
+    @Test func anUnknownProjectRefusalIsTheMessage() async {
+        var state = await loadedState()
+        state.isLaunching = false
+        link.answer = .failure(.failed("There are no chats in this project."))
+        await perform(.setDefaultAccount(project: "-gone", account: "work"), &state)
+        #expect(state.message == StyledLine("There are no chats in this project.", .error))
+
+        // Control characters of the app's text never reach the terminal.
+        link.answer = .failure(.failed("There is no account with this name.\u{1B}[2J"))
+        await perform(.setDefaultAccount(project: "-project", account: "x"), &state)
+        #expect(state.message == StyledLine("There is no account with this name.[2J", .error))
+
+        // An older app does not know the request.
+        link.answer = .failure(.failed(AppLink.unknownRequest))
+        await perform(.setDefaultAccount(project: "-project", account: "work"), &state)
+        #expect(state.message == StyledLine(CLISettings.olderApp, .error))
+    }
+
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {
         var state = await loadedState()
         terminal.refusesRawMode = true

@@ -165,6 +165,9 @@ final class EffectRunner {
             } else {
                 state.settingsNote = nil
             }
+        case .setDefaultAccount(let project, let account):
+            state.message = await appLink.setDefaultAccount(project: project, account: account).map { StyledLine($0, .error) }
+            waited = true
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -282,6 +285,8 @@ final class EffectRunner {
         // Up to 15 s.
         case .addAccount(let name): AccountScreens.addingNotice(name)
         case .removeAccount(let name): AccountScreens.removingNotice(name)
+        // Up to 30 s: the app may scan every chat first.
+        case .setDefaultAccount: StyledLine("Setting the default account…", .dim)
         case .signIn(let name): AccountScreens.signingInNotice(name)
         default: nil
         }

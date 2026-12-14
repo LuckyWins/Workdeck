@@ -74,6 +74,8 @@ extension AppLinkClient {
     nonisolated static let settingsTimeout: Duration = .seconds(10)
     /// `account-add` and `account-remove` (Ruling R2): they edit `~/.zshrc` and connect or disconnect the account.
     nonisolated static let accountTimeout: Duration = .seconds(15)
+    /// `default-account`: the app may scan every chat first to check the project.
+    nonisolated static let defaultAccountTimeout: Duration = .seconds(30)
 }
 
 extension AppLinking {
@@ -144,6 +146,21 @@ extension AppLinking {
     /// Removes the account `name` as the window's Remove does; the answer's note is the alias line left behind.
     func removeAccount(_ name: String, starting: @escaping @Sendable () -> Void = {}) async -> AccountChange {
         await changeAccount(AppLinkCall(request: .accountRemove, name: name), starting: starting)
+    }
+
+    /// Sets the Default Account of the project with this directory name to `account`, or clears it with `nil`, as the
+    /// window's picker does. Returns why it did not change, for the view's message line; `nil` when it did. Control
+    /// characters of the app's text are removed.
+    func setDefaultAccount(project: String, account: String?,
+                           starting: @escaping @Sendable () -> Void = {}) async -> String? {
+        if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
+            return CLIText.sanitized(CLISettings.message(error))
+        }
+        let call = AppLinkCall(request: .defaultAccount, project: project, account: account)
+        switch await sendOffMainActor(call, timeout: AppLinkClient.defaultAccountTimeout) {
+        case .success: return nil
+        case .failure(let error): return CLIText.sanitized(CLISettings.message(error))
+        }
     }
 
     /// As `set`: a refusal, or a request that failed midway, is followed by a `settings` read, so the screen never
