@@ -245,6 +245,8 @@ final class FakeAppLinking: AppLinking {
     var whileWaiting: () -> Void = {}
     /// Answers a request itself when set, e.g. a status before a change and another after.
     var respond: ((AppLinkRequest) -> Result<AppLinkResponse, AppLinkError>)?
+    /// Every call sent, with its fields, in order.
+    private(set) var calls: [AppLinkCall] = []
 
     init(timeline: TmuxTimeline) {
         self.timeline = timeline
@@ -260,9 +262,10 @@ final class FakeAppLinking: AppLinking {
         return ensured
     }
 
-    func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
-        timeline.record(request.rawValue)
-        return respond?(request) ?? answer
+    func send(_ call: AppLinkCall, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
+        calls.append(call)
+        timeline.record(call.request.rawValue)
+        return respond?(call.request) ?? answer
     }
 }
 

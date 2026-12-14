@@ -34,14 +34,16 @@ final class FakeLidControl: LidControlling {
         batteryPercent: 64, threshold: 20, thermal: "nominal", notice: nil)
 }
 
-/// A tmux start that answers `result` and counts its calls.
+/// A tmux start that answers `result`, after `delay`, and counts its calls.
 final class FakeTmuxStart: @unchecked Sendable {
     private let lock = NSLock()
     private var calls = 0
     let result: String?
+    let delay: Duration
 
-    init(result: String? = nil) {
+    init(result: String? = nil, delay: Duration = .zero) {
         self.result = result
+        self.delay = delay
     }
 
     var count: Int { lock.withLock { calls } }
@@ -49,6 +51,7 @@ final class FakeTmuxStart: @unchecked Sendable {
     var closure: @Sendable () async -> String? {
         { [self] in
             lock.withLock { calls += 1 }
+            if delay > .zero { try? await Task.sleep(for: delay) }
             return result
         }
     }

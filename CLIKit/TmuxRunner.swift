@@ -6,7 +6,8 @@ protocol AppLinking {
     /// Whether the app answers, starting it when it does not (`AppLinkClient.ensureApp(starting:)`); `starting` runs
     /// just before the app is started.
     func ensureApp(starting: () -> Void) -> Result<Void, AppLinkError>
-    func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError>
+    /// Sends one request with its fields and reads the app's answer; `timeout` bounds the whole exchange.
+    func send(_ call: AppLinkCall, timeout: Duration) -> Result<AppLinkResponse, AppLinkError>
 }
 
 extension AppLinkClient: AppLinking {
@@ -146,7 +147,7 @@ struct TmuxRunner {
     func ensureServer() -> Result<Void, TmuxRunError> {
         if case .failure(let error) = client.ensureApp(starting: { onWait(.app) }) { return .failure(.app(error)) }
         onWait(.chat)
-        return client.send(.startTmux, timeout: AppLinkClient.tmuxTimeout)
+        return client.send(AppLinkCall(.startTmux), timeout: AppLinkClient.tmuxTimeout)
             .map { _ in () }
             .mapError { TmuxRunError.app($0) }
     }

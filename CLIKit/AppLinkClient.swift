@@ -19,15 +19,16 @@ nonisolated enum AppLinkError: Error, Equatable {
     }
 }
 
-/// The command's end of the app's socket (CLI spec §7.3): one request line, one JSON line back. It checks that the app
-/// answers before it writes, and treats every string in the answer as untrusted text.
+/// The command's end of the app's socket (CLI spec §7.3): one JSON request line, one JSON line back (settings spec
+/// §6.1). It checks that the app answers before it writes, and treats every string in the answer as untrusted text.
 nonisolated struct AppLinkClient: Sendable {
     /// A lid request can wait up to 10 s for the controller, then take the switch's own path.
     nonisolated static let lidTimeout: Duration = .seconds(30)
     /// The app's tmux start waits up to 11 s.
     nonisolated static let tmuxTimeout: Duration = .seconds(15)
     nonisolated static let statusTimeout: Duration = .seconds(5)
-    nonisolated static let maxAnswerBytes = 16 * 1024
+    /// Diffs make long answers.
+    nonisolated static let maxAnswerBytes = 1024 * 1024
 
     let socketURL: URL
     let wait: Duration
@@ -66,7 +67,11 @@ nonisolated struct AppLinkClient: Sendable {
             consoleUserIsMe: environment.consoleUserIsMe, openApp: environment.openApp)
     }
 
-    func send(_ request: AppLinkRequest, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
+    func send(_ call: AppLinkCall, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
+        guard var request = try? JSONEncoder().encode(call) else {
+            return .failure(.failed("The request could not be written."))
+        }
+        request.append(0x0A)
         let descriptor: Int32
         switch connect() {
         case .success(let value): descriptor = value
@@ -78,7 +83,7 @@ nonisolated struct AppLinkClient: Sendable {
             return .failure(.failed("Something other than Workdeck answers on its socket."))
         }
         let deadline = ContinuousClock.now.advanced(by: timeout)
-        switch write(Array((request.rawValue + "\n").utf8), to: descriptor, deadline: deadline) {
+        switch write(Array(request), to: descriptor, deadline: deadline) {
         case .done: break
         case .timedOut: return .failure(Self.timedOut)
         case .closed: return .failure(Self.closedByApp)
@@ -207,10 +212,11 @@ nonisolated struct AppLinkClient: Sendable {
         return .done
     }
 
-    /// Reads until a newline or the end of the answer, at most `maxAnswerBytes`.
+    /// Reads until a newline or the end of the answer, at most `maxAnswerBytes`. Only each new chunk is searched for
+    /// the newline, so a long answer is read in linear time.
     private func readLine(from descriptor: Int32, deadline: ContinuousClock.Instant) -> Result<[UInt8], AppLinkError> {
         var answer: [UInt8] = []
-        var buffer = [UInt8](repeating: 0, count: 4096)
+        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
         while true {
             var item = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
             let left = millisecondsLeft(until: deadline)
@@ -224,11 +230,12 @@ nonisolated struct AppLinkClient: Sendable {
                 return .failure(Self.closedByApp)
             }
             if count == 0 { break }
-            answer.append(contentsOf: buffer[0..<count])
-            if let newline = answer.firstIndex(of: 0x0A) {
-                answer.removeSubrange(newline...)
+            let chunk = buffer[0..<count]
+            if let newline = chunk.firstIndex(of: 0x0A) {
+                answer.append(contentsOf: chunk[..<newline])
                 break
             }
+            answer.append(contentsOf: chunk)
             if answer.count > Self.maxAnswerBytes { break }
         }
         if answer.count > Self.maxAnswerBytes { return .failure(.failed("Workdeck's answer was too long.")) }

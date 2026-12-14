@@ -34,23 +34,17 @@ private nonisolated enum TestClient {
         }.value
     }
 
+    /// Sends `request`, then reads nothing: every 50 ms it writes one more space, which fails once the server has
+    /// closed the connection. `connectedAt` is when the request was sent, `closedAt` when the server's close was
+    /// seen; `data` is what had arrived by then. Gives up after 12 s.
+    static func sendWithoutReading(_ socketURL: URL, _ request: String) async -> Outcome {
+        await Task.detached { stall(socketURL.path(percentEncoded: false), Data(request.utf8)) }.value
+    }
+
     private static func run(_ path: String, _ request: Data?, endWriting: Bool) -> Outcome {
-        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
-        defer { close(descriptor) }
-        var on: Int32 = 1
-        _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var wait = timeval(tv_sec: 10, tv_usec: 0)
-        _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
-        var address = sockaddr_un()
-        address.sun_family = sa_family_t(AF_UNIX)
-        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
-        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
-        let connected = withUnsafePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
-            }
-        }
-        guard connected == 0 else {
+        let descriptor = connected(to: path)
+        defer { if descriptor >= 0 { close(descriptor) } }
+        guard descriptor >= 0 else {
             return Outcome(connected: false, data: Data(), closed: false, closedAt: .now)
         }
         let connectedAt = ContinuousClock.now
@@ -60,6 +54,58 @@ private nonisolated enum TestClient {
         if endWriting {
             shutdown(descriptor, SHUT_WR)
         }
+        let (data, closed) = readAll(descriptor)
+        return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: closed, closedAt: .now)
+    }
+
+    private static func stall(_ path: String, _ request: Data) -> Outcome {
+        let descriptor = connected(to: path)
+        defer { if descriptor >= 0 { close(descriptor) } }
+        guard descriptor >= 0 else {
+            return Outcome(connected: false, data: Data(), closed: false, closedAt: .now)
+        }
+        request.withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
+        let sentAt = ContinuousClock.now
+        var closed = false
+        while !closed, ContinuousClock.now - sentAt < .seconds(12) {
+            var space = UInt8(ascii: " ")
+            if write(descriptor, &space, 1) < 0, errno == EPIPE || errno == ECONNRESET {
+                closed = true
+            } else {
+                usleep(50_000)
+            }
+        }
+        let closedAt = ContinuousClock.now
+        let (data, _) = readAll(descriptor)
+        return Outcome(connected: true, connectedAt: sentAt, data: data, closed: closed, closedAt: closedAt)
+    }
+
+    /// A blocking socket connected to `path`, or -1.
+    private static func connected(to path: String) -> Int32 {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        var on: Int32 = 1
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var wait = timeval(tv_sec: 10, tv_usec: 0)
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard result == 0 else {
+            close(descriptor)
+            return -1
+        }
+        return descriptor
+    }
+
+    /// Reads 1 KB at a time until the server closes (`true`), or until the client's own 10 s receive timeout or
+    /// another error (`false`: the server never closed the connection).
+    private static func readAll(_ descriptor: Int32) -> (Data, Bool) {
         var data = Data()
         var buffer = [UInt8](repeating: 0, count: 1024)
         while true {
@@ -67,13 +113,22 @@ private nonisolated enum TestClient {
             if count > 0 {
                 data.append(contentsOf: buffer[..<count])
             } else if count == 0 || errno == ECONNRESET {
-                return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: true, closedAt: .now)
+                return (data, true)
             } else if errno != EINTR {
-                // Includes the client's own 10 s receive timeout: the server never closed the connection.
-                return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: false, closedAt: .now)
+                return (data, false)
             }
         }
     }
+}
+
+/// A request as the command sends it: `{"request":"<name>"}` and a newline.
+private func line(_ name: String) -> String {
+    #"{"request":""# + name + "\"}\n"
+}
+
+/// About 300 KB of text in which every position differs from its neighbours': `000000000,000000001,…`.
+private func largeText() -> String {
+    (0..<30_000).map { String(format: "%09d,", $0) }.joined()
 }
 
 @MainActor
@@ -109,7 +164,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let outcome = await TestClient.exchange(socketURL, "lid-status\n")
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(outcome.connected)
         #expect(outcome.closed)
         // One JSON line.
@@ -119,7 +174,7 @@ struct AppLinkServerTests {
         #expect(verifier.count == 1)
 
         // A second line on the same connection is never read.
-        let twice = await TestClient.exchange(socketURL, "lid-status\nlid-on\n")
+        let twice = await TestClient.exchange(socketURL, line("lid-status") + line("lid-on"))
         #expect(try answer(twice) == AppLinkResponse(lid: FakeLidControl.sample))
         #expect(lid.setCalls.isEmpty)
         #expect(verifier.count == 2)
@@ -136,7 +191,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        for request in ["lid-on\n", "start-tmux\n"] {
+        for request in [line("lid-on"), line("start-tmux")] {
             let outcome = await TestClient.exchange(socketURL, request)
             #expect(outcome.connected)
             #expect(outcome.closed)
@@ -160,7 +215,7 @@ struct AppLinkServerTests {
 
         let silentClient = Task { await TestClient.exchange(socketURL, nil) }
         // Another client while the silent one holds its connection.
-        let served = await TestClient.exchange(socketURL, "lid-status\n")
+        let served = await TestClient.exchange(socketURL, line("lid-status"))
         let silent = await silentClient.value
 
         #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
@@ -172,7 +227,7 @@ struct AppLinkServerTests {
         #expect(silent.closedAt - silent.connectedAt < .seconds(6))
 
         // And the next client after it.
-        let next = await TestClient.exchange(socketURL, "lid-status\n")
+        let next = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(try answer(next) == AppLinkResponse(lid: FakeLidControl.sample))
     }
 
@@ -186,14 +241,15 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let long = "lid-on" + String(repeating: " ", count: AppLink.maxRequestBytes)
+        // Valid JSON but for its length.
+        let long = #"{"request":"lid-on"}"# + String(repeating: " ", count: AppLink.maxRequestBytes)
         for request in [long, long + "\n", String(repeating: "a", count: 4096)] {
             let outcome = await TestClient.exchange(socketURL, request)
             #expect(outcome.closed)
             #expect(try answer(outcome) == AppLinkResponse(error: "Unknown request."))
         }
         // A request whose line never ends runs nothing either.
-        let unfinished = await TestClient.exchange(socketURL, "lid-on", endWriting: true)
+        let unfinished = await TestClient.exchange(socketURL, #"{"request":"lid-on"}"#, endWriting: true)
         #expect(unfinished.closed)
         #expect(try answer(unfinished) == AppLinkResponse(error: "Unknown request."))
         let empty = await TestClient.exchange(socketURL, nil, endWriting: true)
@@ -201,6 +257,110 @@ struct AppLinkServerTests {
         #expect(empty.data.isEmpty)
         #expect(!lid.wasTouched)
         #expect(tmux.count == 0)
+    }
+
+    @Test func aRequestOfExactlyTheCapIsRead() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let server = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        let request = #"{"request":"lid-status"}"#
+        let atTheCap = request + String(repeating: " ", count: AppLink.maxRequestBytes - request.utf8.count)
+        let outcome = await TestClient.exchange(socketURL, atTheCap + "\n")
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+    }
+
+    /// Local sockets buffer about 8 KB each way: an answer far larger goes out as the client reads, byte for byte.
+    @Test func aLargeAnswerArrivesWhole() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let large = largeText()
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: FakeTmuxStart(result: large),
+            verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        // The client reads 1 KB at a time.
+        let outcome = await TestClient.exchange(socketURL, line("start-tmux"))
+        var expected = try JSONEncoder().encode(AppLinkResponse(error: large))
+        expected.append(UInt8(ascii: "\n"))
+        #expect(expected.count > 300_000)
+        #expect(outcome.closed)
+        #expect(outcome.data.count == expected.count)
+        #expect(outcome.data == expected)
+    }
+
+    /// A client that never reads cannot hold its connection: the answer is dropped once its 5 s are up, and other
+    /// clients are served meanwhile. Timing is measured on the clients' own threads.
+    @Test func anAnswerNobodyReadsIsDroppedAfterItsDeadline() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let large = largeText()
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: FakeTmuxStart(result: large),
+            verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux")) }
+        try await Task.sleep(for: .milliseconds(500))
+        let served = await TestClient.exchange(socketURL, line("lid-status"))
+        let stuck = await stuckClient.value
+
+        #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
+        #expect(served.closedAt < stuck.closedAt)
+        #expect(stuck.closed)
+        // Waited for the client, up to the deadline and no longer.
+        #expect(stuck.closedAt - stuck.connectedAt >= .milliseconds(4900))
+        #expect(stuck.closedAt - stuck.connectedAt < .seconds(8))
+        // What fit in the socket's buffers arrived, and nothing after it.
+        #expect(!stuck.data.isEmpty)
+        #expect(stuck.data.count < large.utf8.count)
+    }
+
+    @Test func stoppingDropsAnAnswerStillBeingWritten() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: FakeTmuxStart(result: largeText()),
+            verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+
+        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux")) }
+        try await Task.sleep(for: .milliseconds(500))
+        server.stop()
+        let stuck = await stuckClient.value
+
+        #expect(stuck.closed)
+        #expect(stuck.closedAt - stuck.connectedAt < .seconds(4))
+        #expect(!FileManager.default.fileExists(atPath: socketURL.path))
+    }
+
+    /// Working out an answer is not cut off by the server: the 2 s timeout is for reading the request only.
+    @Test func aSlowHandlerIsNotCutOff() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let tmux = FakeTmuxStart(result: "tmux is not installed on this Mac.", delay: .seconds(3))
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: tmux, verifier: FakePeerVerifier(trusted: true),
+            timeout: .seconds(2))
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, line("start-tmux"))
+        #expect(outcome.closed)
+        #expect(try answer(outcome) == AppLinkResponse(error: "tmux is not installed on this Mac."))
+        #expect(outcome.closedAt - outcome.connectedAt >= .milliseconds(2900))
+        #expect(tmux.count == 1)
     }
 
     @Test func socketAndFolderPermissions() async throws {
@@ -224,12 +384,12 @@ struct AppLinkServerTests {
         #expect(folderMode == 0o700)
         #expect(socketMode == 0o600)
         #expect(AppLinkSocket.identity(of: socketURL) != stale.file)
-        let outcome = await TestClient.exchange(socketURL, "lid-status\n")
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
 
         server.stop()
         #expect(!FileManager.default.fileExists(atPath: socketURL.path))
-        let after = await TestClient.exchange(socketURL, "lid-status\n")
+        let after = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(!after.connected)
     }
 
@@ -246,7 +406,7 @@ struct AppLinkServerTests {
 
         earlier.stop()
         #expect(FileManager.default.fileExists(atPath: socketURL.path))
-        let outcome = await TestClient.exchange(socketURL, "lid-status\n")
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
     }
 
@@ -313,7 +473,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let outcome = await TestClient.exchange(socketURL, "lid-status\n")
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(outcome.closed)
         #expect(outcome.data.isEmpty)
         #expect(!lid.wasTouched)
@@ -330,7 +490,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let outcome = await TestClient.exchange(socketURL, "lid-on\n")
+        let outcome = await TestClient.exchange(socketURL, line("lid-on"))
         #expect(outcome.connected)
         #expect(outcome.closed)
         #expect(outcome.data.isEmpty)
@@ -351,7 +511,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let outcome = await TestClient.exchange(socketURL, "lid-status\n")
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
         #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
     }
 }

@@ -1,9 +1,9 @@
 import Foundation
 import OSLog
 
-/// The app's end of the `workdeck` command's socket (CLI spec §7.3): one request line per connection, answered with one
-/// JSON line, then closed. Sockets are accepted, checked and read on a background queue; only the request line reaches
-/// the main actor, through the handler.
+/// The app's end of the `workdeck` command's socket (CLI spec §7.3): one JSON request line per connection, answered
+/// with one JSON line, written whole, then closed (settings spec §6.1). Sockets are accepted, checked, read and written
+/// on a background queue; only the request line reaches the main actor, through the handler.
 final class AppLinkServer {
     private let socketURL: URL
     private let verifier: PeerVerifying
@@ -269,25 +269,38 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
     }
 }
 
-/// One accepted, trusted connection: reads one line within the timeout, asks the handler, writes one JSON line, closes.
-/// Lives on its listener's queue.
+/// One accepted, trusted connection: reads one line within the timeout, asks the handler (which is not cut off), writes
+/// one JSON line, closes. The answer goes out as the client reads it, within `writeTimeout`. Lives on its listener's
+/// queue.
 nonisolated final class AppLinkConnection: @unchecked Sendable {
     private enum State {
         case reading
         /// The request is with the handler; the read source is suspended meanwhile.
         case answering
+        /// The answer is going out as the socket drains; the read source stays suspended.
+        case writing
         case closed
     }
 
-    private let descriptor: Int32
+    /// How long a whole answer may take to go out: a client that does not read cannot hold its connection.
+    static let writeTimeout: Duration = .seconds(5)
+
+    private let sourced: SourcedDescriptor
+    private var descriptor: Int32 { sourced.descriptor }
     private let queue: DispatchQueue
     private let timeout: Duration
     private let answer: @Sendable (String) async -> AppLinkResponse
     private let onClose: (AppLinkConnection) -> Void
     private let reader: DispatchSourceRead
+    /// Made when the socket first takes no more of the answer; fires each time it has room again (`POLLOUT`).
+    private var writer: DispatchSourceWrite?
     private let timer: DispatchSourceTimer
     private var buffer: [UInt8] = []
     private var state = State.reading
+    private var pending: [UInt8] = []
+    private var written = 0
+    /// When the answer must be out; set as writing begins.
+    private var writeDeadline: DispatchTime?
 
     init(
         descriptor: Int32,
@@ -296,7 +309,7 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         answer: @escaping @Sendable (String) async -> AppLinkResponse,
         onClose: @escaping (AppLinkConnection) -> Void
     ) {
-        self.descriptor = descriptor
+        sourced = SourcedDescriptor(descriptor)
         self.queue = queue
         self.timeout = timeout
         self.answer = answer
@@ -306,8 +319,8 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
     }
 
     func start() {
-        // The descriptor is closed only once the read source is cancelled, so it is never reused under the source.
-        reader.setCancelHandler { [descriptor] in Darwin.close(descriptor) }
+        sourced.retain()
+        reader.setCancelHandler { [sourced] in sourced.release() }
         reader.setEventHandler { [weak self] in self?.readAvailable() }
         timer.setEventHandler { [weak self] in self?.timedOut() }
         timer.schedule(deadline: .now() + Self.interval(timeout))
@@ -317,9 +330,11 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
 
     func close() {
         guard state != .closed else { return }
-        let wasSuspended = state == .answering
+        let wasSuspended = state == .answering || state == .writing
         state = .closed
         timer.cancel()
+        writer?.cancel()
+        writer = nil
         reader.cancel()
         if wasSuspended {
             reader.resume()
@@ -371,9 +386,11 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         }
     }
 
+    /// The read timeout is over once the line is in: working out the answer takes as long as the handler needs (a
+    /// Closed-Lid switch may wait 10 s); the client's own timeout bounds it. The timer waits for `finish`'s deadline.
     private func beginAnswering() {
         state = .answering
-        timer.cancel()
+        timer.schedule(deadline: .distantFuture)
         reader.suspend()
     }
 
@@ -381,27 +398,92 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         guard state == .answering else { return }
         var data = (try? JSONEncoder().encode(response)) ?? Data()
         data.append(UInt8(ascii: "\n"))
-        data.withUnsafeBytes { bytes in
-            var offset = 0
-            while offset < bytes.count {
-                let written = write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
-                if written < 0, errno == EINTR { continue }
-                // A peer that left or does not read gets nothing more.
-                guard written > 0 else { break }
-                offset += written
+        pending = Array(data)
+        written = 0
+        state = .writing
+        let deadline = DispatchTime.now() + Self.interval(Self.writeTimeout)
+        writeDeadline = deadline
+        timer.schedule(deadline: deadline)
+        writePending()
+    }
+
+    /// Writes as much of the answer as the socket takes; when it takes no more, waits until it has room again. Closes
+    /// once everything is out, or at once when the peer left.
+    private func writePending() {
+        guard state == .writing else { return }
+        while written < pending.count {
+            let offset = written
+            let count = pending.withUnsafeBytes { bytes in
+                write(descriptor, bytes.baseAddress! + offset, bytes.count - offset)
+            }
+            if count > 0 {
+                written += count
+            } else if count < 0, errno == EINTR {
+                continue
+            } else if count < 0, errno == EAGAIN {
+                waitForRoom()
+                return
+            } else {
+                // A peer that left gets nothing more.
+                break
             }
         }
         close()
     }
 
+    private func waitForRoom() {
+        guard writer == nil else { return }
+        let writer = DispatchSource.makeWriteSource(fileDescriptor: descriptor, queue: queue)
+        sourced.retain()
+        writer.setCancelHandler { [sourced] in sourced.release() }
+        writer.setEventHandler { [weak self] in self?.writePending() }
+        self.writer = writer
+        writer.resume()
+    }
+
     private func timedOut() {
-        guard state == .reading else { return }
-        WorkdeckLog.cli.notice("request timed out")
-        close()
+        switch state {
+        case .reading:
+            WorkdeckLog.cli.notice("request timed out")
+            close()
+        case .writing:
+            guard let writeDeadline else { return }
+            // An event that is not this deadline's waits for it.
+            guard DispatchTime.now() >= writeDeadline else {
+                timer.schedule(deadline: writeDeadline)
+                return
+            }
+            WorkdeckLog.cli.notice("answer not read in time")
+            close()
+        case .answering, .closed:
+            break
+        }
     }
 
     private static func interval(_ duration: Duration) -> DispatchTimeInterval {
         let parts = duration.components
         return .nanoseconds(Int(parts.seconds) * 1_000_000_000 + Int(parts.attoseconds / 1_000_000_000))
+    }
+}
+
+/// A connection's socket, watched by one dispatch source or two (reading, then writing). It is closed only once every
+/// source on it has been cancelled, so it is never reused under one. Used on the listener's queue only.
+nonisolated private final class SourcedDescriptor: @unchecked Sendable {
+    let descriptor: Int32
+    private var sources = 0
+
+    init(_ descriptor: Int32) {
+        self.descriptor = descriptor
+    }
+
+    func retain() {
+        sources += 1
+    }
+
+    func release() {
+        sources -= 1
+        if sources == 0 {
+            Darwin.close(descriptor)
+        }
     }
 }

@@ -9,10 +9,11 @@ protocol LidControlling: AnyObject {
     func set(_ on: Bool) async -> String?
 }
 
-/// Answers the command's requests: four known lines, nothing else runs (CLI spec §7.3).
+/// Answers the command's requests: one JSON `AppLinkCall` per line (settings spec §6.1); the four Closed-Lid and tmux
+/// requests run, nothing else does (CLI spec §7.3).
 @MainActor
 final class AppLinkHandler {
-    /// The answer to anything that is not one of the four requests.
+    /// The answer to anything that is not a request this handler answers.
     nonisolated static let unknownRequest = "Unknown request."
 
     private let lid: LidControlling
@@ -24,20 +25,37 @@ final class AppLinkHandler {
         self.tmux = tmux
     }
 
-    func answer(_ request: String) async -> AppLinkResponse {
-        guard let known = AppLinkRequest(rawValue: request) else {
-            WorkdeckLog.cli.notice("unknown request")
-            return AppLinkResponse(error: Self.unknownRequest)
-        }
-        WorkdeckLog.cli.notice("request \(known.rawValue, privacy: .public)")
-        switch known {
+    /// `line` is the request line without its newline.
+    func answer(_ line: String) async -> AppLinkResponse {
+        guard let call = Self.call(from: line) else { return unknown() }
+        switch call.request {
         case .lidStatus:
+            logRequest(call.request)
             return AppLinkResponse(lid: lid.report)
         case .lidOn, .lidOff:
-            let error = await lid.set(known == .lidOn)
+            logRequest(call.request)
+            let error = await lid.set(call.request == .lidOn)
             return AppLinkResponse(error: error, lid: lid.report)
         case .startTmux:
+            logRequest(call.request)
             return AppLinkResponse(error: await tmux())
+        case .settings, .set, .review, .apply, .accountAdd, .accountRemove, .defaultAccount:
+            return unknown()
         }
+    }
+
+    /// The request a line carries: one JSON object of at most `AppLink.maxRequestBytes` that decodes into a call.
+    nonisolated static func call(from line: String) -> AppLinkCall? {
+        guard line.utf8.count <= AppLink.maxRequestBytes else { return nil }
+        return try? JSONDecoder().decode(AppLinkCall.self, from: Data(line.utf8))
+    }
+
+    private func logRequest(_ request: AppLinkRequest) {
+        WorkdeckLog.cli.notice("request \(request.rawValue, privacy: .public)")
+    }
+
+    private func unknown() -> AppLinkResponse {
+        WorkdeckLog.cli.notice("unknown request")
+        return AppLinkResponse(error: Self.unknownRequest)
     }
 }

@@ -106,7 +106,11 @@ private func client(
 }
 
 private func send(_ client: AppLinkClient, _ request: AppLinkRequest, timeout: Duration) async -> Result<AppLinkResponse, AppLinkError> {
-    await blocking { client.send(request, timeout: timeout) }
+    await send(client, AppLinkCall(request), timeout: timeout)
+}
+
+private func send(_ client: AppLinkClient, _ call: AppLinkCall, timeout: Duration) async -> Result<AppLinkResponse, AppLinkError> {
+    await blocking { client.send(call, timeout: timeout) }
 }
 
 private func ensure(_ client: AppLinkClient) async -> Result<Void, AppLinkError> {
@@ -127,7 +131,30 @@ struct AppLinkClientTests {
         server.start(json: #"{"lid":{"isActive":true,"isWanted":true,"needsApproval":false,"onBattery":false,"threshold":20,"thermal":"nominal"}}"#)
         let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
         #expect(try result.get().lid?.isActive == true)
-        #expect(server.requests == ["lid-status\n"])
+        #expect(server.requests == [#"{"request":"lid-status"}"# + "\n"])
+    }
+
+    @Test func aCallIsSentAsOneJSONLine() async throws {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(json: "{}")
+        let call = AppLinkCall(request: .set, setting: .batteryFloor, value: .int(25))
+        _ = await send(client(server.socketURL), call, timeout: .seconds(2))
+        let sent = try #require(server.requests.first)
+        #expect(server.requests.count == 1)
+        #expect(sent.hasSuffix("\n"))
+        #expect(sent.filter { $0 == "\n" }.count == 1)
+        #expect(try JSONDecoder().decode(AppLinkCall.self, from: Data(sent.utf8)) == call)
+    }
+
+    /// Diffs make long answers: one of 900 KB is read whole.
+    @Test func aLongAnswerIsRead() async throws {
+        let server = TestServer()
+        defer { server.stop() }
+        let notice = String(repeating: "0123456789", count: 90_000)
+        server.start(json: #"{"lid":{"isActive":true,"isWanted":true,"needsApproval":false,"onBattery":false,"threshold":20,"thermal":"nominal","notice":""# + notice + #""}}"#)
+        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(5))
+        #expect(try result.get().lid?.notice == notice)
     }
 
     @Test func noSocketIsNotRunning() async {
@@ -154,11 +181,16 @@ struct AppLinkClientTests {
     }
 
     @Test func anOversizedAnswerFails() async {
-        let server = TestServer()
-        defer { server.stop() }
-        server.start(reply: Array(repeating: UInt8(ascii: "a"), count: 40_000))
-        let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(2))
-        #expect(result == .failure(.failed("Workdeck's answer was too long.")))
+        #expect(AppLinkClient.maxAnswerBytes == 1024 * 1024)
+        // Well-formed but for its length, with and without its newline.
+        let error = String(repeating: "a", count: AppLinkClient.maxAnswerBytes)
+        for reply in [#"{"error":""# + error + #""}"# + "\n", String(repeating: "a", count: AppLinkClient.maxAnswerBytes + 1)] {
+            let server = TestServer()
+            defer { server.stop() }
+            server.start(reply: Array(reply.utf8))
+            let result = await send(client(server.socketURL), .lidStatus, timeout: .seconds(5))
+            #expect(result == .failure(.failed("Workdeck's answer was too long.")))
+        }
     }
 
     @Test func aSilentServerTimesOut() async {
