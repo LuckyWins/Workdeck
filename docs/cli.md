@@ -51,12 +51,12 @@ Press ⏎ on a chat to continue it with the project's Default Account, or the ch
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…, or a project's: Default account…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
 | ↑ ↓ | move |
-| PgUp PgDn | move a page in Chats and New chat, scroll Limits and Help |
+| PgUp PgDn | move a page in Chats, New chat and a diff, scroll Limits and Help |
 | ⏎ | open or act |
 | Esc | go back, or clear the filter |
 | Tab | pick the account |
@@ -154,7 +154,7 @@ It runs the install script bundled in the app (the same bytes as the install com
 
 The script's `--check` (`install.sh --check`) only reads the feed and changes nothing; it prints the newest version and build, and exits 0 when that release fits this Mac, 1 when it does not, 2 when the feed cannot be read. Only the copy in `/Applications` updates. From another copy it says `This workdeck belongs to <path>. Update the copy in /Applications, or build this one again.` and does nothing. When a newer version is remembered by the app (automatic checks), Home shows `Workdeck 1.9.0 is available · /update`.
 
-When the running app is older than the command (an update in progress, say), a settings request answers `This Workdeck is older than the workdeck command. Restart Workdeck, then try again.`
+When the running app is older than the command (an update in progress, say), every request to it (`/settings`, `/lid`, `workdeck lid`, a chat in tmux) answers `This Workdeck is older than the workdeck command. Restart Workdeck, then try again.`
 
 ## Commands
 
@@ -252,6 +252,14 @@ Closed-Lid Mode
 Power   power adapter
 Heat    normal
 ```
+
+### workdeck update
+
+```bash
+workdeck update
+```
+
+Installs the newest Workdeck with the installer bundled in the app, also over SSH: `Checking for updates…`, then `Workdeck 1.8.0 is up to date.` or `Updating Workdeck 1.8.0 → 1.9.0…` and the installer's lines. Workdeck restarts on the new version; chats in Workdeck's tmux keep running, and Closed-Lid Mode stays as it is. It asks nothing. Only the copy in `/Applications` updates. Exit 0 when it installed or is up to date, 1 when it failed or the release does not fit this Mac. See [Updates](#updates).
 
 ## Where the data comes from
 

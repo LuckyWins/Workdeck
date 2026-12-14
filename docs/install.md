@@ -22,7 +22,7 @@ With automatic checks on (Workdeck asks once, on its second launch), it looks fo
 
 ### From the terminal
 
-`workdeck update` (or `/update` in the `workdeck` view) installs the newest version from the terminal, also over SSH: it runs the same installer as the command above, bundled in the app, and says `Workdeck x is up to date.` when there is nothing newer. Chats in Workdeck's tmux keep running, and Closed-Lid Mode stays on. Only the copy in `/Applications` updates. The installer's `--check` option (`bash install.sh --check`) only reads the update feed and prints the newest version and build. See [The workdeck Command](cli.md#settings-accounts-and-updates).
+`workdeck update` (or `/update` in the `workdeck` view) installs the newest version from the terminal, also over SSH: it runs the same installer as the command above, bundled in the app, and says `Workdeck x is up to date.` when there is nothing newer. Chats in Workdeck's tmux keep running, and Closed-Lid Mode stays as it is. Only the copy in `/Applications` updates. The installer's `--check` option (`bash install.sh --check`) only reads the update feed and prints the newest version and build. See [The workdeck Command](cli.md#settings-accounts-and-updates).
 
 ## Setup
 
