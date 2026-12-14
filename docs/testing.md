@@ -271,10 +271,23 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | T4 | Another account | Continue that chat with another account (Continue with Another Account… in its `…` menu). | The chooser lists every account but the chat's owner; choosing one shows the alert with Attach to It, Continue Anyway and Cancel. |
 | T5 | Quick note hand-off | A quick note to Claude Code with ⌘↩. | The agent runs in Workdeck's tmux inside a Terminal window. |
 | T6 | Two places | Attach to the same chat over `ssh localhost` and in Terminal at once. | Both attach to the one chat. |
+| T7 | Continue a chat open elsewhere | With the setting on, a chat open outside tmux (in Terminal or VS Code): Terminal, then Continue Anyway in the Chats window. | A Terminal window attaches to the new tmux session; it does not refuse with the chat's Live note. |
 
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
+
+### 2026-12-14 — build of `6db013a`, macOS 27.0.1, MacBook Pro — the user at the Mac, Terminal.app, Run Terminal chats in tmux on
+
+| # | Result | Notes |
+|---|---|---|
+| T1 | ✅ Pass | The chat continued from the Chats window opened in Workdeck's tmux; after closing the window it kept running. |
+| T2 | ✅ Pass | A click in the notch attached a new Terminal window; the second click brought it forward. |
+| T3 | ✅ Pass | `● tmux` and Attach instead of Terminal. |
+| T4 | ✅ Pass | The chooser left out the chat's owner; the alert showed Attach to It, Continue Anyway and Cancel. |
+| T5 | ✅ Pass | A quick note handed to Claude Code ran in Workdeck's tmux. |
+| T6 | ✅ Pass | |
+| T7 | ✅ Pass | Continue Anyway on a chat open outside tmux attached to the new session (`<id>` and `<id>-2` both listed afterwards). |
 
 ### 2026-12-10 — builds of `5351630` and `ae92e91`, macOS 27.0.1, MacBook Pro — the user over `ssh localhost` from Terminal.app, after the fixes (tmux started as its own process, matching by pane process, true colour)
 

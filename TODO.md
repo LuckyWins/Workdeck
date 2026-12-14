@@ -54,6 +54,10 @@ Agreed on 2026-12-10, right after the command line tool (parts 1–4 of `specs/2
 
 21. **Every setting from the command line.** Everything Settings offers, and adding and removing Claude Code instances (accounts), from `workdeck` over SSH as well as at the Mac. To settle in the spec: the running app must notice settings another process changes (the CLI spec's §13 already names this for the Default Account); adding an instance signs in through `claude` in this terminal instead of a Terminal `.command` script, and adds its `~/.zshrc` alias; connecting hooks and the status line shows the same `settings.json` diff as the app and asks before writing (asked on 2026-12-10).
 
+- **Run Terminal chats in tmux by default.** After living with the setting for a while, consider turning it on by default when tmux is installed (asked on 2026-12-09).
+- **Warn about folder prompts for chats in tmux.** A chat in Workdeck's tmux whose project is in a protected folder (`~/Documents`, `~/Desktop`, `~/Downloads`) gets macOS's folder prompt on behalf of tmux. Decide whether Settings should say so before the switch is turned on.
+- **End a chat that runs in tmux.** Today it ends only with `/exit` inside it (closing the window only detaches). Consider an End item in the Chats window's `…` menu and in `workdeck`, which asks first and ends the tmux session (asked on 2026-12-14).
+
 ## Distribution
 
 - **Command line tool on the landing page.** Once the CLI is complete (parts 2–4 of `specs/2026-12-09-cli-design.md`), add it to the landing tour as a new feature with a terminal animation; until then the README lists it and `site/index.html` deliberately does not (asked on 2026-12-09).
