@@ -33,7 +33,8 @@ struct InteractiveDataSource {
             thresholds: thresholds(environment),
             chatsScanned: false,
             tmux: environment.currentTmux(),
-            isSSH: environment.isSSH
+            isSSH: environment.isSSH,
+            availableUpdate: availableUpdate(environment)
         )
         loadSessions(into: &data, environment)
         return data
@@ -76,6 +77,12 @@ struct InteractiveDataSource {
                 continuation.resume(returning: TmuxSessions.panes(tmux: tmux, call: call) ?? [])
             }
         }
+    }
+
+    /// The update the app remembers in its defaults, kept only when its build is newer than this command's app: the
+    /// app forgets one only at launch, on "not found" or on skip. Never the network.
+    func availableUpdate(_ environment: CLIEnvironment) -> AvailableUpdate? {
+        AvailableUpdate.remembered(in: environment.appDefaults).flatMap { $0.build > environment.appBuild ? $0 : nil }
     }
 
     func limits(_ environment: CLIEnvironment) -> [CLILimitsBlock] {

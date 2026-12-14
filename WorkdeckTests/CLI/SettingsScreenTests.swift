@@ -24,7 +24,7 @@ struct SettingsScreenTests {
         #expect(text(starting) == [" Settings", "   Starting Workdeck on this Mac…", " esc back"])
     }
 
-    /// Spec §5.1's mockup without the version line (it comes with updates); every value ends in the same column.
+    /// Spec §5.1's mockup, with no update available; every value ends in the same column.
     @Test func everyRowAsInTheSpec() {
         #expect(text(F.settingsReport()) == [
             " Settings",
@@ -48,8 +48,23 @@ struct SettingsScreenTests {
             " Codex",
             "   Session hooks                       not connected",
             "",
+            " Workdeck 1.8.0",
+            "",
             " ↑↓ move · ⏎ change · esc back",
         ])
+    }
+
+    /// The version line names an update the app remembers, newer than this build (settings spec §5.1, §5.6); ↑↓
+    /// never stop on it.
+    @Test func theVersionLineShowsAnAvailableUpdate() throws {
+        var state = F.settingsState()
+        state.data.availableUpdate = AvailableUpdate(version: "1.9.0", build: 142, date: nil, notesHTML: "")
+        let lines = styled(state)
+        let version = try #require(lines.line(containing: "Workdeck 1.8.0"))
+        #expect(version.plainText == " Workdeck 1.8.0 · 1.9.0 is available · /update")
+        #expect(version.spans.dropFirst().allSatisfy { $0.role == .dim })
+        #expect(!SettingsScreen.selectableRows(F.settingsReport()).contains(.version))
+        #expect(SettingsScreen.rows(F.settingsReport()).last == .version)
     }
 
     @Test func rolesFollowThePalette() throws {

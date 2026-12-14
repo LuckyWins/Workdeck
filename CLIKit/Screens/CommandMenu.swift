@@ -8,6 +8,7 @@ nonisolated enum CommandMenu {
         ("/lid", "Closed-Lid Mode"),
         ("/settings", "Workdeck settings and accounts"),
         ("/new", "Start a chat in a project"),
+        ("/update", "Install the newest Workdeck"),
         ("/help", "Keys and commands"),
         ("/exit", "Leave Workdeck"),
     ]

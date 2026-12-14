@@ -39,7 +39,7 @@ def make_app(directory):
     return app
 
 
-def make_appcast(directory, zip_url, version="9.9.9", min_system="26.0"):
+def make_appcast(directory, zip_url, version="9.9.9", min_system="26.0", build="99"):
     enclosure = f'<enclosure url="{zip_url}" length="1" type="application/octet-stream" sparkle:edSignature="x" />' if zip_url else ""
     path = pathlib.Path(directory) / "appcast.xml"
     path.write_text(f"""<?xml version="1.0" encoding="utf-8"?>
@@ -47,7 +47,7 @@ def make_appcast(directory, zip_url, version="9.9.9", min_system="26.0"):
   <channel><title>Workdeck</title>
     <item>
       <title>Version {version}</title>
-      <sparkle:version>99</sparkle:version>
+      <sparkle:version>{build}</sparkle:version>
       <sparkle:shortVersionString>{version}</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>{min_system}</sparkle:minimumSystemVersion>
       {enclosure}
@@ -70,19 +70,19 @@ class InstallTests(unittest.TestCase):
     def tearDown(self):
         self.tmp_holder.cleanup()
 
-    def run_script(self, app=None, version="9.9.9", appcast_url=None, with_enclosure=True, min_system="26.0", bin_dir=None, path="/usr/bin:/bin:/usr/sbin:/sbin", home=None):
+    def run_script(self, app=None, version="9.9.9", appcast_url=None, with_enclosure=True, min_system="26.0", bin_dir=None, path="/usr/bin:/bin:/usr/sbin:/sbin", home=None, build="99", args=()):
         if appcast_url is None:
             zip_url = None
             if with_enclosure and app is not None:
                 zip_path = self.served / f"Workdeck-{version}.zip"
                 subprocess.run(["ditto", "-c", "-k", "--keepParent", str(app), str(zip_path)], check=True)
                 zip_url = zip_path.as_uri()
-            appcast_url = make_appcast(self.served, zip_url, version, min_system).as_uri()
+            appcast_url = make_appcast(self.served, zip_url, version, min_system, build).as_uri()
         env = dict(os.environ, WORKDECK_APPCAST_URL=appcast_url, WORKDECK_INSTALL_DIR=str(self.install_dir),
                    WORKDECK_BIN_DIR=str(bin_dir or self.tmp / "bin"), PATH=path)
         if home is not None:
             env["HOME"] = str(home)
-        return subprocess.run(["/bin/bash", str(SCRIPT)], capture_output=True, text=True, env=env, timeout=120)
+        return subprocess.run(["/bin/bash", str(SCRIPT), *args], capture_output=True, text=True, env=env, timeout=120)
 
     def test_script_body_runs_only_from_main(self):
         lines = [line for line in SCRIPT.read_text().splitlines() if line.strip()]
@@ -236,6 +236,71 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(f"Error: Workdeck 9.9.9 needs macOS 99.0 or later (this Mac has {this_mac}).", result.stderr)
         self.assertNotIn("==> Downloading", result.stdout)
+
+    def test_check_prints_the_newest_version_and_build(self):
+        result = self.run_script(app=make_app(self.tmp / "build"), version="1.9.0", build="142", args=["--check"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "1.9.0 142\n")
+        self.assertEqual(result.stderr, "")
+
+    def test_check_refuses_a_release_for_a_newer_macos(self):
+        this_mac = subprocess.run(["sw_vers", "-productVersion"], capture_output=True, text=True).stdout.strip()
+        result = self.run_script(app=make_app(self.tmp / "build"), min_system="99.0", args=["--check"])
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr, f"Error: Workdeck 9.9.9 needs macOS 99.0 or later (this Mac has {this_mac}).\n")
+
+    def test_check_changes_nothing(self):
+        # The zip is not there: a download would fail the check. An app already in place stays as it is.
+        old = self.install_dir / "Workdeck.app"
+        (old / "Contents").mkdir(parents=True)
+        (old / "Contents" / "old-marker").write_text("old")
+        appcast = make_appcast(self.served, (self.served / "missing.zip").as_uri())
+        result = self.run_script(appcast_url=appcast.as_uri(), args=["--check"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "9.9.9 99\n")
+        self.assertEqual(sorted(path.name for path in self.install_dir.iterdir()), ["Workdeck.app"])
+        self.assertEqual([path.name for path in (old / "Contents").iterdir()], ["old-marker"])
+        self.assertFalse((self.tmp / "bin").exists())
+
+    def test_check_tells_a_feed_it_cannot_read_apart(self):
+        # 2, not the 1 of a release that does not fit: the command words the two differently.
+        result = self.run_script(appcast_url=(self.tmp / "missing.xml").as_uri(), args=["--check"])
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(result.stderr,
+                         "Error: Could not download the release information. Check the connection and try again.\n")
+        result = self.run_script(app=make_app(self.tmp / "build"), with_enclosure=False, args=["--check"])
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(result.stderr, "Error: The release information has no download.\n")
+
+    def test_an_unknown_option_installs_nothing(self):
+        result = self.run_script(app=make_app(self.tmp / "build"), args=["--chek"])
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr, 'Error: Unknown option "--chek".\n')
+        self.assertEqual(result.stdout, "")
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_an_update_ends_without_first_install_lines(self):
+        old = self.install_dir / "Workdeck.app"
+        (old / "Contents").mkdir(parents=True)
+        (old / "Contents" / "old-marker").write_text("old")
+        result = self.run_script(app=team_app())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[-1], "Workdeck 9.9.9 is installed.")
+        self.assertNotIn("Next: click the Workdeck icon in the menu bar → gear → Settings → Connect.", lines)
+        self.assertNotIn("Updates install themselves from now on.", lines)
+
+    @unittest.skipUnless(team_app(), "no build signed by team J55BY69CVU on this Mac")
+    def test_a_first_install_keeps_its_next_steps(self):
+        result = self.run_script(app=team_app())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-3:], [
+            "Workdeck 9.9.9 is installed.",
+            "Next: click the Workdeck icon in the menu bar → gear → Settings → Connect.",
+            "Updates install themselves from now on.",
+        ])
 
     def test_script_parses(self):
         self.assertEqual(subprocess.run(["/bin/bash", "-n", str(SCRIPT)]).returncode, 0)

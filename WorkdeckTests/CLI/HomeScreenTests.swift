@@ -374,4 +374,47 @@ struct HomeScreenTests {
         state.commandMenu = "li\u{1B}[2J\u{202E}"
         #expect(F.home(state).last?.plainText == " /li[2J▏")
     }
+
+    // MARK: Updates
+
+    /// The app's remembered update, in its defaults as the app writes it, read for a command at 1.8.0 (build 141).
+    @MainActor
+    private func remembered(build: Int) throws -> InteractiveData {
+        var environment = CLIEnvironment.test()
+        environment.appVersion = "1.8.0"
+        environment.appBuild = 141
+        let update = AvailableUpdate(version: "1.9.0", build: build, date: "2026-12-10", notesHTML: "<li>New</li>")
+        environment.appDefaults.set(try JSONEncoder().encode(update), forKey: AvailableUpdate.defaultsKey)
+        return InteractiveDataSource().loadWithoutChats(environment)
+    }
+
+    /// A newer update the app remembers is one dim line above the hints (settings spec §5.6), read from the app's
+    /// defaults, never from the network.
+    @Test @MainActor func aNewerRememberedUpdateShowsItsLine() throws {
+        let update = try #require(try remembered(build: 142).availableUpdate)
+        #expect(update == AvailableUpdate(version: "1.9.0", build: 142, date: "2026-12-10", notesHTML: "<li>New</li>"))
+        var data = F.data()
+        data.availableUpdate = update
+        let lines = F.home(F.state(data))
+        #expect(lines.map(\.plainText).suffix(3) == [
+            "",
+            " Workdeck 1.9.0 is available · /update",
+            " ↑↓ select · ⏎ open · tab account · / commands · type to filter",
+        ])
+        let line = try #require(lines.line(containing: "is available"))
+        #expect(line.role(of: "Workdeck 1.9.0 is available · /update") == .dim)
+        // It stays with the hints when Home is too short for everything.
+        let short = F.home(F.state(data), height: 10)
+        #expect(short.map(\.plainText).suffix(2).first == " Workdeck 1.9.0 is available · /update")
+        // A version with control characters in it is drawn without them.
+        data.availableUpdate?.version = "1.9\u{1B}[2J"
+        #expect(F.home(F.state(data)).line(containing: "is available")?.plainText == " Workdeck 1.9[2J is available · /update")
+    }
+
+    /// The app forgets an update only at launch, on "not found" or on skip: one not newer than this build shows nothing.
+    @Test @MainActor func anOlderOrEqualOneShowsNothing() throws {
+        #expect(try remembered(build: 141).availableUpdate == nil)
+        #expect(try remembered(build: 140).availableUpdate == nil)
+        #expect(!F.home().contains { $0.plainText.contains("is available") })
+    }
 }

@@ -31,6 +31,17 @@ nonisolated enum InteractiveModel {
         state.settingsNote = nil
     }
 
+    /// What `/update`'s check found (settings spec §5.6): the question for a newer version, otherwise a line under the
+    /// command line, the view staying where it is. The notice drawn while it waited goes.
+    static func showUpdate(_ decision: UpdateDecision, _ state: inout InteractiveState) {
+        state.message = nil
+        switch decision {
+        case .offer(let from, let to): push(.confirmUpdate(from: from, to: to), &state)
+        case .upToDate(let version): state.message = StyledLine(CLIUpdate.upToDate(version))
+        case .refused(let text): state.message = StyledLine(text, .error)
+        }
+    }
+
     /// On `/settings`, `row` once it is there; the selection stays otherwise.
     static func selectSettingsRow(_ row: SettingsRow, _ state: inout InteractiveState) {
         select(row.key, fallback: state.selection, &state)
@@ -91,6 +102,9 @@ nonisolated enum InteractiveModel {
             state.settingsNote = nil
             return [.removeAccount(name)]
         }
+        case .confirmUpdate: return handleChoice(key, count: CLIUpdate.choices.count, &state) { index, _ in
+            index == 0 ? [.installUpdate] : []
+        }
         default: return handleOther(key, &state)
         }
     }
@@ -131,6 +145,7 @@ nonisolated enum InteractiveModel {
         case .accountActions(let name): AccountScreens.actionsLines(state, name: name, width: width, height: height)
         case .addAccount: AccountScreens.addLines(state, width: width, height: height)
         case .confirmRemove(let name): AccountScreens.removeLines(state, name: name, width: width, height: height)
+        case .confirmUpdate(let from, let to): DialogScreens.updateLines(state, from: from, to: to, width: width, height: height)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
         return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
@@ -158,6 +173,7 @@ nonisolated enum InteractiveModel {
         case .confirmReview(let review): ReviewScreen.choices(review.action).indices.map { "review:\($0)" }
         case .accountActions(let name): AccountScreens.actions(for: name, report: state.data.settings?.report).map(\.key)
         case .confirmRemove: AccountScreens.removeChoices.indices.map { "remove:\($0)" }
+        case .confirmUpdate: CLIUpdate.choices.indices.map { "update:\($0)" }
         case .review: (0...scrollLimit(state)).map { "review-scroll:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
@@ -219,6 +235,8 @@ nonisolated enum InteractiveModel {
         case "help": screen = .help
         case "lid": screen = .lid
         case "settings": screen = .settings
+        // Checked where it is typed: the question opens on top, a line says why not.
+        case "update": return [.checkUpdate]
         case "exit": return [.quit]
         default:
             state.message = StyledLine("No command \"/\(CLIText.sanitized(name))\".", .error)

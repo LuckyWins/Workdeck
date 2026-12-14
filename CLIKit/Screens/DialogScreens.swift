@@ -54,6 +54,17 @@ nonisolated enum DialogScreens {
         ) + message
     }
 
+    /// `Update Workdeck A → B?` (settings spec §5.6): what restarts and what keeps running, `1. Update` / `2. Cancel`.
+    static func updateLines(_ state: InteractiveState, from: String, to: String, width: Int, height: Int) -> [StyledLine] {
+        let message = ScreenParts.messageLines(state)
+        return QuestionBox.lines(
+            titleLines: [[StyledSpan(CLIUpdate.question(from: from, to: to))], [StyledSpan(CLIUpdate.restartText)]],
+            choices: CLIUpdate.choices.map { [StyledSpan($0)] }, selected: state.selection,
+            hint: QuestionBox.hint(choiceCount: CLIUpdate.choices.count), border: .accent,
+            width: QuestionBox.width(forTerminal: width), height: height - 1 - message.count
+        ) + message
+    }
+
     /// A note's lines, then `esc back`.
     static func noteLines(_ text: String, state: InteractiveState) -> [StyledLine] {
         text.split(separator: "\n", omittingEmptySubsequences: false).map { StyledLine(" " + CLIText.sanitized(String($0))) }

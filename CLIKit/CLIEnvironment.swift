@@ -42,6 +42,10 @@ struct CLIEnvironment {
     var tmuxCall: TmuxCall
     /// Whether a path is an executable file: where tmux and Homebrew are looked for. Tests answer in memory.
     var isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    /// `appBundle`'s version (`CFBundleShortVersionString`), what `workdeck update` names; empty outside an app.
+    var appVersion = ""
+    /// `appBundle`'s build (`CFBundleVersion`), what `workdeck update` compares with the feed's; 0 outside an app.
+    var appBuild = 0
 
     /// The tmux binary now: the one found at start, else a new search, so a tmux installed while the view runs is seen
     /// without restarting it. The commands keep using `tmux`.
@@ -57,6 +61,8 @@ struct CLIEnvironment {
     static func standard() -> CLIEnvironment {
         let variables = ProcessInfo.processInfo.environment
         let home = homeFolder(variables: variables)
+        let bundle = appBundle(ofExecutable: Bundle.main.executableURL)
+        let info = appInfo(of: bundle)
         return CLIEnvironment(
             home: home,
             // `nil` only inside the app itself, whose standard defaults are that domain.
@@ -72,13 +78,25 @@ struct CLIEnvironment {
             variables: variables,
             macName: localMacName,
             isSSH: !(variables["SSH_CONNECTION"] ?? "").isEmpty,
-            appBundle: appBundle(ofExecutable: Bundle.main.executableURL),
+            appBundle: bundle,
             consoleUserIsMe: consoleUserIsMe,
             openApp: openApp,
             parentPID: CodexProcess.parentPID,
             tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }),
-            tmuxCall: TmuxSessions.runProcess
+            tmuxCall: TmuxSessions.runProcess,
+            appVersion: info.version,
+            appBuild: info.build
         )
+    }
+
+    /// The version and build in `bundle`'s `Info.plist` (the app that holds `Contents/Helpers/workdeck`); empty and 0
+    /// when it cannot be read.
+    nonisolated static func appInfo(of bundle: URL?) -> (version: String, build: Int) {
+        guard let bundle, let data = try? Data(contentsOf: bundle.appending(path: "Contents/Info.plist")),
+              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            return ("", 0)
+        }
+        return (plist["CFBundleShortVersionString"] as? String ?? "", Int(plist["CFBundleVersion"] as? String ?? "") ?? 0)
     }
 
     /// The home folder: `WORKDECK_CLI_HOME` when set to an absolute path (a testing aid, see docs/testing.md), else the

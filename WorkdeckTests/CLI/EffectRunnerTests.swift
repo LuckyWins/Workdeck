@@ -599,6 +599,64 @@ struct EffectRunnerTests {
         #expect(EffectRunner.notice(before: .addAccount("team")) == StyledLine("Adding team…", .dim))
         #expect(EffectRunner.notice(before: .removeAccount("dev")) == StyledLine("Removing dev…", .dim))
         #expect(EffectRunner.notice(before: .signIn("dev")) == StyledLine("Signing in to dev…", .dim))
+        // The feed can take seconds; leaving the view to install needs no notice.
+        #expect(EffectRunner.notice(before: .checkUpdate) == StyledLine("Checking for updates…", .dim))
+        #expect(EffectRunner.notice(before: .installUpdate) == nil)
+    }
+
+    // MARK: Updates
+
+    /// A runner for `workdeck` in `/Applications/Workdeck.app` at 1.8.0 (build 141), or outside an app, whose script
+    /// answers `answer`.
+    private func updateRunner(_ script: FakeUpdateScript, inApplications: Bool = true) -> EffectRunner {
+        var environment = environment
+        environment.appBundle = inApplications ? URL(filePath: "/Applications/Workdeck.app") : nil
+        environment.appVersion = "1.8.0"
+        environment.appBuild = 141
+        return EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
+                            linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link, updates: script)
+    }
+
+    /// `/update`'s check: the question for a newer version, the line otherwise, a refusal outside `/Applications`
+    /// without checking; keys typed while it waited go, and a Ctrl-C among them quits. Nothing is installed.
+    @Test func checkingForAnUpdateAsksOrSaysWhy() async throws {
+        var renderer = drawnRenderer()
+        let newer = FakeUpdateScript(.newest(version: "1.9.0", build: 142))
+        var state = await loadedState()
+        state.isLaunching = false
+        state.message = EffectRunner.notice(before: .checkUpdate)
+        #expect(await updateRunner(newer).perform(.checkUpdate, state: &state, renderer: &renderer)
+            == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(state.screen == .confirmUpdate(from: "1.8.0", to: "1.9.0"))
+        #expect(state.message == nil)
+        #expect(newer.checkedScripts == [URL(filePath: "/Applications/Workdeck.app/Contents/Resources/install.sh")])
+        #expect(newer.installed.isEmpty)
+
+        var current = await loadedState()
+        current.isLaunching = false
+        terminal.typedControlC = true
+        #expect(await updateRunner(FakeUpdateScript(.newest(version: "1.8.0", build: 141)))
+            .perform(.checkUpdate, state: &current, renderer: &renderer) == EffectRunner.Outcome(dropsTypeAhead: true, quits: true))
+        #expect(current.stack == [.home])
+        #expect(current.message == StyledLine("Workdeck 1.8.0 is up to date."))
+
+        let elsewhere = FakeUpdateScript(.newest(version: "1.9.0", build: 142))
+        await updateRunner(elsewhere, inApplications: false).perform(.checkUpdate, state: &current, renderer: &renderer)
+        #expect(current.message == StyledLine(AppLinkError.appNotFound.message, .error))
+        #expect(elsewhere.checkedScripts.isEmpty)
+        #expect(!terminal.events.contains("launch"))
+    }
+
+    /// Confirming leaves the view: nothing runs here, `CLIRunner` installs once the terminal is the shell's again.
+    @Test func installingAnUpdateLeavesTheView() async throws {
+        var renderer = drawnRenderer()
+        let script = FakeUpdateScript(.newest(version: "1.9.0", build: 142))
+        var state = await loadedState()
+        #expect(await updateRunner(script).perform(.installUpdate, state: &state, renderer: &renderer)
+            == EffectRunner.Outcome(installsUpdate: true))
+        #expect(script.installed.isEmpty)
+        #expect(script.checkedScripts.isEmpty)
+        #expect(launcher.launched.isEmpty)
     }
 
     private func attachArguments(_ name: String) -> [String] {

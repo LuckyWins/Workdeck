@@ -13,7 +13,7 @@ nonisolated enum UpdateStatus: Equatable, Sendable {
 /// once-per-version notch alert, and the remembered update that survives a relaunch (in-app updates spec §2).
 @Observable
 final class UpdateController {
-    static let availableKey = "updates.available"
+    static let availableKey = AvailableUpdate.defaultsKey
     static let alertedBuildKey = "updates.alertedBuild"
 
     let installedVersion: String
@@ -45,7 +45,7 @@ final class UpdateController {
         self.installedBuild = installedBuild
         self.isDemoActive = isDemoActive
         self.showAlert = showAlert
-        if let remembered = Self.remembered(in: defaults) {
+        if let remembered = AvailableUpdate.remembered(in: defaults) {
             if remembered.build > installedBuild {
                 status = .available(remembered)
             } else {
@@ -138,9 +138,5 @@ final class UpdateController {
         if let data = try? JSONEncoder().encode(update) {
             defaults.set(data, forKey: Self.availableKey)
         }
-    }
-
-    private static func remembered(in defaults: UserDefaults) -> AvailableUpdate? {
-        defaults.data(forKey: availableKey).flatMap { try? JSONDecoder().decode(AvailableUpdate.self, from: $0) }
     }
 }

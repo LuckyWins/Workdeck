@@ -44,7 +44,8 @@ nonisolated enum HomeScreen {
         let selectedChat = selectedSession == nil ? state.selection - sessions.count : nil
 
         let box = boxLines(state.data, width: contentWidth, now: now, calendar: calendar) + tmuxWarning(state.data)
-        let footer = ScreenParts.footer(hint: hint, state: state)
+        // The update line belongs with the hints: it stays when the lists are cut to fit.
+        let footer = updateLine(state.data) + ScreenParts.footer(hint: hint, state: state)
         let live = Section(
             header: StyledLine([StyledSpan(" "), StyledSpan("Live", .bold)]),
             rows: sessions.enumerated().map { index, session in
@@ -96,6 +97,12 @@ nonisolated enum HomeScreen {
             StyledLine([StyledSpan(" ! tmux is not installed: chats over SSH need it.", .waiting)]),
             StyledLine([StyledSpan("   Press i to install it with Homebrew.", .dim)]),
         ]
+    }
+
+    /// One dim line above the hints while the app remembers a newer version (settings spec §5.6).
+    static func updateLine(_ data: InteractiveData) -> [StyledLine] {
+        guard let update = data.availableUpdate else { return [] }
+        return [StyledLine([StyledSpan(" "), StyledSpan(CLIUpdate.available(CLIText.sanitized(update.version)), .dim)])]
     }
 
     /// `codex` for Codex's block, otherwise the instance's name.

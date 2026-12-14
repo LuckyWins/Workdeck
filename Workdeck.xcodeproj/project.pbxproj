@@ -256,6 +256,7 @@
 				000000000000000130000000 /* Frameworks */,
 				000000000000000140000000 /* Resources */,
 				000000000000000141000000 /* Copy CHANGELOG */,
+				000000000000000142000000 /* Copy install.sh */,
 				000000000000000150000000 /* Embed Helper */,
 				000000000000000160000000 /* Embed Launch Daemon */,
 				000000000000000180000000 /* Embed Status Line */,
@@ -475,6 +476,26 @@
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
 			shellScript = "# The release notes window reads the repository's changelog (in-app updates spec §3).\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
+		};
+		000000000000000142000000 /* Copy install.sh */ = {
+			isa = PBXShellScriptBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/site/install.sh",
+			);
+			name = "Copy install.sh";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/install.sh",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "# workdeck update runs the site's install script from inside the app (settings spec §7).\ncp \"$SCRIPT_INPUT_FILE_0\" \"$SCRIPT_OUTPUT_FILE_0\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

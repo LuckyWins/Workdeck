@@ -30,6 +30,8 @@ final class InteractiveLoop {
 
     /// Read by tests; only the loop changes it.
     private(set) var state: InteractiveState
+    /// `/update` was confirmed: the view has ended, and its caller installs (settings spec §5.6).
+    private(set) var installsUpdate = false
     private var renderer = FrameRenderer()
     private var drawn: (lines: [StyledLine], columns: Int, rows: Int)?
     private var decoder = KeyDecoder()
@@ -51,7 +53,7 @@ final class InteractiveLoop {
 
     /// `TerminalRestore.install()` comes first, before the terminal enters raw mode (`CLIRunner` calls it).
     init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, input: Int32 = STDIN_FILENO,
-         appLink: (any AppLinking)? = nil, lidPeriod: Duration = .seconds(5),
+         appLink: (any AppLinking)? = nil, updates: (any UpdateScriptRunning)? = nil, lidPeriod: Duration = .seconds(5),
          lidRead: (@MainActor () async -> LidView)? = nil) {
         self.lidPeriod = lidPeriod
         self.environment = environment
@@ -65,7 +67,8 @@ final class InteractiveLoop {
             launcher: launcher,
             linkStore: ChatLinkStore(defaults: environment.appDefaults),
             dataSource: dataSource,
-            appLink: appLink
+            appLink: appLink,
+            updates: updates
         )
         let now = ContinuousClock.now
         loaded = (now, now, now)
@@ -237,7 +240,10 @@ final class InteractiveLoop {
         // A launch refused after a wait: the keys read meanwhile were typed for the chat too (the runner has flushed
         // the rest). A Ctrl-C typed during the wait, read or flushed, quits as it does anywhere.
         let interrupted = outcome.dropsTypeAhead && dropTypeAhead()
-        if !outcome.keepsTerminal {
+        if outcome.installsUpdate {
+            installsUpdate = true
+            quit()
+        } else if !outcome.keepsTerminal {
             exitCode = 1
             quit()
         } else if outcome.quits || interrupted {
@@ -452,9 +458,10 @@ final class InteractiveLoop {
 }
 
 private extension InteractiveEffect {
+    /// Hands the terminal to a child: `claude`, tmux, `brew`, or the update's `install.sh` once the view has ended.
     var runsClaude: Bool {
         switch self {
-        case .continueChat, .newChat, .attach, .installTmux, .signIn: true
+        case .continueChat, .newChat, .attach, .installTmux, .signIn, .installUpdate: true
         default: false
         }
     }

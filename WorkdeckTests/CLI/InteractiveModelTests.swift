@@ -744,4 +744,69 @@ struct InteractiveModelTests {
         let index = text.firstIndex { $0.contains("Status line") }!
         #expect(text[index + 1].contains("settings.json is not valid JSON."))
     }
+
+    // MARK: Updates
+
+    /// The box's lines between its borders, joined: the title and the text wrap inside it.
+    private func boxText(_ state: InteractiveState) -> String {
+        lines(state).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "│╭╮╰╯─ ")) }.filter { !$0.isEmpty }
+            .joined(separator: " ")
+    }
+
+    /// `/update` checks the feed where it is typed; a newer version is the question of settings spec §5.6, and the
+    /// notice drawn while it waited goes.
+    @Test func slashUpdateChecksThenAsks() {
+        var state = F.state()
+        press(.character("/"), in: &state)
+        type("up", in: &state)
+        #expect(press(.enter, in: &state) == [.checkUpdate])
+        #expect(state.stack == [.home])
+        state.message = EffectRunner.notice(before: .checkUpdate)
+        InteractiveModel.showUpdate(.offer(from: "1.8.0", to: "1.9.0"), &state)
+        #expect(state.screen == .confirmUpdate(from: "1.8.0", to: "1.9.0"))
+        #expect(state.message == nil)
+        #expect(boxText(state).hasPrefix("Update Workdeck 1.8.0 → 1.9.0? Workdeck on this Mac restarts. Chats in "
+            + "Workdeck's tmux keep running, and Closed-Lid Mode stays as it is. ❯ 1. Update 2. Cancel"))
+        #expect(lines(state).contains("│ ❯ 1. Update                                      │"))
+        #expect(lines(state).contains("│   2. Cancel                                      │"))
+        #expect(InteractiveModel.itemKeys(state) == ["update:0", "update:1"])
+    }
+
+    /// Up to date, or a refusal: a line under the command line, and the view stays where `/update` was typed.
+    @Test func upToDateStaysWithTheLine() {
+        var state = settings()
+        press(.character("/"), in: &state)
+        type("update", in: &state)
+        #expect(press(.enter, in: &state) == [.checkUpdate])
+        InteractiveModel.showUpdate(.upToDate("1.8.0"), &state)
+        #expect(state.stack == [.home, .settings])
+        #expect(state.message == StyledLine("Workdeck 1.8.0 is up to date."))
+        #expect(lines(state).last == " Workdeck 1.8.0 is up to date.")
+        InteractiveModel.showUpdate(.refused("Couldn't check for updates: bash couldn't be started."), &state)
+        #expect(state.stack == [.home, .settings])
+        #expect(state.message == StyledLine("Couldn't check for updates: bash couldn't be started.", .error))
+        // The next key clears it, as every message.
+        press(.down, in: &state)
+        #expect(state.message == nil)
+    }
+
+    /// `1. Update` (a digit or ⏎) asks to leave the view and install; `2. Cancel` and Esc go back.
+    @Test func confirmingLeavesTheView() {
+        func asked() -> InteractiveState {
+            var state = F.state()
+            InteractiveModel.showUpdate(.offer(from: "1.8.0", to: "1.9.0"), &state)
+            return state
+        }
+        var digit = asked()
+        #expect(press(.character("1"), in: &digit) == [.installUpdate])
+        var entered = asked()
+        #expect(press(.enter, in: &entered) == [.installUpdate])
+        var cancelled = asked()
+        #expect(press(.character("2"), in: &cancelled).isEmpty)
+        #expect(cancelled.stack == [.home])
+        var escaped = asked()
+        #expect(press(.escape, in: &escaped).isEmpty)
+        #expect(escaped.stack == [.home])
+        #expect(InteractiveModel.selectedKey(escaped) == InteractiveModel.selectedKey(F.state()))
+    }
 }

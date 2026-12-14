@@ -215,6 +215,46 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// `/update` checks the feed with its notice drawn, then asks; `1` leaves the view with the terminal given back and
+    /// nothing installed yet: `CLIRunner` installs once the view is gone (settings spec §5.6).
+    @Test func confirmingAnUpdateLeavesTheViewForTheInstall() async throws {
+        var environment = environment
+        environment.appBundle = URL(filePath: "/Applications/Workdeck.app")
+        environment.appVersion = "1.8.0"
+        environment.appBuild = 141
+        let script = FakeUpdateScript(.newest(version: "1.9.0", build: 142))
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd,
+                                   updates: script)
+        let running = await start(loop)
+        send("/update\r")
+        await waitUntil { loop.state.screen == .confirmUpdate(from: "1.8.0", to: "1.9.0") }
+        #expect(terminal.writes.contains { $0.contains("Checking for updates…") })
+        #expect(terminal.writes.last?.contains("Update Workdeck 1.8.0 → 1.9.0?") == true)
+        #expect(!loop.installsUpdate)
+        send("1")
+        #expect(await running.value == 0)
+        #expect(loop.installsUpdate)
+        #expect(script.installed.isEmpty)
+        #expect(launcher.launched.isEmpty)
+        #expect(terminal.events.last == "restore")
+    }
+
+    /// A Ctrl-C read with the `1` that confirms quits the view without leaving it to install, as before a chat.
+    @Test func aControlCReadWithTheConfirmationInstallsNothing() async throws {
+        var environment = environment
+        environment.appBundle = URL(filePath: "/Applications/Workdeck.app")
+        environment.appVersion = "1.8.0"
+        environment.appBuild = 141
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd,
+                                   updates: FakeUpdateScript(.newest(version: "1.9.0", build: 142)))
+        let running = await start(loop)
+        send("/update\r")
+        await waitUntil { loop.state.screen == .confirmUpdate(from: "1.8.0", to: "1.9.0") }
+        send("1\u{03}")
+        #expect(await running.value == 0)
+        #expect(!loop.installsUpdate)
+    }
+
     /// `/settings` opens at once and reads the app in the background; ⏎ flips Launch at login, and keys typed while
     /// the app answers are dropped, so ⏎ ⏎ ⏎ is one change, not a switch flipped back.
     @Test func settingsOpenReadsAndSwitches() async throws {

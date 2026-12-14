@@ -12,15 +12,18 @@ final class EffectRunner {
     private let linkStore: ChatLinkStore
     private let dataSource: InteractiveDataSource
     private let appLink: any AppLinking
+    private let updates: any UpdateScriptRunning
 
     init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, linkStore: ChatLinkStore,
-         dataSource: InteractiveDataSource = InteractiveDataSource(), appLink: (any AppLinking)? = nil) {
+         dataSource: InteractiveDataSource = InteractiveDataSource(), appLink: (any AppLinking)? = nil,
+         updates: (any UpdateScriptRunning)? = nil) {
         self.environment = environment
         self.terminal = terminal
         self.launcher = launcher
         self.linkStore = linkStore
         self.dataSource = dataSource
         self.appLink = appLink ?? AppLinkClient.standard(environment)
+        self.updates = updates ?? SystemUpdateScript(variables: environment.variables)
     }
 
     /// What the loop does after an effect.
@@ -39,6 +42,9 @@ final class EffectRunner {
         /// once the keys typed while the app added it are dropped; a Ctrl-C among them, read by the loop meanwhile or
         /// still waiting in the terminal, quits instead.
         var signsIn: String?
+        /// `/update` was confirmed: the view ends, and `CLIRunner` installs in the terminal it gives back. The view
+        /// does not come back, since its own code is replaced (settings spec §5.6).
+        var installsUpdate = false
     }
 
     /// Runs `effect`, then reloads the data.
@@ -168,6 +174,12 @@ final class EffectRunner {
         case .setDefaultAccount(let project, let account):
             state.message = await appLink.setDefaultAccount(project: project, account: account).map { StyledLine($0, .error) }
             waited = true
+        case .checkUpdate:
+            InteractiveModel.showUpdate(await updateDecision(), &state)
+            // Keys typed while the feed was read were meant for the old screen: replayed, a ⏎ would answer the question.
+            return flushedAfterWaiting()
+        case .installUpdate:
+            return Outcome(installsUpdate: true)
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -254,6 +266,23 @@ final class EffectRunner {
         }
     }
 
+    /// What the feed says about this command's app, through the app's `install.sh` read off the main actor; only the
+    /// copy in `/Applications` is checked, the one the script installs over.
+    private func updateDecision() async -> UpdateDecision {
+        let script: URL
+        switch CLIUpdate.script(in: environment.appBundle) {
+        case .success(let url): script = url
+        case .failure(let refusal): return .refused(refusal.message)
+        }
+        let updates = updates
+        let check = await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: updates.check(script))
+            }
+        }
+        return CLIUpdate.decide(check, installedVersion: environment.appVersion, installedBuild: environment.appBuild)
+    }
+
     /// Keys typed during the wait were meant for the old screen: replayed, a ⏎ could answer a question not yet seen.
     private func flushedAfterWaiting() -> Outcome {
         Outcome(dropsTypeAhead: true, quits: terminal.flushInput())
@@ -288,6 +317,8 @@ final class EffectRunner {
         // Up to 30 s: the app may scan every chat first.
         case .setDefaultAccount: StyledLine("Setting the default account…", .dim)
         case .signIn(let name): AccountScreens.signingInNotice(name)
+        // Up to `SystemUpdateScript.checkSeconds`.
+        case .checkUpdate: StyledLine("Checking for updates…", .dim)
         default: nil
         }
     }

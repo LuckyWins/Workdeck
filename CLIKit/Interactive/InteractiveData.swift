@@ -34,6 +34,8 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var settings: SettingsLoad?
     /// Whether the view runs over SSH (`CLIEnvironment.isSSH`).
     var isSSH = false
+    /// The update the app remembers while it is newer than this command's app (settings spec §5.6).
+    var availableUpdate: AvailableUpdate?
 
     /// The name of the session of Workdeck's tmux that `session` runs in, where ⏎ attaches; `nil` outside it. By
     /// process (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`): after `/clear` the chat's ID is new, the tmux

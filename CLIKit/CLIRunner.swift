@@ -39,8 +39,11 @@ struct CLIStreams {
 
 /// The logic of `workdeck`, kept here so it is unit-testable from the app's tests.
 enum CLIRunner {
+    /// `updates` runs the app's `install.sh`; tests give a fake.
     static func run(_ arguments: [String], environment: CLIEnvironment, launcher: ClaudeLaunching = HereLauncher(),
-                    appLink: (any AppLinking)? = nil, streams: CLIStreams = .standard) async -> CLIResult {
+                    appLink: (any AppLinking)? = nil, updates: (any UpdateScriptRunning)? = nil,
+                    streams: CLIStreams = .standard) async -> CLIResult {
+        let updates = updates ?? SystemUpdateScript(variables: environment.variables)
         switch CLICommand.parse(arguments) {
         case .failure(let error):
             return CLIResult(out: "", err: error.message + "\n", code: 2)
@@ -50,8 +53,14 @@ enum CLIRunner {
             // The view draws on a terminal; without one it is wrong usage.
             guard environment.isTerminal else { return CLIResult(out: CLIHelp.text, err: "", code: 2) }
             TerminalRestore.install()
-            let code = await InteractiveLoop(environment: environment, terminal: SystemTerminal(), launcher: launcher).run()
-            return CLIResult(out: "", err: "", code: code)
+            let loop = InteractiveLoop(environment: environment, terminal: SystemTerminal(), launcher: launcher,
+                                       updates: updates)
+            let code = await loop.run()
+            guard loop.installsUpdate else { return CLIResult(out: "", err: "", code: code) }
+            // `/update` was confirmed: the view is gone and the terminal is the shell's again; it does not come back,
+            // since its own code is replaced (settings spec §5.6).
+            let result = CLIUpdate.run(environment, runner: updates, streams: streams)
+            return CLIResult(out: result.out, err: result.err, code: result.code)
         case .success(.sessions):
             let lines = CLISessions.lines(CLISessions.live(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)
@@ -70,6 +79,9 @@ enum CLIRunner {
                                     streams: streams)
         case .success(.lid(let action, let yes)):
             return CLILid.run(action, yes: yes, environment: environment, appLink: appLink)
+        case .success(.update):
+            let result = CLIUpdate.run(environment, runner: updates, streams: streams)
+            return CLIResult(out: result.out, err: result.err, code: result.code)
         case .success(.limits):
             let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)

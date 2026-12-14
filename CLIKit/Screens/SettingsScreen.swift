@@ -48,11 +48,11 @@ nonisolated enum SettingsScreen {
 
     // MARK: Rows
 
-    /// Every row in the order drawn; the version line comes with updates.
+    /// Every row in the order drawn.
     static func rows(_ report: SettingsReport) -> [SettingsRow] {
         [.launchAtLogin, .batteryFloor, .helper, .statusLine, .claudeHooks, .fetchUsage, .tmuxChats]
             + report.accounts.map { .account($0.name) }
-            + [.addAccount, .codexHooks]
+            + [.addAccount, .codexHooks, .version]
     }
 
     /// The rows ↑↓ move through: all but the ones that only show.
@@ -163,7 +163,23 @@ nonisolated enum SettingsScreen {
         if !report.codexFound { codex = [StyledSpan(codexNotFound, .dim), StyledSpan(" · ", .dim)] + codex }
         blocks.append(entry(.codexHooks, sessionHooks, codex, under: errorSpans(report.codexHooks)))
         blocks.append(Block(row: nil, lines: [ScreenParts.blank]))
+        let version = StyledLine([ScreenParts.spaces(1), StyledSpan(versionText(report.version, available: state.data.availableUpdate), .dim)])
+        blocks.append(Block(row: .version, lines: wrappedVersion(version, width: width)))
+        blocks.append(Block(row: nil, lines: [ScreenParts.blank]))
         return blocks
+    }
+
+    /// `Workdeck 1.8.0`, then `· 1.9.0 is available · /update` while the app remembers a newer version (§5.1, §5.6).
+    static func versionText(_ version: String, available: AvailableUpdate?) -> String {
+        let installed = "Workdeck " + CLIText.sanitized(version)
+        guard let available else { return installed }
+        return installed + " · " + CLIText.sanitized(available.version) + " is available · /update"
+    }
+
+    /// The version line, broken at spaces on a narrow terminal like the lines under the rows.
+    private static func wrappedVersion(_ line: StyledLine, width: Int) -> [StyledLine] {
+        guard ScreenParts.width(line.spans) > max(10, width - 1) else { return [line] }
+        return wrapped(Array(line.spans.dropFirst()), indent: 1, width: width)
     }
 
     /// The marker, the label, and the value ending at `valueEdge`; two spaces after the label when it ends later, and

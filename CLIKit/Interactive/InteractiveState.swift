@@ -41,6 +41,8 @@ nonisolated enum Screen: Equatable, Sendable {
     case addAccount
     /// The window's question before removing the account with this name.
     case confirmRemove(String)
+    /// `Update Workdeck A → B?` after `/update` found a newer version (settings spec §5.6).
+    case confirmUpdate(from: String, to: String)
 }
 
 /// A row of `/settings`, in the order drawn (settings spec §5.1). `helper` and `version` only show: ↑↓ skip them.
@@ -220,4 +222,8 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     /// Sets or clears (`nil`) a project's Default Account through the app, which checks both; the data is read again so
     /// the header follows.
     case setDefaultAccount(project: String, account: String?)
+    /// Checks the feed with the app's `install.sh`; a newer version is asked about, otherwise the message line says why.
+    case checkUpdate
+    /// Leaves the view, so `CLIRunner` installs the update in the terminal it gives back (settings spec §5.6).
+    case installUpdate
 }
