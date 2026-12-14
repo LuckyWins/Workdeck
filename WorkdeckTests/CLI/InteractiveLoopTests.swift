@@ -303,11 +303,19 @@ final class InteractiveLoopTests {
     /// and `/settings` asks the app again, on the new account.
     @Test func addingSignsInToTheNewAccount() async throws {
         let link = try addingLink()
+        // What was drawn before `claude` took the terminal: the sign-in's notice among it.
+        var drawnBefore: [String] = []
+        let signIn = launcher.whileRunning
+        launcher.whileRunning = {
+            drawnBefore = self.terminal.writes
+            signIn()
+        }
         let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
         let running = await start(loop)
         await openNameBox(loop)
         send("team\r")
         await waitUntil { loop.state.data.settings?.report?.accounts.last?.email == "team@example.com" }
+        #expect(drawnBefore.contains { $0.contains("Signing in to team…") })
         let team = ClaudeInstance.extra(named: "team", home: environment.home)
         let claude = try #require(ShellCommand.claude(team, in: environment.home))
         #expect(launcher.launched == [ShellCommand.loginShellArguments(running: claude)])

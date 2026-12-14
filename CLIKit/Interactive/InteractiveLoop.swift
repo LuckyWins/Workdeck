@@ -253,7 +253,8 @@ final class InteractiveLoop {
             }
             let next = InteractiveEffect.signIn(name)
             if let notice = EffectRunner.notice(before: next) {
-                state.message = notice
+                // The view's own state: the local `state` above is the finished effect's copy.
+                self.state.message = notice
                 redraw()
             }
             await run(next)
