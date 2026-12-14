@@ -221,8 +221,10 @@ final class InteractiveLoopTests {
         let tmux = try FakeTmux()
         let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
         var launchAtLogin = false
+        var frameWhileChanging: String?
         link.respond = { request in
             if request == .set {
+                frameWhileChanging = self.terminal.writes.last
                 launchAtLogin = true
                 self.send("\r\r")
             }
@@ -237,6 +239,8 @@ final class InteractiveLoopTests {
         send("\r")
         await waitUntil { loop.state.data.settings?.report?.launchAtLogin == true }
         await idle(.milliseconds(300))
+        #expect(frameWhileChanging?.contains("Changing Launch at login…") == true)
+        #expect(loop.state.message == nil)
         #expect(loop.state.screen == .settings)
         #expect(link.timeline.events.filter { $0 != "tmux list-panes" } == ["ensure-app", "settings", "ensure-app", "set"])
         #expect(link.calls.last == AppLinkCall(request: .set, setting: .launchAtLogin, value: .bool(true)))

@@ -205,6 +205,8 @@ struct EffectRunnerTests {
         var changed = InteractiveFixtures.settingsReport()
         changed.launchAtLogin = false
         link.answer = .success(AppLinkResponse(settings: changed))
+        // The loop drew the notice before the effect; the answer replaces it.
+        state.message = EffectRunner.notice(before: .setSetting(.launchAtLogin, .bool(false)))
         #expect(await perform(.setSetting(.launchAtLogin, .bool(false)), &state) == EffectRunner.Outcome(dropsTypeAhead: true))
         #expect(state.data.settings == .report(changed))
         #expect(state.settingsNote == nil)
@@ -527,6 +529,16 @@ struct EffectRunnerTests {
         #expect(EffectRunner.notice(before: .newChat(project, "main", here: true)) == nil)
         #expect(EffectRunner.notice(before: .link(chat, "work")) == nil)
         #expect(EffectRunner.notice(before: .quit) == nil)
+        // A setting can wait up to 10 s, plus an app start: the row's own label says what changes.
+        #expect(EffectRunner.notice(before: .setSetting(.launchAtLogin, .bool(true)))
+            == StyledLine("Changing Launch at login…", .dim))
+        #expect(EffectRunner.notice(before: .setSetting(.batteryFloor, .int(30)))
+            == StyledLine("Changing Closed-Lid Mode: turn off below…", .dim))
+        #expect(EffectRunner.notice(before: .setSetting(.fetchUsage, .bool(true)))
+            == StyledLine("Changing Fetch usage from Anthropic (unofficial)…", .dim))
+        #expect(EffectRunner.notice(before: .setSetting(.tmuxChats, .bool(false)))
+            == StyledLine("Changing Run Terminal chats in tmux…", .dim))
+        #expect(EffectRunner.notice(before: .loadSettings) == nil)
     }
 
     private func attachArguments(_ name: String) -> [String] {

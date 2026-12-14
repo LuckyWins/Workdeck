@@ -104,6 +104,8 @@ final class EffectRunner {
             let (settings, refusal) = await appLink.set(setting, to: value)
             state.data.settings = settings
             state.settingsNote = refusal.map { SettingsNote(row: SettingsRow(setting), text: $0) }
+            // The notice drawn while it waited goes.
+            state.message = nil
             // As for the lid: keys typed during the wait were meant for the old state, and a ⏎ would flip it back.
             let typedControlC = terminal.flushInput()
             return Outcome(dropsTypeAhead: true, quits: typedControlC)
@@ -155,6 +157,8 @@ final class EffectRunner {
         case .attach: StyledLine("Attaching…", .dim)
         // The request can take up to ~30 s with the view waiting (the app waits for the switch, then applies).
         case .setLid(let on): StyledLine("Turning Closed-Lid Mode \(on ? "on" : "off")…", .dim)
+        // Up to 10 s, plus an app start when it quit meanwhile.
+        case .setSetting(let setting, _): SettingsScreen.changingNotice(setting)
         default: nil
         }
     }

@@ -27,6 +27,21 @@ nonisolated enum SettingsScreen {
     static let notSignedIn = "not signed in"
     static let codexNotFound = "not found"
 
+    /// The label of the row a `set` request changes.
+    static func label(for setting: LinkSetting) -> String {
+        switch setting {
+        case .launchAtLogin: launchAtLogin
+        case .batteryFloor: batteryFloor
+        case .fetchUsage: fetchUsage
+        case .tmuxChats: tmuxChats
+        }
+    }
+
+    /// The message line while the app changes `setting`: it can take seconds, an app start more.
+    static func changingNotice(_ setting: LinkSetting) -> StyledLine {
+        StyledLine("Changing \(label(for: setting))…", .dim)
+    }
+
     /// After the battery floor's current value in its box.
     static let currentMark = "current"
     static let fetchUsageChoices = ["Turn on", "Cancel"]
@@ -133,8 +148,9 @@ nonisolated enum SettingsScreen {
         let nameWidth = report.accounts.map { CLIText.displayWidth(CLIText.sanitized($0.name)) }.max() ?? 0
         for (index, account) in report.accounts.enumerated() {
             let row = SettingsRow.account(account.name)
-            var lines = valueRow(accountLabel(account, index: index, nameWidth: nameWidth), value: accountSummary(account),
-                                 isSelected: row == selected, width: width)
+            let isSelected = row == selected
+            var lines = valueRow(accountLabel(account, index: index, nameWidth: nameWidth, isSelected: isSelected),
+                                 value: accountSummary(account), isSelected: isSelected, width: width)
             if let note = account.note.map(CLIText.sanitized), !note.isEmpty {
                 lines += wrapped([StyledSpan(note, .waiting)], indent: 3, width: width)
             }
@@ -202,13 +218,13 @@ nonisolated enum SettingsScreen {
         }
     }
 
-    /// `dev    dev@example.com`: the name in the account's color, padded to the widest, then the email or
-    /// `not signed in`, dim.
-    private static func accountLabel(_ account: AccountReport, index: Int, nameWidth: Int) -> [StyledSpan] {
+    /// `dev    dev@example.com`: the name in the account's color, padded to the widest, then the email, bold on the
+    /// selected row as every selected label, or `not signed in`, dim.
+    private static func accountLabel(_ account: AccountReport, index: Int, nameWidth: Int, isSelected: Bool) -> [StyledSpan] {
         let name = CLIText.sanitized(account.name)
         let email = account.email.map(CLIText.sanitized).flatMap { $0.isEmpty ? nil : $0 }
         return [StyledSpan(name, .account(index)), ScreenParts.spaces(nameWidth - CLIText.displayWidth(name) + 3),
-                email.map { StyledSpan($0) } ?? StyledSpan(notSignedIn, .dim)]
+                email.map { StyledSpan($0, isSelected ? .bold : .plain) } ?? StyledSpan(notSignedIn, .dim)]
     }
 
     /// The app's connection line, for the extra accounts only (as in the window): secondary when all is connected,

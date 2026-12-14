@@ -60,8 +60,27 @@ struct SettingsScreenTests {
         #expect(try #require(lines.line(containing: "Status line")).role(of: "Status line") == .plain)
         #expect(try #require(lines.line(containing: "me@example.com")).role(of: "main") == .account(0))
         #expect(try #require(lines.line(containing: "dev@example.com")).role(of: "dev") == .account(1))
+        #expect(try #require(lines.line(containing: "dev@example.com")).role(of: "dev@example.com") == .plain)
         #expect(try #require(lines.line(containing: "Limits ✓")).role(of: "Limits ✓ · Sessions ✓") == .secondary)
         #expect(try #require(lines.line(containing: "not connected")).role(of: "not connected") == .dim)
+    }
+
+    /// A selected account is bold like every selected row, its name keeping its color; `not signed in` stays dim.
+    @Test func aSelectedAccountIsBold() throws {
+        var state = F.settingsState()
+        state.selection = SettingsScreen.selectableRows(F.settingsReport()).firstIndex(of: .account("dev"))!
+        let row = try #require(styled(state).line(containing: "dev@example.com"))
+        #expect(row.plainText.hasPrefix(" › dev"))
+        #expect(row.role(of: "dev@example.com") == .bold)
+        #expect(row.role(of: "dev") == .account(1))
+        #expect(styled(state).line(containing: "me@example.com")?.role(of: "me@example.com") == .plain)
+        let signedOut = F.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+            AccountReport(name: "dev", email: nil, summary: nil, note: nil),
+        ])
+        var outState = F.settingsState(.report(signedOut))
+        outState.selection = SettingsScreen.selectableRows(signedOut).firstIndex(of: .account("dev"))!
+        #expect(styled(outState).line(containing: "not signed in")?.role(of: "not signed in") == .dim)
     }
 
     /// Only the extra accounts carry the app's connection line, as in the window.
