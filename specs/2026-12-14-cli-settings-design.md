@@ -1,7 +1,7 @@
 # Workdeck — Settings and Accounts From the Command Line
 
 **Date:** 2026-12-14
-**Status:** Draft
+**Status:** Approved
 **Builds on:** `specs/2026-12-09-cli-design.md` (the CLI spec; its screens, the app link in §7.3, tmux in §5.5). `TODO.md` item 21.
 
 ## 1. Intent
