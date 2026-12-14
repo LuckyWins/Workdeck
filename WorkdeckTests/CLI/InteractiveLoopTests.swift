@@ -288,6 +288,37 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// `/update` typed while `/settings` waits for the app: the settings' answer arrives during the update check and is
+    /// dropped, so the check's end asks again, and `/settings` never stays on `Asking Workdeck…`; also when the
+    /// update's question opened on top of it.
+    @Test(arguments: [false, true])
+    func settingsAreAskedAgainAfterAnEffect(newer: Bool) async throws {
+        var environment = environment
+        environment.appBundle = URL(filePath: "/Applications/Workdeck.app")
+        environment.appVersion = "1.8.0"
+        environment.appBuild = 141
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
+        let report = InteractiveFixtures.settingsReport()
+        link.answer = .success(AppLinkResponse(settings: report))
+        let script = FakeUpdateScript(.newest(version: newer ? "1.9.0" : "1.8.0", build: newer ? 142 : 141))
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd,
+                                   appLink: link, updates: script)
+        let running = await start(loop)
+        // One read: the settings' request is on its way when the check starts.
+        send("/settings\r/update\r")
+        await waitUntil { loop.state.data.settings != nil }
+        #expect(loop.state.data.settings == .report(report))
+        #expect(link.timeline.events.filter { $0 == "settings" }.count == 2)
+        if newer {
+            #expect(loop.state.screen == .confirmUpdate(from: "1.8.0", to: "1.9.0"))
+            send("\u{1B}")
+            await waitUntil { loop.state.screen == .settings }
+        }
+        #expect(loop.state.screen == .settings)
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// The Default Account picker may be the first to need the app: while it is started, the view says so over the
     /// request's notice, and the line goes with the answer (settings spec §5.7).
     @Test func theDefaultAccountSaysWhenItStartsTheApp() async throws {

@@ -265,6 +265,9 @@ final class InteractiveLoop {
                 redraw()
             }
             await run(next)
+        } else if waitsForSettings {
+            // A settings read that ended while the effect ran was dropped (`/update` typed while the app starts).
+            reloadSettings()
         }
     }
 
@@ -380,9 +383,9 @@ final class InteractiveLoop {
     }
 
     /// Asks the app for its settings off the main actor, one request at a time, starting the app when it is not running
-    /// (the screen says so meanwhile). The answer is dropped while an effect runs, after one ran since the request
-    /// started (it may have changed a setting and brought the settings itself; `/settings` opened again since asks
-    /// again), or once the view is finished.
+    /// (the screen says so meanwhile). The answer is dropped while an effect runs (the effect's end asks again while
+    /// `/settings` has none), after one ran since the request started (it may have changed a setting and brought the
+    /// settings itself; `/settings` without settings asks again), or once the view is finished.
     private func reloadSettings() {
         guard !isLoadingSettings else { return }
         isLoadingSettings = true
@@ -402,7 +405,7 @@ final class InteractiveLoop {
                 var data = state.data
                 data.settings = load
                 InteractiveModel.replaceData(data, &state)
-            } else if state.data.settings == nil, state.screen == .settings {
+            } else if waitsForSettings {
                 reloadSettings()
             }
             redraw()
@@ -415,6 +418,11 @@ final class InteractiveLoop {
         guard isRunningEffect, !isFinished else { return }
         state.message = line
         redraw()
+    }
+
+    /// `/settings` is open, on top or under a question such as `/update`'s, without an answer: one must be asked for.
+    private var waitsForSettings: Bool {
+        state.data.settings == nil && state.stack.contains(.settings)
     }
 
     /// The app is being started for `/settings`: its screen says so until the answer.
