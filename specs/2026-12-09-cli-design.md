@@ -374,13 +374,14 @@ Usage:
   workdeck                       Open the interactive view
   workdeck chats [--all] [--account NAME]
   workdeck sessions
-  workdeck resume ID [--as NAME] [--here]
+  workdeck limits
+  workdeck resume ID [--as NAME] [--here] [--force]
   workdeck new FOLDER [--as NAME] [--here]
   workdeck attach [--session] ID
-  workdeck limits
-  workdeck lid [on|off|status]
+  workdeck lid [on|off|status] [--yes]
 
-  --here   run in this terminal instead of tmux
+  --here     run in this terminal instead of tmux
+  --session  ID is the name of a session in Workdeck's tmux, not a chat's ID
 ```
 
 `resume` and `new` follow §5.4 and §5.5 (they refuse a chat that is open elsewhere unless `--force`; they attach instead when it is in Workdeck's tmux). Without a terminal (`stdout` not a TTY), `workdeck` alone prints the help and exits 2. Exit codes: 0 done, 1 failed, 2 wrong usage.
