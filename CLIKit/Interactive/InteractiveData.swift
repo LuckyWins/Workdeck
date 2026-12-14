@@ -4,6 +4,8 @@ import Foundation
 nonisolated struct InteractiveData: Equatable, Sendable {
     /// The Mac's name, in the box's title.
     var macName: String
+    /// The home folder the accounts' folders are in (`CLIEnvironment.home`), for the texts that show them with `~`.
+    var home: URL
     /// Main first; an account's color is its place here (spec §8).
     var instances: [ClaudeInstance]
     /// Every instance's chats, newest first, as `ChatIndex.scan` returns them.

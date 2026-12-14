@@ -29,7 +29,7 @@ final class InteractiveLoop {
     private let colorMode: ColorMode
 
     /// Read by tests; only the loop changes it.
-    private(set) var state = InteractiveState(data: InteractiveData(macName: "", instances: [], chatsScanned: false))
+    private(set) var state: InteractiveState
     private var renderer = FrameRenderer()
     private var drawn: (lines: [StyledLine], columns: Int, rows: Int)?
     private var decoder = KeyDecoder()
@@ -55,6 +55,7 @@ final class InteractiveLoop {
          lidRead: (@MainActor () async -> LidView)? = nil) {
         self.lidPeriod = lidPeriod
         self.environment = environment
+        state = InteractiveState(data: InteractiveData(macName: "", home: environment.home, instances: [], chatsScanned: false))
         self.terminal = terminal
         inputDescriptor = input
         colorMode = ColorMode.from(environment.variables)
@@ -241,6 +242,8 @@ final class InteractiveLoop {
             quit()
         } else if outcome.quits || interrupted {
             quit()
+        } else if outcome.reloadsSettings {
+            reloadSettings()
         }
     }
 
@@ -437,7 +440,7 @@ final class InteractiveLoop {
 private extension InteractiveEffect {
     var runsClaude: Bool {
         switch self {
-        case .continueChat, .newChat, .attach, .installTmux: true
+        case .continueChat, .newChat, .attach, .installTmux, .signIn, .addAccount: true
         default: false
         }
     }

@@ -593,16 +593,61 @@ struct InteractiveModelTests {
         #expect(press(.enter, .character("9"), in: &picked) == [.setSetting(.batteryFloor, .int(50))])
     }
 
-    /// The rows Task 7 acts on, and those that only show, do nothing yet; an unreachable app neither.
-    @Test func otherRowsDoNothing() {
-        for row in [SettingsRow.account("dev"), .addAccount] {
-            var state = settings()
-            select(row, in: &state)
-            #expect(press(.enter, in: &state).isEmpty)
-            #expect(state.stack == [.home, .settings])
-        }
+    /// ⏎ on an extra account opens its actions, on `+ Add account…` the name box (empty); nothing while the app cannot
+    /// be reached.
+    @Test func accountRowsOpenTheirScreens() {
+        var state = settings()
+        select(.account("dev"), in: &state)
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.stack == [.home, .settings, .accountActions("dev")])
+        #expect(InteractiveModel.itemKeys(state) == ["account-action:remove"])
+        var adding = settings()
+        select(.addAccount, in: &adding)
+        #expect(press(.enter, in: &adding).isEmpty)
+        #expect(adding.stack == [.home, .settings, .addAccount])
+        #expect(adding.filter.isEmpty)
         var unreachable = F.settingsState(.unreachable("Workdeck didn't answer in time."))
         #expect(press(.enter, in: &unreachable).isEmpty)
+    }
+
+    private var signedOutDev: SettingsReport {
+        F.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+            AccountReport(name: "dev", email: nil, summary: "Not connected", note: nil),
+        ])
+    }
+
+    /// Sign In goes back to `/settings`, on the account, and asks to run `claude` for it; a second ⏎ meanwhile
+    /// launches nothing.
+    @Test func signInGoesBackAndSignsIn() {
+        var state = settings(signedOutDev)
+        select(.account("dev"), in: &state)
+        state.settingsNote = SettingsNote(row: .launchAtLogin, text: "Old.")
+        press(.enter, in: &state)
+        #expect(InteractiveModel.itemKeys(state) == ["account-action:sign-in", "account-action:remove"])
+        #expect(press(.enter, in: &state) == [.signIn("dev")])
+        #expect(state.stack == [.home, .settings])
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("dev").key)
+        #expect(state.settingsNote == nil)
+        #expect(state.isLaunching)
+        #expect(press(.enter, in: &state).isEmpty)
+    }
+
+    /// Back from a sign-in: the screens above `/settings` and the last note go; the last answer stays shown, with the
+    /// selection on the account, until the new one.
+    @Test func aSignInComesBackToSettings() {
+        var state = settings(signedOutDev)
+        select(.account("dev"), in: &state)
+        InteractiveModel.push(.accountActions("dev"), &state)
+        InteractiveModel.push(.confirmRemove("dev"), &state)
+        state.settingsNote = SettingsNote(row: .account("dev"), text: "Old.")
+        state.commandMenu = "se"
+        InteractiveModel.returnToSettings(&state)
+        #expect(state.stack == [.home, .settings])
+        #expect(state.settingsNote == nil)
+        #expect(state.commandMenu == nil)
+        #expect(state.data.settings == .report(signedOutDev))
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("dev").key)
     }
 
     @Test func slashOpensTheMenuOnSettings() {

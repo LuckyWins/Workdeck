@@ -1,9 +1,10 @@
 import Foundation
 
 /// Does what the view's model asks beyond drawing: runs `claude` in this terminal or in Workdeck's tmux, attaches to
-/// a chat there, links and unlinks chats, and reloads the data afterwards. Every launch clears `isLaunching`, a refused
-/// one too; a refusal is the view's message line and stays on its screen, while Home comes back once the chat has run
-/// or been detached from (spec §5.5).
+/// a chat there, links and unlinks chats, asks the app to change settings and accounts, and reloads the data
+/// afterwards. Every launch clears `isLaunching`, a refused one too; a refusal is the view's message line and stays on
+/// its screen, while Home comes back once the chat has run or been detached from (spec §5.5), and `/settings` once a
+/// sign-in has (settings spec §5.4).
 final class EffectRunner {
     private let environment: CLIEnvironment
     private let terminal: TerminalDevice
@@ -31,6 +32,9 @@ final class EffectRunner {
         /// A Ctrl-C was among the keys dropped after a wait: the view quits, as Ctrl-C does anywhere (a chat already
         /// started in tmux keeps running there, unattached).
         var quits = false
+        /// A sign-in's `claude` has run: the view is back on `/settings`, which asks the app again (`.loadSettings`),
+        /// in the background as on opening.
+        var reloadsSettings = false
     }
 
     /// Runs `effect`, then reloads the data.
@@ -40,6 +44,9 @@ final class EffectRunner {
         var ranClaude = false
         var refused = false
         var interrupted = false
+        var signedIn = false
+        /// The view waited for the app to change the accounts: the keys typed meanwhile were meant for the old screen.
+        var waited = false
         switch effect {
         case .quit:
             return Outcome()
@@ -115,6 +122,45 @@ final class EffectRunner {
         case .applyReview(let review):
             finishReview(await appLink.apply(review), kind: review.kind, replacing: true, state: &state)
             return flushedAfterWaiting()
+        case .addAccount(let name):
+            state.isLaunching = false
+            let change = await appLink.addAccount(name)
+            state.data.settings = change.settings
+            // The notice drawn while it waited goes.
+            state.message = nil
+            waited = true
+            if let refusal = change.refusal {
+                // The box stays, so the name can be changed.
+                state.message = StyledLine(refusal, .error)
+                break
+            }
+            if case .addAccount = state.screen { InteractiveModel.pop(&state) }
+            InteractiveModel.selectSettingsRow(.account(name), &state)
+            // The app opens no Terminal: the view signs in, unless the folder is signed in already. Its alias note is
+            // in the report, under the account.
+            guard let account = change.settings.report?.accounts.first(where: { $0.name == name }),
+                  !AccountScreens.isSignedIn(account) else { break }
+            // Keys typed while the app added it were for the box and must not reach `claude`; a Ctrl-C among them quits
+            // instead (the account stays added).
+            if terminal.flushInput() { return Outcome(dropsTypeAhead: true, quits: true) }
+            (keepsTerminal, signedIn, refused, interrupted) = signIn(name, state: &state, renderer: &renderer)
+        case .signIn(let name):
+            state.isLaunching = false
+            state.message = nil
+            (keepsTerminal, signedIn, refused, interrupted) = signIn(name, state: &state, renderer: &renderer)
+        case .removeAccount(let name):
+            let change = await appLink.removeAccount(name)
+            state.data.settings = change.settings
+            state.message = nil
+            waited = true
+            if let refusal = change.refusal {
+                state.settingsNote = SettingsNote(row: .account(name), text: refusal)
+            } else if let line = change.note {
+                // The account's row is gone: the window's text and the line go under `+ Add account…`.
+                state.settingsNote = SettingsNote(row: .addAccount, text: InstanceText.aliasLeftBehind, detail: line)
+            } else {
+                state.settingsNote = nil
+            }
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -138,11 +184,42 @@ final class EffectRunner {
         loaded.lid = state.data.lid
         loaded.settings = state.data.settings
         InteractiveModel.replaceData(loaded, &state)
-        if ranClaude { InteractiveModel.returnHome(&state) }
+        if ranClaude {
+            InteractiveModel.returnHome(&state)
+        } else if signedIn {
+            InteractiveModel.returnToSettings(&state)
+        }
         // Keys typed while the view waited for the app or tmux were meant for the chat, a second ⏎ among them: none
         // reaches the view, but a Ctrl-C still quits it. Flushed after the reload, so what arrived meanwhile goes too.
-        let interruptedMeanwhile = refused && terminal.flushInput()
-        return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: refused, quits: interruptedMeanwhile)
+        let dropsTypeAhead = refused || waited
+        let interruptedMeanwhile = dropsTypeAhead && terminal.flushInput()
+        return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: dropsTypeAhead, quits: interruptedMeanwhile,
+                       reloadsSettings: signedIn)
+    }
+
+    /// Runs `claude` for the extra account `name` so the user can log in (settings spec §5.4), as the window's sign-in
+    /// script does: in a new session of Workdeck's tmux when tmux is installed, over SSH too, since its server runs in
+    /// the Mac's login session; here at the Mac without tmux; never over SSH without tmux, where a login can't be
+    /// saved to the Keychain. Returns as `attachInTmux` does, `ran` once `claude` has run.
+    private func signIn(_ name: String, state: inout InteractiveState,
+                        renderer: inout FrameRenderer) -> (keepsTerminal: Bool, ran: Bool, refused: Bool, interrupted: Bool) {
+        // The app's name, checked as the window checks a new one before it becomes part of a path.
+        guard InstanceNameError.check(name, existing: []) == nil else {
+            state.message = StyledLine("No account named \"\(CLIText.sanitized(name))\".", .error)
+            return (true, false, false, false)
+        }
+        let account = ClaudeInstance.extra(named: name, home: environment.home)
+        if environment.currentTmux() != nil, let runner = tmuxRunner(&state) {
+            return attachInTmux(runner.openSignIn(account, home: environment.home), runner: runner, state: &state,
+                                renderer: &renderer)
+        }
+        if environment.isSSH {
+            state.message = AccountScreens.sshRefusalMessage
+            return (true, false, false, false)
+        }
+        guard let command = ShellCommand.claude(account, in: environment.home) else { return (true, false, false, false) }
+        let keepsTerminal = runHere(ShellCommand.loginShellArguments(running: command), state: &state, renderer: &renderer)
+        return (keepsTerminal, true, false, false)
     }
 
     /// Puts a `review` or `apply` answer in the state: the diff on top (replacing the shown one after `apply`), or the
@@ -198,6 +275,10 @@ final class EffectRunner {
         case .setSetting(let setting, _): SettingsScreen.changingNotice(setting)
         case .review: StyledLine(ReviewScreen.reading, .dim)
         case .applyReview(let review): StyledLine(ReviewScreen.applying(review.action), .dim)
+        // Up to 15 s, then the sign-in's tmux start.
+        case .addAccount(let name): AccountScreens.addingNotice(name)
+        case .removeAccount(let name): AccountScreens.removingNotice(name)
+        case .signIn(let name): AccountScreens.signingInNotice(name)
         default: nil
         }
     }

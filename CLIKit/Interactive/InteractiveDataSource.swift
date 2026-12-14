@@ -26,6 +26,7 @@ struct InteractiveDataSource {
     func loadWithoutChats(_ environment: CLIEnvironment) -> InteractiveData {
         var data = InteractiveData(
             macName: environment.macName(),
+            home: environment.home,
             instances: ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances,
             limits: limits(environment),
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),

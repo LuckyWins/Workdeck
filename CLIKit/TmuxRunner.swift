@@ -51,7 +51,7 @@ nonisolated enum TmuxRunError: Error, Equatable {
 /// here passes `-N` (`WorkdeckTmux.clientArguments`), so a server is never started from this process, and a failed
 /// app link runs no tmux and links nothing. Opening a chat always creates a session, named by the chat's ID or
 /// `<id>-2`, `<id>-3`… when that name is taken (`WorkdeckTmux.newSessionName`), never by a title; it never attaches
-/// to one that runs. Every folder and command stays a separate argument.
+/// to one that runs. A sign-in's session is named by a fresh UUID. Every folder and command stays a separate argument.
 struct TmuxRunner {
     /// What a launch waits for, so the commands can say it on stderr: the app being started, then the chat.
     nonisolated enum Wait: Equatable, Sendable {
@@ -120,6 +120,16 @@ struct TmuxRunner {
         }
         if case .failure(let error) = ensureServer() { return .failure(error) }
         return open(chatID: id, directory: folder, command: command)
+    }
+
+    /// Runs `claude` for `instance` in the home folder, as the window's sign-in script does, so the user can log in
+    /// (settings spec §5.4), in a session named by a fresh lowercased UUID, up to the attach. In true color, as every
+    /// `claude` in Workdeck's tmux (CLI spec §5.5). Returns the session's name.
+    func openSignIn(_ instance: ClaudeInstance, home: URL) -> Result<String, TmuxRunError> {
+        guard let command = ShellCommand.claude(instance, in: home, trueColorInTmux: true) else { return .failure(.notStarted) }
+        if case .failure(let error) = ensureServer() { return .failure(error) }
+        return open(chatID: UUID().uuidString.lowercased(), directory: home,
+                    command: ShellCommand.loginShellArguments(running: command))
     }
 
     /// Whether Workdeck's tmux has the session `name`: `noSession` when it has none or no server runs.

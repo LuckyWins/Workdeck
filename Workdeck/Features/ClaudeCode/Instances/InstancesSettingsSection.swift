@@ -39,11 +39,11 @@ struct InstancesSettingsSection: View {
         .sheet(item: $settingUpVSCode) { instance in
             VSCodeSetupSheet(instance: instance, account: controller.accounts[instance.name])
         }
-        .alert("Remove \(removing?.name ?? "")?", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { instance in
-            Button("Remove", role: .destructive) { controller.remove(instance) }
+        .alert(InstanceText.removeTitle(removing?.name ?? ""), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { instance in
+            Button(InstanceText.removeButton, role: .destructive) { controller.remove(instance) }
             Button("Cancel", role: .cancel) {}
         } message: { instance in
-            Text("Workdeck removes the \(instance.command) alias and forgets this instance. The folder \(instance.displayPath(home: controller.home)) and its login stay; to remove them, run \(instance.command) /logout and delete the folder.")
+            Text(InstanceText.removeMessage(instance, home: controller.home))
         }
         .terminalFailureAlert($controller.failedCommand)
         .alert(
@@ -57,7 +57,7 @@ struct InstancesSettingsSection: View {
             }
             Button("OK", role: .cancel) {}
         } message: { line in
-            Text("Workdeck could not edit ~/.zshrc. Delete this line from it:\n\(line)")
+            Text(InstanceText.aliasLeftBehind + "\n" + line)
         }
         .task { await controller.refreshAccounts() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -115,10 +115,10 @@ private struct AddInstanceSheet: View {
 
     var body: some View {
         let problem = name.isEmpty ? nil : controller.validate(name)
-        let preview = ClaudeInstance.extra(named: name.isEmpty ? "work" : name, home: controller.home)
+        let preview = ClaudeInstance.extra(named: name.isEmpty ? InstanceText.namePrompt : name, home: controller.home)
         VStack(alignment: .leading, spacing: 0) {
             Form {
-                TextField("Name", text: $name, prompt: Text("work"))
+                TextField(InstanceText.nameLabel, text: $name, prompt: Text(InstanceText.namePrompt))
                 if let message = problem?.message ?? controller.error {
                     Text(message)
                         .font(.caption)

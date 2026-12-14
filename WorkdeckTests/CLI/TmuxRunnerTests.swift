@@ -89,6 +89,37 @@ final class TmuxRunnerTests {
         #expect(inner.hasPrefix("unset -m 'CLAUDE*'\n"))
     }
 
+    /// A sign-in (settings spec §5.4): the app's server, then a session named by a fresh lowercased UUID, in the home
+    /// folder, running the window's sign-in command for the account (`claude` with its `CLAUDE_CONFIG_DIR`, no
+    /// prompt) through the login shell, in true color as every `claude` in Workdeck's tmux.
+    @Test func openSignInUsesAFreshNameAndTheAccountsCommand() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = []
+        let work = ClaudeInstance.extra(named: "work", home: home)
+        let runner = rig.runner()
+        let name = try runner.openSignIn(work, home: home).get()
+        #expect(UUID(uuidString: name) != nil)
+        #expect(name == name.lowercased())
+        #expect(rig.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
+        let claude = try #require(ShellCommand.claude(work, in: home, trueColorInTmux: true))
+        #expect(claude == "cd " + ShellCommand.quoted(home.path) + " && CLAUDE_CONFIG_DIR="
+            + ShellCommand.quoted(work.directory.path) + " CLAUDE_CODE_TMUX_TRUECOLOR=1 claude")
+        let command = ShellCommand.loginShellArguments(running: claude)
+        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", name, "-c", home.path,
+                                        "-x", "120", "-y", "40", "--", "/usr/bin/env", "COLORTERM=truecolor"] + command)
+        #expect(rig.launcher.launched.isEmpty)
+        // Each sign-in gets a name of its own.
+        let second = try runner.openSignIn(work, home: home).get()
+        #expect(second != name)
+        #expect(UUID(uuidString: second) != nil)
+
+        // Without the app, no tmux runs.
+        let refused = try Rig()
+        refused.link.ensured = .failure(.appDidNotStart)
+        #expect(refused.runner().openSignIn(work, home: home) == .failure(.app(.appDidNotStart)))
+        #expect(refused.tmux.calls.isEmpty)
+    }
+
     /// Opening never joins a session that runs: a taken name gives the first free `<id>-N`.
     @Test func aTakenNameGetsTheNextFreeOne() throws {
         let rig = try Rig()

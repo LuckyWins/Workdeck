@@ -58,9 +58,22 @@ extension CLISettings {
     }
 }
 
+/// What `account-add` and `account-remove` answered (settings spec §5.4).
+nonisolated struct AccountChange: Equatable, Sendable {
+    /// The settings the app answered with, or read again after a refusal.
+    var settings: SettingsLoad
+    /// The answer's note: after `account-add` the account's alias note (the report has it under the account too),
+    /// after `account-remove` the alias line Workdeck could not delete from `~/.zshrc`.
+    var note: String?
+    /// Why the app refused, for the screen.
+    var refusal: String?
+}
+
 extension AppLinkClient {
     /// `settings`, `set`, `review` and `apply` (Ruling R2): the app refreshes the accounts' emails before it answers.
     nonisolated static let settingsTimeout: Duration = .seconds(10)
+    /// `account-add` and `account-remove` (Ruling R2): they edit `~/.zshrc` and connect or disconnect the account.
+    nonisolated static let accountTimeout: Duration = .seconds(15)
 }
 
 extension AppLinking {
@@ -120,5 +133,34 @@ extension AppLinking {
     func apply(_ review: LinkReview) async -> ReviewResult {
         let call = AppLinkCall(request: .apply, kind: review.kind, action: review.action, digest: review.digest)
         return CLISettings.reviewResult(await sendOffMainActor(call, timeout: AppLinkClient.settingsTimeout))
+    }
+
+    /// Adds the account `name` as the window's Add does, without opening Terminal: the folder, the alias, the
+    /// connections. The answer's note is the alias note.
+    func addAccount(_ name: String, starting: @escaping @Sendable () -> Void = {}) async -> AccountChange {
+        await changeAccount(AppLinkCall(request: .accountAdd, name: name), starting: starting)
+    }
+
+    /// Removes the account `name` as the window's Remove does; the answer's note is the alias line left behind.
+    func removeAccount(_ name: String, starting: @escaping @Sendable () -> Void = {}) async -> AccountChange {
+        await changeAccount(AppLinkCall(request: .accountRemove, name: name), starting: starting)
+    }
+
+    /// As `set`: a refusal, or a request that failed midway, is followed by a `settings` read, so the screen never
+    /// claims what did not change.
+    private func changeAccount(_ call: AppLinkCall, starting: @escaping @Sendable () -> Void) async -> AccountChange {
+        if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
+            return AccountChange(settings: .unreachable(CLISettings.message(error)))
+        }
+        switch await sendOffMainActor(call, timeout: AppLinkClient.accountTimeout) {
+        case .success(let response):
+            let note = response.note.flatMap { $0.isEmpty ? nil : $0 }
+            if let report = response.settings { return AccountChange(settings: .report(report), note: note) }
+            return AccountChange(settings: await settingsReport(), note: note)
+        case .failure(let error) where error == .notRunning || error == .failed(AppLink.unknownRequest):
+            return AccountChange(settings: .unreachable(CLISettings.message(error)))
+        case .failure(let error):
+            return AccountChange(settings: await settingsReport(), refusal: error.message)
+        }
     }
 }

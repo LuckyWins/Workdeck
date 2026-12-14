@@ -248,6 +248,34 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// Sign In from `/settings` runs `claude` (here: no tmux at this Mac), then the view is on `/settings` again and
+    /// asks the app, which has the email by then.
+    @Test func aSignInComesBackToSettingsAndAsksAgain() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        var email: String?
+        link.respond = { _ in
+            .success(AppLinkResponse(settings: InteractiveFixtures.settingsReport(accounts: [
+                AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+                AccountReport(name: "dev", email: email, summary: nil, note: nil),
+            ])))
+        }
+        launcher.whileRunning = { email = "dev@example.com" }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/settings\r")
+        await waitUntil { loop.state.data.settings != nil }
+        // Down to dev, its actions, Sign In.
+        send(String(repeating: "\u{1B}[B", count: 7) + "\r\r")
+        await waitUntil { loop.state.data.settings?.report?.accounts.last?.email == "dev@example.com" }
+        #expect(launcher.launched.count == 1)
+        #expect(loop.state.stack == [.home, .settings])
+        #expect(InteractiveModel.selectedKey(loop.state) == SettingsRow.account("dev").key)
+        #expect(link.timeline.events.filter { $0 == "settings" }.count == 2)
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// Keys typed while a lid request waits are dropped: ⏎ ⏎ ⏎ ends with one request, not a flipped mode.
     @Test func keysTypedWhileTheSwitchChangesAreDropped() async throws {
         let tmux = try FakeTmux()

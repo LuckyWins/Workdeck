@@ -139,7 +139,7 @@ enum CLIResume {
 
     /// The instances and each project's Default Account, as the view reads them (no Mac name: nothing is drawn).
     private static func accounts(_ instances: [ClaudeInstance], environment: CLIEnvironment) -> InteractiveData {
-        InteractiveData(macName: "", instances: instances, defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
+        InteractiveData(macName: "", home: environment.home, instances: instances, defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
     }
 
     /// The Default Account of the project whose newest chat ran in `folder`, `main` without one. Both sides are

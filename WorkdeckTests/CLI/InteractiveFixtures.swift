@@ -77,7 +77,7 @@ enum InteractiveFixtures {
 
     static func data(sessions: [ClaudeSession] = InteractiveFixtures.sessions, chats: [ChatSummary] = InteractiveFixtures.chats,
                      limits: [CLILimitsBlock] = InteractiveFixtures.limits()) -> InteractiveData {
-        InteractiveData(macName: "mac-mini", instances: instances, chats: chats, sessions: sessions, limits: limits,
+        InteractiveData(macName: "mac-mini", home: home, instances: instances, chats: chats, sessions: sessions, limits: limits,
                         tmux: URL(filePath: "/opt/homebrew/bin/tmux"))
     }
 

@@ -113,9 +113,21 @@ nonisolated enum ScreenParts {
         return lines + messageLines(state)
     }
 
-    /// The message line, indented like the hints; none without a message.
+    /// The message line, indented like the hints; none without a message. A message of several lines has `\n`
+    /// between them, each indented the same.
     static func messageLines(_ state: InteractiveState) -> [StyledLine] {
-        state.message.map { [StyledLine([StyledSpan(" ")] + $0.spans)] } ?? []
+        guard let message = state.message else { return [] }
+        guard message.spans.contains(where: { $0.text.contains("\n") }) else {
+            return [StyledLine([StyledSpan(" ")] + message.spans)]
+        }
+        var lines: [[StyledSpan]] = [[]]
+        for span in message.spans {
+            for (index, part) in span.text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+                if index > 0 { lines.append([]) }
+                if !part.isEmpty { lines[lines.count - 1].append(StyledSpan(String(part), span.role)) }
+            }
+        }
+        return lines.map { StyledLine([StyledSpan(" ")] + $0) }
     }
 
     // MARK: Accounts

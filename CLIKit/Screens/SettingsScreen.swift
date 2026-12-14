@@ -189,10 +189,33 @@ nonisolated enum SettingsScreen {
         QuestionBox.wrap(spans, to: max(10, width - 1 - indent)).map { StyledLine([ScreenParts.spaces(indent)] + $0) }
     }
 
-    /// The app's answer about this row, until the next change.
+    /// The app's answer about this row, until the next change; its detail on lines of its own, as it is.
     private static func noteLines(for row: SettingsRow, state: InteractiveState, width: Int) -> [StyledLine] {
         guard let note = state.settingsNote, note.row == row else { return [] }
-        return wrapped([StyledSpan(CLIText.sanitized(note.text), .error)], indent: 3, width: width)
+        let lines = wrapped([StyledSpan(CLIText.sanitized(note.text), .error)], indent: 3, width: width)
+        guard let detail = note.detail.map(CLIText.sanitized), !detail.isEmpty else { return lines }
+        return lines + verbatim(detail, indent: 3, width: width)
+    }
+
+    /// A line to copy, such as the alias line to delete from `~/.zshrc`: never wrapped at its spaces, which would
+    /// change them, only broken where the terminal ends.
+    private static func verbatim(_ text: String, indent: Int, width: Int) -> [StyledLine] {
+        let room = max(10, width - 1 - indent)
+        var pieces: [String] = []
+        var piece = ""
+        var used = 0
+        for character in text {
+            let columns = CLIText.displayWidth(String(character))
+            if used + columns > room, !piece.isEmpty {
+                pieces.append(piece)
+                piece = ""
+                used = 0
+            }
+            piece.append(character)
+            used += columns
+        }
+        if !piece.isEmpty { pieces.append(piece) }
+        return pieces.map { StyledLine([ScreenParts.spaces(indent), StyledSpan($0)]) }
     }
 
     private static func switchValue(_ isOn: Bool, isEnabled: Bool = true) -> [StyledSpan] {

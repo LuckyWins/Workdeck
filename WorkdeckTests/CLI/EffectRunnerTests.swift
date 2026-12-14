@@ -94,11 +94,13 @@ struct EffectRunnerTests {
         try (user + "\n" + #"{"type":"ai-title","aiTitle":"\#(title)"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
-    /// With `withTmux`, the environment has the fake tmux (in memory); without it, tmux is not installed.
-    private func makeRunner(withTmux: Bool = false) -> EffectRunner {
+    /// With `withTmux`, the environment has the fake tmux (in memory); without it, tmux is not installed. `isSSH` as
+    /// with `SSH_CONNECTION` set.
+    private func makeRunner(withTmux: Bool = false, isSSH: Bool = false) -> EffectRunner {
         var environment = environment
         environment.tmux = withTmux ? tmux.binary : nil
         environment.tmuxCall = tmux.call
+        environment.isSSH = isSSH
         return EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
                             linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
     }
@@ -118,9 +120,9 @@ struct EffectRunnerTests {
 
     @discardableResult
     private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState,
-                         withTmux: Bool = false) async -> EffectRunner.Outcome {
+                         withTmux: Bool = false, isSSH: Bool = false) async -> EffectRunner.Outcome {
         var renderer = drawnRenderer()
-        return await makeRunner(withTmux: withTmux).perform(effect, state: &state, renderer: &renderer)
+        return await makeRunner(withTmux: withTmux, isSSH: isSSH).perform(effect, state: &state, renderer: &renderer)
     }
 
     /// The arguments that run `claude` here, or in Workdeck's tmux with true color.
@@ -593,6 +595,10 @@ struct EffectRunnerTests {
         #expect(EffectRunner.notice(before: .setSetting(.tmuxChats, .bool(false)))
             == StyledLine("Changing Run Terminal chats in tmux…", .dim))
         #expect(EffectRunner.notice(before: .loadSettings) == nil)
+        // The accounts' requests and a sign-in's start name the account.
+        #expect(EffectRunner.notice(before: .addAccount("team")) == StyledLine("Adding team…", .dim))
+        #expect(EffectRunner.notice(before: .removeAccount("dev")) == StyledLine("Removing dev…", .dim))
+        #expect(EffectRunner.notice(before: .signIn("dev")) == StyledLine("Signing in to dev…", .dim))
     }
 
     private func attachArguments(_ name: String) -> [String] {
@@ -860,6 +866,209 @@ struct EffectRunnerTests {
         #expect(links.isEmpty)
         #expect(link.timeline.events.isEmpty)
         #expect(terminal.events == ["flush"])
+    }
+
+    // MARK: Accounts
+
+    /// `main` and `work` (not signed in unless `workEmail`), and `team` when `team` says how.
+    private func accountsReport(workEmail: String? = nil, team: AccountReport? = nil) -> SettingsReport {
+        InteractiveFixtures.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+            AccountReport(name: "work", email: workEmail, summary: "Not connected", note: nil),
+        ] + (team.map { [$0] } ?? []))
+    }
+
+    /// `/settings` as the app answered it.
+    private func settingsState(_ report: SettingsReport? = nil) async -> InteractiveState {
+        var state = await loadedState()
+        state.isLaunching = false
+        _ = InteractiveModel.runCommand("settings", &state)
+        state.data.settings = .report(report ?? accountsReport())
+        return state
+    }
+
+    /// The window's sign-in command for `account` (`claude` with its folder, in the home folder, no prompt), through
+    /// the login shell; in true color in Workdeck's tmux.
+    private func signInArguments(_ account: ClaudeInstance, inTmux: Bool = false) throws -> [String] {
+        ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(account, in: home, trueColorInTmux: inTmux)))
+    }
+
+    @Test func signingInRunsInTmuxWhenInstalled() async throws {
+        tmux.sessions = []
+        var state = await settingsState()
+        state.isLaunching = true
+        let outcome = await perform(.signIn("work"), &state, withTmux: true)
+        #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
+        let created = try #require(tmux.calls.last)
+        let name = created[7]
+        #expect(UUID(uuidString: name) != nil)
+        #expect(name == name.lowercased())
+        #expect(Array(created.prefix(10)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", name, "-c", home.path])
+        #expect(Array(created.drop(while: { $0 != "--" }).dropFirst())
+            == ["/usr/bin/env", "COLORTERM=truecolor"] + (try signInArguments(work, inTmux: true)))
+        #expect(launcher.launched == [attachArguments(name)])
+        #expect(terminal.events == tmuxEvents)
+        #expect(outcome == EffectRunner.Outcome(reloadsSettings: true))
+        #expect(state.stack == [.home, .settings])
+        #expect(state.isLaunching == false)
+        #expect(state.message == nil)
+    }
+
+    /// Review focus 4: over SSH with tmux, the sign-in runs in Workdeck's tmux, whose server has the Mac's Keychain.
+    @Test func signingInOverSSHRunsInTmux() async throws {
+        tmux.sessions = []
+        var state = await settingsState()
+        let outcome = await perform(.signIn("work"), &state, withTmux: true, isSSH: true)
+        #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
+        let name = try #require(tmux.calls.last)[7]
+        #expect(launcher.launched == [attachArguments(name)])
+        #expect(outcome.reloadsSettings)
+        #expect(state.message == nil)
+    }
+
+    /// Review focus 4: over SSH without tmux, the two lines of the spec and nothing else: no `claude`, no app, the
+    /// frame untouched, `/settings` as it was.
+    @Test func signingInOverSSHWithoutTmuxIsRefused() async throws {
+        var state = await settingsState()
+        state.message = EffectRunner.notice(before: .signIn("work"))
+        let outcome = await perform(.signIn("work"), &state, isSSH: true)
+        #expect(launcher.launched.isEmpty)
+        #expect(link.timeline.events.isEmpty)
+        #expect(terminal.events.isEmpty)
+        #expect(state.message == StyledLine("Signing in over SSH needs tmux on this Mac: brew install tmux\n"
+            + "A login made in an SSH session can't be saved to the Keychain.", .error))
+        #expect(outcome == EffectRunner.Outcome())
+        #expect(state.stack == [.home, .settings])
+        #expect(state.data.settings == .report(accountsReport()))
+    }
+
+    /// At the Mac without tmux, `claude` runs in this terminal as a chat's Run here does, without true color.
+    @Test func signingInHereWithoutTmuxAtTheMac() async throws {
+        var state = await settingsState()
+        state.message = EffectRunner.notice(before: .signIn("work"))
+        let outcome = await perform(.signIn("work"), &state)
+        #expect(launcher.launched == [try signInArguments(work)])
+        #expect(!launcher.launched[0][2].contains("CLAUDE_CODE_TMUX_TRUECOLOR"))
+        #expect(terminal.events == [erase, "restore", "launch", "raw", resets, "cursor", freshLine, "flush", "write \u{1B}[?25l"])
+        #expect(link.timeline.events.isEmpty)
+        #expect(outcome == EffectRunner.Outcome(reloadsSettings: true))
+        #expect(state.stack == [.home, .settings])
+        #expect(state.message == nil)
+    }
+
+    /// Add asks the app (which opens no Terminal) and comes back to `/settings` on the new account, then signs in
+    /// unless its folder is signed in already. The alias note is the report's, under the account, not a second time.
+    @Test func addThenSignInUnlessSignedIn() async throws {
+        let note = "Uses your existing claude-team alias."
+        let added = accountsReport(team: AccountReport(name: "team", email: nil, summary: "Not connected", note: note))
+        var state = await settingsState()
+        InteractiveModel.push(.addAccount, &state)
+        state.filter = "team"
+        state.isLaunching = true
+        link.answer = .success(AppLinkResponse(settings: added, note: note))
+        let outcome = await perform(.addAccount("team"), &state)
+        #expect(link.calls == [AppLinkCall(request: .accountAdd, name: "team")])
+        #expect(launcher.launched == [try signInArguments(.extra(named: "team", home: home))])
+        #expect(outcome == EffectRunner.Outcome(dropsTypeAhead: true, reloadsSettings: true))
+        #expect(state.stack == [.home, .settings])
+        #expect(state.filter.isEmpty)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("team").key)
+        #expect(state.data.settings == .report(added))
+        #expect(state.settingsNote == nil)
+        #expect(state.isLaunching == false)
+
+        // Signed in already: no `claude`.
+        var signedIn = await settingsState()
+        InteractiveModel.push(.addAccount, &signedIn)
+        let withEmail = accountsReport(team: AccountReport(name: "team", email: "team@example.com", summary: nil, note: nil))
+        link.answer = .success(AppLinkResponse(settings: withEmail))
+        #expect(await perform(.addAccount("team"), &signedIn) == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(launcher.launched.count == 1)
+        #expect(signedIn.stack == [.home, .settings])
+        #expect(InteractiveModel.selectedKey(signedIn) == SettingsRow.account("team").key)
+
+        // A refusal keeps the box and the name, with the app's text; the settings are read again; nothing runs.
+        var refused = await settingsState()
+        InteractiveModel.push(.addAccount, &refused)
+        refused.filter = "linked"
+        let refusal = "~/.claude-linked is a link; add this account in Settings on this Mac."
+        link.respond = { request in
+            request == .accountAdd ? .failure(.failed(refusal)) : .success(AppLinkResponse(settings: self.accountsReport()))
+        }
+        await perform(.addAccount("linked"), &refused)
+        #expect(refused.screen == .addAccount)
+        #expect(refused.filter == "linked")
+        #expect(refused.message == StyledLine(refusal, .error))
+        #expect(refused.data.settings == .report(accountsReport()))
+        #expect(launcher.launched.count == 1)
+        #expect(Array(link.timeline.events.suffix(3)) == ["account-add", "ensure-app", "settings"])
+    }
+
+    /// A Ctrl-C typed while the app added the account quits instead of signing in; the account stays added.
+    @Test func aControlCTypedWhileAddingQuitsBeforeSigningIn() async {
+        var state = await settingsState()
+        InteractiveModel.push(.addAccount, &state)
+        link.answer = .success(AppLinkResponse(settings: accountsReport(team: AccountReport(name: "team", email: nil, summary: nil, note: nil))))
+        terminal.typedControlC = true
+        #expect(await perform(.addAccount("team"), &state) == EffectRunner.Outcome(dropsTypeAhead: true, quits: true))
+        #expect(launcher.launched.isEmpty)
+    }
+
+    /// Back from a sign-in, by `claude` exiting or a detach (the tmux client ends with 0 either way), the view is on
+    /// `/settings` again, on the account, and the loop asks the app (`reloadsSettings`); a refused one asks nothing.
+    @Test func afterSignInSettingsReloads() async throws {
+        tmux.sessions = []
+        var state = await settingsState()
+        InteractiveModel.selectSettingsRow(.account("work"), &state)
+        InteractiveModel.push(.accountActions("work"), &state)
+        state.settingsNote = SettingsNote(row: .launchAtLogin, text: "Old.")
+        #expect(await perform(.signIn("work"), &state, withTmux: true) == EffectRunner.Outcome(reloadsSettings: true))
+        #expect(state.stack == [.home, .settings])
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("work").key)
+        #expect(state.settingsNote == nil)
+        // Until the new answer, the last one shows.
+        #expect(state.data.settings == .report(accountsReport()))
+
+        // `claude` here ending with an error comes back the same way.
+        launcher.status = 1
+        #expect(await perform(.signIn("work"), &state).reloadsSettings)
+
+        // Refused before `claude` ran: the message, nothing to ask again.
+        link.ensured = .failure(.appDidNotStart)
+        let refused = await perform(.signIn("work"), &state, withTmux: true)
+        #expect(refused == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(state.message == StyledLine("Workdeck didn't start on this Mac. Start it there, then try again.", .error))
+        #expect(state.screen == .settings)
+    }
+
+    /// Remove asks the app. A line it could not delete from `~/.zshrc` is the window's text and the line under
+    /// `+ Add account…` (the account's row is gone); a refusal is a note under the account.
+    @Test func removingShowsTheLineLeftBehind() async {
+        var state = await settingsState()
+        let line = "alias claude-work='CLAUDE_CONFIG_DIR=\"$HOME/.claude-work\" claude'  # Workdeck"
+        let after = InteractiveFixtures.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+        ])
+        link.answer = .success(AppLinkResponse(settings: after, note: line))
+        state.message = EffectRunner.notice(before: .removeAccount("work"))
+        #expect(await perform(.removeAccount("work"), &state) == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(link.calls == [AppLinkCall(request: .accountRemove, name: "work")])
+        #expect(state.data.settings == .report(after))
+        #expect(state.settingsNote == SettingsNote(
+            row: .addAccount, text: "Workdeck could not edit ~/.zshrc. Delete this line from it:", detail: line))
+        #expect(state.message == nil)
+
+        link.answer = .success(AppLinkResponse(settings: after))
+        await perform(.removeAccount("work"), &state)
+        #expect(state.settingsNote == nil)
+
+        let refusal = "~/.zshrc links outside your home folder. Change it in Settings on this Mac."
+        link.respond = { request in
+            request == .accountRemove ? .failure(.failed(refusal)) : .success(AppLinkResponse(settings: self.accountsReport()))
+        }
+        await perform(.removeAccount("work"), &state)
+        #expect(state.settingsNote == SettingsNote(row: .account("work"), text: refusal))
+        #expect(state.data.settings == .report(accountsReport()))
     }
 
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {

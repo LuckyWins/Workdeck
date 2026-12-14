@@ -33,6 +33,12 @@ nonisolated enum Screen: Equatable, Sendable {
     case review(LinkReview)
     /// The question after the diff: `Connect the status line?`.
     case confirmReview(LinkReview)
+    /// An extra account's actions by its name, as the window's buttons on its row (settings spec §5.4).
+    case accountActions(String)
+    /// The name of a new account, typed into `InteractiveState.filter`, checked as the window checks it.
+    case addAccount
+    /// The window's question before removing the account with this name.
+    case confirmRemove(String)
 }
 
 /// A row of `/settings`, in the order drawn (settings spec §5.1). `helper` and `version` only show: ↑↓ skip them.
@@ -86,6 +92,8 @@ nonisolated enum SettingsRow: Hashable, Sendable {
 nonisolated struct SettingsNote: Equatable, Sendable {
     var row: SettingsRow
     var text: String
+    /// A line of its own under the text, such as the alias line to delete from `~/.zshrc`.
+    var detail: String? = nil
 }
 
 /// The question asked before a chat runs in this terminal because tmux is missing (spec §5.5).
@@ -198,4 +206,11 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case review(LinkReviewKind, SettingsReviewAction)
     /// Sends the app the digest of the diff shown, which writes it unless the files changed since.
     case applyReview(LinkReview)
+    /// Adds the account through the app, which opens no Terminal, then signs in to it unless its folder is signed in.
+    case addAccount(String)
+    /// Runs `claude` for the account to log in: in Workdeck's tmux, here at the Mac without tmux, never over SSH
+    /// without tmux (settings spec §5.4); then `/settings` asks the app again.
+    case signIn(String)
+    /// Removes the account through the app, as the window's Remove.
+    case removeAccount(String)
 }

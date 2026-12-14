@@ -121,4 +121,28 @@ struct CLISettingsTests {
         link.answer = .success(AppLinkResponse(review: changed))
         #expect(await link.apply(review) == .review(changed))
     }
+
+    /// `account-add` and `account-remove` carry the name, with the app started first; the answer's settings and note
+    /// come back, a refusal with the settings read again, an older app as the restart line.
+    @Test func accountChangesCarryTheNameAndTheAnswer() async {
+        link.answer = .success(AppLinkResponse(settings: report, note: "Uses your existing claude-team alias."))
+        #expect(await link.addAccount("team")
+            == AccountChange(settings: .report(report), note: "Uses your existing claude-team alias."))
+        link.answer = .success(AppLinkResponse(settings: report))
+        #expect(await link.removeAccount("dev") == AccountChange(settings: .report(report)))
+        #expect(link.calls == [AppLinkCall(request: .accountAdd, name: "team"), AppLinkCall(request: .accountRemove, name: "dev")])
+        #expect(link.timeline.events == ["ensure-app", "account-add", "ensure-app", "account-remove"])
+
+        link.respond = { request in
+            request == .settings ? .success(AppLinkResponse(settings: self.report)) : .failure(.failed("Not now."))
+        }
+        #expect(await link.addAccount("team") == AccountChange(settings: .report(report), refusal: "Not now."))
+        link.respond = nil
+        link.answer = .failure(.failed("Unknown request."))
+        #expect(await link.removeAccount("dev") == AccountChange(settings: .unreachable(CLISettings.olderApp)))
+        link.ensured = .failure(.appDidNotStart)
+        let sent = link.calls.count
+        #expect(await link.addAccount("team") == AccountChange(settings: .unreachable(AppLinkError.appDidNotStart.message)))
+        #expect(link.calls.count == sent)
+    }
 }

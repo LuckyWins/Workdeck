@@ -22,6 +22,20 @@ nonisolated enum InteractiveModel {
         selectNewestChat(&state)
     }
 
+    /// `/settings` again once a sign-in's `claude` exits or is detached from (settings spec §5.4): the screens above it
+    /// and the last note go. The loop then asks the app again (`.loadSettings`), which has the email by then; the
+    /// rows shown meanwhile are the last answer's, so the selection stays on the account.
+    static func returnToSettings(_ state: inout InteractiveState) {
+        while state.stack.count > 1, state.screen != .settings { pop(&state) }
+        state.commandMenu = nil
+        state.settingsNote = nil
+    }
+
+    /// On `/settings`, `row` once it is there; the selection stays otherwise.
+    static func selectSettingsRow(_ row: SettingsRow, _ state: inout InteractiveState) {
+        select(row.key, fallback: state.selection, &state)
+    }
+
     /// On Home, the first of Recent chats, or the first row without one.
     static func selectNewestChat(_ state: inout InteractiveState) {
         state.selection = HomeScreen.items(state).firstIndex { if case .chat = $0 { true } else { false } } ?? 0
@@ -67,6 +81,15 @@ nonisolated enum InteractiveModel {
         case .confirmReview(let review): return handleChoice(key, count: ReviewScreen.choices(review.action).count, &state) { index, _ in
             index == 0 ? [.applyReview(review)] : []
         }
+        case .accountActions(let name): return handleAccountActions(key, name, &state)
+        case .addAccount: return handleAddAccount(key, &state)
+        case .confirmRemove(let name): return handleChoice(key, count: AccountScreens.removeChoices.count, &state) { index, state in
+            guard index == 0 else { return [] }
+            // Back on `/settings`: the actions of an account that goes are no screen to come back to.
+            if case .accountActions = state.screen { pop(&state) }
+            state.settingsNote = nil
+            return [.removeAccount(name)]
+        }
         default: return handleOther(key, &state)
         }
     }
@@ -103,6 +126,9 @@ nonisolated enum InteractiveModel {
         case .fetchUsageWarning: SettingsScreen.fetchUsageLines(state, width: width, height: height)
         case .review(let review): ReviewScreen.lines(state, review: review, width: width, height: height)
         case .confirmReview(let review): ReviewScreen.confirmLines(state, review: review, width: width, height: height)
+        case .accountActions(let name): AccountScreens.actionsLines(state, name: name, width: width, height: height)
+        case .addAccount: AccountScreens.addLines(state, width: width, height: height)
+        case .confirmRemove(let name): AccountScreens.removeLines(state, name: name, width: width, height: height)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
         return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
@@ -127,6 +153,8 @@ nonisolated enum InteractiveModel {
         case .batteryFloor: BatteryFloor.options.map { "floor:\($0)" }
         case .fetchUsageWarning: SettingsScreen.fetchUsageChoices.indices.map { "fetchUsage:\($0)" }
         case .confirmReview(let review): ReviewScreen.choices(review.action).indices.map { "review:\($0)" }
+        case .accountActions(let name): AccountScreens.actions(for: name, report: state.data.settings?.report).map(\.key)
+        case .confirmRemove: AccountScreens.removeChoices.indices.map { "remove:\($0)" }
         case .review: (0...scrollLimit(state)).map { "review-scroll:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
@@ -429,7 +457,8 @@ nonisolated enum InteractiveModel {
 
     /// ⏎ changes the selected row (settings spec §5.2): the switches flip at once, the battery floor opens its box,
     /// Fetch usage asks before it turns on, and the tmux switch does nothing without tmux, as the window's disabled
-    /// one. Nothing while the app is asked or cannot be reached.
+    /// one. An extra account opens its actions (main has none), `+ Add account…` the name box (§5.4). Nothing while
+    /// the app is asked or cannot be reached.
     private static func handleSettings(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
         guard key == .enter else { return handleOther(key, &state) }
         guard let report = state.data.settings?.report, let row = SettingsScreen.selectedRow(state) else { return [] }
@@ -451,8 +480,58 @@ nonisolated enum InteractiveModel {
             return review(.claudeHooks, connected: report.claudeHooks.connected, &state)
         case .codexHooks:
             return review(.codexHooks, connected: report.codexHooks.connected, &state)
-        case .helper, .account, .addAccount, .version:
+        case .account(let name):
+            guard !AccountScreens.actions(for: name, report: report).isEmpty else { return [] }
+            push(.accountActions(name), &state)
+        case .addAccount:
+            push(.addAccount, &state)
+        case .helper, .version:
             break
+        }
+        return []
+    }
+
+    /// An account's actions: Sign In goes back to `/settings` and runs `claude` for it, Remove… asks first.
+    private static func handleAccountActions(_ key: TerminalKey, _ name: String,
+                                             _ state: inout InteractiveState) -> [InteractiveEffect] {
+        let actions = AccountScreens.actions(for: name, report: state.data.settings?.report)
+        switch key {
+        case .up: move(-1, &state)
+        case .down: move(1, &state)
+        case .escape, .left: pop(&state)
+        case .enter:
+            guard actions.indices.contains(state.selection) else { break }
+            switch actions[state.selection] {
+            case .signIn:
+                pop(&state)
+                state.settingsNote = nil
+                state.isLaunching = true
+                return [.signIn(name)]
+            case .remove:
+                push(.confirmRemove(name), &state)
+            }
+        default: break
+        }
+        return []
+    }
+
+    /// The name box: typing and ⌫ change the name in `filter`, ⏎ adds it when the window would (its message shows
+    /// otherwise), Esc cancels. The box stays until the app has added it, so a refusal is said in it.
+    private static func handleAddAccount(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        switch key {
+        case .escape: pop(&state)
+        case .backspace:
+            if !state.filter.isEmpty { state.filter.removeLast() }
+        case .character(let character):
+            state.filter.append(character)
+        case .enter:
+            let name = state.filter
+            guard AccountScreens.canAdd(name, report: state.data.settings?.report) else { return [] }
+            state.settingsNote = nil
+            // A sign-in may follow: `claude` takes the terminal then.
+            state.isLaunching = true
+            return [.addAccount(name)]
+        default: break
         }
         return []
     }
