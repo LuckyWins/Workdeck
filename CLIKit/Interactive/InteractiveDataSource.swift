@@ -80,9 +80,11 @@ struct InteractiveDataSource {
     }
 
     /// The update the app remembers in its defaults, kept only when its build is newer than this command's app: the
-    /// app forgets one only at launch, on "not found" or on skip. Never the network.
+    /// app forgets one only at launch, on "not found" or on skip. None outside an app (build 0), where `/update`
+    /// refuses. Never the network.
     func availableUpdate(_ environment: CLIEnvironment) -> AvailableUpdate? {
-        AvailableUpdate.remembered(in: environment.appDefaults).flatMap { $0.build > environment.appBuild ? $0 : nil }
+        guard environment.appBuild > 0 else { return nil }
+        return AvailableUpdate.remembered(in: environment.appDefaults).flatMap { $0.build > environment.appBuild ? $0 : nil }
     }
 
     func limits(_ environment: CLIEnvironment) -> [CLILimitsBlock] {

@@ -156,6 +156,8 @@ nonisolated enum CLIUpdate {
     /// The question's text under its title.
     static let restartText = "Workdeck on this Mac restarts. Chats in Workdeck's tmux keep running, and Closed-Lid Mode stays as it is."
     static let choices = ["Update", "Cancel"]
+    /// While the feed is read: the view's notice, and `workdeck update`'s first line.
+    static let checking = "Checking for updates…"
 
     static func question(from: String, to: String) -> String {
         "Update Workdeck \(from) → \(to)?"
@@ -211,8 +213,9 @@ nonisolated enum CLIUpdate {
     }
 
     /// `workdeck update`: checks the feed, then installs a newer release with the script's own lines following
-    /// `Updating Workdeck A → B…`, which `streams` prints at once. It asks nothing: typing it is the decision. 0 when up
-    /// to date or installed, 1 otherwise.
+    /// `Updating Workdeck A → B…`. `streams` prints at once the dim `Checking for updates…` before the check, which can
+    /// take seconds with nothing else on screen, and that line before the script's own. It asks nothing: typing it is
+    /// the decision. 0 when up to date or installed, 1 otherwise.
     @MainActor
     static func run(_ environment: CLIEnvironment, runner: any UpdateScriptRunning,
                     streams: CLIStreams = .standard) -> (out: String, err: String, code: Int32) {
@@ -221,6 +224,8 @@ nonisolated enum CLIUpdate {
         case .success(let url): script = url
         case .failure(let refusal): return ("", refusal.message + "\n", 1)
         }
+        let mode = environment.isTerminal ? ColorMode.from(environment.variables) : .none
+        streams.out(ANSI.encode(StyledLine(checking, .dim), mode: mode) + "\n")
         switch decide(runner.check(script), installedVersion: environment.appVersion, installedBuild: environment.appBuild) {
         case .upToDate(let version):
             return (upToDate(version) + "\n", "", 0)

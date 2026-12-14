@@ -379,10 +379,10 @@ struct HomeScreenTests {
 
     /// The app's remembered update, in its defaults as the app writes it, read for a command at 1.8.0 (build 141).
     @MainActor
-    private func remembered(build: Int) throws -> InteractiveData {
+    private func remembered(build: Int, appBuild: Int = 141) throws -> InteractiveData {
         var environment = CLIEnvironment.test()
-        environment.appVersion = "1.8.0"
-        environment.appBuild = 141
+        environment.appVersion = appBuild > 0 ? "1.8.0" : ""
+        environment.appBuild = appBuild
         let update = AvailableUpdate(version: "1.9.0", build: build, date: "2026-12-10", notesHTML: "<li>New</li>")
         environment.appDefaults.set(try JSONEncoder().encode(update), forKey: AvailableUpdate.defaultsKey)
         return InteractiveDataSource().loadWithoutChats(environment)
@@ -416,5 +416,7 @@ struct HomeScreenTests {
         #expect(try remembered(build: 141).availableUpdate == nil)
         #expect(try remembered(build: 140).availableUpdate == nil)
         #expect(!F.home().contains { $0.plainText.contains("is available") })
+        // Outside an app (build 0) `/update` refuses: no line offers it.
+        #expect(try remembered(build: 142, appBuild: 0).availableUpdate == nil)
     }
 }

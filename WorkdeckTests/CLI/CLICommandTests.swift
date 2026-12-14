@@ -94,7 +94,7 @@ struct CLICommandTests {
               workdeck new FOLDER [--as NAME] [--here]
               workdeck attach [--session] ID
               workdeck lid [on|off|status] [--yes]
-              workdeck update                   Install the newest Workdeck
+              workdeck update                Install the newest Workdeck
 
               --here     run in this terminal instead of tmux
               --session  ID is the name of a session in Workdeck's tmux, not a chat's ID

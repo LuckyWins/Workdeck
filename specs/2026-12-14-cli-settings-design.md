@@ -212,7 +212,7 @@ The CLI reads that remembered value from the app's defaults (`AvailableUpdate` m
 - The newest version needs a newer macOS: the script's own refusal text (§7); the view stays.
 - The feed cannot be read: `Couldn't check for updates: <reason>.`; the view stays.
 
-**`workdeck update`** (a command without the interface, CLI spec §5.9): checks the feed, prints `Workdeck 1.8.0 is up to date.` and exits 0, or prints `Updating Workdeck 1.8.0 → 1.9.0…` and runs the install (§7), whose own lines follow; exit 0 when it installed, 1 when it failed or the release does not fit this Mac (the script's message stays on screen). It asks nothing, as `claude update` does: typing it is the decision. `workdeck --help` lists it: `  workdeck update                   Install the newest Workdeck`.
+**`workdeck update`** (a command without the interface, CLI spec §5.9): checks the feed, prints `Workdeck 1.8.0 is up to date.` and exits 0, or prints `Updating Workdeck 1.8.0 → 1.9.0…` and runs the install (§7), whose own lines follow; exit 0 when it installed, 1 when it failed or the release does not fit this Mac (the script's message stays on screen). It asks nothing, as `claude update` does: typing it is the decision. `workdeck --help` lists it: `  workdeck update                Install the newest Workdeck`.
 
 ### 5.7 When Workdeck Is Not Running
 

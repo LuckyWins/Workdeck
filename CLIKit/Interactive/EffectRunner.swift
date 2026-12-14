@@ -318,7 +318,7 @@ final class EffectRunner {
         case .setDefaultAccount: StyledLine("Setting the default account…", .dim)
         case .signIn(let name): AccountScreens.signingInNotice(name)
         // Up to `SystemUpdateScript.checkSeconds`.
-        case .checkUpdate: StyledLine("Checking for updates…", .dim)
+        case .checkUpdate: StyledLine(CLIUpdate.checking, .dim)
         default: nil
         }
     }

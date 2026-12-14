@@ -22,12 +22,15 @@ struct CLIUpdateTests {
         CLIUpdate.decide(check, installedVersion: version, installedBuild: build)
     }
 
-    /// `workdeck update` with `runner`, what it prints at once (before the script's own lines) in `printed`.
+    /// `workdeck update` with `runner`, what it prints at once (before the script's own lines) in `log`.
     private func update(_ runner: FakeUpdateScript, environment: CLIEnvironment? = nil,
-                        printed: @escaping (String) -> Void = { _ in }) async -> CLIResult {
+                        log: UpdateEventLog = UpdateEventLog()) async -> CLIResult {
         await CLIRunner.run(["update"], environment: environment ?? self.environment(), updates: runner,
-                            streams: CLIStreams(out: printed, err: { printed("err " + $0) }))
+                            streams: CLIStreams(out: { log.append($0) }, err: { log.append("err " + $0) }))
     }
+
+    /// `Checking for updates…` as printed to a terminal with 256 colors (`CLIEnvironment.test()`): dim.
+    private let checkingLine = "\u{1B}[38;5;245mChecking for updates…\u{1B}[0m\n"
 
     @Test func aNewerFeedBuildOffersIt() {
         #expect(decide(.newest(version: "1.9.0", build: 142)) == .offer(from: "1.8.0", to: "1.9.0"))
@@ -79,18 +82,20 @@ struct CLIUpdateTests {
     }
 
     /// 0 up to date and installed; 1 when the install fails, the release does not fit, the feed cannot be read or this
-    /// is not the copy in `/Applications`. The line before the install is printed before the script's own lines.
+    /// is not the copy in `/Applications`. A dim line says it checks before the feed is read, and the line before the
+    /// install is printed before the script's own lines.
     @Test func updateCommandExitCodes() async {
-        let upToDate = FakeUpdateScript(.newest(version: "1.8.0", build: 141))
-        #expect(await update(upToDate) == CLIResult(out: "Workdeck 1.8.0 is up to date.\n", err: "", code: 0))
+        let checkedLog = UpdateEventLog()
+        let upToDate = FakeUpdateScript(.newest(version: "1.8.0", build: 141), log: checkedLog)
+        #expect(await update(upToDate, log: checkedLog) == CLIResult(out: "Workdeck 1.8.0 is up to date.\n", err: "", code: 0))
+        #expect(checkedLog.all == [checkingLine, "check"])
         #expect(upToDate.checkedScripts == [script])
         #expect(upToDate.installed.isEmpty)
 
-        var printed: [String] = []
-        let installs = FakeUpdateScript(.newest(version: "1.9.0", build: 142))
-        installs.whileInstalling = { printed.append("install") }
-        #expect(await update(installs, printed: { printed.append($0) }) == CLIResult(out: "", err: "", code: 0))
-        #expect(printed == ["Updating Workdeck 1.8.0 → 1.9.0…\n", "install"])
+        let log = UpdateEventLog()
+        let installs = FakeUpdateScript(.newest(version: "1.9.0", build: 142), log: log)
+        #expect(await update(installs, log: log) == CLIResult(out: "", err: "", code: 0))
+        #expect(log.all == [checkingLine, "check", "Updating Workdeck 1.8.0 → 1.9.0…\n", "install"])
         #expect(installs.installed == [script])
 
         let failing = FakeUpdateScript(.newest(version: "1.9.0", build: 142), installStatus: 1)
@@ -108,17 +113,28 @@ struct CLIUpdateTests {
 
         var elsewhere = environment()
         elsewhere.appBundle = nil
-        let unchecked = FakeUpdateScript(.newest(version: "1.9.0", build: 142))
-        #expect(await update(unchecked, environment: elsewhere)
+        let uncheckedLog = UpdateEventLog()
+        let unchecked = FakeUpdateScript(.newest(version: "1.9.0", build: 142), log: uncheckedLog)
+        #expect(await update(unchecked, environment: elsewhere, log: uncheckedLog)
             == CLIResult(out: "", err: AppLinkError.appNotFound.message + "\n", code: 1))
-        #expect(unchecked.checkedScripts.isEmpty)
+        // Nothing to check here: no line says it checks.
+        #expect(uncheckedLog.all.isEmpty)
         #expect(unchecked.installed.isEmpty)
+    }
+
+    /// Piped, the checking line carries no color codes.
+    @Test func thePipedCheckingLineIsPlain() async {
+        var piped = environment()
+        piped.isTerminal = false
+        let log = UpdateEventLog()
+        #expect(await update(FakeUpdateScript(.newest(version: "1.8.0", build: 141)), environment: piped, log: log).code == 0)
+        #expect(log.all == ["Checking for updates…\n"])
     }
 
     @Test func helpListsUpdate() {
         #expect(CLIHelp.text.contains("""
               workdeck lid [on|off|status] [--yes]
-              workdeck update                   Install the newest Workdeck
+              workdeck update                Install the newest Workdeck
 
             """))
         #expect(CLICommand.parse(["update"]) == .success(.update))
