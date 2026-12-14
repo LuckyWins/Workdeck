@@ -108,10 +108,18 @@ final class TmuxRunnerTests {
         #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", name, "-c", home.path,
                                         "-x", "120", "-y", "40", "--", "/usr/bin/env", "COLORTERM=truecolor"] + command)
         #expect(rig.launcher.launched.isEmpty)
+        // Its own detach line.
+        #expect(runner.attach(name: name, detachLine: TmuxRunner.signInDetachLine) == .success(0))
+        #expect(Array(rig.timeline.events.suffix(2)) == ["output " + TmuxRunner.signInDetachLine, "launch"])
         // Each sign-in gets a name of its own.
         let second = try runner.openSignIn(work, home: home).get()
         #expect(second != name)
         #expect(UUID(uuidString: second) != nil)
+        // A session that does not start says sign-in, not chat.
+        rig.tmux.failsNewSession = true
+        #expect(runner.openSignIn(work, home: home) == .failure(.signInNotStarted))
+        #expect(TmuxRunError.signInNotStarted.message == "Couldn't start the sign-in in Workdeck's tmux.")
+        #expect(TmuxRunError.notStarted.message == "Couldn't start the chat in Workdeck's tmux.")
 
         // Without the app, no tmux runs.
         let refused = try Rig()

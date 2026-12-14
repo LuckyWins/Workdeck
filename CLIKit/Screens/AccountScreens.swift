@@ -8,7 +8,7 @@ nonisolated enum AccountAction: Equatable, Sendable {
     var label: String {
         switch self {
         case .signIn: "Sign In"
-        case .remove: "Remove…"
+        case .remove: InstanceText.removeAction
         }
     }
 

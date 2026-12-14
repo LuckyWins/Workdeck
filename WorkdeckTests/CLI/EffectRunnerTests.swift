@@ -907,11 +907,29 @@ struct EffectRunnerTests {
         #expect(Array(created.drop(while: { $0 != "--" }).dropFirst())
             == ["/usr/bin/env", "COLORTERM=truecolor"] + (try signInArguments(work, inTmux: true)))
         #expect(launcher.launched == [attachArguments(name)])
-        #expect(terminal.events == tmuxEvents)
+        // The sign-in's own detach line, not a chat's.
+        #expect(terminal.events == tmuxEvents.map {
+            $0 == "write " + TmuxRunner.detachLine + "\r\n" ? "write " + TmuxRunner.signInDetachLine + "\r\n" : $0
+        })
+        #expect(TmuxRunner.signInDetachLine == " Detach with Ctrl-\\ : the sign-in keeps running in Workdeck's tmux.")
         #expect(outcome == EffectRunner.Outcome(reloadsSettings: true))
         #expect(state.stack == [.home, .settings])
         #expect(state.isLaunching == false)
         #expect(state.message == nil)
+    }
+
+    /// A sign-in in Workdeck's tmux that does not start, or ends with an error, says sign-in, not chat.
+    @Test func aSignInInTmuxSaysSo() async throws {
+        tmux.sessions = []
+        tmux.failsNewSession = true
+        var state = await settingsState()
+        await perform(.signIn("work"), &state, withTmux: true)
+        #expect(state.message == StyledLine("Couldn't start the sign-in in Workdeck's tmux.", .error))
+        #expect(launcher.launched.isEmpty)
+        tmux.failsNewSession = false
+        launcher.status = 1
+        await perform(.signIn("work"), &state, withTmux: true)
+        #expect(state.message == StyledLine("The sign-in in Workdeck's tmux ended with an error (status 1).", .error))
     }
 
     /// Review focus 4: over SSH with tmux, the sign-in runs in Workdeck's tmux, whose server has the Mac's Keychain.
@@ -956,8 +974,9 @@ struct EffectRunnerTests {
         #expect(state.message == nil)
     }
 
-    /// Add asks the app (which opens no Terminal) and comes back to `/settings` on the new account, then signs in
-    /// unless its folder is signed in already. The alias note is the report's, under the account, not a second time.
+    /// Add asks the app (which opens no Terminal) and comes back to `/settings` on the new account; the sign-in comes
+    /// next, as an effect of its own the loop runs (`signsIn`), unless the folder is signed in already. The alias note
+    /// is the report's, under the account, not a second time.
     @Test func addThenSignInUnlessSignedIn() async throws {
         let note = "Uses your existing claude-team alias."
         let added = accountsReport(team: AccountReport(name: "team", email: nil, summary: "Not connected", note: note))
@@ -968,8 +987,8 @@ struct EffectRunnerTests {
         link.answer = .success(AppLinkResponse(settings: added, note: note))
         let outcome = await perform(.addAccount("team"), &state)
         #expect(link.calls == [AppLinkCall(request: .accountAdd, name: "team")])
-        #expect(launcher.launched == [try signInArguments(.extra(named: "team", home: home))])
-        #expect(outcome == EffectRunner.Outcome(dropsTypeAhead: true, reloadsSettings: true))
+        #expect(launcher.launched.isEmpty)
+        #expect(outcome == EffectRunner.Outcome(dropsTypeAhead: true, signsIn: "team"))
         #expect(state.stack == [.home, .settings])
         #expect(state.filter.isEmpty)
         #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("team").key)
@@ -983,7 +1002,6 @@ struct EffectRunnerTests {
         let withEmail = accountsReport(team: AccountReport(name: "team", email: "team@example.com", summary: nil, note: nil))
         link.answer = .success(AppLinkResponse(settings: withEmail))
         #expect(await perform(.addAccount("team"), &signedIn) == EffectRunner.Outcome(dropsTypeAhead: true))
-        #expect(launcher.launched.count == 1)
         #expect(signedIn.stack == [.home, .settings])
         #expect(InteractiveModel.selectedKey(signedIn) == SettingsRow.account("team").key)
 
@@ -1000,18 +1018,8 @@ struct EffectRunnerTests {
         #expect(refused.filter == "linked")
         #expect(refused.message == StyledLine(refusal, .error))
         #expect(refused.data.settings == .report(accountsReport()))
-        #expect(launcher.launched.count == 1)
-        #expect(Array(link.timeline.events.suffix(3)) == ["account-add", "ensure-app", "settings"])
-    }
-
-    /// A Ctrl-C typed while the app added the account quits instead of signing in; the account stays added.
-    @Test func aControlCTypedWhileAddingQuitsBeforeSigningIn() async {
-        var state = await settingsState()
-        InteractiveModel.push(.addAccount, &state)
-        link.answer = .success(AppLinkResponse(settings: accountsReport(team: AccountReport(name: "team", email: nil, summary: nil, note: nil))))
-        terminal.typedControlC = true
-        #expect(await perform(.addAccount("team"), &state) == EffectRunner.Outcome(dropsTypeAhead: true, quits: true))
         #expect(launcher.launched.isEmpty)
+        #expect(Array(link.timeline.events.suffix(3)) == ["account-add", "ensure-app", "settings"])
     }
 
     /// Back from a sign-in, by `claude` exiting or a detach (the tmux client ends with 0 either way), the view is on

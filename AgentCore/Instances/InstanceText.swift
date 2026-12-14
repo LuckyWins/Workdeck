@@ -8,6 +8,9 @@ nonisolated enum InstanceText {
     /// The name field's prompt, also the example the folder and command preview use while it is empty.
     static let namePrompt = "work"
 
+    /// The button on an extra instance's row that asks the Remove question.
+    static let removeAction = "Remove…"
+
     /// The Remove question's title: `Remove work?`.
     static func removeTitle(_ name: String) -> String {
         "Remove \(name)?"

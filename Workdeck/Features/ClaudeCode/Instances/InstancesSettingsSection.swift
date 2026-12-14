@@ -77,7 +77,7 @@ struct InstancesSettingsSection: View {
                 if !instance.isMain {
                     Button("VS Code…") { settingUpVSCode = instance }
                         .help("Set up a VS Code profile that uses this account")
-                    Button("Remove…", role: .destructive) { removing = instance }
+                    Button(InstanceText.removeAction, role: .destructive) { removing = instance }
                 }
             }
         } label: {

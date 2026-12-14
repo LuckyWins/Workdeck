@@ -30,6 +30,8 @@ nonisolated enum TmuxRunError: Error, Equatable {
     case runsElsewhere(String)
     /// `new-session` failed, or the chat's ID makes no session name.
     case notStarted
+    /// A sign-in's `new-session` failed.
+    case signInNotStarted
     /// The tmux client could not be started or waited for.
     case clientNotStarted
 
@@ -40,6 +42,7 @@ nonisolated enum TmuxRunError: Error, Equatable {
         case .noSession(let id): "No chat \"\(CLIText.sanitized(id))\" is in Workdeck's tmux."
         case .runsElsewhere(let note): note
         case .notStarted: "Couldn't start the chat in Workdeck's tmux."
+        case .signInNotStarted: "Couldn't start the sign-in in Workdeck's tmux."
         case .clientNotStarted: "Couldn't start tmux."
         }
     }
@@ -61,6 +64,8 @@ struct TmuxRunner {
 
     /// Written before attaching (spec §5.5).
     nonisolated static let detachLine = " Detach with Ctrl-\\ : the chat keeps running and stays in Live."
+    /// Written before attaching to a sign-in's session (settings spec §5.4).
+    nonisolated static let signInDetachLine = " Detach with Ctrl-\\ : the sign-in keeps running in Workdeck's tmux."
     /// Why nothing runs in tmux, in the view and the commands.
     nonisolated static let notInstalled = "tmux is not installed on this Mac."
     /// Said while the app starts (`Wait.app`).
@@ -126,10 +131,13 @@ struct TmuxRunner {
     /// (settings spec §5.4), in a session named by a fresh lowercased UUID, up to the attach. In true color, as every
     /// `claude` in Workdeck's tmux (CLI spec §5.5). Returns the session's name.
     func openSignIn(_ instance: ClaudeInstance, home: URL) -> Result<String, TmuxRunError> {
-        guard let command = ShellCommand.claude(instance, in: home, trueColorInTmux: true) else { return .failure(.notStarted) }
+        guard let command = ShellCommand.claude(instance, in: home, trueColorInTmux: true) else {
+            return .failure(.signInNotStarted)
+        }
         if case .failure(let error) = ensureServer() { return .failure(error) }
         return open(chatID: UUID().uuidString.lowercased(), directory: home,
                     command: ShellCommand.loginShellArguments(running: command))
+            .mapError { $0 == .notStarted ? .signInNotStarted : $0 }
     }
 
     /// Whether Workdeck's tmux has the session `name`: `noSession` when it has none or no server runs.
@@ -141,11 +149,11 @@ struct TmuxRunner {
         return .success(())
     }
 
-    /// Writes the detach line and runs the tmux client attached to `name` in this terminal; its exit code (0 after a
-    /// detach or the chat's end). The session was opened or checked just before.
-    func attach(name: String) -> Result<Int32, TmuxRunError> {
+    /// Writes the detach line (a chat's, or `signInDetachLine`) and runs the tmux client attached to `name` in this
+    /// terminal; its exit code (0 after a detach or the chat's end). The session was opened or checked just before.
+    func attach(name: String, detachLine: String = Self.detachLine) -> Result<Int32, TmuxRunError> {
         guard WorkdeckTmux.sessionName(forChat: name) == name else { return .failure(.noSession(name)) }
-        output(Self.detachLine)
+        output(detachLine)
         guard let status = launcher.run(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.attach(name: name))) else {
             return .failure(.clientNotStarted)
         }

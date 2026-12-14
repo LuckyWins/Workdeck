@@ -244,6 +244,19 @@ final class InteractiveLoop {
             quit()
         } else if outcome.reloadsSettings {
             reloadSettings()
+        } else if let name = outcome.signsIn {
+            // A sign-in after Add, as `claude` after ⏎: the keys typed while the app added the account go first, and a
+            // Ctrl-C among them quits instead (the account stays added).
+            if dropTypeAhead() {
+                quit()
+                return
+            }
+            let next = InteractiveEffect.signIn(name)
+            if let notice = EffectRunner.notice(before: next) {
+                state.message = notice
+                redraw()
+            }
+            await run(next)
         }
     }
 
@@ -440,7 +453,7 @@ final class InteractiveLoop {
 private extension InteractiveEffect {
     var runsClaude: Bool {
         switch self {
-        case .continueChat, .newChat, .attach, .installTmux, .signIn, .addAccount: true
+        case .continueChat, .newChat, .attach, .installTmux, .signIn: true
         default: false
         }
     }

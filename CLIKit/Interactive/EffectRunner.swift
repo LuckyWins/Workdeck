@@ -35,6 +35,10 @@ final class EffectRunner {
         /// A sign-in's `claude` has run: the view is back on `/settings`, which asks the app again (`.loadSettings`),
         /// in the background as on opening.
         var reloadsSettings = false
+        /// The account just added, not signed in: the loop signs in to it next (`.signIn`), as an effect of its own,
+        /// once the keys typed while the app added it are dropped; a Ctrl-C among them, read by the loop meanwhile or
+        /// still waiting in the terminal, quits instead.
+        var signsIn: String?
     }
 
     /// Runs `effect`, then reloads the data.
@@ -47,6 +51,7 @@ final class EffectRunner {
         var signedIn = false
         /// The view waited for the app to change the accounts: the keys typed meanwhile were meant for the old screen.
         var waited = false
+        var signsIn: String?
         switch effect {
         case .quit:
             return Outcome()
@@ -136,14 +141,13 @@ final class EffectRunner {
             }
             if case .addAccount = state.screen { InteractiveModel.pop(&state) }
             InteractiveModel.selectSettingsRow(.account(name), &state)
-            // The app opens no Terminal: the view signs in, unless the folder is signed in already. Its alias note is
-            // in the report, under the account.
-            guard let account = change.settings.report?.accounts.first(where: { $0.name == name }),
-                  !AccountScreens.isSignedIn(account) else { break }
-            // Keys typed while the app added it were for the box and must not reach `claude`; a Ctrl-C among them quits
-            // instead (the account stays added).
-            if terminal.flushInput() { return Outcome(dropsTypeAhead: true, quits: true) }
-            (keepsTerminal, signedIn, refused, interrupted) = signIn(name, state: &state, renderer: &renderer)
+            // The app opens no Terminal: the view signs in next, unless the folder is signed in already. Not here: the
+            // keys the loop read while the app answered must be dropped first, a Ctrl-C among them quitting. Its alias
+            // note is in the report, under the account.
+            if let account = change.settings.report?.accounts.first(where: { $0.name == name }),
+               !AccountScreens.isSignedIn(account) {
+                signsIn = name
+            }
         case .signIn(let name):
             state.isLaunching = false
             state.message = nil
@@ -194,7 +198,7 @@ final class EffectRunner {
         let dropsTypeAhead = refused || waited
         let interruptedMeanwhile = dropsTypeAhead && terminal.flushInput()
         return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: dropsTypeAhead, quits: interruptedMeanwhile,
-                       reloadsSettings: signedIn)
+                       reloadsSettings: signedIn, signsIn: interruptedMeanwhile ? nil : signsIn)
     }
 
     /// Runs `claude` for the extra account `name` so the user can log in (settings spec §5.4), as the window's sign-in
@@ -210,8 +214,8 @@ final class EffectRunner {
         }
         let account = ClaudeInstance.extra(named: name, home: environment.home)
         if environment.currentTmux() != nil, let runner = tmuxRunner(&state) {
-            return attachInTmux(runner.openSignIn(account, home: environment.home), runner: runner, state: &state,
-                                renderer: &renderer)
+            return attachInTmux(runner.openSignIn(account, home: environment.home), runner: runner, isSignIn: true,
+                                state: &state, renderer: &renderer)
         }
         if environment.isSSH {
             state.message = AccountScreens.sshRefusalMessage
@@ -275,7 +279,7 @@ final class EffectRunner {
         case .setSetting(let setting, _): SettingsScreen.changingNotice(setting)
         case .review: StyledLine(ReviewScreen.reading, .dim)
         case .applyReview(let review): StyledLine(ReviewScreen.applying(review.action), .dim)
-        // Up to 15 s, then the sign-in's tmux start.
+        // Up to 15 s.
         case .addAccount(let name): AccountScreens.addingNotice(name)
         case .removeAccount(let name): AccountScreens.removingNotice(name)
         case .signIn(let name): AccountScreens.signingInNotice(name)
@@ -319,8 +323,9 @@ final class EffectRunner {
     /// fail (the app, the checks, the link, the new session) has run before: a refusal is the message line and the
     /// frame stays as it is. Returns whether the view keeps the terminal, whether the chat ran, so Home comes back,
     /// whether it was refused before the hand-over, and whether a Ctrl-C typed during the wait stopped it before the
-    /// hand-over (the session keeps running, unattached, and the view quits).
-    private func attachInTmux(_ opened: Result<String, TmuxRunError>, runner: TmuxRunner, state: inout InteractiveState,
+    /// hand-over (the session keeps running, unattached, and the view quits). A sign-in's texts say so.
+    private func attachInTmux(_ opened: Result<String, TmuxRunError>, runner: TmuxRunner, isSignIn: Bool = false,
+                              state: inout InteractiveState,
                               renderer: inout FrameRenderer) -> (keepsTerminal: Bool, ran: Bool, refused: Bool, interrupted: Bool) {
         let name: String
         switch opened {
@@ -332,11 +337,15 @@ final class EffectRunner {
         // Keys typed while the view waited were typed blind: they must not reach the new chat, and a Ctrl-C among them
         // quits the view instead of attaching. Keys typed once the tmux client runs do reach the chat.
         if terminal.flushInput() { return (true, false, false, true) }
-        let (attached, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) { runner.attach(name: name) }
+        let detachLine = isSignIn ? TmuxRunner.signInDetachLine : TmuxRunner.detachLine
+        let (attached, keepsTerminal) = handingOverTheTerminal(renderer: &renderer) {
+            runner.attach(name: name, detachLine: detachLine)
+        }
         switch attached {
         case .success(0): state.message = nil
         case .success(let status):
-            state.message = StyledLine("The chat in Workdeck's tmux ended with an error (status \(status)).", .error)
+            let what = isSignIn ? "sign-in" : "chat"
+            state.message = StyledLine("The \(what) in Workdeck's tmux ended with an error (status \(status)).", .error)
         case .failure(let error):
             state.message = StyledLine(error.message, .error)
             return (keepsTerminal, false, false, false)

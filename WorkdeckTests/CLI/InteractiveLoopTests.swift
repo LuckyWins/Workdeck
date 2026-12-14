@@ -276,6 +276,62 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// A link whose `account-add` adds `team`, not signed in until `claude` runs; `main` and `dev` signed in.
+    private func addingLink() throws -> FakeAppLinking {
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
+        var accounts = [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+            AccountReport(name: "dev", email: "dev@example.com", summary: nil, note: nil),
+        ]
+        link.respond = { request in
+            if request == .accountAdd { accounts.append(AccountReport(name: "team", email: nil, summary: nil, note: nil)) }
+            return .success(AppLinkResponse(settings: InteractiveFixtures.settingsReport(accounts: accounts)))
+        }
+        launcher.whileRunning = { accounts[2].email = "team@example.com" }
+        return link
+    }
+
+    /// `/settings` with the name box open: down to `+ Add account…`, ⏎.
+    private func openNameBox(_ loop: InteractiveLoop) async {
+        send("/settings\r")
+        await waitUntil { loop.state.data.settings != nil }
+        send(String(repeating: "\u{1B}[B", count: 8) + "\r")
+        await waitUntil { loop.state.screen == .addAccount }
+    }
+
+    /// Add, then the sign-in as an effect of its own: `claude` runs for the new account here (no tmux at this Mac),
+    /// and `/settings` asks the app again, on the new account.
+    @Test func addingSignsInToTheNewAccount() async throws {
+        let link = try addingLink()
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        await openNameBox(loop)
+        send("team\r")
+        await waitUntil { loop.state.data.settings?.report?.accounts.last?.email == "team@example.com" }
+        let team = ClaudeInstance.extra(named: "team", home: environment.home)
+        let claude = try #require(ShellCommand.claude(team, in: environment.home))
+        #expect(launcher.launched == [ShellCommand.loginShellArguments(running: claude)])
+        #expect(loop.state.stack == [.home, .settings])
+        #expect(InteractiveModel.selectedKey(loop.state) == SettingsRow.account("team").key)
+        #expect(link.timeline.events == ["ensure-app", "settings", "ensure-app", "account-add", "ensure-app", "settings"])
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
+    /// A Ctrl-C the view has read while the app adds the account (⏎ and Ctrl-C arrive in one read, so the Ctrl-C waits
+    /// among the view's keys during the request, as it does while the real link waits off the main actor): the
+    /// account is added, then the view quits; no `claude` runs.
+    @Test func aControlCTypedWhileAddingQuitsBeforeSigningIn() async throws {
+        let link = try addingLink()
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        await openNameBox(loop)
+        send("team\r\u{03}")
+        #expect(await running.value == 0)
+        #expect(link.calls.last == AppLinkCall(request: .accountAdd, name: "team"))
+        #expect(launcher.launched.isEmpty)
+    }
+
     /// Keys typed while a lid request waits are dropped: ⏎ ⏎ ⏎ ends with one request, not a flipped mode.
     @Test func keysTypedWhileTheSwitchChangesAreDropped() async throws {
         let tmux = try FakeTmux()
