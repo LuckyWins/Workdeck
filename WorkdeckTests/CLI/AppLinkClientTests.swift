@@ -163,6 +163,33 @@ struct AppLinkClientTests {
         #expect(result == .failure(.notRunning))
     }
 
+    /// A request the app would refuse for its length fails before the socket is even tried: with no socket there, the
+    /// answer is the length and not `notRunning`; with the app there, nothing is written to it.
+    @Test func anOversizedRequestFailsWithoutConnecting() async throws {
+        let tooLong = AppLinkCall(request: .accountAdd, name: String(repeating: "a", count: 1100))
+        let missing = URL(fileURLWithPath: "/tmp/wd-none-\(UUID().uuidString.prefix(6))")
+        #expect(await send(client(missing), tooLong, timeout: .seconds(1))
+            == .failure(.failed("This request is too long for Workdeck.")))
+
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(json: "{}")
+        #expect(await send(client(server.socketURL), tooLong, timeout: .seconds(1))
+            == .failure(.failed("This request is too long for Workdeck.")))
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(server.requests.isEmpty)
+
+        // The cap is the app's: a line of exactly `maxRequestBytes`, without its newline, still goes out.
+        let base = try JSONEncoder().encode(AppLinkCall(request: .accountAdd, name: "")).count
+        let atTheCap = AppLinkCall(request: .accountAdd, name: String(repeating: "a", count: AppLink.maxRequestBytes - base))
+        #expect(try JSONEncoder().encode(atTheCap).count == AppLink.maxRequestBytes)
+        #expect(await send(client(missing), atTheCap, timeout: .seconds(1)) == .failure(.notRunning))
+        var overTheCap = atTheCap
+        overTheCap.name! += "a"
+        #expect(await send(client(missing), overTheCap, timeout: .seconds(1))
+            == .failure(.failed("This request is too long for Workdeck.")))
+    }
+
     @Test func anErrorAnswerBecomesFailed() async {
         let server = TestServer()
         defer { server.stop() }

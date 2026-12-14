@@ -332,6 +332,8 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         guard state != .closed else { return }
         let wasSuspended = state == .answering || state == .writing
         state = .closed
+        // An answer still going out is dropped now, not when the connection is released.
+        pending = []
         timer.cancel()
         writer?.cancel()
         writer = nil

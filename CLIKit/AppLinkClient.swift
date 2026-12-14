@@ -71,6 +71,10 @@ nonisolated struct AppLinkClient: Sendable {
         guard var request = try? JSONEncoder().encode(call) else {
             return .failure(.failed("The request could not be written."))
         }
+        // The app refuses a longer line; better said here than as its `Unknown request.`.
+        guard request.count <= AppLink.maxRequestBytes else {
+            return .failure(.failed("This request is too long for Workdeck."))
+        }
         request.append(0x0A)
         let descriptor: Int32
         switch connect() {
