@@ -12,7 +12,7 @@
 
 **Branch:** `feature/cli`; push only when asked.
 
-**Ruling (plan):** probe P1 (spec §10) runs with the user at the start of Task 10's checks instead of before Task 7 — it needs the user at the Mac, Task 7's code is the same either way, and if it fails the fix is one condition (refuse signing in over SSH regardless of tmux) plus its test.
+**Probe P1 passed (2026-12-14):** a `/login` in Workdeck's tmux over `ssh localhost` saved the login to the Keychain (`Claude Code-credentials-<hash>` created, no `.credentials.json`), so Task 7 signs in over SSH through tmux as the spec says.
 
 ## Global Constraints
 
@@ -194,4 +194,4 @@
 
 - [ ] **Step 1: Docs** as above; `python3 -I scripts/release/test_install.py` OK. Commit `docs(cli): document settings, accounts and updates from the terminal`.
 - [ ] **Step 2: `make install`.**
-- [ ] **Step 3: With the user at the Mac** (Remote Login on; the temporary `authorized_keys` entry only with their consent, removed afterwards): probe P1 first (a `/login` for a throwaway account in Workdeck's tmux over `ssh localhost`, then `security find-generic-password` shows its item without printing the secret; remove the account, its Keychain item and folder afterwards). If P1 fails: change Task 7's condition to refuse signing in over SSH whatever tmux says, with its test, before G3. Then G1–G8; record results in `docs/testing.md`. G7 needs an older build installed first (the user's call how).
+- [ ] **Step 3: With the user at the Mac** (Remote Login on; the temporary `authorized_keys` entry only with their consent, removed afterwards): G1–G8; record results in `docs/testing.md`. G7 needs an older build installed first (the user's call how).

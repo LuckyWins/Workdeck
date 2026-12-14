@@ -282,7 +282,7 @@ The boundary is unchanged: the socket's folder is `0700`, the socket `0600`, the
 
 ## 10. Risks and Probes
 
-- **P1. A `/login` in Workdeck's tmux, attached over SSH, saves the login.** Expected, since chats there read the Keychain (CLI spec §11), but writing a new item has not been tried. Probe before building §5.4; if it fails, signing in over SSH is refused like the no-tmux case.
+- **P1. A `/login` in Workdeck's tmux, attached over SSH, saves the login.** Expected, since chats there read the Keychain (CLI spec §11), but writing a new item has not been tried. **Passed on 2026-12-14:** a throwaway `CLAUDE_CONFIG_DIR` logged in inside Workdeck's tmux over `ssh localhost`, and Claude Code saved its Keychain item (`Claude Code-credentials-<hash>`), with no `.credentials.json` fallback.
 - **P2. Launch at login from an app with no window in front.** Whether `SMAppService.mainApp.register()` shows a notification or reports `requiresApproval` there; §5.2's texts cover both.
 - **P3. The CLI binary is replaced while it runs** (`workdeck update`): macOS keeps the running file open, so the process finishes; the check is that its last lines still print.
 
