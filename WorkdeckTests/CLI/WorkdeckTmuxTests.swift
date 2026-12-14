@@ -36,7 +36,7 @@ struct WorkdeckTmuxTests {
     @Test func sessionNamesOnlyFromSafeIDs() {
         let id = UUID().uuidString.lowercased()
         #expect(WorkdeckTmux.sessionName(forChat: id) == id)
-        for bad in ["a;b", "a.b", "x:y", "../x", ""] {
+        for bad in ["a;b", "a.b", "x:y", "../x", "", "-x", "--session"] {
             #expect(WorkdeckTmux.sessionName(forChat: bad) == nil)
         }
     }

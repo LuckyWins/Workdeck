@@ -49,9 +49,9 @@ nonisolated enum WorkdeckTmux {
         ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path, "-N", "-u", "-L", socketName] + command
     }
 
-    /// A chat's session ID is its tmux session name; anything else (`.` and `:` included) is refused.
+    /// A chat's session ID is its tmux session name; anything else (`.` and `:` included, and a leading `-`, which would read as an option) is refused.
     static func sessionName(forChat id: String) -> String? {
-        HookPayloadFilter.isSafeIdentifier(id) && !id.contains(".") && !id.contains(":") ? id : nil
+        HookPayloadFilter.isSafeIdentifier(id) && !id.hasPrefix("-") && !id.contains(".") && !id.contains(":") ? id : nil
     }
 
     /// The name of a new session for the chat `id`: the ID while no session in `taken` has it, else the first free

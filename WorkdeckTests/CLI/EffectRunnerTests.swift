@@ -815,6 +815,22 @@ struct InteractiveDataSourceTests {
         #expect(WorkdeckTmux.sessionName(runningProcess: 21, parent: { data.parentPIDs[$0] }, in: pane) == "chat")
     }
 
+    /// A session whose process is already an ancestor of an earlier session's is still walked itself.
+    @Test func aSessionThatIsAnAncestorOfAnotherKeepsItsOwnChain() {
+        var environment = CLIEnvironment.test()
+        let parents: [Int32: Int32] = [21: 20, 20: 10, 10: 5, 5: 3, 3: 2, 2: 1]
+        environment.parentPID = { parents[$0] }
+        let liveness = environment.liveness as! FakeLiveness
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "a") { $0.pid = 21 }, to: environment.sessionsDirectory)
+        writeSessionEvent(hookEvent(.sessionStart, at: -50, session: "b") { $0.pid = 10 }, to: environment.sessionsDirectory)
+        liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
+        liveness.startTimes[10] = fixedNow.addingTimeInterval(-3600)
+        let data = InteractiveDataSource().loadWithoutChats(environment)
+        #expect(Set(data.sessions.map(\.id)) == ["a", "b"])
+        let pane = [TmuxSession(name: "chat", panePID: 2)]
+        #expect(WorkdeckTmux.sessionName(runningProcess: 10, parent: { data.parentPIDs[$0] }, in: pane) == "chat")
+    }
+
     /// The name before the first dot, without asking a resolver.
     @Test func macNameIsTheLocalHostNameAlone() {
         #expect(CLIEnvironment.macName(fromHostName: "mac-mini.local") == "mac-mini")

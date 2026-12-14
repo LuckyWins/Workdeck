@@ -53,7 +53,8 @@ struct InteractiveDataSource {
     func loadSessions(into data: inout InteractiveData, _ environment: CLIEnvironment) {
         data.sessions = CLISessions.live(in: environment)
         var parents: [Int32: Int32] = [:]
-        for case let pid? in data.sessions.map(\.pid) where parents[pid] == nil {
+        var walked: Set<Int32> = []
+        for case let pid? in data.sessions.map(\.pid) where walked.insert(pid).inserted {
             var child = pid
             for ancestor in WorkdeckTmux.ancestors(of: pid, parent: environment.parentPID) {
                 parents[child] = ancestor
