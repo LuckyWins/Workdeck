@@ -686,7 +686,7 @@ struct InteractiveModelTests {
         press(.pageDown, in: &state)
         #expect(state.selection > 2)
         for _ in 0..<20 { press(.pageDown, in: &state) }
-        let rows = ReviewScreen.rows(review, instances: state.data.instances).count
+        let rows = ReviewScreen.rows(review, instances: state.data.instances, width: state.viewWidth).count
         #expect(state.selection == rows - ScreenParts.visibleRows(height: 12, state: state))
     }
 

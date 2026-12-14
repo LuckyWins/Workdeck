@@ -140,7 +140,7 @@ nonisolated enum InteractiveModel {
         return switch state.screen {
         case .limits: max(0, LimitsScreen.rows(state, now: state.now).count - visible)
         case .help: max(0, HelpScreen.rowCount - visible)
-        case .review(let review): max(0, ReviewScreen.rows(review, instances: state.data.instances).count - visible)
+        case .review(let review): max(0, ReviewScreen.rows(review, instances: state.data.instances, width: state.viewWidth).count - visible)
         default: 0
         }
     }

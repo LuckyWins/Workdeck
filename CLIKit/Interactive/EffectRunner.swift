@@ -131,6 +131,7 @@ final class EffectRunner {
         state.now = environment.now()
         // The window may have changed size while the chat ran: scrolling screens stop at their last row for this one.
         state.viewHeight = terminal.size.rows
+        state.viewWidth = terminal.size.columns
         // The tmux sessions are listed by the loop, which lists them again once the effect is over.
         var loaded = await dataSource.load(environment)
         loaded.tmuxSessions = state.data.tmuxSessions

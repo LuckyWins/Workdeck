@@ -144,4 +144,24 @@ struct ReviewScreenTests {
         #expect(lines.contains { $0.contains("\"key4\"") })
         #expect(!lines.contains { $0.contains("\"key3\"") })
     }
+
+    /// On a narrow terminal the notes wrap to it: no line is cut, and the scroll limit counts the wrapped rows.
+    @Test func notesWrapToANarrowTerminal() {
+        let review = ReviewFixtures.review(changed: true)
+        var state = F.settingsState()
+        InteractiveModel.push(.review(review), &state)
+        state.viewWidth = 40
+        let lines = InteractiveModel.lines(state, width: 40, height: 80, now: fixedNow).map(\.plainText)
+        #expect(lines.allSatisfy { CLIText.displayWidth($0) <= 39 })
+        let joined = lines.joined(separator: " ").split(separator: " ", omittingEmptySubsequences: true).joined(separator: " ")
+        for note in ["settings.json changed since this preview. Review the new changes.",
+                     SettingsReviewText.reformatted, "Your own status line keeps running: Workdeck chains it."] {
+            #expect(joined.contains(note))
+        }
+        state.viewHeight = 12
+        let rows = ReviewScreen.rows(review, instances: state.data.instances, width: 40).count
+        #expect(rows > ReviewScreen.rows(review, instances: state.data.instances, width: 80).count)
+        for _ in 0..<40 { _ = InteractiveModel.handle(.down, &state, now: fixedNow) }
+        #expect(state.selection == rows - ScreenParts.visibleRows(height: 12, state: state))
+    }
 }

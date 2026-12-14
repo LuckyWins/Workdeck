@@ -146,6 +146,8 @@ nonisolated struct InteractiveState: Equatable, Sendable {
     var commandSelection = 0
     /// The terminal's rows, set by the loop at start and on resize; scrolling screens stop at their last row with it.
     var viewHeight = 24
+    /// The terminal's columns, kept like `viewHeight`: the review's notes wrap to it, so its scroll limit follows it.
+    var viewWidth = 80
     /// The Chats screen's account filter; `nil` for all accounts.
     var chatsAccount: String?
     /// The Chats screen shows every chat instead of the last 30 days.

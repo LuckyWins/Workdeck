@@ -86,6 +86,7 @@ final class InteractiveLoop {
         state = InteractiveModel.initialState(dataSource.loadWithoutChats(environment))
         state.now = environment.now()
         state.viewHeight = terminal.size.rows
+        state.viewWidth = terminal.size.columns
         markLoaded()
         await withCheckedContinuation { continuation in
             finished = continuation
@@ -225,6 +226,7 @@ final class InteractiveLoop {
         if !isLoadingSettings { self.state.isStartingApp = false }
         // A resize while the effect reloaded the data was ignored: the height follows the terminal now.
         self.state.viewHeight = terminal.size.rows
+        self.state.viewWidth = terminal.size.columns
         InteractiveModel.replaceData(self.state.data, &self.state)
         isRunningEffect = false
         markLoaded()
@@ -402,6 +404,7 @@ final class InteractiveLoop {
     private func resized() {
         guard !isRunningEffect, !isFinished else { return }
         state.viewHeight = terminal.size.rows
+        state.viewWidth = terminal.size.columns
         // Scrolling screens stop at their last row for the new height.
         InteractiveModel.replaceData(state.data, &state)
         redraw()
