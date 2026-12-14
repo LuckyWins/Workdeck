@@ -34,6 +34,7 @@ final class AppLinkHandler {
     /// `line` is the request line without its newline.
     func answer(_ line: String) async -> AppLinkResponse {
         guard let request = Self.requestName(in: line) else { return unknown() }
+        if settings != nil || request.isLidOrTmux, Self.call(from: line) == nil { return bad(request) }
         switch request {
         case .lidStatus:
             logRequest(request)
@@ -86,6 +87,7 @@ final class AppLinkHandler {
             let refusal = await settings.setDefaultAccount(call.account, forProject: project)
             return AppLinkResponse(error: refusal?.text, settings: await settings.report())
         case .lidStatus, .lidOn, .lidOff, .startTmux:
+            // Never reached: only keeps the switch exhaustive.
             return unknown()
         }
     }
@@ -146,5 +148,14 @@ final class AppLinkHandler {
     private func unknown() -> AppLinkResponse {
         WorkdeckLog.cli.notice("unknown request")
         return AppLinkResponse(error: Self.unknownRequest)
+    }
+}
+
+private extension AppLinkRequest {
+    var isLidOrTmux: Bool {
+        switch self {
+        case .lidStatus, .lidOn, .lidOff, .startTmux: true
+        default: false
+        }
     }
 }

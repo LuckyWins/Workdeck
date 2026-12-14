@@ -105,6 +105,17 @@ struct AppLinkHandlerTests {
         #expect(lid.setCalls.isEmpty)
     }
 
+    @Test func aWrongTypedFieldOnALidRequestIsABadRequest() async {
+        let lid = FakeLidControl()
+        let tmux = FakeTmuxStart()
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+
+        #expect(await handler.answer(#"{"request":"lid-on","name":5}"#) == AppLinkResponse(error: "Bad request."))
+        #expect(await handler.answer(#"{"request":"start-tmux","value":"x"}"#) == AppLinkResponse(error: "Bad request."))
+        #expect(lid.setCalls.isEmpty)
+        #expect(tmux.count == 0)
+    }
+
     /// Without a settings controller the settings requests are unknown.
     @Test(arguments: [
         #"{"request":"settings"}"#,
