@@ -81,6 +81,14 @@ struct AppSettingsTests {
         #expect(settings.setLaunchAtLogin(true) == "macOS didn't allow it: Operation not permitted.")
     }
 
+    @Test func registeringThatLeavesItOffSaysSo() {
+        let item = FakeLoginItem()
+        item.statusAfterRegister = .notRegistered
+        let settings = AppSettings(defaults: makeDefaults(), loginItem: item)
+        #expect(settings.setLaunchAtLogin(true) == "macOS didn't turn it on.")
+        #expect(!settings.launchAtLogin)
+    }
+
     @Test func turningOffAnItemThatIsOffIsNoRefusal() {
         let item = FakeLoginItem()
         item.error = NSError(domain: "SMAppServiceErrorDomain", code: 1)

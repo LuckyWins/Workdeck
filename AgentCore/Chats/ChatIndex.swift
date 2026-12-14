@@ -48,7 +48,9 @@ actor ChatIndex {
     /// Newest first. Names of one file in several instances (hard links, or older symbolic links) are one chat. Its
     /// owner is the first instance not recorded in `links` ("<instance>/<id>" of the linked sides); the others are
     /// `linkedInto`. A recorded link that is no longer the owner's file is listed on its own as split (spec §13).
-    func scan(_ instances: [ClaudeInstance], links recorded: Set<String> = []) -> [ChatSummary] {
+    /// Without `resolvesLinks` a transcript that is a symbolic link is passed over without looking where it leads (the
+    /// app link's scans, CLI settings spec §6.3).
+    func scan(_ instances: [ClaudeInstance], links recorded: Set<String> = [], resolvesLinks: Bool = true) -> [ChatSummary] {
         struct Entry {
             var instance: String
             var order: Int
@@ -70,7 +72,7 @@ actor ChatIndex {
                     let id = file.deletingPathExtension().lastPathComponent
                     guard HookPayloadFilter.isSafeIdentifier(id) else { continue }
                     if (try? file.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
-                        if let identity = ChatLinker.fileIdentity(file.resolvingSymlinksInPath()) {
+                        if resolvesLinks, let identity = ChatLinker.fileIdentity(file.resolvingSymlinksInPath()) {
                             symbolicLinks.append((identity, instance.name))
                         }
                         continue

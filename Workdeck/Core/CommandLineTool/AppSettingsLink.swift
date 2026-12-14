@@ -48,8 +48,10 @@ final class AppSettingsLink: SettingsControlling {
     // MARK: Settings
 
     func report() async -> SettingsReport {
-        // The emails, as the Instances section reads them when it appears.
-        await instances.refreshAccounts()
+        // The emails, as the Instances section reads them when it appears; an account file the rule refuses is not
+        // read, and its account shows as not signed in.
+        let unread = Set(instances.instances.filter { LinkedFileRule.refusal(for: $0.accountFile, home: home) != nil }.map(\.name))
+        await instances.refreshAccounts(skipping: unread)
         return SettingsReport(
             launchAtLogin: settings.launchAtLogin,
             batteryFloor: settings.batteryThreshold,
@@ -62,7 +64,7 @@ final class AppSettingsLink: SettingsControlling {
             accounts: instances.instances.map { instance in
                 AccountReport(
                     name: instance.name,
-                    email: instances.accounts[instance.name],
+                    email: unread.contains(instance.name) ? nil : instances.accounts[instance.name],
                     summary: claudeCode.connectionSummary(for: instance),
                     note: instances.aliasNotes[instance.name]
                 )
@@ -191,21 +193,20 @@ final class AppSettingsLink: SettingsControlling {
 
     // MARK: Accounts
 
-    /// As the window's Add, without opening Terminal: the command signs in itself (spec §5.4).
+    /// As the window's Add, without opening Terminal: the command signs in itself (spec §5.4). The files the new
+    /// account brings are checked first: its folder, its settings, its account file (read by the answer's report) and
+    /// `~/.zshrc`.
     func addAccount(named name: String) async -> Result<String?, LinkRefusal> {
         if let problem = instances.validate(name) {
             return .failure(LinkRefusal(text: problem.message))
         }
         let instance = ClaudeInstance.extra(named: name, home: home)
         if let refusal = LinkedFileRule.accountFolderRefusal(instance, home: home)
-            ?? firstRefusal([instance.directory.appending(path: "settings.json"), instances.aliasFileURL]) {
+            ?? firstRefusal([instance.directory.appending(path: "settings.json"), instance.accountFile, instances.aliasFileURL]) {
             return .failure(LinkRefusal(text: refusal))
         }
-        // The window's sheet shows its own error; this one is the command's.
-        let windowError = instances.error
-        defer { instances.error = windowError }
-        guard await instances.add(named: name, signIn: false) else {
-            return .failure(LinkRefusal(text: instances.error ?? "Workdeck could not add \(instance.command)."))
+        if let problem = instances.addWithoutSignIn(named: name) {
+            return .failure(LinkRefusal(text: problem))
         }
         return .success(instances.aliasNotes[name])
     }
@@ -232,12 +233,16 @@ final class AppSettingsLink: SettingsControlling {
         return .success(line)
     }
 
-    /// As the Chats window's picker, for a project some account has chats in.
+    /// As the Chats window's picker, for a project some account has chats in; an account whose `projects` folder the
+    /// rule refuses is not looked in.
     func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal? {
         if let account, !instances.instances.contains(where: { $0.name == account }) {
             return LinkRefusal(text: Self.unknownAccount)
         }
-        guard await chats.knowsProject(project) else { return LinkRefusal(text: Self.unknownProject) }
+        let readable = instances.instances.filter { LinkedFileRule.refusal(for: $0.projectsDirectory, home: home) == nil }
+        guard await chats.knowsProject(project, in: Set(readable.map(\.name))) else {
+            return LinkRefusal(text: Self.unknownProject)
+        }
         chats.setDefaultAccount(account, forProject: project)
         return nil
     }

@@ -31,6 +31,10 @@ struct LinkedFileRuleTests {
         "\(path) links into \(folder), which macOS protects. Change it in Settings on this Mac."
     }
 
+    private func outside(_ path: String) -> String {
+        "\(path) links outside your home folder. Change it in Settings on this Mac."
+    }
+
     @Test func aPlainFileIsFine() throws {
         try file(".claude/settings.json")
         #expect(refusal(".claude/settings.json") == nil)
@@ -51,10 +55,15 @@ struct LinkedFileRuleTests {
 
     @Test(arguments: [
         ("Documents/x.json", "~/Documents"),
-        ("Library/CloudStorage/a/x.json", "~/Library/CloudStorage"),
-        ("Library/Mobile Documents/com~apple~CloudDocs/x.json", "~/Library/Mobile Documents"),
         ("Desktop/x.json", "~/Desktop"),
         ("Downloads/x.json", "~/Downloads"),
+        ("Pictures/x.json", "~/Pictures"),
+        ("Movies/x.json", "~/Movies"),
+        ("Music/x.json", "~/Music"),
+        ("Library/CloudStorage/a/x.json", "~/Library"),
+        ("Library/Mobile Documents/com~apple~CloudDocs/x.json", "~/Library"),
+        ("Library/Containers/com.example/Data/x.json", "~/Library"),
+        ("Library/Application Support/Workdeck/x.json", "~/Library"),
     ])
     func aLinkIntoAProtectedFolderIsRefused(target: String, folder: String) throws {
         try link(".claude/settings.json", to: try file(target).path)
@@ -63,7 +72,27 @@ struct LinkedFileRuleTests {
 
     @Test func aLinkOutOfHomeIsRefused() throws {
         try link(".claude/settings.json", to: "/tmp/x.json")
-        #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "/tmp"))
+        #expect(refusal(".claude/settings.json") == outside("~/.claude/settings.json"))
+    }
+
+    /// A target on the way down to the home folder is still outside it.
+    @Test func aLinkToAFolderAboveHomeIsRefused() throws {
+        try link(".claude-x", to: "/")
+        try link(".claude-y", to: home.deletingLastPathComponent().path)
+        #expect(refusal(".claude-x/settings.json") == outside("~/.claude-x"))
+        #expect(refusal(".claude-y/settings.json") == outside("~/.claude-y"))
+    }
+
+    /// The app's own files are in `~/Library`: only where a link leads is checked, not the path the app built.
+    @Test func aPlainPathInLibraryIsFine() throws {
+        try file("Library/Application Support/Workdeck/statusline.json")
+        #expect(refusal("Library/Application Support/Workdeck/statusline.json") == nil)
+        #expect(refusal("Library/Application Support/Workdeck/statusline-work.json") == nil)
+    }
+
+    @Test func aLinkToTheHomeFolderItselfIsFollowed() throws {
+        try link(".claude-x", to: home.path)
+        #expect(refusal(".claude-x/settings.json") == nil)
     }
 
     @Test func aLinkToALinkIntoDocumentsIsRefused() throws {
@@ -89,8 +118,7 @@ struct LinkedFileRuleTests {
 
     @Test func climbingOutOfHomeIsRefused() throws {
         try link(".claude/settings.json", to: "../../x.json")
-        let text = try #require(refusal(".claude/settings.json"))
-        #expect(text.hasPrefix("~/.claude/settings.json links into /"))
+        #expect(refusal(".claude/settings.json") == outside("~/.claude/settings.json"))
     }
 
     /// Every part of the path is resolved, not only the file: here the account's folder is the link.
@@ -115,12 +143,11 @@ struct LinkedFileRuleTests {
         #expect(refusal(".claude-x/settings.json") == protected("~/.claude-x/settings.json", "~/Documents"))
     }
 
-    /// macOS gives up on a loop itself, so nothing can be read through one.
-    @Test func aLoopIsLeftToTheSystem() throws {
+    /// A loop, or more links than macOS follows, never shows where it ends: it is not shown to stay in the home folder.
+    @Test func aLoopIsRefused() throws {
         try link(".claude/a.json", to: "b.json")
         try link(".claude/b.json", to: "a.json")
-        #expect(refusal(".claude/a.json") == nil)
-        #expect(FileManager.default.contents(atPath: home.appending(path: ".claude/a.json").path) == nil)
+        #expect(refusal(".claude/a.json") == outside("~/.claude/a.json"))
     }
 
     /// `account-add` refuses an existing account folder that is a link, wherever it points.

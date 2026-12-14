@@ -189,6 +189,21 @@ struct AccountLimitsTests {
         #expect(changes == 1)
     }
 
+    /// The app link's report does not read an account file its rule refuses (CLI settings spec §6.3).
+    @Test func checkingAccountsCanSkipOne() {
+        let (controller, _) = makeController()
+        var changes = 0
+        controller.onAccountChanged = { changes += 1 }
+        let accountURL = root.appending(path: ".claude.json")
+        writeAccountFile("A", to: accountURL)
+        controller.start()
+        writeAccountFile("B", to: accountURL)
+        controller.checkAccounts(skipping: ["main"])
+        #expect(changes == 0)
+        controller.checkAccounts()
+        #expect(changes == 1)
+    }
+
     @Test func fetchAndRefreshApplyToEveryAccount() {
         let (controller, _) = makeController()
         controller.start()

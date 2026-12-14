@@ -1,43 +1,36 @@
 import Foundation
 
 /// The app link's rule for symbolic links (CLI settings spec §6.3): Workdeck may hold privacy grants (TCC) that the
-/// command does not, so for the command's requests a link is followed only when its target is inside the home folder
-/// and outside the folders macOS protects. Checked before anything is read; the Settings window follows links as before.
+/// command does not, so for the command's requests a link in the home folder is followed only when its target is
+/// inside the home folder and outside the folders macOS protects. Checked before anything is read; the Settings window
+/// follows links as before.
 nonisolated enum LinkedFileRule {
-    /// The folders macOS protects, relative to the home folder.
-    static let protectedFolders = ["Desktop", "Documents", "Downloads", "Library/Mobile Documents", "Library/CloudStorage"]
+    /// The folders macOS protects, relative to the home folder: all of `~/Library`, which holds iCloud Drive, cloud
+    /// storage, other apps' containers, Mail, Messages and Safari.
+    static let protectedFolders = ["Desktop", "Documents", "Downloads", "Pictures", "Movies", "Music", "Library"]
 
-    /// More links than macOS itself follows in one path (32): a path past this fails in macOS before anything is read.
-    static let maxLinks = 64
+    /// The links macOS follows in one path. A path with more, or a loop, never shows where it ends, so it is not shown
+    /// to stay in the home folder.
+    static let maxLinks = 32
 
-    /// `nil` when every symbolic link on the way to `url`, its folders' as well as its own, stays inside `home` and
-    /// outside the protected folders; else the text the command shows. Only links are read: nothing in a folder the
-    /// rule refuses, and nothing past a refused link.
+    /// `nil` when every symbolic link in the home folder on the way to `url`, its folders' as well as its own, leads
+    /// inside the home folder and outside the protected folders; else the text the command shows. Only where a link
+    /// leads is checked: the path the app built may itself be in `~/Library`. Only links are read: nothing in a folder
+    /// the rule refuses, and nothing past a refused link.
     static func refusal(for url: URL, home: URL) -> String? {
         let homePath = home.path
-        let realHome: String
-        switch walk(homePath, allows: { _ in true }) {
-        case .reached(let path): realHome = path
-        case .stopped, .tooManyLinks: realHome = homePath
+        var realHome = homePath
+        if case let .reached(path) = walk(homePath, home: nil) {
+            realHome = path
         }
         // Not standardized: after a link, `..` leads up from the link's target, as macOS follows it.
-        let components = url.path.split(separator: "/").map(String.init)
-        let walked = walk(url.path) { candidate in
-            if contains(realHome, candidate) {
-                return protectedFolder(of: candidate, realHome: realHome) == nil
-            }
-            // On the way down to the home folder, as its own path or as the system resolves it (`/var` → `/private/var`).
-            return contains(candidate, homePath) || contains(candidate, realHome)
-        }
-        switch walked {
-        case .tooManyLinks:
-            return nil
-        case let .stopped(candidate, origin):
-            let link = "/" + components.prefix(origin + 1).joined(separator: "/")
-            return text(link: displayPath(link, home: home), folder: folderName(candidate, realHome: realHome, home: home))
-        case .reached(let path):
-            guard !contains(realHome, path) else { return nil }
-            return text(link: displayPath(url.path, home: home), folder: displayPath(path, home: home))
+        guard case let .refused(origin, place) = walk(url.path, home: (homePath, realHome)) else { return nil }
+        let link = displayPath("/" + url.path.split(separator: "/").prefix(origin + 1).joined(separator: "/"), home: home)
+        switch place {
+        case .protected(let folder):
+            return "\(link) links into ~/\(folder), which macOS protects. Change it in Settings on this Mac."
+        case .outside:
+            return "\(link) links outside your home folder. Change it in Settings on this Mac."
         }
     }
 
@@ -57,50 +50,51 @@ nonisolated enum LinkedFileRule {
         return "~" + path.dropFirst(homePath.count)
     }
 
-    private static func text(link: String, folder: String) -> String {
-        "\(link) links into \(folder), which macOS protects. Change it in Settings on this Mac."
-    }
-
-    /// "~/Documents" for a path in a protected folder, else the path where the walk left the home folder.
-    private static func folderName(_ candidate: String, realHome: String, home: URL) -> String {
-        if let folder = protectedFolder(of: candidate, realHome: realHome) {
-            return "~/" + folder
-        }
-        return displayPath(candidate, home: home)
-    }
-
-    private static func protectedFolder(of path: String, realHome: String) -> String? {
-        protectedFolders.first { contains(realHome + "/" + $0, path) }
-    }
-
-    /// `path` is `root` or inside it. Without regard to case: the Mac's volumes usually ignore it, so a link spelling
-    /// `~/DOCUMENTS` reaches `~/Documents`.
-    private static func contains(_ root: String, _ path: String) -> Bool {
-        let root = root.lowercased()
-        let path = path.lowercased()
-        return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
+    private enum Place {
+        /// One of `protectedFolders`.
+        case protected(String)
+        case outside
     }
 
     private enum Walk {
         /// Where the path really leads, every link replaced by its target.
         case reached(String)
-        /// `allows` refused `candidate`, reached from the path's component at `origin`.
-        case stopped(candidate: String, origin: Int)
-        case tooManyLinks
+        /// A link reached from the path's component at `origin` leads to `place`.
+        case refused(origin: Int, Place)
+    }
+
+    private enum Step {
+        /// `inTarget`: part of where a link in the home folder leads.
+        case component(String, origin: Int, inTarget: Bool)
+        /// Where a link in the home folder leads ends here.
+        case targetEnd(origin: Int)
     }
 
     /// Follows `path` one component at a time as macOS does, replacing each symbolic link by its target; a component
-    /// that does not exist is kept as it is, since a write would create it there. Each place is shown to `allows`
-    /// before it is looked at.
-    private static func walk(_ path: String, allows: (String) -> Bool) -> Walk {
+    /// that does not exist is kept as it is, since a write would create it there. With `home`, each place in the
+    /// target of a link in the home folder is checked before it is looked at, and so is where the target ends; the
+    /// system's own links above the home folder (`/var` → `/private/var`) are followed as they are.
+    private static func walk(_ path: String, home: (path: String, real: String)?) -> Walk {
         // A stack, last component first: a link's target goes on top. Each part remembers the path's component it came
         // from, to name the link the user knows.
-        var pending: [(name: String, origin: Int)] = path.split(separator: "/").enumerated().map { (String($0.element), $0.offset) }
-        pending.reverse()
+        var steps: [Step] = path.split(separator: "/").enumerated().map { .component(String($0.element), origin: $0.offset, inTarget: false) }
+        steps.reverse()
         var current = ""
         var links = 0
-        while let part = pending.popLast() {
-            switch part.name {
+        while let step = steps.popLast() {
+            let name: String
+            let origin: Int
+            let inTarget: Bool
+            switch step {
+            case let .targetEnd(origin):
+                if let home, !contains(home.real, current.isEmpty ? "/" : current) {
+                    return .refused(origin: origin, .outside)
+                }
+                continue
+            case let .component(part, partOrigin, partInTarget):
+                (name, origin, inTarget) = (part, partOrigin, partInTarget)
+            }
+            switch name {
             case "", ".":
                 continue
             case "..":
@@ -109,19 +103,44 @@ nonisolated enum LinkedFileRule {
             default:
                 break
             }
-            let candidate = current + "/" + part.name
-            guard allows(candidate) else { return .stopped(candidate: candidate, origin: part.origin) }
+            let candidate = current + "/" + name
+            if let home, inTarget, let place = refusedPlace(candidate, home: home) {
+                return .refused(origin: origin, place)
+            }
             guard let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: candidate) else {
                 current = candidate
                 continue
             }
             links += 1
-            guard links <= maxLinks else { return .tooManyLinks }
+            guard links <= maxLinks else { return .refused(origin: origin, .outside) }
             if destination.hasPrefix("/") {
                 current = ""
             }
-            pending += destination.split(separator: "/").map { (name: String($0), origin: part.origin) }.reversed()
+            let isHomeLink = home.map { contains($0.real, candidate) } ?? false
+            if isHomeLink {
+                steps.append(.targetEnd(origin: origin))
+            }
+            steps += destination.split(separator: "/")
+                .map { .component(String($0), origin: origin, inTarget: inTarget || isHomeLink) }
+                .reversed()
         }
         return .reached(current.isEmpty ? "/" : current)
+    }
+
+    /// A place in a link's target: in a protected folder, or out of the home folder other than on the way down to it.
+    private static func refusedPlace(_ candidate: String, home: (path: String, real: String)) -> Place? {
+        if contains(home.real, candidate) {
+            return protectedFolders.first { contains(home.real + "/" + $0, candidate) }.map(Place.protected)
+        }
+        // On the way down to the home folder, as its own path or as the system resolves it (`/var` → `/private/var`).
+        return contains(candidate, home.path) || contains(candidate, home.real) ? nil : .outside
+    }
+
+    /// `path` is `root` or inside it. Without regard to case: the Mac's volumes usually ignore it, so a link spelling
+    /// `~/DOCUMENTS` reaches `~/Documents`.
+    private static func contains(_ root: String, _ path: String) -> Bool {
+        let root = root.lowercased()
+        let path = path.lowercased()
+        return path == root || path.hasPrefix(root == "/" ? "/" : root + "/")
     }
 }

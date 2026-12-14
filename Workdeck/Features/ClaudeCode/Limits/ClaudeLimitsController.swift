@@ -175,8 +175,9 @@ final class ClaudeLimitsController {
     }
 
     /// Reads every instance's account again, as Settings → Instances does when it shows them.
-    func checkAccounts() {
-        for account in accounts {
+    /// Reads the accounts' files again, except the accounts labelled in `skipped`.
+    func checkAccounts(skipping skipped: Set<String> = []) {
+        for account in accounts where !skipped.contains(account.label) {
             account.store.checkAccount()
         }
     }

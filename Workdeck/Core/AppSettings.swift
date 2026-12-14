@@ -66,7 +66,10 @@ final class AppSettings {
         if enabled, status == .requiresApproval {
             return LoginItemText.needsApproval
         }
-        return failure.map(LoginItemText.refused)
+        if let failure {
+            return LoginItemText.refused(failure)
+        }
+        return enabled ? LoginItemText.didNotTurnOn : nil
     }
 
     /// Clamps to `thresholdRange` and rounds to the nearest `thresholdStep`.

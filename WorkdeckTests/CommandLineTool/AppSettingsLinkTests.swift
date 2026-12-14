@@ -95,6 +95,10 @@ struct AppSettingsLinkTests {
             instances: instances, index: ChatIndex(), launcher: terminal, liveSessions: { [] }, vscode: FakeVSCode(),
             vscodeWorkspaces: work.appending(path: "vscode"), tmux: tmux, defaults: defaults, now: { fixedNow })
         instances.onAdded = { claudeCode.instanceAdded($0) }
+        instances.onAccountsRefreshed = { skipped in
+            claudeCode.limits.checkAccounts(skipping: skipped)
+            claudeCode.refresh()
+        }
         instances.onRemoving = { claudeCode.instanceRemoving($0) }
         claudeCode.setInstances(instances.instances)
         claudeCode.start()
@@ -159,6 +163,25 @@ struct AppSettingsLinkTests {
             ],
             codexFound: true, codexHooks: ConnectionReport(connected: false, error: nil),
             version: "1.8.0", build: 142))
+    }
+
+    /// An account file that links into a protected folder is not read for the command: the account shows as not
+    /// signed in, and what the window read before stays the window's.
+    @Test func reportLeavesOutTheEmailOfALinkedAccountFile() async throws {
+        defaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        try write(#"{"oauthAccount":{"emailAddress":"secret@example.com"}}"#, to: "Documents/claude.json")
+        try link(".claude.json", to: home.appending(path: "Documents/claude.json").path)
+        try link(".claude-work/.claude.json", to: home.appending(path: "Documents/claude.json").path)
+        let parts = makeLink()
+        let report = await parts.link.report()
+        #expect(report.accounts.map(\.email) == [nil, nil])
+        #expect(parts.instances.accounts.isEmpty)
+
+        // Read by the window, which follows links: kept for the window, still left out of the report.
+        await parts.instances.refreshAccounts()
+        #expect(parts.instances.accounts["work"] == "secret@example.com")
+        #expect(await parts.link.report().accounts.map(\.email) == [nil, nil])
+        #expect(parts.instances.accounts["work"] == "secret@example.com")
     }
 
     @Test func reportNamesTheHelpersOtherStatesAndTheErrors() async {
@@ -450,6 +473,26 @@ struct AppSettingsLinkTests {
         #expect(zshrc == nil)
     }
 
+    /// An existing folder's account file is read once the account is in the list.
+    @Test func accountAddRefusesAnAccountFileLinkIntoDocuments() async throws {
+        try write(#"{"oauthAccount":{"emailAddress":"secret@example.com"}}"#, to: "Documents/claude.json")
+        try link(".claude-work/.claude.json", to: home.appending(path: "Documents/claude.json").path)
+        let parts = makeLink()
+        #expect(await parts.link.addAccount(named: "work")
+            == .failure(LinkRefusal(text: protected("~/.claude-work/.claude.json", "~/Documents"))))
+        #expect(parts.instances.instances.map(\.name) == ["main"])
+        #expect(parts.instances.accounts.isEmpty)
+    }
+
+    /// The window's Add sheet keeps its own message.
+    @Test func accountAddLeavesTheWindowsErrorAlone() async {
+        let parts = makeLink()
+        parts.instances.error = "The window's message."
+        #expect(await parts.link.addAccount(named: "Work") == .failure(LinkRefusal(text: InstanceNameError.invalidCharacters.message)))
+        #expect(await parts.link.addAccount(named: "work") == .success(nil))
+        #expect(parts.instances.error == "The window's message.")
+    }
+
     /// The alias goes into `~/.zshrc`, and its backup next to it: a link into a protected folder is refused too.
     @Test func accountAddRefusesAZshrcLinkIntoDocuments() async throws {
         try write("# mine\n", to: "Documents/zshrc")
@@ -510,6 +553,16 @@ struct AppSettingsLinkTests {
         let parts = makeLink()
         #expect(await parts.link.setDefaultAccount("main", forProject: "-Users-me-other") == LinkRefusal(text: AppSettingsLink.unknownProject))
         #expect(parts.chats.defaultAccounts.isEmpty)
+        #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
+    }
+
+    /// An account whose `projects` folder links into a protected folder is not listed for the command.
+    @Test func defaultAccountSkipsAnAccountWhoseProjectsLinkAway() async throws {
+        defaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        try write(#"{"type":"user","cwd":"/Users/me/api"}"# + "\n", to: "Documents/projects/-Users-me-api/c1.jsonl")
+        try link(".claude-work/projects", to: home.appending(path: "Documents/projects").path)
+        let parts = makeLink()
+        #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == LinkRefusal(text: AppSettingsLink.unknownProject))
         #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
     }
 

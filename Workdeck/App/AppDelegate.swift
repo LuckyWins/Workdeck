@@ -277,8 +277,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         recap.onOpenStatistics = { WindowOpener.shared.open(StatisticsWindow.id) }
         claudeCode.planLabels = { [unowned self] in instances.plans }
-        instances.onAccountsRefreshed = { [unowned self] in
-            claudeCode.limits.checkAccounts()
+        instances.onAccountsRefreshed = { [unowned self] skipped in
+            claudeCode.limits.checkAccounts(skipping: skipped)
             claudeCode.refresh()
         }
         claudeCode.limits.onAccountChanged = { [unowned self] in Task { await instances.refreshAccounts() } }

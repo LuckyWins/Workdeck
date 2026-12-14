@@ -10,8 +10,8 @@ final class ClaudeInstancesController {
     private(set) var accounts: [String: String] = [:]
     /// Plan labels ("Pro", "Team 5x") by instance name.
     private(set) var plans: [String: String] = [:]
-    /// The Claude Code tool shows plans next to each account's limits.
-    @ObservationIgnored var onAccountsRefreshed: (() -> Void)?
+    /// The Claude Code tool shows plans next to each account's limits; it gets the names that were not read.
+    @ObservationIgnored var onAccountsRefreshed: ((Set<String>) -> Void)?
     /// Notes about an instance's alias, e.g. an existing one that Workdeck left alone.
     private(set) var aliasNotes: [String: String] = [:]
     var error: String?
@@ -46,21 +46,30 @@ final class ClaudeInstancesController {
     }
 
     /// Creates the folder (an existing one is used as it is), adds the alias and the instance, then opens Terminal to
-    /// sign in unless the folder is signed in already or `signIn` is off (the command line signs in itself). Returns
-    /// whether the instance was added.
+    /// sign in unless the folder is signed in already. Returns whether the instance was added; why not is in `error`.
     @discardableResult
-    func add(named name: String, signIn: Bool = true) async -> Bool {
-        error = nil
+    func add(named name: String) async -> Bool {
+        error = addWithoutSignIn(named: name)
+        guard error == nil else { return false }
+        await refreshAccounts()
+        if accounts[name] == nil {
+            await signIn(.extra(named: name, home: home))
+        }
+        return true
+    }
+
+    /// The window's Add up to the sign-in, at once: the command line signs in itself and reads the accounts through
+    /// its own checks (CLI settings spec §5.4, §6.3). Reads no account, opens no Terminal and leaves `error` to the
+    /// window; `nil` once added, else why not.
+    func addWithoutSignIn(named name: String) -> String? {
         if let problem = store.validate(name) {
-            error = problem.message
-            return false
+            return problem.message
         }
         let instance = ClaudeInstance.extra(named: name, home: home)
         do {
             try FileManager.default.createDirectory(at: instance.directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         } catch {
-            self.error = "Could not create \(instance.displayPath(home: home)): \(error.localizedDescription)"
-            return false
+            return "Could not create \(instance.displayPath(home: home)): \(error.localizedDescription)"
         }
         do {
             if try aliasFile.add(instance) == .foreignAlias {
@@ -69,15 +78,15 @@ final class ClaudeInstancesController {
         } catch {
             aliasNotes[name] = "Could not update ~/.zshrc. Add this line yourself: \(ShellAliasFile.line(for: instance))"
         }
-        guard (try? store.add(name)) != nil else { return false }
+        do {
+            _ = try store.add(name)
+        } catch {
+            return error.message
+        }
         instances = store.instances
         onAdded?(instance)
         WorkdeckLog.chats.notice("Added instance \(name, privacy: .public)")
-        await refreshAccounts()
-        if signIn, accounts[name] == nil {
-            await self.signIn(instance)
-        }
-        return true
+        return nil
     }
 
     func signIn(_ instance: ClaudeInstance) async {
@@ -104,8 +113,10 @@ final class ClaudeInstancesController {
         WorkdeckLog.chats.notice("Removed instance \(instance.name, privacy: .public)")
     }
 
-    func refreshAccounts() async {
-        let instances = self.instances
+    /// Reads each instance's signed-in account off the main actor; the instances named in `skipped` are not read and
+    /// keep what was read before.
+    func refreshAccounts(skipping skipped: Set<String> = []) async {
+        let instances = self.instances.filter { !skipped.contains($0.name) }
         let found = await Task.detached {
             var found: [String: InstanceAccountReader.Account] = [:]
             for instance in instances {
@@ -113,9 +124,10 @@ final class ClaudeInstancesController {
             }
             return found
         }.value
-        accounts = found.compactMapValues(\.email)
-        plans = found.compactMapValues(\.plan)
-        onAccountsRefreshed?()
+        let kept = Set(self.instances.map(\.name)).intersection(skipped)
+        accounts = accounts.filter { kept.contains($0.key) }.merging(found.compactMapValues(\.email)) { _, new in new }
+        plans = plans.filter { kept.contains($0.key) }.merging(found.compactMapValues(\.plan)) { _, new in new }
+        onAccountsRefreshed?(skipped)
     }
 
 }

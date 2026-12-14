@@ -51,6 +51,18 @@ struct ChatIndexTests {
         #expect(chats[0].linkedInto == ["work"])
     }
 
+    /// The app link's scans never look where a linked transcript leads (CLI settings spec §6.3).
+    @Test func linkedTranscriptsCanBePassedOver() async throws {
+        let url = try chat("c1", in: main)
+        let folder = work.projectsDirectory.appending(path: "-p-A")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: folder.appending(path: "c1.jsonl"), withDestinationURL: url)
+        let chats = await ChatIndex().scan([main, work], resolvesLinks: false)
+        #expect(chats.map(\.id) == ["c1"])
+        #expect(chats[0].owner == "main")
+        #expect(chats[0].linkedInto.isEmpty)
+    }
+
     @Test func aHardLinkedPairIsOneChatOwnedByTheUnrecordedSide() async throws {
         let url = try chat("c1", in: main)
         let folder = work.projectsDirectory.appending(path: "-p-A")

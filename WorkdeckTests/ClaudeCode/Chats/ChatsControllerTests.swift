@@ -83,6 +83,20 @@ struct ChatsControllerTests {
         return session
     }
 
+    /// The app link's check (CLI settings spec §6.2): chats of any age, only in the named accounts, from the window's
+    /// list or a scan; the window's list stays as it was.
+    @Test func knowsProjectLooksOnlyInTheNamedAccounts() async throws {
+        try makeChat("c1", modified: fixedNow.addingTimeInterval(-90 * 86_400), in: "api", configFolder: ".claude-work")
+        let controller = await makeController(launcher: FakeTerminalLauncher())
+        #expect(await controller.knowsProject("-api", in: ["main", "work"]))
+        #expect(!(await controller.knowsProject("-api", in: ["main"])))
+        #expect(!(await controller.knowsProject("-other", in: ["main", "work"])))
+        // Not in the window's list yet: found by a scan.
+        try makeChat("c2", in: "web")
+        #expect(await controller.knowsProject("-web", in: ["main"]))
+        #expect(controller.chats.map(\.id) == ["c1"])
+    }
+
     @Test func continueLinksThenOpensTerminal() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()

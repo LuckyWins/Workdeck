@@ -85,8 +85,8 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
-    /// Project directory names found by `knowsProject`'s own scans.
-    @ObservationIgnored private var scannedProjects: Set<String> = []
+    /// Project directory names found by `knowsProject`'s own scans, by the instances scanned.
+    @ObservationIgnored private var scannedProjects: (instances: Set<String>, projects: Set<String>) = ([], [])
 
     init(
         instances: ClaudeInstancesController,
@@ -201,16 +201,20 @@ final class ChatsController {
         defaultAccounts[id] = name
     }
 
-    /// Whether any account has a chat in the project, of any age (CLI settings spec §6.2): the window's last list or
-    /// an earlier answer, else a scan of every chat, whose transcripts `ChatIndex` reads only once they changed. The
-    /// window's list is left as it is.
-    func knowsProject(_ directoryName: String) async -> Bool {
-        if scannedProjects.contains(directoryName) || chats.contains(where: { $0.projectDirectoryName == directoryName }) {
+    /// Whether one of the instances named `names` has a chat in the project, of any age (CLI settings spec §6.2): the
+    /// window's last list or an earlier answer for the same instances, else a scan of their chats, whose transcripts
+    /// `ChatIndex` reads only once they changed and whose symbolic links it passes over. The window's list is left as
+    /// it is.
+    func knowsProject(_ directoryName: String, in names: Set<String>) async -> Bool {
+        let isListed = chats.contains { chat in
+            chat.projectDirectoryName == directoryName && ([chat.owner] + chat.linkedInto).contains { names.contains($0) }
+        }
+        if isListed || (scannedProjects.instances == names && scannedProjects.projects.contains(directoryName)) {
             return true
         }
-        let scanned = await index.scan(instances.instances, links: linkStore.links)
-        scannedProjects = Set(scanned.map(\.projectDirectoryName))
-        return scannedProjects.contains(directoryName)
+        let scanned = await index.scan(instances.instances.filter { names.contains($0.name) }, links: linkStore.links, resolvesLinks: false)
+        scannedProjects = (names, Set(scanned.map(\.projectDirectoryName)))
+        return scannedProjects.projects.contains(directoryName)
     }
 
     /// Where a new chat in the project starts: the working directory of its newest chat with one, while it exists.
