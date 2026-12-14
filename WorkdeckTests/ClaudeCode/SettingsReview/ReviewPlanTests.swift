@@ -108,7 +108,7 @@ import Testing
             #expect(controller.isConnected)
             #expect(settings.isEnabled)
             #expect(settings.connectedAt == fixedNow)
-            // The command line's write changed the file, so the window's diff is out of date.
+            // A different change to the same file meanwhile: the window's diff is out of date.
             mainConnector.plan = sampleChange("main", after: ReviewPlanTests.changedAfter)
             controller.confirmReview()
             #expect(try #require(controller.review).changedSinceShown)
@@ -218,7 +218,7 @@ import Testing
             #expect(mainHooks.reviewedConnects == [sampleChange("main")])
             #expect(controller.isHooksConnected)
             #expect(settings.isEnabled)
-            // The command line's write changed the file, so the window's diff is out of date.
+            // A different change to the same file meanwhile: the window's diff is out of date.
             mainHooks.plan = sampleChange("main", after: ReviewPlanTests.changedAfter)
             controller.confirmHooksReview()
             #expect(try #require(controller.hooksReview).changedSinceShown)
@@ -314,7 +314,7 @@ import Testing
             #expect(controller.hooksReview == shown)
             #expect(hooks.reviewedConnects == [sampleChange("codex")])
             #expect(controller.isHooksConnected)
-            // The command line's write changed the file, so the window's diff is out of date.
+            // A different change to the same file meanwhile: the window's diff is out of date.
             hooks.plan = sampleChange("codex", after: ReviewPlanTests.changedAfter)
             controller.confirmHooksReview()
             #expect(try #require(controller.hooksReview).changedSinceShown)

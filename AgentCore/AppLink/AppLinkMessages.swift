@@ -54,11 +54,6 @@ nonisolated enum LinkReviewKind: String, Codable, Equatable, Sendable, CaseItera
     case codexHooks = "codex-hooks"
 }
 
-nonisolated enum LinkReviewAction: String, Codable, Equatable, Sendable, CaseIterable {
-    case connect
-    case disconnect
-}
-
 /// One request with its fields, as sent: `{"request":"<name>", …fields}`, the fields left out when `nil`. Anything
 /// that does not decode into it, an unknown name or a value of another type, is not a request.
 nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
@@ -66,7 +61,7 @@ nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
     var setting: LinkSetting?
     var value: LinkValue?
     var kind: LinkReviewKind?
-    var action: LinkReviewAction?
+    var action: SettingsReviewAction?
     var digest: String?
     var name: String?
     var project: String?
@@ -77,7 +72,7 @@ nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
         setting: LinkSetting? = nil,
         value: LinkValue? = nil,
         kind: LinkReviewKind? = nil,
-        action: LinkReviewAction? = nil,
+        action: SettingsReviewAction? = nil,
         digest: String? = nil,
         name: String? = nil,
         project: String? = nil,

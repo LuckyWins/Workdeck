@@ -10,7 +10,7 @@ struct AppLinkMessagesTests {
         ])
         #expect(LinkSetting.allCases.map(\.rawValue) == ["launch-at-login", "battery-floor", "fetch-usage", "tmux-chats"])
         #expect(LinkReviewKind.allCases.map(\.rawValue) == ["status-line", "claude-hooks", "codex-hooks"])
-        #expect(LinkReviewAction.allCases.map(\.rawValue) == ["connect", "disconnect"])
+        #expect(SettingsReviewAction.allCases.map(\.rawValue) == ["connect", "disconnect"])
     }
 
     @Test func aCallEncodesWithoutNils() throws {

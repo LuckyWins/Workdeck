@@ -1,11 +1,5 @@
 import Foundation
 
-/// What a settings review writes: Connect or Disconnect.
-nonisolated enum SettingsReviewAction: Equatable, Sendable {
-    case connect
-    case disconnect
-}
-
 /// User-facing strings of the settings review (settings diff spec §3) that the command line shows too (CLI settings
 /// spec §5.3); the ones that need the window's review are in `SettingsReviewText+App.swift`.
 nonisolated enum SettingsReviewText {
