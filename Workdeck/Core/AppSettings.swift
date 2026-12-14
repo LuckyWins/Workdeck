@@ -69,7 +69,7 @@ final class AppSettings {
         if let failure {
             return LoginItemText.refused(failure)
         }
-        return enabled ? LoginItemText.didNotTurnOn : nil
+        return enabled ? LoginItemText.didNotTurnOn : LoginItemText.didNotTurnOff
     }
 
     /// Clamps to `thresholdRange` and rounds to the nearest `thresholdStep`.

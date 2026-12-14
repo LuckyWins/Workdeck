@@ -49,8 +49,8 @@ final class AppSettingsLink: SettingsControlling {
 
     func report() async -> SettingsReport {
         // The emails, as the Instances section reads them when it appears; an account file the rule refuses is not
-        // read, and its account shows as not signed in.
-        let unread = Set(instances.instances.filter { LinkedFileRule.refusal(for: $0.accountFile, home: home) != nil }.map(\.name))
+        // read, here or by the refreshes this one starts, and its account shows as not signed in.
+        let unread = unreadAccounts()
         await instances.refreshAccounts(skipping: unread)
         return SettingsReport(
             launchAtLogin: settings.launchAtLogin,
@@ -74,6 +74,11 @@ final class AppSettingsLink: SettingsControlling {
             version: version,
             build: build
         )
+    }
+
+    /// The accounts whose account file the rule refuses, by name.
+    private func unreadAccounts() -> Set<String> {
+        Set(instances.instances.filter { LinkedFileRule.refusal(for: $0.accountFile, home: home) != nil }.map(\.name))
     }
 
     /// The Helper row's four states.
@@ -205,7 +210,8 @@ final class AppSettingsLink: SettingsControlling {
             ?? firstRefusal([instance.directory.appending(path: "settings.json"), instance.accountFile, instances.aliasFileURL]) {
             return .failure(LinkRefusal(text: refusal))
         }
-        if let problem = instances.addWithoutSignIn(named: name) {
+        // The Claude Code tool takes the account in meanwhile: a move it notices must not read a refused file.
+        if let problem = claudeCode.limits.skippingAccounts(unreadAccounts(), { instances.addWithoutSignIn(named: name) }) {
             return .failure(LinkRefusal(text: problem))
         }
         return .success(instances.aliasNotes[name])

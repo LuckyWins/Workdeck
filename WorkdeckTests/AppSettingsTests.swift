@@ -89,6 +89,15 @@ struct AppSettingsTests {
         #expect(!settings.launchAtLogin)
     }
 
+    @Test func unregisteringThatLeavesItOnSaysSo() {
+        let item = FakeLoginItem()
+        item.status = .enabled
+        item.statusAfterUnregister = .enabled
+        let settings = AppSettings(defaults: makeDefaults(), loginItem: item)
+        #expect(settings.setLaunchAtLogin(false) == "macOS didn't turn it off.")
+        #expect(settings.launchAtLogin)
+    }
+
     @Test func turningOffAnItemThatIsOffIsNoRefusal() {
         let item = FakeLoginItem()
         item.error = NSError(domain: "SMAppServiceErrorDomain", code: 1)

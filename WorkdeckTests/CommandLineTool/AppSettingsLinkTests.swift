@@ -23,6 +23,8 @@ struct AppSettingsLinkTests {
     let codexWatcher = FakeSessionsWatcher()
     let terminal = FakeTerminalLauncher()
     let tmux = FakeWorkdeckTmux()
+    /// The refresh a noticed move to another account starts, as `AppDelegate` wires it.
+    let followOn = Box<Task<Void, Never>?>(nil)
 
     struct Parts {
         let link: AppSettingsLink
@@ -98,6 +100,11 @@ struct AppSettingsLinkTests {
         instances.onAccountsRefreshed = { skipped in
             claudeCode.limits.checkAccounts(skipping: skipped)
             claudeCode.refresh()
+        }
+        // Weak, as `AppDelegate`'s `unowned self`: `instances` already holds the Claude Code tool through `onAdded`,
+        // and a cycle would keep every test's watchers open.
+        claudeCode.limits.onAccountChanged = { [followOn, weak instances] skipped in
+            followOn.value = Task { await instances?.refreshAccounts(skipping: skipped) }
         }
         instances.onRemoving = { claudeCode.instanceRemoving($0) }
         claudeCode.setInstances(instances.instances)
@@ -182,6 +189,24 @@ struct AppSettingsLinkTests {
         #expect(parts.instances.accounts["work"] == "secret@example.com")
         #expect(await parts.link.report().accounts.map(\.email) == [nil, nil])
         #expect(parts.instances.accounts["work"] == "secret@example.com")
+    }
+
+    /// Reading the accounts may notice a move to another account, which starts a refresh of its own: that one skips
+    /// the refused account file too.
+    @Test func aFollowOnRefreshSkipsTheRefusedAccountFile() async throws {
+        defaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        let mainFile = home.appending(path: ".claude.json")
+        writeAccountFile("A", to: mainFile)
+        try write(#"{"oauthAccount":{"emailAddress":"secret@example.com"}}"#, to: "Documents/claude.json")
+        try link(".claude-work/.claude.json", to: home.appending(path: "Documents/claude.json").path)
+        let parts = makeLink()
+        writeAccountFile("B", to: mainFile)
+
+        _ = await parts.link.report()
+        let refresh = try #require(followOn.value)
+        await refresh.value
+        #expect(parts.instances.accounts["main"] == "x@example.com")
+        #expect(parts.instances.accounts["work"] == nil)
     }
 
     @Test func reportNamesTheHelpersOtherStatesAndTheErrors() async {

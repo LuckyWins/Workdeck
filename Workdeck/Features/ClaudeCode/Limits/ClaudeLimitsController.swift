@@ -15,8 +15,11 @@ final class ClaudeLimitsController {
 
     /// Limits data or their settings changed; the composer redraws.
     @ObservationIgnored var onChange: (() -> Void)?
-    /// An instance was found signed in to another account; its labels need reading again.
-    @ObservationIgnored var onAccountChanged: (() -> Void)?
+    /// An instance was found signed in to another account; its labels need reading again, except the accounts held
+    /// back meanwhile (the app link's, CLI settings spec §6.3), which the refresh it starts skips too.
+    @ObservationIgnored var onAccountChanged: ((Set<String>) -> Void)?
+    /// Accounts whose files are not read while `skippingAccounts` runs, by label.
+    @ObservationIgnored private var heldBack: Set<String> = []
     /// The screen became active (unlocked, displays awake) or not.
 
     @ObservationIgnored private let activity: any SessionActivityMonitoring
@@ -174,12 +177,23 @@ final class ClaudeLimitsController {
         }
     }
 
-    /// Reads every instance's account again, as Settings → Instances does when it shows them.
-    /// Reads the accounts' files again, except the accounts labelled in `skipped`.
+    /// Reads every instance's account again, as Settings → Instances does when it shows them, except the accounts
+    /// labelled in `skipped` or held back.
     func checkAccounts(skipping skipped: Set<String> = []) {
-        for account in accounts where !skipped.contains(account.label) {
-            account.store.checkAccount()
+        skippingAccounts(skipped) {
+            for account in accounts where !heldBack.contains(account.label) {
+                account.store.checkAccount()
+            }
         }
+    }
+
+    /// Runs `work` with the accounts labelled in `names` held back: `checkAccounts` skips them, and a move to another
+    /// account noticed meanwhile hands them on with `onAccountChanged`.
+    func skippingAccounts<Value>(_ names: Set<String>, _ work: () -> Value) -> Value {
+        let previous = heldBack
+        heldBack.formUnion(names)
+        defer { heldBack = previous }
+        return work()
     }
 
     /// A Settings control changed something the notch shows.
@@ -373,7 +387,10 @@ final class ClaudeLimitsController {
     private func begin(_ account: AccountLimits) {
         account.start(
             onChange: { [weak self] in self?.onChange?() },
-            onAccountChange: { [weak self] in self?.onAccountChanged?() }
+            onAccountChange: { [weak self] in
+                guard let self else { return }
+                onAccountChanged?(heldBack)
+            }
         )
         account.poller.setPaused(!activity.isActive)
         if settings.fetchFromAPI {

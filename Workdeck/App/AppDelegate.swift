@@ -281,7 +281,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             claudeCode.limits.checkAccounts(skipping: skipped)
             claudeCode.refresh()
         }
-        claudeCode.limits.onAccountChanged = { [unowned self] in Task { await instances.refreshAccounts() } }
+        // Accounts the app link holds back stay unread by the refresh a noticed move starts (CLI settings spec §6.3).
+        claudeCode.limits.onAccountChanged = { [unowned self] skipped in Task { await instances.refreshAccounts(skipping: skipped) } }
         Task { await instances.refreshAccounts() }
         claudeCode.setInstances(instances.instances)
         claudeCode.start()

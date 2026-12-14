@@ -120,7 +120,7 @@ The CLI spec's general rules hold (§5 there): inline frame, ↑↓ move, ⏎ ac
 
 - **Launch at login, Run Terminal chats in tmux:** ⏎ flips the switch at once; no question.
 - **Fetch usage from Anthropic (unofficial):** turning it off is at once. Turning it on first shows the window's text next to that switch (terms of service, the Keychain token) in a numbered box, `1. Turn on` / `2. Cancel` **(my call: the window always shows that text beside the switch, so the CLI shows it before the switch turns on)**.
-- **Launch at login refused:** the app answers with a text, shown under the row **(my call: the app has no text for it today)**: when macOS wants approval (`SMAppService.Status.requiresApproval`), `Approve Workdeck in System Settings › General › Login Items on this Mac.`; when registering throws, `macOS didn't allow it: <the error's description>.` The window's own row is unchanged.
+- **Launch at login refused:** the app answers with a text, shown under the row **(my call: the app has no text for it today)**: when macOS wants approval (`SMAppService.Status.requiresApproval`), `Approve Workdeck in System Settings › General › Login Items on this Mac.`; when registering or unregistering throws, `macOS didn't allow it: <the error's description>.`; when it returns without an error and the switch is still not as asked, `macOS didn't turn it on.` or `macOS didn't turn it off.` The window's own row is unchanged.
 - **Run Terminal chats in tmux without tmux:** the row is dimmed with `Needs tmux: brew install tmux`, and ⏎ does nothing, as the disabled switch in the window.
 - **Closed-Lid Mode: turn off below:** ⏎ opens a numbered box with the window's values (`10%` … `50%`), the current one marked; ⏎ picks, Esc keeps it.
 

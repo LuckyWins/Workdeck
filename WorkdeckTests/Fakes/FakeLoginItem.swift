@@ -8,6 +8,8 @@ final class FakeLoginItem: LoginItemControlling {
     var status: SMAppService.Status = .notRegistered
     /// The status `register()` leaves, also when it throws.
     var statusAfterRegister: SMAppService.Status = .enabled
+    /// The status `unregister()` leaves when it does not throw.
+    var statusAfterUnregister: SMAppService.Status = .notRegistered
     /// Thrown by `register()` and `unregister()`.
     var error: (any Error)?
     private(set) var registers = 0
@@ -22,6 +24,6 @@ final class FakeLoginItem: LoginItemControlling {
     func unregister() throws {
         unregisters += 1
         if let error { throw error }
-        status = .notRegistered
+        status = statusAfterUnregister
     }
 }

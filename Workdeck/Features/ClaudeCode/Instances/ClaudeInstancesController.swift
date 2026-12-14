@@ -59,8 +59,9 @@ final class ClaudeInstancesController {
     }
 
     /// The window's Add up to the sign-in, at once: the command line signs in itself and reads the accounts through
-    /// its own checks (CLI settings spec §5.4, §6.3). Reads no account, opens no Terminal and leaves `error` to the
-    /// window; `nil` once added, else why not.
+    /// its own checks (CLI settings spec §5.4, §6.3). Opens no Terminal, leaves `error` to the window and reads no
+    /// account itself, though `onAdded` lets the Claude Code tool read the new account's `.claude.json` (the app link
+    /// checks it first); `nil` once added, else why not.
     func addWithoutSignIn(named name: String) -> String? {
         if let problem = store.validate(name) {
             return problem.message
