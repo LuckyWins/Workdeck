@@ -188,21 +188,11 @@ final class ClaudeSessionsController {
     }
 
     func reviewHooksConnect() {
-        hooksReview = makeHooksReview(.connect)
-        if hooksReview == nil {
-            // Nothing to write: the file may already hold Workdeck's hooks, put there outside Workdeck.
-            hooksStatus = hooksConnector.status
-        }
-        onChange?()
+        openHooksReview(.connect)
     }
 
     func reviewHooksDisconnect() {
-        hooksReview = makeHooksReview(.disconnect)
-        if hooksReview == nil {
-            // Nothing to write: Workdeck's hooks are already gone; disconnecting still updates the state.
-            disconnectHooks()
-        }
-        onChange?()
+        openHooksReview(.disconnect)
     }
 
     func cancelHooksReview() {
@@ -220,14 +210,13 @@ final class ClaudeSessionsController {
             return
         }
         hooksReview = nil
-        switch shown.action {
-        case .connect: connectHooks(reviewed: shown.changes)
-        case .disconnect: disconnectHooks(reviewed: shown.changes)
-        }
+        applyReview(shown.action, reviewed: shown.changes)
     }
 
-    /// Main and the extra instances the action would change, as `connectHooks()` and `disconnectHooks()` pick them.
-    private func makeHooksReview(_ action: SettingsReviewAction) -> SettingsReview? {
+    /// What the action would write for main and the extra instances, as `connectHooks()` and `disconnectHooks()` pick
+    /// them. Never opens, replaces or closes the window's `hooksReview`; a planning error shows where the window
+    /// shows it.
+    func planReview(_ action: SettingsReviewAction) -> ReviewPlan {
         var changes: [SettingsChange] = []
         do {
             if let change = try action == .connect ? hooksConnector.plannedConnect() : hooksConnector.plannedDisconnect() {
@@ -240,7 +229,7 @@ final class ClaudeSessionsController {
             // Main's file must be fixed before connecting; disconnecting still reviews the others, as
             // `disconnectHooks()` goes on with them.
             if action == .connect {
-                return nil
+                return .failed(error.localizedDescription)
             }
         }
         for name in extraConnectors.keys {
@@ -257,7 +246,47 @@ final class ClaudeSessionsController {
                 instanceHooks[name] = InstanceHooks(status: entry.connector.status, error: message(for: error, directory: entry.directory))
             }
         }
-        return changes.isEmpty ? nil : SettingsReview(kind: .hooks, action: action, changes: SettingsReview.ordered(changes))
+        return changes.isEmpty ? .nothingToWrite : .changes(SettingsReview.ordered(changes))
+    }
+
+    /// What the window does when a plan has nothing to write (or could not be planned).
+    func settleNothingToWrite(_ action: SettingsReviewAction) {
+        switch action {
+        case .connect:
+            // The file may already hold Workdeck's hooks, put there outside Workdeck.
+            hooksStatus = hooksConnector.status
+        case .disconnect:
+            // Workdeck's hooks are already gone; disconnecting still updates the state.
+            disconnectHooks()
+        }
+        onChange?()
+    }
+
+    /// Writes a confirmed plan: only the reviewed files, each only if it is still as reviewed.
+    func applyReview(_ action: SettingsReviewAction, reviewed: [SettingsChange]) {
+        switch action {
+        case .connect: connectHooks(reviewed: reviewed)
+        case .disconnect: disconnectHooks(reviewed: reviewed)
+        }
+    }
+
+    /// Every file `planReview` may read, for either action.
+    var reviewFiles: [URL] {
+        hooksConnector.reviewFiles + extraConnectors.keys.sorted().flatMap { extraConnectors[$0]?.connector.reviewFiles ?? [] }
+    }
+
+    private func openHooksReview(_ action: SettingsReviewAction) {
+        hooksReview = makeHooksReview(action)
+        if hooksReview == nil {
+            settleNothingToWrite(action)
+        } else {
+            onChange?()
+        }
+    }
+
+    private func makeHooksReview(_ action: SettingsReviewAction) -> SettingsReview? {
+        guard case let .changes(changes) = planReview(action) else { return nil }
+        return SettingsReview(kind: .hooks, action: action, changes: changes)
     }
 
     private func message(for error: any Error, directory: URL) -> String {

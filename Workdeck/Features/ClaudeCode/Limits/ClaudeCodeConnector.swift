@@ -36,6 +36,8 @@ protocol ClaudeCodeConnecting {
     /// What `connect()` / `disconnect()` would write, without writing; `nil` when nothing would change.
     func plannedConnect() throws -> SettingsChange?
     func plannedDisconnect() throws -> SettingsChange?
+    /// Every file planning reads.
+    var reviewFiles: [URL] { get }
 }
 
 extension ClaudeCodeConnecting {
@@ -93,6 +95,11 @@ struct ClaudeCodeConnector: ClaudeCodeConnecting {
 
     var backupPath: String {
         backupURL.path
+    }
+
+    /// The settings, and the user's own status line that disconnecting puts back.
+    var reviewFiles: [URL] {
+        [settingsURL, configURL]
     }
 
     var canConnect: Bool {

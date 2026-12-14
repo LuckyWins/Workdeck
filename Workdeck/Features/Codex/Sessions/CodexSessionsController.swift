@@ -74,19 +74,11 @@ final class CodexSessionsController {
     }
 
     func reviewHooksConnect() {
-        hooksReview = makeReview(.connect)
-        if hooksReview == nil {
-            hooksStatus = hooksConnector.status
-        }
-        onChange?()
+        openReview(.connect)
     }
 
     func reviewHooksDisconnect() {
-        hooksReview = makeReview(.disconnect)
-        if hooksReview == nil {
-            disconnect(reviewed: nil)
-        }
-        onChange?()
+        openReview(.disconnect)
     }
 
     func cancelHooksReview() {
@@ -104,10 +96,45 @@ final class CodexSessionsController {
             return
         }
         hooksReview = nil
-        switch shown.action {
-        case .connect: connect(reviewed: shown.changes.first)
-        case .disconnect: disconnect(reviewed: shown.changes.first)
+        applyReview(shown.action, reviewed: shown.changes)
+    }
+
+    /// What the action would write to Codex's `hooks.json`. Never opens, replaces or closes the window's
+    /// `hooksReview`; a planning error shows where the window shows it.
+    func planReview(_ action: SettingsReviewAction) -> ReviewPlan {
+        do {
+            let change = try action == .connect ? hooksConnector.plannedConnect() : hooksConnector.plannedDisconnect()
+            hooksError = nil
+            return change.map { .changes([$0]) } ?? .nothingToWrite
+        } catch {
+            hooksError = error.localizedDescription
+            // The file must be fixed before connecting; disconnecting still runs, as in the window, and reports it.
+            return action == .connect ? .failed(error.localizedDescription) : .nothingToWrite
         }
+    }
+
+    /// What the window does when a plan has nothing to write (or could not be planned).
+    func settleNothingToWrite(_ action: SettingsReviewAction) {
+        switch action {
+        case .connect: hooksStatus = hooksConnector.status
+        case .disconnect: disconnect(reviewed: nil)
+        }
+        onChange?()
+    }
+
+    /// Writes a confirmed plan, only if the file is still as reviewed.
+    func applyReview(_ action: SettingsReviewAction, reviewed: [SettingsChange]) {
+        // Without a reviewed change the connector would write unreviewed.
+        guard let change = reviewed.first else { return }
+        switch action {
+        case .connect: connect(reviewed: change)
+        case .disconnect: disconnect(reviewed: change)
+        }
+    }
+
+    /// Every file `planReview` may read.
+    var reviewFiles: [URL] {
+        hooksConnector.reviewFiles
     }
 
     func activateSession(id: String) {
@@ -174,15 +201,18 @@ final class CodexSessionsController {
         listedSessions = isHooksConnected ? store.sessions : []
     }
 
-    private func makeReview(_ action: SettingsReviewAction) -> SettingsReview? {
-        do {
-            let change = try action == .connect ? hooksConnector.plannedConnect() : hooksConnector.plannedDisconnect()
-            hooksError = nil
-            return change.map { SettingsReview(kind: .hooks, action: action, changes: [$0]) }
-        } catch {
-            hooksError = error.localizedDescription
-            return nil
+    private func openReview(_ action: SettingsReviewAction) {
+        hooksReview = makeReview(action)
+        if hooksReview == nil {
+            settleNothingToWrite(action)
+        } else {
+            onChange?()
         }
+    }
+
+    private func makeReview(_ action: SettingsReviewAction) -> SettingsReview? {
+        guard case let .changes(changes) = planReview(action) else { return nil }
+        return SettingsReview(kind: .hooks, action: action, changes: changes)
     }
 
     /// New session data: announce transitions, then redraw.

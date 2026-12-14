@@ -1,8 +1,7 @@
 import Foundation
 
-/// User-facing strings of the settings review (settings diff spec §3).
-nonisolated enum SettingsReviewText {
-    static let reformatted = "Workdeck also sorts the keys and re-indents this file."
+/// The settings review texts that need the window's review.
+nonisolated extension SettingsReviewText {
     /// For an error raised outside a review, where the file is not at hand.
     static let fileChangedSinceShown = "The file changed since this preview. Review the new changes."
 
@@ -11,29 +10,12 @@ nonisolated enum SettingsReviewText {
     }
 
     static func changedSinceShown(for review: SettingsReview) -> String {
-        "\(fileName(review)) changed since this preview. Review the new changes."
+        changedSinceShown(fileName: fileName(review))
     }
 
     /// `settings.json` for Claude Code, `hooks.json` for Codex.
     private static func fileName(_ review: SettingsReview) -> String {
         review.changes.first?.url.lastPathComponent ?? "settings.json"
-    }
-    static let tooLarge = "File too large to preview"
-
-    static func unchanged(_ count: Int) -> String {
-        count == 1 ? "⋯ 1 unchanged line" : "⋯ \(count) unchanged lines"
-    }
-
-    static func prefix(_ kind: DiffLineKind) -> String {
-        switch kind {
-        case .context: "  "
-        case .removed: "- "
-        case .added: "+ "
-        }
-    }
-
-    static func confirmTitle(_ action: SettingsReviewAction) -> String {
-        action == .connect ? "Connect" : "Disconnect"
     }
 
     static func explanation(for review: SettingsReview) -> String? {

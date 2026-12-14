@@ -1,18 +1,19 @@
 import Foundation
 
-nonisolated enum DiffLineKind: Equatable, Sendable {
+nonisolated enum DiffLineKind: String, Codable, Equatable, Sendable {
     case context
     case removed
     case added
 }
 
-nonisolated struct DiffLine: Equatable, Sendable {
+nonisolated struct DiffLine: Codable, Equatable, Sendable {
     var kind: DiffLineKind
     var text: String
 }
 
-/// A run of shown lines, or unchanged lines folded away.
-nonisolated enum DiffBlock: Equatable, Sendable {
+/// A run of shown lines, or unchanged lines folded away. `Codable`: the app link carries the window's blocks to the
+/// command line.
+nonisolated enum DiffBlock: Codable, Equatable, Sendable {
     case lines([DiffLine])
     case unchanged(Int)
 }
