@@ -4,12 +4,12 @@ import Foundation
 nonisolated enum HelpScreen {
     static let keys: [(key: String, words: String)] = [
         ("↑ ↓", "move"),
-        ("pgup pgdn", "move a page (Chats, New chat, Limits, Help)"),
+        ("pgup pgdn", "move a page (Chats, New chat, Limits, Help, a diff)"),
         ("⏎", "open or act"),
         ("esc", "go back, or clear the filter"),
         ("tab", "pick the account"),
         ("⇧tab", "cycle the account filter (Chats)"),
-        ("→", "a chat's actions (Chats)"),
+        ("→", "a chat's or a project's actions (Chats)"),
         ("ctrl-a", "last 30 days or all (Chats)"),
         ("/", "commands"),
         ("1 2 3", "pick a choice in a question"),
