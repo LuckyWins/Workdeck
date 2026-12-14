@@ -73,6 +73,7 @@ final class InteractiveLoop {
         let now = ContinuousClock.now
         loaded = (now, now, now)
         self.lidRead = lidRead ?? { [effects] in await effects.lidView() }
+        effects.showWhileWaiting = { [weak self] line in self?.showWhileWaiting(line) }
     }
 
     /// Shows the view until it quits, then erases it and gives the terminal back as it was; returns the exit code.
@@ -406,6 +407,14 @@ final class InteractiveLoop {
             }
             redraw()
         }
+    }
+
+    /// A line from the effect that runs, such as the app being started for its request: drawn over the notice drawn
+    /// before it, until the effect's own state replaces it.
+    private func showWhileWaiting(_ line: StyledLine) {
+        guard isRunningEffect, !isFinished else { return }
+        state.message = line
+        redraw()
     }
 
     /// The app is being started for `/settings`: its screen says so until the answer.

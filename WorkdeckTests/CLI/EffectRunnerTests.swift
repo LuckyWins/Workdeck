@@ -1194,6 +1194,32 @@ struct EffectRunnerTests {
         #expect(state.message == StyledLine(CLISettings.olderApp, .error))
     }
 
+    /// While the app is started for a settings request, the view says so over the request's notice (settings spec
+    /// §5.7): from the Default Account picker, which may be the first to need the app, and from `/settings`.
+    @Test func aSettingsRequestSaysWhenItStartsTheApp() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        link.answer = .success(AppLinkResponse(settings: accountsReport()))
+        let effects: [InteractiveEffect] = [
+            .setDefaultAccount(project: "-project", account: "work"), .setSetting(.fetchUsage, .bool(true)),
+            .review(.statusLine, .connect), .addAccount("team"), .removeAccount("work"),
+        ]
+        for effect in effects {
+            for startsApp in [true, false] {
+                link.startsApp = startsApp
+                let shown = LockedValue<[StyledLine]>([])
+                let runner = makeRunner()
+                runner.showWhileWaiting = { line in shown.value.append(line) }
+                var renderer = drawnRenderer()
+                await runner.perform(effect, state: &state, renderer: &renderer)
+                // The line is drawn from the main queue, as the real link starts the app on another one.
+                await withCheckedContinuation { continuation in DispatchQueue.main.async { continuation.resume() } }
+                #expect(shown.value == (startsApp ? [StyledLine(TmuxRunner.startingApp, .dim)] : []), "\(effect)")
+            }
+        }
+        #expect(TmuxRunner.startingApp == "Starting Workdeck on this Mac…")
+    }
+
     @Test func aTerminalThatStaysCookedEndsTheView() async throws {
         var state = await loadedState()
         terminal.refusesRawMode = true

@@ -288,6 +288,30 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// The Default Account picker may be the first to need the app: while it is started, the view says so over the
+    /// request's notice, and the line goes with the answer (settings spec §5.7).
+    @Test func theDefaultAccountSaysWhenItStartsTheApp() async throws {
+        _ = try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).add("work")
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
+        link.startsApp = true
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/chats\r")
+        await waitUntil { loop.state.screen == .chats }
+        // Up to the project's header, its actions, Default account…, then `work` (None, main, work).
+        send("\u{1B}[A\u{1B}[C\r3")
+        let call = AppLinkCall(request: .defaultAccount, project: "-project", account: "work")
+        await waitUntil { link.calls == [call] }
+        // The effect reads the chats again after the answer.
+        await idle(.milliseconds(300))
+        #expect(link.calls == [call])
+        #expect(terminal.writes.contains { $0.contains(TmuxRunner.startingApp) })
+        #expect(loop.state.message == nil)
+        #expect(loop.state.screen == .chats)
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// Sign In from `/settings` runs `claude` (here: no tmux at this Mac), then the view is on `/settings` again and
     /// asks the app, which has the email by then.
     @Test func aSignInComesBackToSettingsAndAsksAgain() async throws {

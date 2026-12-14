@@ -13,6 +13,9 @@ final class EffectRunner {
     private let dataSource: InteractiveDataSource
     private let appLink: any AppLinking
     private let updates: any UpdateScriptRunning
+    /// Draws a line in the view while an effect waits, over the notice drawn before it (the loop sets it); the
+    /// effect's own state replaces it when the effect ends.
+    var showWhileWaiting: @MainActor @Sendable (StyledLine) -> Void = { _ in }
 
     init(environment: CLIEnvironment, terminal: TerminalDevice, launcher: ClaudeLaunching, linkStore: ChatLinkStore,
          dataSource: InteractiveDataSource = InteractiveDataSource(), appLink: (any AppLinking)? = nil,
@@ -119,7 +122,7 @@ final class EffectRunner {
             state.data.settings = await appLink.settingsReport()
             return Outcome()
         case .setSetting(let setting, let value):
-            let (settings, refusal) = await appLink.set(setting, to: value)
+            let (settings, refusal) = await appLink.set(setting, to: value, starting: startingApp)
             state.data.settings = settings
             state.settingsNote = refusal.map { SettingsNote(row: SettingsRow(setting), text: $0) }
             // The notice drawn while it waited goes.
@@ -128,14 +131,14 @@ final class EffectRunner {
             let typedControlC = terminal.flushInput()
             return Outcome(dropsTypeAhead: true, quits: typedControlC)
         case .review(let kind, let action):
-            finishReview(await appLink.review(kind, action), kind: kind, replacing: false, state: &state)
+            finishReview(await appLink.review(kind, action, starting: startingApp), kind: kind, replacing: false, state: &state)
             return flushedAfterWaiting()
         case .applyReview(let review):
             finishReview(await appLink.apply(review), kind: review.kind, replacing: true, state: &state)
             return flushedAfterWaiting()
         case .addAccount(let name):
             state.isLaunching = false
-            let change = await appLink.addAccount(name)
+            let change = await appLink.addAccount(name, starting: startingApp)
             state.data.settings = change.settings
             // The notice drawn while it waited goes.
             state.message = nil
@@ -159,7 +162,7 @@ final class EffectRunner {
             state.message = nil
             (keepsTerminal, signedIn, refused, interrupted) = signIn(name, state: &state, renderer: &renderer)
         case .removeAccount(let name):
-            let change = await appLink.removeAccount(name)
+            let change = await appLink.removeAccount(name, starting: startingApp)
             state.data.settings = change.settings
             state.message = nil
             waited = true
@@ -172,7 +175,8 @@ final class EffectRunner {
                 state.settingsNote = nil
             }
         case .setDefaultAccount(let project, let account):
-            state.message = await appLink.setDefaultAccount(project: project, account: account).map { StyledLine($0, .error) }
+            state.message = await appLink.setDefaultAccount(project: project, account: account, starting: startingApp)
+                .map { StyledLine($0, .error) }
             waited = true
         case .checkUpdate:
             InteractiveModel.showUpdate(await updateDecision(), &state)
@@ -281,6 +285,17 @@ final class EffectRunner {
             }
         }
         return CLIUpdate.decide(check, installedVersion: environment.appVersion, installedBuild: environment.appBuild)
+    }
+
+    /// Said just before the app is started for a settings request, from whatever thread the link starts it on: the
+    /// line `Starting Workdeck on this Mac…` replaces the effect's notice until the answer (settings spec §5.7).
+    private var startingApp: @Sendable () -> Void {
+        let show = showWhileWaiting
+        return {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { show(StyledLine(TmuxRunner.startingApp, .dim)) }
+            }
+        }
     }
 
     /// Keys typed during the wait were meant for the old screen: replayed, a ⏎ could answer a question not yet seen.
