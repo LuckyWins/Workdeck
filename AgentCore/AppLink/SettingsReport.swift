@@ -18,6 +18,13 @@ nonisolated struct SettingsReport: Codable, Equatable, Sendable {
     var build: Int
 }
 
+/// Closed-Lid Mode's battery floor: the values the window's "Turn off below" picker and `/settings`'s box offer.
+nonisolated enum BatteryFloor {
+    static let range = 10...50
+    static let step = 5
+    static let options = Array(stride(from: range.lowerBound, through: range.upperBound, by: step))
+}
+
 nonisolated struct HelperReport: Codable, Equatable, Sendable {
     enum State: String, Codable, Equatable, Sendable {
         case approved

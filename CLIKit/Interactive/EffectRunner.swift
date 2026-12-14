@@ -96,6 +96,17 @@ final class EffectRunner {
             // Keys typed during the wait were meant for the old state: replayed, a ⏎ would flip the mode back.
             let typedControlC = terminal.flushInput()
             return Outcome(dropsTypeAhead: true, quits: typedControlC)
+        case .loadSettings:
+            // The app is only read: nothing else is reloaded.
+            state.data.settings = await appLink.settingsReport()
+            return Outcome()
+        case .setSetting(let setting, let value):
+            let (settings, refusal) = await appLink.set(setting, to: value)
+            state.data.settings = settings
+            state.settingsNote = refusal.map { SettingsNote(row: SettingsRow(setting), text: $0) }
+            // As for the lid: keys typed during the wait were meant for the old state, and a ⏎ would flip it back.
+            let typedControlC = terminal.flushInput()
+            return Outcome(dropsTypeAhead: true, quits: typedControlC)
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -116,6 +127,7 @@ final class EffectRunner {
         var loaded = await dataSource.load(environment)
         loaded.tmuxSessions = state.data.tmuxSessions
         loaded.lid = state.data.lid
+        loaded.settings = state.data.settings
         InteractiveModel.replaceData(loaded, &state)
         if ranClaude { InteractiveModel.returnHome(&state) }
         // Keys typed while the view waited for the app or tmux were meant for the chat, a second ⏎ among them: none
@@ -127,6 +139,12 @@ final class EffectRunner {
     /// Asks the app about Closed-Lid Mode, off the main actor when the link is the real one.
     func lidView() async -> LidView {
         await appLink.lidStatus()
+    }
+
+    /// Asks the app for its settings, starting it when it is not running; `starting` runs just before it is started,
+    /// from any thread.
+    func settingsLoad(starting: @escaping @Sendable () -> Void) async -> SettingsLoad {
+        await appLink.settingsReport(starting: starting)
     }
 
     /// The message line the view draws before running `effect`, when it may wait seconds for the app or tmux.

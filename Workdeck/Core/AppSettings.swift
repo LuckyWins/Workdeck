@@ -4,10 +4,10 @@ import ServiceManagement
 
 @Observable
 final class AppSettings {
-    static let thresholdRange = 10...50
-    static let thresholdStep = 5
+    static let thresholdRange = BatteryFloor.range
+    static let thresholdStep = BatteryFloor.step
     static let defaultThreshold = 20
-    static let thresholdOptions = Array(stride(from: thresholdRange.lowerBound, through: thresholdRange.upperBound, by: thresholdStep))
+    static let thresholdOptions = BatteryFloor.options
 
     private enum Keys {
         static let batteryThreshold = "batteryThreshold"

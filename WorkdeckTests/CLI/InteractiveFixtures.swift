@@ -81,6 +81,39 @@ enum InteractiveFixtures {
                         tmux: URL(filePath: "/opt/homebrew/bin/tmux"))
     }
 
+    /// Spec §5.1's `/settings`: launch at login on, 20 %, the helper approved, both Claude Code connections, fetch
+    /// usage off, tmux chats on, main and dev signed in, Codex found and its hooks not connected.
+    static func settingsReport(launchAtLogin: Bool = true, helper: HelperReport = HelperReport(state: .approved, message: nil),
+                               fetchUsage: Bool = false, tmuxChats: Bool = true, tmuxInstalled: Bool = true,
+                               accounts: [AccountReport]? = nil, codexFound: Bool = true) -> SettingsReport {
+        SettingsReport(
+            launchAtLogin: launchAtLogin,
+            batteryFloor: 20,
+            helper: helper,
+            statusLine: ConnectionReport(connected: true, error: nil),
+            claudeHooks: ConnectionReport(connected: true, error: nil),
+            fetchUsage: fetchUsage,
+            tmuxChats: tmuxChats,
+            tmuxInstalled: tmuxInstalled,
+            accounts: accounts ?? [
+                AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+                AccountReport(name: "dev", email: "dev@example.com", summary: "Limits ✓ · Sessions ✓", note: nil),
+            ],
+            codexFound: codexFound,
+            codexHooks: ConnectionReport(connected: false, error: nil),
+            version: "1.8.0",
+            build: 141
+        )
+    }
+
+    /// `/settings` over Home with `settings` answered.
+    static func settingsState(_ settings: SettingsLoad? = .report(settingsReport())) -> InteractiveState {
+        var state = InteractiveFixtures.state()
+        _ = InteractiveModel.runCommand("settings", &state)
+        state.data.settings = settings
+        return state
+    }
+
     /// Home on the newest chat, the working spinner on `✻`.
     static func state(_ data: InteractiveData = InteractiveFixtures.data()) -> InteractiveState {
         var state = InteractiveModel.initialState(data)

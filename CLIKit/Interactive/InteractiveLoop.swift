@@ -19,10 +19,11 @@ final class InteractiveLoop {
     private var isLoadingTmux = false
     private var isTmuxReloadPending = false
     private var isLoadingLid = false
+    private var isLoadingSettings = false
     private let lidPeriod: Duration
     private let lidRead: @MainActor () async -> LidView
-    /// Counts the effects run: an answer read before one changed the switch is stale and dropped.
-    private var lidGeneration = 0
+    /// Counts the effects run: an answer read before one changed the switch or a setting is stale and dropped.
+    private var effectGeneration = 0
     private var lidLoadedAt = ContinuousClock.now
     private let effects: EffectRunner
     private let colorMode: ColorMode
@@ -189,6 +190,10 @@ final class InteractiveLoop {
                     reloadLid()
                     continue
                 }
+                if effect == .loadSettings {
+                    reloadSettings()
+                    continue
+                }
                 // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read with ⏎
                 // and waiting for the rest of its sequence included. A Ctrl-C among them still quits.
                 if effect.runsClaude, dropTypeAhead() {
@@ -209,13 +214,15 @@ final class InteractiveLoop {
 
     private func run(_ effect: InteractiveEffect) async {
         isRunningEffect = true
-        lidGeneration += 1
+        effectGeneration += 1
         // The effect works on copies: other handlers may run while it waits, and must not see a half-changed state.
         var state = self.state
         var renderer = self.renderer
         let outcome = await effects.perform(effect, state: &state, renderer: &renderer)
         self.state = state
         self.renderer = renderer
+        // The settings' read may have ended meanwhile; its starting line goes with it.
+        if !isLoadingSettings { self.state.isStartingApp = false }
         // A resize while the effect reloaded the data was ignored: the height follows the terminal now.
         self.state.viewHeight = terminal.size.rows
         InteractiveModel.replaceData(self.state.data, &self.state)
@@ -333,17 +340,54 @@ final class InteractiveLoop {
         guard !isLoadingLid else { return }
         isLoadingLid = true
         lidLoadedAt = ContinuousClock.now
-        let generation = lidGeneration
+        let generation = effectGeneration
         Task {
             let view = await lidRead()
             isLoadingLid = false
             lidLoadedAt = ContinuousClock.now
-            guard !isRunningEffect, !isFinished, generation == lidGeneration, view != state.data.lid else { return }
+            guard !isRunningEffect, !isFinished, generation == effectGeneration, view != state.data.lid else { return }
             var data = state.data
             data.lid = view
             InteractiveModel.replaceData(data, &state)
             redraw()
         }
+    }
+
+    /// Asks the app for its settings off the main actor, one request at a time, starting the app when it is not running
+    /// (the screen says so meanwhile). The answer is dropped while an effect runs, after one ran since the request
+    /// started (it may have changed a setting and brought the settings itself; `/settings` opened again since asks
+    /// again), or once the view is finished.
+    private func reloadSettings() {
+        guard !isLoadingSettings else { return }
+        isLoadingSettings = true
+        let generation = effectGeneration
+        Task {
+            // Called where the link starts the app, a dispatch queue for the real one.
+            let load = await effects.settingsLoad {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { self.startingApp() }
+                }
+            }
+            isLoadingSettings = false
+            // An effect that runs clears the starting line itself once it ends (`run`).
+            guard !isRunningEffect, !isFinished else { return }
+            state.isStartingApp = false
+            if generation == effectGeneration {
+                var data = state.data
+                data.settings = load
+                InteractiveModel.replaceData(data, &state)
+            } else if state.data.settings == nil, state.screen == .settings {
+                reloadSettings()
+            }
+            redraw()
+        }
+    }
+
+    /// The app is being started for `/settings`: its screen says so until the answer.
+    private func startingApp() {
+        guard isLoadingSettings, !isFinished else { return }
+        state.isStartingApp = true
+        redraw()
     }
 
     private var isWorking: Bool {

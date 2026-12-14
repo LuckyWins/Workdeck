@@ -23,6 +23,65 @@ nonisolated enum Screen: Equatable, Sendable {
     case installTmux
     /// Continuing or starting a chat without tmux: run it in this terminal, install tmux first, or cancel.
     case runHere(RunHereQuestion)
+    /// `/settings`: Workdeck's settings and accounts, asked of the running app (settings spec §5.1).
+    case settings
+    /// The battery floor's values in a question box, the current one marked (settings spec §5.2).
+    case batteryFloor
+    /// The window's text beside Fetch usage, asked before it turns on (settings spec §5.2).
+    case fetchUsageWarning
+}
+
+/// A row of `/settings`, in the order drawn (settings spec §5.1). `helper` and `version` only show: ↑↓ skip them.
+nonisolated enum SettingsRow: Hashable, Sendable {
+    case launchAtLogin
+    case batteryFloor
+    case helper
+    case statusLine
+    case claudeHooks
+    case fetchUsage
+    case tmuxChats
+    /// An account by its instance name.
+    case account(String)
+    case addAccount
+    case codexHooks
+    case version
+
+    var isSelectable: Bool {
+        self != .helper && self != .version
+    }
+
+    /// The row a `set` request changes.
+    init(_ setting: LinkSetting) {
+        switch setting {
+        case .launchAtLogin: self = .launchAtLogin
+        case .batteryFloor: self = .batteryFloor
+        case .fetchUsage: self = .fetchUsage
+        case .tmuxChats: self = .tmuxChats
+        }
+    }
+
+    /// Its identity among the screen's items (`InteractiveModel.itemKeys`).
+    var key: String {
+        switch self {
+        case .launchAtLogin: "settings:launch-at-login"
+        case .batteryFloor: "settings:battery-floor"
+        case .helper: "settings:helper"
+        case .statusLine: "settings:status-line"
+        case .claudeHooks: "settings:claude-hooks"
+        case .fetchUsage: "settings:fetch-usage"
+        case .tmuxChats: "settings:tmux-chats"
+        case .account(let name): "settings:account:" + name
+        case .addAccount: "settings:add-account"
+        case .codexHooks: "settings:codex-hooks"
+        case .version: "settings:version"
+        }
+    }
+}
+
+/// A line the app answered about a row, such as a refusal, drawn under that row until the next change.
+nonisolated struct SettingsNote: Equatable, Sendable {
+    var row: SettingsRow
+    var text: String
 }
 
 /// The question asked before a chat runs in this terminal because tmux is missing (spec §5.5).
@@ -97,6 +156,11 @@ nonisolated struct InteractiveState: Equatable, Sendable {
     var saved: [SavedPosition] = []
     /// The time of the last key, so item lists that depend on it (the Chats period) are the same wherever asked.
     var now = Date()
+    /// What the app answered about a row of `/settings` (a refusal), under that row; cleared by the next change.
+    var settingsNote: SettingsNote?
+    /// Set while `/settings` waits for the app to start (`AppLinkClient.ensureApp`): the screen says so instead of
+    /// asking, until the answer.
+    var isStartingApp = false
 
     var screen: Screen {
         stack.last ?? .home
@@ -120,4 +184,8 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case loadLid
     /// Turns Closed-Lid Mode on or off through the app, then reads it.
     case setLid(Bool)
+    /// Reads the settings and accounts from the app, starting it when it is not running.
+    case loadSettings
+    /// Changes a setting through the app, which answers with the settings; a refusal is a note under its row.
+    case setSetting(LinkSetting, LinkValue)
 }

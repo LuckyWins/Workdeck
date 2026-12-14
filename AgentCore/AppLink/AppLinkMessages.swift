@@ -125,4 +125,7 @@ nonisolated enum AppLink {
 
     /// A request line's length, without its newline.
     static let maxRequestBytes = 1024
+
+    /// The app's answer to a request it does not know: from an app older than the command, its cue to say so.
+    static let unknownRequest = "Unknown request."
 }

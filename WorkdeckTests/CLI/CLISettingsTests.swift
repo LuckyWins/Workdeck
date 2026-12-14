@@ -1,0 +1,76 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// `/settings`'s requests over a fake app link: the app is started first, an older app says so, a refusal is a note.
+@MainActor
+struct CLISettingsTests {
+    let link: FakeAppLinking
+
+    init() throws {
+        link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
+    }
+
+    private let report = InteractiveFixtures.settingsReport()
+
+    @Test func theSettingsAreAskedAfterTheAppIsReached() async {
+        link.answer = .success(AppLinkResponse(settings: report))
+        #expect(await link.settingsReport() == .report(report))
+        #expect(link.timeline.events == ["ensure-app", "settings"])
+        #expect(link.calls == [AppLinkCall(.settings)])
+    }
+
+    /// The app is started the way the tmux path starts it, and the caller is told just before.
+    @Test func startingTheAppIsSaid() async {
+        link.startsApp = true
+        link.answer = .success(AppLinkResponse(settings: report))
+        let said = LockedValue(0)
+        #expect(await link.settingsReport(starting: { said.value += 1 }) == .report(report))
+        #expect(said.value == 1)
+    }
+
+    @Test func anAppThatDoesNotStartAsksNothing() async {
+        link.ensured = .failure(.appDidNotStart)
+        #expect(await link.settingsReport() == .unreachable(AppLinkError.appDidNotStart.message))
+        #expect(await link.set(.launchAtLogin, to: .bool(true)) == (.unreachable(AppLinkError.appDidNotStart.message), nil))
+        #expect(link.calls.isEmpty)
+    }
+
+    @Test func anOlderAppSaysRestart() async {
+        link.answer = .failure(.failed("Unknown request."))
+        #expect(await link.settingsReport() == .unreachable(CLISettings.olderApp))
+        #expect(await link.set(.fetchUsage, to: .bool(false)) == (.unreachable(CLISettings.olderApp), nil))
+        #expect(CLISettings.olderApp == "This Workdeck is older than the workdeck command. Restart Workdeck, then try again.")
+    }
+
+    @Test func anAnswerWithoutSettingsIsUnreadable() async {
+        link.answer = .success(AppLinkResponse())
+        #expect(await link.settingsReport() == .unreachable("Workdeck's answer was unreadable."))
+    }
+
+    /// `set` sends the setting and its value; the answer's fresh settings come back without a note.
+    @Test func aChangeAnswersWithTheNewSettings() async {
+        var changed = report
+        changed.batteryFloor = 30
+        link.answer = .success(AppLinkResponse(settings: changed))
+        #expect(await link.set(.batteryFloor, to: .int(30)) == (.report(changed), nil))
+        #expect(link.calls == [AppLinkCall(request: .set, setting: .batteryFloor, value: .int(30))])
+        #expect(link.timeline.events == ["ensure-app", "set"])
+    }
+
+    /// The app's refusal is the row's note, with the settings read again so nothing is claimed that did not change.
+    @Test func aRefusalComesBackAsANote() async {
+        let refusal = "Approve Workdeck in System Settings › General › Login Items on this Mac."
+        link.respond = { request in
+            request == .set ? .failure(.failed(refusal)) : .success(AppLinkResponse(settings: self.report))
+        }
+        #expect(await link.set(.launchAtLogin, to: .bool(true)) == (.report(report), refusal))
+        #expect(link.timeline.events == ["ensure-app", "set", "ensure-app", "settings"])
+    }
+
+    @Test func anAppThatQuitMeanwhileIsUnreachable() async {
+        link.answer = .failure(.notRunning)
+        #expect(await link.set(.tmuxChats, to: .bool(true)) == (.unreachable(AppLinkError.notRunning.message), nil))
+        #expect(link.timeline.events == ["ensure-app", "set"])
+    }
+}

@@ -15,7 +15,7 @@ protocol LidControlling: AnyObject {
 @MainActor
 final class AppLinkHandler {
     /// The answer to anything that is not a request this handler answers.
-    nonisolated static let unknownRequest = "Unknown request."
+    nonisolated static let unknownRequest = AppLink.unknownRequest
 
     /// The answer to a known request with a missing or wrong-typed field.
     nonisolated static let badRequest = "Bad request."

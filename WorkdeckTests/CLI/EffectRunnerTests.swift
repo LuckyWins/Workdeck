@@ -185,6 +185,58 @@ struct EffectRunnerTests {
         #expect(link.timeline.events == ["lid-off", "lid-status"])
     }
 
+    /// `/settings` only asks the app (started first when needed): no chat scan, the other data stays.
+    @Test func loadingTheSettingsAsksTheAppAndKeepsTheData() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        let chats = state.data.chats
+        let report = InteractiveFixtures.settingsReport()
+        link.answer = .success(AppLinkResponse(settings: report))
+        #expect(await perform(.loadSettings, &state) == EffectRunner.Outcome())
+        #expect(state.data.settings == .report(report))
+        #expect(state.data.chats == chats)
+        #expect(link.timeline.events == ["ensure-app", "settings"])
+    }
+
+    /// A change shows the app's answer; keys typed meanwhile go, as for the lid.
+    @Test func changingASettingShowsTheAnswer() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        var changed = InteractiveFixtures.settingsReport()
+        changed.launchAtLogin = false
+        link.answer = .success(AppLinkResponse(settings: changed))
+        #expect(await perform(.setSetting(.launchAtLogin, .bool(false)), &state) == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(state.data.settings == .report(changed))
+        #expect(state.settingsNote == nil)
+        #expect(state.message == nil)
+        #expect(link.calls.last == AppLinkCall(request: .set, setting: .launchAtLogin, value: .bool(false)))
+        terminal.typedControlC = true
+        #expect(await perform(.setSetting(.launchAtLogin, .bool(true)), &state)
+            == EffectRunner.Outcome(dropsTypeAhead: true, quits: true))
+    }
+
+    /// The app's refusal is a note under the row it was about, with the settings read again.
+    @Test func aSettingRefusalIsANoteUnderItsRow() async throws {
+        var state = await loadedState()
+        let report = InteractiveFixtures.settingsReport()
+        link.respond = { request in
+            request == .set ? .failure(.failed("Needs tmux: brew install tmux")) : .success(AppLinkResponse(settings: report))
+        }
+        await perform(.setSetting(.tmuxChats, .bool(true)), &state)
+        #expect(state.settingsNote == SettingsNote(row: .tmuxChats, text: "Needs tmux: brew install tmux"))
+        #expect(state.data.settings == .report(report))
+    }
+
+    /// Another effect's reload keeps the settings the app answered.
+    @Test func theSettingsSurviveAReload() async throws {
+        var state = await loadedState()
+        let report = InteractiveFixtures.settingsReport()
+        state.data.settings = .report(report)
+        let chat = try #require(state.data.chats.first)
+        await perform(.unlink(chat, "work"), &state)
+        #expect(state.data.settings == .report(report))
+    }
+
     @Test func continuingWithTheOwnerRunsClaudeHereAndReloads() async throws {
         var state = await loadedState()
         let chat = try #require(state.data.chats.first)

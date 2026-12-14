@@ -1,0 +1,85 @@
+import Foundation
+
+/// What the app said about its settings and accounts (settings spec §5.1), or why it could not be asked.
+nonisolated enum SettingsLoad: Equatable, Sendable {
+    case report(SettingsReport)
+    /// The app could not be started or reached, answered something unreadable, or is older than the command.
+    case unreachable(String)
+
+    var report: SettingsReport? {
+        if case .report(let report) = self { return report }
+        return nil
+    }
+}
+
+/// The settings requests `/settings` sends over the app link (settings spec §6.2). Each starts the app first when it
+/// is not running (§5.7), as the tmux path does.
+nonisolated enum CLISettings {
+    /// A running app that answers a new request with `Unknown request.` is older than the command (§5.7).
+    static let olderApp = "This Workdeck is older than the workdeck command. Restart Workdeck, then try again."
+
+    /// An app link failure as `/settings` says it: an older app's `Unknown request.` becomes `olderApp`.
+    static func message(_ error: AppLinkError) -> String {
+        error == .failed(AppLink.unknownRequest) ? olderApp : error.message
+    }
+
+    /// The settings an answer carries; one without them is unreadable.
+    static func load(_ result: Result<AppLinkResponse, AppLinkError>) -> SettingsLoad {
+        switch result {
+        case .success(let response):
+            guard let report = response.settings else { return .unreachable("Workdeck's answer was unreadable.") }
+            return .report(report)
+        case .failure(let error):
+            return .unreachable(message(error))
+        }
+    }
+}
+
+extension AppLinkClient {
+    /// `settings`, `set`, `review` and `apply` (Ruling R2): the app refreshes the accounts' emails before it answers.
+    nonisolated static let settingsTimeout: Duration = .seconds(10)
+}
+
+extension AppLinking {
+    /// `ensureApp` on a dispatch queue when the link is the real client, which may wait seconds for the app to start;
+    /// `starting` runs there, just before the app is started. A link of tests answers where it is.
+    func ensureAppOffMainActor(starting: @escaping @Sendable () -> Void) async -> Result<Void, AppLinkError> {
+        if let client = self as? AppLinkClient {
+            return await withCheckedContinuation { continuation in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    continuation.resume(returning: client.ensureApp(starting: starting))
+                }
+            }
+        }
+        return ensureApp(starting: starting)
+    }
+
+    /// The settings and accounts by a `settings` request, starting the app first when it is not running; `starting`
+    /// runs just before it is started, from any thread.
+    func settingsReport(starting: @escaping @Sendable () -> Void = {}) async -> SettingsLoad {
+        if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
+            return .unreachable(CLISettings.message(error))
+        }
+        return CLISettings.load(await sendOffMainActor(AppLinkCall(.settings), timeout: AppLinkClient.settingsTimeout))
+    }
+
+    /// Changes `setting` as the window's control does, then the settings the app answers with. A refusal (or a
+    /// request that failed midway) is followed by a `settings` read, so the screen never claims what did not change,
+    /// and comes back as the text to show under the row.
+    func set(_ setting: LinkSetting, to value: LinkValue,
+             starting: @escaping @Sendable () -> Void = {}) async -> (SettingsLoad, String?) {
+        if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
+            return (.unreachable(CLISettings.message(error)), nil)
+        }
+        let call = AppLinkCall(request: .set, setting: setting, value: value)
+        switch await sendOffMainActor(call, timeout: AppLinkClient.settingsTimeout) {
+        case .success(let response):
+            if let report = response.settings { return (.report(report), nil) }
+            return (await settingsReport(), nil)
+        case .failure(let error) where error == .notRunning || error == .failed(AppLink.unknownRequest):
+            return (.unreachable(CLISettings.message(error)), nil)
+        case .failure(let error):
+            return (await settingsReport(), error.message)
+        }
+    }
+}

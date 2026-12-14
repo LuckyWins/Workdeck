@@ -1,7 +1,10 @@
 import Foundation
 
-/// Time texts for limits shared by the app and the command line tool. Pure, so they can be tested with a fixed clock and calendar.
+/// Texts for limits shared by the app and the command line tool. Pure, so they can be tested with a fixed clock and calendar.
 nonisolated enum LimitsText {
+    /// Beside "Fetch usage from Anthropic (unofficial)" in Settings, and in `/settings`'s question before it turns on.
+    static let apiDisclaimer = "Fetching from Anthropic uses the login token Claude Code stores in your Keychain to call an undocumented Anthropic endpoint every 5 minutes. Anthropic's terms do not allow third-party use of Claude Code credentials, and the endpoint may change or stop working."
+
     /// "resets in 1h 20m" within a day, otherwise "resets Thu 09:00".
     static func resetText(_ resetsAt: Date, now: Date, calendar: Calendar = .current) -> String {
         let short = shortResetText(resetsAt, now: now, calendar: calendar)

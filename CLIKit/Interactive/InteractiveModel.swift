@@ -55,6 +55,14 @@ nonisolated enum InteractiveModel {
         case .confirmLidOff: return handleChoice(key, count: LidScreen.offChoices.count, &state) { index, _ in
             index == 0 ? [.setLid(false)] : []
         }
+        case .settings: return handleSettings(key, &state)
+        case .batteryFloor: return handleChoice(key, count: BatteryFloor.options.count, &state) { index, state in
+            let floor = BatteryFloor.options[index]
+            return floor == state.data.settings?.report?.batteryFloor ? [] : change(.batteryFloor, to: .int(floor), &state)
+        }
+        case .fetchUsageWarning: return handleChoice(key, count: SettingsScreen.fetchUsageChoices.count, &state) { index, state in
+            index == 0 ? change(.fetchUsage, to: .bool(true), &state) : []
+        }
         default: return handleOther(key, &state)
         }
     }
@@ -86,6 +94,9 @@ nonisolated enum InteractiveModel {
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
         case .chats: ChatsScreen.lines(state, width: width, height: height, now: now)
         case .actions(let chat): ActionsScreen.lines(state, chat: chat, width: width, height: height)
+        case .settings: SettingsScreen.lines(state, width: width, height: height)
+        case .batteryFloor: SettingsScreen.batteryFloorLines(state, width: width, height: height)
+        case .fetchUsageWarning: SettingsScreen.fetchUsageLines(state, width: width, height: height)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
         return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
@@ -106,6 +117,9 @@ nonisolated enum InteractiveModel {
         case .installTmux: DialogScreens.installChoices.indices.map { "install:\($0)" }
         case .runHere: DialogScreens.runHereChoices.indices.map { "runHere:\($0)" }
         case .confirmLidOff: LidScreen.offChoices.indices.map { "lidOff:\($0)" }
+        case .settings: SettingsScreen.itemKeys(state)
+        case .batteryFloor: BatteryFloor.options.map { "floor:\($0)" }
+        case .fetchUsageWarning: SettingsScreen.fetchUsageChoices.indices.map { "fetchUsage:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
         default: []
@@ -164,6 +178,7 @@ nonisolated enum InteractiveModel {
         case "new": screen = .newChat
         case "help": screen = .help
         case "lid": screen = .lid
+        case "settings": screen = .settings
         case "exit": return [.quit]
         default:
             state.message = StyledLine("No command \"/\(CLIText.sanitized(name))\".", .error)
@@ -177,6 +192,11 @@ nonisolated enum InteractiveModel {
             // The last answer may be old: the screen says it is asking until the new one is in.
             state.data.lid = nil
             return [.loadLid]
+        }
+        if screen == .settings {
+            state.data.settings = nil
+            state.settingsNote = nil
+            return [.loadSettings]
         }
         return []
     }
@@ -396,6 +416,38 @@ nonisolated enum InteractiveModel {
         return []
     }
 
+    // MARK: Settings
+
+    /// ⏎ changes the selected row (settings spec §5.2): the switches flip at once, the battery floor opens its box,
+    /// Fetch usage asks before it turns on, and the tmux switch does nothing without tmux, as the window's disabled
+    /// one. Nothing while the app is asked or cannot be reached.
+    private static func handleSettings(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard key == .enter else { return handleOther(key, &state) }
+        guard let report = state.data.settings?.report, let row = SettingsScreen.selectedRow(state) else { return [] }
+        switch row {
+        case .launchAtLogin:
+            return change(.launchAtLogin, to: .bool(!report.launchAtLogin), &state)
+        case .batteryFloor:
+            push(.batteryFloor, &state)
+            state.selection = BatteryFloor.options.firstIndex(of: report.batteryFloor) ?? 0
+        case .fetchUsage:
+            if report.fetchUsage { return change(.fetchUsage, to: .bool(false), &state) }
+            push(.fetchUsageWarning, &state)
+        case .tmuxChats:
+            guard TmuxSettingText.isEnabled(tmuxAvailable: report.tmuxInstalled) else { return [] }
+            return change(.tmuxChats, to: .bool(!report.tmuxChats), &state)
+        case .helper, .statusLine, .claudeHooks, .account, .addAccount, .codexHooks, .version:
+            break
+        }
+        return []
+    }
+
+    /// A change asked of the app; the last one's note goes.
+    private static func change(_ setting: LinkSetting, to value: LinkValue, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        state.settingsNote = nil
+        return [.setSetting(setting, value)]
+    }
+
     // MARK: New chat
 
     private static func handleNewChat(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
@@ -538,7 +590,7 @@ nonisolated enum InteractiveModel {
                 state.filter.removeLast()
                 state.selection = 0
             }
-        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat, .lid].contains(screen):
+        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat, .lid, .settings].contains(screen):
             openCommandMenu(&state)
         case .character(let character) where filters(screen):
             state.filter.append(character)

@@ -28,6 +28,8 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var parentPIDs: [Int32: Int32] = [:]
     /// What the app said about Closed-Lid Mode; `nil` until `/lid` has asked.
     var lid: LidView?
+    /// What the app said about its settings and accounts; `nil` while `/settings` asks.
+    var settings: SettingsLoad?
     /// Whether the view runs over SSH (`CLIEnvironment.isSSH`).
     var isSSH = false
 

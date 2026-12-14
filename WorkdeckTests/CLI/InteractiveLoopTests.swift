@@ -215,6 +215,35 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// `/settings` opens at once and reads the app in the background; ⏎ flips Launch at login, and keys typed while
+    /// the app answers are dropped, so ⏎ ⏎ ⏎ is one change, not a switch flipped back.
+    @Test func settingsOpenReadsAndSwitches() async throws {
+        let tmux = try FakeTmux()
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: tmux))
+        var launchAtLogin = false
+        link.respond = { request in
+            if request == .set {
+                launchAtLogin = true
+                self.send("\r\r")
+            }
+            return .success(AppLinkResponse(settings: InteractiveFixtures.settingsReport(launchAtLogin: launchAtLogin)))
+        }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd, appLink: link)
+        let running = await start(loop)
+        send("/settings\r")
+        await waitUntil { loop.state.data.settings != nil }
+        #expect(loop.state.screen == .settings)
+        #expect(terminal.writes.last?.contains("○ off") == true)
+        send("\r")
+        await waitUntil { loop.state.data.settings?.report?.launchAtLogin == true }
+        await idle(.milliseconds(300))
+        #expect(loop.state.screen == .settings)
+        #expect(link.timeline.events.filter { $0 != "tmux list-panes" } == ["ensure-app", "settings", "ensure-app", "set"])
+        #expect(link.calls.last == AppLinkCall(request: .set, setting: .launchAtLogin, value: .bool(true)))
+        send("\u{03}")
+        #expect(await running.value == 0)
+    }
+
     /// Keys typed while a lid request waits are dropped: ⏎ ⏎ ⏎ ends with one request, not a flipped mode.
     @Test func keysTypedWhileTheSwitchChangesAreDropped() async throws {
         let tmux = try FakeTmux()

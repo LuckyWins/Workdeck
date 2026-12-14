@@ -459,4 +459,155 @@ struct InteractiveModelTests {
         press(.enter, in: &state)
         #expect(state.screen == .installTmux)
     }
+
+    // MARK: Settings
+
+    private func settings(_ report: SettingsReport = F.settingsReport()) -> InteractiveState {
+        F.settingsState(.report(report))
+    }
+
+    private func select(_ row: SettingsRow, in state: inout InteractiveState) {
+        state.selection = SettingsScreen.selectableRows(state.data.settings!.report!).firstIndex(of: row)!
+    }
+
+    /// `/settings` opens the screen asking, forgets the last answer and note, and asks the app.
+    @Test func slashSettingsOpensItAndLoads() {
+        var state = F.state()
+        state.data.settings = .report(F.settingsReport())
+        state.settingsNote = SettingsNote(row: .launchAtLogin, text: "Old.")
+        press(.character("/"), in: &state)
+        type("se", in: &state)
+        #expect(press(.enter, in: &state) == [.loadSettings])
+        #expect(state.stack == [.home, .settings])
+        #expect(state.data.settings == nil)
+        #expect(state.settingsNote == nil)
+        #expect(InteractiveModel.itemKeys(state).isEmpty)
+        #expect(press(.enter, in: &state).isEmpty)
+        // The answer arrives: the first row is selected; Esc goes back.
+        InteractiveModel.replaceData({ var data = state.data; data.settings = .report(F.settingsReport()); return data }(), &state)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.launchAtLogin.key)
+        press(.escape, in: &state)
+        #expect(state.stack == [.home])
+    }
+
+    @Test func upAndDownSkipTheShowOnlyRows() {
+        var state = settings()
+        press(.down, in: &state)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.batteryFloor.key)
+        press(.down, in: &state)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.statusLine.key)
+        press(.up, in: &state)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.batteryFloor.key)
+        press(.down, .down, .down, .down, .down, .down, .down, .down, .down, .down, .down, in: &state)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.codexHooks.key)
+        #expect(InteractiveModel.itemKeys(state) == [
+            "settings:launch-at-login", "settings:battery-floor", "settings:status-line", "settings:claude-hooks",
+            "settings:fetch-usage", "settings:tmux-chats", "settings:account:main", "settings:account:dev",
+            "settings:add-account", "settings:codex-hooks",
+        ])
+        // The marker follows.
+        #expect(lines(state).contains(" › Session hooks                       not connected"))
+    }
+
+    @Test func enterFlipsLaunchAtLogin() {
+        var state = settings()
+        state.settingsNote = SettingsNote(row: .launchAtLogin, text: "macOS didn't turn it off.")
+        #expect(press(.enter, in: &state) == [.setSetting(.launchAtLogin, .bool(false))])
+        #expect(state.settingsNote == nil)
+        #expect(state.screen == .settings)
+        var off = settings(F.settingsReport(launchAtLogin: false))
+        #expect(press(.enter, in: &off) == [.setSetting(.launchAtLogin, .bool(true))])
+    }
+
+    @Test func enterFlipsTmuxChats() {
+        var state = settings()
+        select(.tmuxChats, in: &state)
+        #expect(press(.enter, in: &state) == [.setSetting(.tmuxChats, .bool(false))])
+    }
+
+    /// As the window's disabled switch: nothing, whichever way it is set.
+    @Test func enterOnTmuxWithoutTmuxDoesNothing() {
+        for isOn in [true, false] {
+            var state = settings(F.settingsReport(tmuxChats: isOn, tmuxInstalled: false))
+            select(.tmuxChats, in: &state)
+            #expect(press(.enter, in: &state).isEmpty)
+            #expect(state.screen == .settings)
+        }
+    }
+
+    /// Turning Fetch usage on shows the window's text first; Turn on sends it, Cancel and Esc do not.
+    @Test func fetchUsageOnAsksFirst() {
+        var state = settings()
+        select(.fetchUsage, in: &state)
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.screen == .fetchUsageWarning)
+        let box = lines(state).joined(separator: " ")
+        #expect(box.contains("Fetch usage from Anthropic (unofficial)"))
+        #expect(box.contains("Anthropic's terms do not allow"))
+        #expect(lines(state).contains("│ ❯ 1. Turn on                                     │"))
+        #expect(lines(state).contains("│   2. Cancel                                      │"))
+        var cancelled = state
+        #expect(press(.character("2"), in: &cancelled).isEmpty)
+        #expect(cancelled.screen == .settings)
+        var escaped = state
+        #expect(press(.escape, in: &escaped).isEmpty)
+        #expect(escaped.screen == .settings)
+        #expect(InteractiveModel.selectedKey(escaped) == SettingsRow.fetchUsage.key)
+        #expect(press(.character("1"), in: &state) == [.setSetting(.fetchUsage, .bool(true))])
+        #expect(state.screen == .settings)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.fetchUsage.key)
+    }
+
+    @Test func fetchUsageOffDoesNot() {
+        var state = settings(F.settingsReport(fetchUsage: true))
+        select(.fetchUsage, in: &state)
+        #expect(press(.enter, in: &state) == [.setSetting(.fetchUsage, .bool(false))])
+        #expect(state.screen == .settings)
+    }
+
+    /// `10%` to `50%` in steps of 5, the current one marked and selected; a digit picks, Esc keeps it.
+    @Test func batteryFloorOffersTheNineValues() {
+        var state = settings()
+        select(.batteryFloor, in: &state)
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.screen == .batteryFloor)
+        let box = lines(state)
+        #expect(box.contains { $0.contains("Closed-Lid Mode: turn off below") })
+        #expect(box.contains("│   1. 10%                                         │"))
+        #expect(box.contains("│ ❯ 3. 20%   current                               │"))
+        #expect(box.contains("│   9. 50%                                         │"))
+        #expect(box.filter { $0.contains(". ") && $0.contains("%") }.count == 9)
+        #expect(box.contains { $0.contains("1–9 or ↑↓ ⏎ choose · esc cancel") })
+        // The current value changes nothing.
+        var same = state
+        #expect(press(.enter, in: &same).isEmpty)
+        #expect(same.screen == .settings)
+        var escaped = state
+        #expect(press(.escape, in: &escaped).isEmpty)
+        #expect(escaped.screen == .settings)
+        #expect(press(.down, .enter, in: &state) == [.setSetting(.batteryFloor, .int(25))])
+        #expect(state.screen == .settings)
+        #expect(InteractiveModel.selectedKey(state) == SettingsRow.batteryFloor.key)
+        var picked = settings()
+        select(.batteryFloor, in: &picked)
+        #expect(press(.enter, .character("9"), in: &picked) == [.setSetting(.batteryFloor, .int(50))])
+    }
+
+    /// The rows Tasks 6 and 7 act on, and those that only show, do nothing yet; an unreachable app neither.
+    @Test func otherRowsDoNothing() {
+        for row in [SettingsRow.statusLine, .claudeHooks, .account("dev"), .addAccount, .codexHooks] {
+            var state = settings()
+            select(row, in: &state)
+            #expect(press(.enter, in: &state).isEmpty)
+            #expect(state.stack == [.home, .settings])
+        }
+        var unreachable = F.settingsState(.unreachable("Workdeck didn't answer in time."))
+        #expect(press(.enter, in: &unreachable).isEmpty)
+    }
+
+    @Test func slashOpensTheMenuOnSettings() {
+        var state = settings()
+        press(.character("/"), in: &state)
+        #expect(state.commandMenu == "")
+    }
 }

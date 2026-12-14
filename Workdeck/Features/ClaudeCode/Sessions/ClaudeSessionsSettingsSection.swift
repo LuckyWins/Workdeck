@@ -55,14 +55,3 @@ struct ClaudeSessionsSettingsSection: View {
         return "Adds hooks to ~/.claude/settings.json that tell Workdeck when sessions and agents start, stop and which tool they run. Prompts and answers are never stored; for tool calls only the tool name, a short target (file name, start of a command with secret-looking values masked, domain, search text) and, for file edits, how many lines were added and removed are kept."
     }
 }
-
-/// The texts and enabled state of "Run Terminal chats in tmux" (CLI spec §6.2).
-nonisolated enum TmuxSettingText {
-    static func isEnabled(tmuxAvailable: Bool) -> Bool { tmuxAvailable }
-
-    static func caption(tmuxAvailable: Bool) -> String {
-        tmuxAvailable
-            ? "Chats Workdeck opens in Terminal keep running when the window closes, and you can attach to them over SSH with workdeck."
-            : "Needs tmux: brew install tmux"
-    }
-}

@@ -6,6 +6,7 @@ nonisolated enum CommandMenu {
         ("/chats", "Browse chats by project"),
         ("/limits", "Plan limits of every account"),
         ("/lid", "Closed-Lid Mode"),
+        ("/settings", "Workdeck settings and accounts"),
         ("/new", "Start a chat in a project"),
         ("/help", "Keys and commands"),
         ("/exit", "Leave Workdeck"),
