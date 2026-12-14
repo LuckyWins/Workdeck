@@ -73,4 +73,52 @@ struct CLISettingsTests {
         #expect(await link.set(.tmuxChats, to: .bool(true)) == (.unreachable(AppLinkError.notRunning.message), nil))
         #expect(link.timeline.events == ["ensure-app", "set"])
     }
+
+    // MARK: Review
+
+    @Test func aReviewIsAskedForTheKindAndAction() async {
+        let review = ReviewFixtures.review(kind: .codexHooks, action: .disconnect)
+        link.answer = .success(AppLinkResponse(review: review))
+        #expect(await link.review(.codexHooks, .disconnect) == .review(review))
+        #expect(link.calls == [AppLinkCall(request: .review, kind: .codexHooks, action: .disconnect)])
+        #expect(link.timeline.events == ["ensure-app", "review"])
+    }
+
+    @Test func nothingToWriteAnswersWithTheSettings() async {
+        link.answer = .success(AppLinkResponse(settings: report))
+        #expect(await link.review(.statusLine, .connect) == .done(.report(report)))
+    }
+
+    @Test func aFailedPlanIsText() async {
+        link.answer = .failure(.failed("settings.json is not valid JSON."))
+        #expect(await link.review(.statusLine, .connect) == .failed("settings.json is not valid JSON."))
+        link.answer = .failure(.failed("Unknown request."))
+        #expect(await link.review(.statusLine, .connect) == .failed(CLISettings.olderApp))
+        link.answer = .success(AppLinkResponse())
+        #expect(await link.review(.statusLine, .connect) == .failed("Workdeck's answer was unreadable."))
+        link.ensured = .failure(.appDidNotStart)
+        #expect(await link.review(.statusLine, .connect) == .failed(AppLinkError.appDidNotStart.message))
+    }
+
+    /// The answer's line may be up to 1 MiB: a big diff survives the JSON the link carries.
+    @Test func aLargeReviewDecodes() async throws {
+        let lines = (0..<6000).map { DiffLine(kind: .added, text: "  \"key\($0)\": \"" + String(repeating: "x", count: 30) + "\",") }
+        let review = ReviewFixtures.review(files: [LinkReviewFile(account: "main", path: "~/.claude/settings.json",
+                                                                 blocks: [.lines(lines)], reformatted: false)])
+        let data = try JSONEncoder().encode(AppLinkResponse(review: review))
+        #expect(data.count > 300_000 && data.count < AppLinkClient.maxAnswerBytes)
+        let decoded = try JSONDecoder().decode(AppLinkResponse.self, from: data)
+        link.answer = .success(decoded)
+        #expect(await link.review(.statusLine, .connect) == .review(review))
+    }
+
+    @Test func applySendsTheDigest() async {
+        let review = ReviewFixtures.review(kind: .claudeHooks, action: .connect)
+        link.answer = .success(AppLinkResponse(settings: report))
+        #expect(await link.apply(review) == .done(.report(report)))
+        #expect(link.calls == [AppLinkCall(request: .apply, kind: .claudeHooks, action: .connect, digest: "abc")])
+        let changed = ReviewFixtures.review(changed: true)
+        link.answer = .success(AppLinkResponse(review: changed))
+        #expect(await link.apply(review) == .review(changed))
+    }
 }

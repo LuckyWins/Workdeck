@@ -63,6 +63,10 @@ nonisolated enum InteractiveModel {
         case .fetchUsageWarning: return handleChoice(key, count: SettingsScreen.fetchUsageChoices.count, &state) { index, state in
             index == 0 ? change(.fetchUsage, to: .bool(true), &state) : []
         }
+        case .review: return handleReview(key, &state)
+        case .confirmReview(let review): return handleChoice(key, count: ReviewScreen.choices(review.action).count, &state) { index, _ in
+            index == 0 ? [.applyReview(review)] : []
+        }
         default: return handleOther(key, &state)
         }
     }
@@ -97,6 +101,8 @@ nonisolated enum InteractiveModel {
         case .settings: SettingsScreen.lines(state, width: width, height: height)
         case .batteryFloor: SettingsScreen.batteryFloorLines(state, width: width, height: height)
         case .fetchUsageWarning: SettingsScreen.fetchUsageLines(state, width: width, height: height)
+        case .review(let review): ReviewScreen.lines(state, review: review, width: width, height: height)
+        case .confirmReview(let review): ReviewScreen.confirmLines(state, review: review, width: width, height: height)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
         return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
@@ -120,6 +126,8 @@ nonisolated enum InteractiveModel {
         case .settings: SettingsScreen.itemKeys(state)
         case .batteryFloor: BatteryFloor.options.map { "floor:\($0)" }
         case .fetchUsageWarning: SettingsScreen.fetchUsageChoices.indices.map { "fetchUsage:\($0)" }
+        case .confirmReview(let review): ReviewScreen.choices(review.action).indices.map { "review:\($0)" }
+        case .review: (0...scrollLimit(state)).map { "review-scroll:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
         default: []
@@ -132,6 +140,7 @@ nonisolated enum InteractiveModel {
         return switch state.screen {
         case .limits: max(0, LimitsScreen.rows(state, now: state.now).count - visible)
         case .help: max(0, HelpScreen.rowCount - visible)
+        case .review(let review): max(0, ReviewScreen.rows(review, instances: state.data.instances).count - visible)
         default: 0
         }
     }
@@ -141,7 +150,7 @@ nonisolated enum InteractiveModel {
         let rows = switch state.screen {
         case .chats: ChatsScreen.visibleRows(height: state.viewHeight, state: state)
         case .newChat: NewChatScreen.visibleRows(height: state.viewHeight, state: state)
-        case .limits, .help: ScreenParts.visibleRows(height: state.viewHeight, state: state)
+        case .limits, .help, .review: ScreenParts.visibleRows(height: state.viewHeight, state: state)
         default: 1
         }
         return max(1, rows)
@@ -436,8 +445,32 @@ nonisolated enum InteractiveModel {
         case .tmuxChats:
             guard TmuxSettingText.isEnabled(tmuxAvailable: report.tmuxInstalled) else { return [] }
             return change(.tmuxChats, to: .bool(!report.tmuxChats), &state)
-        case .helper, .statusLine, .claudeHooks, .account, .addAccount, .codexHooks, .version:
+        case .statusLine:
+            return review(.statusLine, connected: report.statusLine.connected, &state)
+        case .claudeHooks:
+            return review(.claudeHooks, connected: report.claudeHooks.connected, &state)
+        case .codexHooks:
+            return review(.codexHooks, connected: report.codexHooks.connected, &state)
+        case .helper, .account, .addAccount, .version:
             break
+        }
+        return []
+    }
+
+    /// ⏎ on a connection row asks the app for the diff of Connect, or of Disconnect when it is connected.
+    private static func review(_ kind: LinkReviewKind, connected: Bool, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        state.settingsNote = nil
+        return [.review(kind, connected ? .disconnect : .connect)]
+    }
+
+    /// The diff: ⏎ asks the question, Esc cancels, PgUp and PgDn move a page with ↑↓ moving a row.
+    private static func handleReview(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+        guard case .review(let review) = state.screen else { return [] }
+        switch key {
+        case .enter: push(.confirmReview(review), &state)
+        case .pageUp: move(-pageSize(state), &state)
+        case .pageDown: move(pageSize(state), &state)
+        default: return handleOther(key, &state)
         }
         return []
     }

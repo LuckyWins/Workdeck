@@ -35,6 +35,29 @@ nonisolated enum CLISettings {
     }
 }
 
+/// What `review` and `apply` answered (settings spec §6.2).
+nonisolated enum ReviewResult: Equatable, Sendable {
+    /// The diff to show; after `apply`, a new one because a file changed since the first was shown.
+    case review(LinkReview)
+    /// Nothing to write, or written: the settings as they are now.
+    case done(SettingsLoad)
+    /// Planning failed or the request was refused: the text for the row.
+    case failed(String)
+}
+
+extension CLISettings {
+    nonisolated static func reviewResult(_ result: Result<AppLinkResponse, AppLinkError>) -> ReviewResult {
+        switch result {
+        case .success(let response):
+            if let review = response.review { return .review(review) }
+            if let report = response.settings { return .done(.report(report)) }
+            return .failed("Workdeck's answer was unreadable.")
+        case .failure(let error):
+            return .failed(message(error))
+        }
+    }
+}
+
 extension AppLinkClient {
     /// `settings`, `set`, `review` and `apply` (Ruling R2): the app refreshes the accounts' emails before it answers.
     nonisolated static let settingsTimeout: Duration = .seconds(10)
@@ -81,5 +104,21 @@ extension AppLinking {
         case .failure(let error):
             return (await settingsReport(), error.message)
         }
+    }
+
+    /// The diff of connecting or disconnecting `kind`, starting the app first when it is not running.
+    func review(_ kind: LinkReviewKind, _ action: SettingsReviewAction,
+                starting: @escaping @Sendable () -> Void = {}) async -> ReviewResult {
+        if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
+            return .failed(CLISettings.message(error))
+        }
+        let call = AppLinkCall(request: .review, kind: kind, action: action)
+        return CLISettings.reviewResult(await sendOffMainActor(call, timeout: AppLinkClient.settingsTimeout))
+    }
+
+    /// Writes what `review` showed: the app checks the digest, and answers with a new diff when a file changed since.
+    func apply(_ review: LinkReview) async -> ReviewResult {
+        let call = AppLinkCall(request: .apply, kind: review.kind, action: review.action, digest: review.digest)
+        return CLISettings.reviewResult(await sendOffMainActor(call, timeout: AppLinkClient.settingsTimeout))
     }
 }

@@ -593,9 +593,9 @@ struct InteractiveModelTests {
         #expect(press(.enter, .character("9"), in: &picked) == [.setSetting(.batteryFloor, .int(50))])
     }
 
-    /// The rows Tasks 6 and 7 act on, and those that only show, do nothing yet; an unreachable app neither.
+    /// The rows Task 7 acts on, and those that only show, do nothing yet; an unreachable app neither.
     @Test func otherRowsDoNothing() {
-        for row in [SettingsRow.statusLine, .claudeHooks, .account("dev"), .addAccount, .codexHooks] {
+        for row in [SettingsRow.account("dev"), .addAccount] {
             var state = settings()
             select(row, in: &state)
             #expect(press(.enter, in: &state).isEmpty)
@@ -609,5 +609,94 @@ struct InteractiveModelTests {
         var state = settings()
         press(.character("/"), in: &state)
         #expect(state.commandMenu == "")
+    }
+
+    // MARK: Connecting and disconnecting
+
+    private func reviewed(_ action: SettingsReviewAction = .connect, kind: LinkReviewKind = .statusLine) -> LinkReview {
+        ReviewFixtures.review(kind: kind, action: action)
+    }
+
+    /// ⏎ on a connected row asks for Disconnect's diff, on a row that is not connected for Connect's.
+    @Test func enterOnAConnectedRowReviewsDisconnect() {
+        var state = settings()
+        select(.statusLine, in: &state)
+        #expect(press(.enter, in: &state) == [.review(.statusLine, .disconnect)])
+        select(.claudeHooks, in: &state)
+        #expect(press(.enter, in: &state) == [.review(.claudeHooks, .disconnect)])
+        select(.codexHooks, in: &state)
+        #expect(press(.enter, in: &state) == [.review(.codexHooks, .connect)])
+        #expect(state.screen == .settings)
+    }
+
+    @Test func theLastNoteGoesWhenAReviewIsAsked() {
+        var state = settings()
+        state.settingsNote = SettingsNote(row: .statusLine, text: "Old.")
+        select(.statusLine, in: &state)
+        press(.enter, in: &state)
+        #expect(state.settingsNote == nil)
+    }
+
+    /// ⏎ on the diff asks the box; its first choice sends what was shown, the second sends nothing.
+    @Test func confirmAsksTheBoxThenApplies() {
+        let review = reviewed()
+        var state = settings()
+        InteractiveModel.push(.review(review), &state)
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.screen == .confirmReview(review))
+        #expect(press(.enter, in: &state) == [.applyReview(review)])
+        #expect(state.screen == .review(review))
+
+        var digit = settings()
+        InteractiveModel.push(.review(review), &digit)
+        press(.enter, in: &digit)
+        #expect(press(.character("1"), in: &digit) == [.applyReview(review)])
+
+        var cancelled = settings()
+        InteractiveModel.push(.review(review), &cancelled)
+        press(.enter, in: &cancelled)
+        #expect(press(.character("2"), in: &cancelled).isEmpty)
+        #expect(cancelled.screen == .review(review))
+    }
+
+    @Test func escCancelsWithoutSending() {
+        let review = reviewed(.disconnect)
+        var state = settings()
+        InteractiveModel.push(.review(review), &state)
+        #expect(press(.escape, in: &state).isEmpty)
+        #expect(state.screen == .settings)
+
+        InteractiveModel.push(.review(review), &state)
+        press(.enter, in: &state)
+        #expect(press(.escape, in: &state).isEmpty)
+        #expect(state.screen == .review(review))
+        #expect(press(.escape, in: &state).isEmpty)
+        #expect(state.stack == [.home, .settings])
+    }
+
+    @Test func theDiffScrollsWithTheArrows() {
+        let review = ReviewFixtures.long()
+        var state = settings()
+        InteractiveModel.push(.review(review), &state)
+        state.viewHeight = 12
+        press(.down, .down, in: &state)
+        #expect(state.selection == 2)
+        press(.up, .up, .up, in: &state)
+        #expect(state.selection == 0)
+        press(.pageDown, in: &state)
+        #expect(state.selection > 2)
+        for _ in 0..<20 { press(.pageDown, in: &state) }
+        let rows = ReviewScreen.rows(review, instances: state.data.instances).count
+        #expect(state.selection == rows - ScreenParts.visibleRows(height: 12, state: state))
+    }
+
+    /// A failed plan is no screen: the app's text sits under the row.
+    @Test func aFailedPlanIsANoteUnderTheRow() {
+        var state = settings(F.settingsReport())
+        state.settingsNote = SettingsNote(row: .statusLine, text: "settings.json is not valid JSON.")
+        select(.statusLine, in: &state)
+        let text = InteractiveModel.lines(state, width: 80, height: 40, now: fixedNow).map(\.plainText)
+        let index = text.firstIndex { $0.contains("Status line") }!
+        #expect(text[index + 1].contains("settings.json is not valid JSON."))
     }
 }

@@ -229,6 +229,60 @@ struct EffectRunnerTests {
         #expect(state.data.settings == .report(report))
     }
 
+    /// The diff opens on top of `/settings`; an answer with settings (nothing to write) or an error leaves it.
+    @Test func aReviewOpensTheDiffOrChangesTheRow() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        let review = ReviewFixtures.review()
+        link.answer = .success(AppLinkResponse(review: review))
+        state.message = EffectRunner.notice(before: .review(.statusLine, .connect))
+        #expect(await perform(.review(.statusLine, .connect), &state) == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(state.screen == .review(review))
+        #expect(state.message == nil)
+
+        var changed = InteractiveFixtures.settingsReport()
+        changed.statusLine.connected = false
+        link.answer = .success(AppLinkResponse(settings: changed))
+        var plain = await loadedState()
+        await perform(.review(.statusLine, .disconnect), &plain)
+        #expect(plain.data.settings == .report(changed))
+        #expect(plain.screen != .review(review))
+
+        link.answer = .failure(.failed("settings.json is not valid JSON."))
+        await perform(.review(.claudeHooks, .connect), &plain)
+        #expect(plain.settingsNote == SettingsNote(row: .claudeHooks, text: "settings.json is not valid JSON."))
+    }
+
+    /// Confirming leaves the diff with the new settings, or swaps it for the new diff when a file changed.
+    @Test func applyingClosesTheDiffOrReplacesIt() async throws {
+        var state = await loadedState()
+        state.isLaunching = false
+        let shown = ReviewFixtures.review()
+        InteractiveModel.push(.review(shown), &state)
+        let depth = state.stack.count
+        var changed = InteractiveFixtures.settingsReport()
+        changed.statusLine.connected = true
+        link.answer = .success(AppLinkResponse(settings: changed))
+        await perform(.applyReview(shown), &state)
+        #expect(state.stack.count == depth - 1)
+        #expect(state.data.settings == .report(changed))
+
+        InteractiveModel.push(.review(shown), &state)
+        let fresh = ReviewFixtures.review(changed: true)
+        link.answer = .success(AppLinkResponse(review: fresh))
+        await perform(.applyReview(shown), &state)
+        #expect(state.screen == .review(fresh))
+        #expect(state.stack.count == depth)
+
+        link.answer = .failure(.failed("Could not write."))
+        await perform(.applyReview(fresh), &state)
+        #expect(state.stack.count == depth - 1)
+        #expect(state.settingsNote == SettingsNote(row: .statusLine, text: "Could not write."))
+        #expect(EffectRunner.notice(before: .applyReview(shown)) == StyledLine("Connecting…", .dim))
+        #expect(EffectRunner.notice(before: .applyReview(ReviewFixtures.review(action: .disconnect)))
+            == StyledLine("Disconnecting…", .dim))
+    }
+
     /// Another effect's reload keeps the settings the app answered.
     @Test func theSettingsSurviveAReload() async throws {
         var state = await loadedState()

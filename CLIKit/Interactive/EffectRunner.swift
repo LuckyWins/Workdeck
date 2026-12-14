@@ -109,6 +109,12 @@ final class EffectRunner {
             // As for the lid: keys typed during the wait were meant for the old state, and a ⏎ would flip it back.
             let typedControlC = terminal.flushInput()
             return Outcome(dropsTypeAhead: true, quits: typedControlC)
+        case .review(let kind, let action):
+            finishReview(await appLink.review(kind, action), kind: kind, replacing: false, state: &state)
+            return flushedAfterWaiting()
+        case .applyReview(let review):
+            finishReview(await appLink.apply(review), kind: review.kind, replacing: true, state: &state)
+            return flushedAfterWaiting()
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -138,6 +144,36 @@ final class EffectRunner {
         return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: refused, quits: interruptedMeanwhile)
     }
 
+    /// Puts a `review` or `apply` answer in the state: the diff on top (replacing the shown one after `apply`), or the
+    /// new settings with the diff gone, or a refusal as the note under the row.
+    private func finishReview(_ result: ReviewResult, kind: LinkReviewKind, replacing: Bool, state: inout InteractiveState) {
+        state.settingsNote = nil
+        state.message = nil
+        func closeShown() {
+            if replacing, case .review = state.screen { InteractiveModel.pop(&state) }
+        }
+        switch result {
+        case .review(let review):
+            if replacing, case .review = state.screen {
+                state.stack[state.stack.count - 1] = .review(review)
+                state.selection = 0
+            } else {
+                InteractiveModel.push(.review(review), &state)
+            }
+        case .done(let load):
+            closeShown()
+            state.data.settings = load
+        case .failed(let text):
+            closeShown()
+            state.settingsNote = SettingsNote(row: SettingsRow(kind), text: text)
+        }
+    }
+
+    /// Keys typed during the wait were meant for the old screen: replayed, a ⏎ could answer a question not yet seen.
+    private func flushedAfterWaiting() -> Outcome {
+        Outcome(dropsTypeAhead: true, quits: terminal.flushInput())
+    }
+
     /// Asks the app about Closed-Lid Mode, off the main actor when the link is the real one.
     func lidView() async -> LidView {
         await appLink.lidStatus()
@@ -159,6 +195,8 @@ final class EffectRunner {
         case .setLid(let on): StyledLine("Turning Closed-Lid Mode \(on ? "on" : "off")…", .dim)
         // Up to 10 s, plus an app start when it quit meanwhile.
         case .setSetting(let setting, _): SettingsScreen.changingNotice(setting)
+        case .review: StyledLine(ReviewScreen.reading, .dim)
+        case .applyReview(let review): StyledLine(ReviewScreen.applying(review.action), .dim)
         default: nil
         }
     }

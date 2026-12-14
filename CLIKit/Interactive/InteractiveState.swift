@@ -29,6 +29,10 @@ nonisolated enum Screen: Equatable, Sendable {
     case batteryFloor
     /// The window's text beside Fetch usage, asked before it turns on (settings spec §5.2).
     case fetchUsageWarning
+    /// The diff of Connect or Disconnect, scrolled with ↑↓ (settings spec §5.3).
+    case review(LinkReview)
+    /// The question after the diff: `Connect the status line?`.
+    case confirmReview(LinkReview)
 }
 
 /// A row of `/settings`, in the order drawn (settings spec §5.1). `helper` and `version` only show: ↑↓ skip them.
@@ -188,4 +192,8 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case loadSettings
     /// Changes a setting through the app, which answers with the settings; a refusal is a note under its row.
     case setSetting(LinkSetting, LinkValue)
+    /// Asks the app for the diff of connecting or disconnecting; it answers with the diff, new settings or an error.
+    case review(LinkReviewKind, SettingsReviewAction)
+    /// Sends the app the digest of the diff shown, which writes it unless the files changed since.
+    case applyReview(LinkReview)
 }
