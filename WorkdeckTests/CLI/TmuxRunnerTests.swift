@@ -193,6 +193,19 @@ final class TmuxRunnerTests {
         #expect(rig.launcher.launched.isEmpty)
     }
 
+    /// An app older than the command does not know `start-tmux` as JSON: the chat's error says so, and no tmux runs.
+    @Test func anOlderAppIsSaid() throws {
+        let rig = try Rig()
+        rig.tmux.sessions = []
+        rig.link.answer = .failure(.failed(AppLink.unknownRequest))
+        let result = rig.runner().openNewChat(id: id, in: folder, target: main)
+        #expect(result == .failure(.app(.failed(AppLink.unknownRequest))))
+        if case .failure(let error) = result {
+            #expect(error.message == AppLinkError.olderApp)
+        }
+        #expect(rig.tmux.calls.isEmpty)
+    }
+
     /// A folder that is gone is said before the app is asked.
     @Test func aMissingFolderAsksNothing() throws {
         let rig = try Rig()

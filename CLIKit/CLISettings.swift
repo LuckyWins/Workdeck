@@ -16,12 +16,7 @@ nonisolated enum SettingsLoad: Equatable, Sendable {
 /// is not running (§5.7), as the tmux path does.
 nonisolated enum CLISettings {
     /// A running app that answers a new request with `Unknown request.` is older than the command (§5.7).
-    static let olderApp = "This Workdeck is older than the workdeck command. Restart Workdeck, then try again."
-
-    /// An app link failure as `/settings` says it: an older app's `Unknown request.` becomes `olderApp`.
-    static func message(_ error: AppLinkError) -> String {
-        error == .failed(AppLink.unknownRequest) ? olderApp : error.message
-    }
+    static let olderApp = AppLinkError.olderApp
 
     /// The settings an answer carries; one without them is unreadable.
     static func load(_ result: Result<AppLinkResponse, AppLinkError>) -> SettingsLoad {
@@ -30,7 +25,7 @@ nonisolated enum CLISettings {
             guard let report = response.settings else { return .unreachable("Workdeck's answer was unreadable.") }
             return .report(report)
         case .failure(let error):
-            return .unreachable(message(error))
+            return .unreachable(error.message)
         }
     }
 }
@@ -53,7 +48,7 @@ extension CLISettings {
             if let report = response.settings { return .done(.report(report)) }
             return .failed("Workdeck's answer was unreadable.")
         case .failure(let error):
-            return .failed(message(error))
+            return .failed(error.message)
         }
     }
 }
@@ -96,7 +91,7 @@ extension AppLinking {
     /// runs just before it is started, from any thread.
     func settingsReport(starting: @escaping @Sendable () -> Void = {}) async -> SettingsLoad {
         if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
-            return .unreachable(CLISettings.message(error))
+            return .unreachable(error.message)
         }
         return CLISettings.load(await sendOffMainActor(AppLinkCall(.settings), timeout: AppLinkClient.settingsTimeout))
     }
@@ -107,7 +102,7 @@ extension AppLinking {
     func set(_ setting: LinkSetting, to value: LinkValue,
              starting: @escaping @Sendable () -> Void = {}) async -> (SettingsLoad, String?) {
         if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
-            return (.unreachable(CLISettings.message(error)), nil)
+            return (.unreachable(error.message), nil)
         }
         let call = AppLinkCall(request: .set, setting: setting, value: value)
         switch await sendOffMainActor(call, timeout: AppLinkClient.settingsTimeout) {
@@ -115,7 +110,7 @@ extension AppLinking {
             if let report = response.settings { return (.report(report), nil) }
             return (await settingsReport(), nil)
         case .failure(let error) where error == .notRunning || error == .failed(AppLink.unknownRequest):
-            return (.unreachable(CLISettings.message(error)), nil)
+            return (.unreachable(error.message), nil)
         case .failure(let error):
             return (await settingsReport(), error.message)
         }
@@ -125,7 +120,7 @@ extension AppLinking {
     func review(_ kind: LinkReviewKind, _ action: SettingsReviewAction,
                 starting: @escaping @Sendable () -> Void = {}) async -> ReviewResult {
         if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
-            return .failed(CLISettings.message(error))
+            return .failed(error.message)
         }
         let call = AppLinkCall(request: .review, kind: kind, action: action)
         return CLISettings.reviewResult(await sendOffMainActor(call, timeout: AppLinkClient.settingsTimeout))
@@ -154,12 +149,12 @@ extension AppLinking {
     func setDefaultAccount(project: String, account: String?,
                            starting: @escaping @Sendable () -> Void = {}) async -> String? {
         if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
-            return CLIText.sanitized(CLISettings.message(error))
+            return CLIText.sanitized(error.message)
         }
         let call = AppLinkCall(request: .defaultAccount, project: project, account: account)
         switch await sendOffMainActor(call, timeout: AppLinkClient.defaultAccountTimeout) {
         case .success: return nil
-        case .failure(let error): return CLIText.sanitized(CLISettings.message(error))
+        case .failure(let error): return CLIText.sanitized(error.message)
         }
     }
 
@@ -167,7 +162,7 @@ extension AppLinking {
     /// claims what did not change.
     private func changeAccount(_ call: AppLinkCall, starting: @escaping @Sendable () -> Void) async -> AccountChange {
         if case .failure(let error) = await ensureAppOffMainActor(starting: starting) {
-            return AccountChange(settings: .unreachable(CLISettings.message(error)))
+            return AccountChange(settings: .unreachable(error.message))
         }
         switch await sendOffMainActor(call, timeout: AppLinkClient.accountTimeout) {
         case .success(let response):
@@ -175,7 +170,7 @@ extension AppLinking {
             if let report = response.settings { return AccountChange(settings: .report(report), note: note) }
             return AccountChange(settings: await settingsReport(), note: note)
         case .failure(let error) where error == .notRunning || error == .failed(AppLink.unknownRequest):
-            return AccountChange(settings: .unreachable(CLISettings.message(error)))
+            return AccountChange(settings: .unreachable(error.message))
         case .failure(let error):
             return AccountChange(settings: await settingsReport(), refusal: error.message)
         }

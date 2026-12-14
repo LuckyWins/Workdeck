@@ -187,6 +187,17 @@ struct EffectRunnerTests {
         #expect(link.timeline.events == ["lid-off", "lid-status"])
     }
 
+    /// An app older than the command does not know its JSON requests: `/lid` says so instead of `Unknown request.`.
+    @Test func anOlderAppIsSaidOnLid() async throws {
+        var state = await loadedState()
+        link.answer = .failure(.failed(AppLink.unknownRequest))
+        await perform(.loadLid, &state)
+        #expect(state.data.lid == .unreachable(CLISettings.olderApp))
+        await perform(.setLid(true), &state)
+        #expect(state.message == StyledLine(CLISettings.olderApp, .error))
+        #expect(state.data.lid == .unreachable(CLISettings.olderApp))
+    }
+
     /// `/settings` only asks the app (started first when needed): no chat scan, the other data stays.
     @Test func loadingTheSettingsAsksTheAppAndKeepsTheData() async throws {
         var state = await loadedState()

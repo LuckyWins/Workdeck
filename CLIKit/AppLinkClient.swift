@@ -8,12 +8,18 @@ nonisolated enum AppLinkError: Error, Equatable {
     case appDidNotStart
     case failed(String)
 
+    /// What the command says when the app answers `Unknown request.`: it is older than the command, which sends every
+    /// request as JSON (settings spec §5.7).
+    static let olderApp = "This Workdeck is older than the workdeck command. Restart Workdeck, then try again."
+
+    /// The text the command shows, for every request: an older app's `Unknown request.` becomes `olderApp`.
     var message: String {
         switch self {
         case .notRunning: "Workdeck isn't running on this Mac. Start it, then try again (open -a Workdeck)."
         case .nobodyLoggedIn: "Workdeck's chats need someone logged in at this Mac's screen (or automatic login)."
         case .appNotFound: "This workdeck isn't inside Workdeck.app."
         case .appDidNotStart: "Workdeck didn't start on this Mac. Start it there, then try again."
+        case .failed(AppLink.unknownRequest): Self.olderApp
         case .failed(let text): text
         }
     }

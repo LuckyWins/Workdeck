@@ -47,6 +47,15 @@ struct CLILidTests {
         #expect(!link.timeline.events.contains("ensure-app"))
     }
 
+    /// An app older than the command does not know its JSON requests: the command says so instead of `Unknown request.`.
+    @Test func anOlderAppIsSaid() {
+        link.answer = .failure(.failed(AppLink.unknownRequest))
+        let older = AppLinkError.olderApp + "\n"
+        #expect(CLILid.run(.status, yes: false, environment: environment, appLink: link) == CLIResult(out: "", err: older, code: 1))
+        #expect(CLILid.run(.on, yes: false, environment: environment, appLink: link) == CLIResult(out: "", err: older, code: 1))
+        #expect(AppLinkError.olderApp == "This Workdeck is older than the workdeck command. Restart Workdeck, then try again.")
+    }
+
     @Test func onTurnsItOnAndPrintsTheStatus() {
         link.answer = .success(AppLinkResponse(lid: report(isOn: true)))
         let result = CLILid.run(.on, yes: false, environment: environment, appLink: link)
