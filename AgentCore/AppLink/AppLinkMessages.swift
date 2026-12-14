@@ -112,6 +112,10 @@ nonisolated struct LidReport: Codable, Equatable, Sendable {
 nonisolated struct AppLinkResponse: Codable, Equatable, Sendable {
     var error: String?
     var lid: LidReport?
+    var settings: SettingsReport?
+    var review: LinkReview?
+    /// A line to show beside the answer, such as an alias note.
+    var note: String?
 }
 
 nonisolated enum AppLink {

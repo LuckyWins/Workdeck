@@ -105,7 +105,7 @@ struct AppLinkHandlerTests {
         #expect(lid.setCalls.isEmpty)
     }
 
-    /// The settings requests have names already; nothing answers them yet.
+    /// Without a settings controller the settings requests are unknown.
     @Test(arguments: [
         #"{"request":"settings"}"#,
         #"{"request":"set","setting":"battery-floor","value":25}"#,
@@ -115,7 +115,7 @@ struct AppLinkHandlerTests {
         #"{"request":"account-remove","name":"work"}"#,
         #"{"request":"default-account","project":"-Users-me-code","account":"work"}"#,
     ])
-    func theSettingsRequestsAreNotAnsweredYet(request: String) async {
+    func theSettingsRequestsAreUnknownWithoutAController(request: String) async {
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
         let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
@@ -123,6 +123,128 @@ struct AppLinkHandlerTests {
         #expect(await handler.answer(request) == AppLinkResponse(error: "Unknown request."))
         #expect(!lid.wasTouched)
         #expect(tmux.count == 0)
+    }
+
+    // MARK: Settings requests
+
+    private func settingsHandler(_ fake: FakeSettingsControl = FakeSettingsControl()) -> AppLinkHandler {
+        AppLinkHandler(lid: FakeLidControl(), tmux: FakeTmuxStart().closure, settings: fake)
+    }
+
+    @Test func settingsAnswersTheReport() async {
+        let fake = FakeSettingsControl()
+        #expect(await settingsHandler(fake).answer(line("settings")) == AppLinkResponse(settings: FakeSettingsControl.sample))
+    }
+
+    @Test func setRoutesAndAnswersAFreshReport() async {
+        let fake = FakeSettingsControl()
+        var changed = FakeSettingsControl.sample
+        changed.batteryFloor = 25
+        fake.current = changed
+        let response = await settingsHandler(fake).answer(#"{"request":"set","setting":"battery-floor","value":25}"#)
+        #expect(response == AppLinkResponse(settings: changed))
+        #expect(fake.calls == [.set(.batteryFloor, .int(25)), .report])
+    }
+
+    @Test func setRefusalIsTheError() async {
+        let fake = FakeSettingsControl()
+        fake.setResult = "No."
+        let response = await settingsHandler(fake).answer(#"{"request":"set","setting":"tmux-chats","value":true}"#)
+        #expect(response.error == "No.")
+        #expect(response.settings != nil)
+    }
+
+    @Test func reviewAndApplyRoute() async {
+        let fake = FakeSettingsControl()
+        let handler = settingsHandler(fake)
+        _ = await handler.answer(#"{"request":"review","kind":"status-line","action":"connect"}"#)
+        _ = await handler.answer(#"{"request":"apply","kind":"codex-hooks","action":"disconnect","digest":"ab"}"#)
+        #expect(fake.calls.contains(.review(.statusLine, .connect)))
+        #expect(fake.calls.contains(.apply(.codexHooks, .disconnect, "ab")))
+    }
+
+    @Test func aReviewOutcomeIsAnswered() async {
+        let fake = FakeSettingsControl()
+        let review = LinkReview(
+            kind: .claudeHooks, action: .connect,
+            files: [LinkReviewFile(account: "main", path: "~/.claude/settings.json", blocks: [.unchanged(3)], reformatted: false)],
+            explanation: nil, digest: "d", changedSinceShown: false)
+        fake.reviewOutcome = .review(review)
+        #expect(await settingsHandler(fake).answer(#"{"request":"review","kind":"claude-hooks","action":"connect"}"#)
+            == AppLinkResponse(review: review))
+    }
+
+    @Test func doneAnswersWithAFreshReport() async {
+        let fake = FakeSettingsControl()
+        fake.applyOutcome = .done
+        let response = await settingsHandler(fake)
+            .answer(#"{"request":"apply","kind":"status-line","action":"connect","digest":"x"}"#)
+        #expect(response == AppLinkResponse(settings: FakeSettingsControl.sample))
+        #expect(fake.calls == [.apply(.statusLine, .connect, "x"), .report])
+    }
+
+    @Test func failedAnswersWithTheText() async {
+        let fake = FakeSettingsControl()
+        fake.applyOutcome = .failed("The file changed.")
+        let response = await settingsHandler(fake)
+            .answer(#"{"request":"apply","kind":"status-line","action":"connect","digest":"x"}"#)
+        #expect(response == AppLinkResponse(error: "The file changed."))
+    }
+
+    @Test func accountRequestsRoute() async {
+        let fake = FakeSettingsControl()
+        fake.addResult = .success("alias added")
+        let handler = settingsHandler(fake)
+        let added = await handler.answer(#"{"request":"account-add","name":"work"}"#)
+        #expect(added.note == "alias added")
+        #expect(added.settings == FakeSettingsControl.sample)
+        fake.removeResult = .failure(LinkRefusal(text: "Not found."))
+        #expect(await handler.answer(#"{"request":"account-remove","name":"x"}"#).error == "Not found.")
+        _ = await handler.answer(#"{"request":"default-account","project":"-p","account":"work"}"#)
+        _ = await handler.answer(#"{"request":"default-account","project":"-p"}"#)
+        #expect(fake.calls.contains(.addAccount("work")))
+        #expect(fake.calls.contains(.removeAccount("x")))
+        #expect(fake.calls.contains(.defaultAccount("work", "-p")))
+        #expect(fake.calls.contains(.defaultAccount(nil, "-p")))
+    }
+
+    @Test func setWithAStringValueIsABadRequest() async {
+        let fake = FakeSettingsControl()
+        let response = await settingsHandler(fake).answer(#"{"request":"set","setting":"battery-floor","value":"25"}"#)
+        #expect(response == AppLinkResponse(error: "Bad request."))
+        #expect(fake.calls.isEmpty)
+    }
+
+    @Test func reviewWithoutKindIsABadRequest() async {
+        let fake = FakeSettingsControl()
+        #expect(await settingsHandler(fake).answer(#"{"request":"review","action":"connect"}"#)
+            == AppLinkResponse(error: "Bad request."))
+        #expect(fake.calls.isEmpty)
+    }
+
+    @Test(arguments: [
+        #"{"request":"set","setting":"battery-floor"}"#,
+        #"{"request":"set","value":true}"#,
+        #"{"request":"apply","kind":"status-line","action":"connect"}"#,
+        #"{"request":"account-add"}"#,
+        #"{"request":"account-remove","name":5}"#,
+        #"{"request":"default-account","account":"work"}"#,
+        #"{"request":"review","kind":"nope","action":"connect"}"#,
+    ])
+    func aBadRequestCallsNothing(request: String) async {
+        let fake = FakeSettingsControl()
+        #expect(await settingsHandler(fake).answer(request) == AppLinkResponse(error: "Bad request."))
+        #expect(fake.calls.isEmpty)
+    }
+
+    @Test func anAccountNameNeverReachesTheLog() {
+        let call = AppLinkCall(request: .defaultAccount, name: "secret-name", project: "-Users-me-secret", account: "secret-acct")
+        let text = AppLinkHandler.logDescription(of: call)
+        #expect(text == "request default-account")
+        let add = AppLinkCall(request: .accountAdd, name: "secret-name")
+        #expect(!AppLinkHandler.logDescription(of: add).contains("secret"))
+        let apply = AppLinkCall(request: .apply, kind: .statusLine, action: .connect, digest: "dd")
+        #expect(AppLinkHandler.logDescription(of: apply) == "request apply kind status-line action connect")
     }
 
     @Test func reportFromTheController() async {

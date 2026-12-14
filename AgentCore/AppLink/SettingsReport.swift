@@ -1,0 +1,62 @@
+import Foundation
+
+/// The settings and accounts as `workdeck settings` shows them. Values only: no secrets, no chat titles.
+nonisolated struct SettingsReport: Codable, Equatable, Sendable {
+    var launchAtLogin: Bool
+    var batteryFloor: Int
+    var helper: HelperReport
+    var statusLine: ConnectionReport
+    var claudeHooks: ConnectionReport
+    var fetchUsage: Bool
+    var tmuxChats: Bool
+    var tmuxInstalled: Bool
+    /// The main account first.
+    var accounts: [AccountReport]
+    var codexFound: Bool
+    var codexHooks: ConnectionReport
+    var version: String
+    var build: Int
+}
+
+nonisolated struct HelperReport: Codable, Equatable, Sendable {
+    enum State: String, Codable, Equatable, Sendable {
+        case approved
+        case needsApproval = "needs-approval"
+        case notRegistered = "not-registered"
+        case unavailable
+    }
+
+    var state: State
+    var message: String?
+}
+
+nonisolated struct ConnectionReport: Codable, Equatable, Sendable {
+    var connected: Bool
+    var error: String?
+}
+
+nonisolated struct AccountReport: Codable, Equatable, Sendable {
+    var name: String
+    var email: String?
+    var summary: String?
+    var note: String?
+}
+
+/// A settings review as the command sees it: masked diff blocks only, never the file's bytes.
+nonisolated struct LinkReview: Codable, Equatable, Sendable {
+    var kind: LinkReviewKind
+    var action: SettingsReviewAction
+    var files: [LinkReviewFile]
+    var explanation: String?
+    var digest: String
+    var changedSinceShown: Bool
+}
+
+nonisolated struct LinkReviewFile: Codable, Equatable, Sendable {
+    var account: String
+    /// With `~` for the home folder.
+    var path: String
+    /// `nil` when the change is too large to show.
+    var blocks: [DiffBlock]?
+    var reformatted: Bool
+}
