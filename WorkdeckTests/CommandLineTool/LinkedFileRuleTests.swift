@@ -116,6 +116,41 @@ struct LinkedFileRuleTests {
         #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
     }
 
+    /// The volume folds a long s (`ſ`) into `s`, which `lowercased()` does not: `~/Documentſ` is `~/Documents`. Which
+    /// folder a link reaches is found by what it is on disk, not by its spelling.
+    @Test func aLongSDoesNotHideAProtectedFolder() throws {
+        try file("Documents/x.json")
+        try link(".claude/settings.json", to: home.appending(path: "Document\u{17F}/x.json").path)
+        try link(".claude-x", to: home.appending(path: "Document\u{17F}").path)
+        #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
+        #expect(refusal(".claude-x/settings.json") == protected("~/.claude-x", "~/Documents"))
+    }
+
+    @Test(arguments: [
+        ("DOCUMENT\u{17F}", "Documents"),
+        ("dOcUmEnT\u{17F}", "Documents"),
+        ("De\u{17F}ktop", "Desktop"),
+        ("Des\u{212A}top", "Desktop"),
+        ("Download\u{17F}", "Downloads"),
+        ("Picture\u{17F}", "Pictures"),
+        ("Movie\u{17F}", "Movies"),
+        ("Mu\u{17F}ic", "Music"),
+        ("lIBRARY", "Library"),
+    ])
+    func anOddSpellingDoesNotHideAProtectedFolder(spelling: String, folder: String) throws {
+        try file(folder + "/x.json")
+        try link(".claude/settings.json", to: home.appending(path: spelling + "/x.json").path)
+        #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/" + folder))
+    }
+
+    /// A folder of the home folder that only looks like a protected one is followed.
+    @Test func aFolderNamedLikeAProtectedOneIsFollowed() throws {
+        try file("Documents/x.json")
+        try file("Document\u{17F}-notes/x.json")
+        try link(".claude/settings.json", to: home.appending(path: "Document\u{17F}-notes/x.json").path)
+        #expect(refusal(".claude/settings.json") == nil)
+    }
+
     @Test func climbingOutOfHomeIsRefused() throws {
         try link(".claude/settings.json", to: "../../x.json")
         #expect(refusal(".claude/settings.json") == outside("~/.claude/settings.json"))

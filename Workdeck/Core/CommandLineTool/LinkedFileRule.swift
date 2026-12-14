@@ -23,8 +23,11 @@ nonisolated enum LinkedFileRule {
         if case let .reached(path) = walk(homePath, home: nil) {
             realHome = path
         }
+        let checked = Home(path: homePath, real: realHome, protectedFolders: protectedFolders.compactMap { folder in
+            FileID(path: realHome + "/" + folder).map { (name: folder, id: $0) }
+        })
         // Not standardized: after a link, `..` leads up from the link's target, as macOS follows it.
-        guard case let .refused(origin, place) = walk(url.path, home: (homePath, realHome)) else { return nil }
+        guard case let .refused(origin, place) = walk(url.path, home: checked) else { return nil }
         let link = displayPath("/" + url.path.split(separator: "/").prefix(origin + 1).joined(separator: "/"), home: home)
         switch place {
         case .protected(let folder):
@@ -48,6 +51,31 @@ nonisolated enum LinkedFileRule {
         }
         guard path.hasPrefix(homePath + "/") else { return path }
         return "~" + path.dropFirst(homePath.count)
+    }
+
+    /// The home folder as the walk checks a link's target against it.
+    private struct Home {
+        /// As given.
+        let path: String
+        /// With every link replaced by its target.
+        let real: String
+        /// Each of `protectedFolders` that exists, with what it is on disk.
+        let protectedFolders: [(name: String, id: FileID)]
+    }
+
+    /// What a path is on disk: its volume and inode, the link itself for a symbolic link (`lstat`). The volume ignores
+    /// case and folds more than `lowercased()` does (`~/Documentſ`, with a long s, is `~/Documents`), so only this
+    /// shows which folder a spelling reaches.
+    private struct FileID: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init?(path: String) {
+            var info = stat()
+            guard lstat(path, &info) == 0 else { return nil }
+            device = info.st_dev
+            inode = info.st_ino
+        }
     }
 
     private enum Place {
@@ -74,7 +102,7 @@ nonisolated enum LinkedFileRule {
     /// that does not exist is kept as it is, since a write would create it there. With `home`, each place in the
     /// target of a link in the home folder is checked before it is looked at, and so is where the target ends; the
     /// system's own links above the home folder (`/var` → `/private/var`) are followed as they are.
-    private static func walk(_ path: String, home: (path: String, real: String)?) -> Walk {
+    private static func walk(_ path: String, home: Home?) -> Walk {
         // A stack, last component first: a link's target goes on top. Each part remembers the path's component it came
         // from, to name the link the user knows.
         var steps: [Step] = path.split(separator: "/").enumerated().map { .component(String($0.element), origin: $0.offset, inTarget: false) }
@@ -128,16 +156,26 @@ nonisolated enum LinkedFileRule {
     }
 
     /// A place in a link's target: in a protected folder, or out of the home folder other than on the way down to it.
-    private static func refusedPlace(_ candidate: String, home: (path: String, real: String)) -> Place? {
+    /// In the home folder, the folder the place is in is compared with the protected ones by spelling, for a place that
+    /// does not exist yet, and by what it is on disk, for any spelling the volume reaches them by.
+    private static func refusedPlace(_ candidate: String, home: Home) -> Place? {
         if contains(home.real, candidate) {
-            return protectedFolders.first { contains(home.real + "/" + $0, candidate) }.map(Place.protected)
+            if let folder = protectedFolders.first(where: { contains(home.real + "/" + $0, candidate) }) {
+                return .protected(folder)
+            }
+            let parts = candidate.split(separator: "/")
+            let depth = home.real.split(separator: "/").count
+            guard parts.count > depth, let id = FileID(path: "/" + parts.prefix(depth + 1).joined(separator: "/")) else {
+                return nil
+            }
+            return home.protectedFolders.first { $0.id == id }.map { .protected($0.name) }
         }
         // On the way down to the home folder, as its own path or as the system resolves it (`/var` → `/private/var`).
         return contains(candidate, home.path) || contains(candidate, home.real) ? nil : .outside
     }
 
     /// `path` is `root` or inside it. Without regard to case: the Mac's volumes usually ignore it, so a link spelling
-    /// `~/DOCUMENTS` reaches `~/Documents`.
+    /// `~/DOCUMENTS` reaches `~/Documents`. A spelling the volume folds further is caught by `FileID`.
     private static func contains(_ root: String, _ path: String) -> Bool {
         let root = root.lowercased()
         let path = path.lowercased()
