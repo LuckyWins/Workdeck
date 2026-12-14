@@ -20,6 +20,10 @@ The installer also links the `workdeck` command into `~/.local/bin` (see [The wo
 
 With automatic checks on (Workdeck asks once, on its second launch), it looks for a new version on GitHub once a day: the notch says so once, the popover shows a row above Quit, and **Install** opens the standard update window, which installs it in place and relaunches. Settings → About → **Release notes** lists every version and what changed (from `CHANGELOG.md`).
 
+### From the terminal
+
+`workdeck update` (or `/update` in the `workdeck` view) installs the newest version from the terminal, also over SSH: it runs the same installer as the command above, bundled in the app, and says `Workdeck x is up to date.` when there is nothing newer. Chats in Workdeck's tmux keep running, and Closed-Lid Mode stays on. Only the copy in `/Applications` updates. The installer's `--check` option (`bash install.sh --check`) only reads the update feed and prints the newest version and build. See [The workdeck Command](cli.md#settings-accounts-and-updates).
+
 ## Setup
 
 1. **Connect Claude Code.** Turn on Claude Code in the popover, or click **Connect…** in Settings. Workdeck shows the change to `~/.claude/settings.json` as a diff; after you confirm, it adds its status line command (limits) and saves a backup. A status line you already had keeps running after Workdeck's.

@@ -5,7 +5,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 ## Unreleased
 
 ### New
-- The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
+- The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off, changes Workdeck's settings, adds and removes accounts, sets a project's default account and installs updates. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
 - With Run Terminal chats in tmux on (Settings), chats and quick-note hand-offs Workdeck opens in Terminal keep running when the window closes; the notch and the Chats window attach to them. Without tmux they open a plain Terminal window as before.
 
 ### Improved

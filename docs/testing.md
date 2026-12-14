@@ -259,6 +259,21 @@ Needs `make install` and Settings → General → Command Line Tool → **Instal
 
 C15–C21 and C25 are the user's manual checks over `ssh localhost` (they need a real `claude` login), C22 needs a Mac without tmux; C23 and C24 are read-only (C24's `lid on` only while the Mac refuses it) and can run in a pseudo-terminal. C9–C14 can run without SSH and without touching real chats: set `HOME` and `WORKDECK_CLI_HOME` to a temporary folder holding fixture transcripts (`.claude/projects/<project>/<id>.jsonl` with a `cwd` and an `ai-title` line, the same for one extra account such as `.claude-personal`) and a `.zshrc` that puts a stub `claude` first on `PATH` (it prints its arguments and `CLAUDE_CONFIG_DIR`). `WORKDECK_CLI_HOME` is a testing aid read only by the command's environment: Foundation ignores `HOME`, so without it the command still reads the real home folder. Drive the view with `/usr/bin/expect` (change the window with `stty rows N columns M < <the pty's slave device>`). Linking writes the app's real `claudeChats.links`: note `defaults read com.appcreators.workdeck claudeChats.links` first and write the same value back afterwards. Session files and snapshots still come from the real `~/Library/Application Support/Workdeck`, read only. Over real SSH the checks run again on the Mac mini with the finished build.
 
+## Settings, Accounts and Updates From the Terminal Checklist
+
+Needs `make install` and the command linked. Remote Login on for the SSH cases (turn it off afterwards if it was off); a temporary `authorized_keys` entry only with the user's consent, removed afterwards. Run the commands in a shell opened with `ssh localhost`.
+
+| # | Case | Steps | Expected |
+|---|------|-------|----------|
+| G1 | Switches | With Settings open at the Mac, `workdeck`, `/settings`: flip Launch at login, Run Terminal chats in tmux, Fetch usage (after its terms) and the battery floor. | Each change shows in the open Settings window; a refused Launch at login says why under the row; the tmux switch is dimmed without tmux. |
+| G2 | Connect with the diff | `/settings` → Status line (and Session hooks) → ⏎. Then again, editing that `settings.json` between the diff and the confirmation. | The diff equals the window's; confirming writes it with a backup. After the edit nothing is written and the new diff shows with `changed since this preview…`. Disconnect shows the removal diff. |
+| G3 | Add an account over SSH | `/settings` → Add account… → a new name; sign in through tmux. | The name box checks as the window does; `~/.claude-<name>` and the `claude-<name>` alias exist; `claude` runs in Workdeck's tmux, logs in and saves the Keychain item; back in `/settings` the email shows. |
+| G4 | SSH without tmux | Hide tmux (`PATH` without it), over SSH: Add an account, and Sign In for a signed-out one. | Add adds the account, then says `Signing in over SSH needs tmux on this Mac: brew install tmux`; `claude` is not started. |
+| G5 | Remove | `/settings` → an extra account → Remove…. | The question has the window's text; the alias is gone from `~/.zshrc`, the account from Workdeck, the folder stays. |
+| G6 | Default Account | `/chats` → → on a project header → Default account… → another account. | The header shows `default:`; the Chats window shows it at once; None clears it. |
+| G7 | `workdeck update` over SSH | Install an older build in `/Applications`, then over SSH with a chat running in Workdeck's tmux and Closed-Lid Mode on: `workdeck update`. | `Checking for updates…`, `Updating Workdeck x → y…`, the script's lines; Workdeck restarts on the new build; the chat and Closed-Lid Mode survive; run again says up to date. |
+| G8 | App older than the command | Run an older Workdeck app with this command (`/settings`). | `This Workdeck is older than the workdeck command. Restart Workdeck, then try again.` |
+
 ### App and Workdeck's tmux
 
 By the user at the Mac after `make install`, with a real `claude` login and tmux installed.

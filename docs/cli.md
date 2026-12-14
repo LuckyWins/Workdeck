@@ -1,8 +1,8 @@
 # The workdeck Command
 
-`workdeck` shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH. It reads the files Workdeck and your agents already write, so it needs the app installed, with Claude Code connected in Settings (status line and session hooks).
+`workdeck` shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH, and changes Workdeck's settings, accounts and version. It reads the files Workdeck and your agents already write, so it needs the app installed, with Claude Code connected in Settings (status line and session hooks).
 
-[Install](#install-and-path) · [The interactive view](#the-interactive-view) · [Running in tmux](#running-in-tmux) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
+[Install](#install-and-path) · [The interactive view](#the-interactive-view) · [Running in tmux](#running-in-tmux) · [Settings, accounts and updates](#settings-accounts-and-updates) · [Commands](#commands) · [Where the data comes from](#where-the-data-comes-from) · [Troubleshooting](#troubleshooting)
 
 ## Install and PATH
 
@@ -51,7 +51,7 @@ Press ⏎ on a chat to continue it with the project's Default Account, or the ch
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -87,7 +87,74 @@ With **Run Terminal chats in tmux** on (Settings → Claude Code · Sessions), t
 
 ### The app link
 
-To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly four requests: the state of Closed-Lid Mode, turning it on, turning it off, and starting Workdeck's tmux server. Nothing else, no files, no chat content, no shell commands. Workdeck's tmux runs as its own process for macOS's privacy permissions: chats in it never use Workdeck's permissions (such as Reminders or controlling Terminal), and when one needs a protected folder, macOS asks at the Mac's screen for tmux, not Workdeck.
+To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly eleven requests: the state of Closed-Lid Mode, turning it on, turning it off, starting Workdeck's tmux server, and for [settings and accounts](#settings-accounts-and-updates) the settings state, changing one setting, reviewing and applying a connection, adding an account, removing an account and setting a project's Default Account. Nothing else: no files, no chat content, no shell commands, and no path from the command, only account and project names, fixed setting names and a digest of a change you were shown. A request from the command never follows a symbolic link into `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` or `~/Library`, or out of your home folder (the app may hold privacy permissions the command's user does not): it says which link and to change that in Settings on the Mac. Workdeck's tmux runs as its own process for macOS's privacy permissions: chats in it never use Workdeck's permissions (such as Reminders or controlling Terminal), and when one needs a protected folder, macOS asks at the Mac's screen for tmux, not Workdeck.
+
+## Settings, accounts and updates
+
+`/settings` shows Workdeck's settings and changes them, also over SSH. It asks the app (started with `open -g` when it is not running, like the tmux path) and shows `Asking Workdeck…` until it answers.
+
+```
+ Settings
+
+ General
+ › Launch at login                              ● on
+   Closed-Lid Mode: turn off below               20%
+   Helper                                  ✓ approved
+
+ Claude Code
+   Status line                             connected
+   Session hooks                           connected
+   Fetch usage from Anthropic (unofficial)     ○ off
+   Run Terminal chats in tmux                   ● on
+
+ Accounts
+   main   me@example.com
+   dev    dev@example.com     Limits ✓ · Sessions ✓
+   + Add account…
+
+ Codex
+   Session hooks                       not connected
+
+ Workdeck 1.8.0 · 1.9.0 is available · /update
+```
+
+- **Switches** (Launch at login, Run Terminal chats in tmux): ⏎ flips them at once. When macOS refuses Launch at login, the reason shows under the row (`Approve Workdeck in System Settings › General › Login Items on this Mac.`). Without tmux the tmux switch is dimmed with `Needs tmux: brew install tmux`.
+- **Fetch usage from Anthropic (unofficial):** turning it on first shows the same terms as the Settings window (an undocumented endpoint, Claude Code's login token) and asks `Turn on` or `Cancel`; turning it off is at once.
+- **Closed-Lid Mode: turn off below:** ⏎ lists the battery levels, 10 % to 50 %.
+- **Helper** only shows the state (`✓ approved`, `needs approval`, `installed on first use`), with where to approve it.
+- **Codex** is always shown, as in Settings, with `not found` when Codex is missing.
+
+### Connecting and disconnecting
+
+⏎ on **Status line** or **Session hooks** (Claude Code or Codex) shows the diff Settings shows before it connects or disconnects: one part per `settings.json` (or `~/.codex/hooks.json`), `+` and `-` lines, unchanged runs folded, secrets masked. ⏎ then asks `Connect the status line?` (or `Disconnect…`, `Connect session hooks?`), and confirming writes exactly what you saw, with the same backup. When a file changed after the diff was shown, nothing is written: the screen shows the new diff with `<file> changed since this preview…` on top. A `settings.json` that is not valid JSON shows its error under the row. The Settings window and the command each have their own review; one never opens or closes the other's.
+
+### Accounts
+
+⏎ on an account opens its actions; main has none.
+
+- **+ Add account…** asks for a name and checks it as Settings does (lowercase letters, digits and hyphens; not an existing name) while you type. ⏎ creates `~/.claude-<name>`, adds the `claude-<name>` alias to `~/.zshrc` (backed up first; an existing alias is kept) and the account's connections, then signs in. A folder that is already signed in skips the sign-in. An existing `~/.claude-<name>` that is a symbolic link is refused.
+- **Sign In** (an account that is not signed in) runs `claude` for that account in a new session of Workdeck's tmux, or in this terminal without tmux at the Mac; Claude Code asks to log in on its first start, otherwise type `/login`. When `claude` exits or you detach, `/settings` asks the app again and shows the email.
+- **Remove…** asks `Remove <name>?` with Settings' text: the alias and the account in Workdeck go, the folder `~/.claude-<name>` and its login stay. When `~/.zshrc` cannot be edited, the screen shows the line to delete.
+
+Over SSH without tmux the sign-in is refused: `Signing in over SSH needs tmux on this Mac: brew install tmux`, since a login made in an SSH session cannot be saved to the Keychain. An Add there still adds the account, then refuses the sign-in; **Sign In** works once tmux is installed.
+
+### Default Account
+
+In `/chats`, **→** on a project's header (when there is more than one account) offers **Default account…**: `None`, then every account, the current one marked. The header's `default:` follows, and the Chats window shows it at once. Only a project that Chats lists can be set.
+
+### Updates
+
+`/update` and `workdeck update` install the newest Workdeck from the terminal.
+
+```bash
+workdeck update
+```
+
+It runs the install script bundled in the app (the same bytes as the install command on the landing page): it reads the update feed, checks the release fits this Mac, downloads it, checks the team signature, quits Workdeck with SIGTERM (Closed-Lid Mode carries over), swaps the app in `/Applications` and opens it. Chats in Workdeck's tmux keep running. It asks nothing: typing the command is the decision. It prints `Checking for updates…` first, then `Workdeck 1.8.0 is up to date.` (exit 0) or `Updating Workdeck 1.8.0 → 1.9.0…` followed by the script's lines. Exit 0 when it installed or is up to date, 1 when it failed or the release does not fit this Mac (the script's message stays on screen). `/update` asks `Update Workdeck 1.8.0 → 1.9.0?` and, on Update, leaves the view and runs the same; with nothing newer it says so and stays.
+
+The script's `--check` (`install.sh --check`) only reads the feed and changes nothing; it prints the newest version and build, and exits 0 when that release fits this Mac, 1 when it does not, 2 when the feed cannot be read. Only the copy in `/Applications` updates. From another copy it says `This workdeck belongs to <path>. Update the copy in /Applications, or build this one again.` and does nothing. When a newer version is remembered by the app (automatic checks), Home shows `Workdeck 1.9.0 is available · /update`.
+
+When the running app is older than the command (an update in progress, say), a settings request answers `This Workdeck is older than the workdeck command. Restart Workdeck, then try again.`
 
 ## Commands
 
@@ -204,4 +271,5 @@ Nothing is sent anywhere, and chat titles are never written to a file or a log.
 - **`workdeck limits` says `no data yet`:** the status line has not reported for that account. Connect Claude Code in Workdeck's Settings and send a message in it; Codex needs one turn.
 - **`workdeck sessions` shows nothing while Claude Code runs:** connect **Session hooks** in Settings → Claude Code · Sessions, then start the session again.
 - **`Couldn't start the chat in Workdeck's tmux.`:** Workdeck's tmux needs tmux 3.2 or later (it uses `-N` and `extended-keys`). `tmux -V` shows the version; `brew upgrade tmux` updates it.
+- **`workdeck update` says `This workdeck belongs to …`:** you ran a copy outside `/Applications`; use the one there, or build this copy again.
 - **No titles in `workdeck chats`:** the output is not a terminal. Over SSH, open a shell with `ssh host` and run the command in it; a command passed to `ssh` directly gets no terminal.
