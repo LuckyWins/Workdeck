@@ -9,8 +9,9 @@ protocol LidControlling: AnyObject {
     func set(_ on: Bool) async -> String?
 }
 
-/// Answers the command's requests: one JSON `AppLinkCall` per line (settings spec §6.1); the four Closed-Lid and tmux
-/// requests run, nothing else does (CLI spec §7.3).
+/// Answers the command's requests: one JSON `AppLinkCall` per line (settings spec §6.1). Only the requests of
+/// `AppLinkRequest` run (settings spec §6.2): Closed-Lid Mode, Workdeck's tmux server, and the settings and accounts
+/// through `SettingsControlling`; a new request needs its own security review.
 @MainActor
 final class AppLinkHandler {
     /// The answer to anything that is not a request this handler answers.
@@ -21,11 +22,10 @@ final class AppLinkHandler {
 
     private let lid: LidControlling
     private let tmux: @Sendable () async -> String?
-    private let settings: (any SettingsControlling)?
+    private let settings: any SettingsControlling
 
-    /// `tmux` starts Workdeck's tmux server off the main actor: `nil` when it runs, else the error line. Without
-    /// `settings` the settings requests are unknown.
-    init(lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: (any SettingsControlling)? = nil) {
+    /// `tmux` starts Workdeck's tmux server off the main actor: `nil` when it runs, else the error line.
+    init(lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: any SettingsControlling) {
         self.lid = lid
         self.tmux = tmux
         self.settings = settings
@@ -34,7 +34,8 @@ final class AppLinkHandler {
     /// `line` is the request line without its newline.
     func answer(_ line: String) async -> AppLinkResponse {
         guard let request = Self.requestName(in: line) else { return unknown() }
-        if settings != nil || request.isLidOrTmux, Self.call(from: line) == nil { return bad(request) }
+        // A known request with a field of another type runs nothing, whichever request it is.
+        guard let call = Self.call(from: line) else { return bad(request) }
         switch request {
         case .lidStatus:
             logRequest(request)
@@ -47,13 +48,11 @@ final class AppLinkHandler {
             logRequest(request)
             return AppLinkResponse(error: await tmux())
         case .settings, .set, .review, .apply, .accountAdd, .accountRemove, .defaultAccount:
-            guard let settings else { return unknown() }
-            guard let call = Self.call(from: line) else { return bad(request) }
-            return await answerSettings(call, settings)
+            return await answerSettings(call)
         }
     }
 
-    private func answerSettings(_ call: AppLinkCall, _ settings: any SettingsControlling) async -> AppLinkResponse {
+    private func answerSettings(_ call: AppLinkCall) async -> AppLinkResponse {
         switch call.request {
         case .settings:
             logRequest(call)
@@ -66,21 +65,21 @@ final class AppLinkHandler {
         case .review:
             guard let kind = call.kind, let action = call.action else { return bad(call.request) }
             logRequest(call)
-            return await outcome(settings.review(kind, action), settings)
+            return await outcome(settings.review(kind, action))
         case .apply:
             guard let kind = call.kind, let action = call.action, let digest = call.digest else {
                 return bad(call.request)
             }
             logRequest(call)
-            return await outcome(settings.apply(kind, action, digest: digest), settings)
+            return await outcome(settings.apply(kind, action, digest: digest))
         case .accountAdd:
             guard let name = call.name else { return bad(call.request) }
             logRequest(call)
-            return await accountAnswer(await settings.addAccount(named: name), settings)
+            return await accountAnswer(await settings.addAccount(named: name))
         case .accountRemove:
             guard let name = call.name else { return bad(call.request) }
             logRequest(call)
-            return await accountAnswer(settings.removeAccount(named: name), settings)
+            return await accountAnswer(settings.removeAccount(named: name))
         case .defaultAccount:
             guard let project = call.project else { return bad(call.request) }
             logRequest(call)
@@ -92,7 +91,7 @@ final class AppLinkHandler {
         }
     }
 
-    private func outcome(_ outcome: LinkReviewOutcome, _ settings: any SettingsControlling) async -> AppLinkResponse {
+    private func outcome(_ outcome: LinkReviewOutcome) async -> AppLinkResponse {
         switch outcome {
         case .review(let review): return AppLinkResponse(review: review)
         case .done: return AppLinkResponse(settings: await settings.report())
@@ -100,9 +99,7 @@ final class AppLinkHandler {
         }
     }
 
-    private func accountAnswer(
-        _ result: Result<String?, LinkRefusal>, _ settings: any SettingsControlling
-    ) async -> AppLinkResponse {
+    private func accountAnswer(_ result: Result<String?, LinkRefusal>) async -> AppLinkResponse {
         switch result {
         case .success(let note): return AppLinkResponse(settings: await settings.report(), note: note)
         case .failure(let refusal): return AppLinkResponse(error: refusal.text, settings: await settings.report())
@@ -148,14 +145,5 @@ final class AppLinkHandler {
     private func unknown() -> AppLinkResponse {
         WorkdeckLog.cli.notice("unknown request")
         return AppLinkResponse(error: Self.unknownRequest)
-    }
-}
-
-private extension AppLinkRequest {
-    var isLidOrTmux: Bool {
-        switch self {
-        case .lidStatus, .lidOn, .lidOff, .startTmux: true
-        default: false
-        }
     }
 }

@@ -85,6 +85,8 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
+    /// Project directory names found by `knowsProject`'s own scans.
+    @ObservationIgnored private var scannedProjects: Set<String> = []
 
     init(
         instances: ClaudeInstancesController,
@@ -197,6 +199,18 @@ final class ChatsController {
     /// Sets a project's default account; `nil` asks each time again.
     func setDefaultAccount(_ name: String?, forProject id: String) {
         defaultAccounts[id] = name
+    }
+
+    /// Whether any account has a chat in the project, of any age (CLI settings spec §6.2): the window's last list or
+    /// an earlier answer, else a scan of every chat, whose transcripts `ChatIndex` reads only once they changed. The
+    /// window's list is left as it is.
+    func knowsProject(_ directoryName: String) async -> Bool {
+        if scannedProjects.contains(directoryName) || chats.contains(where: { $0.projectDirectoryName == directoryName }) {
+            return true
+        }
+        let scanned = await index.scan(instances.instances, links: linkStore.links)
+        scannedProjects = Set(scanned.map(\.projectDirectoryName))
+        return scannedProjects.contains(directoryName)
     }
 
     /// Where a new chat in the project starts: the working directory of its newest chat with one, while it exists.

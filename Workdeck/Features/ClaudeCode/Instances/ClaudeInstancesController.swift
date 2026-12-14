@@ -36,14 +36,20 @@ final class ClaudeInstancesController {
         instances = store.instances
     }
 
+    /// `~/.zshrc`, where the aliases go.
+    var aliasFileURL: URL {
+        aliasFile.url
+    }
+
     func validate(_ name: String) -> InstanceNameError? {
         store.validate(name)
     }
 
     /// Creates the folder (an existing one is used as it is), adds the alias and the instance, then opens Terminal to
-    /// sign in unless the folder is signed in already. Returns whether the instance was added.
+    /// sign in unless the folder is signed in already or `signIn` is off (the command line signs in itself). Returns
+    /// whether the instance was added.
     @discardableResult
-    func add(named name: String) async -> Bool {
+    func add(named name: String, signIn: Bool = true) async -> Bool {
         error = nil
         if let problem = store.validate(name) {
             error = problem.message
@@ -68,8 +74,8 @@ final class ClaudeInstancesController {
         onAdded?(instance)
         WorkdeckLog.chats.notice("Added instance \(name, privacy: .public)")
         await refreshAccounts()
-        if accounts[name] == nil {
-            await signIn(instance)
+        if signIn, accounts[name] == nil {
+            await self.signIn(instance)
         }
         return true
     }

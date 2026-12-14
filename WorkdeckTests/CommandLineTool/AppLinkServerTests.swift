@@ -146,7 +146,7 @@ struct AppLinkServerTests {
         timeout: Duration = .seconds(2)
     ) -> AppLinkServer {
         AppLinkServer(
-            socketURL: socketURL, verifier: verifier, handler: AppLinkHandler(lid: lid, tmux: tmux.closure),
+            socketURL: socketURL, verifier: verifier, handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl()),
             timeout: timeout)
     }
 

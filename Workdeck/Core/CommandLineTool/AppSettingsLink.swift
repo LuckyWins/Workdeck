@@ -1,0 +1,257 @@
+import Foundation
+
+/// The settings and accounts the command changes (CLI settings spec §6.2), through the controllers behind the Settings
+/// window, so the window shows every change at once. Files a request would read or write are checked with
+/// `LinkedFileRule` first; the window's own review, alerts and sheets are never touched.
+final class AppSettingsLink: SettingsControlling {
+    static let batteryFloorRefusal = "Use \(AppSettings.thresholdRange.lowerBound)% to \(AppSettings.thresholdRange.upperBound)% in steps of \(AppSettings.thresholdStep)%."
+    static let mainIsKept = "The main account can't be removed."
+    static let unknownAccount = "There is no account with this name."
+    static let unknownProject = "There are no chats in this project."
+
+    private let settings: AppSettings
+    private let lid: LidSleepController
+    private let claudeCode: ClaudeCodeController
+    private let instances: ClaudeInstancesController
+    private let codex: CodexController
+    private let chats: ChatsController
+    private let tmux: any WorkdeckTmuxing
+    private let version: String
+    private let build: Int
+
+    init(
+        settings: AppSettings,
+        lid: LidSleepController,
+        claudeCode: ClaudeCodeController,
+        instances: ClaudeInstancesController,
+        codex: CodexController,
+        chats: ChatsController,
+        tmux: any WorkdeckTmuxing,
+        version: String,
+        build: Int
+    ) {
+        self.settings = settings
+        self.lid = lid
+        self.claudeCode = claudeCode
+        self.instances = instances
+        self.codex = codex
+        self.chats = chats
+        self.tmux = tmux
+        self.version = version
+        self.build = build
+    }
+
+    private var home: URL {
+        instances.home
+    }
+
+    // MARK: Settings
+
+    func report() async -> SettingsReport {
+        // The emails, as the Instances section reads them when it appears.
+        await instances.refreshAccounts()
+        return SettingsReport(
+            launchAtLogin: settings.launchAtLogin,
+            batteryFloor: settings.batteryThreshold,
+            helper: helperReport,
+            statusLine: ConnectionReport(connected: claudeCode.limits.isConnected, error: claudeCode.limits.connectError),
+            claudeHooks: ConnectionReport(connected: claudeCode.sessions.isHooksConnected, error: claudeCode.sessions.hooksError),
+            fetchUsage: claudeCode.settings.fetchFromAPI,
+            tmuxChats: claudeCode.settings.runsTerminalChatsInTmux,
+            tmuxInstalled: tmux.isAvailable,
+            accounts: instances.instances.map { instance in
+                AccountReport(
+                    name: instance.name,
+                    email: instances.accounts[instance.name],
+                    summary: claudeCode.connectionSummary(for: instance),
+                    note: instances.aliasNotes[instance.name]
+                )
+            },
+            codexFound: codex.limits.isInstalled,
+            codexHooks: ConnectionReport(connected: codex.sessions.isHooksConnected, error: codex.sessions.hooksError),
+            version: version,
+            build: build
+        )
+    }
+
+    /// The Helper row's four states.
+    private var helperReport: HelperReport {
+        switch lid.helperStatus {
+        case .enabled: HelperReport(state: .approved, message: nil)
+        case .requiresApproval: HelperReport(state: .needsApproval, message: nil)
+        case .notRegistered: HelperReport(state: .notRegistered, message: nil)
+        case .unavailable(let message): HelperReport(state: .unavailable, message: message)
+        }
+    }
+
+    /// What the window's control does; a value of the wrong kind is a bad request.
+    func set(_ setting: LinkSetting, to value: LinkValue) async -> String? {
+        switch (setting, value) {
+        case (.launchAtLogin, .bool(let on)):
+            return settings.setLaunchAtLogin(on)
+        case (.batteryFloor, .int(let floor)):
+            guard AppSettings.thresholdOptions.contains(floor) else { return Self.batteryFloorRefusal }
+            settings.batteryThreshold = floor
+            // What the window's `.onChange` of the picker adds.
+            lid.scheduleSafeguardCheck()
+            return nil
+        case (.fetchUsage, .bool(let on)):
+            claudeCode.limits.setFetchFromAPI(on)
+            return nil
+        case (.tmuxChats, .bool(let on)):
+            // The window's switch is disabled without tmux; turning it off always works.
+            if on, !TmuxSettingText.isEnabled(tmuxAvailable: tmux.isAvailable) {
+                return TmuxSettingText.caption(tmuxAvailable: false)
+            }
+            claudeCode.settings.runsTerminalChatsInTmux = on
+            return nil
+        case (.launchAtLogin, .int), (.batteryFloor, .bool), (.fetchUsage, .int), (.tmuxChats, .int):
+            return AppLinkHandler.badRequest
+        }
+    }
+
+    // MARK: Reviews
+
+    func review(_ kind: LinkReviewKind, _ action: SettingsReviewAction) -> LinkReviewOutcome {
+        if let refusal = linkRefusal(kind) {
+            return .failed(refusal)
+        }
+        return outcome(of: planner(kind).planReview(action), kind, action, changedSinceShown: false)
+    }
+
+    /// Writes the plan only when it is still the one shown, whose digest the command sends back; otherwise answers the
+    /// new diff, marked as changed since shown.
+    func apply(_ kind: LinkReviewKind, _ action: SettingsReviewAction, digest: String) -> LinkReviewOutcome {
+        if let refusal = linkRefusal(kind) {
+            return .failed(refusal)
+        }
+        let planner = planner(kind)
+        let plan = planner.planReview(action)
+        guard case let .changes(changes) = plan, SettingsReviewDigest.digest(changes) == digest else {
+            return outcome(of: plan, kind, action, changedSinceShown: true)
+        }
+        planner.applyReview(action, reviewed: changes)
+        return .done
+    }
+
+    private func outcome(of plan: ReviewPlan, _ kind: LinkReviewKind, _ action: SettingsReviewAction, changedSinceShown: Bool) -> LinkReviewOutcome {
+        switch plan {
+        case .changes(let changes):
+            return .review(linkReview(kind, action, changes, changedSinceShown: changedSinceShown))
+        case .nothingToWrite:
+            planner(kind).settleNothingToWrite(action)
+            return .done
+        case .failed(let text):
+            return .failed(text)
+        }
+    }
+
+    /// The window's diff as the command shows it: masked blocks only, never the file's text or bytes.
+    private func linkReview(_ kind: LinkReviewKind, _ action: SettingsReviewAction, _ changes: [SettingsChange], changedSinceShown: Bool) -> LinkReview {
+        let windowReview = SettingsReview(kind: kind == .statusLine ? .statusLine : .hooks, action: action, changes: changes)
+        return LinkReview(
+            kind: kind,
+            action: action,
+            files: changes.map { change in
+                LinkReviewFile(
+                    account: change.account,
+                    path: LinkedFileRule.displayPath(change.url.path, home: home),
+                    blocks: change.blocks,
+                    reformatted: change.isReformatted
+                )
+            },
+            explanation: SettingsReviewText.explanation(for: windowReview),
+            digest: SettingsReviewDigest.digest(changes),
+            changedSinceShown: changedSinceShown
+        )
+    }
+
+    /// The first file planning would read that `LinkedFileRule` refuses, before any is read.
+    private func linkRefusal(_ kind: LinkReviewKind) -> String? {
+        firstRefusal(planner(kind).reviewFiles)
+    }
+
+    private func firstRefusal(_ urls: [URL]) -> String? {
+        let home = home
+        for url in urls {
+            if let refusal = LinkedFileRule.refusal(for: url, home: home) {
+                return refusal
+            }
+        }
+        return nil
+    }
+
+    private func planner(_ kind: LinkReviewKind) -> any ReviewPlanning {
+        switch kind {
+        case .statusLine: claudeCode.limits
+        case .claudeHooks: claudeCode.sessions
+        case .codexHooks: codex.sessions
+        }
+    }
+
+    // MARK: Accounts
+
+    /// As the window's Add, without opening Terminal: the command signs in itself (spec §5.4).
+    func addAccount(named name: String) async -> Result<String?, LinkRefusal> {
+        if let problem = instances.validate(name) {
+            return .failure(LinkRefusal(text: problem.message))
+        }
+        let instance = ClaudeInstance.extra(named: name, home: home)
+        if let refusal = LinkedFileRule.accountFolderRefusal(instance, home: home)
+            ?? firstRefusal([instance.directory.appending(path: "settings.json"), instances.aliasFileURL]) {
+            return .failure(LinkRefusal(text: refusal))
+        }
+        // The window's sheet shows its own error; this one is the command's.
+        let windowError = instances.error
+        defer { instances.error = windowError }
+        guard await instances.add(named: name, signIn: false) else {
+            return .failure(LinkRefusal(text: instances.error ?? "Workdeck could not add \(instance.command)."))
+        }
+        return .success(instances.aliasNotes[name])
+    }
+
+    /// As the window's Remove; the success value is the alias line Workdeck could not delete, if any.
+    func removeAccount(named name: String) -> Result<String?, LinkRefusal> {
+        guard name != ClaudeInstance.mainName else { return .failure(LinkRefusal(text: Self.mainIsKept)) }
+        guard let instance = instances.instances.first(where: { $0.name == name }) else {
+            return .failure(LinkRefusal(text: Self.unknownAccount))
+        }
+        // Removing disconnects the account's files and edits `~/.zshrc`.
+        let files = [instance.directory.appending(path: "settings.json")]
+            + (claudeCode.limits.account(named: name)?.connector.reviewFiles ?? [])
+            + [instances.aliasFileURL]
+        if let refusal = firstRefusal(files) {
+            return .failure(LinkRefusal(text: refusal))
+        }
+        // The window's alert is the window's: the command shows the line itself.
+        let windowLine = instances.aliasLeftBehind
+        instances.aliasLeftBehind = nil
+        instances.remove(instance)
+        let line = instances.aliasLeftBehind
+        instances.aliasLeftBehind = windowLine
+        return .success(line)
+    }
+
+    /// As the Chats window's picker, for a project some account has chats in.
+    func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal? {
+        if let account, !instances.instances.contains(where: { $0.name == account }) {
+            return LinkRefusal(text: Self.unknownAccount)
+        }
+        guard await chats.knowsProject(project) else { return LinkRefusal(text: Self.unknownProject) }
+        chats.setDefaultAccount(account, forProject: project)
+        return nil
+    }
+}
+
+/// The three review planners as the command uses them (CLI settings spec §6.2).
+@MainActor
+protocol ReviewPlanning: AnyObject {
+    func planReview(_ action: SettingsReviewAction) -> ReviewPlan
+    func settleNothingToWrite(_ action: SettingsReviewAction)
+    func applyReview(_ action: SettingsReviewAction, reviewed: [SettingsChange])
+    var reviewFiles: [URL] { get }
+}
+
+extension ClaudeLimitsController: ReviewPlanning {}
+extension ClaudeSessionsController: ReviewPlanning {}
+extension CodexSessionsController: ReviewPlanning {}

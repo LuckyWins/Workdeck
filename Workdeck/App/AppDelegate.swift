@@ -322,23 +322,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keeps the SIGTERM handler alive (closed-lid persistence spec §3.4).
     private var restartSignal: (any DispatchSourceSignal)?
 
-    /// The `workdeck` command's socket into the app: Closed-Lid Mode and Workdeck's tmux server (CLI spec §7.3).
+    /// The `workdeck` command's socket into the app: Closed-Lid Mode, Workdeck's tmux server, and the settings and
+    /// accounts (CLI spec §7.3, CLI settings spec §6).
     private var appLink: AppLinkServer?
 
     private func startAppLink() {
         let support = WorkdeckPaths.standard().supportDirectory
         let starter = tmuxStarter
+        let info = Bundle.main.infoDictionary ?? [:]
         let handler = AppLinkHandler(
             lid: lidSleep,
-            tmux: { await starter.startInBackground() }
+            tmux: { await starter.startInBackground() },
+            settings: AppSettingsLink(
+                settings: settings,
+                lid: lidSleep,
+                claudeCode: claudeCode,
+                instances: instances,
+                codex: codex,
+                chats: chats,
+                tmux: workdeckTmux,
+                version: info["CFBundleShortVersionString"] as? String ?? "",
+                build: Int(info["CFBundleVersion"] as? String ?? "") ?? 0
+            )
         )
         let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
         do {
             try server.start()
             appLink = server
         } catch {
-            // The app goes on; only the command's Closed-Lid and tmux requests are unavailable. The reason is named
-            // without the error's text, which may hold the home folder's path.
+            // The app goes on; only the command's requests are unavailable. The reason is named without the error's
+            // text, which may hold the home folder's path.
             let reason = (error as? AppLinkSocket.Failure).map { "\($0)" } ?? "folder"
             WorkdeckLog.cli.error("socket did not start: \(reason, privacy: .public)")
         }

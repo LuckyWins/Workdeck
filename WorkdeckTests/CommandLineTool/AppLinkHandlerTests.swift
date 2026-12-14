@@ -7,7 +7,7 @@ struct AppLinkHandlerTests {
     @Test func lidStatusReportsTheController() async {
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl())
 
         let response = await handler.answer(line("lid-status"))
         #expect(response == AppLinkResponse(error: nil, lid: FakeLidControl.sample))
@@ -22,7 +22,7 @@ struct AppLinkHandlerTests {
         let lid = FakeLidControl()
         lid.afterSet = on
         let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl())
 
         #expect(await handler.answer(line("lid-on")) == AppLinkResponse(lid: on))
         #expect(lid.setCalls == [true])
@@ -38,11 +38,11 @@ struct AppLinkHandlerTests {
     @Test func startTmuxAnswersTheStartersError() async {
         let lid = FakeLidControl()
         let running = FakeTmuxStart(result: nil)
-        #expect(await AppLinkHandler(lid: lid, tmux: running.closure).answer(line("start-tmux")) == AppLinkResponse())
+        #expect(await AppLinkHandler(lid: lid, tmux: running.closure, settings: FakeSettingsControl()).answer(line("start-tmux")) == AppLinkResponse())
         #expect(running.count == 1)
 
         let missing = FakeTmuxStart(result: "tmux is not installed on this Mac.")
-        #expect(await AppLinkHandler(lid: lid, tmux: missing.closure).answer(line("start-tmux"))
+        #expect(await AppLinkHandler(lid: lid, tmux: missing.closure, settings: FakeSettingsControl()).answer(line("start-tmux"))
             == AppLinkResponse(error: "tmux is not installed on this Mac."))
         #expect(missing.count == 1)
         #expect(!lid.wasTouched)
@@ -56,7 +56,7 @@ struct AppLinkHandlerTests {
     func unknownRequestRunsNothing(request: String) async {
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl())
 
         #expect(await handler.answer(request) == AppLinkResponse(error: "Unknown request."))
         #expect(!lid.wasTouched)
@@ -68,7 +68,7 @@ struct AppLinkHandlerTests {
     func aBareWordIsUnknown(request: String) async {
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl())
 
         #expect(await handler.answer(request) == AppLinkResponse(error: "Unknown request."))
         #expect(!lid.wasTouched)
@@ -79,7 +79,7 @@ struct AppLinkHandlerTests {
     @Test func aRequestOverTheCapIsRefused() async {
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl())
         let request = line("lid-on")
         let padding = String(repeating: " ", count: AppLink.maxRequestBytes - request.utf8.count)
 
@@ -98,7 +98,7 @@ struct AppLinkHandlerTests {
     /// Fields a request does not take are ignored; the request runs as without them.
     @Test func fieldsAnOldRequestDoesNotTakeAreIgnored() async {
         let lid = FakeLidControl()
-        let handler = AppLinkHandler(lid: lid, tmux: FakeTmuxStart().closure)
+        let handler = AppLinkHandler(lid: lid, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl())
 
         let response = await handler.answer(#"{"request":"lid-status","name":"work","value":true}"#)
         #expect(response == AppLinkResponse(lid: FakeLidControl.sample))
@@ -108,31 +108,11 @@ struct AppLinkHandlerTests {
     @Test func aWrongTypedFieldOnALidRequestIsABadRequest() async {
         let lid = FakeLidControl()
         let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
+        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl())
 
         #expect(await handler.answer(#"{"request":"lid-on","name":5}"#) == AppLinkResponse(error: "Bad request."))
         #expect(await handler.answer(#"{"request":"start-tmux","value":"x"}"#) == AppLinkResponse(error: "Bad request."))
         #expect(lid.setCalls.isEmpty)
-        #expect(tmux.count == 0)
-    }
-
-    /// Without a settings controller the settings requests are unknown.
-    @Test(arguments: [
-        #"{"request":"settings"}"#,
-        #"{"request":"set","setting":"battery-floor","value":25}"#,
-        #"{"request":"review","kind":"status-line","action":"connect"}"#,
-        #"{"request":"apply","kind":"claude-hooks","action":"disconnect","digest":"00"}"#,
-        #"{"request":"account-add","name":"work"}"#,
-        #"{"request":"account-remove","name":"work"}"#,
-        #"{"request":"default-account","project":"-Users-me-code","account":"work"}"#,
-    ])
-    func theSettingsRequestsAreUnknownWithoutAController(request: String) async {
-        let lid = FakeLidControl()
-        let tmux = FakeTmuxStart()
-        let handler = AppLinkHandler(lid: lid, tmux: tmux.closure)
-
-        #expect(await handler.answer(request) == AppLinkResponse(error: "Unknown request."))
-        #expect(!lid.wasTouched)
         #expect(tmux.count == 0)
     }
 
@@ -287,7 +267,7 @@ struct AppLinkHandlerTests {
     @Test func aSwitchThatCannotApplyAnswersWhy() async {
         let lid = FakeLidControl()
         lid.setError = "Closed-Lid Mode is changing right now. Try again in a moment."
-        let handler = AppLinkHandler(lid: lid, tmux: FakeTmuxStart().closure)
+        let handler = AppLinkHandler(lid: lid, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl())
 
         #expect(await handler.answer(line("lid-off")) == AppLinkResponse(
             error: "Closed-Lid Mode is changing right now. Try again in a moment.", lid: FakeLidControl.sample))
@@ -322,7 +302,7 @@ struct AppLinkHandlerTests {
         let controller = makeController(helper: helper)
         let enabling = await enableUntilHeld(controller, helper)
 
-        let handler = AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure)
+        let handler = AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl())
         let answering = Task { await handler.answer(line("lid-off")) }
         try? await Task.sleep(for: .milliseconds(150))
         // Still waiting: nothing applied yet.
@@ -362,7 +342,7 @@ struct AppLinkHandlerTests {
         let helper = FakeHelperClient()
         let installer = FakeHelperInstaller(status: .requiresApproval)
         let controller = makeController(helper: helper, installer: installer)
-        let handler = AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure)
+        let handler = AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl())
 
         let response = await handler.answer(line("lid-on"))
         #expect(response.error == "Approve Workdeck's helper in System Settings › General › Login Items on this Mac.")
@@ -389,7 +369,7 @@ struct AppLinkHandlerTests {
         #expect(controller.isWanted)
         #expect(controller.helperStatus == .requiresApproval)
 
-        let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure).answer(line("lid-off"))
+        let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl()).answer(line("lid-off"))
         #expect(response.error == nil)
         #expect(response.lid?.isWanted == false)
         #expect(!controller.isWanted)
@@ -406,7 +386,7 @@ struct AppLinkHandlerTests {
         await controller.enable()
         #expect(installer.registerCount == 1)
 
-        let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure).answer(line("lid-on"))
+        let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl()).answer(line("lid-on"))
         #expect(response.error == "Approve Workdeck's helper in System Settings › General › Login Items on this Mac.")
         #expect(installer.registerCount == 1)
         #expect(controller.isWanted)
@@ -419,7 +399,7 @@ struct AppLinkHandlerTests {
             let helper = FakeHelperClient()
             let installer = FakeHelperInstaller(status: status)
             let controller = makeController(helper: helper, installer: installer)
-            let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure).answer(line("lid-off"))
+            let response = await AppLinkHandler(lid: controller, tmux: FakeTmuxStart().closure, settings: FakeSettingsControl()).answer(line("lid-off"))
             #expect(response.error == nil)
             #expect(response.lid?.isActive == false)
             #expect(response.lid?.isWanted == false)

@@ -41,6 +41,16 @@ struct ClaudeInstancesControllerTests {
         #expect(controller.accounts["work"] == "work@example.com")
     }
 
+    /// The command line signs in itself (CLI settings spec §5.4).
+    @Test func addWithoutSignInOpensNoTerminal() async throws {
+        let launcher = FakeTerminalLauncher()
+        let controller = makeController(launcher: launcher)
+        #expect(await controller.add(named: "work", signIn: false))
+        #expect(controller.instances.map(\.name) == ["main", "work"])
+        #expect(zshrc.contains("alias claude-work="))
+        #expect(launcher.commands.isEmpty)
+    }
+
     @Test func addRejectsAnInvalidName() async {
         let launcher = FakeTerminalLauncher()
         let controller = makeController(launcher: launcher)
