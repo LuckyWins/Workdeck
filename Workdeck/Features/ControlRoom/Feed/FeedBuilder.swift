@@ -72,7 +72,7 @@ nonisolated enum FeedBuilder {
         var agentActions: [String: String] = [:]
         var turnStart: Date?
         /// Each agent's (`nil`: the main agent's) latest call that has no `PostToolUse` yet.
-        var openCall: [String?: String] = [:]
+        var openCall: [String?: (id: String, tool: String?)] = [:]
         /// A waiting call taken out of its group: it becomes a step after the card if it runs (by tool-use ID).
         var deferred: [String: (step: FeedStep, tool: String?)] = [:]
 
@@ -87,7 +87,10 @@ nonisolated enum FeedBuilder {
             lastStepAt = nil
         }
 
-        func noteStep(at time: Date) {
+        func addStep(_ step: FeedStep, tool: String?, id: String?, at time: Date) {
+            if let id { stepIndexByTool[id] = steps.count }
+            steps.append(step)
+            stepTools.append(tool)
             if firstStepAt == nil { firstStepAt = time }
             lastStepAt = time
         }
@@ -99,11 +102,12 @@ nonisolated enum FeedBuilder {
                 flush()
                 lastAction = nil
                 agentActions = [:]
+                openCall = [:]
                 turnStart = event.time
                 out.append(Entry(time: event.time, item: .you(chat, at: event.time)))
             case .preToolUse:
                 // A subagent's inner calls are not the parent's steps.
-                if let id = event.toolUseID { openCall[event.agentID] = id }
+                if let id = event.toolUseID { openCall[event.agentID] = (id, event.tool) }
                 if let agentID = event.agentID {
                     agentActions[agentID] = event.action ?? event.tool ?? agentActions[agentID]
                     break
@@ -111,38 +115,31 @@ nonisolated enum FeedBuilder {
                 lastAction = event.action ?? event.tool ?? lastAction
                 // The question's own card shows it: it is never a step.
                 if let summary = event.action ?? event.tool, event.tool != "AskUserQuestion" {
-                    if let id = event.toolUseID { stepIndexByTool[id] = steps.count }
-                    steps.append(FeedStep(summary: summary, kind: FeedStepKind(tool: event.tool), files: [], added: nil, removed: nil))
-                    stepTools.append(event.tool)
-                    noteStep(at: event.time)
+                    let kind = event.tool.map { FeedStepKind(tool: $0) } ?? .other
+                    addStep(FeedStep(summary: summary, kind: kind, files: [], added: nil, removed: nil), tool: event.tool, id: event.toolUseID, at: event.time)
                 }
             case .postToolUse:
-                if let id = event.toolUseID, openCall[event.agentID] == id { openCall[event.agentID] = nil }
+                if let id = event.toolUseID, openCall[event.agentID]?.id == id { openCall[event.agentID] = nil }
                 guard event.agentID == nil else { break }
                 if let id = event.toolUseID, let later = deferred.removeValue(forKey: id) {
-                    stepIndexByTool[id] = steps.count
-                    steps.append(later.step)
-                    stepTools.append(later.tool)
-                    noteStep(at: event.time)
+                    addStep(later.step, tool: later.tool, id: id, at: event.time)
                 }
                 addCounts(event, to: &steps, tools: stepTools, index: stepIndexByTool)
             case .subagentStart:
                 let name = event.agentDescription ?? event.agentTaskName ?? event.agentType
                 if let name {
-                    steps.append(FeedStep(summary: name, kind: .subagent, files: [], added: nil, removed: nil))
-                    stepTools.append(nil)
-                    noteStep(at: event.time)
+                    addStep(FeedStep(summary: name, kind: .subagent, files: [], added: nil, removed: nil), tool: nil, id: nil, at: event.time)
                 }
             case .notification, .permissionRequest:
                 if event.name == .permissionRequest || event.notificationType == "permission_prompt" {
-                    let call = openCall[event.agentID]
-                    // The waiting call is the card's, not a step before it; it becomes one if it runs.
+                    // A prompt without an agent ID may be a subagent's: the main agent's open spawn call is not it.
+                    let open = openCall[event.agentID]
+                    let call = open.flatMap { event.agentID == nil && ($0.tool == "Task" || $0.tool == "Agent") ? nil : $0.id }
+                    // The waiting call is the card's, not a step before it; it becomes one if it runs. The group
+                    // keeps its `since` and `at` on purpose: its id and place in the feed stay stable.
                     if event.agentID == nil, let call, let at = stepIndexByTool[call] {
                         deferred[call] = (steps[at], stepTools[at])
                         steps.remove(at: at)
-                        stepTools.remove(at: at)
-                        stepIndexByTool[call] = nil
-                        stepIndexByTool = stepIndexByTool.mapValues { $0 > at ? $0 - 1 : $0 }
                     }
                     flush()
                     // The request's own action, else the asking agent's latest: never another agent's.
@@ -161,18 +158,21 @@ nonisolated enum FeedBuilder {
                 out.append(Entry(time: event.time, item: .system(chat, .finished(duration: event.time.timeIntervalSince(turnStart ?? event.time)), at: event.time)))
                 lastAction = nil
                 agentActions = [:]
+                openCall = [:]
                 turnStart = nil
             case .stopFailure:
                 flush()
                 out.append(Entry(time: event.time, item: .system(chat, .failed, at: event.time)))
                 lastAction = nil
                 agentActions = [:]
+                openCall = [:]
                 turnStart = nil
             case .interrupt:
                 flush()
                 out.append(Entry(time: event.time, item: .system(chat, .interrupted, at: event.time)))
                 lastAction = nil
                 agentActions = [:]
+                openCall = [:]
                 turnStart = nil
             case .sessionStart, .sessionEnd, .subagentStop:
                 break

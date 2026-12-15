@@ -75,6 +75,33 @@ struct FeedBuilderTests {
         items.compactMap { if case let .needsYou(_, _, _, call, _) = $0 { .some(call) } else { nil } }
     }
 
+    @Test(arguments: [
+        ("Bash", FeedStepKind.command), ("BashOutput", .command), ("KillShell", .command), ("shell", .command), ("exec_command", .command),
+        ("local_shell", .command), ("shell_command", .command), ("Edit", .edit), ("MultiEdit", .edit), ("Write", .edit), ("NotebookEdit", .edit),
+        ("apply_patch", .edit), ("Read", .read), ("Grep", .read), ("Glob", .read), ("LS", .read), ("WebFetch", .web), ("WebSearch", .web),
+        ("web_search", .web), ("TodoWrite", .other), ("mcp__x__y", .other),
+    ])
+    func theKindTable(tool: String, kind: FeedStepKind) {
+        #expect(FeedStepKind(tool: tool) == kind)
+        #expect(FeedStepKind(tool: nil) == .subagent)
+    }
+
+    @Test func aDeniedCallOfAnEarlierTurnIsNotALaterCardsCall() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Bash", "old"), event(.permissionRequest, 2), event(.stop, 3),
+            event(.userPromptSubmit, 4), event(.permissionRequest, 5),
+        ]))
+        #expect(calls(items) == ["old", nil])
+    }
+
+    @Test func aMainSpawnCallIsNeverTheWaitingCall() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Task", "t"), event(.permissionRequest, 2),
+        ]))
+        #expect(calls(items) == [nil])
+        #expect(stepLists(items).map { $0.map(\.summary) } == [["Task"]])
+    }
+
     @Test func stepsCarryTheirKind() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0), pre(1, "Bash", "a"), pre(2, "Edit", "b"), pre(3, "Grep", "c"), pre(4, "WebFetch", "d"), pre(5, "TodoWrite", "e"),
@@ -105,10 +132,10 @@ struct FeedBuilderTests {
     @Test func aCallThatRunsAfterTheAnswerIsAStepAfterTheCard() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0), pre(1, "Edit", "b"), event(.notification, 2) { $0.notificationType = "permission_prompt" },
-            event(.postToolUse, 3) { $0.toolUseID = "b"; $0.linesAdded = 3; $0.linesRemoved = 0 }, event(.stop, 4),
+            event(.postToolUse, 3) { $0.toolUseID = "b"; $0.editedFile = "b.swift"; $0.linesAdded = 3; $0.linesRemoved = 0 }, event(.stop, 4),
         ]))
         guard case .you = items[0], case .needsYou = items[1], case let .steps(_, steps, _, _) = items[2] else { Issue.record("shape \(items)"); return }
-        #expect(steps.count == 1 && steps[0].added == 3 && steps[0].kind == .edit)
+        #expect(steps.count == 1 && steps[0].added == 3 && steps[0].kind == .edit && steps[0].files == ["b.swift"])
     }
 
     @Test func aDeniedCallNeverBecomesAStep() {
