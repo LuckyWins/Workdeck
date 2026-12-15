@@ -27,10 +27,11 @@ struct LinkedFileRuleTests {
         LinkedFileRule.refusal(for: home.appending(path: path), home: home)
     }
 
-    /// The long-s tests need a volume that folds `ſ` (U+017F) into `s`; without it they fail here, with the reason.
-    private func requireFoldingVolume() throws {
-        try #require(FileManager.default.fileExists(atPath: home.appending(path: "Document\u{17F}").path),
-                     "This test needs a volume that folds the long s (U+017F) into s.")
+    /// The odd-spelling tests need a volume that folds the spelling to the folder's name (`ſ` U+017F to `s`, the
+    /// Kelvin sign to `k`, any case); without it they fail here, with the reason.
+    private func requireFoldingVolume(_ spelling: String = "Document\u{17F}") throws {
+        try #require(FileManager.default.fileExists(atPath: home.appending(path: spelling).path),
+                     "This test needs a volume that folds this spelling to the folder's name.")
     }
 
     private func protected(_ path: String, _ folder: String) -> String {
@@ -164,6 +165,7 @@ struct LinkedFileRuleTests {
     func anOddSpellingDoesNotHideAProtectedFolder(spelling: String, folder: String) throws {
         try file(folder + "/x.json")
         try link(".claude/settings.json", to: home.appending(path: spelling + "/x.json").path)
+        try requireFoldingVolume(spelling + "/x.json")
         #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/" + folder))
     }
 
