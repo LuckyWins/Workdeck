@@ -48,10 +48,12 @@ final class AppSettingsLink: SettingsControlling {
     // MARK: Settings
 
     func report() async -> SettingsReport {
-        // The emails, as the Instances section reads them when it appears; an account file the rule refuses is not
-        // read, here or by the refreshes this one starts, and its account shows as not signed in.
-        let unread = unreadAccounts()
-        await instances.refreshAccounts(skipping: unread)
+        // The accounts, as the Instances section reads them when it appears; an account file the rule refuses is not
+        // read, here or by the refreshes this one starts.
+        await instances.refreshAccounts(skipping: unreadAccounts())
+        // The emails that go back to the command are read again now, without following a link the rule did not
+        // check; one it refuses shows as not signed in.
+        let emails = await linkSafeEmails()
         return SettingsReport(
             launchAtLogin: settings.launchAtLogin,
             batteryFloor: settings.batteryThreshold,
@@ -64,7 +66,7 @@ final class AppSettingsLink: SettingsControlling {
             accounts: instances.instances.map { instance in
                 AccountReport(
                     name: instance.name,
-                    email: unread.contains(instance.name) ? nil : instances.accounts[instance.name],
+                    email: emails[instance.name],
                     summary: claudeCode.connectionSummary(for: instance),
                     note: instances.aliasNotes[instance.name]
                 )
@@ -79,6 +81,21 @@ final class AppSettingsLink: SettingsControlling {
     /// The accounts whose account file the rule refuses, by name.
     private func unreadAccounts() -> Set<String> {
         Set(instances.instances.filter { LinkedFileRule.refusal(for: $0.accountFile, home: home) != nil }.map(\.name))
+    }
+
+    /// Each account's email by name, from its account file as `LinkSafeRead` finds it now (spec §6.3, "Check, then
+    /// use"), off the main actor; a missing, refused or unreadable file gives none.
+    private func linkSafeEmails() async -> [String: String] {
+        let home = home
+        let files = instances.instances.map { (name: $0.name, file: $0.accountFile) }
+        return await Task.detached {
+            var emails: [String: String] = [:]
+            for (name, file) in files {
+                guard case let .bytes(data) = LinkSafeRead.data(at: file, home: home) else { continue }
+                emails[name] = InstanceAccountReader.account(from: data)?.email
+            }
+            return emails
+        }.value
     }
 
     /// The Helper row's four states.
@@ -144,6 +161,9 @@ final class AppSettingsLink: SettingsControlling {
     private func outcome(of plan: ReviewPlan, _ kind: LinkReviewKind, _ action: SettingsReviewAction, changedSinceShown: Bool) -> LinkReviewOutcome {
         switch plan {
         case .changes(let changes):
+            if let problem = rereadProblem(changes) {
+                return .failed(problem)
+            }
             return .review(linkReview(kind, action, changes, changedSinceShown: changedSinceShown))
         case .nothingToWrite:
             planner(kind).settleNothingToWrite(action)
@@ -151,6 +171,27 @@ final class AppSettingsLink: SettingsControlling {
         case .failed(let text):
             return .failed(text)
         }
+    }
+
+    /// Planning read each file following links, after the rule checked it, so a link put in its way meanwhile could
+    /// have given it another file's text (spec §6.3, "Check, then use"). Each file is read again with `LinkSafeRead`:
+    /// `nil` when every one still holds exactly the bytes its change was planned from (missing when it was missing),
+    /// else the text to answer instead of the diff.
+    private func rereadProblem(_ changes: [SettingsChange]) -> String? {
+        let home = home
+        for change in changes {
+            switch LinkSafeRead.data(at: change.url, home: home) {
+            case .refused(let text):
+                return text
+            case .missing where change.original == nil:
+                continue
+            case .bytes(let data) where data == change.original:
+                continue
+            case .missing, .bytes:
+                return LinkSafeRead.changedText(change.url, home: home)
+            }
+        }
+        return nil
     }
 
     /// The window's diff as the command shows it: masked blocks only, never the file's text or bytes.
@@ -210,11 +251,31 @@ final class AppSettingsLink: SettingsControlling {
             ?? firstRefusal([instance.directory.appending(path: "settings.json"), instance.accountFile, instances.aliasFileURL]) {
             return .failure(LinkRefusal(text: refusal))
         }
+        if let problem = realFolderProblem(instance) {
+            return .failure(LinkRefusal(text: problem))
+        }
         // The Claude Code tool takes the account in meanwhile: a move it notices must not read a refused file.
         if let problem = claudeCode.limits.skippingAccounts(unreadAccounts(), { instances.addWithoutSignIn(named: name) }) {
             return .failure(LinkRefusal(text: problem))
         }
         return .success(instances.aliasNotes[name])
+    }
+
+    /// Makes sure `~/.claude-<name>` is a real folder before the window's Add uses it, which would take a link put
+    /// there since the check (spec §6.3, "Check, then use"): `mkdir` makes a missing one and never follows a link at
+    /// the last part; an existing one must be a folder by `lstat`. `nil` when it is, else the text to answer.
+    private func realFolderProblem(_ instance: ClaudeInstance) -> String? {
+        let path = instance.directory.path
+        guard mkdir(path, 0o700) != 0 else { return nil }
+        let failure = errno
+        guard failure == EEXIST else {
+            return "Could not create \(instance.displayPath(home: home)): \(String(cString: strerror(failure)))."
+        }
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+            return LinkedFileRule.accountFolderText(instance, home: home)
+        }
+        return nil
     }
 
     /// As the window's Remove; the success value is the alias line Workdeck could not delete, if any.

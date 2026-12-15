@@ -2,8 +2,9 @@ import Foundation
 
 /// The app link's rule for symbolic links (CLI settings spec §6.3): Workdeck may hold privacy grants (TCC) that the
 /// command does not, so for the command's requests a link in the home folder is followed only when its target is
-/// inside the home folder and outside the folders macOS protects. Checked before anything is read; the Settings window
-/// follows links as before.
+/// inside the home folder and outside the folders macOS protects. Checked before anything is read; what goes back to
+/// the command is read again through the path the rule checked (`LinkSafeRead`). The Settings window follows links as
+/// before.
 nonisolated enum LinkedFileRule {
     /// The folders macOS protects, relative to the home folder: all of `~/Library`, which holds iCloud Drive, cloud
     /// storage, other apps' containers, Mail, Messages and Safari.
@@ -13,11 +14,26 @@ nonisolated enum LinkedFileRule {
     /// to stay in the home folder.
     static let maxLinks = 32
 
+    enum Resolution: Equatable {
+        /// Where the path really leads, every link replaced by its target, the system's above the home folder as well;
+        /// a part that does not exist yet is kept as it is. Opening it without following any link (`LinkSafeRead`)
+        /// reaches what the rule checked, or fails.
+        case allowed(realPath: String)
+        /// The text the command shows.
+        case refused(String)
+    }
+
     /// `nil` when every symbolic link in the home folder on the way to `url`, its folders' as well as its own, leads
     /// inside the home folder and outside the protected folders; else the text the command shows. Only where a link
     /// leads is checked: the path the app built may itself be in `~/Library`. Only links are read: nothing in a folder
     /// the rule refuses, and nothing past a refused link.
     static func refusal(for url: URL, home: URL) -> String? {
+        guard case let .refused(text) = resolve(url, home: home) else { return nil }
+        return text
+    }
+
+    /// The rule's walk of `url` (see `refusal(for:home:)`), with where it ends when the rule allows it.
+    static func resolve(_ url: URL, home: URL) -> Resolution {
         let homePath = home.path
         var realHome = homePath
         if case let .reached(path) = walk(homePath, home: nil) {
@@ -27,20 +43,29 @@ nonisolated enum LinkedFileRule {
             FileID(path: realHome + "/" + folder).map { (name: folder, id: $0) }
         })
         // Not standardized: after a link, `..` leads up from the link's target, as macOS follows it.
-        guard case let .refused(origin, place) = walk(url.path, home: checked) else { return nil }
-        let link = displayPath("/" + url.path.split(separator: "/").prefix(origin + 1).joined(separator: "/"), home: home)
-        switch place {
-        case .protected(let folder):
-            return "\(link) links into ~/\(folder), which macOS protects. Change it in Settings on this Mac."
-        case .outside:
-            return "\(link) links outside your home folder. Change it in Settings on this Mac."
+        switch walk(url.path, home: checked) {
+        case .reached(let path):
+            return .allowed(realPath: path)
+        case let .refused(origin, place):
+            let link = displayPath("/" + url.path.split(separator: "/").prefix(origin + 1).joined(separator: "/"), home: home)
+            switch place {
+            case .protected(let folder):
+                return .refused("\(link) links into ~/\(folder), which macOS protects. Change it in Settings on this Mac.")
+            case .outside:
+                return .refused("\(link) links outside your home folder. Change it in Settings on this Mac.")
+            }
         }
     }
 
     /// `account-add` adds an existing `~/.claude-<name>` as it is: a link there is refused wherever it points.
     static func accountFolderRefusal(_ instance: ClaudeInstance, home: URL) -> String? {
         guard (try? FileManager.default.destinationOfSymbolicLink(atPath: instance.directory.path)) != nil else { return nil }
-        return "\(instance.displayPath(home: home)) is a link; add this account in Settings on this Mac."
+        return accountFolderText(instance, home: home)
+    }
+
+    /// Why `account-add` does not take the `~/.claude-<name>` that is there.
+    static func accountFolderText(_ instance: ClaudeInstance, home: URL) -> String {
+        "\(instance.displayPath(home: home)) is a link; add this account in Settings on this Mac."
     }
 
     /// "~/.claude/settings.json" for a path in `home`, else the path.

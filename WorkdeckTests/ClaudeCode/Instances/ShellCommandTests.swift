@@ -126,6 +126,13 @@ struct InstanceAccountReaderTests {
         #expect(InstanceAccountReader.account(in: file) == .init(email: "me@example.com", plan: "Team 5x"))
     }
 
+    /// The app link reads the file itself (`LinkSafeRead`) and decodes its bytes the same way.
+    @Test func readsFromBytes() {
+        let data = Data(#"{"oauthAccount":{"emailAddress":"me@example.com","organizationType":"claude_pro"}}"#.utf8)
+        #expect(InstanceAccountReader.account(from: data) == .init(email: "me@example.com", plan: "Pro"))
+        #expect(InstanceAccountReader.account(from: Data("{".utf8)) == nil)
+    }
+
     @Test func planLabels() {
         #expect(InstanceAccountReader.planLabel(organizationType: "claude_pro", rateLimitTier: "default_claude_ai") == "Pro")
         #expect(InstanceAccountReader.planLabel(organizationType: "claude_max", rateLimitTier: "default_claude_max_20x") == "Max 20x")

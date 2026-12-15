@@ -136,6 +136,16 @@ struct AppSettingsLinkTests {
         "\(path) links into \(folder), which macOS protects. Change it in Settings on this Mac."
     }
 
+    private func changed(_ path: String) -> String {
+        "\(path) changed while Workdeck read it. Try again."
+    }
+
+    /// A change planned from a file in the home folder that still holds the bytes it was planned from.
+    private func plannedChange(_ account: String = "main", at path: String = ".claude/settings.json", after: String = "{\n  \"x\" : 1\n}") throws -> SettingsChange {
+        try write("{}", to: path)
+        return SettingsChange(account: account, url: home.appending(path: path), original: Data("{}".utf8), before: "{\n}", after: after, isReformatted: false)
+    }
+
     // MARK: settings
 
     @Test func reportReadsEveryRow() async throws {
@@ -207,6 +217,44 @@ struct AppSettingsLinkTests {
         await refresh.value
         #expect(parts.instances.accounts["main"] == "x@example.com")
         #expect(parts.instances.accounts["work"] == nil)
+    }
+
+    /// The refresh's emails may be stale by the time the answer is built (another process may retarget a link): each
+    /// email is read again when the report answers.
+    @Test func reportAnswersTheEmailTheFileHoldsWhenItAnswers() async throws {
+        defaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        try write(#"{"oauthAccount":{"emailAddress":"me@example.com"}}"#, to: ".claude.json")
+        try write(#"{"oauthAccount":{"emailAddress":"dev@example.com"}}"#, to: ".claude-work/.claude.json")
+        let parts = makeLink()
+        let wired = parts.instances.onAccountsRefreshed
+        parts.instances.onAccountsRefreshed = { [home] skipped in
+            wired?(skipped)
+            try? Data(#"{"oauthAccount":{"emailAddress":"new@example.com"}}"#.utf8).write(to: home.appending(path: ".claude-work/.claude.json"))
+        }
+
+        let report = await parts.link.report()
+        #expect(report.accounts.map(\.email) == ["me@example.com", "new@example.com"])
+        // What the refresh read stays the window's.
+        #expect(parts.instances.accounts["work"] == "dev@example.com")
+    }
+
+    /// An account file that became a link into `~/Documents` after the check is not read for the answer.
+    @Test func reportLeavesOutAnAccountFileThatBecameALinkIntoDocuments() async throws {
+        defaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        try write(#"{"oauthAccount":{"emailAddress":"dev@example.com"}}"#, to: ".claude-work/.claude.json")
+        try write(#"{"oauthAccount":{"emailAddress":"secret@example.com"}}"#, to: "Documents/claude.json")
+        let parts = makeLink()
+        let wired = parts.instances.onAccountsRefreshed
+        parts.instances.onAccountsRefreshed = { [home] skipped in
+            wired?(skipped)
+            let accountFile = home.appending(path: ".claude-work/.claude.json")
+            try? FileManager.default.removeItem(at: accountFile)
+            try? FileManager.default.createSymbolicLink(at: accountFile, withDestinationURL: home.appending(path: "Documents/claude.json"))
+        }
+
+        let report = await parts.link.report()
+        #expect(report.accounts.map(\.email) == [nil, nil])
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: home.appending(path: ".claude-work/.claude.json").path)) != nil)
     }
 
     @Test func reportNamesTheHelpersOtherStatesAndTheErrors() async {
@@ -303,13 +351,13 @@ struct AppSettingsLinkTests {
 
     // MARK: reviews
 
-    @Test func aReviewShowsTheWindowsDiffAndItsDigest() {
-        mainConnector.plan = sampleChange("main")
+    @Test func aReviewShowsTheWindowsDiffAndItsDigest() throws {
+        let change = try plannedChange()
+        mainConnector.plan = change
         let parts = makeLink()
-        let change = sampleChange("main")
         #expect(parts.link.review(.statusLine, .connect) == .review(LinkReview(
             kind: .statusLine, action: .connect,
-            files: [LinkReviewFile(account: "main", path: "/tmp/main/settings.json", blocks: change.blocks, reformatted: false)],
+            files: [LinkReviewFile(account: "main", path: "~/.claude/settings.json", blocks: change.blocks, reformatted: false)],
             explanation: "A backup is saved next to each file.",
             digest: SettingsReviewDigest.digest([change]),
             changedSinceShown: false)))
@@ -320,6 +368,7 @@ struct AppSettingsLinkTests {
 
     /// Only the masked diff leaves the app: never the file's text, before or after, or its bytes.
     @Test func aReviewNeverCarriesTheFilesText() throws {
+        try write(#"{"env":{"API_KEY":"sk-original"}}"#, to: ".claude/settings.json")
         mainHooks.plan = SettingsChange(
             account: "main",
             url: home.appending(path: ".claude/settings.json"),
@@ -367,15 +416,15 @@ struct AppSettingsLinkTests {
         #expect(codexHooks.reviewedConnects.isEmpty)
     }
 
-    @Test func applyWithAnOldDigestWritesNothing() {
-        mainConnector.plan = sampleChange("main")
+    @Test func applyWithAnOldDigestWritesNothing() throws {
+        mainConnector.plan = try plannedChange()
         let parts = makeLink()
         guard case let .review(shown) = parts.link.review(.statusLine, .connect) else {
             Issue.record("Expected a review")
             return
         }
         // The file changed after its diff was shown.
-        let changed = sampleChange("main", after: "{\n  \"y\" : 2\n}")
+        let changed = try plannedChange(after: "{\n  \"y\" : 2\n}")
         mainConnector.plan = changed
         guard case let .review(fresh) = parts.link.apply(.statusLine, .connect, digest: shown.digest) else {
             Issue.record("Expected the new review")
@@ -388,23 +437,25 @@ struct AppSettingsLinkTests {
         #expect(!parts.claudeCode.limits.isConnected)
     }
 
-    @Test func applyWithTheShownDigestWrites() {
-        mainConnector.plan = sampleChange("main")
+    @Test func applyWithTheShownDigestWrites() throws {
+        let change = try plannedChange()
+        mainConnector.plan = change
         let parts = makeLink()
         guard case let .review(shown) = parts.link.review(.statusLine, .connect) else {
             Issue.record("Expected a review")
             return
         }
         #expect(parts.link.apply(.statusLine, .connect, digest: shown.digest) == .done)
-        #expect(mainConnector.reviewedConnects == [sampleChange("main")])
+        #expect(mainConnector.reviewedConnects == [change])
         #expect(parts.claudeCode.limits.isConnected)
         #expect(parts.claudeCode.settings.isEnabled)
     }
 
-    @Test func theHooksApplyThroughTheirOwnControllers() {
+    @Test func theHooksApplyThroughTheirOwnControllers() throws {
         mainHooks.plan = sampleChange("main")
         codexHooks.status = .connected
-        codexHooks.plan = sampleChange("codex")
+        let codexChange = try plannedChange("codex", at: ".codex/hooks.json")
+        codexHooks.plan = codexChange
         let parts = makeLink()
         let hooksDigest = SettingsReviewDigest.digest([sampleChange("main")])
         #expect(parts.link.apply(.claudeHooks, .connect, digest: hooksDigest) == .done)
@@ -417,7 +468,7 @@ struct AppSettingsLinkTests {
         }
         #expect(review.explanation == "Only Workdeck's hooks are removed.")
         #expect(parts.link.apply(.codexHooks, .disconnect, digest: review.digest) == .done)
-        #expect(codexHooks.reviewedDisconnects == [sampleChange("codex")])
+        #expect(codexHooks.reviewedDisconnects == [codexChange])
         #expect(!parts.codex.sessions.isHooksConnected)
     }
 
@@ -437,6 +488,68 @@ struct AppSettingsLinkTests {
         #expect(parts.link.review(.codexHooks, .connect) == .failed(ClaudeConnectorError.invalidSettings.localizedDescription))
         #expect(parts.link.apply(.codexHooks, .connect, digest: "00") == .failed(ClaudeConnectorError.invalidSettings.localizedDescription))
         #expect(codexHooks.reviewedConnects.isEmpty)
+    }
+
+    /// The diff goes back only when the file, read again without following links, still holds the bytes the plan was
+    /// made from: otherwise it may be another file's text.
+    @Test func aReviewOfAFileThatChangedSincePlanningAnswersNoDiff() throws {
+        let settingsURL = home.appending(path: ".claude/settings.json")
+        mainHooks.plan = SettingsChange(
+            account: "main", url: settingsURL, original: Data("{}".utf8), before: "{\n}", after: "{\n  \"x\" : 1\n}", isReformatted: false)
+        let parts = makeLink()
+
+        // Gone since.
+        #expect(parts.link.review(.claudeHooks, .connect) == .failed(changed("~/.claude/settings.json")))
+        // Other bytes since.
+        try write(#"{"a":1}"#, to: ".claude/settings.json")
+        #expect(parts.link.review(.claudeHooks, .connect) == .failed(changed("~/.claude/settings.json")))
+        // There since, when the plan found nothing.
+        mainHooks.plan = SettingsChange(account: "main", url: settingsURL, original: nil, before: "", after: "{\n  \"x\" : 1\n}", isReformatted: false)
+        #expect(parts.link.review(.claudeHooks, .connect) == .failed(changed("~/.claude/settings.json")))
+        #expect(mainHooks.reviewedConnects.isEmpty)
+        #expect(parts.claudeCode.sessions.hooksReview == nil)
+    }
+
+    /// A file the plan found missing still missing is the plan's: its diff is shown.
+    @Test func aReviewOfAFileStillMissingShowsTheDiff() {
+        let change = SettingsChange(
+            account: "main", url: home.appending(path: ".claude/settings.json"), original: nil, before: "", after: "{\n  \"x\" : 1\n}",
+            isReformatted: false)
+        mainHooks.plan = change
+        let parts = makeLink()
+        guard case let .review(review) = parts.link.review(.claudeHooks, .connect) else {
+            Issue.record("Expected a review")
+            return
+        }
+        #expect(review.files.map(\.blocks) == [change.blocks])
+    }
+
+    /// The check before planning saw a plain file; a link into `~/Documents` put there meanwhile is refused when the
+    /// file is read again, even with the very bytes planned from.
+    @Test func aReviewOfAFileThatBecameALinkIntoDocumentsIsRefused() throws {
+        try write("{}", to: ".claude/settings.json")
+        try write("{}", to: "Documents/settings.json")
+        let settingsURL = home.appending(path: ".claude/settings.json")
+        mainHooks.reviewFiles = [settingsURL]
+        mainHooks.plan = try plannedChange()
+        mainHooks.whilePlanning = { [home] in
+            try? FileManager.default.removeItem(at: settingsURL)
+            try? FileManager.default.createSymbolicLink(at: settingsURL, withDestinationURL: home.appending(path: "Documents/settings.json"))
+        }
+        let parts = makeLink()
+        #expect(parts.link.review(.claudeHooks, .connect) == .failed(protected("~/.claude/settings.json", "~/Documents")))
+        #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: settingsURL.path)) != nil)
+        #expect(mainHooks.reviewedConnects.isEmpty)
+    }
+
+    /// `apply` with an old digest answers the new diff: it is read again as well.
+    @Test func applyAnswersTheNewDiffOnlyWhenTheFileIsReadAgain() throws {
+        mainHooks.plan = try plannedChange()
+        let parts = makeLink()
+        try write(#"{"a":1}"#, to: ".claude/settings.json")
+        #expect(parts.link.apply(.claudeHooks, .connect, digest: "00") == .failed(changed("~/.claude/settings.json")))
+        #expect(mainHooks.reviewedConnects.isEmpty)
+        #expect(!parts.claudeCode.sessions.isHooksConnected)
     }
 
     // MARK: accounts
@@ -486,6 +599,43 @@ struct AppSettingsLinkTests {
             == .failure(LinkRefusal(text: "~/.claude-work is a link; add this account in Settings on this Mac.")))
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(zshrc == nil)
+    }
+
+    /// The account's folder is made without following a link, and is a real folder.
+    @Test func accountAddMakesARealFolder() async throws {
+        let parts = makeLink()
+        #expect(await parts.link.addAccount(named: "work") == .success(nil))
+        var info = stat()
+        #expect(lstat(home.appending(path: ".claude-work").path, &info) == 0)
+        #expect(info.st_mode & S_IFMT == S_IFDIR)
+        #expect(info.st_mode & 0o777 == 0o700)
+    }
+
+    @Test func accountAddUsesAnExistingFolder() async throws {
+        try write("{}", to: ".claude-work/settings.json")
+        let parts = makeLink()
+        #expect(await parts.link.addAccount(named: "work") == .success(nil))
+        #expect(parts.instances.instances.map(\.name) == ["main", "work"])
+        #expect(FileManager.default.fileExists(atPath: home.appending(path: ".claude-work/settings.json").path))
+    }
+
+    @Test func accountAddRefusesAFileInPlaceOfTheFolder() async throws {
+        try write("x", to: ".claude-work")
+        let parts = makeLink()
+        #expect(await parts.link.addAccount(named: "work")
+            == .failure(LinkRefusal(text: "~/.claude-work is a link; add this account in Settings on this Mac.")))
+        #expect(parts.instances.instances.map(\.name) == ["main"])
+        #expect(zshrc == nil)
+    }
+
+    /// A folder `mkdir` cannot make is not made another way.
+    @Test func accountAddSaysWhyTheFolderCannotBeMade() async throws {
+        let parts = makeLink()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: home.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path) }
+        #expect(await parts.link.addAccount(named: "work")
+            == .failure(LinkRefusal(text: "Could not create ~/.claude-work: Permission denied.")))
+        #expect(parts.instances.instances.map(\.name) == ["main"])
     }
 
     @Test func accountAddRefusesASettingsLinkIntoDocuments() async throws {

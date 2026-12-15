@@ -228,13 +228,17 @@ final class FakeHooksConnector: SessionHooksConnecting {
 
     var plan: SettingsChange?
     var planError: (any Error)?
+    /// Runs while a change is planned, as another process could change the file meanwhile.
+    var whilePlanning: (() -> Void)?
 
     func plannedConnect() throws -> SettingsChange? {
+        whilePlanning?()
         if let planError { throw planError }
         return plan
     }
 
     func plannedDisconnect() throws -> SettingsChange? {
+        whilePlanning?()
         if let planError { throw planError }
         return plan
     }

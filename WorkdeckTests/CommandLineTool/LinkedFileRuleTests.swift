@@ -226,6 +226,23 @@ struct LinkedFileRuleTests {
         #expect(LinkedFileRule.accountFolderRefusal(.extra(named: "x", home: home), home: home) == nil)
     }
 
+    /// Where an allowed path really leads, every link replaced by its target (the system's above the home folder as
+    /// well); a part that does not exist yet is kept as it is.
+    @Test func resolveGivesTheRealPathOrTheRefusal() throws {
+        try file("dotfiles/claude-x/settings.json")
+        try link(".claude-x", to: "dotfiles/claude-x")
+        try link(".claude/settings.json", to: try file("Documents/x.json").path)
+        let real = try #require(realpath(home.path, nil))
+        defer { free(real) }
+        let realHome = String(cString: real)
+        #expect(LinkedFileRule.resolve(home.appending(path: ".claude-x/settings.json"), home: home)
+            == .allowed(realPath: realHome + "/dotfiles/claude-x/settings.json"))
+        #expect(LinkedFileRule.resolve(home.appending(path: ".claude-new/settings.json"), home: home)
+            == .allowed(realPath: realHome + "/.claude-new/settings.json"))
+        #expect(LinkedFileRule.resolve(home.appending(path: ".claude/settings.json"), home: home)
+            == .refused(protected("~/.claude/settings.json", "~/Documents")))
+    }
+
     @Test func pathsUnderHomeAreShownWithATilde() {
         #expect(LinkedFileRule.displayPath(home.appending(path: ".claude/settings.json").path, home: home) == "~/.claude/settings.json")
         #expect(LinkedFileRule.displayPath("/tmp/main/settings.json", home: home) == "/tmp/main/settings.json")
