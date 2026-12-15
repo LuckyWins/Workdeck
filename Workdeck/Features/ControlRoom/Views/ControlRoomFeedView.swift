@@ -35,17 +35,48 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Where the feed's scroll view stands, and the rule that keeps it on the bottom (spec §5: the view follows the bottom
-/// unless scrolled up). Pure.
+/// Where the feed's scroll view stands.
 nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
     var top: Bool
     var bottom: Bool
     var contentHeight: CGFloat
+}
 
-    /// The content grew while the view showed its bottom (a new row, or words arriving in a row already drawn):
-    /// scroll on to the bottom. A view the user scrolled up stays where it is, and so does one only scrolled.
-    static func follows(from old: Self, to new: Self) -> Bool {
-        old.bottom && !new.bottom && new.contentHeight > old.contentHeight
+/// Keeps the feed on its bottom (spec §5: the view follows the bottom unless scrolled up). Pure: the view hands it
+/// each new geometry and scrolls when it says so.
+nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
+    private(set) var edges = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 0)
+    /// Growth keeps the view on the bottom: it showed the bottom last, or is on its way there.
+    private(set) var isFollowing = true
+    /// A scroll to the bottom was asked and has not landed: a tick short of the bottom on the way is not the user
+    /// scrolling up.
+    private(set) var isScrolling = false
+
+    /// Takes the scroll view's new geometry; `true` when the view is to scroll to its bottom. Content that grew while
+    /// following (a new row, or words arriving in a row already drawn) scrolls on; moving off the bottom with nothing
+    /// grown is the user scrolling up, and growth then leaves the view where it is.
+    mutating func take(_ new: ControlRoomScrollEdges) -> Bool {
+        defer { edges = new }
+        if new.bottom {
+            isFollowing = true
+            isScrolling = false
+            return false
+        }
+        guard isFollowing else { return false }
+        if new.contentHeight > edges.contentHeight {
+            isScrolling = true
+            return true
+        }
+        if !isScrolling {
+            isFollowing = false
+        }
+        return false
+    }
+
+    /// The feed jumps to its bottom (another chat or filter): what was measured before is another feed's.
+    mutating func jumpToBottom() {
+        self = ControlRoomScrollFollow()
+        isScrolling = true
     }
 }
 
@@ -55,7 +86,7 @@ struct ControlRoomFeedView: View {
     let controller: ControlRoomController
 
     @State private var position = ScrollPosition(idType: String.self)
-    @State private var edges = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 0)
+    @State private var follow = ControlRoomScrollFollow()
 
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
@@ -100,21 +131,17 @@ struct ControlRoomFeedView: View {
                 contentHeight: geometry.contentSize.height
             )
         } action: { _, new in
-            // Against the edges kept, not the last geometry: growth that comes again before the scroll lands follows too.
-            if ControlRoomScrollEdges.follows(from: edges, to: new) {
-                edges = ControlRoomScrollEdges(top: new.top, bottom: true, contentHeight: new.contentHeight)
+            if follow.take(new) {
                 position.scrollTo(edge: .bottom)
-            } else {
-                edges = new
             }
         }
         .onChange(of: controller.filter) {
-            edges.bottom = true
+            follow.jumpToBottom()
             position.scrollTo(edge: .bottom)
         }
         // At the top, the day before; again while the top stays in view (a day with nothing in it, a short feed).
-        .task(id: EarlierDays(atTop: edges.top, shownDays: controller.shownDays, items: controller.items.count)) {
-            if edges.top, canLoadEarlier {
+        .task(id: EarlierDays(atTop: follow.edges.top, shownDays: controller.shownDays, items: controller.items.count)) {
+            if follow.edges.top, canLoadEarlier {
                 controller.loadEarlierDays()
             }
         }

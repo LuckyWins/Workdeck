@@ -57,27 +57,66 @@ struct ControlRoomViewsTests {
         func lines(_ count: Int) -> String {
             (1...count).map { "Line \($0)" }.joined(separator: "\n")
         }
-        let seven = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(7)))
+        // The bubble's two measures, taken here as it takes them: the text cut and whole.
+        func isCut(_ count: Int) -> Bool {
+            func height(expanded: Bool) -> CGFloat {
+                ImageRenderer(content: ControlRoomWordsText(plain: lines(count), isExpanded: expanded).frame(width: 300)).nsImage?.size.height ?? 0
+            }
+            return ControlRoomWords.isCut(collapsedHeight: height(expanded: false), fullHeight: height(expanded: true))
+        }
+        #expect(isCut(7))
+        #expect(isCut(20))
+        #expect(!isCut(6))
+        #expect(!isCut(3))
+
+        // Hosted, seven lines show six and "Show more" under them, once the bubble measured itself.
         let sixLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(6), isExpanded: false))
-        let three = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(3)))
-        let threeLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(3), isExpanded: false))
-        // Seven lines: six, and "Show more" under them.
+        let seven = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(7))) { $0 > sixLines + 8 }
         #expect(seven > sixLines + 8)
-        // Three lines: the text alone.
-        #expect(abs(three - threeLines) < 1)
     }
 
     @Test func theFeedFollowsTheBottomOnlyWhenAtIt() {
-        let atBottom = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 800)
-        let scrolledUp = ControlRoomScrollEdges(top: false, bottom: false, contentHeight: 800)
-        // A row grew in place (its words arrived) or a new one came.
-        let grown = ControlRoomScrollEdges(top: false, bottom: false, contentHeight: 900)
-        #expect(ControlRoomScrollEdges.follows(from: atBottom, to: grown))
-        #expect(!ControlRoomScrollEdges.follows(from: scrolledUp, to: grown))
-        // The user scrolled up from the bottom; nothing grew.
-        #expect(!ControlRoomScrollEdges.follows(from: atBottom, to: scrolledUp))
-        // Grew and still shows the bottom.
-        #expect(!ControlRoomScrollEdges.follows(from: atBottom, to: ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 810)))
+        func edges(bottom: Bool, height: CGFloat) -> ControlRoomScrollEdges {
+            ControlRoomScrollEdges(top: false, bottom: bottom, contentHeight: height)
+        }
+        var follow = ControlRoomScrollFollow()
+        /// Whether the view scrolls after this geometry.
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        #expect(!scrolls(edges(bottom: true, height: 800)))
+        // A row grew in place at the bottom (its words arrived): scroll on.
+        #expect(scrolls(edges(bottom: false, height: 900)))
+        // On the way down, a tick short of the bottom with the same height is not the user scrolling up.
+        #expect(!scrolls(edges(bottom: false, height: 900)))
+        #expect(follow.isFollowing)
+        // The next growth still follows.
+        #expect(scrolls(edges(bottom: false, height: 1000)))
+        #expect(!scrolls(edges(bottom: true, height: 1000)))
+        // The user scrolls up: off the bottom, nothing grew.
+        #expect(!scrolls(edges(bottom: false, height: 1000)))
+        #expect(!follow.isFollowing)
+        // Growth now leaves the view where the user put it.
+        #expect(!scrolls(edges(bottom: false, height: 1100)))
+        // Back at the bottom by hand: following again.
+        #expect(!scrolls(edges(bottom: true, height: 1100)))
+        #expect(scrolls(edges(bottom: false, height: 1200)))
+    }
+
+    @Test func aJumpToTheBottomForgetsTheOldFeed() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 2000))
+        _ = follow.take(ControlRoomScrollEdges(top: true, bottom: false, contentHeight: 2000))
+        #expect(!follow.isFollowing)
+        // Another chat: its feed is shorter than the old one, and still followed down.
+        follow.jumpToBottom()
+        #expect(follow.isFollowing && follow.edges.contentHeight == 0)
+        #expect(scrolls(ControlRoomScrollEdges(top: true, bottom: false, contentHeight: 900)))
+        #expect(!scrolls(ControlRoomScrollEdges(top: true, bottom: false, contentHeight: 900)))
+        #expect(follow.isFollowing)
     }
 
     @Test func markdownShowsAsPlainText() {
@@ -422,8 +461,11 @@ enum ControlRoomHosting {
         return rep
     }
 
-    /// The height `view` takes at `width` once it settled in a window (its own measures done).
-    static func fittingHeight(_ view: some View, width: CGFloat = 300) async -> CGFloat {
+    /// The height `view` takes at `width` in a window: once `isDone` holds, or after `timeout` (its own measures run
+    /// after layout, so a single wait may be too short).
+    static func fittingHeight(
+        _ view: some View, width: CGFloat = 300, timeout: Duration = .seconds(5), until isDone: (CGFloat) -> Bool = { _ in true }
+    ) async -> CGFloat {
         let host = NSHostingView(rootView: view.frame(width: width))
         let window = NSWindow(
             contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 400),
@@ -437,8 +479,16 @@ enum ControlRoomHosting {
             window.contentView = nil
         }
         await settle()
-        host.layoutSubtreeIfNeeded()
-        return host.fittingSize.height
+        let deadline = ContinuousClock.now + timeout
+        while true {
+            host.layoutSubtreeIfNeeded()
+            let height = host.fittingSize.height
+            if isDone(height) || ContinuousClock.now >= deadline {
+                return height
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+            spin(0.02)
+        }
     }
 
     /// `draw` into a PNG; with `WORKDECK_SCREENSHOTS=1` also set, as an active app draws (accent and title bar in color).
