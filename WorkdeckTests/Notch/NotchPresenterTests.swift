@@ -922,11 +922,17 @@ struct NotchPresenterTests {
         #expect(opened == ["vitastir"])
     }
 
-    /// Polls until `condition` holds; the test's time limit bounds it. The full suite keeps the main actor busy for
+    /// Polls until `condition` holds, for at most `limit` (generous: the full suite keeps the main actor busy for
     /// seconds at a time, so these tests wait for what happens and check the order of events, never a short deadline
-    /// or a fixed sleep that a presenter that is right but late would fail.
-    private func waitFor(_ condition: () -> Bool) async {
+    /// or a fixed sleep that a presenter that is right but late would fail). A condition that never holds records an
+    /// issue naming it and returns.
+    private func waitFor(_ what: String = #fileID, line: Int = #line, limit: Duration = .seconds(10), _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + limit
         while !condition() {
+            if ContinuousClock.now >= deadline {
+                Issue.record("Timed out after \(limit) waiting for the condition at \(what):\(line)")
+                return
+            }
             try? await Task.sleep(for: .milliseconds(5))
         }
     }

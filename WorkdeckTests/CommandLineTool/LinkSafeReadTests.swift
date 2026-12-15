@@ -82,17 +82,19 @@ struct LinkSafeReadTests {
 
     /// The caller compares the bytes with ones of a known size: a file of another size is not read.
     @Test func aFileOfAnotherSizeIsNotRead() throws {
-        // The sparse file below is not left in the temporary folder.
+        // The large file below is not left in the temporary folder.
         defer { try? FileManager.default.removeItem(at: home) }
         let url = try file(".claude/settings.json", #"{"a":1}"#)
         #expect(LinkSafeRead.data(at: url, home: home, size: 7) == .bytes(Data(#"{"a":1}"#.utf8)))
         #expect(LinkSafeRead.data(at: url, home: home, size: 2) == .refused(changed("~/.claude/settings.json")))
         #expect(LinkSafeRead.data(at: url, home: home, size: 0) == .refused(changed("~/.claude/settings.json")))
-        // A large sparse file put in place is turned away by its size, not read.
-        let handle = try FileHandle(forWritingTo: url)
-        try handle.truncate(atOffset: 8 << 30)
-        try handle.close()
+        // A file smaller than planned is turned away by the size check too, not only a larger one.
+        #expect(LinkSafeRead.data(at: url, home: home, size: 10) == .refused(changed("~/.claude/settings.json")))
+        // A file just above the reservation is turned away by its size, and read whole when its size matches.
+        let big = Data(repeating: 0x61, count: LinkSafeRead.reservedBytes + 1)
+        try big.write(to: url)
         #expect(LinkSafeRead.data(at: url, home: home, size: 2) == .refused(changed("~/.claude/settings.json")))
+        #expect(LinkSafeRead.data(at: url, home: home, size: big.count) == .bytes(big))
         #expect(LinkSafeRead.data(at: home.appending(path: ".claude/none.json"), home: home, size: 0) == .missing)
     }
 
