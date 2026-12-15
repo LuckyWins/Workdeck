@@ -14,7 +14,7 @@ struct FeedBuilderTests {
         hookEvent(name, at: seconds, configure: configure)
     }
     private func step(_ seconds: TimeInterval, _ action: String) -> HookEvent {
-        event(.postToolUse, seconds) { $0.action = action }
+        event(.preToolUse, seconds) { $0.action = action }
     }
     private func build(_ events: [HookEvent], live: Set<String> = ["s1"], limits: [(Date, String)] = [], filter: FeedFilter = FeedFilter(chat: nil, needsYouOnly: false), now: Date? = nil) -> [FeedItem] {
         FeedBuilder.items(events: ["s1": events], chats: ["s1": chat], live: live, limits: limits, filter: filter, now: now ?? fixedNow.addingTimeInterval(3600), calendar: calendar)
@@ -27,7 +27,8 @@ struct FeedBuilderTests {
         let items = build([
             event(.userPromptSubmit, 0),
             step(1, "Read a.swift"),
-            event(.postToolUse, 2) { $0.action = "Edit RateLimiter.swift"; $0.editedFile = "RateLimiter.swift"; $0.linesAdded = 12; $0.linesRemoved = 3 },
+            event(.preToolUse, 2) { $0.action = "Edit RateLimiter.swift"; $0.tool = "Edit"; $0.toolUseID = "t2" },
+            event(.postToolUse, 2.5) { $0.toolUseID = "t2"; $0.editedFile = "RateLimiter.swift"; $0.linesAdded = 12; $0.linesRemoved = 3 },
             step(3, "Run the tests"),
             event(.stop, 4),
         ])
@@ -40,7 +41,7 @@ struct FeedBuilderTests {
         }
         #expect(youAt == fixedNow)
         #expect(steps.count == 3)
-        #expect(steps[1].file == "RateLimiter.swift" && steps[1].added == 12 && steps[1].removed == 3)
+        #expect(steps[1].files == ["RateLimiter.swift"] && steps[1].added == 12 && steps[1].removed == 3)
         #expect(duration == 4 && finishedAt == fixedNow.addingTimeInterval(4))
         #expect(key == TurnKey(sessionID: "s1", end: fixedNow.addingTimeInterval(4)))
     }
@@ -56,21 +57,72 @@ struct FeedBuilderTests {
         #expect(answeredLater)
     }
 
+    @Test func aPostToolUseNeverAddsASecondStep() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0),
+            event(.preToolUse, 1) { $0.action = "Edit a.swift"; $0.tool = "Edit" },
+            event(.postToolUse, 2) { $0.tool = "Edit"; $0.editedFile = "a.swift"; $0.linesAdded = 2; $0.linesRemoved = 1 },
+            event(.postToolUse, 3) { $0.tool = "Bash"; $0.action = "stray" },
+            event(.stop, 4),
+        ]))
+        guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
+        #expect(steps.count == 1)
+        #expect(steps[0].files == ["a.swift"] && steps[0].added == 2 && steps[0].removed == 1)
+    }
+
+    @Test func twoChatsInterleaveByTime() {
+        let other = FeedChat(sessionID: "s2", agent: .codex, project: "Other", account: nil)
+        let items = FeedBuilder.items(
+            events: ["s1": [event(.userPromptSubmit, 0), event(.userPromptSubmit, 20)], "s2": [hookEvent(.userPromptSubmit, at: 10, session: "s2")]],
+            chats: ["s1": chat, "s2": other], live: ["s1", "s2"], limits: [], filter: FeedFilter(chat: nil, needsYouOnly: false), now: fixedNow.addingTimeInterval(60), calendar: calendar
+        )
+        let owners = withoutDays(items).compactMap { item -> String? in if case let .you(c, _) = item { c.sessionID } else { nil } }
+        #expect(owners == ["s1", "s2", "s1"])
+    }
+
+    @Test func aPickedChatShowsOnlyItsOwn() {
+        let other = FeedChat(sessionID: "s2", agent: .codex, project: "Other", account: nil)
+        let items = FeedBuilder.items(
+            events: ["s1": [event(.userPromptSubmit, 0)], "s2": [hookEvent(.userPromptSubmit, at: 10, session: "s2")]],
+            chats: ["s1": chat, "s2": other], live: ["s1", "s2"], limits: [], filter: FeedFilter(chat: "s2", needsYouOnly: false), now: fixedNow.addingTimeInterval(60), calendar: calendar
+        )
+        #expect(withoutDays(items) == [.you(other, at: fixedNow.addingTimeInterval(10))])
+    }
+
+    @Test func theCalendarPassedInIsUsed() {
+        var auckland = Calendar(identifier: .gregorian)
+        auckland.timeZone = TimeZone(identifier: "Pacific/Auckland")!
+        let events = ["s1": [event(.userPromptSubmit, 0)]]
+        func day(_ calendar: Calendar) -> Date? {
+            let items = FeedBuilder.items(events: events, chats: ["s1": chat], live: ["s1"], limits: [], filter: FeedFilter(chat: nil, needsYouOnly: false), now: fixedNow.addingTimeInterval(60), calendar: calendar)
+            if case let .day(date) = items.first { return date }
+            return nil
+        }
+        #expect(day(calendar) != nil)
+        #expect(day(calendar) != day(auckland))
+    }
+
+    @Test func anEndedSessionsRequestIsAnswered() {
+        let items = build([event(.userPromptSubmit, 0), event(.notification, 1) { $0.notificationType = "permission_prompt"; $0.action = "Bash" }], live: [], filter: FeedFilter(chat: nil, needsYouOnly: true))
+        #expect(items.isEmpty)
+    }
+
     @Test func anIdlePromptIsNotNeedsYou() {
         let items = build([event(.userPromptSubmit, 0), event(.stop, 1), event(.notification, 61) { $0.notificationType = "idle_prompt" }])
         #expect(!items.contains { if case .needsYou = $0 { true } else { false } })
     }
 
-    @Test func subagentStepsFoldIntoTheParent() {
+    @Test func aSubagentIsOneNamedStepAndItsCallsAreNotCounted() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0),
             event(.subagentStart, 1) { $0.agentID = "a1"; $0.agentType = "Explore" },
-            event(.postToolUse, 2) { $0.agentID = "a1"; $0.action = "Read b.swift" },
+            event(.preToolUse, 2) { $0.agentID = "a1"; $0.action = "Read b.swift" },
+            event(.postToolUse, 2.5) { $0.agentID = "a1"; $0.editedFile = "b.swift"; $0.linesAdded = 1; $0.linesRemoved = 1 },
             event(.stop, 3),
         ]))
         let steps = items.compactMap { item -> [FeedStep]? in if case let .steps(_, steps, _) = item { steps } else { nil } }
         #expect(steps.count == 1)
-        #expect(steps.first?.map(\.summary) == ["Explore", "Read b.swift"])
+        #expect(steps.first?.map(\.summary) == ["Explore"])
     }
 
     @Test func aTurnWithoutPromptStartsAfterThePreviousEnd() {
@@ -151,7 +203,8 @@ struct FeedBuilderTests {
         let items = build([
             event(.userPromptSubmit, 0) { $0.reason = "SECRET PROMPT" },
             step(1, "Read a.swift"),
-            event(.postToolUse, 2) { $0.action = "Edit RateLimiter.swift"; $0.editedFile = "RateLimiter.swift"; $0.linesAdded = 1; $0.linesRemoved = 0 },
+            event(.preToolUse, 2) { $0.action = "Edit RateLimiter.swift"; $0.tool = "Edit" },
+            event(.postToolUse, 2.5) { $0.tool = "Edit"; $0.editedFile = "RateLimiter.swift"; $0.linesAdded = 1; $0.linesRemoved = 0 },
             event(.notification, 3) { $0.notificationType = "permission_prompt"; $0.action = "Bash · Run the tests" },
             event(.stop, 4),
         ], limits: [(fixedNow.addingTimeInterval(5), "80 %")])
@@ -161,7 +214,7 @@ struct FeedBuilderTests {
             for child in Mirror(reflecting: value).children { collect(child.value) }
         }
         for item in items { collect(item) }
-        let unknown = strings.filter { !allowed.contains($0) && !$0.hasPrefix("system-") }
+        let unknown = strings.filter { !allowed.contains($0) }
         // Identifiers and enum labels are not strings in the mirror; only the allowed texts appear.
         #expect(unknown.isEmpty, "\(unknown)")
         #expect(!strings.contains("SECRET PROMPT"))

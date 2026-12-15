@@ -60,6 +60,7 @@ nonisolated enum FeedBuilder {
         var out: [Entry] = []
         var steps: [FeedStep] = []
         var stepIndexByTool: [String: Int] = [:]
+        var stepTools: [String?] = []
         var lastStepAt: Date?
         var lastAction: String?
         var turnStart: Date?
@@ -70,6 +71,7 @@ nonisolated enum FeedBuilder {
             }
             steps = []
             stepIndexByTool = [:]
+            stepTools = []
             lastStepAt = nil
         }
 
@@ -81,16 +83,24 @@ nonisolated enum FeedBuilder {
                 lastAction = nil
                 turnStart = event.time
                 out.append(Entry(time: event.time, item: .you(chat, at: event.time)))
-            case .preToolUse, .postToolUse:
-                if event.name == .preToolUse { lastAction = event.action ?? event.tool ?? lastAction }
-                addStep(event, to: &steps, index: &stepIndexByTool)
-                if event.name == .preToolUse || event.action != nil || event.tool != nil || event.lineCounts != nil || event.editedFile != nil {
+            case .preToolUse:
+                // A subagent's inner calls are not the parent's steps.
+                guard event.agentID == nil else { break }
+                lastAction = event.action ?? event.tool ?? lastAction
+                if let summary = event.action ?? event.tool {
+                    if let id = event.toolUseID { stepIndexByTool[id] = steps.count }
+                    steps.append(FeedStep(summary: summary, files: [], added: nil, removed: nil))
+                    stepTools.append(event.tool)
                     lastStepAt = event.time
                 }
+            case .postToolUse:
+                guard event.agentID == nil else { break }
+                addCounts(event, to: &steps, tools: stepTools, index: stepIndexByTool)
             case .subagentStart:
                 let name = event.agentDescription ?? event.agentTaskName ?? event.agentType
                 if let name {
-                    steps.append(FeedStep(summary: name, file: nil, added: nil, removed: nil))
+                    steps.append(FeedStep(summary: name, files: [], added: nil, removed: nil))
+                    stepTools.append(nil)
                     lastStepAt = event.time
                 }
             case .notification, .permissionRequest:
@@ -98,7 +108,7 @@ nonisolated enum FeedBuilder {
                     flush()
                     let request = event.action ?? lastAction ?? ""
                     let key = TurnKey(sessionID: chat.sessionID, end: event.time)
-                    out.append(Entry(time: event.time, item: .needsYou(chat, request: request, key: key, answered: index < events.count - 1)))
+                    out.append(Entry(time: event.time, item: .needsYou(chat, request: request, key: key, answered: index < events.count - 1 || !isLive)))
                 }
             case .preCompact:
                 flush()
@@ -130,17 +140,21 @@ nonisolated enum FeedBuilder {
         return out
     }
 
-    /// A `PostToolUse` joins the `PreToolUse` of the same tool call, so one call is one step.
-    private static func addStep(_ event: HookEvent, to steps: inout [FeedStep], index: inout [String: Int]) {
-        let file = event.editedFile ?? (event.editedFiles.map { $0.count > 1 ? "\($0.count) files" : $0.first } ?? nil)
+    /// A `PostToolUse` adds its counts and files to its call's step, never a step of its own: by the tool call's ID, or
+    /// without one the latest step of the same tool that has no counts yet (as `SessionReducer` pairs them).
+    private static func addCounts(_ event: HookEvent, to steps: inout [FeedStep], tools: [String?], index: [String: Int]) {
+        var files = event.editedFile.map { [$0] } ?? []
+        files += event.editedFiles ?? []
         let counts = event.lineCounts
-        if event.name == .postToolUse, let id = event.toolUseID, let existing = index[id] {
-            let old = steps[existing]
-            steps[existing] = FeedStep(summary: old.summary, file: file ?? old.file, added: counts?.added ?? old.added, removed: counts?.removed ?? old.removed)
-            return
+        guard counts != nil || !files.isEmpty else { return }
+        let target: Int?
+        if let id = event.toolUseID, let found = index[id] {
+            target = found
+        } else {
+            target = steps.indices.last { tools[$0] != nil && tools[$0] == event.tool && steps[$0].added == nil && steps[$0].files.isEmpty }
         }
-        guard let summary = event.action ?? event.tool ?? file else { return }
-        if let id = event.toolUseID { index[id] = steps.count }
-        steps.append(FeedStep(summary: summary, file: file, added: counts?.added, removed: counts?.removed))
+        guard let target else { return }
+        let old = steps[target]
+        steps[target] = FeedStep(summary: old.summary, files: old.files + files, added: counts?.added ?? old.added, removed: counts?.removed ?? old.removed)
     }
 }
