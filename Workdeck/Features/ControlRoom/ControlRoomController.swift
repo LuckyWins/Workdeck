@@ -1,18 +1,18 @@
 import Foundation
 import Observation
 
-/// Control Room's model (control room spec §4–§7a): the live and ended chats, the feed's items and the agents' words.
-/// Live chats are the session stores' own, as the notch shows them; the feed's events come from the stores' tap and,
-/// once when the window opens, from the kept days' event files and archive. Nothing is read while the window is
-/// closed, and closing drops everything but the limit alerts. Titles and words are display-only: never stored, logged
-/// or passed on.
+/// Control Room's model (control room spec §4–§7a, §12): the live and ended chats, the feed's items, the agents' words,
+/// the prompts and the calls that wait. Live chats are the session stores' own, as the notch shows them; the feed's
+/// events come from the stores' tap and, once when the window opens, from the kept days' event files and archive.
+/// Nothing is read while the window is closed, and closing drops everything but the limit alerts. Titles, words,
+/// prompts and calls are display-only: never stored, logged or passed on.
 @Observable
 final class ControlRoomController {
     /// The feed opens on today and yesterday; `loadEarlierDays()` reaches back a day at a time.
     static let initialDays = 2
     static let maxDays = 7
-    /// A `Stop` or "needs you" this recent may have its words not written yet: they are read once more if missing.
-    /// An older one is a line read again (a relaunch, a recreated file).
+    /// A `Stop`, "needs you" or prompt this recent may have its words, call or prompt not written yet: they are read
+    /// once more if missing. An older one is a line read again (a relaunch, a recreated file).
     static let freshTurnEnd: TimeInterval = 30
     /// Hook events come in bursts (a file per call); the feed is built again at most this often.
     static let refreshInterval: TimeInterval = 0.25
@@ -118,6 +118,17 @@ final class ControlRoomController {
 
     func words(for key: TurnKey) -> AgentWords? {
         reader.words[key]
+    }
+
+    /// What the user typed to start the turn; `nil` until read or when not found ("You" alone).
+    func prompt(for key: PromptKey) -> AgentWords? {
+        reader.prompts[key]
+    }
+
+    /// The call a "needs you" waits on, by the item's key; `nil` until read, when not found or for a tool that shows
+    /// only the hook's summary.
+    func call(for key: TurnKey) -> PendingCall? {
+        reader.calls[key]
     }
 
     /// Brings the chat's terminal forward as a click on it in the notch does.
@@ -247,8 +258,8 @@ final class ControlRoomController {
 
     // MARK: Events
 
-    /// Holds the events not held yet, from the history or the tap; a `Stop` or "needs you" that just came is marked
-    /// fresh.
+    /// Holds the events not held yet, from the history or the tap; a `Stop`, "needs you" or prompt that just came is
+    /// marked fresh.
     @discardableResult
     private func take(_ batch: [HookEvent], from agent: AgentKind) -> [HookEvent] {
         let now = clock()
@@ -256,8 +267,12 @@ final class ControlRoomController {
         guard !taken.isEmpty else { return [] }
         itemsAreStale = true
         let recent = now.addingTimeInterval(-Self.freshTurnEnd)
-        for event in taken where ControlRoomHistory.hasWords(event) && event.time >= recent {
-            reader.noteFresh(TurnKey(sessionID: event.sessionID, end: event.time))
+        for event in taken where event.time >= recent {
+            if ControlRoomHistory.hasWords(event) {
+                reader.noteFresh(TurnKey(sessionID: event.sessionID, end: event.time))
+            } else if event.name == .userPromptSubmit {
+                reader.noteFreshPrompt(PromptKey(sessionID: event.sessionID, at: event.time))
+            }
         }
         return taken
     }
@@ -269,8 +284,8 @@ final class ControlRoomController {
         interrupts = interrupts.filter { $0.1.time >= cutoff } + added.map { (agent, $0) }
     }
 
-    /// Lets go of what is past the kept days: events, their chats and words, limits and interrupts. Cheap when
-    /// nothing aged out and the live set is as it was.
+    /// Lets go of what is past the kept days: events, their chats, words, prompts and calls, limits and interrupts.
+    /// Cheap when nothing aged out and the live set is as it was.
     private func prune(now: Date) {
         let cutoff = now.addingTimeInterval(-FeedBuilder.history)
         if limits.contains(where: { $0.0 < cutoff }) {

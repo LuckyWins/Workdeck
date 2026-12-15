@@ -107,6 +107,41 @@ struct TranscriptWordsSourceTests {
         #expect(await source.words(for: chat("new"), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "First turn done."))
     }
 
+    @Test func promptsAndCallsComeFromTheFoundTranscript() async throws {
+        try write([
+            json(["type": "user", "timestamp": stamp(0), "message": ["role": "user", "content": "Run the tests"]]),
+            json(["type": "assistant", "timestamp": stamp(1), "message": ["role": "assistant", "content": [
+                ["type": "tool_use", "id": "toolu_1", "name": "Bash", "input": ["command": "make test"]],
+            ]]]),
+        ], to: home.appending(path: ".claude-work/projects/-p-Workdeck/s1.jsonl"))
+        let source = makeSource()
+        // Claude Code stamps the prompt a moment before the hook runs.
+        let start = fixedNow.addingTimeInterval(0.03)
+        let work = chat("s1", account: "work")
+
+        #expect(await source.prompts(for: work, starts: [start], activeAt: start)[start] == AgentWords(text: "Run the tests"))
+        #expect(await source.call(for: work, id: "toolu_1", activeAt: start) == .command("make test"))
+        #expect(await source.call(for: work, id: "toolu_2", activeAt: start) == nil)
+        // Another account's folder has no such chat.
+        #expect(await source.prompts(for: chat("s1"), starts: [start], activeAt: start).isEmpty)
+        #expect(await source.call(for: chat("s1"), id: "toolu_1", activeAt: start) == nil)
+    }
+
+    @Test func promptsAndCallsComeFromACodexSessionFile() async throws {
+        try write([
+            json(["timestamp": stamp(0), "type": "event_msg", "payload": ["type": "user_message", "message": "Run the tests"]]),
+            json(["timestamp": stamp(1), "type": "response_item", "payload": [
+                "type": "function_call", "name": "exec_command", "call_id": "call_1", "arguments": json(["cmd": "make test"]),
+            ]]),
+        ], to: codexSessions.appending(path: "2026/10/05/rollout-2026-10-05T12-00-00-cx1.jsonl"))
+        let source = makeSource()
+        let start = fixedNow.addingTimeInterval(0.03)
+        let codex = chat("cx1", agent: .codex)
+
+        #expect(await source.prompts(for: codex, starts: [start], activeAt: start)[start] == AgentWords(text: "Run the tests"))
+        #expect(await source.call(for: codex, id: "call_1", activeAt: start) == .command("make test"))
+    }
+
     @MainActor
     @Test func aNeedsYouRetryLooksForTheTranscriptAgain() async throws {
         let source = makeSource()

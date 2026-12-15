@@ -1,20 +1,26 @@
 import Foundation
 
-/// Where Control Room gets an agent's words and a chat's title, both for display only (control room spec §6). Behind a
-/// protocol so the controller tests with a fake.
+/// Where Control Room gets an agent's words, a turn's prompt, a waiting call and a chat's title, all for display only
+/// (control room spec §6, §12.4, §12.5). Behind a protocol so the controller tests with a fake.
 nonisolated protocol AgentWordsSource: Sendable {
     /// The words of each turn ending at one of `turnEnds`, read off the main actor; a turn without text is left out.
     /// `activeAt` is when the chat was last known active: a transcript not found before then is looked for again.
     func words(for chat: FeedChat, turnEnds: [Date], activeAt: Date) async -> [Date: AgentWords]
+    /// The prompt of each turn started (`UserPromptSubmit`) at one of `starts`, read off the main actor; a start
+    /// without one is left out. `activeAt` as for `words`.
+    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords]
+    /// The call with this tool call ID, as a "needs you" shows it; `nil` when it is not in the transcript or shows
+    /// only the hook's summary. `activeAt` as for `words`.
+    func call(for chat: FeedChat, id: String, activeAt: Date) async -> PendingCall?
     /// The chat's title as the Chats window reads it, for a chat last active at `activeAt`; `nil` without one (Codex
     /// chats have none).
     func title(for chat: FeedChat, activeAt: Date) async -> String?
 }
 
-/// Reads words and titles from the agents' own transcripts: a Claude Code chat's in its account's folder, a Codex
-/// chat's session file under `~/.codex/sessions`. Lookups are cached, misses too: a miss is looked for again after a
-/// minute, or at once for a turn that ended after it (a new chat's transcript appears after its first prompt).
-/// Nothing read is kept.
+/// Reads words, prompts, calls and titles from the agents' own transcripts: a Claude Code chat's in its account's
+/// folder, a Codex chat's session file under `~/.codex/sessions`. Lookups are cached, misses too: a miss is looked for
+/// again after a minute, or at once for a turn that ended after it (a new chat's transcript appears after its first
+/// prompt). Nothing read is kept.
 nonisolated struct TranscriptWordsSource: AgentWordsSource {
     private let finder: TranscriptFinder
 
@@ -42,6 +48,16 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
         return await Self.read(file, agent: chat.agent, turnEnds: turnEnds)
     }
 
+    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords] {
+        guard !starts.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return [:] }
+        return await Self.readPrompts(file, agent: chat.agent, starts: starts)
+    }
+
+    func call(for chat: FeedChat, id: String, activeAt: Date) async -> PendingCall? {
+        guard !id.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return nil }
+        return await Self.readCall(file, agent: chat.agent, id: id)
+    }
+
     func title(for chat: FeedChat, activeAt: Date) async -> String? {
         guard chat.agent == .claudeCode, let file = await finder.file(for: chat, activeAt: activeAt) else { return nil }
         return await Self.peekTitle(file)
@@ -52,6 +68,22 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
         switch agent {
         case .claudeCode: AgentWordsReader.claudeWords(in: file, turnEnds: turnEnds)
         case .codex: AgentWordsReader.codexWords(in: file, turnEnds: turnEnds)
+        }
+    }
+
+    @concurrent
+    private static func readPrompts(_ file: URL, agent: AgentKind, starts: [Date]) async -> [Date: AgentWords] {
+        switch agent {
+        case .claudeCode: PromptReader.claudePrompts(in: file, starts: starts)
+        case .codex: PromptReader.codexPrompts(in: file, starts: starts)
+        }
+    }
+
+    @concurrent
+    private static func readCall(_ file: URL, agent: AgentKind, id: String) async -> PendingCall? {
+        switch agent {
+        case .claudeCode: PendingCallReader.claudeCall(in: file, id: id)
+        case .codex: PendingCallReader.codexCall(in: file, id: id)
         }
     }
 

@@ -67,6 +67,19 @@ nonisolated enum ControlRoomHistory {
         return ends.sorted()
     }
 
+    /// The turn starts to read for `keys`: each key's time and every other prompt of the chat close enough to compete
+    /// for its line (`PromptReader` takes a line from `earlyGrace` before a start to `lateGrace` after it, the nearer
+    /// start winning), so a prompt read alone never takes its neighbor's line.
+    static func promptStarts(for keys: [PromptKey], in events: [HookEvent]) -> [Date] {
+        let reach = PromptReader.earlyGrace + AgentWordsReader.lateGrace
+        let prompts = events.filter { $0.name == .userPromptSubmit }.map(\.time)
+        var starts = Set(keys.map(\.at))
+        for key in keys {
+            starts.formUnion(prompts.filter { abs($0.timeIntervalSince(key.at)) <= reach })
+        }
+        return starts.sorted()
+    }
+
     /// The start of the oldest of `days` shown days, today included.
     static func rangeStart(days: Int, now: Date, calendar: Calendar) -> Date {
         let today = calendar.startOfDay(for: now)

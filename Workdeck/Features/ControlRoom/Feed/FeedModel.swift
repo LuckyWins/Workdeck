@@ -14,6 +14,12 @@ nonisolated struct TurnKey: Hashable, Sendable {
     let end: Date
 }
 
+/// Names the turn whose prompt the view looks up in the transcript: the session and the time of its `UserPromptSubmit`.
+nonisolated struct PromptKey: Hashable, Sendable {
+    let sessionID: String
+    let at: Date
+}
+
 /// What a step did, for its icon.
 nonisolated enum FeedStepKind: Hashable, Sendable {
     case command, edit, read, web, subagent, other
