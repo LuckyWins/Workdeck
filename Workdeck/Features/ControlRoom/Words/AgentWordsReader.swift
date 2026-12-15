@@ -11,7 +11,7 @@ nonisolated enum AgentWordsReader {
         TranscriptLocator.claudeTranscript(sessionID: sessionID, projectsDirectory: configDirectory.appending(path: "projects"))
     }
 
-    /// The newest day folders searched; a miss walks all of them, so callers cache misses.
+    /// The newest day folders searched; a miss walks at most the 30 newest day folders; callers cache misses.
     static let codexDayFolderLimit = 30
 
     /// `<sessions>/YYYY/MM/DD/rollout-<YYYY-MM-DDTHH-MM-SS>-<sessionID>.jsonl`, newest day first, at most
@@ -19,9 +19,9 @@ nonisolated enum AgentWordsReader {
     static func codexSessionFile(sessionID: String, sessionsDirectory: URL) -> URL? {
         guard TranscriptLocator.isSafe(sessionID) else { return nil }
         var visited = 0
-        for year in children(of: sessionsDirectory) {
-            for month in children(of: year) {
-                for day in children(of: month) {
+        for year in children(of: sessionsDirectory, digits: 4) {
+            for month in children(of: year, digits: 2) {
+                for day in children(of: month, digits: 2) {
                     guard visited < codexDayFolderLimit else { return nil }
                     visited += 1
                     let files = (try? FileManager.default.contentsOfDirectory(at: day, includingPropertiesForKeys: nil)) ?? []
@@ -37,7 +37,14 @@ nonisolated enum AgentWordsReader {
     /// The part after `rollout-` and the 19-character timestamp plus its dash must be exactly the ID.
     static func isRollout(_ name: String, sessionID: String) -> Bool {
         guard name.hasPrefix("rollout-") else { return false }
-        return name.dropFirst("rollout-".count).dropFirst(20) == "\(sessionID).jsonl"
+        let rest = Array(name.dropFirst("rollout-".count))
+        guard rest.count > 20, rest[19] == "-" else { return false }
+        let stamp = rest[..<19].map { $0 }
+        let shape: [Character] = Array("dddd-dd-ddTdd-dd-dd")
+        for (character, expected) in zip(stamp, shape) {
+            if expected == "d" ? !(character.isASCII && character.isNumber) : character != expected { return false }
+        }
+        return String(rest[20...]) == "\(sessionID).jsonl"
     }
 
     /// A raw-byte check before any decoding, so user lines are never parsed. It may keep a line that is not an assistant
@@ -50,8 +57,14 @@ nonisolated enum AgentWordsReader {
         line.range(of: Data(#""assistant""#.utf8)) != nil || line.range(of: Data("task_complete".utf8)) != nil
     }
 
-    private static func children(of url: URL) -> [URL] {
-        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: nil)) ?? [])
+    /// Subfolders named by exactly `digits` digits, newest (largest name) first.
+    private static func children(of url: URL, digits: Int) -> [URL] {
+        ((try? FileManager.default.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey])) ?? [])
+            .filter { child in
+                let name = child.lastPathComponent
+                return name.count == digits && name.allSatisfy { $0.isASCII && $0.isNumber }
+                    && (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
             .sorted { $0.lastPathComponent > $1.lastPathComponent }
     }
 

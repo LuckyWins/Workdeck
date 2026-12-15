@@ -121,6 +121,7 @@ import Foundation
     @Test func codexNamesMatchTheWholeID() {
         #expect(AgentWordsReader.isRollout("rollout-2026-12-15T10-00-00-aaaa-bbbb.jsonl", sessionID: "aaaa-bbbb"))
         #expect(!AgentWordsReader.isRollout("rollout-2026-12-15T10-00-00-aaaa-bbbb.jsonl", sessionID: "bbbb"))
+        #expect(!AgentWordsReader.isRollout("rollout-XXXXXXXXXXXXXXXXXXX-aaaa.jsonl", sessionID: "aaaa"))
     }
 
     @Test func codexSearchStopsAtTheNewestDays() throws {
@@ -136,7 +137,7 @@ import Foundation
         #expect(AgentWordsReader.codexSessionFile(sessionID: "id1", sessionsDirectory: root) == nil)
     }
 
-    @Test func userLinesAreNeverDecoded() {
+    @Test func thePrefilterRejectsUserLines() {
         let user = Data(#"{"type":"user","message":{"content":"my prompt"}}"#.utf8)
         #expect(!AgentWordsReader.mightBeClaudeAssistant(user))
         #expect(AgentWordsReader.mightBeClaudeAssistant(Data(assistant(1, blocks: [text("x")]).utf8)))
