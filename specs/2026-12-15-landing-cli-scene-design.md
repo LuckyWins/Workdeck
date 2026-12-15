@@ -1,0 +1,82 @@
+# Workdeck — Landing CLI Scene Design
+
+**Status:** Draft, 2026-12-15. Closes `TODO.md` → Distribution → "Command line tool on the landing page".
+
+## 1. Intent
+
+The landing tour (`site/index.html`, specs `2026-11-04-landing-page-design.md` and `2026-11-09-landing-tour-animations-design.md`) shows every feature but the `workdeck` command, which is now complete (CLI parts 1–4 and settings from the terminal). One new tab shows it in a short animation, so a visitor sees what the README's "In the terminal too" line promises: your agents from any terminal, over SSH, and chats that keep running when the connection drops.
+
+**Goals**
+- One tab, one animated scene of about 14 s, a still for reduced motion.
+- The scene shows the real `workdeck` screens: what a visitor sees is what the command draws.
+- Made-up data only, the same made-up projects and accounts as the other scenes (`orbit-app`, …).
+
+**Non-goals**
+- Settings, `/lid`, `/update`, accounts from the terminal: named in the caption at most, not shown.
+- Workdeck's tmux from the app side (the notch attaching to a chat): not shown (the user, 2026-12-15: one animation is enough).
+- No change to the app or the command.
+
+**Anti-goals**
+- A hand-typed imitation of the CLI that drifts from the real screens.
+- Any real chat title, path, account or email in a frame.
+
+## 2. Approaches
+
+1. **Real screens (picked by the user, 2026-12-15).** The scene calls the CLI's screen functions (`HomeScreen.lines(...)`, the Chats and actions screens) on a made-up `InteractiveState`, moves it with the CLI's own state machine (`InteractiveModel`, key presses), and draws the returned `StyledLine`s in the drawn Terminal window with the CLI's colors. A screen change shows up in the next `make screenshots`. Costs a small renderer from style roles to colors and a demo state.
+2. Hand-drawn lines typed into `DrawnTerminal`. Fastest, but a copy by hand that goes stale with the first screen change.
+3. A recording of the real `workdeck` in a pseudo-terminal with a fixture home. Most real, but needs an ANSI parser and depends on tmux and `claude` being present: a fragile render test.
+
+## 3. The Tab
+
+- **Place:** after "Close the lid, the work goes on" (tab 3), as tab 4; the later tabs move down one. *(My call: the scene continues that tab's story — away from the Mac, the work goes on — and the tour's order stays features-first.)*
+- **Title:** `Your agents from any terminal`
+- **Caption:** `workdeck shows your chats, live sessions and limits in a terminal, over SSH too. Chats it starts keep running in tmux when the connection drops.` *(My call: the README's "In the terminal too" line, shortened to the tab's length; the caption names `workdeck` in `<code>`.)*
+- `data-seconds` = the scene's length, rounded up.
+- Slide class as the other window scenes (`bleed`: the window touches the block's top and bottom), alt text describing the scene.
+
+## 4. The Scene — `cli-terminal-animated.png` (about 14 s)
+
+```
+Terminal window, title "dev — ssh mac-mini"
+$ ssh mac-mini ─▶ $ workdeck
+Home: live sessions (one working, one waiting), limits, recent chats
+/chats ─▶ Chats: projects and their chats; ↓ to a chat ─▶ ⏎ ─▶ actions: Continue with… ─▶ ⏎
+Claude Code runs (drawn as in the alert scene): ⏺ Running the tests…
+the connection drops: "Connection to mac-mini closed." and the local prompt
+$ ssh mac-mini ─▶ $ workdeck ─▶ Home: that chat still among the live sessions, working
+⏎ on it ─▶ attached: ⏺ Done. All 48 tests pass.
+hold ─▶ back to the first frame (the empty local prompt)
+```
+
+- **Real screens:** Home, Chats and the actions list are the CLI's own screen functions on a made-up state built in the test target (sessions, chats, limits, accounts), with a fixed `now`. Moving through them uses the CLI's key handling where it is pure (`InteractiveModel`); where an effect would run (loading, launching `claude`, attaching), the scene sets the next state itself. *(Builder's call where exactly that line falls.)*
+- **Not CLI screens, drawn as the alert scene draws Claude Code:** the shell prompt and typed commands, Claude Code's lines inside tmux (Workdeck's tmux has no status bar: `set -g status off`, so none is drawn), the disconnect lines.
+- **Typing:** commands appear a few characters per frame; key presses in the view move the selection one step per beat, slow enough to follow.
+- **Size:** about 80 × 24 cells, so the Home screen fits whole; the window keeps the drawn Terminal's look (§4.2 of the animations spec).
+- **Still, `cli-home.png`:** the Home screen in the window, at 2×.
+
+## 5. How It Is Made
+
+- The existing pipeline (animations spec §4.1): a pure timeline of phases (`SceneTimeline`), frames recorded in one offscreen window, `APNGWriter`, `oxipng` in `make screenshots`. Last hold repeats the first frame.
+- **Styled lines in the drawn Terminal:** a test-target view renders `[StyledLine]` in the system monospaced font, each role in the color the CLI itself emits for it in true color, taken from the CLI's own mapping (no second palette). `DrawnTerminal` gains a way to show such lines (builder's call: a mode or a sibling view sharing its window chrome).
+- Canvas and size as the other window scenes: clear canvas, the file under 8 MB before `oxipng`.
+
+## 6. Edge Cases
+
+| Condition | Behavior |
+|---|---|
+| Reduced motion | `cli-home.png`. |
+| A CLI screen changes | `make screenshots` remakes the scene and the still. |
+| A screen gets wider than the window | The render test fails (a line longer than the window's columns), not a cropped frame. |
+
+## 7. Testing
+
+- **Timeline (normal run):** total length; first and last frames the same state; each beat's screen is the one named in §4 (Home, Chats with the chat selected, the actions with its continue item selected, Home with the chat live); every frame's text is the real screen's, whatever its wording.
+- **Rendering (screenshots switch only):** the file written, an APNG with more than one frame and loop count 0, 2× canvas, first and last frames identical, under 8 MB; the still written; `everyImageWasWritten` includes both.
+- The site: `scripts/release/test_install.py` still passes.
+
+## 8. Documentation
+
+- `site/index.html`: the new tab and slide, the later tabs renumbered.
+- `CLAUDE.md`: the screenshots note mentions the CLI scene and the styled-line rendering.
+- `TODO.md`: "Command line tool on the landing page" marked done.
+- No CHANGELOG line: the app does not change.
