@@ -31,15 +31,17 @@ struct FeedBuilderTests {
             step(3, "Run the tests"),
             event(.stop, 4),
         ])
-        #expect(items.count == 4)
-        guard items.count == 4, case .day = items[0], case let .you(_, at: youAt) = items[1],
-              case let .steps(_, steps, _) = items[2], case let .words(_, key) = items[3] else {
+        #expect(items.count == 5)
+        guard items.count == 5, case .day = items[0], case let .you(_, at: youAt) = items[1],
+              case let .steps(_, steps, _) = items[2], case let .words(_, key) = items[3],
+              case let .system(_, .finished(duration), at: finishedAt) = items[4] else {
             Issue.record("unexpected shape \(items)")
             return
         }
         #expect(youAt == fixedNow)
         #expect(steps.count == 3)
         #expect(steps[1].file == "RateLimiter.swift" && steps[1].added == 12 && steps[1].removed == 3)
+        #expect(duration == 4 && finishedAt == fixedNow.addingTimeInterval(4))
         #expect(key == TurnKey(sessionID: "s1", end: fixedNow.addingTimeInterval(4)))
     }
 
@@ -52,6 +54,11 @@ struct FeedBuilderTests {
         let done = withoutDays(build([event(.userPromptSubmit, 0), prompt, step(3, "Bash")]))
         guard case let .needsYou(_, _, _, answeredLater) = done.first(where: { if case .needsYou = $0 { true } else { false } }) else { Issue.record("no needsYou"); return }
         #expect(answeredLater)
+    }
+
+    @Test func anIdlePromptIsNotNeedsYou() {
+        let items = build([event(.userPromptSubmit, 0), event(.stop, 1), event(.notification, 61) { $0.notificationType = "idle_prompt" }])
+        #expect(!items.contains { if case .needsYou = $0 { true } else { false } })
     }
 
     @Test func subagentStepsFoldIntoTheParent() {

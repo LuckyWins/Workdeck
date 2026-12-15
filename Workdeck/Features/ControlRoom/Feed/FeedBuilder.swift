@@ -62,6 +62,7 @@ nonisolated enum FeedBuilder {
         var stepIndexByTool: [String: Int] = [:]
         var lastStepAt: Date?
         var lastAction: String?
+        var turnStart: Date?
 
         func flush() {
             if !steps.isEmpty, let at = lastStepAt {
@@ -73,10 +74,12 @@ nonisolated enum FeedBuilder {
         }
 
         for (index, event) in events.enumerated() {
+            if turnStart == nil { turnStart = event.time }
             switch event.name {
             case .userPromptSubmit:
                 flush()
                 lastAction = nil
+                turnStart = event.time
                 out.append(Entry(time: event.time, item: .you(chat, at: event.time)))
             case .preToolUse, .postToolUse:
                 if event.name == .preToolUse { lastAction = event.action ?? event.tool ?? lastAction }
@@ -91,7 +94,7 @@ nonisolated enum FeedBuilder {
                     lastStepAt = event.time
                 }
             case .notification, .permissionRequest:
-                if event.name == .permissionRequest || ["permission_prompt", "idle_prompt"].contains(event.notificationType) {
+                if event.name == .permissionRequest || event.notificationType == "permission_prompt" {
                     flush()
                     let request = event.action ?? lastAction ?? ""
                     let key = TurnKey(sessionID: chat.sessionID, end: event.time)
@@ -103,15 +106,19 @@ nonisolated enum FeedBuilder {
             case .stop:
                 flush()
                 out.append(Entry(time: event.time, item: .words(chat, key: TurnKey(sessionID: chat.sessionID, end: event.time))))
+                out.append(Entry(time: event.time, item: .system(chat, .finished(duration: event.time.timeIntervalSince(turnStart ?? event.time)), at: event.time)))
                 lastAction = nil
+                turnStart = nil
             case .stopFailure:
                 flush()
                 out.append(Entry(time: event.time, item: .system(chat, .failed, at: event.time)))
                 lastAction = nil
+                turnStart = nil
             case .interrupt:
                 flush()
                 out.append(Entry(time: event.time, item: .system(chat, .interrupted, at: event.time)))
                 lastAction = nil
+                turnStart = nil
             case .sessionStart, .sessionEnd, .subagentStop:
                 break
             }
