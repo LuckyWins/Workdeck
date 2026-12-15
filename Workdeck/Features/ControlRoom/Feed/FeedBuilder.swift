@@ -145,7 +145,7 @@ nonisolated enum FeedBuilder {
     }
 
     /// A `PostToolUse` adds its counts and files to its call's step, never a step of its own: by the tool call's ID, or
-    /// without one the latest step of the same tool that has no counts yet (as `SessionReducer` pairs them).
+    /// without one the latest counts-less step whose tool yields line counts (never a subagent's start).
     private static func addCounts(_ event: HookEvent, to steps: inout [FeedStep], tools: [String?], index: [String: Int]) {
         var files = event.editedFile.map { [$0] } ?? []
         files += event.editedFiles ?? []
