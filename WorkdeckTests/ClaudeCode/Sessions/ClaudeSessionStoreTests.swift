@@ -364,14 +364,33 @@ struct ClaudeSessionStoreTests {
         #expect(try Data(contentsOf: archivedFile("s1")) == bytes)
     }
 
-    @Test func aSecondEndReplacesTheArchivedFile() throws {
+    @Test func aSecondEndAppendsToTheArchivedFile() throws {
         endedSession("s1")
         let store = makeArchivingStore()
         store.reload()
-        endedSession("s1", at: 5)
-        let bytes = try Data(contentsOf: HookEventFile.url(for: "s1", in: directory))
+        // `claude --resume` keeps the ID: the chat runs and ends again a day later.
+        endedSession("s1", at: 86_400)
+        let live = HookEventFile.url(for: "s1", in: directory)
+        let lastWrite = fixedNow.addingTimeInterval(86_401)
+        try FileManager.default.setAttributes([.modificationDate: lastWrite], ofItemAtPath: live.path)
         store.reload()
-        #expect(try Data(contentsOf: archivedFile("s1")) == bytes)
+        #expect(!fileExists("s1"))
+        let events = try HookEventFile.read(from: archivedFile("s1"), offset: 0).events
+        #expect(events.map(\.name) == [.sessionStart, .sessionEnd, .sessionStart, .sessionEnd])
+        #expect(events.map(\.time) == [0, 1, 86_400, 86_401].map { fixedNow.addingTimeInterval($0) })
+        // Kept 7 days from the last event.
+        let modified = try archivedFile("s1").resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        #expect(modified == lastWrite)
+    }
+
+    @Test func anArchiveWithoutItsLastNewlineGetsOneBeforeTheNextLines() throws {
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        let first = try HookEventFile.line(for: hookEvent(.sessionStart, at: 0, session: "s1"))
+        try first.dropLast().write(to: archivedFile("s1"))
+        endedSession("s1", at: 5)
+        makeArchivingStore().reload()
+        let events = try HookEventFile.read(from: archivedFile("s1"), offset: 0).events
+        #expect(events.map(\.time) == [0, 5, 6].map { fixedNow.addingTimeInterval($0) })
     }
 
     @Test func withoutAnArchiveTheFileIsDeleted() {

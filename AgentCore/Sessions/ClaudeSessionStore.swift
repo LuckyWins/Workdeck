@@ -298,12 +298,10 @@ final class ClaudeSessionStore {
                 let manager = FileManager.default
                 let target = HookEventFile.url(for: id, in: archiveDirectory)
                 try? manager.createDirectory(at: archiveDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                let archived: Bool
-                if manager.fileExists(atPath: target.path) {
-                    archived = (try? manager.replaceItemAt(target, withItemAt: url)) != nil
-                } else {
-                    archived = (try? manager.moveItem(at: url, to: target)) != nil
-                }
+                // `claude --resume` keeps the session ID: a chat that ended before has its earlier days there already.
+                let archived = manager.fileExists(atPath: target.path)
+                    ? Self.appendLines(of: url, to: target)
+                    : (try? manager.moveItem(at: url, to: target)) != nil
                 if !archived {
                     try? manager.removeItem(at: url)
                 }
@@ -312,6 +310,40 @@ final class ClaudeSessionStore {
             }
         }
         forget(id)
+    }
+
+    /// Appends the live file's lines to the session's archived file (each line is a whole JSON line, so the archive
+    /// is made to end with a newline first) and deletes the live file; the archive takes the live file's modification
+    /// time, its last event's. Reads and deletes under the lock appends take, so no line is cut. `false` when the
+    /// archive could not be written: the live file is then left to the caller.
+    private static func appendLines(of url: URL, to archive: URL) -> Bool {
+        let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        _ = flock(descriptor, LOCK_EX)
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        guard let lines = try? FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data(),
+              let handle = try? FileHandle(forUpdating: archive) else { return false }
+        do {
+            defer { try? handle.close() }
+            let size = try handle.seekToEnd()
+            if size > 0 {
+                try handle.seek(toOffset: size - 1)
+                let last = try handle.read(upToCount: 1)
+                try handle.seekToEnd()
+                if last != Data("\n".utf8) {
+                    try handle.write(contentsOf: Data("\n".utf8))
+                }
+            }
+            try handle.write(contentsOf: lines)
+        } catch {
+            return false
+        }
+        if let modified {
+            try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: archive.path)
+        }
+        try? FileManager.default.removeItem(at: url)
+        return true
     }
 
     static func displayOrder(_ lhs: ClaudeSession, _ rhs: ClaudeSession) -> Bool {
