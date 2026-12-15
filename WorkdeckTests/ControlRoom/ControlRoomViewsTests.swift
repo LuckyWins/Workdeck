@@ -171,6 +171,69 @@ struct ControlRoomViewsTests {
         #expect(follow.isFollowing)
     }
 
+    @Test func scrollFramesReachTheBodyOnlyAtTheTop() {
+        var follow = ControlRoomScrollFollow()
+        _ = follow.take(view(at: 1200, height: 2000, bottom: true))
+        let shown = follow.atTop
+        var changes = 0
+        // The user wheels from the bottom to near the top: a frame per point, all of them past the reducer.
+        follow.userScrolling(true)
+        for offset in stride(from: 1199, through: 1, by: -1) {
+            _ = follow.take(view(at: CGFloat(offset), height: 2000))
+            if follow.atTop != shown {
+                changes += 1
+            }
+        }
+        #expect(follow.edges.offset == 1, "every frame reached the reducer")
+        #expect(changes == 0, "no frame between the edges changes what the body reads")
+        // The top comes into view: the one change, which loads the day before.
+        _ = follow.take(view(at: 0, height: 2000))
+        #expect(follow.atTop)
+        // The reducer's home is not observed, so its changes on those frames invalidate nothing.
+        let home: AnyObject = ControlRoomFeedScroll()
+        #expect(!(home is any Observable))
+        #expect(!(home is any ObservableObject))
+    }
+
+    @Test func aScrollEndNeverReportedCannotHoldTheFollowing() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        // The user wheels down onto the bottom; SwiftUI never reports the end of their scroll.
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 210, height: 800, bottom: true)))
+        #expect(follow.isUserScrolling && follow.growthWaits)
+        // Words arrive under the view resting on the bottom: nothing moves it, so it follows.
+        #expect(scrolls(view(at: 210, height: 900)))
+        #expect(!follow.growthWaits)
+        // The scroll lands, and the next words follow too.
+        #expect(!scrolls(view(at: 310, height: 900, bottom: true)))
+        #expect(scrolls(view(at: 310, height: 1000)))
+        #expect(follow.isFollowing)
+    }
+
+    @Test func aScrollThatLeavesTheBottomStillStopsFollowing() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        // The user's fingers rest on the trackpad at the bottom while words arrive: followed.
+        follow.userScrolling(true)
+        #expect(scrolls(view(at: 200, height: 900)))
+        #expect(!scrolls(view(at: 300, height: 900, bottom: true)))
+        // In the same scroll they move the view up, slowly, as more words arrive: growth waits for them.
+        #expect(!scrolls(view(at: 299.5, height: 1000)))
+        #expect(!scrolls(view(at: 299, height: 1100)))
+        #expect(follow.growthWaits)
+        // They let go off the bottom: following stops, and growth leaves the view where they put it.
+        follow.userScrolling(false)
+        #expect(!follow.isFollowing)
+        #expect(!scrolls(view(at: 299, height: 1200)))
+    }
+
     @Test func markdownShowsAsPlainText() {
         let markdown = """
         ## Done
