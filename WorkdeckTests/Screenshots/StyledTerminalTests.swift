@@ -37,12 +37,14 @@ struct StyledTerminalTests {
     }
 
     @Test(arguments: [
-        String(repeating: "M", count: 80),
-        String(String(repeating: "─│╭╮╰╯●✦⏺↺…", count: 8).prefix(80)),
+        (String(repeating: "M", count: 80), false),
+        (String(repeating: "M", count: 80), true),
+        (String(String(repeating: "─│╭╮╰╯●✦⏺↺…", count: 8).prefix(80)), false),
+        (String(String(repeating: "─│╭╮╰╯●✦⏺↺…", count: 8).prefix(80)), true),
     ])
-    func theWidthHoldsTheColumnsAsDrawn(line: String) {
+    func theWidthHoldsTheColumnsAsDrawn(line: String, bold: Bool) {
         #expect(line.count == 80)
-        let text = Text(line).font(StyledTerminal.drawnFont)
+        let text = Text(line).font(StyledTerminal.font(bold: bold))
         let measured = NSHostingView(rootView: text.fixedSize()).fittingSize.width
         let content = StyledTerminal.size(columns: 80, rows: 24).width - 2 * StyledTerminal.horizontalPadding
         #expect(measured <= content + 0.5, "measured \(measured), content \(content)")

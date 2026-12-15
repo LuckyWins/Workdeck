@@ -32,7 +32,8 @@ enum TerminalColors {
 /// window. Lines beyond `rows` are not drawn.
 struct StyledTerminal: View {
     static let fontSize: CGFloat = 13
-    static var drawnFont: Font { .system(size: fontSize, design: .monospaced) }
+    static func font(bold: Bool) -> Font { .system(size: fontSize, weight: bold ? .bold : .regular, design: .monospaced) }
+    static var drawnFont: Font { font(bold: false) }
     static let horizontalPadding: CGFloat = 14
     static let verticalPadding: CGFloat = 12
 
@@ -94,7 +95,7 @@ struct StyledTerminal: View {
             let style = TerminalColors.style(for: span.role)
             var piece = AttributedString(span.text)
             piece.foregroundColor = style.color
-            piece.font = .system(size: fontSize, weight: style.bold ? .bold : .regular, design: .monospaced)
+            piece.font = font(bold: style.bold)
             result.append(piece)
         }
         return result
