@@ -75,8 +75,9 @@ struct ControlRoomViewsTests {
         #expect(seven > sixLines + 8, "the bubble did not measure within 5 s")
     }
 
-    private func view(at offset: CGFloat, height: CGFloat, bottom: Bool = false) -> ControlRoomScrollEdges {
-        ControlRoomScrollEdges(top: offset <= 0, bottom: bottom, offset: offset, contentHeight: height)
+    /// A geometry; on the bottom means on the content's very end unless `end` says it is within the slack only.
+    private func view(at offset: CGFloat, height: CGFloat, bottom: Bool = false, end: Bool? = nil) -> ControlRoomScrollEdges {
+        ControlRoomScrollEdges(top: offset <= 0, bottom: bottom, atEnd: end ?? bottom, offset: offset, contentHeight: height)
     }
 
     @Test func theFeedFollowsTheBottomOnlyWhenAtIt() {
@@ -232,6 +233,34 @@ struct ControlRoomViewsTests {
         follow.userScrolling(false)
         #expect(!follow.isFollowing)
         #expect(!scrolls(view(at: 299, height: 1200)))
+    }
+
+    @Test func aSmallDragThatPausesIsNotYankedBack() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 300, height: 1000, bottom: true))
+        // The user drags up a few points, still within the bottom's slack, and pauses with their fingers down.
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 290, height: 1000, bottom: true, end: false)))
+        #expect(follow.isFollowing && follow.userScrollMoved)
+        // Words arrive meanwhile, the offset unchanged: their scroll holds the view, so it is not scrolled back down.
+        #expect(!scrolls(view(at: 290, height: 1100)))
+        #expect(follow.growthWaits)
+        // They drag back into the slack and let go there: following resumes as at the bottom.
+        #expect(!scrolls(view(at: 380, height: 1100, bottom: true, end: false)))
+        follow.userScrolling(false)
+        #expect(follow.isFollowing && !follow.growthWaits && !follow.userScrollMoved)
+        #expect(scrolls(view(at: 380, height: 1200)))
+
+        // A small drag that ends inside the slack with nothing arriving meanwhile also leaves the feed following.
+        _ = follow.take(view(at: 480, height: 1200, bottom: true))
+        follow.userScrolling(true)
+        _ = follow.take(view(at: 470, height: 1200, bottom: true, end: false))
+        follow.userScrolling(false)
+        #expect(follow.isFollowing)
+        #expect(scrolls(view(at: 470, height: 1300)))
     }
 
     @Test func markdownShowsAsPlainText() {

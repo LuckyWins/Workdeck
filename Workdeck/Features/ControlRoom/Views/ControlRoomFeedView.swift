@@ -35,11 +35,13 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Where the feed's scroll view stands: at its top, at its bottom, how far down it shows (`offset`, the visible top in
-/// content points) and how tall the content is.
+/// Where the feed's scroll view stands: at its top, at its bottom (both within a slack), on the content's very end
+/// (`atEnd`, the bottom without the slack), how far down it shows (`offset`, the visible top in content points) and how
+/// tall the content is.
 nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
     var top: Bool
     var bottom: Bool
+    var atEnd = false
     var offset: CGFloat = 0
     var contentHeight: CGFloat
 }
@@ -51,19 +53,23 @@ nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
 /// Content that grows or shrinks never does. Inputs that may come without a scroll phase (the scroll bar, the
 /// keyboard) still show as the view moving up over content of the same height, which nothing of Workdeck's does:
 /// its own scrolls go down. No state waits for a scroll to land, so a scroll that never lands leaves nothing behind;
-/// and no state waits for a scroll phase to end, so an end SwiftUI never reports cannot hold the following either.
+/// and growth under a view resting on the content's very end follows whatever the scroll phase last said, so an end
+/// SwiftUI never reports cannot hold the following either.
 ///
 /// The view keeps it where SwiftUI does not observe it (`ControlRoomFeedScroll`): it changes on every scroll frame.
 /// The body reads only `atTop`.
 nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
-    private(set) var edges = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 0)
+    private(set) var edges = ControlRoomScrollEdges(top: false, bottom: true, atEnd: true, contentHeight: 0)
     /// Growth keeps the view on the bottom.
     private(set) var isFollowing = true
     /// A scroll of the user's began and its end has not been reported.
     private(set) var isUserScrolling = false
     /// Growth waits for the user: set when their scroll begins and whenever the view moves during it; cleared when it
-    /// ends, or when the content changes under a view resting on the bottom, which no scroll is moving.
+    /// ends, or when the content changes under a view resting on the bottom that no scroll of theirs holds there.
     private(set) var growthWaits = false
+    /// The user's scroll under way has moved the view: within the bottom's slack it may be holding the view a few
+    /// points above the end, so growth there waits too. Cleared when a scroll of theirs begins and when it ends.
+    private(set) var userScrollMoved = false
 
     /// The top edge is in view: the one thing of the following the feed's body reads (to load earlier days). It
     /// changes only when the top comes into view or leaves it, never on a frame of a scroll in between.
@@ -77,8 +83,13 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
         if new.offset != edges.offset {
             // A scroll of the user's that is under way may be what moved the view.
             growthWaits = isUserScrolling
-        } else if edges.bottom || new.bottom {
-            // The content changed under a view resting on the bottom: no scroll moves it, whatever the last phase said.
+            if isUserScrolling {
+                userScrollMoved = true
+            }
+        } else if edges.bottom || new.bottom, edges.atEnd || new.atEnd || !userScrollMoved {
+            // The content changed under a view resting on the bottom, and no scroll holds it there: it rests on the
+            // very end, which no drag holds a view above, or the user's scroll has not moved it. So an end of a scroll
+            // that SwiftUI never reports cannot hold the following, and a drag paused within the slack is not undone.
             growthWaits = false
         }
         if new.bottom {
@@ -96,11 +107,15 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     /// theirs that ends off the bottom stops the following; one that ends on it resumes it.
     mutating func userScrolling(_ isScrolling: Bool) {
         if isScrolling {
+            if !isUserScrolling {
+                userScrollMoved = false
+            }
             isUserScrolling = true
             growthWaits = true
         } else if isUserScrolling {
             isUserScrolling = false
             growthWaits = false
+            userScrollMoved = false
             isFollowing = edges.bottom
         }
     }
@@ -145,6 +160,14 @@ struct ControlRoomFeedView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             ControlRoomFeedHeader(controller: controller, chats: chats)
         }
+        // Here rather than on the scroll view, so a filter changed while a placeholder shows also starts the next feed
+        // fresh, on its bottom.
+        .onChange(of: controller.filter) {
+            let scroll = scrollStorage()
+            scroll.follow.jumpToBottom()
+            publishTop(of: scroll)
+            position.scrollTo(edge: .bottom)
+        }
     }
 
     private func feed(chats: [String: ControlRoomChat]) -> some View {
@@ -168,6 +191,7 @@ struct ControlRoomFeedView: View {
             ControlRoomScrollEdges(
                 top: geometry.visibleRect.minY <= Self.edgeSlack,
                 bottom: geometry.visibleRect.maxY >= geometry.contentSize.height - Self.edgeSlack,
+                atEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 1,
                 offset: geometry.visibleRect.minY,
                 contentHeight: geometry.contentSize.height
             )
@@ -182,12 +206,6 @@ struct ControlRoomFeedView: View {
         }
         .onScrollPhaseChange { _, phase in
             scrollStorage().follow.userScrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
-        }
-        .onChange(of: controller.filter) {
-            let scroll = scrollStorage()
-            scroll.follow.jumpToBottom()
-            publishTop(of: scroll)
-            position.scrollTo(edge: .bottom)
         }
         // At the top, the day before; again while the top stays in view (a day with nothing in it, a short feed).
         .task(id: EarlierDays(atTop: atTop, shownDays: controller.shownDays, items: controller.items.count)) {
