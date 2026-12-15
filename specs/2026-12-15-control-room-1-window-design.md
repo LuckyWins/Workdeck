@@ -189,3 +189,13 @@ The private design canvas's artboard 0 (with 1F for the one-chat panel) is the r
 - **Event rows** instead of centered lines and the "N steps" line (1F's one-chat panel): a monospaced time, a symbol, the text — a turn's steps as one row (its latest step, `· N steps`, `+A −R`) that expands into one row per step with each step's own time and kind symbol; compacting, interrupted, failed, ended and the limit alerts as rows of the same shape. **Everyone** shows the messages (words, needs you, You) and the rows for limits, interrupted and failed; the steps, compacting and ended rows show only in a chat's own feed. *(My call: 0's Everyone shows messages only; interrupted and failed stay because a turn without words would otherwise vanish there.)*
 - Day headers stay.
 - **The header:** a tile (Everyone's `#`; a chat's repository tile with its initial) with the title and a subtitle — Everyone: `N chats · N waiting`; a chat: `project · agent · account · status`. In a chat an `All` capsule returns to Everyone, beside Open. The "Needs you" filter stays in the toolbar.
+
+### 12.8 Motion (the user, 2026-12-16: "the chat does not look alive", picked all four)
+
+Short and quiet, native SwiftUI animations; with Reduce Motion on, none of them move (changes appear at once, the pulses stay still).
+- **Arrival:** a new message or row rises into place from below with a fade (about 0.25 s, a soft spring) when it arrives live; items loaded from history do not animate.
+- **Working:** at the bottom of the feed a line with three animated dots names the chats working now (`••• Workdeck › Review screen is working`; in a chat, a small bubble of dots on the agent's side while it works).
+- **Live steps:** the running turn's latest step symbol pulses softly; the steps count and `+A −R` change with a numeric content transition.
+- **Rings:** a working chat's ring has a short arc running around it (as the notch's spinner); a waiting chat's ring breathes in orange (opacity, slow).
+- **Needs you:** a new needs-you message glows once (its orange border brightens and settles); the chat's row moves to its new place in the list with animation; when it is answered the tag cross-fades from `needs you` to `answered` and its capsules dim.
+- **New below:** while the feed is scrolled up, a capsule `↓ N new` sits above the bottom edge; a click scrolls to the bottom and it fades out; it counts messages (not event rows) that arrived since the user scrolled away.

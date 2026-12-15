@@ -8,7 +8,7 @@
 
 **Tech Stack:** Swift 6, SwiftUI (macOS), Swift Testing.
 
-**Spec:** `specs/2026-12-15-control-room-1-window-design.md` §12.7 (binding; §12.2 keeps the pick gray), §12.4's Look bullet, §12.5.
+**Spec:** `specs/2026-12-15-control-room-1-window-design.md` §12.7 and §12.8 (binding; §12.2 keeps the pick gray), §12.4's Look bullet, §12.5.
 
 ## Global Constraints
 
@@ -79,9 +79,22 @@ Spec §12.7 "The feed", every bullet. Pure pieces to test (names are the impleme
 - [ ] **Step 5: Render** the list with three repositories, a waiting, a working, an idle and an ended chat, picked and not, light and dark, and the rail; look and fix.
 - [ ] **Step 6: Commit** `feat(app): draw control room's list as in the design`.
 
-### Task 5: Docs and manual cases
+### Task 5: Motion
 
-**Files:** `docs/control-room.md`, `CLAUDE.md` (Control Room entry: new names), `docs/testing.md` (CR6 describes the list's look; CR16 adds a prompt sent while the agent works), `CHANGELOG.md` only if its Control Room line no longer fits.
+**Files:** Modify `Workdeck/Features/ControlRoom/Views/ControlRoomFeedView.swift`, `ControlRoomMessageViews.swift`, `ControlRoomSidebar.swift`, `ControlRoomText.swift`; the scroll-follow reducer if the `↓ N new` count lives there; Test `ControlRoomViewsTests`.
 
-- [ ] **Step 1:** Update the docs to what Tasks 1–4 built.
+Spec §12.8, every bullet. Pure pieces to test: which items count as new while scrolled up (messages only, live arrivals only) and the capsule's text; which chats the working line names and its text (one, two, `and N more`); whether an item animates (live arrival yes, history load no); the Reduce Motion switch (`accessibilityReduceMotion`) turning every animation off.
+
+- [ ] **Step 1: Failing tests** for those pure pieces.
+- [ ] **Step 2: Run** `ControlRoomViewsTests`; failures.
+- [ ] **Step 3: Implement** the six behaviors with SwiftUI transitions and `phaseAnimator`/`TimelineView` where they fit; no timers that run while the window is closed; the ring animations reuse the notch spinner's look if there is a shared view.
+- [ ] **Step 4: Run** `ControlRoomViewsTests` three times; pass. Check the scroll-follow tests still pass (the arrival animation must not break following the bottom).
+- [ ] **Step 5: Look:** render still frames (a working line, a pulsing step, a ring mid-arc, the `↓ 3 new` capsule) light and dark; describe in the report what moves and how long.
+- [ ] **Step 6: Commit** `feat(app): make control room's feed feel alive`.
+
+### Task 6: Docs and manual cases
+
+**Files:** `docs/control-room.md`, `CLAUDE.md` (Control Room entry: new names), `docs/testing.md` (CR6 describes the list's look; CR16 adds a prompt sent while the agent works; a new CR18 for the motion with and without Reduce Motion), `CHANGELOG.md` only if its Control Room line no longer fits.
+
+- [ ] **Step 1:** Update the docs to what Tasks 1–5 built.
 - [ ] **Step 2: Commit** `docs: describe control room's new look`.
