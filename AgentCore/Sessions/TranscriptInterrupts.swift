@@ -103,13 +103,9 @@ final class TranscriptInterruptReader: SessionInterruptSource {
             return nil
         }
         searchedAt[session.id] = now
-        let folders = (try? FileManager.default.contentsOfDirectory(at: projectsDirectory(session.instance), includingPropertiesForKeys: nil)) ?? []
-        for folder in folders {
-            let candidate = folder.appending(path: "\(session.id).jsonl")
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                paths[session.id] = candidate
-                return candidate
-            }
+        if let found = TranscriptLocator.claudeTranscript(sessionID: session.id, projectsDirectory: projectsDirectory(session.instance)) {
+            paths[session.id] = found
+            return found
         }
         return nil
     }
