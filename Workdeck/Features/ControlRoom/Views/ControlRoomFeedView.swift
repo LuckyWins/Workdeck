@@ -57,7 +57,7 @@ nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
 /// SwiftUI never reports cannot hold the following either.
 ///
 /// The view keeps it where SwiftUI does not observe it (`ControlRoomFeedScroll`): it changes on every scroll frame.
-/// The body reads only `atTop`.
+/// The body reads only `atTop` and `fits`.
 nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     private(set) var edges = ControlRoomScrollEdges(top: false, bottom: true, atEnd: true, contentHeight: 0)
     /// Growth keeps the view on the bottom.
@@ -71,10 +71,15 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     /// points above the end, so growth there waits too. Cleared when a scroll of theirs begins and when it ends.
     private(set) var userScrollMoved = false
 
-    /// The top edge is in view: the one thing of the following the feed's body reads (to load earlier days). It
-    /// changes only when the top comes into view or leaves it, never on a frame of a scroll in between.
+    /// The top edge is in view: what the feed's body reads to load earlier days. It changes only when the top comes
+    /// into view or leaves it, never on a frame of a scroll in between.
     var atTop: Bool {
         edges.top
+    }
+
+    /// Both edges are in view: the feed has nothing to scroll, so the top cannot be reached again by scrolling.
+    var fits: Bool {
+        edges.top && edges.bottom
     }
 
     /// Takes the scroll view's new geometry; `true` when the view is to scroll to its bottom.
@@ -94,7 +99,8 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
         }
         if new.bottom {
             isFollowing = true
-            return false
+            // Growth that leaves the view within the slack, off the very end, is followed down to it.
+            return !growthWaits && !new.atEnd && new.contentHeight > edges.contentHeight
         }
         if new.contentHeight == edges.contentHeight, new.offset < edges.offset - 1 {
             isFollowing = false
@@ -126,10 +132,33 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     }
 }
 
-/// Where the feed keeps its `ControlRoomScrollFollow`: a reference held in `@State` and not `Observable`, so SwiftUI
-/// does not see it change and a scroll frame re-runs no body.
+/// Loads earlier days a day at a time (spec §5): one each time the top comes into view. While it stays in view
+/// another follows only when the day loaded brought nothing (an empty day) or when the feed fits in view, where the top
+/// cannot be scrolled away from and back to; so a day that moves the top up never runs on through all seven.
+nonisolated struct ControlRoomEarlierDays: Equatable, Sendable {
+    /// A day was asked for since the top came into view.
+    private(set) var hasLoaded = false
+    /// The feed's item count when it was asked for.
+    private var itemsAtLoad = 0
+
+    /// Whether to load the day before now: `canLoad` while more days can be shown (not while the kept days load).
+    mutating func shouldLoad(atTop: Bool, fits: Bool, items: Int, canLoad: Bool) -> Bool {
+        guard atTop else {
+            hasLoaded = false
+            return false
+        }
+        guard canLoad, !hasLoaded || fits || items == itemsAtLoad else { return false }
+        hasLoaded = true
+        itemsAtLoad = items
+        return true
+    }
+}
+
+/// Where the feed keeps its `ControlRoomScrollFollow` and `ControlRoomEarlierDays`: a reference held in `@State` and
+/// not `Observable`, so SwiftUI does not see it change and a scroll frame re-runs no body.
 final class ControlRoomFeedScroll {
     var follow = ControlRoomScrollFollow()
+    var earlier = ControlRoomEarlierDays()
 }
 
 /// The feed (spec §5): Everyone's messages or one chat's, oldest at the top. A long feed opens on the bottom; the feed
@@ -140,8 +169,9 @@ struct ControlRoomFeedView: View {
     @State private var position = ScrollPosition(idType: String.self)
     /// Made with the first scroll event rather than with every `init` of the view.
     @State private var scroll: ControlRoomFeedScroll?
-    /// The following's `atTop`, copied only when it changes: the one part of it the body reads.
+    /// The following's `atTop` and `fits`, copied only when they change: the parts of it the body reads.
     @State private var atTop = false
+    @State private var fits = false
 
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
@@ -165,6 +195,7 @@ struct ControlRoomFeedView: View {
         .onChange(of: controller.filter) {
             let scroll = scrollStorage()
             scroll.follow.jumpToBottom()
+            scroll.earlier = ControlRoomEarlierDays()
             publishTop(of: scroll)
             position.scrollTo(edge: .bottom)
         }
@@ -207,9 +238,10 @@ struct ControlRoomFeedView: View {
         .onScrollPhaseChange { _, phase in
             scrollStorage().follow.userScrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
         }
-        // At the top, the day before; again while the top stays in view (a day with nothing in it, a short feed).
-        .task(id: EarlierDays(atTop: atTop, shownDays: controller.shownDays, items: controller.items.count)) {
-            if atTop, canLoadEarlier {
+        // At the top, the day before; another once the top left the view and came back (or for an empty day, or a
+        // feed that fits in view).
+        .task(id: EarlierDays(atTop: atTop, fits: fits, shownDays: controller.shownDays, items: controller.items.count)) {
+            if scrollStorage().earlier.shouldLoad(atTop: atTop, fits: fits, items: controller.items.count, canLoad: canLoadEarlier) {
                 controller.loadEarlierDays()
             }
         }
@@ -224,10 +256,14 @@ struct ControlRoomFeedView: View {
         return made
     }
 
-    /// Copies the top edge into observed state when it changed; a frame that leaves it as it was invalidates nothing.
+    /// Copies the top edge and whether the feed fits into observed state when they changed; a frame that leaves them
+    /// as they were invalidates nothing.
     private func publishTop(of scroll: ControlRoomFeedScroll) {
         if atTop != scroll.follow.atTop {
             atTop = scroll.follow.atTop
+        }
+        if fits != scroll.follow.fits {
+            fits = scroll.follow.fits
         }
     }
 
@@ -236,6 +272,7 @@ struct ControlRoomFeedView: View {
 
     private struct EarlierDays: Equatable {
         var atTop: Bool
+        var fits: Bool
         var shownDays: Int
         var items: Int
     }

@@ -70,7 +70,7 @@ struct ControlRoomViewsTests {
         #expect(!isCut(3))
 
         // Hosted, seven lines show six and "Show more" under them, once the bubble measured itself.
-        let sixLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(6), isExpanded: false))
+        let sixLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(6), isExpanded: false)) { $0 > 0 }
         let seven = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(7))) { $0 > sixLines + 8 }
         #expect(seven > sixLines + 8, "the bubble did not measure within 5 s")
     }
@@ -263,6 +263,57 @@ struct ControlRoomViewsTests {
         #expect(scrolls(view(at: 470, height: 1300)))
     }
 
+    @Test func smallGrowthWithinTheSlackIsFollowedToTheEnd() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        // A steps line grew by ten points: still within the bottom's slack, off the very end. Followed down.
+        #expect(scrolls(view(at: 200, height: 810, bottom: true, end: false)))
+        // On the end: nothing more to do.
+        #expect(!scrolls(view(at: 210, height: 810, bottom: true)))
+        #expect(!scrolls(view(at: 210, height: 810, bottom: true)))
+        // The user drags up a few points and pauses within the slack: growth there waits for them.
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 204, height: 810, bottom: true, end: false)))
+        #expect(!scrolls(view(at: 204, height: 815, bottom: true, end: false)))
+        #expect(follow.growthWaits)
+        // They let go within the slack: still following, and the next growth goes down to the end.
+        follow.userScrolling(false)
+        #expect(follow.isFollowing)
+        #expect(scrolls(view(at: 204, height: 820, bottom: true, end: false)))
+    }
+
+    @Test func earlierDaysLoadOneDayPerReachOfTheTop() {
+        var earlier = ControlRoomEarlierDays()
+        func load(top: Bool = true, fits: Bool = false, items: Int, canLoad: Bool = true) -> Bool {
+            earlier.shouldLoad(atTop: top, fits: fits, items: items, canLoad: canLoad)
+        }
+        // The top comes into view: the day before.
+        #expect(load(items: 40))
+        // It brought messages and the top stays in view (the day went in above): no more, also as events arrive below.
+        #expect(!load(items: 52))
+        #expect(!load(items: 53))
+        // The top leaves the view and comes back: the next day.
+        #expect(!load(top: false, items: 53))
+        #expect(load(items: 53))
+        // That day had nothing in it: the one before it at once.
+        #expect(load(items: 53))
+        #expect(!load(items: 60))
+
+        // While the kept days load nothing is asked, and the reach is not spent.
+        earlier = ControlRoomEarlierDays()
+        #expect(!load(items: 0, canLoad: false))
+        #expect(load(items: 40))
+
+        // A feed that fits in view cannot be scrolled away from its top and back: day after day.
+        earlier = ControlRoomEarlierDays()
+        #expect(load(fits: true, items: 3))
+        #expect(load(fits: true, items: 5))
+        #expect(!load(fits: false, items: 30))
+    }
+
     @Test func markdownShowsAsPlainText() {
         let markdown = """
         ## Done
@@ -337,23 +388,23 @@ struct ControlRoomViewsTests {
         let empty = ControlRoomFixture()
         let emptyController = empty.makeController()
         var checkedEmpty = false
-        let emptyImage = try await ControlRoomHosting.draw(ControlRoomWindow(controller: emptyController)) {
+        let emptyImage = try await ControlRoomHosting.draw(ControlRoomWindow(controller: emptyController), until: { emptyController.isOpen }) {
             // The window opened the controller's showing itself.
-            #expect(emptyController.isOpen)
+            #expect(emptyController.isOpen, "the window did not open the controller within 5 s")
             await emptyController.settle()
             #expect(ControlRoomSidebar.emptyLine(live: emptyController.live, isRail: false) == ControlRoomText.noAgents)
             #expect(ControlRoomFeedView.placeholder(for: emptyController) == ControlRoomText.emptyFeed)
             checkedEmpty = true
         }
         #expect(checkedEmpty && emptyImage.pixelsWide > 0)
-        #expect(!emptyController.isOpen)
+        #expect(await ControlRoomHosting.poll { !emptyController.isOpen }, "closing the window did not end its showing within 5 s")
 
         let full = ControlRoomFixture()
         await full.fill()
         let controller = full.makeController()
         var checkedFull = false
-        let image = try await ControlRoomHosting.draw(ControlRoomWindow(controller: controller)) {
-            #expect(controller.isOpen)
+        let image = try await ControlRoomHosting.draw(ControlRoomWindow(controller: controller), until: { controller.isOpen }) {
+            #expect(controller.isOpen, "the window did not open the controller within 5 s")
             await controller.settle()
             #expect(controller.live.map(\.id) == ["review", "cx1", "migrate"])
             #expect(controller.ended.map(\.id) == ["settings"])
@@ -364,7 +415,7 @@ struct ControlRoomViewsTests {
         }
         #expect(checkedFull && image.pixelsWide > 0)
         // The window's showing ended with it.
-        #expect(!controller.isOpen)
+        #expect(await ControlRoomHosting.poll { !controller.isOpen }, "closing the window did not end its showing within 5 s")
     }
 
     @Test func theFeedSaysNothingOnlyOnceLoaded() async {
@@ -584,19 +635,23 @@ enum ControlRoomHosting {
         return URL(filePath: path, directoryHint: .isDirectory)
     }
 
-    /// Shows the view in a window, lets it settle, draws it with its title bar and toolbar, and closes the window;
-    /// `update` runs once it shows.
-    static func draw(_ view: some View, size: CGSize = CGSize(width: 900, height: 600), dark: Bool = false, update: () async -> Void = {}) async throws -> NSBitmapImageRep {
+    /// Shows the view in a window, draws it with its title bar and toolbar, and closes the window (callers poll for
+    /// what closing ends). `update` runs once `isShown` holds (polled, at most 5 s); `settle` is how long the view is
+    /// given after it to draw for a look.
+    static func draw(
+        _ view: some View, size: CGSize = CGSize(width: 900, height: 600), dark: Bool = false, settle: Duration = .zero,
+        until isShown: () -> Bool = { true }, update: () async -> Void = {}
+    ) async throws -> NSBitmapImageRep {
         let shown = open(view, size: size, dark: dark)
         defer {
             // As a closed scene's window does, the content goes away.
             shown.window.close()
             shown.window.contentView = nil
-            spin(0.1)
         }
-        await settle()
+        await poll(until: isShown)
         await update()
-        await settle()
+        await pause(settle)
+        spin(0.02)
         shown.host.layoutSubtreeIfNeeded()
         let frameView = shown.host.superview ?? shown.host
         guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { throw RenderFailure() }
@@ -622,7 +677,6 @@ enum ControlRoomHosting {
             window.close()
             window.contentView = nil
         }
-        await settle()
         let deadline = ContinuousClock.now + timeout
         while true {
             host.layoutSubtreeIfNeeded()
@@ -640,7 +694,7 @@ enum ControlRoomHosting {
         if ScreenshotRenderer.isEnabled {
             ActiveAppearance.install()
         }
-        let rep = try await draw(view, size: size, dark: dark, update: update)
+        let rep = try await draw(view, size: size, dark: dark, settle: .seconds(1), update: update)
         guard let png = rep.representation(using: .png, properties: [:]) else { throw RenderFailure() }
         try png.write(to: url)
     }
@@ -694,11 +748,25 @@ enum ControlRoomHosting {
         return (window, host)
     }
 
-    /// Lets layout, `onAppear` and the controller's tasks run.
-    private static func settle() async {
-        for _ in 0..<6 {
-            try? await Task.sleep(for: .milliseconds(100))
-            spin(0.05)
+    /// Lets layout, `onAppear` and the controller's tasks run until `condition` holds, at most `timeout`; whether it
+    /// held.
+    @discardableResult
+    static func poll(timeout: Duration = .seconds(5), until condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+            spin(0.01)
+        }
+        return true
+    }
+
+    /// Lets layout and the controller's tasks run for `duration`.
+    private static func pause(_ duration: Duration) async {
+        let end = ContinuousClock.now + duration
+        while ContinuousClock.now < end {
+            try? await Task.sleep(for: .milliseconds(50))
+            spin(0.02)
         }
     }
 
