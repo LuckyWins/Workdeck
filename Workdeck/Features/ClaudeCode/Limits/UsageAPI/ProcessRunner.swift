@@ -34,8 +34,9 @@ nonisolated struct SystemProcessRunner: ProcessRunning {
             Self.stop(process, exited: exited)
             return ProcessResult(exitCode: process.isRunning ? -1 : process.terminationStatus, stdout: Data(), timedOut: true)
         }
-        // EOF follows exit unless a grandchild still holds the pipe; do not wait for it forever. 3 s leaves room for a slow reader thread on a loaded machine.
-        guard let data = reader.wait(until: .now() + 3) else {
+        // EOF follows exit unless a grandchild still holds the pipe; do not wait for it forever. The caller's own
+        // budget bounds the wait, which also leaves room for a slow reader thread on a loaded machine.
+        guard let data = reader.wait(until: .now() + timeout) else {
             return ProcessResult(exitCode: process.terminationStatus, stdout: Data(), timedOut: true)
         }
         return ProcessResult(exitCode: process.terminationStatus, stdout: data, timedOut: false)
@@ -66,7 +67,7 @@ private nonisolated final class PipeReader: @unchecked Sendable {
     private var data = Data()
 
     init(_ handle: FileHandle) {
-        DispatchQueue.global(qos: .utility).async { [self] in
+        DispatchQueue.global(qos: .userInitiated).async { [self] in
             data = handle.readDataToEndOfFile()
             done.signal()
         }
