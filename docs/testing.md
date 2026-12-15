@@ -292,14 +292,14 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 
 | # | Case | Steps | Expected |
 |---|------|-------|----------|
-| CR1 | Open from the popover | Popover → Claude Code row → Control Room… | The window opens in front of other apps on the first open; Workdeck shows in the Dock and ⌘Tab. |
+| CR1 | Open from the popover | Click the Control Room icon in the popover's header. | The window opens in front of other apps on the first open; Workdeck shows in the Dock and ⌘Tab. |
 | CR2 | Reopen while running | With Workdeck running and the window closed, open Workdeck from Spotlight (then Launchpad, Finder, the Dock). | The window opens each time. |
 | CR3 | Dock presence | Close the window. | Workdeck leaves the Dock and ⌘Tab; the menu bar item stays. |
-| CR4 | Launch kind by hand | Quit Workdeck, start it from Spotlight, then run `/usr/bin/log show --predicate 'subsystem == "com.appcreators.workdeck" && category == "app"' --last 10m`. | `launch kind: byHand` is logged and the window opens (or `unknown` is logged and it does not: record which). |
-| CR5 | Launch kind at login | Turn on Launch at login, log out and in, run the same `log show`. | `launch kind: login` (or `unknown`: record it) and no window opens. |
+| CR4 | Launch from Spotlight | Quit Workdeck, start it from Spotlight, then run `/usr/bin/log show --predicate 'subsystem == "com.appcreators.workdeck" && category == "app"' --last 10m`. | `launch kind: unknown` is logged and the window opens (record the logged kind if it differs). |
+| CR5 | Launch kind at login | Turn on Launch at login, log out and in, run the same `log show`. | `launch kind: login` and no window opens (if it logs `unknown`, record that and whether the window opened). |
 | CR6 | Three chats, two repositories | Start a Claude Code chat in Workdeck's tmux, one in VS Code and one Codex chat, the Codex one in the second repository. | Each shows as a row with its agent, project and status, grouped by repository; repositories and chats in order of their latest activity. |
 | CR7 | A turn's words | Let a chat finish a turn. | Its words appear under the steps line in the feed and as the row's last words. |
-| CR8 | Permission prompt | Ask a chat for a command that needs approval. | The row's ring shows needs you (the row keeps its place by latest activity); the feed shows the request, and it stays at the bottom when its words arrive after. |
+| CR8 | Permission prompt | Ask a chat for a command that needs approval. | The row's ring shows needs you (the row keeps its place by latest activity); the feed shows the question with its options (AskUserQuestion) or the command (Bash), with no steps line repeating it, and it stays at the bottom when its words arrive after. |
 | CR9 | Expanded steps | Expand a steps line while the agent works. | It stays open as new steps arrive. |
 | CR10 | Scrolling | Scroll up in a long feed while the agent works, then come back to the bottom. | Scrolling up stops following; returning to the bottom resumes it. |
 | CR11 | Open | Open each of the three chats by hovering its row, from the feed's header and by double-clicking the row. | The right terminal tab or VS Code window comes forward each time. |
@@ -307,6 +307,8 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR13 | Window frame | Move and resize the window, close it, open it again. | It returns to the same frame (the frame comes from the window scene's restoration: record what happens). |
 | CR14 | Codex session-ID probe | In a Codex chat, compare the hook's `session_id` in `sessions-codex/` with the UUID in its `~/.codex/sessions/…/rollout-*.jsonl` name. | They match, and the Codex chats show their words (if not, record both IDs). |
 | CR15 | Next day | After a restart the next day, open Control Room. | Yesterday's chats are in Ended with their words; chats older than 7 days are gone. |
+| CR16 | Prompt in You | Send a prompt, a slash command and a pasted image to a chat. | The "You" bubble shows the text, `/name args` and `[image]`; a long prompt is cut after six lines with Show more. |
+| CR17 | Selection with a non-blue accent | Set a non-blue accent in System Settings, pick a waiting chat. Then click another row, double-click a live chat, press Return and turn on VoiceOver. | A gray highlight, while the ring and marks keep their colors; ↑↓ move the pick, a click picks a row, a double-click on a live chat and Return open its terminal, and VoiceOver announces the picked row as selected. |
 
 ## Results
 
