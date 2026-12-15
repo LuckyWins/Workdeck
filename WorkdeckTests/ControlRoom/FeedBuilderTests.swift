@@ -83,7 +83,15 @@ struct FeedBuilderTests {
     ])
     func theKindTable(tool: String, kind: FeedStepKind) {
         #expect(FeedStepKind(tool: tool) == kind)
+    }
+
+    @Test func aSubagentsStartHasNoTool() {
         #expect(FeedStepKind(tool: nil) == .subagent)
+    }
+
+    @Test func aMainCallWithoutAToolIsOther() {
+        let items = withoutDays(build([event(.userPromptSubmit, 0), step(1, "Do a thing"), event(.stop, 2)]))
+        #expect(stepLists(items).first?.map(\.kind) == [.other])
     }
 
     @Test func aDeniedCallOfAnEarlierTurnIsNotALaterCardsCall() {
