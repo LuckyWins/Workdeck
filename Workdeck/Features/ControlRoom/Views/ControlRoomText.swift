@@ -4,7 +4,6 @@ import Foundation
 /// through here for display only.
 nonisolated enum ControlRoomText {
     static let title = "Control Room"
-    static let menuRow = "Control Room…"
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"

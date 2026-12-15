@@ -9,6 +9,7 @@ struct PopoverView: View {
     let recap: RecapController
     let demo: DemoMode
     let updates: UpdateController
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -30,6 +31,16 @@ struct PopoverView: View {
                     .background(.tint.opacity(0.15), in: Capsule())
                 }
                 Spacer()
+                Button {
+                    openWindow(id: ControlRoomWindow.id)
+                    NSApp.activate()
+                } label: {
+                    Image(systemName: "bubble.left.and.text.bubble.right")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("Control Room")
+                .accessibilityLabel("Control Room")
                 Button {
                     recap.openStatistics(week: nil)
                 } label: {

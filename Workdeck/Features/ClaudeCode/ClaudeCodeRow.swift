@@ -20,10 +20,6 @@ struct ClaudeCodeRow: View {
                     .foregroundStyle(controller.limits.connectError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
-                    Button(ControlRoomText.menuRow) {
-                        openWindow(id: ControlRoomWindow.id)
-                        NSApp.activate()
-                    }
                     Button("Chats…") {
                         openWindow(id: ChatsWindow.id)
                         NSApp.activate()
