@@ -53,13 +53,14 @@ struct ControlRoomEveryoneAvatar: View {
     }
 }
 
-/// An agent's words as plain text, cut at `ControlRoomText.collapsedLines` unless expanded.
+/// An agent's words, already plain text (`ControlRoomText.plain`), cut at `ControlRoomText.collapsedLines` unless
+/// expanded.
 struct ControlRoomWordsText: View {
-    let text: String
+    let plain: String
     var isExpanded: Bool
 
     var body: some View {
-        Text(verbatim: ControlRoomText.plain(text))
+        Text(verbatim: plain)
             .lineLimit(isExpanded ? nil : ControlRoomText.collapsedLines)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -67,25 +68,30 @@ struct ControlRoomWordsText: View {
 
 /// The words with "Show more" when they are longer than the cut.
 struct ControlRoomWords: View {
-    let text: String
+    /// The words as plain text, made once per bubble for the text and its two measures.
+    private let plain: String
 
     @State private var isExpanded = false
     @State private var collapsedHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
+    init(text: String) {
+        plain = ControlRoomText.plain(text)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ControlRoomWordsText(text: text, isExpanded: isExpanded)
+            ControlRoomWordsText(plain: plain, isExpanded: isExpanded)
                 .textSelection(.enabled)
                 // Both heights are measured hidden, so "Show less" stays while the words are open.
                 .background {
                     ZStack {
-                        measured(ControlRoomWordsText(text: text, isExpanded: false)) { collapsedHeight = $0 }
-                        measured(ControlRoomWordsText(text: text, isExpanded: true)) { fullHeight = $0 }
+                        measured(ControlRoomWordsText(plain: plain, isExpanded: false)) { collapsedHeight = $0 }
+                        measured(ControlRoomWordsText(plain: plain, isExpanded: true)) { fullHeight = $0 }
                     }
                     .hidden()
                 }
-            if fullHeight > collapsedHeight + 1 {
+            if Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight) {
                 Button(isExpanded ? ControlRoomText.showLess : ControlRoomText.showMore) {
                     isExpanded.toggle()
                 }
@@ -93,6 +99,11 @@ struct ControlRoomWords: View {
                 .font(.caption)
             }
         }
+    }
+
+    /// "Show more" only for words longer than the cut.
+    static func isCut(collapsedHeight: CGFloat, fullHeight: CGFloat) -> Bool {
+        fullHeight > collapsedHeight + 1
     }
 
     private func measured(_ view: some View, _ action: @escaping (CGFloat) -> Void) -> some View {
@@ -126,7 +137,7 @@ struct ControlRoomMessage: View {
             switch item {
             case let .you(chat, at):
                 you(chat, at: at)
-            case let .steps(chat, steps, _):
+            case let .steps(chat, steps, _, _):
                 ControlRoomStepsLine(steps: steps, label: showsChat ? chatLabel(chat) : nil)
             case let .needsYou(chat, request, key, answered):
                 leading(chat, at: key.end) {

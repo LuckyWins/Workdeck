@@ -10,6 +10,8 @@ nonisolated enum ControlRoomText {
     static let needsYou = "Needs you"
     static let noAgents = "No agents are running."
     static let emptyFeed = "Nothing in the last 7 days."
+    /// The feed with "Needs you" on when nothing waits.
+    static let nothingWaiting = "No agent is waiting for you."
     static let open = "Open"
     static let you = "You"
     static let answered = "Answered"
@@ -138,7 +140,7 @@ nonisolated enum ControlRoomText {
     /// there is more.
     static func previewLine(_ text: String) -> String {
         let lines = text.prefix(previewLength * 4).split(separator: "\n", omittingEmptySubsequences: false)
-        let body = lines.filter { $0.firstMatch(of: headingMark) == nil }
+        let body = lines.filter { $0.prefixMatch(of: headingMark) == nil }
         let shown = body.contains { !$0.allSatisfy(\.isWhitespace) } ? body : lines
         let line = plain(shown.joined(separator: "\n"))
             .split(whereSeparator: \.isNewline)
@@ -150,14 +152,14 @@ nonisolated enum ControlRoomText {
 
     /// "## " at a line's start.
     private static var headingMark: Regex<Substring> {
-        #/^ {0,3}#{1,6}\s+/#
+        #/ {0,3}#{1,6}\s+/#
     }
 
     private static func plainLine(_ line: String) -> String {
         var line = line
-        if let heading = line.firstMatch(of: headingMark) {
+        if let heading = line.prefixMatch(of: headingMark) {
             line.removeSubrange(heading.range)
-        } else if let item = line.firstMatch(of: #/^(\s*)[-*+]\s+/#) {
+        } else if let item = line.prefixMatch(of: #/(\s*)[-*+]\s+/#) {
             line.replaceSubrange(item.range, with: "\(item.1)• ")
         }
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)

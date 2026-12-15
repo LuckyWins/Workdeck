@@ -31,7 +31,7 @@ nonisolated struct ControlRoomGroup: Identifiable, Equatable, Sendable {
 /// shows the avatars only.
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
-    @Bindable var state: ControlRoomWindowState
+    @Binding var state: ControlRoomWindowState
 
     var body: some View {
         List(selection: pick) {
@@ -153,8 +153,8 @@ struct ControlRoomChatRow: View {
                 .opacity(chat.status == nil ? 0.6 : 1)
                 .frame(maxWidth: .infinity)
                 .help(title)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel(title)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Self.railLabel(title: title, agent: chat.chat.agent, status: chat.status))
         } else {
             HStack(spacing: 8) {
                 ControlRoomAvatar(agent: chat.chat.agent, status: chat.status)
@@ -191,6 +191,11 @@ struct ControlRoomChatRow: View {
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
         }
+    }
+
+    /// A rail row has its avatar only; its label keeps what the full row shows: "Fix the limiter, Claude Code, working".
+    static func railLabel(title: String, agent: AgentKind, status: SessionStatus?) -> String {
+        "\(title), \(agent.name), \(status.map(SessionsText.statusText) ?? ControlRoomText.ended.lowercased())"
     }
 
     /// The account in the notch's purple, then the last words, else what the chat is doing.

@@ -65,18 +65,25 @@ nonisolated enum FeedBuilder {
         var stepIndexByTool: [String: Int] = [:]
         /// Each step's tool; `nil` for a subagent's start.
         var stepTools: [String?] = []
+        var firstStepAt: Date?
         var lastStepAt: Date?
         var lastAction: String?
         var turnStart: Date?
 
         func flush() {
             if !steps.isEmpty, let at = lastStepAt {
-                out.append(Entry(time: at, item: .steps(chat, steps: steps, at: at)))
+                out.append(Entry(time: at, item: .steps(chat, steps: steps, since: firstStepAt ?? at, at: at)))
             }
             steps = []
             stepIndexByTool = [:]
             stepTools = []
+            firstStepAt = nil
             lastStepAt = nil
+        }
+
+        func noteStep(at time: Date) {
+            if firstStepAt == nil { firstStepAt = time }
+            lastStepAt = time
         }
 
         for (index, event) in events.enumerated() {
@@ -95,7 +102,7 @@ nonisolated enum FeedBuilder {
                     if let id = event.toolUseID { stepIndexByTool[id] = steps.count }
                     steps.append(FeedStep(summary: summary, files: [], added: nil, removed: nil))
                     stepTools.append(event.tool)
-                    lastStepAt = event.time
+                    noteStep(at: event.time)
                 }
             case .postToolUse:
                 guard event.agentID == nil else { break }
@@ -105,7 +112,7 @@ nonisolated enum FeedBuilder {
                 if let name {
                     steps.append(FeedStep(summary: name, files: [], added: nil, removed: nil))
                     stepTools.append(nil)
-                    lastStepAt = event.time
+                    noteStep(at: event.time)
                 }
             case .notification, .permissionRequest:
                 if event.name == .permissionRequest || event.notificationType == "permission_prompt" {

@@ -192,7 +192,7 @@ struct ControlRoomControllerTests {
 
         #expect(wordsKeys(controller.items) == [key("live", 2)])
         #expect(count(controller.items) { if case .you = $0 { true } else { false } } == 1)
-        let steps = controller.items.compactMap { if case let .steps(_, steps, _) = $0 { steps } else { nil } }
+        let steps = controller.items.compactMap { if case let .steps(_, steps, _, _) = $0 { steps } else { nil } }
         #expect(steps.map(\.count) == [1])
     }
 
@@ -205,7 +205,7 @@ struct ControlRoomControllerTests {
         controller.receive(events, from: .claudeCode)
         await controller.settle()
         #expect(wordsKeys(controller.items) == [key("live", 2)])
-        let steps = controller.items.compactMap { if case let .steps(_, steps, _) = $0 { steps } else { nil } }
+        let steps = controller.items.compactMap { if case let .steps(_, steps, _, _) = $0 { steps } else { nil } }
         #expect(steps.map(\.count) == [1])
     }
 
@@ -218,7 +218,7 @@ struct ControlRoomControllerTests {
         // Async hooks finish out of order: this step's line comes after the Stop's.
         controller.receive([event(.preToolUse, 5, session: "live") { $0.action = "Run the tests" }], from: .claudeCode)
         await controller.settle()
-        let steps = controller.items.compactMap { if case let .steps(_, steps, _) = $0 { steps } else { nil } }
+        let steps = controller.items.compactMap { if case let .steps(_, steps, _, _) = $0 { steps } else { nil } }
         #expect(steps.flatMap { $0.map(\.summary) } == ["Run the tests"])
     }
 

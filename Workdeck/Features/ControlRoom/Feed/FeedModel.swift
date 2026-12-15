@@ -34,7 +34,8 @@ nonisolated enum FeedSystemLine: Hashable, Sendable {
 /// One row of the feed. Items never hold the agent's words: the view looks them up by `TurnKey`.
 nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
     case you(FeedChat, at: Date)
-    case steps(FeedChat, steps: [FeedStep], at: Date)
+    /// `since`: the group's first step, which names it while the turn adds steps; `at`: its latest, where it sorts.
+    case steps(FeedChat, steps: [FeedStep], since: Date, at: Date)
     case words(FeedChat, key: TurnKey)
     case needsYou(FeedChat, request: String, key: TurnKey, answered: Bool)
     case system(FeedChat?, FeedSystemLine, at: Date)
@@ -43,7 +44,7 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
     var id: String {
         switch self {
         case let .you(chat, at): "you-\(chat.sessionID)-\(at.timeIntervalSince1970)"
-        case let .steps(chat, _, at): "steps-\(chat.sessionID)-\(at.timeIntervalSince1970)"
+        case let .steps(chat, _, since, _): "steps-\(chat.sessionID)-\(since.timeIntervalSince1970)"
         case let .words(_, key): "words-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .needsYou(_, _, key, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .system(chat, line, at): "system-\(chat?.sessionID ?? "all")-\(line)-\(at.timeIntervalSince1970)"

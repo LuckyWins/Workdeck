@@ -1,16 +1,11 @@
 import SwiftUI
 
-/// What the window keeps while it shows: whether the list is a rail of avatars and whether Ended is open.
-@Observable
-final class ControlRoomWindowState {
-    var isRail: Bool
-    var showsEnded: Bool
+/// What the window keeps while it shows: whether the list is a rail of avatars and whether Ended is open. A value, so
+/// making one with every `init` of the window costs nothing.
+struct ControlRoomWindowState: Equatable {
+    var isRail = false
+    var showsEnded = false
     var visibility: NavigationSplitViewVisibility = .all
-
-    init(isRail: Bool = false, showsEnded: Bool = false) {
-        self.isRail = isRail
-        self.showsEnded = showsEnded
-    }
 }
 
 /// Control Room (control room spec §3–§8): every chat on this Mac on the left, what their agents did and said on the
@@ -23,14 +18,15 @@ struct ControlRoomWindow: View {
     @Bindable var controller: ControlRoomController
     @State private var state: ControlRoomWindowState
 
-    init(controller: ControlRoomController, state: ControlRoomWindowState = ControlRoomWindowState()) {
+    /// `initialState` is for tests; the window starts from it once.
+    init(controller: ControlRoomController, initialState: ControlRoomWindowState = ControlRoomWindowState()) {
         self.controller = controller
-        _state = State(initialValue: state)
+        _state = State(initialValue: initialState)
     }
 
     var body: some View {
         NavigationSplitView(columnVisibility: $state.visibility) {
-            ControlRoomSidebar(controller: controller, state: state)
+            ControlRoomSidebar(controller: controller, state: $state)
                 // Collapsing leaves the rail instead of hiding the list.
                 .toolbar(removing: .sidebarToggle)
                 // Outermost: inside `toolbar(removing:)` the column ignores it.

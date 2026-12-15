@@ -34,7 +34,7 @@ struct FeedBuilderTests {
         ])
         #expect(items.count == 5)
         guard items.count == 5, case .day = items[0], case let .you(_, at: youAt) = items[1],
-              case let .steps(_, steps, _) = items[2], case let .words(_, key) = items[3],
+              case let .steps(_, steps, _, _) = items[2], case let .words(_, key) = items[3],
               case let .system(_, .finished(duration), at: finishedAt) = items[4] else {
             Issue.record("unexpected shape \(items)")
             return
@@ -44,6 +44,25 @@ struct FeedBuilderTests {
         #expect(steps[1].files == ["RateLimiter.swift"] && steps[1].added == 12 && steps[1].removed == 3)
         #expect(duration == 4 && finishedAt == fixedNow.addingTimeInterval(4))
         #expect(key == TurnKey(sessionID: "s1", end: fixedNow.addingTimeInterval(4)))
+    }
+
+    @Test func aRunningTurnsStepsKeepTheirID() {
+        let running = [event(.userPromptSubmit, 0), step(1, "Read a.swift"), step(2, "Edit a.swift")]
+        let before = build(running).filter { if case .steps = $0 { true } else { false } }
+        let after = build(running + [step(3, "Run the tests")]).filter { if case .steps = $0 { true } else { false } }
+        guard case let .steps(_, _, since, at) = before.first, case let .steps(_, steps, sinceLater, atLater) = after.first else {
+            Issue.record("no steps \(before) \(after)")
+            return
+        }
+        // A new step moves where the line sorts, not what names it: an expanded line stays open.
+        #expect(before.first?.id == after.first?.id)
+        #expect(since == fixedNow.addingTimeInterval(1) && sinceLater == since)
+        #expect(at == fixedNow.addingTimeInterval(2) && atLater == fixedNow.addingTimeInterval(3))
+        #expect(steps.count == 3)
+        // A request splits the turn's steps: the line after it is another one.
+        let split = build(running + [event(.notification, 3) { $0.notificationType = "permission_prompt" }, step(4, "Run the tests")])
+        let ids = split.compactMap { if case .steps = $0 { $0.id } else { nil } }
+        #expect(ids.count == 2 && Set(ids).count == 2)
     }
 
     @Test func aPermissionPromptIsNeedsYouUntilAnswered() {
@@ -67,7 +86,7 @@ struct FeedBuilderTests {
             event(.postToolUse, 4) { $0.editedFile = "b.swift"; $0.linesAdded = 5; $0.linesRemoved = 0 },
             event(.stop, 5),
         ]))
-        guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
+        guard case let .steps(_, steps, _, _) = items[1] else { Issue.record("shape \(items)"); return }
         #expect(steps.count == 2)
         #expect(steps[0].files == ["a.swift"] && steps[0].added == 2 && steps[0].removed == 1)
         #expect(steps[1].files == ["b.swift"] && steps[1].added == 5)
@@ -81,7 +100,7 @@ struct FeedBuilderTests {
             event(.postToolUse, 3) { $0.editedFile = "a.swift"; $0.linesAdded = 4; $0.linesRemoved = 0 },
             event(.stop, 4),
         ]))
-        guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
+        guard case let .steps(_, steps, _, _) = items[1] else { Issue.record("shape \(items)"); return }
         #expect(steps.count == 2)
         #expect(steps[0].added == 4 && steps[0].files == ["a.swift"])
         #expect(steps[1].added == nil && steps[1].files.isEmpty)
@@ -95,7 +114,7 @@ struct FeedBuilderTests {
             event(.postToolUse, 3) { $0.editedFile = "a.swift"; $0.linesAdded = 4; $0.linesRemoved = 0 },
             event(.stop, 4),
         ]))
-        guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
+        guard case let .steps(_, steps, _, _) = items[1] else { Issue.record("shape \(items)"); return }
         #expect(steps[0].added == 4)
         #expect(steps[1].added == nil && steps[1].files.isEmpty)
     }
@@ -150,7 +169,7 @@ struct FeedBuilderTests {
             event(.postToolUse, 2.5) { $0.agentID = "a1"; $0.editedFile = "b.swift"; $0.linesAdded = 1; $0.linesRemoved = 1 },
             event(.stop, 3),
         ]))
-        let steps = items.compactMap { item -> [FeedStep]? in if case let .steps(_, steps, _) = item { steps } else { nil } }
+        let steps = items.compactMap { item -> [FeedStep]? in if case let .steps(_, steps, _, _) = item { steps } else { nil } }
         #expect(steps.count == 1)
         #expect(steps.first?.map(\.summary) == ["Explore"])
     }

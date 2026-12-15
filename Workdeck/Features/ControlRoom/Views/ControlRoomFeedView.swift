@@ -35,13 +35,27 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     }
 }
 
+/// Where the feed's scroll view stands, and the rule that keeps it on the bottom (spec §5: the view follows the bottom
+/// unless scrolled up). Pure.
+nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
+    var top: Bool
+    var bottom: Bool
+    var contentHeight: CGFloat
+
+    /// The content grew while the view showed its bottom (a new row, or words arriving in a row already drawn):
+    /// scroll on to the bottom. A view the user scrolled up stays where it is, and so does one only scrolled.
+    static func follows(from old: Self, to new: Self) -> Bool {
+        old.bottom && !new.bottom && new.contentHeight > old.contentHeight
+    }
+}
+
 /// The feed (spec §5): Everyone's messages or one chat's, oldest at the top. A long feed opens on the bottom; the feed
 /// follows the bottom unless scrolled up, and reaches back a day at a time when scrolled to the top.
 struct ControlRoomFeedView: View {
     let controller: ControlRoomController
 
     @State private var position = ScrollPosition(idType: String.self)
-    @State private var edges = ScrollEdges(top: false, bottom: true)
+    @State private var edges = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 0)
 
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
@@ -79,20 +93,23 @@ struct ControlRoomFeedView: View {
         .defaultScrollAnchor(.top, for: .alignment)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollPosition($position)
-        .onScrollGeometryChange(for: ScrollEdges.self) { geometry in
-            ScrollEdges(
+        .onScrollGeometryChange(for: ControlRoomScrollEdges.self) { geometry in
+            ControlRoomScrollEdges(
                 top: geometry.visibleRect.minY <= Self.edgeSlack,
-                bottom: geometry.visibleRect.maxY >= geometry.contentSize.height - Self.edgeSlack
+                bottom: geometry.visibleRect.maxY >= geometry.contentSize.height - Self.edgeSlack,
+                contentHeight: geometry.contentSize.height
             )
         } action: { _, new in
-            edges = new
-        }
-        .onChange(of: rows.map(\.id)) {
-            if edges.bottom {
+            // Against the edges kept, not the last geometry: growth that comes again before the scroll lands follows too.
+            if ControlRoomScrollEdges.follows(from: edges, to: new) {
+                edges = ControlRoomScrollEdges(top: new.top, bottom: true, contentHeight: new.contentHeight)
                 position.scrollTo(edge: .bottom)
+            } else {
+                edges = new
             }
         }
         .onChange(of: controller.filter) {
+            edges.bottom = true
             position.scrollTo(edge: .bottom)
         }
         // At the top, the day before; again while the top stays in view (a day with nothing in it, a short feed).
@@ -106,11 +123,6 @@ struct ControlRoomFeedView: View {
     /// Points from an edge that still count as at it.
     private static let edgeSlack: CGFloat = 24
 
-    private struct ScrollEdges: Equatable {
-        var top: Bool
-        var bottom: Bool
-    }
-
     private struct EarlierDays: Equatable {
         var atTop: Bool
         var shownDays: Int
@@ -119,7 +131,8 @@ struct ControlRoomFeedView: View {
 
     /// The empty feed's text; `nil` while there are messages, or while the kept days load and may hold some.
     static func placeholder(for controller: ControlRoomController) -> String? {
-        controller.items.isEmpty && !controller.isLoading ? ControlRoomText.emptyFeed : nil
+        guard controller.items.isEmpty, !controller.isLoading else { return nil }
+        return controller.filter.needsYouOnly ? ControlRoomText.nothingWaiting : ControlRoomText.emptyFeed
     }
 
     /// More days can be shown: none of "Needs you" (it lists every waiting request) or while the history loads.
@@ -207,7 +220,7 @@ nonisolated extension FeedItem {
     /// The chat the item belongs to; `nil` for a day or a limit.
     var chat: FeedChat? {
         switch self {
-        case let .you(chat, _), let .steps(chat, _, _), let .words(chat, _), let .needsYou(chat, _, _, _): chat
+        case let .you(chat, _), let .steps(chat, _, _, _), let .words(chat, _), let .needsYou(chat, _, _, _): chat
         case let .system(chat, _, _): chat
         case .day: nil
         }

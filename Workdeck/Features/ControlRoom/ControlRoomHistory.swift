@@ -108,7 +108,7 @@ nonisolated extension FeedItem {
     /// When the item happened; a day header's is the day's start.
     var time: Date {
         switch self {
-        case let .you(_, at), let .steps(_, _, at), let .system(_, _, at): at
+        case let .you(_, at), let .steps(_, _, _, at), let .system(_, _, at): at
         case let .words(_, key), let .needsYou(_, _, key, _): key.end
         case let .day(date): date
         }

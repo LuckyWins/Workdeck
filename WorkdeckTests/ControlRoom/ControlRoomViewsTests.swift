@@ -43,7 +43,7 @@ struct ControlRoomViewsTests {
         let lines = (1...20).map { "Line \($0)" }
         func height(_ count: Int, expanded: Bool = false) -> CGFloat {
             let text = lines.prefix(count).joined(separator: "\n")
-            let view = ControlRoomWordsText(text: text, isExpanded: expanded).frame(width: 300)
+            let view = ControlRoomWordsText(plain: text, isExpanded: expanded).frame(width: 300)
             return ImageRenderer(content: view).nsImage?.size.height ?? 0
         }
         #expect(ControlRoomText.collapsedLines == 6)
@@ -51,6 +51,33 @@ struct ControlRoomViewsTests {
         #expect(height(7) == height(6))
         #expect(height(7, expanded: true) > height(6))
         #expect(height(20, expanded: true) > height(7, expanded: true))
+    }
+
+    @Test func showMoreOnlyWhenLongerThanTheCut() async {
+        func lines(_ count: Int) -> String {
+            (1...count).map { "Line \($0)" }.joined(separator: "\n")
+        }
+        let seven = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(7)))
+        let sixLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(6), isExpanded: false))
+        let three = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(3)))
+        let threeLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(3), isExpanded: false))
+        // Seven lines: six, and "Show more" under them.
+        #expect(seven > sixLines + 8)
+        // Three lines: the text alone.
+        #expect(abs(three - threeLines) < 1)
+    }
+
+    @Test func theFeedFollowsTheBottomOnlyWhenAtIt() {
+        let atBottom = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 800)
+        let scrolledUp = ControlRoomScrollEdges(top: false, bottom: false, contentHeight: 800)
+        // A row grew in place (its words arrived) or a new one came.
+        let grown = ControlRoomScrollEdges(top: false, bottom: false, contentHeight: 900)
+        #expect(ControlRoomScrollEdges.follows(from: atBottom, to: grown))
+        #expect(!ControlRoomScrollEdges.follows(from: scrolledUp, to: grown))
+        // The user scrolled up from the bottom; nothing grew.
+        #expect(!ControlRoomScrollEdges.follows(from: atBottom, to: scrolledUp))
+        // Grew and still shows the bottom.
+        #expect(!ControlRoomScrollEdges.follows(from: atBottom, to: ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 810)))
     }
 
     @Test func markdownShowsAsPlainText() {
@@ -73,6 +100,9 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.rowTitle(row(title: nil)) == "api-server")
         #expect(ControlRoomText.rowTitle(row(title: "  ")) == "api-server")
         #expect(ControlRoomText.rowTitle(row(title: "Add last_seen and migrate")) == "Add last_seen and migrate")
+        // The rail shows the avatar only; its label keeps the title and the state.
+        #expect(ControlRoomChatRow.railLabel(title: "api-server", agent: .codex, status: .waiting) == "api-server, Codex, waiting for you")
+        #expect(ControlRoomChatRow.railLabel(title: "Fix the limiter", agent: .claudeCode, status: nil) == "Fix the limiter, Claude Code, ended")
     }
 
     @Test func dayHeadersNameTodayYesterdayThenTheDate() {
@@ -123,27 +153,48 @@ struct ControlRoomViewsTests {
     @Test func theWindowRendersEmptyAndFull() async throws {
         let empty = ControlRoomFixture()
         let emptyController = empty.makeController()
-        emptyController.isOpen = true
-        await emptyController.settle()
-        #expect(ControlRoomSidebar.emptyLine(live: emptyController.live, isRail: false) == ControlRoomText.noAgents)
-        #expect(ControlRoomFeedView.placeholder(for: emptyController) == ControlRoomText.emptyFeed)
-        let emptyImage = try await ControlRoomHosting.draw(ControlRoomWindow(controller: emptyController))
-        #expect(emptyImage.pixelsWide > 0)
+        var checkedEmpty = false
+        let emptyImage = try await ControlRoomHosting.draw(ControlRoomWindow(controller: emptyController)) {
+            // The window opened the controller's showing itself.
+            #expect(emptyController.isOpen)
+            await emptyController.settle()
+            #expect(ControlRoomSidebar.emptyLine(live: emptyController.live, isRail: false) == ControlRoomText.noAgents)
+            #expect(ControlRoomFeedView.placeholder(for: emptyController) == ControlRoomText.emptyFeed)
+            checkedEmpty = true
+        }
+        #expect(checkedEmpty && emptyImage.pixelsWide > 0)
+        #expect(!emptyController.isOpen)
 
         let full = ControlRoomFixture()
         await full.fill()
         let controller = full.makeController()
-        controller.isOpen = true
-        await controller.settle()
-        #expect(controller.live.map(\.id) == ["review", "cx1", "migrate"])
-        #expect(controller.ended.map(\.id) == ["settings"])
-        #expect(ControlRoomGroup.groups(controller.live).map(\.project) == ["Workdeck", "api-server"])
-        #expect(ControlRoomSidebar.emptyLine(live: controller.live, isRail: false) == nil)
-        #expect(ControlRoomFeedView.placeholder(for: controller) == nil)
-        let image = try await ControlRoomHosting.draw(ControlRoomWindow(controller: controller))
-        #expect(image.pixelsWide > 0)
-        // The window's own showing ended with it.
+        var checkedFull = false
+        let image = try await ControlRoomHosting.draw(ControlRoomWindow(controller: controller)) {
+            #expect(controller.isOpen)
+            await controller.settle()
+            #expect(controller.live.map(\.id) == ["review", "cx1", "migrate"])
+            #expect(controller.ended.map(\.id) == ["settings"])
+            #expect(ControlRoomGroup.groups(controller.live).map(\.project) == ["Workdeck", "api-server"])
+            #expect(ControlRoomSidebar.emptyLine(live: controller.live, isRail: false) == nil)
+            #expect(ControlRoomFeedView.placeholder(for: controller) == nil)
+            checkedFull = true
+        }
+        #expect(checkedFull && image.pixelsWide > 0)
+        // The window's showing ended with it.
         #expect(!controller.isOpen)
+    }
+
+    @Test func theFeedSaysNothingOnlyOnceLoaded() async {
+        let controller = ControlRoomFixture().makeController()
+        controller.isOpen = true
+        // The kept days are being read: nothing is known to be empty yet.
+        #expect(controller.isLoading)
+        #expect(ControlRoomFeedView.placeholder(for: controller) == nil)
+        await controller.settle()
+        #expect(ControlRoomFeedView.placeholder(for: controller) == ControlRoomText.emptyFeed)
+        controller.filter.needsYouOnly = true
+        await controller.settle()
+        #expect(ControlRoomFeedView.placeholder(for: controller) == ControlRoomText.nothingWaiting)
     }
 
     /// Renders the window for a look, light and dark, into the folder `WORKDECK_CONTROL_ROOM_RENDER` names (passed as
@@ -160,46 +211,36 @@ struct ControlRoomViewsTests {
             let fixture = ControlRoomFixture()
             await fixture.fill()
             let controller = fixture.makeController()
-            controller.isOpen = true
-            await controller.settle()
-            let state = ControlRoomWindowState()
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: controller, state: state), size: size, dark: dark, to: folder.appending(path: "everyone-\(suffix).png")) {
-                await controller.settle()
+            // The window opens the controller as it appears and closes it with the window.
+            func window(_ name: String, _ filter: FeedFilter, _ state: ControlRoomWindowState = ControlRoomWindowState()) async throws {
+                controller.filter = filter
+                let view = ControlRoomWindow(controller: controller, initialState: state)
+                try await ControlRoomHosting.render(view, size: size, dark: dark, to: folder.appending(path: "\(name)-\(suffix).png")) {
+                    await controller.settle()
+                }
             }
-            state.showsEnded = true
-            controller.filter.chat = "migrate"
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: controller, state: state), size: size, dark: dark, to: folder.appending(path: "picked-\(suffix).png")) {
-                await controller.settle()
-            }
-            controller.filter = FeedFilter(chat: nil, needsYouOnly: true)
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: controller, state: state), size: size, dark: dark, to: folder.appending(path: "needs-you-\(suffix).png")) {
-                await controller.settle()
-            }
-            controller.filter = FeedFilter(chat: "review", needsYouOnly: false)
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: controller, state: state), size: size, dark: dark, to: folder.appending(path: "review-\(suffix).png")) {
-                await controller.settle()
-            }
-            controller.filter = FeedFilter(chat: nil, needsYouOnly: false)
+            try await window("everyone", FeedFilter(chat: nil, needsYouOnly: false))
+            try await window("picked", FeedFilter(chat: "migrate", needsYouOnly: false), ControlRoomWindowState(showsEnded: true))
+            try await window("needs-you", FeedFilter(chat: nil, needsYouOnly: true))
+            try await window("review", FeedFilter(chat: "review", needsYouOnly: false))
+            try await window("rail", FeedFilter(chat: nil, needsYouOnly: false), ControlRoomWindowState(isRail: true))
             // The list alone: drawn in the window, the sidebar's glass leaves it blank.
+            controller.filter = FeedFilter(chat: nil, needsYouOnly: false)
             controller.isOpen = true
             await controller.settle()
-            let sidebar = ControlRoomSidebar(controller: controller, state: ControlRoomWindowState(showsEnded: true)).frame(width: 280, height: 560)
+            let sidebar = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)))
+                .frame(width: 280, height: 560)
             try await ControlRoomHosting.render(sidebar, size: CGSize(width: 280, height: 560), dark: dark, to: folder.appending(path: "sidebar-\(suffix).png"))
-            controller.isOpen = true
-            await controller.settle()
-            let rail = ControlRoomSidebar(controller: controller, state: ControlRoomWindowState(isRail: true)).frame(width: ControlRoomWindow.railWidth, height: 560)
+            let rail = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(isRail: true)))
+                .frame(width: ControlRoomWindow.railWidth, height: 560)
             try await ControlRoomHosting.render(rail, size: CGSize(width: ControlRoomWindow.railWidth, height: 560), dark: dark, to: folder.appending(path: "sidebar-rail-\(suffix).png"))
-            // The rail, switched while the window shows.
-            let railState = ControlRoomWindowState()
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: controller, state: railState), size: size, dark: dark, to: folder.appending(path: "rail-\(suffix).png")) {
-                await controller.settle()
-                railState.isRail = true
-            }
-            let empty = ControlRoomFixture()
-            let emptyController = empty.makeController()
-            emptyController.isOpen = true
-            await emptyController.settle()
+            controller.isOpen = false
+            let emptyController = ControlRoomFixture().makeController()
             try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController), size: CGSize(width: 820, height: 520), dark: dark, to: folder.appending(path: "empty-\(suffix).png")) {
+                await emptyController.settle()
+            }
+            emptyController.filter.needsYouOnly = true
+            try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController), size: CGSize(width: 820, height: 520), dark: dark, to: folder.appending(path: "nothing-waiting-\(suffix).png")) {
                 await emptyController.settle()
             }
         }
@@ -379,6 +420,25 @@ enum ControlRoomHosting {
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
         drawGlassContent(of: frameView, into: rep, appearance: shown.window.appearance)
         return rep
+    }
+
+    /// The height `view` takes at `width` once it settled in a window (its own measures done).
+    static func fittingHeight(_ view: some View, width: CGFloat = 300) async -> CGFloat {
+        let host = NSHostingView(rootView: view.frame(width: width))
+        let window = NSWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 400),
+            styleMask: [.borderless], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer {
+            window.close()
+            window.contentView = nil
+        }
+        await settle()
+        host.layoutSubtreeIfNeeded()
+        return host.fittingSize.height
     }
 
     /// `draw` into a PNG; with `WORKDECK_SCREENSHOTS=1` also set, as an active app draws (accent and title bar in color).
