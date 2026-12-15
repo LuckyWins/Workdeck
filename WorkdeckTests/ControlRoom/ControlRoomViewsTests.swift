@@ -567,6 +567,84 @@ struct ControlRoomViewsTests {
         #expect(groups.map { $0.chats.map(\.id) } == [["1", "2"], ["3"]])
     }
 
+    // MARK: The list's pick
+
+    @Test func arrowOrderFollowsTheList() {
+        func chat(_ id: String, _ project: String, ended: Bool = false) -> ControlRoomChat {
+            ControlRoomChat(
+                chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil), title: nil,
+                status: ended ? nil : .working, inTmux: false, lastActivity: fixedNow, preview: nil
+            )
+        }
+        let live = [chat("1", "Workdeck"), chat("2", "Workdeck"), chat("3", "api-server")]
+        let ended = [chat("e1", "api-server", ended: true), chat("e2", "Workdeck", ended: true)]
+        #expect(ControlRoomSidebar.picks(live: live, ended: ended, showsEnded: false) == [.everyone, .chat("1"), .chat("2"), .chat("3")])
+        #expect(ControlRoomSidebar.picks(live: live, ended: ended, showsEnded: true) == [
+            .everyone, .chat("1"), .chat("2"), .chat("3"), .chat("e1"), .chat("e2"),
+        ])
+        #expect(ControlRoomSidebar.picks(live: [], ended: [], showsEnded: true) == [.everyone])
+    }
+
+    @Test func stepIsClamped() {
+        let picks: [ControlRoomPick] = [.everyone, .chat("1"), .chat("2")]
+        #expect(ControlRoomSidebar.step(from: .everyone, by: -1, in: picks) == .everyone)
+        #expect(ControlRoomSidebar.step(from: .everyone, by: 1, in: picks) == .chat("1"))
+        #expect(ControlRoomSidebar.step(from: .chat("1"), by: 1, in: picks) == .chat("2"))
+        #expect(ControlRoomSidebar.step(from: .chat("2"), by: -1, in: picks) == .chat("1"))
+        #expect(ControlRoomSidebar.step(from: .chat("2"), by: 1, in: picks) == .chat("2"))
+        // A pick the list no longer shows (an ended chat with Ended closed) steps from the top.
+        #expect(ControlRoomSidebar.step(from: .chat("gone"), by: 1, in: picks) == .chat("1"))
+        #expect(ControlRoomSidebar.step(from: .chat("gone"), by: -1, in: picks) == .everyone)
+    }
+
+    @Test func thePickedRowIsMarkedSelected() {
+        // The offscreen host builds no accessibility nodes for a List's cells, so this checks the decision each row's
+        // highlight and selected trait share.
+        let rows: [ControlRoomPick] = [.everyone, .chat("review"), .chat("migrate"), .chat("settings")]
+        func selected(_ chat: String?) -> [ControlRoomPick] {
+            let picked = ControlRoomSidebar.pick(for: FeedFilter(chat: chat, needsYouOnly: true))
+            return rows.filter { row in
+                let modifier = ControlRoomPickedRow(pick: row, picked: picked, onPick: {}, onOpen: nil)
+                #expect(modifier.traits.contains(.isSelected) == modifier.isPicked)
+                return modifier.isPicked
+            }
+        }
+        #expect(selected(nil) == [.everyone])
+        #expect(selected("migrate") == [.chat("migrate")])
+        #expect(selected("settings") == [.chat("settings")])
+        #expect(selected("gone") == [])
+    }
+
+    @Test func keysMoveThePickAndReturnOpensALiveChat() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let opened = OpenedChats()
+        let controller = fixture.makeController(activate: { opened.ids.append($0) })
+        controller.isOpen = true
+        await controller.settle()
+        defer { controller.isOpen = false }
+        let sidebar = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)))
+        try await ControlRoomHosting.typing(into: sidebar, size: CGSize(width: 280, height: 560)) { press in
+            // ↓ walks Everyone, the live chats by project, then Ended, and stops at the last row.
+            for expected in ["review", "cx1", "migrate", "settings", "settings"] {
+                await press(.down)
+                #expect(controller.filter.chat == expected)
+            }
+            // Return opens a live chat only.
+            await press(.return)
+            #expect(opened.ids.isEmpty)
+            await press(.up)
+            await press(.return)
+            #expect(opened.ids == ["migrate"])
+            for _ in 0..<4 {
+                await press(.up)
+            }
+            #expect(controller.filter.chat == nil)
+            await press(.return)
+            #expect(opened.ids == ["migrate"])
+        }
+    }
+
     // MARK: The window
 
     @Test func theWindowRendersEmptyAndFull() async throws {
@@ -654,6 +732,17 @@ struct ControlRoomViewsTests {
             let rail = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(isRail: true)))
                 .frame(width: ControlRoomWindow.railWidth, height: 560)
             try await ControlRoomHosting.render(rail, size: CGSize(width: ControlRoomWindow.railWidth, height: 560), dark: dark, to: folder.appending(path: "sidebar-rail-\(suffix).png"))
+            // A waiting chat picked under a red accent: the pick's gray and the row's colors do not follow the accent.
+            controller.filter = FeedFilter(chat: "migrate", needsYouOnly: false)
+            await controller.settle()
+            let picked = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)))
+                .frame(width: 280, height: 560)
+                .tint(.red)
+            try await ControlRoomHosting.render(picked, size: CGSize(width: 280, height: 560), dark: dark, to: folder.appending(path: "sidebar-picked-\(suffix).png"))
+            let railPicked = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(isRail: true)))
+                .frame(width: ControlRoomWindow.railWidth, height: 560)
+                .tint(.red)
+            try await ControlRoomHosting.render(railPicked, size: CGSize(width: ControlRoomWindow.railWidth, height: 560), dark: dark, to: folder.appending(path: "sidebar-rail-picked-\(suffix).png"))
             // The whole feed at the window's feed width, every steps line expanded: Everyone and two chats.
             for (name, chat) in [("everyone", nil), ("review", "review"), ("migrate", "migrate")] as [(String, String?)] {
                 controller.filter = FeedFilter(chat: chat, needsYouOnly: false)
@@ -746,6 +835,12 @@ private struct ControlRoomCallCards: View {
     }
 }
 
+/// The chats Open brought forward, in order.
+@MainActor
+final class OpenedChats {
+    var ids: [String] = []
+}
+
 /// A controller over temporary folders and fakes, as the controller's tests build it: three live chats in two
 /// projects (one in Workdeck's tmux, one Codex, one waiting), an ended chat, and turns over two days.
 @MainActor
@@ -764,7 +859,8 @@ final class ControlRoomFixture {
         now = Calendar.current.date(bySettingHour: 16, minute: 20, second: 0, of: fixedNow) ?? fixedNow
     }
 
-    func makeController() -> ControlRoomController {
+    /// `activate` hears which chats Open brings forward, of either agent.
+    func makeController(activate: @escaping (String) -> Void = { _ in }) -> ControlRoomController {
         let lists = lists
         let now = now
         return ControlRoomController(
@@ -776,8 +872,8 @@ final class ControlRoomFixture {
             ],
             words: source,
             tmux: tmux,
-            activateClaude: { _ in },
-            activateCodex: { _ in },
+            activateClaude: activate,
+            activateCodex: activate,
             clock: { now },
             calendar: calendar,
             sleep: { _ in },
@@ -1044,6 +1140,62 @@ enum ControlRoomHosting {
     }
 
     struct RenderFailure: Error {}
+
+    /// A key on the list's keyboard.
+    enum Key {
+        case up, down, `return`
+
+        fileprivate var event: (code: UInt16, character: String) {
+            switch self {
+            case .up: (126, String(UnicodeScalar(NSUpArrowFunctionKey)!))
+            case .down: (125, String(UnicodeScalar(NSDownArrowFunctionKey)!))
+            case .return: (36, "\r")
+            }
+        }
+    }
+
+    /// Shows `view` in a window that takes the keyboard (as the frontmost window does) and runs `body`, whose `press`
+    /// sends a key to whatever has the keyboard and lets the view update.
+    static func typing(
+        into view: some View, size: CGSize, _ body: (_ press: (Key) async -> Void) async throws -> Void
+    ) async throws {
+        let host = NSHostingView(rootView: view.transaction { $0.disablesAnimations = true })
+        let window = KeyboardWindow(
+            contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: size), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        window.makeKey()
+        defer {
+            window.close()
+            window.contentView = nil
+        }
+        await pause(.milliseconds(300))
+        try await body { key in
+            let (code, character) = key.event
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                guard let event = NSEvent.keyEvent(
+                    with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    windowNumber: window.windowNumber, context: nil, characters: character, charactersIgnoringModifiers: character,
+                    isARepeat: false, keyCode: code
+                ) else { continue }
+                window.sendEvent(event)
+            }
+            await pause(.milliseconds(50))
+        }
+    }
+
+    /// A window that reports itself key, so the view's focus is live in a test host that is never the active app.
+    private final class KeyboardWindow: NSWindow {
+        override var canBecomeKey: Bool {
+            true
+        }
+
+        override var isKeyWindow: Bool {
+            true
+        }
+    }
 
     /// `cacheDisplay` leaves the sidebar's glass blank: its content is drawn on its own, over the window's background
     /// color, where the glass is. Moving the content out of the glass would break its layout.
