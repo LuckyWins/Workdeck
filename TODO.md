@@ -4,10 +4,8 @@ Ideas and deferred work. **Planned** lists what is agreed and in what order; eac
 
 ## To Discuss First
 
-- **Updating an installed Workdeck, and CI.** Being designed: `specs/2026-11-04-in-app-updates-design.md` (Sparkle, releases from CI on a tag, Release Notes window, `CHANGELOG.md`).
 - **Reordering quick notes.** Move the selected open note one place up or down with ⌥↑ / ⌥↓, or drag it with the mouse (asked on 2026-11-09). EventKit exposes no manual order of Reminders, so the order would live in Workdeck (`UserDefaults`, reminder identifiers only) and differ from Reminders on the iPhone. Open question first: once notes were moved, where does a new note go (top, bottom, or by its date among the others), and does the date order still apply to the rest?
 - **A knock on the MacBook's case.** A double knock on the case (for example beside the trackpad) as another way to open quick notes, like the right Option (asked on 2026-11-12). Apple Silicon MacBooks have an accelerometer and gyroscope (Bosch BMI286 behind the Sensor Processing Unit), read through IOKit HID as the undocumented `AppleSPUHIDDevice` at about 800 Hz; a knock is a sharp peak in that stream. Apps doing it: [MacTap](https://github.com/jaskirat1616/mactap-app), [Tunk](https://tunk.dev/), [nocnoc](https://github.com/shaircast/nocnoc), [MacSlapApp](https://github.com/AbdullahFID/MacSlapApp); the sensor code started with [olvvier/apple-silicon-accelerometer](https://github.com/olvvier/apple-silicon-accelerometer) and [taigrr/spank](https://github.com/taigrr/spank). Limits: the sensor feels the whole case, so where the knock was cannot be told reliably; M2 and later or M1 Pro, Max and Ultra only (not the M1 Air, no desktop Macs); typing and knocks on the desk also show up, so it needs a double knock and calibration; the interface is private and Apple may close it (an [arXiv paper](https://arxiv.org/html/2609.21569v1) infers keystrokes from it without privileges). Sources disagree on whether reading needs root: only an unprivileged read in the app is acceptable, never through the privileged helper. First step: a half-hour spike on macOS 27 — can the app read it without root, and how often does typing trigger a double knock?
-- **Landing page and Terminal install.** Being built: `specs/2026-11-04-landing-page-design.md` (a brew.sh-style page on GitHub Pages; `install.sh` is the only install path).
 
 
 ## Planned
@@ -62,11 +60,22 @@ Agreed on 2026-12-10, right after the command line tool (parts 1–4 of `specs/2
 - **Warn about folder prompts for chats in tmux.** A chat in Workdeck's tmux whose project is in a protected folder (`~/Documents`, `~/Desktop`, `~/Downloads`) gets macOS's folder prompt on behalf of tmux. Decide whether Settings should say so before the switch is turned on.
 - **End a chat that runs in tmux.** Today it ends only with `/exit` inside it (closing the window only detaches). Consider an End item in the Chats window's `…` menu and in `workdeck`, which asks first and ends the tmux session (asked on 2026-12-14).
 
+## Command Line Tool
+
+Left for later by the CLI specs (`specs/2026-12-09-cli-design.md` §13, `specs/2026-12-14-cli-settings-design.md` §12).
+
+- **`/stats` in the terminal.** This week and the activity grid of Statistics as text.
+- **Compare and copy between accounts in `workdeck`.** The Instances window's compare and copy (skills, MCP servers, plugins, instructions) from the terminal.
+- **Commands for scripts and `--json`.** `workdeck set …` to change one setting without the view, and `--json` output for `chats`, `sessions` and `limits`. Decide first what `--json` does with chat titles, which today never leave the terminal's screen.
+- **`/update` without leaving the view.** Today `/update` leaves the view to run the install script; run it inside and come back to Home.
+- **Codex chats in `workdeck`**, once the app lists them (see "Codex chats list").
+- **Launch at login refused, in the window.** `/settings` says why when macOS refuses Launch at login; the Settings window's row could show the same text.
+
 ## Distribution
 
 - **Command line tool on the landing page.** Once the CLI is complete (parts 2–4 of `specs/2026-12-09-cli-design.md`), add it to the landing tour as a new feature with a terminal animation; until then the README lists it and `site/index.html` deliberately does not (asked on 2026-12-09).
 - **README media.** Screenshots done: `make screenshots` (spec `specs/2026-11-04-screenshots-design.md`). Still open: a demo GIF or MP4 of the notch in motion for the README header and the page, recorded from the demo on the MacBook notch (`screencapture` needs Screen Recording for the app that runs it; Terminal works without restarting VS Code).
-- ~~**Auto-update with Sparkle.**~~ Being built: `specs/2026-11-04-in-app-updates-design.md` (Sparkle with the Apple Development certificate, no notarization; releases from CI on a tag).
+- ~~**Auto-update with Sparkle.**~~ Done: `specs/2026-11-04-in-app-updates-design.md` (Sparkle with the Apple Development certificate, no notarization; releases from CI on a tag).
 
 ## Claude Code Instances
 
