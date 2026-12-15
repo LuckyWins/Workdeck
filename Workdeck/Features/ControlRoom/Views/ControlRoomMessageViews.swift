@@ -90,8 +90,13 @@ struct ControlRoomWords: View {
         case command
     }
 
-    /// The words as shown, made once per bubble for the text and its two measures.
-    private let plain: String
+    /// The most characters the cut text and the two measures lay out: far more than six lines hold, so a long prompt
+    /// is laid out in full only when shown in full.
+    static let collapsedCharacterLimit = 4_000
+
+    /// The words as shown, made once per bubble; `collapsed` is their start, for the cut text and the measures.
+    let plain: String
+    let collapsed: String
     private let look: Look
 
     @State private var isExpanded = false
@@ -100,18 +105,20 @@ struct ControlRoomWords: View {
 
     init(text: String, look: Look = .words) {
         plain = Self.shown(text, look: look)
+        collapsed = Self.collapsed(plain)
         self.look = look
     }
 
     var body: some View {
+        let texts = layout(isExpanded: isExpanded)
         VStack(alignment: .leading, spacing: 4) {
-            text(isExpanded: isExpanded)
+            text(texts.shown, isExpanded: isExpanded)
                 .textSelection(.enabled)
                 // Both heights are measured hidden, so "Show less" stays while the words are open.
                 .background {
                     ZStack {
-                        measured(text(isExpanded: false)) { collapsedHeight = $0 }
-                        measured(text(isExpanded: true)) { fullHeight = $0 }
+                        measured(text(texts.measured, isExpanded: false)) { collapsedHeight = $0 }
+                        measured(text(texts.measured, isExpanded: true)) { fullHeight = $0 }
                     }
                     .hidden()
                 }
@@ -130,13 +137,25 @@ struct ControlRoomWords: View {
         }
     }
 
+    /// What is laid out: the words shown, whole only when open, and the text both measures take. Past the limit the
+    /// start is still longer than the cut, which is all the measures tell.
+    func layout(isExpanded: Bool) -> (shown: String, measured: String) {
+        (isExpanded ? plain : collapsed, collapsed)
+    }
+
+    /// The start of `plain` the cut text shows: at most `collapsedCharacterLimit` characters.
+    static func collapsed(_ plain: String) -> String {
+        guard let end = plain.index(plain.startIndex, offsetBy: collapsedCharacterLimit, limitedBy: plain.endIndex) else { return plain }
+        return String(plain[..<end])
+    }
+
     /// "Show more" only for words longer than the cut.
     static func isCut(collapsedHeight: CGFloat, fullHeight: CGFloat) -> Bool {
         fullHeight > collapsedHeight + 1
     }
 
-    private func text(isExpanded: Bool) -> ControlRoomWordsText {
-        ControlRoomWordsText(plain: plain, isExpanded: isExpanded, isCode: look == .command)
+    private func text(_ text: String, isExpanded: Bool) -> ControlRoomWordsText {
+        ControlRoomWordsText(plain: text, isExpanded: isExpanded, isCode: look == .command)
     }
 
     @ViewBuilder

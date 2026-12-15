@@ -377,6 +377,27 @@ struct ControlRoomViewsTests {
         #expect(twenty < whole)
     }
 
+    @Test func aHugePromptIsLaidOutWholeOnlyWhenOpen() async {
+        let huge = String(repeating: String(repeating: "word ", count: 20) + "\n", count: 2_000)
+        let words = ControlRoomWords(text: huge, look: .prompt)
+        #expect(words.plain.utf8.count > 190_000)
+        // The cut text and both measures take the first 4,000 characters; Show more lays out the rest.
+        #expect(words.collapsed.count == ControlRoomWords.collapsedCharacterLimit)
+        #expect(words.plain.hasPrefix(words.collapsed))
+        let closed = words.layout(isExpanded: false)
+        let open = words.layout(isExpanded: true)
+        #expect(closed.shown == words.collapsed && closed.measured == words.collapsed)
+        #expect(open.shown == words.plain && open.measured == words.collapsed)
+        let short = ControlRoomWords(text: "Fix the limiter")
+        #expect(short.collapsed == short.plain && short.layout(isExpanded: true).shown == short.plain)
+        // Laid out, it is cut with Show more as any long prompt is.
+        let six = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: AgentWords(text: "1\n2\n3\n4\n5\n6"))) { $0 > 0 }
+        let seven = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: AgentWords(text: "1\n2\n3\n4\n5\n6\n7"))) { $0 > six + 8 }
+        let cut = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: AgentWords(text: huge))) { $0 > six + 8 }
+        #expect(seven > six + 8, "the bubble did not measure within 5 s")
+        #expect(cut == seven)
+    }
+
     @Test func aQuestionShowsItsOptions() {
         let database = AskedQuestion(header: "Database", question: "Which database should the migration target?", options: [
             AskedOption(label: "Postgres", detail: "The production database."),
@@ -515,6 +536,20 @@ struct ControlRoomViewsTests {
         }
     }
 
+    @Test func aStepsFileIsLeftOutOnlyWhenItsSummaryNamesItWhole() {
+        func files(_ summary: String, _ files: [String]) -> String? {
+            ControlRoomText.stepFiles(FeedStep(summary: summary, kind: .edit, files: files, added: 1, removed: 0))
+        }
+        #expect(files("Edit Map.swift", ["Map.swift"]) == nil)
+        #expect(files("Edit RoadMap.swift", ["Map.swift"]) == "Map.swift")
+        #expect(files("Edit Map.swift.orig", ["Map.swift"]) == "Map.swift")
+        #expect(files("Edit RoadMap.swift and Map.swift", ["Map.swift"]) == nil)
+        #expect(files("Edit Sources/Map.swift", ["Map.swift"]) == nil)
+        #expect(files("Read Map.swift:12", ["Map.swift"]) == nil)
+        #expect(files("Edit a_b.swift", ["b.swift", "a_b.swift"]) == "b.swift")
+        #expect(ControlRoomText.names("Edit Map.swift", file: ""))
+    }
+
     @Test func sidebarRowShowsProjectWithoutTitle() {
         #expect(ControlRoomText.rowTitle(row(title: nil)) == "api-server")
         #expect(ControlRoomText.rowTitle(row(title: "  ")) == "api-server")
@@ -604,7 +639,7 @@ struct ControlRoomViewsTests {
         func selected(_ chat: String?) -> [ControlRoomPick] {
             let picked = ControlRoomSidebar.pick(for: FeedFilter(chat: chat, needsYouOnly: true))
             return rows.filter { row in
-                let modifier = ControlRoomPickedRow(pick: row, picked: picked, onPick: {}, onOpen: nil)
+                let modifier = ControlRoomPickedRow(pick: row, picked: picked, combinesChildren: true, onPick: {}, onOpen: nil)
                 #expect(modifier.traits.contains(.isSelected) == modifier.isPicked)
                 return modifier.isPicked
             }
@@ -613,6 +648,47 @@ struct ControlRoomViewsTests {
         #expect(selected("migrate") == [.chat("migrate")])
         #expect(selected("settings") == [.chat("settings")])
         #expect(selected("gone") == [])
+    }
+
+    @Test func aLiveRowOffersOpenToVoiceOver() {
+        // The offscreen host builds no accessibility tree; this checks the actions the row's element is given.
+        let opened = OpenedChats()
+        let live = ControlRoomPickedRow(pick: .chat("migrate"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: { opened.ids.append("migrate") })
+        #expect(live.namedActions.map(\.name) == [ControlRoomText.open])
+        live.namedActions.first?.perform()
+        #expect(opened.ids == ["migrate"])
+        for row in [
+            ControlRoomPickedRow(pick: .everyone, picked: .everyone, combinesChildren: true, onPick: {}, onOpen: nil),
+            ControlRoomPickedRow(pick: .chat("settings"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: nil),
+        ] {
+            #expect(row.namedActions.isEmpty)
+        }
+    }
+
+    @Test func theRowsClickAreaLeavesItsLayoutAlone() {
+        // The click area reaches over the list's insets; the row still lays out as its content.
+        let chat = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "api-server", account: "work"),
+                                   title: "Fix the limiter", status: .working, inTmux: true, lastActivity: fixedNow, preview: nil)
+        for isRail in [false, true] {
+            let content = ControlRoomChatRow(chat: chat, preview: "Done", isRail: isRail, onOpen: {})
+            let row = content.modifier(ControlRoomPickedRow(pick: .chat("s1"), picked: .chat("s1"), combinesChildren: !isRail, onPick: {}, onOpen: {}))
+            #expect(ControlRoomHosting.size(of: row) == ControlRoomHosting.size(of: content), "rail: \(isRail)")
+        }
+        #expect(ControlRoomPickedRow.clickReach > 0)
+    }
+
+    @Test func aDoubleClickOnOpenOpensOnce() throws {
+        func click(_ type: NSEvent.EventType, count: Int) -> NSEvent? {
+            NSEvent.mouseEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: count, pressure: 0)
+        }
+        #expect(ControlRoomChatRow.isFirstClick(click(.leftMouseUp, count: 1)))
+        #expect(!ControlRoomChatRow.isFirstClick(click(.leftMouseUp, count: 2)))
+        #expect(!ControlRoomChatRow.isFirstClick(click(.leftMouseDown, count: 3)))
+        // Not a click: the keyboard or VoiceOver pressed it.
+        let key = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                   characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49)
+        #expect(ControlRoomChatRow.isFirstClick(try #require(key)))
+        #expect(ControlRoomChatRow.isFirstClick(nil))
     }
 
     @Test func keysMoveThePickAndReturnOpensALiveChat() async throws {
@@ -1171,7 +1247,9 @@ enum ControlRoomHosting {
             window.close()
             window.contentView = nil
         }
-        await pause(.milliseconds(300))
+        // The view takes the keyboard once a view of its own is the first responder.
+        let focused = await poll { (window.firstResponder as? NSView)?.isDescendant(of: host) == true }
+        #expect(focused, "the view did not take the keyboard within 5 s")
         try await body { key in
             let (code, character) = key.event
             for kind in [NSEvent.EventType.keyDown, .keyUp] {

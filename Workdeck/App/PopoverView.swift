@@ -39,8 +39,8 @@ struct PopoverView: View {
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help("Control Room")
-                .accessibilityLabel("Control Room")
+                .help(ControlRoomText.title)
+                .accessibilityLabel(ControlRoomText.title)
                 Button {
                     recap.openStatistics(week: nil)
                 } label: {

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// What the list has picked: Everyone or one chat.
@@ -39,7 +40,7 @@ struct ControlRoomSidebar: View {
         ScrollViewReader { proxy in
             List {
                 everyone
-                    .modifier(ControlRoomPickedRow(pick: .everyone, picked: picked, onPick: { pick(.everyone) }, onOpen: nil))
+                    .modifier(ControlRoomPickedRow(pick: .everyone, picked: picked, combinesChildren: !state.isRail, onPick: { pick(.everyone) }, onOpen: nil))
                 if let line = Self.emptyLine(live: controller.live, isRail: state.isRail) {
                     Text(line)
                         .foregroundStyle(.secondary)
@@ -155,18 +156,25 @@ struct ControlRoomSidebar: View {
         let open: (() -> Void)? = chat.status != nil ? { controller.open(chat.id) } : nil
         let rowPick = ControlRoomPick.chat(chat.id)
         return ControlRoomChatRow(chat: chat, preview: preview, isRail: state.isRail, onOpen: open)
-            .modifier(ControlRoomPickedRow(pick: rowPick, picked: picked, onPick: { pick(rowPick) }, onOpen: open))
+            .modifier(ControlRoomPickedRow(pick: rowPick, picked: picked, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open))
     }
 }
 
 /// A row the list picks itself (spec §12.2): the gray highlight and VoiceOver's selected state when picked, a click
-/// picks, and on a live chat a double-click and the context menu's Open bring its terminal forward.
+/// anywhere on the row picks, and on a live chat a double-click and the context menu's Open bring its terminal forward.
 struct ControlRoomPickedRow: ViewModifier {
     let pick: ControlRoomPick
     let picked: ControlRoomPick
+    /// A full row's parts are one element for VoiceOver, which carries the selected state and the actions; a rail
+    /// row's avatar is one already.
+    let combinesChildren: Bool
     let onPick: () -> Void
     /// `nil` for Everyone and an ended chat.
     let onOpen: (() -> Void)?
+
+    /// How far a click on the row reaches past its content, over the list's insets: AppKit sends a click outside the
+    /// row's cell to the list, so reaching further does no harm.
+    static let clickReach: CGFloat = 24
 
     /// The one decision the highlight and VoiceOver's selected state share.
     var isPicked: Bool {
@@ -177,22 +185,44 @@ struct ControlRoomPickedRow: ViewModifier {
         isPicked ? .isSelected : []
     }
 
+    /// VoiceOver's actions beside the default one, which picks: Open on a live chat.
+    var namedActions: [(name: String, perform: () -> Void)] {
+        onOpen.map { [(ControlRoomText.open, $0)] } ?? []
+    }
+
     func body(content: Content) -> some View {
-        content
+        element(content)
+            // The click area covers the row's insets; the layout stays the content's own.
+            .padding(Self.clickReach)
             .contentShape(Rectangle())
-            // Simultaneous, so a click picks at once instead of waiting to see whether a second click follows.
-            .onTapGesture(perform: onPick)
-            .simultaneousGesture(TapGesture(count: 2).onEnded { onOpen?() })
+            // One gesture, so a click picks at once instead of waiting to see whether a second click follows. Not
+            // simultaneous with the row's own controls: a click on the hover Open button is the button's alone.
+            .gesture(TapGesture().onEnded(onPick).simultaneously(with: TapGesture(count: 2).onEnded { onOpen?() }))
             .contextMenu {
                 if let onOpen {
                     Button(ControlRoomText.open, action: onOpen)
                 }
             }
+            .padding(-Self.clickReach)
             .listRowBackground(isPicked ? ControlRoomPickedHighlight() : nil)
             .accessibilityAddTraits(traits)
             .accessibilityAction { onPick() }
+            .accessibilityActions {
+                ForEach(namedActions.indices, id: \.self) { index in
+                    Button(namedActions[index].name, action: namedActions[index].perform)
+                }
+            }
             // What ↑↓ scroll to.
             .id(pick)
+    }
+
+    @ViewBuilder
+    private func element(_ content: Content) -> some View {
+        if combinesChildren {
+            content.accessibilityElement(children: .combine)
+        } else {
+            content
+        }
     }
 }
 
@@ -248,18 +278,31 @@ struct ControlRoomChatRow: View {
                 }
                 Spacer(minLength: 0)
                 if isHovered, let onOpen {
-                    Button(action: onOpen) {
+                    Button {
+                        if Self.isFirstClick(NSApp.currentEvent) {
+                            onOpen()
+                        }
+                    } label: {
                         Label(ControlRoomText.open, systemImage: "arrow.up.forward.app")
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
                     .help("Bring its terminal forward")
+                    // The row's own Open action stands for it.
+                    .accessibilityHidden(true)
                 }
             }
             .padding(.vertical, 2)
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
         }
+    }
+
+    /// Whether the button's click is a first one: a double-click on Open opens once. A press that is not a click (the
+    /// keyboard, VoiceOver) counts as one; reading a click count off another event would raise.
+    static func isFirstClick(_ event: NSEvent?) -> Bool {
+        guard let event, [.leftMouseDown, .leftMouseUp].contains(event.type) else { return true }
+        return event.clickCount <= 1
     }
 
     /// A rail row has its avatar only; its label keeps what the full row shows: "Fix the limiter, Claude Code, working".

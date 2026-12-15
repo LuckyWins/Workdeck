@@ -61,8 +61,27 @@ nonisolated enum ControlRoomText {
     /// One step's files, expanded, e.g. "a.swift, b.swift": those its summary does not name already ("Edit a.swift"
     /// names its file; Codex's "apply_patch" names none); `nil` when none is left.
     static func stepFiles(_ step: FeedStep) -> String? {
-        let files = step.files.filter { !step.summary.contains($0) }
+        let files = step.files.filter { !names(step.summary, file: $0) }
         return files.isEmpty ? nil : files.joined(separator: ", ")
+    }
+
+    /// Whether `summary` names `file` as a whole name: "Edit RoadMap.swift" does not name "Map.swift".
+    static func names(_ summary: String, file: String) -> Bool {
+        guard !file.isEmpty else { return true }
+        /// Characters a file name goes on with, so a match next to one is part of a longer name.
+        func continuesName(_ character: Character) -> Bool {
+            character.isLetter || character.isNumber || "_-.".contains(character)
+        }
+        var searched = summary.startIndex..<summary.endIndex
+        while let found = summary.range(of: file, range: searched) {
+            let before = found.lowerBound > summary.startIndex ? summary[summary.index(before: found.lowerBound)] : nil
+            let after = found.upperBound < summary.endIndex ? summary[found.upperBound] : nil
+            if !(before.map(continuesName) ?? false) && !(after.map(continuesName) ?? false) {
+                return true
+            }
+            searched = summary.index(after: found.lowerBound)..<summary.endIndex
+        }
+        return false
     }
 
     /// A day header: "Today", "Yesterday", else the weekday and date in the user's locale.
