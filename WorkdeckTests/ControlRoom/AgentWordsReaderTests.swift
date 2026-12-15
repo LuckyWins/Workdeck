@@ -144,6 +144,10 @@ import Foundation
         let codexUser = Data(#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#.utf8)
         #expect(!AgentWordsReader.mightBeCodexAnswer(codexUser))
         #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type":"task_complete"}}"#.utf8)))
+        let mentions = Data(#"{"payload":{"type":"message","role":"user","content":"say \"role\":\"assistant\" and \"type\":\"task_complete\""}}"#.utf8)
+        #expect(!AgentWordsReader.mightBeCodexAnswer(mentions))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type":"message","role":"assistant"}}"#.utf8)))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type": "message", "role": "assistant"}}"#.utf8)))
     }
 
     @Test func idsOutsideASCIIAreUnsafe() {

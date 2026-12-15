@@ -361,7 +361,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updates.start()
         // Only the kind is logged; the manual pass reads it after a real login.
         let kind = LaunchKind.detect(event: NSAppleEventManager.shared().currentAppleEvent)
-        WorkdeckLog.app.info("launch kind: \(kind.rawValue, privacy: .public)")
+        WorkdeckLog.app.notice("launch kind: \(kind.rawValue, privacy: .public)")
         presence.launched(kind)
     }
 

@@ -54,7 +54,9 @@ nonisolated enum AgentWordsReader {
     }
 
     static func mightBeCodexAnswer(_ line: Data) -> Bool {
-        line.range(of: Data(#""assistant""#.utf8)) != nil || line.range(of: Data("task_complete".utf8)) != nil
+        // The JSON keys the parser needs: quotes inside a string value are escaped, so a user's text cannot match.
+        [#""role":"assistant""#, #""role": "assistant""#, #""type":"task_complete""#, #""type": "task_complete""#]
+            .contains { line.range(of: Data($0.utf8)) != nil }
     }
 
     /// Subfolders named by exactly `digits` digits, newest (largest name) first.
