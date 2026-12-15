@@ -17,6 +17,7 @@ final class ControlRoomReader {
 
     @ObservationIgnored private let source: any AgentWordsSource
     @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
+    @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private var askedWords: Set<TurnKey> = []
     /// The newest `Stop` each chat's title was asked after; `.distantPast` for a chat asked before its first.
     @ObservationIgnored private var titleTurns: [String: Date] = [:]
@@ -33,9 +34,10 @@ final class ControlRoomReader {
         case title(FeedChat, activeAt: Date)
     }
 
-    init(source: any AgentWordsSource, sleep: @escaping @Sendable (Duration) async -> Void) {
+    init(source: any AgentWordsSource, sleep: @escaping @Sendable (Duration) async -> Void, clock: @escaping () -> Date = { Date() }) {
         self.source = source
         self.sleep = sleep
+        self.clock = clock
     }
 
     var isIdle: Bool {
@@ -91,12 +93,18 @@ final class ControlRoomReader {
         if words.keys.contains(where: { $0.end < cutoff }) {
             words = words.filter { $0.key.end >= cutoff }
         }
-        askedWords = askedWords.filter { $0.end >= cutoff }
-        fresh = fresh.filter { $0.end >= cutoff }
+        if askedWords.contains(where: { $0.end < cutoff }) {
+            askedWords = askedWords.filter { $0.end >= cutoff }
+        }
+        if fresh.contains(where: { $0.end < cutoff }) {
+            fresh = fresh.filter { $0.end >= cutoff }
+        }
         if titles.keys.contains(where: { !sessions.contains($0) }) {
             titles = titles.filter { sessions.contains($0.key) }
         }
-        titleTurns = titleTurns.filter { sessions.contains($0.key) }
+        if titleTurns.keys.contains(where: { !sessions.contains($0) }) {
+            titleTurns = titleTurns.filter { sessions.contains($0.key) }
+        }
     }
 
     func reset() {
@@ -140,7 +148,9 @@ final class ControlRoomReader {
             titles[chat.sessionID] = title
             onRead?()
         case let .words(chat, keys, turnEnds, isRetry):
-            let found = await source.words(for: chat, turnEnds: turnEnds)
+            // The retry looks for a transcript the first read did not find: it may have been written since.
+            let activeAt = isRetry ? clock() : turnEnds.max() ?? clock()
+            let found = await source.words(for: chat, turnEnds: turnEnds, activeAt: activeAt)
             guard self.generation == generation else { return }
             var missing: [TurnKey] = []
             for key in keys {

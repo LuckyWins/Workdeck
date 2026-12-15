@@ -87,7 +87,7 @@ final class ControlRoomController {
         self.claudeSessions = claudeSessions
         self.codexSessions = codexSessions
         self.historyDirectories = historyDirectories
-        reader = ControlRoomReader(source: words, sleep: sleep)
+        reader = ControlRoomReader(source: words, sleep: sleep, clock: clock)
         self.tmux = tmux
         self.activateClaude = activateClaude
         self.activateCodex = activateCodex
@@ -167,6 +167,11 @@ final class ControlRoomController {
     /// Events held now, across sessions.
     var heldEventCount: Int {
         held.count
+    }
+
+    /// Chats known now, live and held.
+    var heldChatCount: Int {
+        chats.count
     }
 
     // MARK: Opening and closing
@@ -251,10 +256,14 @@ final class ControlRoomController {
         let cutoff = now.addingTimeInterval(-FeedBuilder.history)
         limits = limits.filter { $0.0 >= cutoff }
         interrupts = interrupts.filter { $0.1.time >= cutoff }
-        guard held.prune(before: cutoff, live: liveIDs) else { return }
-        itemsAreStale = true
+        if held.prune(before: cutoff, live: liveIDs) {
+            itemsAreStale = true
+        }
+        // Also a chat that was live with nothing held, once it ends.
         let kept = Set(held.events.keys).union(liveIDs)
-        chats = chats.filter { kept.contains($0.key) }
+        if chats.keys.contains(where: { !kept.contains($0) }) {
+            chats = chats.filter { kept.contains($0.key) }
+        }
         reader.prune(before: cutoff, keeping: kept)
     }
 

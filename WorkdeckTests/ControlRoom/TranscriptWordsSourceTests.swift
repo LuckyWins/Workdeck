@@ -64,10 +64,10 @@ struct TranscriptWordsSourceTests {
         let source = makeSource()
         let end = fixedNow.addingTimeInterval(2)
 
-        #expect(await source.words(for: chat("s1"), turnEnds: [end])[end] == AgentWords(text: "Main words."))
-        #expect(await source.words(for: chat("s1", account: "main"), turnEnds: [end])[end] == AgentWords(text: "Main words."))
-        #expect(await source.words(for: chat("s2", account: "work"), turnEnds: [end])[end] == AgentWords(text: "Work words."))
-        #expect(await source.words(for: chat("s2"), turnEnds: [end]).isEmpty)
+        #expect(await source.words(for: chat("s1"), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "Main words."))
+        #expect(await source.words(for: chat("s1", account: "main"), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "Main words."))
+        #expect(await source.words(for: chat("s2", account: "work"), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "Work words."))
+        #expect(await source.words(for: chat("s2"), turnEnds: [end], activeAt: end).isEmpty)
         #expect(await source.title(for: chat("s1"), activeAt: fixedNow) == "Main chat")
     }
 
@@ -76,7 +76,7 @@ struct TranscriptWordsSourceTests {
         try write([line], to: codexSessions.appending(path: "2026/10/05/rollout-2026-10-05T12-00-00-cx1.jsonl"))
         let source = makeSource()
         let end = fixedNow.addingTimeInterval(4)
-        #expect(await source.words(for: chat("cx1", agent: .codex), turnEnds: [end])[end] == AgentWords(text: "Codex words."))
+        #expect(await source.words(for: chat("cx1", agent: .codex), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "Codex words."))
         #expect(await source.title(for: chat("cx1", agent: .codex), activeAt: fixedNow) == nil)
     }
 
@@ -84,13 +84,13 @@ struct TranscriptWordsSourceTests {
         let source = makeSource()
         let end = fixedNow.addingTimeInterval(2)
         clock.now = fixedNow.addingTimeInterval(5)
-        #expect(await source.words(for: chat("late"), turnEnds: [end]).isEmpty)
+        #expect(await source.words(for: chat("late"), turnEnds: [end], activeAt: end).isEmpty)
         try write(claudeTranscript("Now here."), to: home.appending(path: ".claude/projects/-p-Workdeck/late.jsonl"))
 
         clock.now = fixedNow.addingTimeInterval(30)
-        #expect(await source.words(for: chat("late"), turnEnds: [end]).isEmpty)
+        #expect(await source.words(for: chat("late"), turnEnds: [end], activeAt: end).isEmpty)
         clock.now = fixedNow.addingTimeInterval(66)
-        #expect(await source.words(for: chat("late"), turnEnds: [end])[end] == AgentWords(text: "Now here."))
+        #expect(await source.words(for: chat("late"), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "Now here."))
     }
 
     @Test func aMissDoesNotHideALaterTurn() async throws {
@@ -104,7 +104,34 @@ struct TranscriptWordsSourceTests {
 
         clock.now = fixedNow.addingTimeInterval(10)
         let end = fixedNow.addingTimeInterval(10)
-        #expect(await source.words(for: chat("new"), turnEnds: [end])[end] == AgentWords(text: "First turn done."))
+        #expect(await source.words(for: chat("new"), turnEnds: [end], activeAt: end)[end] == AgentWords(text: "First turn done."))
+    }
+
+    @MainActor
+    @Test func aNeedsYouRetryLooksForTheTranscriptAgain() async throws {
+        let source = makeSource()
+        let clock = clock
+        let transcript = home.appending(path: ".claude/projects/-p-Workdeck/ask.jsonl")
+        let lines = [
+            json(["type": "user", "timestamp": stamp(1), "message": ["role": "user", "content": "go"]]),
+            json(["type": "assistant", "timestamp": stamp(4), "message": ["role": "assistant", "content": [["type": "text", "text": "May I run the tests?"]]]]),
+        ]
+        // The first read misses: the transcript is written during the retry's wait.
+        let reader = ControlRoomReader(source: source, sleep: { _ in
+            try? FileManager.default.createDirectory(at: transcript.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? (lines.joined(separator: "\n") + "\n").write(to: transcript, atomically: true, encoding: .utf8)
+            clock.now = fixedNow.addingTimeInterval(11)
+        }, clock: { clock.now })
+        clock.now = fixedNow.addingTimeInterval(10)
+        let key = TurnKey(sessionID: "ask", end: fixedNow.addingTimeInterval(5))
+        let chat = chat("ask")
+        reader.noteFresh(key)
+        reader.readWords([key], of: chat, events: [
+            HookEvent(time: fixedNow.addingTimeInterval(1), name: .userPromptSubmit, sessionID: "ask"),
+            HookEvent(time: fixedNow.addingTimeInterval(5), name: .permissionRequest, sessionID: "ask"),
+        ])
+        await reader.settle()
+        #expect(reader.words[key] == AgentWords(text: "May I run the tests?"))
     }
 
     @Test func anAccountLabelNeverLeavesTheHomeFolder() {

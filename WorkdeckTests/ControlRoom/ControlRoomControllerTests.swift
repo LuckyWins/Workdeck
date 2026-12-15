@@ -37,7 +37,7 @@ actor FakeWordsSource: AgentWordsSource {
         calls.filter { $0.turnEnds.contains(end) }.count
     }
 
-    func words(for chat: FeedChat, turnEnds: [Date]) async -> [Date: AgentWords] {
+    func words(for chat: FeedChat, turnEnds: [Date], activeAt: Date) async -> [Date: AgentWords] {
         calls.append(Call(sessionID: chat.sessionID, turnEnds: turnEnds.sorted()))
         var result: [Date: AgentWords] = [:]
         for end in Set(turnEnds) {
@@ -506,6 +506,19 @@ struct ControlRoomControllerTests {
         await controller.settle()
         #expect(controller.live.first?.title == "Rate limiter")
         #expect(await source.titleCalls.count == 3)
+    }
+
+    @Test func aChatWithNothingHeldIsDroppedWhenItEnds() async {
+        // Live for over a week with nothing in the kept days.
+        lists.claude = [session("idle", last: -8 * 86_400), session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.heldChatCount == 2)
+        lists.claude = [session("live", last: 2)]
+        await controller.settle()
+        #expect(controller.heldChatCount == 1)
+        #expect(controller.ended.isEmpty)
     }
 
     @Test func titlesAreReadOncePerChatWhileOpen() async {

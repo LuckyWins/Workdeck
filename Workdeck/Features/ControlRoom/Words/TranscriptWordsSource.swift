@@ -4,7 +4,8 @@ import Foundation
 /// protocol so the controller tests with a fake.
 nonisolated protocol AgentWordsSource: Sendable {
     /// The words of each turn ending at one of `turnEnds`, read off the main actor; a turn without text is left out.
-    func words(for chat: FeedChat, turnEnds: [Date]) async -> [Date: AgentWords]
+    /// `activeAt` is when the chat was last known active: a transcript not found before then is looked for again.
+    func words(for chat: FeedChat, turnEnds: [Date], activeAt: Date) async -> [Date: AgentWords]
     /// The chat's title as the Chats window reads it, for a chat last active at `activeAt`; `nil` without one (Codex
     /// chats have none).
     func title(for chat: FeedChat, activeAt: Date) async -> String?
@@ -36,8 +37,8 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
         }
     }
 
-    func words(for chat: FeedChat, turnEnds: [Date]) async -> [Date: AgentWords] {
-        guard let newest = turnEnds.max(), let file = await finder.file(for: chat, activeAt: newest) else { return [:] }
+    func words(for chat: FeedChat, turnEnds: [Date], activeAt: Date) async -> [Date: AgentWords] {
+        guard !turnEnds.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return [:] }
         return await Self.read(file, agent: chat.agent, turnEnds: turnEnds)
     }
 
