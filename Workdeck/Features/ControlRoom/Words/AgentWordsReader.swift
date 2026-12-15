@@ -3,8 +3,6 @@ import Foundation
 /// Reads what an agent said at the end of each turn from its transcript, for display. Only the timestamp, the line's
 /// kind and its text are decoded; nothing is kept, and a line that does not decode is skipped.
 nonisolated enum AgentWordsReader {
-    private static let chunkBytes = 256 << 10
-
     // MARK: Finding the file
 
     static func claudeTranscript(sessionID: String, configDirectory: URL) -> URL? {
@@ -158,37 +156,15 @@ nonisolated enum AgentWordsReader {
 
     private static func words(in url: URL, turnEnds: [Date], maxBytes: Int, parse: (Data, Formatters) -> Entry?) -> [Date: AgentWords] {
         let ends = Array(Set(turnEnds)).sorted()
-        guard let earliest = ends.first, let handle = try? FileHandle(forReadingFrom: url) else { return [:] }
-        defer { try? handle.close() }
-        let size = (try? handle.seekToEnd()) ?? 0
+        guard let earliest = ends.first else { return [:] }
         let formatters = Formatters()
         var entries: [Entry] = []
-        var carry = Data()
-        var offset = size
-        var read = 0
-        var reachedStart = false
-        while offset > 0, read < maxBytes, !reachedStart {
-            let length = min(UInt64(min(chunkBytes, maxBytes - read)), offset)
-            offset -= length
-            read += Int(length)
-            guard (try? handle.seek(toOffset: offset)) != nil, let chunk = try? handle.read(upToCount: Int(length)) else { break }
-            var buffer = chunk
-            buffer.append(carry)
-            var lines = buffer.split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false)
-            // The first piece may be cut by the chunk; keep it for the next, earlier chunk unless this is the file's start.
-            if offset > 0, let head = lines.first {
-                carry = Data(head)
-                lines.removeFirst()
-            } else {
-                carry = Data()
+        TranscriptTail.scan(url, maxBytes: maxBytes) { line in
+            if let entry = parse(line, formatters) {
+                entries.append(entry)
+                if entry.time <= earliest { return false }
             }
-            // The last piece of the file may still be being written: a half line fails to decode and is skipped.
-            for line in lines.reversed() where !line.isEmpty {
-                if let entry = parse(Data(line), formatters) {
-                    entries.append(entry)
-                    if entry.time <= earliest { reachedStart = true }
-                }
-            }
+            return true
         }
         // `entries` runs newest first.
         var result: [Date: AgentWords] = [:]
