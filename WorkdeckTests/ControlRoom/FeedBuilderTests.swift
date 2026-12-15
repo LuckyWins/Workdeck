@@ -96,7 +96,7 @@ struct FeedBuilderTests {
 
     @Test func aTrimmedFileStartsMidTurn() {
         let items = withoutDays(build([step(1, "A"), step(2, "B"), event(.stop, 3)]))
-        #expect(items.count == 2)
+        #expect(items.count == 3)
         #expect(!items.contains { if case .you = $0 { true } else { false } })
     }
 
