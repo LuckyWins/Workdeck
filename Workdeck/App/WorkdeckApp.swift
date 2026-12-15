@@ -16,6 +16,13 @@ struct WorkdeckApp: App {
             SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux)
         }
 
+        Window(ControlRoomText.title, id: ControlRoomWindow.id) {
+            ControlRoomWindow(controller: appDelegate.controlRoom)
+        }
+        .defaultSize(width: 1000, height: 680)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
         Window("Claude Code Chats", id: ChatsWindow.id) {
             ChatsWindow(controller: appDelegate.chats)
         }

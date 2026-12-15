@@ -39,6 +39,8 @@ final class ControlRoomController {
     private(set) var shownDays = initialDays
     /// The start of today: the view names `.day` items relative to it. Moves at midnight.
     private(set) var today: Date
+    /// The kept days are being read after the window opened: an empty feed is not known to be empty yet.
+    private(set) var isLoading = false
 
     @ObservationIgnored private let claudeSessions: () -> [ClaudeSession]
     @ObservationIgnored private let codexSessions: () -> [ClaudeSession]
@@ -180,6 +182,7 @@ final class ControlRoomController {
         showing += 1
         let showing = showing
         pendingTaps = []
+        isLoading = true
         let directories = historyDirectories
         let since = clock().addingTimeInterval(-FeedBuilder.history)
         historyLoad = track { [weak self] in
@@ -201,6 +204,7 @@ final class ControlRoomController {
             }
             itemsAreStale = true
             refresh()
+            isLoading = false
         }
     }
 
@@ -209,6 +213,7 @@ final class ControlRoomController {
         historyLoad?.cancel()
         historyLoad = nil
         pendingTaps = nil
+        isLoading = false
         held = HeldEvents()
         chats = [:]
         liveSessions = []
