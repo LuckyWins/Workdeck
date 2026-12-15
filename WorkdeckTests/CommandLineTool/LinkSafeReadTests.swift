@@ -80,6 +80,20 @@ struct LinkSafeReadTests {
             == .bytes(Data(#"{"secret":1}"#.utf8)))
     }
 
+    /// The caller compares the bytes with ones of a known size: a file of another size is not read.
+    @Test func aFileOfAnotherSizeIsNotRead() throws {
+        let url = try file(".claude/settings.json", #"{"a":1}"#)
+        #expect(LinkSafeRead.data(at: url, home: home, size: 7) == .bytes(Data(#"{"a":1}"#.utf8)))
+        #expect(LinkSafeRead.data(at: url, home: home, size: 2) == .refused(changed("~/.claude/settings.json")))
+        #expect(LinkSafeRead.data(at: url, home: home, size: 0) == .refused(changed("~/.claude/settings.json")))
+        // A large sparse file put in place is turned away by its size, not read.
+        let handle = try FileHandle(forWritingTo: url)
+        try handle.truncate(atOffset: 8 << 30)
+        try handle.close()
+        #expect(LinkSafeRead.data(at: url, home: home, size: 2) == .refused(changed("~/.claude/settings.json")))
+        #expect(LinkSafeRead.data(at: home.appending(path: ".claude/none.json"), home: home, size: 0) == .missing)
+    }
+
     @Test func aFolderIsNotRead() throws {
         try FileManager.default.createDirectory(at: home.appending(path: ".claude/settings.json"), withIntermediateDirectories: true)
         #expect(read(".claude/settings.json") == .refused(changed("~/.claude/settings.json")))

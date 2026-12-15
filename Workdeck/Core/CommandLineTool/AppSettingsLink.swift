@@ -180,7 +180,9 @@ final class AppSettingsLink: SettingsControlling {
     private func rereadProblem(_ changes: [SettingsChange]) -> String? {
         let home = home
         for change in changes {
-            switch LinkSafeRead.data(at: change.url, home: home) {
+            // The planned size first, on the opened file, so a file of another size is never read whole (none for a
+            // file that was missing).
+            switch LinkSafeRead.data(at: change.url, home: home, size: change.original?.count ?? 0) {
             case .refused(let text):
                 return text
             case .missing where change.original == nil:
