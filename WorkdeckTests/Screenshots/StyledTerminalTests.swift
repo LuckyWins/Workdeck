@@ -36,9 +36,15 @@ struct StyledTerminalTests {
         #expect(StyledTerminal.size(columns: 80, rows: 30).height > size.height)
     }
 
-    @Test func theWidthHoldsTheColumnsOfMonospacedCells() {
-        let advance = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular).maximumAdvancement.width
-        let width = StyledTerminal.size(columns: 80, rows: 24).width
-        #expect(width >= 80 * advance + 2 * StyledTerminal.horizontalPadding)
+    @Test(arguments: [
+        String(repeating: "M", count: 80),
+        String(String(repeating: "─│╭╮╰╯●✦⏺↺…", count: 8).prefix(80)),
+    ])
+    func theWidthHoldsTheColumnsAsDrawn(line: String) {
+        #expect(line.count == 80)
+        let text = Text(line).font(StyledTerminal.drawnFont)
+        let measured = NSHostingView(rootView: text.fixedSize()).fittingSize.width
+        let content = StyledTerminal.size(columns: 80, rows: 24).width - 2 * StyledTerminal.horizontalPadding
+        #expect(measured <= content + 0.5, "measured \(measured), content \(content)")
     }
 }

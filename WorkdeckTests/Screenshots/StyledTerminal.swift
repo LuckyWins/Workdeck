@@ -32,6 +32,7 @@ enum TerminalColors {
 /// window. Lines beyond `rows` are not drawn.
 struct StyledTerminal: View {
     static let fontSize: CGFloat = 13
+    static var drawnFont: Font { .system(size: fontSize, design: .monospaced) }
     static let horizontalPadding: CGFloat = 14
     static let verticalPadding: CGFloat = 12
 
@@ -67,7 +68,7 @@ struct StyledTerminal: View {
                 }
                 Spacer(minLength: 0)
             }
-            .font(.system(size: Self.fontSize, design: .monospaced))
+            .font(Self.drawnFont)
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, Self.verticalPadding)
             .frame(width: size.width, height: size.height - TerminalChrome<EmptyView>.titleBarHeight, alignment: .topLeading)
