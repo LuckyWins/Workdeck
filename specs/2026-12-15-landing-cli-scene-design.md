@@ -32,7 +32,7 @@ The landing tour (`site/index.html`, specs `2026-11-04-landing-page-design.md` a
 - **Title:** `Your agents from any terminal`
 - **Caption:** `workdeck shows your chats, live sessions and limits in a terminal, over SSH too. Chats it starts keep running in tmux when the connection drops.` *(My call: the README's "In the terminal too" line, shortened to the tab's length; the caption names `workdeck` in `<code>`.)*
 - `data-seconds` = the scene's length, rounded up.
-- Slide class as the other window scenes (`bleed`: the window touches the block's top and bottom), alt text describing the scene.
+- Slide class `slide` without `bleed`, as Closed-Lid Mode's slide: the 80 × 24 window is about 1.46:1 and the block about 1.1:1, so `bleed`'s cover crop would cut the window's sides and the first characters of every line (as built, 2026-12-15). Alt text describing the scene.
 
 ## 4. The Scene — `cli-terminal-animated.png` (about 14 s)
 
