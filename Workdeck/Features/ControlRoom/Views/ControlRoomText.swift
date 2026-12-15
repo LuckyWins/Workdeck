@@ -16,7 +16,7 @@ nonisolated enum ControlRoomText {
     static let answered = "Answered"
     static let showMore = "Show more"
     static let showLess = "Show less"
-    /// Under a question that takes several of its options.
+    /// After the capsules of a question that takes several of its options.
     static let chooseAny = "Choose any"
     static let inTmux = "In Workdeck's tmux"
     static let collapseSidebar = "Collapse Sidebar"
@@ -203,41 +203,24 @@ nonisolated extension FeedStepKind {
     }
 }
 
-/// One line of a "needs you" card under its label, in order (spec §12.4). It holds the waiting call's text for display
-/// only: its description and mirror leave the text out.
+/// One part of a "needs you" message's bubble, in order (spec §12.4): the hook's summary, a command, or a question
+/// whose options sit under it as capsules. It holds the waiting call's text for display only: its description and
+/// mirror leave the text out.
 nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// The hook's one-line summary, e.g. "Bash · Run npm run migrate".
     case request(String)
-    /// A question's short header.
-    case header(String)
-    case question(String)
-    /// An option of the question above, numbered from 1 as the terminal numbers them.
-    case option(number: Int, label: String, detail: String?)
-    /// The question above takes several of its options.
-    case chooseAny
+    /// A question as its own short paragraph, its header left out, with its options.
+    case question(NeedsYouQuestion)
     /// A shell command, as written.
     case command(String)
 
-    /// What the card shows for its request and the call it waits on: an `AskUserQuestion`'s questions without the
+    /// What the message shows for its request and the call it waits on: an `AskUserQuestion`'s questions without the
     /// request line (the tool's name), a command under the request line, else the request line alone.
     static func lines(request: String, call: PendingCall?) -> [NeedsYouLine] {
         let requestLine = request.isEmpty ? [] : [NeedsYouLine.request(request)]
         switch call {
         case let .questions(questions) where !questions.isEmpty:
-            return questions.flatMap { question in
-                var lines: [NeedsYouLine] = []
-                if let header = question.header, !header.isEmpty {
-                    lines.append(.header(header))
-                }
-                lines.append(.question(question.question))
-                if question.allowsSeveral {
-                    lines.append(.chooseAny)
-                }
-                for (index, option) in question.options.enumerated() {
-                    lines.append(.option(number: index + 1, label: option.label, detail: option.detail))
-                }
-                return lines
-            }
+            return questions.map { .question(NeedsYouQuestion($0)) }
         case let .command(command) where !command.allSatisfy(\.isWhitespace):
             return requestLine + [.command(command)]
         case .questions, .command, nil:
@@ -245,8 +228,69 @@ nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, Cus
         }
     }
 
+    /// The state in the message's header line: "Needs you" while the chat waits, "Answered" once it moved on.
+    static func tag(answered: Bool) -> String {
+        answered ? ControlRoomText.answered : ControlRoomText.needsYou
+    }
+
     var description: String {
         "NeedsYouLine"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
+    }
+}
+
+/// A question of a "needs you" message: its text in the bubble, its options as capsules under it, and "Choose any"
+/// after them when it takes several. Display only, as `NeedsYouLine`.
+nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    let text: String
+    let options: [NeedsYouOption]
+    /// "Choose any" when the question takes several of its options, else `nil`.
+    let caption: String?
+
+    init(_ question: AskedQuestion) {
+        text = question.question
+        options = question.options.enumerated().map { NeedsYouOption(number: $0.offset + 1, label: $0.element.label, detail: $0.element.detail) }
+        caption = question.allowsSeveral ? ControlRoomText.chooseAny : nil
+    }
+
+    var description: String {
+        "NeedsYouQuestion(\(options.count) options)"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
+    }
+}
+
+/// An option as a capsule under its question, numbered from 1 as the terminal numbers them. Its description is the
+/// capsule's help tag, not a line. Display only, as `NeedsYouLine`.
+nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    let number: Int
+    let label: String
+    /// The option's description, shown as the capsule's help tag and read as its hint.
+    let detail: String?
+
+    /// "1 · Postgres".
+    var capsule: String {
+        "\(number) · \(label)"
+    }
+
+    /// What VoiceOver reads: "Option 1, Postgres".
+    var spoken: String {
+        "Option \(number), \(label)"
+    }
+
+    /// The help tag: the description, `nil` when there is none.
+    var help: String? {
+        guard let detail, !detail.allSatisfy(\.isWhitespace) else { return nil }
+        return detail
+    }
+
+    var description: String {
+        "NeedsYouOption(\(number))"
     }
 
     var customMirror: Mirror {

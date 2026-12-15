@@ -239,7 +239,7 @@ struct ControlRoomMessage: View {
             case let .steps(chat, steps, _, _):
                 ControlRoomStepsLine(steps: steps, label: showsChat ? chatLabel(chat) : nil, inset: Self.agentInset(showsChat: showsChat))
             case let .needsYou(chat, request, key, _, answered):
-                leading(chat, at: key.end) {
+                leading(chat, at: key.end, answered: answered) {
                     ControlRoomNeedsYou(request: request, words: controller.words(for: key), call: controller.call(for: key), answered: answered)
                 } footer: {
                     EmptyView()
@@ -283,9 +283,10 @@ struct ControlRoomMessage: View {
         ControlRoomChatLabel(agent: chat.agent, title: title(chat))
     }
 
-    /// The agent's side: in Everyone with its chat's avatar and title.
+    /// The agent's side: in Everyone with its chat's avatar and title; a "needs you" message's state (`answered`) as
+    /// a tag in its header line.
     private func leading(
-        _ chat: FeedChat, at time: Date,
+        _ chat: FeedChat, at time: Date, answered: Bool? = nil,
         @ViewBuilder content: () -> some View, @ViewBuilder footer: () -> some View
     ) -> some View {
         HStack(alignment: .top, spacing: Self.avatarSpacing) {
@@ -293,17 +294,7 @@ struct ControlRoomMessage: View {
                 ControlRoomAvatar(agent: chat.agent, status: chats[chat.sessionID]?.status, size: Self.avatarSize)
             }
             VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    if showsChat {
-                        Text(verbatim: title(chat))
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                    }
-                    Text(time, format: .dateTime.hour().minute())
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                ControlRoomMessageHeader(title: showsChat ? title(chat) : nil, answered: answered, time: time)
                 content()
                 footer()
                     .font(.caption2)
@@ -333,6 +324,37 @@ struct ControlRoomMessage: View {
             }
             .frame(maxWidth: Self.messageWidth, alignment: .trailing)
         }
+    }
+}
+
+/// The line above an agent's message: in Everyone the chat's title, then a "needs you" message's state as a small
+/// tag ("Needs you" in orange, "Answered" in gray), then the time.
+struct ControlRoomMessageHeader: View {
+    let title: String?
+    /// A "needs you" message's state: whether the chat moved on; `nil` for the agent's words.
+    let answered: Bool?
+    let time: Date
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let title {
+                Text(verbatim: title)
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+            }
+            if let answered {
+                Text(NeedsYouLine.tag(answered: answered))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(answered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    .fixedSize()
+            }
+            Text(time, format: .dateTime.hour().minute())
+                .fixedSize()
+        }
+        .font(.caption)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -449,45 +471,71 @@ struct ControlRoomStepRow: View {
     }
 }
 
-/// What a chat needs from the user: highlighted until the chat moves on. It shows the waiting call when it was read:
-/// an `AskUserQuestion`'s questions and options, or a command under the request; else the request (spec §12.4).
+/// What a chat needs from the user, as a message (spec §12.4): an ordinary agent bubble, orange-tinted until the chat
+/// moves on, with the agent's words and then what it asks (a command under the request line, else the request); the
+/// state is the tag in the header line (`ControlRoomMessageHeader`). An `AskUserQuestion` gives each question its own
+/// bubble with its options as capsules under it, so every row of capsules follows its question; the words lead the
+/// first.
 struct ControlRoomNeedsYou: View {
     let request: String
     let words: AgentWords?
     let call: PendingCall?
     let answered: Bool
 
+    /// Between a bubble and the capsules under it.
+    static let capsuleSpacing: CGFloat = 5
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(answered ? ControlRoomText.answered : ControlRoomText.needsYou, systemImage: answered ? "checkmark.bubble" : "exclamationmark.bubble.fill")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(answered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-            let lines = NeedsYouLine.lines(request: request, call: call)
-            // Under the request line, the agent's words follow what it asks; questions have no such line, and the
-            // words that lead up to them come first, as in the chat.
-            let wordsFirst = Self.wordsFirst(lines)
-            if wordsFirst, let words {
-                ControlRoomWords(text: words.text)
-            }
-            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
-                self.line(line)
-                    // A new question stands apart from what is above it.
-                    .padding(.top, index > 0 && Self.startsQuestion(line, after: lines[index - 1]) ? 6 : 0)
-            }
-            if !wordsFirst, let words {
-                ControlRoomWords(text: words.text)
+        let lines = NeedsYouLine.lines(request: request, call: call)
+        let questions = Self.questions(lines)
+        VStack(alignment: .leading, spacing: Self.capsuleSpacing) {
+            if questions.isEmpty {
+                if words != nil || !lines.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        wordsText
+                        ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
+                            self.line(line)
+                        }
+                    }
+                    .bubble(tint: tint)
+                }
+            } else {
+                ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
+                    VStack(alignment: .leading, spacing: 6) {
+                        if index == 0 {
+                            wordsText
+                        }
+                        Text(verbatim: question.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                    }
+                    .bubble(tint: tint)
+                    ControlRoomOptionCapsules(question: question, answered: answered)
+                        // The next question's bubble stands a little apart from these capsules.
+                        .padding(.bottom, index < questions.count - 1 ? 4 : 0)
+                }
             }
         }
-        .bubble(tint: answered ? nil : .orange)
     }
 
-    /// The agent's words come before the lines when there is no request line to head them.
-    private static func wordsFirst(_ lines: [NeedsYouLine]) -> Bool {
-        guard let first = lines.first else { return false }
-        if case .request = first {
-            return false
+    private var tint: Color? {
+        answered ? nil : .orange
+    }
+
+    @ViewBuilder
+    private var wordsText: some View {
+        if let words {
+            ControlRoomWords(text: words.text)
         }
-        return true
+    }
+
+    private static func questions(_ lines: [NeedsYouLine]) -> [NeedsYouQuestion] {
+        lines.compactMap { line in
+            if case let .question(question) = line {
+                return question
+            }
+            return nil
+        }
     }
 
     @ViewBuilder
@@ -496,49 +544,15 @@ struct ControlRoomNeedsYou: View {
         case let .request(text):
             Text(verbatim: text)
                 .fontWeight(.medium)
-        case let .header(text):
-            Text(verbatim: text)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        case let .question(text):
-            Text(verbatim: text)
-                .fontWeight(.medium)
                 .fixedSize(horizontal: false, vertical: true)
-        case let .option(number, label, detail):
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(verbatim: "\(number).")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: label)
-                    if let detail, !detail.isEmpty {
-                        Text(verbatim: detail)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .fixedSize(horizontal: false, vertical: true)
-            }
-            .accessibilityElement(children: .combine)
-        case .chooseAny:
-            Text(ControlRoomText.chooseAny)
-                .font(.caption)
-                .foregroundStyle(.secondary)
+        case let .question(question):
+            // `body` gives questions bubbles of their own.
+            Text(verbatim: question.text)
         case let .command(text):
             ControlRoomWords(text: text, look: .command)
                 .padding(.horizontal, 8)
                 .padding(.vertical, 6)
                 .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
-        }
-    }
-
-    /// A question's header, or a question without one, after another question's lines.
-    private static func startsQuestion(_ line: NeedsYouLine, after previous: NeedsYouLine) -> Bool {
-        switch (line, previous) {
-        case (.header, _): true
-        case (.question, .header): false
-        case (.question, _): true
-        default: false
         }
     }
 }

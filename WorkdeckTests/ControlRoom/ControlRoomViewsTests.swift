@@ -398,26 +398,33 @@ struct ControlRoomViewsTests {
         #expect(cut == seven)
     }
 
-    @Test func aQuestionShowsItsOptions() {
+    @Test func aQuestionShowsItsOptions() throws {
         let database = AskedQuestion(header: "Database", question: "Which database should the migration target?", options: [
             AskedOption(label: "Postgres", detail: "The production database."),
             AskedOption(label: "SQLite", detail: nil),
         ], allowsSeveral: false)
         let checks = AskedQuestion(header: nil, question: "Which checks should run after it?", options: [
             AskedOption(label: "Lint", detail: "SwiftLint on the changed files."),
-            AskedOption(label: "Tests", detail: "The whole suite."),
+            AskedOption(label: "Tests", detail: " "),
         ], allowsSeveral: true)
         let lines = NeedsYouLine.lines(request: "AskUserQuestion", call: .questions([database, checks]))
-        #expect(lines == [
-            .header("Database"),
-            .question("Which database should the migration target?"),
-            .option(number: 1, label: "Postgres", detail: "The production database."),
-            .option(number: 2, label: "SQLite", detail: nil),
-            .question("Which checks should run after it?"),
-            .chooseAny,
-            .option(number: 1, label: "Lint", detail: "SwiftLint on the changed files."),
-            .option(number: 2, label: "Tests", detail: "The whole suite."),
-        ])
+        #expect(lines == [.question(NeedsYouQuestion(database)), .question(NeedsYouQuestion(checks))])
+        guard case let .question(first) = try #require(lines.first), case let .question(second) = try #require(lines.last) else {
+            Issue.record("the questions are not the lines")
+            return
+        }
+        // Each question is a short paragraph of its own text: its header is left out.
+        #expect(first.text == "Which database should the migration target?")
+        #expect(second.text == "Which checks should run after it?")
+        // Its options are capsules, "1 · label"; a description is only the capsule's help tag and VoiceOver hint.
+        #expect(first.options.map(\.capsule) == ["1 · Postgres", "2 · SQLite"])
+        #expect(second.options.map(\.capsule) == ["1 · Lint", "2 · Tests"])
+        #expect(first.options.map(\.help) == ["The production database.", nil])
+        #expect(second.options.map(\.help) == ["SwiftLint on the changed files.", nil])
+        #expect(first.options.map(\.spoken) == ["Option 1, Postgres", "Option 2, SQLite"])
+        // "Choose any" follows the capsules of a question that takes several, and no other.
+        #expect(first.caption == nil)
+        #expect(second.caption == "Choose any")
         #expect(ControlRoomText.chooseAny == "Choose any")
         // The request line, the tool's name here, is not shown.
         #expect(!lines.contains(.request("AskUserQuestion")))
@@ -425,16 +432,84 @@ struct ControlRoomViewsTests {
         #expect(NeedsYouLine.lines(request: "AskUserQuestion", call: nil) == [.request("AskUserQuestion")])
         #expect(NeedsYouLine.lines(request: "AskUserQuestion", call: .questions([])) == [.request("AskUserQuestion")])
         #expect(NeedsYouLine.lines(request: "", call: nil).isEmpty)
-        // Display only: the lines' descriptions and mirrors leave the text out.
-        #expect(!String(describing: lines).contains("Postgres"))
+        // Display only: the descriptions and mirrors leave the text out.
+        for described in [String(describing: lines), String(describing: first), String(describing: first.options)] {
+            #expect(!described.contains("Postgres") && !described.contains("migration") && !described.contains("production"))
+        }
         #expect(lines.allSatisfy { Mirror(reflecting: $0).children.isEmpty })
+        #expect(Mirror(reflecting: first).children.isEmpty)
+        #expect(first.options.allSatisfy { Mirror(reflecting: $0).children.isEmpty })
 
-        // Laid out, the card grows with each question.
-        func height(_ call: PendingCall?) -> CGFloat {
-            ControlRoomHosting.height(of: ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: call, answered: false).frame(width: 500))
+        // Laid out, the message grows with each question.
+        func height(_ call: PendingCall?, words: AgentWords? = nil) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomNeedsYou(request: "AskUserQuestion", words: words, call: call, answered: false).frame(width: 500))
         }
         #expect(height(.questions([database])) > height(nil))
         #expect(height(.questions([database, checks])) > height(.questions([database])))
+        // A header and the descriptions add no line; nor does a third short option, which joins the capsules' row.
+        let bare = AskedQuestion(header: nil, question: database.question, options: database.options.map { AskedOption(label: $0.label, detail: nil) }, allowsSeveral: false)
+        let third = AskedQuestion(header: nil, question: database.question, options: bare.options + [AskedOption(label: "MySQL", detail: nil)], allowsSeveral: false)
+        #expect(height(.questions([database])) == height(.questions([bare])))
+        #expect(height(.questions([third])) == height(.questions([bare])))
+        // Compact: one bubble line and one row of capsules, as in 1F, about four lines of text in all.
+        let line = ControlRoomHosting.height(of: Text(verbatim: "Line"))
+        #expect(height(.questions([database])) < 4 * line + 16, "the message is \(height(.questions([database]))) tall")
+        // The agent's words lead the question in its bubble.
+        #expect(height(.questions([database]), words: AgentWords(text: "Two things before I start:")) > height(.questions([database])))
+    }
+
+    @Test func theStateIsATagInTheHeader() {
+        #expect(NeedsYouLine.tag(answered: false) == "Needs you")
+        #expect(NeedsYouLine.tag(answered: true) == "Answered")
+        // The tag sits in the header line: wider by the tag, no taller.
+        let plain = ControlRoomHosting.size(of: ControlRoomMessageHeader(title: "Add last_seen and migrate", answered: nil, time: fixedNow))
+        for answered in [false, true] {
+            let tagged = ControlRoomHosting.size(of: ControlRoomMessageHeader(title: "Add last_seen and migrate", answered: answered, time: fixedNow))
+            #expect(tagged.width > plain.width + 20)
+            #expect(tagged.height == plain.height)
+        }
+        // A long title gives way to the tag and the time.
+        let long = String(repeating: "A very long chat title ", count: 20)
+        let squeezed = ControlRoomHosting.size(of: ControlRoomMessageHeader(title: long, answered: false, time: fixedNow).frame(width: 300))
+        #expect(squeezed.height == plain.height)
+        // The bubble no longer carries the state: waiting and answered lay out alike.
+        let call = PendingCall.questions([AskedQuestion(header: nil, question: "Keep hero variant A or B?", options: [
+            AskedOption(label: "A", detail: nil), AskedOption(label: "B", detail: nil),
+        ], allowsSeveral: false)])
+        func height(answered: Bool) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: call, answered: answered).frame(width: 500))
+        }
+        #expect(height(answered: false) == height(answered: true))
+    }
+
+    @Test func capsulesWrapWhenNarrow() {
+        func frames(_ widths: [CGFloat], height: CGFloat = 20, in width: CGFloat?) -> [CGRect] {
+            ControlRoomWrappingLayout.frames(sizes: widths.map { CGSize(width: $0, height: height) }, width: width, spacing: 6, rowSpacing: 5)
+        }
+        // Wide enough: one row, left to right.
+        #expect(frames([60, 50, 70], in: 400).map(\.origin) == [CGPoint(x: 0, y: 0), CGPoint(x: 66, y: 0), CGPoint(x: 122, y: 0)])
+        #expect(frames([60, 50, 70], in: nil).allSatisfy { $0.minY == 0 })
+        // Narrow: what does not fit starts a second row at the leading edge.
+        #expect(frames([60, 50, 70], in: 120).map(\.origin) == [CGPoint(x: 0, y: 0), CGPoint(x: 66, y: 0), CGPoint(x: 0, y: 25)])
+        #expect(ControlRoomWrappingLayout.size(of: frames([60, 50, 70], in: 120)) == CGSize(width: 116, height: 45))
+        // A view wider than the width takes a row alone.
+        #expect(frames([20, 300, 20], in: 100).map(\.minY) == [0, 25, 50])
+        // A shorter view is centered on its row: "Choose any" beside the capsules.
+        let mixed = ControlRoomWrappingLayout.frames(sizes: [CGSize(width: 50, height: 20), CGSize(width: 40, height: 14)], width: 200, spacing: 6, rowSpacing: 5)
+        #expect(mixed[1].minY == 3)
+
+        // Laid out: a question's capsules take one row when there is room and wrap to more rows when narrow.
+        let question = NeedsYouQuestion(AskedQuestion(header: nil, question: "Which checks should run?", options: [
+            AskedOption(label: "Lint", detail: nil), AskedOption(label: "Unit tests", detail: nil), AskedOption(label: "Screenshots", detail: nil),
+            AskedOption(label: "Release notes", detail: nil),
+        ], allowsSeveral: true))
+        let capsule = ControlRoomHosting.height(of: ControlRoomOptionCapsule(option: question.options[0], answered: false))
+        func height(_ width: CGFloat) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomOptionCapsules(question: question, answered: false).frame(width: width))
+        }
+        #expect(capsule > 0 && abs(height(600) - capsule) <= 1, "one row: \(height(600)), a capsule: \(capsule)")
+        #expect(height(160) >= 2 * capsule, "narrow: \(height(160))")
+        #expect(height(160) > height(600))
     }
 
     @Test func aCommandShowsMonospaced() async {
@@ -883,7 +958,8 @@ private struct ControlRoomFeedColumn: View {
     }
 }
 
-/// A "needs you" card for each kind of call, waiting and answered, with made-up text.
+/// A "needs you" message for each kind of call, waiting and answered, with made-up text: its header line (the state's
+/// tag and the time) over what `ControlRoomNeedsYou` draws, as one chat's feed shows it.
 private struct ControlRoomCallCards: View {
     var body: some View {
         let questions = PendingCall.questions([
@@ -897,17 +973,44 @@ private struct ControlRoomCallCards: View {
                 AskedOption(label: "Screenshots", detail: nil),
             ], allowsSeveral: true),
         ])
+        let hero = PendingCall.questions([
+            AskedQuestion(header: "Hero", question: "Keep hero variant A (big headline) or B (product shot)?", options: [
+                AskedOption(label: "A", detail: "The big headline."),
+                AskedOption(label: "B", detail: "The product shot."),
+            ], allowsSeveral: false),
+        ])
         let long = PendingCall.command((1...12).map { "echo \"step \($0) of the release checklist\"" }.joined(separator: " && \\\n"))
         VStack(alignment: .leading, spacing: 12) {
-            ControlRoomNeedsYou(request: "AskUserQuestion", words: AgentWords(text: "Two things before I start:"), call: questions, answered: false)
-            ControlRoomNeedsYou(request: "Bash · Run the release checklist", words: nil, call: long, answered: false)
-            ControlRoomNeedsYou(request: "Bash · Run npm run migrate", words: nil, call: .command("npm run migrate"), answered: true)
-            ControlRoomNeedsYou(request: "WebFetch · docs.example.com", words: nil, call: nil, answered: false)
+            message(answered: false) {
+                ControlRoomNeedsYou(request: "AskUserQuestion", words: AgentWords(text: "Two things before I start:"), call: questions, answered: false)
+            }
+            message(answered: false) {
+                ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: hero, answered: false)
+            }
+            message(answered: false) {
+                ControlRoomNeedsYou(request: "Bash · Run the release checklist", words: nil, call: long, answered: false)
+            }
+            message(answered: true) {
+                ControlRoomNeedsYou(request: "Bash · Run npm run migrate", words: AgentWords(text: "May I run the migration now?"), call: .command("npm run migrate"), answered: true)
+            }
+            message(answered: true) {
+                ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: questions, answered: true)
+            }
+            message(answered: false) {
+                ControlRoomNeedsYou(request: "WebFetch · docs.example.com", words: nil, call: nil, answered: false)
+            }
         }
         .frame(maxWidth: ControlRoomMessage.messageWidth, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.top, 40)
         .padding(.bottom, 14)
+    }
+
+    private func message(answered: Bool, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ControlRoomMessageHeader(title: nil, answered: answered, time: fixedNow)
+            content()
+        }
     }
 }
 
