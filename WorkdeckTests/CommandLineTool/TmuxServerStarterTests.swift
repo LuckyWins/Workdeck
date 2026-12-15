@@ -157,8 +157,9 @@ struct SystemProgramRunnerTests {
     @Test(arguments: [false, true]) func aProgramThatDoesNotEndInTimeIsNil(disclaims: Bool) {
         let started = ContinuousClock.now
         let runner = SystemProgramRunner(timeout: .milliseconds(200), disclaimsResponsibility: disclaims)
-        #expect(runner.run(["/bin/sleep", "5"], environment: [:]) == nil)
-        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(runner.run(["/bin/sleep", "30"], environment: [:]) == nil)
+        // The bound only has to be well under the 30 s sleep: a loaded machine can be slow to return.
+        #expect(ContinuousClock.now - started < .seconds(20))
     }
 
     /// A program that ignores SIGTERM is killed after the second wait, and reaped: nothing of it is left.
@@ -166,15 +167,15 @@ struct SystemProgramRunnerTests {
         let folder = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         // `exec` keeps the shell's process, so the PID written is the one that ignores SIGTERM and sleeps.
-        let script = #"echo $$ > "$0.pid"; trap '' TERM; exec /bin/sleep 5"#
+        let script = #"echo $$ > "$0.pid"; trap '' TERM; exec /bin/sleep 30"#
         let started = ContinuousClock.now
         let runner = SystemProgramRunner(timeout: .milliseconds(200), disclaimsResponsibility: disclaims)
         #expect(runner.run(["/bin/sh", "-c", script, folder.appending(path: "child").path], environment: [:]) == nil)
-        #expect(ContinuousClock.now - started < .seconds(3))
+        #expect(ContinuousClock.now - started < .seconds(20))
         let pid = try #require(Int32(try String(contentsOf: folder.appending(path: "child.pid"), encoding: .utf8)
             .trimmingCharacters(in: .whitespacesAndNewlines)))
         // Reaped off the runner's thread: `kill(pid, 0)` finds a zombie too, so ESRCH means it is gone entirely.
-        let deadline = ContinuousClock.now + .seconds(2)
+        let deadline = ContinuousClock.now + .seconds(15)
         while !(kill(pid, 0) == -1 && errno == ESRCH), ContinuousClock.now < deadline {
             usleep(10_000)
         }

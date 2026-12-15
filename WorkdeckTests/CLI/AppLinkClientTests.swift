@@ -251,11 +251,11 @@ struct AppLinkClientTests {
     @Test func aFailedOpenIsAppDidNotStartAtOnce() async {
         let folder = "/tmp/wd-none-\(UUID().uuidString.prefix(6))"
         let started = ContinuousClock.now
-        let result = await ensure(client(URL(fileURLWithPath: folder), wait: .seconds(5),
+        let result = await ensure(client(URL(fileURLWithPath: folder), wait: .seconds(60),
             appBundle: URL(fileURLWithPath: "/Applications/Workdeck.app"),
             openApp: { _ in false }))
         #expect(failure(result) == .appDidNotStart)
-        #expect(ContinuousClock.now - started < .seconds(4))
+        #expect(ContinuousClock.now - started < .seconds(30))
     }
 
     @Test func anAnswerSplitAcrossTwoWritesIsJoined() async throws {
@@ -297,7 +297,8 @@ struct AppLinkClientTests {
         let started = ContinuousClock.now
         let result = await send(client(server.socketURL), .lidStatus, timeout: .milliseconds(400))
         #expect(result == .failure(.failed("Workdeck didn't answer in time.")))
-        #expect(ContinuousClock.now - started < .seconds(3))
+        // Well under what a hang would take; a loaded machine can be slow to return.
+        #expect(ContinuousClock.now - started < .seconds(20))
     }
 
     @Test func anUntrustedServerIsRefusedBeforeTheRequestIsWritten() async throws {

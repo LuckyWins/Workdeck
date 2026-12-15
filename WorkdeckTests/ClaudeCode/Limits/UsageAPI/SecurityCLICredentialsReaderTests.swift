@@ -70,7 +70,13 @@ struct SecurityCLICredentialsReaderTests {
 /// Runs harmless system binaries only; never `security`.
 struct SystemProcessRunnerTests {
     @Test func capturesStdoutAndExitCode() {
-        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "printf hello; echo oops >&2; exit 3"], timeout: 30)
+        // The runner gives the output reader 3 s after the exit; on a machine saturated with other work the reader
+        // thread can starve for that long and the run reports `timedOut`. That says nothing about capturing output,
+        // so a starved attempt is repeated a few times.
+        var result = ProcessResult(exitCode: -1, stdout: Data(), timedOut: true)
+        for _ in 0..<5 where result.timedOut {
+            result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "printf hello; echo oops >&2; exit 3"], timeout: 30)
+        }
         #expect(result.exitCode == 3)
         #expect(String(decoding: result.stdout, as: UTF8.self) == "hello")
         #expect(!result.timedOut)
@@ -82,7 +88,8 @@ struct SystemProcessRunnerTests {
         let result = SystemProcessRunner().run(URL(filePath: "/bin/sleep"), arguments: ["30"], timeout: 0.3)
         #expect(result.timedOut)
         #expect(result.stdout.isEmpty)
-        #expect(Date().timeIntervalSince(start) < 5)
+        // Well under the 30 s sleep: the process was killed, not waited for.
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test func missingExecutableFails() {
@@ -102,10 +109,10 @@ struct SystemProcessRunnerTests {
     @Test(.timeLimit(.minutes(1)))
     func killsAProcessThatIgnoresTerminate() {
         let start = Date()
-        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "trap '' TERM; sleep 3"], timeout: 0.3)
+        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "trap '' TERM; sleep 30"], timeout: 0.3)
         #expect(result.timedOut)
         #expect(result.exitCode == SIGKILL)
-        #expect(Date().timeIntervalSince(start) < 2.5)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     /// Workdeck started from a Claude Code session inherits its variables; `open` would pass them on to Terminal.

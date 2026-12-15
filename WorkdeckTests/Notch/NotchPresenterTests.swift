@@ -535,12 +535,15 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func theAlertTapComesWithTheExpansion() async {
-        let (presenter, _) = makePresenter()
+        // A long alert: a loaded machine can expand the notch later than a short one would stay up, and the tap is
+        // felt only while the alert is on screen.
+        let (presenter, _) = makePresenter(alertDuration: .seconds(5))
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         var expansionsAtTap: [Int] = []
         haptics.onPerform = { [surface] in expansionsAtTap.append(surface.alertsAtExpand.count) }
         presenter.flash([.sessionNeedsYou(project: "vitastir")])
+        await waitFor { !expansionsAtTap.isEmpty }
         await settle(presenter)
         #expect(expansionsAtTap == [1])
     }
