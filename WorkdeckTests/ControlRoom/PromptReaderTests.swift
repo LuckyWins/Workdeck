@@ -38,6 +38,18 @@ import Foundation
         #expect(PromptReader.claudePrompts(in: second, starts: [at(5)])[at(5)]?.text == "Look\n\n[image]")
     }
 
+    @Test func anOldQueuedLineNeverEndsTheScan() throws {
+        // Written last, stamped long before the window; the user line before it is still found.
+        let url = try write([user(-0.03, content: "Fix the limiter"), queued(-100, prompt: "Old queued")])
+        #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]) == [at(0): AgentWords(text: "Fix the limiter")])
+    }
+
+    @Test func aQueuedLineWrittenAfterNewerLinesMatchesItsOwnStart() throws {
+        let url = try write([user(-0.03, content: "First"), user(30, content: "Second"), queued(10, prompt: "Queued between")])
+        let prompts = PromptReader.claudePrompts(in: url, starts: [at(0), at(10), at(30)])
+        #expect(prompts == [at(0): AgentWords(text: "First"), at(10): AgentWords(text: "Queued between"), at(30): AgentWords(text: "Second")])
+    }
+
     @Test func aStringPromptMatchesItsStart() throws {
         let url = try write([user(-0.03, content: "Fix the limiter")])
         let prompts = PromptReader.claudePrompts(in: url, starts: [at(0)])

@@ -200,6 +200,54 @@ struct FeedBuilderTests {
         #expect(steps.count == 1 && steps[0].added == 3 && steps[0].kind == .edit && steps[0].files == ["b.swift"])
     }
 
+    @Test func aDeferredStepKeepsItsPreToolUseTime() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Edit", "b"), event(.notification, 2) { $0.notificationType = "permission_prompt" },
+            event(.postToolUse, 5) { $0.toolUseID = "b" }, event(.stop, 6),
+        ]))
+        #expect(stepLists(items).first?.first?.at == fixedNow.addingTimeInterval(1))
+    }
+
+    private func twoChats(_ filter: FeedFilter) -> [FeedItem] {
+        let other = FeedChat(sessionID: "s2", agent: .codex, project: "Other", account: nil)
+        func turn(_ session: String, _ shift: TimeInterval) -> [HookEvent] {
+            [
+                hookEvent(.userPromptSubmit, at: shift, session: session),
+                hookEvent(.preToolUse, at: shift + 1, session: session) { $0.action = "Run" },
+                hookEvent(.preCompact, at: shift + 2, session: session),
+                hookEvent(.notification, at: shift + 3, session: session) { $0.notificationType = "permission_prompt"; $0.action = "Edit a" },
+                hookEvent(.stop, at: shift + 4, session: session),
+            ]
+        }
+        return withoutDays(FeedBuilder.items(
+            events: ["s1": turn("s1", 0), "s2": turn("s2", 0.5)], chats: ["s1": chat, "s2": other], live: [],
+            limits: [(fixedNow.addingTimeInterval(2.5), "80 %")], filter: filter, now: fixedNow.addingTimeInterval(60), calendar: calendar
+        ))
+    }
+
+    @Test func everyoneKeepsMessagesOfBothChatsAndTheLimit() {
+        let items = twoChats(everyone)
+        func owners(_ match: (FeedItem) -> FeedChat?) -> [String] { items.compactMap(match).map(\.sessionID).sorted() }
+        #expect(owners { if case let .you(c, _) = $0 { c } else { nil } } == ["s1", "s2"])
+        #expect(owners { if case let .words(c, _) = $0 { c } else { nil } } == ["s1", "s2"])
+        #expect(owners { if case let .needsYou(c, _, _, _, _) = $0 { c } else { nil } } == ["s1", "s2"])
+        #expect(items.contains(.system(nil, .limit("80 %"), at: fixedNow.addingTimeInterval(2.5))))
+    }
+
+    @Test func everyoneLeavesStepsCompactionAndEndedOutForBothChats() {
+        let items = twoChats(everyone)
+        #expect(!items.contains { switch $0 { case .steps, .system(_, .compacting, _), .system(_, .ended, _): true; default: false } })
+        #expect(items.contains { if case .system(_, .finished, _) = $0 { true } else { false } })
+    }
+
+    @Test func aPickedChatKeepsItsStepsCompactionAndEnded() {
+        let items = twoChats(FeedFilter(chat: "s2", needsYouOnly: false))
+        #expect(stepLists(items).count == 1)
+        #expect(items.contains { if case .system(_, .compacting, _) = $0 { true } else { false } })
+        #expect(items.contains { if case .system(_, .ended, _) = $0 { true } else { false } })
+        #expect(!items.contains { if case .system(nil, _, _) = $0 { true } else { false } })
+    }
+
     @Test func aDeniedCallNeverBecomesAStep() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0), pre(1, "Bash", "b"), event(.permissionRequest, 2), event(.stop, 3),

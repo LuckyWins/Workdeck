@@ -15,7 +15,9 @@ nonisolated enum PromptReader {
                   let time = (root["timestamp"] as? String).flatMap(formatters.date)
             else { return nil }
             // A user line that is not a prompt still stamps the time, so the scan can tell it is past the window.
-            return (time, claudePromptText(root) ?? queuedPromptText(root))
+            // A queued prompt is written after newer lines but stamped when it was queued: it never ends the scan.
+            if root["type"] as? String == "attachment" { return (time, queuedPromptText(root), false) }
+            return (time, claudePromptText(root), true)
         }
     }
 
@@ -33,7 +35,7 @@ nonisolated enum PromptReader {
                 var parts: [String] = []
                 if let message = payload["message"] as? String, !message.isEmpty { parts.append(message) }
                 parts += (payload["images"] as? [Any] ?? []).map { _ in "[image]" }
-                return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
+                return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"), true)
             case ("response_item", "message"):
                 guard payload["role"] as? String == "user", let blocks = payload["content"] as? [[String: Any]] else { return nil }
                 var parts: [String] = []
@@ -41,13 +43,13 @@ nonisolated enum PromptReader {
                     switch block["type"] as? String {
                     case "input_text":
                         guard let text = block["text"] as? String, !text.isEmpty else { continue }
-                        if parts.isEmpty, startsWithTag(text) { return (time, nil) }
+                        if parts.isEmpty, startsWithTag(text) { return (time, nil, true) }
                         parts.append(text)
                     case "input_image": parts.append("[image]")
                     default: break
                     }
                 }
-                return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
+                return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"), true)
             default:
                 return nil
             }
@@ -162,15 +164,15 @@ nonisolated enum PromptReader {
     }
 
     private static func prompts(in url: URL, starts: [Date], maxBytes: Int,
-                                parse: (Data, AgentWordsReader.Formatters) -> (Date, String?)?) -> [Date: AgentWords] {
+                                parse: (Data, AgentWordsReader.Formatters) -> (Date, String?, endsScan: Bool)?) -> [Date: AgentWords] {
         let starts = Array(Set(starts)).sorted()
         guard let earliest = starts.first else { return [:] }
         let formatters = AgentWordsReader.Formatters()
         var candidates: [Candidate] = []
         TranscriptTail.scan(url, maxBytes: maxBytes) { line in
-            guard let (time, text) = parse(line, formatters) else { return true }
+            guard let (time, text, endsScan) = parse(line, formatters) else { return true }
             if let text { candidates.append(Candidate(time: time, text: text)) }
-            return time >= earliest.addingTimeInterval(-earlyGrace)
+            return !endsScan || time >= earliest.addingTimeInterval(-earlyGrace)
         }
         // Every start and line within reach of each other, nearest pairs first; each takes one partner.
         var pairs: [(distance: TimeInterval, start: Int, candidate: Int)] = []
