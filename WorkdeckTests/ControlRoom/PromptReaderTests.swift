@@ -55,6 +55,66 @@ import Foundation
         #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]).isEmpty)
     }
 
+    @Test func aFinishedBackgroundTaskIsNotAPrompt() throws {
+        let notification = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n</task-notification>"
+        // As Claude Code writes it, and the same text without the origin (older lines) or as a text block.
+        let lines = [
+            user(-0.3, content: notification, extra: ["origin": ["kind": "task-notification"]]),
+            user(-0.2, content: notification),
+            user(-0.1, content: [["type": "text", "text": notification]]),
+        ]
+        for line in lines {
+            let url = try write([line])
+            #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]).isEmpty)
+        }
+    }
+
+    @Test func onlyATypedOriginIsAPrompt() throws {
+        // Typed prompts carry `origin.kind` "human"; any other kind is not the user's, whatever its text.
+        let typed = try write([user(-0.02, content: "Fix the limiter", extra: ["origin": ["kind": "human"]])])
+        #expect(PromptReader.claudePrompts(in: typed, starts: [at(0)])[at(0)]?.text == "Fix the limiter")
+        for kind in ["task-notification", "peer", "auto-continuation", "something-new"] {
+            let url = try write([user(-0.02, content: "Looks like a prompt", extra: ["origin": ["kind": kind]])])
+            #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]).isEmpty, "\(kind)")
+        }
+        // A slash command and an SDK prompt carry no origin: still prompts.
+        let command = try write([user(-0.02, content: "<command-name>/compact</command-name>\n<command-args></command-args>")])
+        #expect(PromptReader.claudePrompts(in: command, starts: [at(0)])[at(0)]?.text == "/compact")
+    }
+
+    @Test func theEditorsContextIsLeftOut() throws {
+        let blocks: [[String: Any]] = [
+            ["type": "text", "text": "<ide_opened_file>The user opened the file /x/Limiter.swift in the IDE.</ide_opened_file>"],
+            ["type": "text", "text": "<ide_selection>The user selected lines 1 to 4.</ide_selection>"],
+            ["type": "text", "text": "<ide_diagnostics>1 warning</ide_diagnostics>"],
+            ["type": "text", "text": "<system-reminder>Be brief.</system-reminder>"],
+            ["type": "text", "text": "Why is this slow?"],
+            ["type": "text", "text": "And keep the API."],
+        ]
+        let url = try write([user(-0.02, content: blocks, extra: ["origin": ["kind": "human"]])])
+        #expect(PromptReader.claudePrompts(in: url, starts: [at(0)])[at(0)]?.text == "Why is this slow?\n\nAnd keep the API.")
+        // Context and the prompt in one block, or in a string: the prompt alone.
+        let joined = "<ide_selection>lines 1 to 4</ide_selection>\n\nWhy is this slow?"
+        let inOne = try write([user(-0.02, content: [["type": "text", "text": joined]])])
+        #expect(PromptReader.claudePrompts(in: inOne, starts: [at(0)])[at(0)]?.text == "Why is this slow?")
+        let inString = try write([user(-0.02, content: joined)])
+        #expect(PromptReader.claudePrompts(in: inString, starts: [at(0)])[at(0)]?.text == "Why is this slow?")
+        // Context alone, or context never closed, is no prompt.
+        let alone = try write([user(-0.02, content: [blocks[0], blocks[1]])])
+        #expect(PromptReader.claudePrompts(in: alone, starts: [at(0)]).isEmpty)
+        let open = try write([user(-0.02, content: [["type": "text", "text": "<ide_selection>lines 1 to 4"]])])
+        #expect(PromptReader.claudePrompts(in: open, starts: [at(0)]).isEmpty)
+    }
+
+    @Test func anImageTheTextNamesIsNotNotedTwice() throws {
+        let named: [[String: Any]] = [["type": "text", "text": "Look at [Image #1] and [Image #2]"], ["type": "image", "source": [:]], ["type": "image", "source": [:]]]
+        let url = try write([user(-0.02, content: named)])
+        #expect(PromptReader.claudePrompts(in: url, starts: [at(0)])[at(0)]?.text == "Look at [Image #1] and [Image #2]")
+        // An image alone is still shown.
+        let alone = try write([user(-0.02, content: [["type": "image", "source": [:]]])])
+        #expect(PromptReader.claudePrompts(in: alone, starts: [at(0)])[at(0)]?.text == "[image]")
+    }
+
     @Test func twoPromptsSecondsApartKeepTheirOwnText() throws {
         let url = try write([user(-0.02, content: "one"), user(2.98, content: "two")])
         let prompts = PromptReader.claudePrompts(in: url, starts: [at(0), at(3)])

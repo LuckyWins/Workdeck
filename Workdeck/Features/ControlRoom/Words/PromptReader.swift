@@ -61,27 +61,41 @@ nonisolated enum PromptReader {
         return !name.isEmpty && name.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "_" || $0 == "-" }
     }
 
+    /// The `origin.kind` Claude Code gives a prompt typed in its prompt box (2026-12-16 survey). Other kinds, such as
+    /// `task-notification` (a background task that finished) or a peer's message, are not the user's; a slash command
+    /// or an SDK prompt has no `origin` at all, so a line without one is judged by its text.
+    static let typedOrigin = "human"
+
     /// The text a Claude Code user line shows as the prompt; `nil` when it is not one.
     static func claudePromptText(_ line: [String: Any]) -> String? {
         guard line["type"] as? String == "user", line["isMeta"] as? Bool != true,
               line["isCompactSummary"] as? Bool != true, line["isVisibleInTranscriptOnly"] as? Bool != true,
               let message = line["message"] as? [String: Any]
         else { return nil }
+        if let kind = (line["origin"] as? [String: Any])?["kind"] as? String, kind != typedOrigin { return nil }
         if let text = message["content"] as? String { return promptString(text) }
         guard let blocks = message["content"] as? [[String: Any]] else { return nil }
-        var parts: [String] = []
+        /// Each text, and `nil` for an image, in order.
+        var parts: [String?] = []
         for block in blocks {
             switch block["type"] as? String {
             case "tool_result": return nil
             case "text":
-                guard let text = block["text"] as? String, !text.isEmpty else { continue }
-                if parts.isEmpty, isNotPrompt(text) { return nil }
-                parts.append(text)
-            case "image": parts.append("[image]")
+                guard var text = block["text"] as? String else { continue }
+                if !parts.contains(where: { $0 != nil }) {
+                    // The editor's context comes before what the user typed: it is not part of the prompt.
+                    text = withoutLeadingContext(text)
+                    if !text.isEmpty, isNotPrompt(text) { return nil }
+                }
+                if !text.isEmpty { parts.append(text) }
+            case "image": parts.append(nil)
             default: break
             }
         }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
+        // Claude Code names a pasted image in the text, "[Image #1]": it is not noted twice.
+        let namesImages = parts.contains { $0?.contains("[Image #") == true }
+        let shown = parts.compactMap { $0 ?? (namesImages ? nil : "[image]") }
+        return shown.isEmpty ? nil : shown.joined(separator: "\n\n")
     }
 
     private static func promptString(_ text: String) -> String? {
@@ -90,15 +104,30 @@ nonisolated enum PromptReader {
             let args = tag("command-args", in: text) ?? ""
             return args.isEmpty ? name : "\(name) \(args)"
         }
+        let text = withoutLeadingContext(text)
         return text.isEmpty || isNotPrompt(text) ? nil : text
     }
 
     /// Lines Claude Code writes as the user's but the user did not type: command output, a bash input echo, the
-    /// local-command caveat and an interrupt.
+    /// local-command caveat, an interrupt and a finished background task's notification.
     private static func isNotPrompt(_ text: String) -> Bool {
         let marks = ["<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>", "<bash-input>", "<bash-stdout>",
-                     "<bash-stderr>", TranscriptInterrupts.marker]
+                     "<bash-stderr>", "<task-notification>", TranscriptInterrupts.marker]
         return marks.contains { text.hasPrefix($0) }
+    }
+
+    /// Context an editor or Claude Code puts before the prompt (VS Code's open file, selection and diagnostics, a
+    /// system reminder).
+    private static let contextTags = ["ide_opened_file", "ide_selection", "ide_diagnostics", "system-reminder"]
+
+    /// `text` without the context elements at its start; empty when it holds nothing else.
+    private static func withoutLeadingContext(_ text: String) -> String {
+        var rest = Substring(text)
+        while let name = contextTags.first(where: { rest.hasPrefix("<\($0)>") }) {
+            guard let close = rest.range(of: "</\(name)>") else { return "" }
+            rest = rest[close.upperBound...].drop { $0.isWhitespace }
+        }
+        return rest.startIndex == text.startIndex ? text : String(rest)
     }
 
     private static func tag(_ name: String, in text: String) -> String? {
