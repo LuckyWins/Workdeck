@@ -51,3 +51,29 @@ Known flaky under a loaded full run, passing alone: the `SecurityCLI` tests, `Ap
 - [ ] **Step 3: Verify under load.** The same suites pass three times in a row under the same load. Then one full-suite run without load passes.
 - [ ] **Step 4: Commit** (for example `test: wait for conditions in timing tests instead of fixed sleeps`).
 - [ ] **Step 5: TODO.** Remove the "Steadier timing tests" entry from `TODO.md` in the same commit or a `docs:` commit after it.
+
+### Task 3: Close the two channels of the link rule's check-then-use window
+
+Decided by the user on 2026-12-15 (spec §6.3, "Check, then use"): close only the places where a file's content goes back to the command; the rest is accepted and recorded in `TODO.md`. Inventory of the accesses: `.superpowers/sdd/2026-12-15-cli-settings-followups/task-3-inventory.md` (git-ignored; read §3.1, §3.3, §3.5 and §5).
+
+**Files:**
+- Modify: `Workdeck/Core/CommandLineTool/LinkedFileRule.swift` (expose the resolved path)
+- Create: `Workdeck/Core/CommandLineTool/LinkSafeRead.swift`
+- Modify: `Workdeck/Core/CommandLineTool/AppSettingsLink.swift` (`review`'s answer, `report()`'s emails, `addAccount`'s folder)
+- Modify: `Workdeck/Features/ClaudeCode/Instances/InstanceAccountReader.swift` (decode from bytes as well as from a file, one decoder)
+- Test: `WorkdeckTests/CommandLineTool/LinkSafeReadTests.swift`, the `AppSettingsLink` tests, `LinkedFileRuleTests`
+- Modify: `TODO.md`, `CLAUDE.md` (the `LinkedFileRule` sentence of the architecture section)
+
+**Interfaces:**
+- `LinkedFileRule.resolve(_ url: URL, home: URL) -> Resolution` where `enum Resolution { case allowed(realPath: String); case refused(String) }`: the same walk and texts as `refusal(for:home:)`, which becomes `resolve`'s refused text (no second walk); `realPath` is the walk's `.reached` path, every link replaced by its target.
+- `LinkSafeRead.data(at url: URL, home: URL) -> LinkSafeRead.Outcome` where `enum Outcome: Equatable { case bytes(Data); case missing; case refused(String) }`: resolves with the rule, then opens `realPath` with `O_RDONLY | O_NOFOLLOW_ANY | O_CLOEXEC` and reads it whole. `ENOENT` → `.missing`; a link met by the open (`ELOOP`) or any other failure → `.refused` with the changed text below. `nonisolated`.
+- Changed text: `"\(LinkedFileRule.displayPath(path, home: home)) changed while Workdeck read it. Try again."`
+
+- [ ] **Step 1: Tests for `LinkSafeRead`** (temporary home, like `LinkedFileRuleTests`): a plain file → `.bytes`; a missing file → `.missing`; a link inside home → `.bytes` of the target; a link into `~/Documents` → `.refused` with the rule's text; the open step refuses a path that contains a link (call the open on a path whose folder is a link, as a race would leave it: expect the changed text, not the target's bytes).
+- [ ] **Step 2: Implement** `resolve` and `LinkSafeRead`. `LinkedFileRuleTests` keep passing unchanged.
+- [ ] **Step 3: `review` answers only what it can read again.** After `planReview` returns changes and before the answer is built, each change's file is read with `LinkSafeRead` (`change.url`); the answer is built only when every read gives exactly `change.original` (`.missing` matches `nil`). Otherwise the answer is the failure with the changed text (or the rule's text when the read is `.refused` by the rule) and no diff block leaves the app. Tests: a planner fake whose `original` differs from the file on disk → the changed text, no blocks; equal → the diff as today; a file that became a link into `~/Documents` after planning → refused, no blocks.
+- [ ] **Step 4: `settings` reads the emails when it answers.** `report()` takes each account's email from a `LinkSafeRead` of its `accountFile`, decoded by `InstanceAccountReader` from those bytes, not from `instances.accounts`; `.missing` or `.refused` → no email (not signed in), as `unreadAccounts` does today. Keep `unreadAccounts` where `account-add` and the skip sets use it. Tests: the cached email differs from the file's → the file's is answered; `.claude.json` linked into `~/Documents` → no email.
+- [ ] **Step 5: `account-add`'s folder.** Before `addWithoutSignIn`, `AppSettingsLink.addAccount` makes sure `~/.claude-<name>` is a real folder: when nothing is there, create it with `mkdir(path, 0o700)` (which never follows a link at the last component); when something is there, `lstat` must show a directory (a link was already refused by `accountFolderRefusal`; anything else is refused with that same text). The window's Add is unchanged. Tests: missing → a real folder; an existing folder → accepted; an existing file → refused.
+- [ ] **Step 6: Docs.** `CLAUDE.md`: in the `LinkedFileRule` sentence, add that `review` reads the planned files again without following links (`LinkSafeRead`) and answers only the bytes the plan was made from, and `settings` reads emails that way. `TODO.md`: replace "Close the check-then-use window of the app link's link rule" by an entry for what is left: the other reads and writes of the command's requests still follow links between check and use (inventory: `ClaudeSettingsFile`, `ShellAliasFile`, `.claude.json` readers, `ChatIndex`, `StatusLineConfig`, instance folders), and Workdeck's own connects at launch and when an account is added follow links for every account (and back the target up beside the link), which any process of the user can trigger by restarting Workdeck; decide whether automatic connects should skip a `settings.json` that links into protected folders.
+- [ ] **Step 7: Run** `LinkSafeReadTests`, `LinkedFileRuleTests`, the `AppSettingsLink` and `AppLinkHandler` suites, `InstanceAccountReader` tests if any. Expected: all pass.
+- [ ] **Step 8: Commit** (`fix(app): read the review's files again without following links`, and the docs).
