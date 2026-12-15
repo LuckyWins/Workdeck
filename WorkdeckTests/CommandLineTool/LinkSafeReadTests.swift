@@ -82,6 +82,8 @@ struct LinkSafeReadTests {
 
     /// The caller compares the bytes with ones of a known size: a file of another size is not read.
     @Test func aFileOfAnotherSizeIsNotRead() throws {
+        // The sparse file below is not left in the temporary folder.
+        defer { try? FileManager.default.removeItem(at: home) }
         let url = try file(".claude/settings.json", #"{"a":1}"#)
         #expect(LinkSafeRead.data(at: url, home: home, size: 7) == .bytes(Data(#"{"a":1}"#.utf8)))
         #expect(LinkSafeRead.data(at: url, home: home, size: 2) == .refused(changed("~/.claude/settings.json")))
