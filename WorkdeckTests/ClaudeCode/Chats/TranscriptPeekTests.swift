@@ -93,6 +93,47 @@ struct TranscriptPeekTests {
         #expect(TranscriptPeek.peek(url, window: 1024).cwd == "/p/Late")
     }
 
+    // MARK: The title alone (Control Room)
+
+    /// A prompt that names both title kinds, quoted as JSON and as words.
+    private func trickyPrompt(cwd: String = "/p/A") -> String {
+        line(["type": "user", "cwd": cwd, "message": ["role": "user", "content": #"set "type":"ai-title" and {"type": "custom-title"}, ai-title custom-title"#]])
+    }
+
+    @Test func theTitleAloneDecodesOnlyTitleLines() throws {
+        var decoded: [String] = []
+        func decode(_ line: Data) -> [String: Any]? {
+            decoded.append(String(decoding: line, as: UTF8.self))
+            return TranscriptPeek.decodeObject(line)
+        }
+        let small = try write(trickyPrompt() + title("First") + trickyPrompt() + renamed("Renamed") + title("Auto"))
+        #expect(TranscriptPeek.title(small, decode: decode) == "Renamed")
+        // A large file: from the end, then the head's window.
+        let large = try write(trickyPrompt() + renamed("Early") + filler(3000) + trickyPrompt() + filler(100))
+        #expect(TranscriptPeek.title(large, window: 1024, decode: decode) == "Early")
+        let fromEnd = try write(trickyPrompt() + title("Old") + filler(3000) + title("New") + trickyPrompt())
+        #expect(TranscriptPeek.title(fromEnd, window: 1024, decode: decode) == "New")
+        #expect(!decoded.isEmpty)
+        #expect(decoded.allSatisfy { !$0.contains(#""type":"user""#) }, "a prompt was decoded")
+        // `peek` itself, for the Chats window, is as it was: it decodes the first prompt for its `cwd`.
+        #expect(TranscriptPeek.peek(small) == TranscriptPeek.Peek(title: "Renamed", cwd: "/p/A"))
+    }
+
+    @Test func theTitleAloneMatchesPeeksTitle() throws {
+        let files = [
+            user(cwd: "/p/A") + title("Old") + filler(3000) + title("New") + filler(100),
+            title("Early") + user(cwd: "/p/A") + filler(3000),
+            user(cwd: "/p/A") + title("First") + filler(3000) + renamed("Renamed") + title("Auto") + String(repeating: filler(300), count: 10),
+            filler(3000) + title("Middle") + filler(3000),
+            title("Auto") + renamed("  \n"),
+        ]
+        for text in files {
+            let url = try write(text)
+            #expect(TranscriptPeek.title(url, window: 1024) == TranscriptPeek.peek(url, window: 1024).title)
+        }
+        #expect(TranscriptPeek.title(root.appending(path: "missing.jsonl")) == nil)
+    }
+
     @Test func malformedLinesAndMissingFilesGiveNothing() throws {
         let url = try write("not json\n{\"type\":\"ai-title\"\n")
         #expect(TranscriptPeek.peek(url) == TranscriptPeek.Peek())

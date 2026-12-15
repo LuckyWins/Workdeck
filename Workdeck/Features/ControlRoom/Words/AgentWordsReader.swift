@@ -34,14 +34,14 @@ nonisolated enum AgentWordsReader {
         return nil
     }
 
-    /// The part after `rollout-` and the 19-character timestamp plus its dash must be exactly the ID.
+    /// `rollout-`, a 19-character timestamp shaped `YYYY-MM-DDTHH-MM-SS` (ASCII digits where digits go), a dash, and
+    /// then exactly `<sessionID>.jsonl`.
     static func isRollout(_ name: String, sessionID: String) -> Bool {
         guard name.hasPrefix("rollout-") else { return false }
         let rest = Array(name.dropFirst("rollout-".count))
         guard rest.count > 20, rest[19] == "-" else { return false }
-        let stamp = rest[..<19].map { $0 }
         let shape: [Character] = Array("dddd-dd-ddTdd-dd-dd")
-        for (character, expected) in zip(stamp, shape) {
+        for (character, expected) in zip(rest[..<19], shape) {
             if expected == "d" ? !(character.isASCII && character.isNumber) : character != expected { return false }
         }
         return String(rest[20...]) == "\(sessionID).jsonl"
@@ -53,10 +53,72 @@ nonisolated enum AgentWordsReader {
         line.range(of: Data(#""type":"assistant""#.utf8)) != nil || line.range(of: Data(#""type": "assistant""#.utf8)) != nil
     }
 
+    /// The line's own `type` is one the parser reads (`response_item`, `event_msg`), so a `compacted` line, whose
+    /// nested history holds whole assistant messages, is not parsed; and it names the JSON keys the parser needs:
+    /// quotes inside a string value are escaped, so a user's text cannot match.
     static func mightBeCodexAnswer(_ line: Data) -> Bool {
-        // The JSON keys the parser needs: quotes inside a string value are escaped, so a user's text cannot match.
-        [#""role":"assistant""#, #""role": "assistant""#, #""type":"task_complete""#, #""type": "task_complete""#]
+        guard let kind = topLevelType(of: line),
+              kind.elementsEqual("response_item".utf8) || kind.elementsEqual("event_msg".utf8) else { return false }
+        return [#""role":"assistant""#, #""role": "assistant""#, #""type":"task_complete""#, #""type": "task_complete""#]
             .contains { line.range(of: Data($0.utf8)) != nil }
+    }
+
+    /// The string value of a JSON object line's own `"type"` key, found by walking its bytes without decoding: keys
+    /// nested in other objects or arrays and text inside strings do not count, whatever the order of the keys (Codex
+    /// writes `timestamp`, `ordinal`, `type`, `payload`, so the walk usually ends within the first hundred bytes).
+    /// `nil` when the line has no such key or its value is not a plain string.
+    static func topLevelType(of line: Data) -> Data? {
+        let quote = UInt8(ascii: "\""), backslash = UInt8(ascii: "\\")
+        var depth = 0
+        var index = line.startIndex
+        /// The end of the string that starts at `start` (its opening quote), or `nil` when the line cuts it.
+        func stringEnd(from start: Data.Index) -> Data.Index? {
+            var cursor = line.index(after: start)
+            var escaped = false
+            while cursor < line.endIndex {
+                let byte = line[cursor]
+                if escaped {
+                    escaped = false
+                } else if byte == backslash {
+                    escaped = true
+                } else if byte == quote {
+                    return cursor
+                }
+                cursor = line.index(after: cursor)
+            }
+            return nil
+        }
+        func skipSpaces(from start: Data.Index) -> Data.Index {
+            var cursor = start
+            while cursor < line.endIndex, [0x20, 0x09, 0x0A, 0x0D].contains(line[cursor]) {
+                cursor = line.index(after: cursor)
+            }
+            return cursor
+        }
+        while index < line.endIndex {
+            switch line[index] {
+            case quote:
+                guard let end = stringEnd(from: index) else { return nil }
+                let afterString = skipSpaces(from: line.index(after: end))
+                // A key of the line's own object, followed by its value.
+                if depth == 1, afterString < line.endIndex, line[afterString] == UInt8(ascii: ":"),
+                   line[line.index(after: index)..<end].elementsEqual("type".utf8) {
+                    let valueStart = skipSpaces(from: line.index(after: afterString))
+                    guard valueStart < line.endIndex, line[valueStart] == quote, let valueEnd = stringEnd(from: valueStart) else { return nil }
+                    return Data(line[line.index(after: valueStart)..<valueEnd])
+                }
+                index = line.index(after: end)
+                continue
+            case UInt8(ascii: "{"), UInt8(ascii: "["):
+                depth += 1
+            case UInt8(ascii: "}"), UInt8(ascii: "]"):
+                depth -= 1
+            default:
+                break
+            }
+            index = line.index(after: index)
+        }
+        return nil
     }
 
     /// Subfolders named by exactly `digits` digits, newest (largest name) first.

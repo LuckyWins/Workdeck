@@ -143,11 +143,39 @@ import Foundation
         #expect(AgentWordsReader.mightBeClaudeAssistant(Data(assistant(1, blocks: [text("x")]).utf8)))
         let codexUser = Data(#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#.utf8)
         #expect(!AgentWordsReader.mightBeCodexAnswer(codexUser))
-        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type":"task_complete"}}"#.utf8)))
-        let mentions = Data(#"{"payload":{"type":"message","role":"user","content":"say \"role\":\"assistant\" and \"type\":\"task_complete\""}}"#.utf8)
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"type":"event_msg","payload":{"type":"task_complete"}}"#.utf8)))
+        let mentions = Data(#"{"type":"response_item","payload":{"type":"message","role":"user","content":"say \"role\":\"assistant\" and \"type\":\"task_complete\""}}"#.utf8)
         #expect(!AgentWordsReader.mightBeCodexAnswer(mentions))
-        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type":"message","role":"assistant"}}"#.utf8)))
-        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type": "message", "role": "assistant"}}"#.utf8)))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"type":"response_item","payload":{"type":"message","role":"assistant"}}"#.utf8)))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"type": "response_item", "payload": {"type": "message", "role": "assistant"}}"#.utf8)))
+    }
+
+    @Test func theCodexPrefilterReadsOnlyTheLinesOwnType() {
+        // As Codex writes them now: `timestamp`, `ordinal`, `type`, `payload`, `metadata`.
+        let answer = #"{"timestamp":"2026-12-15T10:00:00.000Z","ordinal":7,"type":"response_item","payload":{"type":"message","role":"assistant","content":[]},"metadata":{}}"#
+        let done = #"{"timestamp":"2026-12-15T10:00:01.000Z","ordinal":8,"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"ok"}}"#
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(answer.utf8)))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(done.utf8)))
+        // Another key order: the own `type` after `payload`, whose nested `type`s do not count.
+        let reordered = #"{"payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"a \"type\":\"x\" {"}]},"timestamp":"2026-12-15T10:00:00Z","type":"response_item"}"#
+        #expect(AgentWordsReader.topLevelType(of: Data(reordered.utf8)) == Data("response_item".utf8))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(reordered.utf8)))
+        // A compaction: its history holds the user's messages and whole assistant messages, unescaped.
+        let compacted = #"{"timestamp":"2026-12-15T10:00:02.000Z","ordinal":9,"type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"my prompt"}]},{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]},{"type":"event_msg","payload":{"type":"task_complete"}}]}}"#
+        #expect(!AgentWordsReader.mightBeCodexAnswer(Data(compacted.utf8)))
+        #expect(AgentWordsReader.topLevelType(of: Data(compacted.utf8)) == Data("compacted".utf8))
+        // No own `type`, a value that is not a string, a cut line.
+        #expect(AgentWordsReader.topLevelType(of: Data(#"{"payload":{"type":"task_complete"}}"#.utf8)) == nil)
+        #expect(AgentWordsReader.topLevelType(of: Data(#"{"type":7,"payload":{"type":"message"}}"#.utf8)) == nil)
+        #expect(AgentWordsReader.topLevelType(of: Data(#"{"timestamp":"2026-12-15T10:00:0"#.utf8)) == nil)
+        #expect(AgentWordsReader.topLevelType(of: Data(#"{"kind":"type","type":"event_msg"}"#.utf8)) == Data("event_msg".utf8))
+    }
+
+    @Test func aCompactedLineIsNotTakenForTheTurnsWords() throws {
+        let compacted = #"{"timestamp":"\#(stamp(2))","type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"from the history"}]}]}}"#
+        let answer = json(["timestamp": stamp(1), "type": "response_item", "payload": ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": "the turn's answer"]]]])
+        let url = try write([answer, compacted])
+        #expect(AgentWordsReader.codexWords(in: url, turnEnds: [at(3)])[at(3)]?.text == "the turn's answer")
     }
 
     @Test func idsOutsideASCIIAreUnsafe() {

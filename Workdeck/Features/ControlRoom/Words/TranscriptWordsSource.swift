@@ -55,9 +55,10 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
         }
     }
 
+    /// Only title lines are decoded: the head's first prompt, which `TranscriptPeek.peek` decodes for its `cwd`, never is.
     @concurrent
     private static func peekTitle(_ file: URL) async -> String? {
-        TranscriptPeek.peek(file).title
+        TranscriptPeek.title(file)
     }
 }
 
