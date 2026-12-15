@@ -22,11 +22,17 @@ nonisolated enum LaunchKind: String, Equatable, Sendable {
 /// The app's activation policy, behind a protocol so the presence can be tested.
 protocol ActivationPolicySetting {
     func set(_ policy: NSApplication.ActivationPolicy)
+    /// Brings the app forward; after `.regular`, so the window is not left behind other apps.
+    func activate()
 }
 
 struct SystemActivationPolicy: ActivationPolicySetting {
     func set(_ policy: NSApplication.ActivationPolicy) {
         NSApp.setActivationPolicy(policy)
+    }
+
+    func activate() {
+        NSApp.activate()
     }
 }
 
@@ -44,6 +50,7 @@ final class ControlRoomPresence {
     /// The controller's `onOpenChange`.
     func windowOpenChanged(_ isOpen: Bool) {
         policy.set(isOpen ? .regular : .accessory)
+        if isOpen { policy.activate() }
     }
 
     func shouldOpenAtLaunch(_ kind: LaunchKind) -> Bool {

@@ -6,7 +6,9 @@ import Testing
 @MainActor
 final class FakeActivationPolicy: ActivationPolicySetting {
     var policies: [NSApplication.ActivationPolicy] = []
-    func set(_ policy: NSApplication.ActivationPolicy) { policies.append(policy) }
+    var calls: [String] = []
+    func set(_ policy: NSApplication.ActivationPolicy) { policies.append(policy); calls.append("\(policy.rawValue)") }
+    func activate() { calls.append("activate") }
 }
 
 @MainActor
@@ -65,6 +67,13 @@ struct AppPresenceTests {
         presence.windowOpenChanged(true)
         presence.windowOpenChanged(false)
         #expect(policy.policies == [.regular, .accessory])
+    }
+
+    @Test func openingActivatesAfterTheDockPolicy() {
+        let (presence, policy) = presence()
+        presence.windowOpenChanged(true)
+        presence.windowOpenChanged(false)
+        #expect(policy.calls == ["\(NSApplication.ActivationPolicy.regular.rawValue)", "activate", "\(NSApplication.ActivationPolicy.accessory.rawValue)"])
     }
 
     @Test func anOpenBeforeTheMenuBarIsReadyRunsLater() {
