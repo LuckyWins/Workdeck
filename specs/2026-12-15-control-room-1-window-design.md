@@ -61,10 +61,10 @@ In part 1 the feed also takes the middle of the window, where part 2 puts the te
 - **Everyone** shows every chat's messages, each with its avatar and title; a chat picked on the left shows only its own.
 - **Messages, oldest at the top, newest at the bottom; the view follows the bottom unless scrolled up:**
   - **The agent's words** when a turn ends (`Stop`): the last text the agent wrote in that turn (§6).
-  - **What it needs from you** (a permission prompt, `PermissionRequest`, or an idle prompt): the request the hook already summarizes (the tool and its description, e.g. "Bash · Run the tests") and, when the agent asked a question in text, its last words.
+  - **What it needs from you** (a permission prompt or `PermissionRequest`; not the idle prompt Claude Code sends a minute after a finished turn, which the notch treats as idle too — amended 2026-12-15): the request the hook already summarizes (the tool and its description, e.g. "Bash · Run the tests") and, when the agent asked a question in text, its last words.
   - **The steps in between, one line per turn:** "N steps · <the latest step> · +A −R in F files", expandable to the turn's steps (the hook's action summaries, edited files with their counts, subagents started).
   - **You** when a new prompt starts a turn (`UserPromptSubmit`): a marker only, never the prompt's text.
-  - **System lines:** finished (with the turn's duration), interrupted, failed (`StopFailure`), compacting; in Everyone also the limit alerts (80 %, 95 %, reset). *(My call: limits concern every chat of an account, so only Everyone shows them.)*
+  - **System lines:** finished (with the turn's duration; drawn as the footer of the turn's words when they follow them), interrupted, failed (`StopFailure`), compacting; in Everyone also the limit alerts (80 %, 95 %, reset). *(My call: limits concern every chat of an account, so only Everyone shows them.)*
 - **Long words:** up to six lines, the rest behind a click. Markdown shows as plain text. *(My call.)*
 - **A filter "Needs you":** only chats waiting for you and their requests.
 - **History: the last 7 days (the user, 2026-12-15: "at least a couple of days; until midnight is odd — in the morning yesterday's work is gone"; 7 days is my call, the files are small).** Day headers (Today, Yesterday, the weekday and date) separate the days; the window opens on the bottom and loads earlier days as the user scrolls up.
