@@ -292,6 +292,13 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
 
+### 2026-12-15 — build of `0ae0532`, macOS 27.0.1, MacBook Pro — the user at the Mac
+
+| # | Result | Notes |
+|---|---|---|
+| G1 | ✅ Pass | Every switch flipped from `/settings` showed in the open Settings window. |
+| G2–G8 | ⏳ Not run | Deferred to a later session. |
+
 ### 2026-12-14 — build of `6db013a`, macOS 27.0.1, MacBook Pro — the user at the Mac, Terminal.app, Run Terminal chats in tmux on
 
 | # | Result | Notes |
