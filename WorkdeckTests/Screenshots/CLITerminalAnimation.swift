@@ -1,0 +1,257 @@
+import Foundation
+@testable import Workdeck
+
+/// The landing tour's CLI tab (landing CLI scene spec §4): `workdeck` over SSH on made-up data. Every frame of the
+/// view is the command's own (`InteractiveModel.lines`), each beat's state made from the one before by its own key
+/// handling (`InteractiveModel.handle`). Around it the shell, Claude Code in Workdeck's tmux and the dropped connection
+/// are drawn, as the alert scene draws Claude Code. The view draws inline under the shell's lines, as the real one does,
+/// in the rows they leave.
+struct CLITerminalAnimation {
+    static let columns = 80
+    static let rows = 24
+    /// Monday 2026-12-14 10:00 UTC.
+    static let now = Date(timeIntervalSince1970: 1_797_242_400)
+    /// UTC, so the time zone `make screenshots` runs in changes no frame.
+    static let calendar: Calendar = {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }()
+    /// A working session's mark, `✻`: one of the frames the view's tick cycles through.
+    static let spinnerFrame = 4
+    /// Typing's frames a second: about a character a frame.
+    static let typingRate: Double = 20
+
+    static let phases: [ScenePhase] = [
+        .hold("local", 0.7),
+        .transition("ssh", 1.0, rate: typingRate),
+        .transition("workdeck", 0.6, rate: typingRate),
+        .hold("home", 1.5),
+        // A key a beat (`firstVisit`): `/`, ⏎ on /chats, ↓ past orbit-app's header to its chat, → for its actions,
+        // ⏎ on Continue with…, then ⏎ on its own account continues it.
+        .hold("menu", 0.6), .hold("chats", 0.6), .hold("header", 0.35), .hold("chat", 0.7), .hold("actions", 0.8),
+        .hold("picker", 0.8),
+        .hold("claude", 1.3),
+        .hold("drop", 1.0),
+        .transition("reconnect", 1.3, rate: typingRate),
+        // `secondVisit`: Home as it opens, ↑ to the chat's live session, then ⏎ attaches to it.
+        .hold("home2", 0.6), .hold("live", 0.8),
+        .hold("attach", 1.3),
+        .hold("end", 0.3),
+    ]
+
+    // MARK: The view's beats
+
+    /// One run of the view in the scene: the state each of its phases shows, each made from the one before by a key,
+    /// and what its last key asked the loop to do, which the scene shows in the view's place.
+    struct Visit: Sendable {
+        /// The shell's lines above the view; it draws in the rows they leave.
+        let shell: [TerminalScreenLine]
+        private(set) var states: [String: InteractiveState] = [:]
+        /// What the keys before the last asked for: nothing, as the scene shows only the last key's effect.
+        private(set) var effectsBefore: [InteractiveEffect] = []
+        /// What the last key asked for.
+        private(set) var effects: [InteractiveEffect] = []
+
+        var viewHeight: Int {
+            CLITerminalAnimation.rows - shell.count
+        }
+
+        init(data: InteractiveData, shell: [TerminalScreenLine], opens phase: String, keys: [(TerminalKey, String)],
+             last: TerminalKey) {
+            self.shell = shell
+            // As the loop starts: the data read, the terminal's size and the clock set.
+            var state = InteractiveModel.initialState(data)
+            state.now = CLITerminalAnimation.now
+            state.viewHeight = CLITerminalAnimation.rows - shell.count
+            state.viewWidth = CLITerminalAnimation.columns
+            state.spinnerFrame = CLITerminalAnimation.spinnerFrame
+            states[phase] = state
+            for (key, phase) in keys {
+                effectsBefore += InteractiveModel.handle(key, &state, now: CLITerminalAnimation.now)
+                states[phase] = state
+            }
+            effects = InteractiveModel.handle(last, &state, now: CLITerminalAnimation.now)
+        }
+    }
+
+    /// From Home to orbit-app's chat in Chats and its actions; the last ⏎ continues it with its owner in Workdeck's
+    /// tmux (`.continueChat`), which the scene shows as Claude Code at work in the chat.
+    static let firstVisit = Visit(
+        data: data(afterReconnect: false),
+        shell: [.text(localPrompt + ssh), .text(remotePrompt + workdeck)],
+        opens: "home",
+        keys: [(.character("/"), "menu"), (.enter, "chats"), (.down, "header"), (.down, "chat"), (.right, "actions"),
+               (.enter, "picker")],
+        last: .enter
+    )
+
+    /// After the connection dropped: Home with the chat still running in Workdeck's tmux, ↑ to it; the last ⏎ attaches
+    /// to it (`.attach`), which the scene shows as the chat's pane again.
+    static let secondVisit = Visit(
+        data: data(afterReconnect: true),
+        shell: dropped + [.text(localPrompt + ssh), .text(remotePrompt + workdeck)],
+        opens: "home2",
+        keys: [(.up, "live")],
+        last: .enter
+    )
+
+    /// The view's state at `phase`; `nil` where the shell or Claude Code shows.
+    static func viewState(_ phase: String) -> InteractiveState? {
+        firstVisit.states[phase] ?? secondVisit.states[phase]
+    }
+
+    // MARK: Frames
+
+    static let localTitle = "dev — zsh"
+    static let remoteTitle = "dev — ssh mac-mini"
+    private static let localPrompt = "dev@macbook ~ % "
+    private static let remotePrompt = "dev@mac-mini ~ % "
+    private static let caret = "█"
+    private static let ssh = "ssh mac-mini"
+    private static let workdeck = "workdeck"
+
+    private static let dropped: [TerminalScreenLine] = [
+        .text("client_loop: send disconnect: Broken pipe"),
+        .text("Connection to mac-mini closed."),
+    ]
+
+    /// Claude Code in the chat, in Workdeck's tmux (no status bar): at work when the connection drops.
+    private static let working: [TerminalScreenLine] = [
+        .agent("Picking up where we left off: the renderer still redraws every frame."),
+        .agent("Batching the draw calls in OrbitRenderer.swift."),
+        .agent("Running the orbit renderer's tests…"),
+    ]
+
+    /// The same pane attached again: the work done, Claude Code's prompt empty.
+    private static let finished: [TerminalScreenLine] = [
+        .agent("Done. The orbit renderer now batches draw calls; all 48 tests pass."),
+        .text(""),
+        .text("> " + caret),
+    ]
+
+    private static let localScreen = TerminalScreen(title: localTitle, lines: [.text(localPrompt + caret)])
+
+    static func screen(at frame: SceneFrame) -> TerminalScreen {
+        for visit in [firstVisit, secondVisit] {
+            guard let state = visit.states[frame.phase] else { continue }
+            let lines = InteractiveModel.lines(state, width: columns, height: visit.viewHeight, now: now, calendar: calendar)
+            return TerminalScreen(title: remoteTitle, lines: visit.shell + lines.map(TerminalScreenLine.styled))
+        }
+        let progress = frame.progress
+        switch frame.phase {
+        case "local", "end":
+            // The end repeats the first frame, so the loop's seam holds.
+            return localScreen
+        case "ssh":
+            // Typed, a pause, ⏎: the remote prompt.
+            guard progress >= 0.75 else {
+                return TerminalScreen(title: localTitle, lines: [.text(localPrompt + typed(ssh, progress, from: 0, to: 0.6) + caret)])
+            }
+            return TerminalScreen(title: remoteTitle, lines: [.text(localPrompt + ssh), .text(remotePrompt + caret)])
+        case "workdeck":
+            return TerminalScreen(title: remoteTitle, lines: [
+                .text(localPrompt + ssh), .text(remotePrompt + typed(workdeck, progress, from: 0, to: 0.7) + caret),
+            ])
+        case "claude":
+            return TerminalScreen(title: remoteTitle, lines: working)
+        case "drop":
+            return TerminalScreen(title: localTitle, lines: dropped + [.text(localPrompt + caret)])
+        case "reconnect":
+            guard progress >= 0.4 else {
+                return TerminalScreen(title: localTitle, lines: dropped + [.text(localPrompt + typed(ssh, progress, from: 0, to: 0.3) + caret)])
+            }
+            return TerminalScreen(title: remoteTitle, lines: dropped + [
+                .text(localPrompt + ssh), .text(remotePrompt + typed(workdeck, progress, from: 0.5, to: 0.8) + caret),
+            ])
+        case "attach":
+            return TerminalScreen(title: remoteTitle, lines: working + finished)
+        default:
+            preconditionFailure("CLITerminalAnimation has no screen for the phase \(frame.phase)")
+        }
+    }
+
+    /// The first characters of `text` typed between `start` and `end` of a phase's progress, evenly.
+    private static func typed(_ text: String, _ progress: Double, from start: Double, to end: Double) -> String {
+        let share = min(1, max(0, (progress - start) / (end - start)))
+        return String(text.prefix(Int(share * Double(text.count) + 1e-9)))
+    }
+
+    // MARK: Data
+
+    private static let home = URL(filePath: "/Users/dev")
+    private static let instances = [ClaudeInstance.main(home: home), ClaudeInstance.extra(named: "personal", home: home)]
+
+    /// orbit-app's "Fix the orbit renderer", owned by main: the chat the scene continues.
+    private static let orbitChat = "3f6c1a2e-8b4d-4c7a-9e15-6d2b0a7f4c81"
+    private static let apiChat = "9a4e2c71-5b3f-4d8e-a0c6-1e7f3b9d2a54"
+    private static let siteChat = "c2d81f4a-7e6b-4a39-b5d0-8f1c3e6a9b27"
+
+    private static let limits = [
+        CLILimitsBlock(name: "main", age: 120, windows: [
+            UsageWindow(kind: .fiveHour, usedPercent: 62, resetsAt: now.addingTimeInterval(80 * 60)),
+            UsageWindow(kind: .sevenDay, usedPercent: 41, resetsAt: now.addingTimeInterval(3 * 86_400)),
+        ]),
+        CLILimitsBlock(name: "personal", age: 300, windows: [
+            UsageWindow(kind: .fiveHour, usedPercent: 12, resetsAt: now.addingTimeInterval(185 * 60)),
+            UsageWindow(kind: .sevenDay, usedPercent: 8, resetsAt: now.addingTimeInterval(5 * 86_400)),
+        ]),
+    ]
+
+    /// What the view reads on mac-mini: workdeck-site waiting and api-server working, both accounts' limits, the chats
+    /// newest first. After the connection dropped, orbit-app's chat runs too, in Workdeck's tmux, its transcript the
+    /// newest.
+    static func data(afterReconnect: Bool) -> InteractiveData {
+        // The notch's order: waiting first, then working by the newest start.
+        var sessions = [
+            session(siteChat, project: "workdeck-site", status: .waiting, minutesAgo: 20, instance: "personal"),
+            session(apiChat, project: "api-server", status: .working, minutesAgo: 1, action: "Edit RateLimiter.swift"),
+        ]
+        let chats = [
+            chat(apiChat, "Add rate limiting", project: "api-server", age: 30),
+            chat(orbitChat, "Fix the orbit renderer", project: "orbit-app", age: afterReconnect ? 10 : 8 * 60),
+            chat(siteChat, "Tighten the hero copy", project: "workdeck-site", owner: "personal", age: 20 * 60),
+            chat("e7b5d93c-2a1f-4e68-8c4b-0d9a6f3e1b72", "Speed up planet tests", project: "orbit-app", owner: "personal",
+                 age: 3 * 3600),
+            chat("58f0a3b6-9d2e-4c17-b8a5-3e6d1c0f7a49", "Tune the letter weights", project: "wordle-bot", age: 26 * 3600),
+        ].sorted { $0.modifiedAt > $1.modifiedAt }
+        var tmuxSessions: [TmuxSession] = []
+        var parentPIDs: [Int32: Int32] = [:]
+        if afterReconnect {
+            // `claude` under the login shell that Workdeck's tmux session for the chat runs, matched by process
+            // (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`).
+            var orbit = session(orbitChat, project: "orbit-app", status: .working, minutesAgo: 4, action: "Run the renderer's tests")
+            orbit.pid = 4242
+            sessions.append(orbit)
+            parentPIDs[4242] = 4241
+            tmuxSessions = [TmuxSession(name: orbitChat, panePID: 4241)]
+        }
+        return InteractiveData(
+            macName: "mac-mini", home: home, instances: instances, chats: chats, sessions: sessions, limits: limits,
+            tmux: URL(filePath: "/opt/homebrew/bin/tmux"), tmuxSessions: tmuxSessions, parentPIDs: parentPIDs, isSSH: true
+        )
+    }
+
+    private static func session(_ id: String, project: String, status: SessionStatus, minutesAgo: Double,
+                                instance: String? = nil, action: String? = nil) -> ClaudeSession {
+        let since = now.addingTimeInterval(-minutesAgo * 60)
+        var session = ClaudeSession(id: id, cwd: "/Users/dev/Projects/" + project, status: status, since: since, lastEventAt: since)
+        session.instance = instance
+        session.action = action
+        return session
+    }
+
+    private static func chat(_ id: String, _ title: String, project: String, owner: String = "main",
+                             age: TimeInterval) -> ChatSummary {
+        ChatSummary(
+            id: id,
+            owner: owner,
+            projectDirectoryName: "-Users-dev-Projects-" + project,
+            cwd: "/Users/dev/Projects/" + project,
+            title: title,
+            modifiedAt: now.addingTimeInterval(-age),
+            size: 1,
+            projectExists: true
+        )
+    }
+}
