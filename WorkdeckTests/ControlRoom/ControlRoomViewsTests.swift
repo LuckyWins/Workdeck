@@ -44,7 +44,7 @@ struct ControlRoomViewsTests {
         func height(_ count: Int, expanded: Bool = false) -> CGFloat {
             let text = lines.prefix(count).joined(separator: "\n")
             let view = ControlRoomWordsText(plain: text, isExpanded: expanded).frame(width: 300)
-            return ImageRenderer(content: view).nsImage?.size.height ?? 0
+            return ControlRoomHosting.height(of: view)
         }
         #expect(ControlRoomText.collapsedLines == 6)
         #expect(height(20) == height(6))
@@ -60,7 +60,7 @@ struct ControlRoomViewsTests {
         // The bubble's two measures, taken here as it takes them: the text cut and whole.
         func isCut(_ count: Int) -> Bool {
             func height(expanded: Bool) -> CGFloat {
-                ImageRenderer(content: ControlRoomWordsText(plain: lines(count), isExpanded: expanded).frame(width: 300)).nsImage?.size.height ?? 0
+                ControlRoomHosting.height(of: ControlRoomWordsText(plain: lines(count), isExpanded: expanded).frame(width: 300))
             }
             return ControlRoomWords.isCut(collapsedHeight: height(expanded: false), fullHeight: height(expanded: true))
         }
@@ -635,12 +635,17 @@ enum ControlRoomHosting {
         return URL(filePath: path, directoryHint: .isDirectory)
     }
 
+    /// The height `view` lays out to, without drawing it.
+    static func height(of view: some View) -> CGFloat {
+        NSHostingView(rootView: view).fittingSize.height
+    }
+
     /// Shows the view in a window, draws it with its title bar and toolbar, and closes the window (callers poll for
-    /// what closing ends). `update` runs once `isShown` holds (polled, at most 5 s); `settle` is how long the view is
-    /// given after it to draw for a look.
+    /// what closing ends). `update` runs once `isShown` holds (polled, at most 5 s). For a look (`render`), `settle` is
+    /// how long the view is given after it to draw, and the sidebar's glass is drawn too.
     static func draw(
         _ view: some View, size: CGSize = CGSize(width: 900, height: 600), dark: Bool = false, settle: Duration = .zero,
-        until isShown: () -> Bool = { true }, update: () async -> Void = {}
+        forALook: Bool = false, until isShown: () -> Bool = { true }, update: () async -> Void = {}
     ) async throws -> NSBitmapImageRep {
         let shown = open(view, size: size, dark: dark)
         defer {
@@ -656,7 +661,9 @@ enum ControlRoomHosting {
         let frameView = shown.host.superview ?? shown.host
         guard let rep = frameView.bitmapImageRepForCachingDisplay(in: frameView.bounds) else { throw RenderFailure() }
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
-        drawGlassContent(of: frameView, into: rep, appearance: shown.window.appearance)
+        if forALook {
+            drawGlassContent(of: frameView, into: rep, appearance: shown.window.appearance)
+        }
         return rep
     }
 
@@ -694,7 +701,7 @@ enum ControlRoomHosting {
         if ScreenshotRenderer.isEnabled {
             ActiveAppearance.install()
         }
-        let rep = try await draw(view, size: size, dark: dark, settle: .seconds(1), update: update)
+        let rep = try await draw(view, size: size, dark: dark, settle: .seconds(1), forALook: true, update: update)
         guard let png = rep.representation(using: .png, properties: [:]) else { throw RenderFailure() }
         try png.write(to: url)
     }
