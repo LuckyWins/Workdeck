@@ -5,9 +5,9 @@ import Carbon.HIToolbox
 nonisolated enum LaunchKind: String, Equatable, Sendable {
     /// Started as a login item: nothing opens.
     case login
-    /// Started by the user (Spotlight, Finder, Dock): Control Room opens.
+    /// Started with a flag other than login: Control Room opens.
     case byHand
-    /// macOS gave no flag that tells which: nothing opens.
+    /// macOS gave no flag: Spotlight, Finder and `open` launch this way; the window opens.
     case unknown
 
     /// Reads `keyAEPropData` of the launch event. Only a login flag and a different, present flag are told apart; an
@@ -37,7 +37,7 @@ struct SystemActivationPolicy: ActivationPolicySetting {
 }
 
 /// Workdeck shows in the Dock and ⌘Tab while Control Room is open and goes back to the menu bar when it closes; it
-/// opens the window when the app is reopened or started by hand (control room spec §3).
+/// opens the window when the app is reopened or started any way but as a login item (spec §12.1).
 final class ControlRoomPresence {
     private let policy: any ActivationPolicySetting
     private let openWindow: () -> Void
@@ -54,7 +54,7 @@ final class ControlRoomPresence {
     }
 
     func shouldOpenAtLaunch(_ kind: LaunchKind) -> Bool {
-        kind == .byHand
+        kind != .login
     }
 
     func launched(_ kind: LaunchKind) {

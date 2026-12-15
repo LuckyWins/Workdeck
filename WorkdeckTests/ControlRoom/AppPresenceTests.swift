@@ -37,9 +37,9 @@ struct AppPresenceTests {
         #expect(opened == 0)
     }
 
-    /// A launch event carrying a flag other than the login item's is taken as by hand. A launch from Spotlight or Finder
-    /// usually carries no flag at all and logs `unknown`, which opens nothing: the rule for it is decided after the
-    /// manual pass (`docs/testing.md` CR4, CR5).
+    /// A launch event carrying a flag other than the login item's is taken as by hand. Spotlight (through
+    /// CoreServicesUIAgent) and `open` launch with no flag and log `unknown` (manual pass, 2026-12-15), which opens the
+    /// window too.
     @Test func aLaunchWithAFlagOtherThanLoginOpensTheWindow() {
         let kind = LaunchKind.detect(event: event(flag: OSType(keyAELaunchedAsServiceItem)))
         #expect(kind == .byHand)
@@ -49,13 +49,13 @@ struct AppPresenceTests {
         #expect(opened == 1)
     }
 
-    @Test func anUnknownLaunchOpensNothing() {
+    @Test func anUnknownLaunchOpensTheWindow() {
         #expect(LaunchKind.detect(event: event(flag: nil)) == .unknown)
         #expect(LaunchKind.detect(event: nil) == .unknown)
         var opened = 0
         let (presence, _) = presence { opened += 1 }
         presence.launched(.unknown)
-        #expect(opened == 0)
+        #expect(opened == 1)
     }
 
     @Test func reopenOpensTheWindow() {
