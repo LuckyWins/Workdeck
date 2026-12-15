@@ -139,7 +139,7 @@ struct ControlRoomMessage: View {
                 you(chat, at: at)
             case let .steps(chat, steps, _, _):
                 ControlRoomStepsLine(steps: steps, label: showsChat ? chatLabel(chat) : nil)
-            case let .needsYou(chat, request, key, answered):
+            case let .needsYou(chat, request, key, _, answered):
                 leading(chat, at: key.end) {
                     ControlRoomNeedsYou(request: request, words: controller.words(for: key), answered: answered)
                 } footer: {

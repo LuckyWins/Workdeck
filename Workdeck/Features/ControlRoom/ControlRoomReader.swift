@@ -63,7 +63,7 @@ final class ControlRoomReader {
         }
         for item in items {
             switch item {
-            case let .words(_, key), let .needsYou(_, _, key, _): wanted[key.sessionID, default: []].append(key)
+            case let .words(_, key), let .needsYou(_, _, key, _, _): wanted[key.sessionID, default: []].append(key)
             case .you, .steps, .system, .day: break
             }
         }

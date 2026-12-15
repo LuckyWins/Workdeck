@@ -537,7 +537,7 @@ struct ControlRoomControllerTests {
         #expect(!controller.items.contains { if case .needsYou = $0 { true } else { false } })
         controller.filter.needsYouOnly = true
         await controller.settle()
-        let requests = controller.items.compactMap { if case let .needsYou(_, request, _, false) = $0 { request } else { nil } }
+        let requests = controller.items.compactMap { if case let .needsYou(_, request, _, _, false) = $0 { request } else { nil } }
         #expect(requests == ["Bash · Run the migration"])
     }
 

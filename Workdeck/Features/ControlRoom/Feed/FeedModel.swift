@@ -14,9 +14,27 @@ nonisolated struct TurnKey: Hashable, Sendable {
     let end: Date
 }
 
+/// What a step did, for its icon.
+nonisolated enum FeedStepKind: Hashable, Sendable {
+    case command, edit, read, web, subagent, other
+
+    /// `nil` is a subagent's start.
+    init(tool: String?) {
+        switch tool {
+        case nil: self = .subagent
+        case "Bash", "BashOutput", "KillShell", "shell", "exec_command", "local_shell", "shell_command": self = .command
+        case "Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch": self = .edit
+        case "Read", "Grep", "Glob", "LS": self = .read
+        case "WebFetch", "WebSearch", "web_search": self = .web
+        default: self = .other
+        }
+    }
+}
+
 /// One step of a turn: the hook's action summary, the edited files' names with their counts, or a subagent's name.
 nonisolated struct FeedStep: Hashable, Sendable {
     let summary: String
+    let kind: FeedStepKind
     let files: [String]
     let added: Int?
     let removed: Int?
@@ -37,7 +55,7 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
     /// `since`: the group's first step, which names it while the turn adds steps; `at`: its latest, where it sorts.
     case steps(FeedChat, steps: [FeedStep], since: Date, at: Date)
     case words(FeedChat, key: TurnKey)
-    case needsYou(FeedChat, request: String, key: TurnKey, answered: Bool)
+    case needsYou(FeedChat, request: String, key: TurnKey, call: String?, answered: Bool)
     case system(FeedChat?, FeedSystemLine, at: Date)
     case day(Date)
 
@@ -46,7 +64,7 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
         case let .you(chat, at): "you-\(chat.sessionID)-\(at.timeIntervalSince1970)"
         case let .steps(chat, _, since, _): "steps-\(chat.sessionID)-\(since.timeIntervalSince1970)"
         case let .words(_, key): "words-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
-        case let .needsYou(_, _, key, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
+        case let .needsYou(_, _, key, _, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .system(chat, line, at): "system-\(chat?.sessionID ?? "all")-\(line)-\(at.timeIntervalSince1970)"
         case let .day(date): "day-\(date.timeIntervalSince1970)"
         }

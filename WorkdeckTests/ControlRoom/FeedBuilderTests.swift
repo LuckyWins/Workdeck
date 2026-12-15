@@ -65,22 +65,95 @@ struct FeedBuilderTests {
         #expect(ids.count == 2 && Set(ids).count == 2)
     }
 
+    private func pre(_ seconds: TimeInterval, _ tool: String, _ id: String, agent: String? = nil) -> HookEvent {
+        event(.preToolUse, seconds) { $0.tool = tool; $0.action = tool; $0.toolUseID = id; $0.agentID = agent }
+    }
+    private func stepLists(_ items: [FeedItem]) -> [[FeedStep]] {
+        items.compactMap { if case let .steps(_, steps, _, _) = $0 { steps } else { nil } }
+    }
+    private func calls(_ items: [FeedItem]) -> [String?] {
+        items.compactMap { if case let .needsYou(_, _, _, call, _) = $0 { .some(call) } else { nil } }
+    }
+
+    @Test func stepsCarryTheirKind() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Bash", "a"), pre(2, "Edit", "b"), pre(3, "Grep", "c"), pre(4, "WebFetch", "d"), pre(5, "TodoWrite", "e"),
+            event(.subagentStart, 6) { $0.agentID = "x"; $0.agentType = "Explore" }, event(.stop, 7),
+        ]))
+        #expect(stepLists(items).first?.map(\.kind) == [.command, .edit, .read, .web, .other, .subagent])
+    }
+
+    @Test func theWaitingCallIsNotRepeatedAsAStep() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Read", "a"), event(.postToolUse, 1.5) { $0.toolUseID = "a" },
+            pre(2, "Bash", "b"), event(.permissionRequest, 3),
+        ]))
+        #expect(items.count == 3)
+        #expect(stepLists(items).map { $0.map(\.summary) } == [["Read"]])
+        #expect(calls(items) == ["b"])
+        guard case .you = items[0], case .steps = items[1], case .needsYou = items[2] else { Issue.record("shape \(items)"); return }
+    }
+
+    @Test func aStepsLineWithOnlyTheWaitingCallIsNotShown() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Bash", "b"), event(.notification, 2) { $0.notificationType = "permission_prompt" },
+        ]))
+        #expect(stepLists(items).isEmpty)
+        #expect(calls(items) == ["b"])
+    }
+
+    @Test func aCallThatRunsAfterTheAnswerIsAStepAfterTheCard() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Edit", "b"), event(.notification, 2) { $0.notificationType = "permission_prompt" },
+            event(.postToolUse, 3) { $0.toolUseID = "b"; $0.linesAdded = 3; $0.linesRemoved = 0 }, event(.stop, 4),
+        ]))
+        guard case .you = items[0], case .needsYou = items[1], case let .steps(_, steps, _, _) = items[2] else { Issue.record("shape \(items)"); return }
+        #expect(steps.count == 1 && steps[0].added == 3 && steps[0].kind == .edit)
+    }
+
+    @Test func aDeniedCallNeverBecomesAStep() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Bash", "b"), event(.permissionRequest, 2), event(.stop, 3),
+        ]))
+        #expect(stepLists(items).isEmpty)
+        guard case let .needsYou(_, _, _, call, answered)? = items.first(where: { if case .needsYou = $0 { true } else { false } }) else { Issue.record("no needsYou"); return }
+        #expect(call == "b" && answered)
+    }
+
+    @Test func askUserQuestionIsNeverAStep() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "AskUserQuestion", "q"), event(.permissionRequest, 2),
+            event(.postToolUse, 3) { $0.toolUseID = "q" }, event(.stop, 4),
+        ]))
+        #expect(stepLists(items).isEmpty)
+        #expect(calls(items) == ["q"])
+    }
+
+    @Test func aSubagentsRequestCarriesItsOwnCall() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), pre(1, "Read", "m"), pre(2, "Bash", "s", agent: "x"),
+            event(.permissionRequest, 3) { $0.agentID = "x" },
+        ]))
+        #expect(calls(items) == ["s"])
+        #expect(stepLists(items).map { $0.map(\.summary) } == [["Read"]])
+    }
+
     @Test func aPermissionPromptIsNeedsYouUntilAnswered() {
         let prompt = event(.notification, 2) { $0.notificationType = "permission_prompt" }
         let open = withoutDays(build([event(.userPromptSubmit, 0), event(.preToolUse, 1) { $0.action = "Bash · Run the tests" }, prompt]))
-        guard case let .needsYou(_, request, _, answered) = open.last else { Issue.record("no needsYou"); return }
+        guard case let .needsYou(_, request, _, _, answered) = open.last else { Issue.record("no needsYou"); return }
         #expect(request == "Bash · Run the tests")
         #expect(!answered)
         // Approved: the tool ran and the main agent's PostToolUse came.
         let done = withoutDays(build([event(.userPromptSubmit, 0), prompt, event(.postToolUse, 3)]))
-        guard case let .needsYou(_, _, _, answeredLater) = done.first(where: { if case .needsYou = $0 { true } else { false } }) else { Issue.record("no needsYou"); return }
+        guard case let .needsYou(_, _, _, _, answeredLater) = done.first(where: { if case .needsYou = $0 { true } else { false } }) else { Issue.record("no needsYou"); return }
         #expect(answeredLater)
     }
 
     /// Whether the first request in `events` is answered.
     private func isAnswered(_ events: [HookEvent]) -> Bool? {
         for item in build(events) {
-            if case let .needsYou(_, _, _, answered) = item { return answered }
+            if case let .needsYou(_, _, _, _, answered) = item { return answered }
         }
         return nil
     }
@@ -128,7 +201,7 @@ struct FeedBuilderTests {
             event(.notification, 3) { $0.notificationType = "permission_prompt"; $0.agentID = "A" },
             event(.notification, 4) { $0.notificationType = "permission_prompt"; $0.agentID = "B" },
         ])
-        let requests = items.compactMap { item -> String? in if case let .needsYou(_, request, _, _) = item { request } else { nil } }
+        let requests = items.compactMap { item -> String? in if case let .needsYou(_, request, _, _, _) = item { request } else { nil } }
         #expect(requests == ["Bash · Run the migration", ""])
     }
 
@@ -272,7 +345,7 @@ struct FeedBuilderTests {
             event(.permissionRequest, 3) { $0.action = "Edit x" },
         ], filter: FeedFilter(chat: nil, needsYouOnly: true))
         #expect(items.count == 2)
-        guard case .day = items[0], case let .needsYou(_, request, _, answered) = items[1] else { Issue.record("shape \(items)"); return }
+        guard case .day = items[0], case let .needsYou(_, request, _, _, answered) = items[1] else { Issue.record("shape \(items)"); return }
         #expect(request == "Edit x" && !answered)
     }
 

@@ -368,7 +368,7 @@ nonisolated extension FeedItem {
     /// The chat the item belongs to; `nil` for a day or a limit.
     var chat: FeedChat? {
         switch self {
-        case let .you(chat, _), let .steps(chat, _, _, _), let .words(chat, _), let .needsYou(chat, _, _, _): chat
+        case let .you(chat, _), let .steps(chat, _, _, _), let .words(chat, _), let .needsYou(chat, _, _, _, _): chat
         case let .system(chat, _, _): chat
         case .day: nil
         }

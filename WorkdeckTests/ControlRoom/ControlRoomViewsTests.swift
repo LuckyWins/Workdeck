@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct ControlRoomViewsTests {
     private func step(_ summary: String, files: [String] = [], added: Int? = nil, removed: Int? = nil) -> FeedStep {
-        FeedStep(summary: summary, files: files, added: added, removed: removed)
+        FeedStep(summary: summary, kind: .other, files: files, added: added, removed: removed)
     }
 
     private func row(title: String?, project: String = "api-server") -> ControlRoomChat {

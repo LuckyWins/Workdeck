@@ -126,7 +126,7 @@ nonisolated extension FeedItem {
     var time: Date {
         switch self {
         case let .you(_, at), let .steps(_, _, _, at), let .system(_, _, at): at
-        case let .words(_, key), let .needsYou(_, _, key, _): key.end
+        case let .words(_, key), let .needsYou(_, _, key, _, _): key.end
         case let .day(date): date
         }
     }
