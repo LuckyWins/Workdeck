@@ -308,6 +308,113 @@ struct ClaudeSessionStoreTests {
         let after = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int
         #expect(before == after)
     }
+
+    // MARK: Event tap and archive
+
+    private var archive: URL { ClaudeSessionStore.archiveDirectory(for: directory) }
+
+    private func endedSession(_ session: String, at seconds: TimeInterval = 0) {
+        start(session, at: seconds)
+        writeSessionEvent(hookEvent(.sessionEnd, at: seconds + 1, session: session), to: directory)
+    }
+
+    private func archivedFile(_ session: String) -> URL {
+        HookEventFile.url(for: session, in: archive)
+    }
+
+    private func makeArchivingStore(ownsFiles: Bool = true) -> ClaudeSessionStore {
+        ClaudeSessionStore(directory: directory, liveness: liveness, ownsFiles: ownsFiles, archiveDirectory: archive, clock: { fixedNow })
+    }
+
+    @Test func theTapGetsEveryEventInOrder() {
+        start("s1")
+        writeSessionEvent(hookEvent(.userPromptSubmit, at: 1), to: directory)
+        let store = makeStore()
+        var received: [HookEvent] = []
+        store.onEvents = { received += $0 }
+        store.reload()
+        writeSessionEvent(hookEvent(.stop, at: 2), to: directory)
+        store.reload()
+        store.reload()
+        #expect(received.map(\.name) == [.sessionStart, .userPromptSubmit, .stop])
+    }
+
+    @Test func theTapGetsTheAddedInterrupt() {
+        liveness.startTimes[42] = fixedNow.addingTimeInterval(-60)
+        writeSessionEvent(hookEvent(.sessionStart, at: 0) { $0.pid = 42; $0.cwd = "/p/docs" }, to: directory)
+        writeSessionEvent(hookEvent(.userPromptSubmit, at: 1), to: directory)
+        writeSessionEvent(hookEvent(.preToolUse, at: 2) { $0.action = "Bash sleep 60"; $0.toolUseID = "t1" }, to: directory)
+        let interrupts = FakeInterrupts()
+        interrupts.times["s1"] = fixedNow.addingTimeInterval(3)
+        let store = ClaudeSessionStore(directory: directory, liveness: liveness, interrupts: interrupts, clock: { fixedNow.addingTimeInterval(10) })
+        var received: [HookEvent] = []
+        store.onEvents = { received += $0 }
+        store.reload()
+        #expect(received.last?.name == .interrupt)
+        #expect(received.filter { $0.name == .interrupt }.count == 1)
+    }
+
+    @Test func anEndedSessionsFileMovesToTheArchive() throws {
+        endedSession("s1")
+        let bytes = try Data(contentsOf: HookEventFile.url(for: "s1", in: directory))
+        let store = makeArchivingStore()
+        store.reload()
+        #expect(store.sessions.isEmpty)
+        #expect(!fileExists("s1"))
+        #expect(try Data(contentsOf: archivedFile("s1")) == bytes)
+    }
+
+    @Test func aSecondEndReplacesTheArchivedFile() throws {
+        endedSession("s1")
+        let store = makeArchivingStore()
+        store.reload()
+        endedSession("s1", at: 5)
+        let bytes = try Data(contentsOf: HookEventFile.url(for: "s1", in: directory))
+        store.reload()
+        #expect(try Data(contentsOf: archivedFile("s1")) == bytes)
+    }
+
+    @Test func withoutAnArchiveTheFileIsDeleted() {
+        endedSession("s1")
+        makeStore().reload()
+        #expect(!fileExists("s1"))
+        #expect(!FileManager.default.fileExists(atPath: archive.path))
+    }
+
+    @Test func aStoreNeverReadsItsArchive() throws {
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        writeSessionEvent(hookEvent(.sessionStart, at: 0) { $0.pid = 42; $0.cwd = "/p/old" }, to: archive)
+        liveness.startTimes[42] = fixedNow.addingTimeInterval(-60)
+        let store = makeArchivingStore()
+        var received: [HookEvent] = []
+        store.onEvents = { received += $0 }
+        store.reload()
+        #expect(store.sessions.isEmpty)
+        #expect(received.isEmpty)
+    }
+
+    @Test func expiredArchivesAreRemoved() throws {
+        try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
+        writeSessionEvent(hookEvent(.sessionStart, at: 0, session: "old"), to: archive)
+        writeSessionEvent(hookEvent(.sessionStart, at: 0, session: "new"), to: archive)
+        try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-8 * 86_400)], ofItemAtPath: archivedFile("old").path)
+        try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-6 * 86_400)], ofItemAtPath: archivedFile("new").path)
+        makeArchivingStore().removeExpiredArchives(now: fixedNow)
+        #expect(!FileManager.default.fileExists(atPath: archivedFile("old").path))
+        #expect(FileManager.default.fileExists(atPath: archivedFile("new").path))
+    }
+
+    @Test func theCLIStoreNeverArchives() {
+        endedSession("s1")
+        makeArchivingStore(ownsFiles: false).reload()
+        #expect(fileExists("s1"))
+        #expect(!FileManager.default.fileExists(atPath: archive.path))
+    }
+
+    @Test func theArchiveIsASiblingFolder() {
+        let url = URL(filePath: "/x/Workdeck/sessions-codex")
+        #expect(ClaudeSessionStore.archiveDirectory(for: url).path == "/x/Workdeck/sessions-codex-ended")
+    }
 }
 
 struct SystemProcessLivenessTests {

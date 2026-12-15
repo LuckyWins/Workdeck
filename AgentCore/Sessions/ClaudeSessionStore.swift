@@ -26,6 +26,8 @@ final class ClaudeSessionStore {
     private(set) var now: Date
 
     @ObservationIgnored var onChange: (() -> Void)?
+    /// Gets each batch of raw events in file order as `reload()` reads it, and the interrupt the store adds itself.
+    @ObservationIgnored var onEvents: (([HookEvent]) -> Void)?
     /// Events still held in memory, across sessions.
     var retainedEventCount: Int {
         events.values.reduce(0) { $0 + $1.count }
@@ -44,6 +46,9 @@ final class ClaudeSessionStore {
     @ObservationIgnored private var agentModels: [String: String] = [:]
     @ObservationIgnored private var agentModelMisses: [String: Int] = [:]
     static let maxModelLookups = 30
+    /// How long an ended session's event file stays in the archive.
+    static let archiveLifetime: TimeInterval = 7 * 86_400
+    static let archiveSweepInterval: TimeInterval = 3600
     @ObservationIgnored private var source: (any DispatchSourceFileSystemObject)?
     /// One source per event file: appending to a file does not change its directory.
     @ObservationIgnored private var fileSources: [String: any DispatchSourceFileSystemObject] = [:]
@@ -56,6 +61,9 @@ final class ClaudeSessionStore {
     @ObservationIgnored private let interrupts: (any SessionInterruptSource)?
     /// Whether this store may delete and trim event files; the command line tool's store leaves them alone.
     @ObservationIgnored private let ownsFiles: Bool
+    /// Where an ended session's event file goes instead of being deleted; nil deletes it. Never read back.
+    @ObservationIgnored private let archiveDirectory: URL?
+    @ObservationIgnored private var lastArchiveSweep: Date?
     /// The interrupt last added to each session, so one interrupt is added once.
     @ObservationIgnored private var addedInterrupts: [String: Date] = [:]
 
@@ -68,11 +76,13 @@ final class ClaudeSessionStore {
         oneSessionPerProcess: Bool = true,
         interrupts: (any SessionInterruptSource)? = nil,
         ownsFiles: Bool = true,
+        archiveDirectory: URL? = nil,
         clock: @escaping () -> Date = { Date() }
     ) {
         self.agent = agent
         self.interrupts = interrupts
         self.ownsFiles = ownsFiles
+        self.archiveDirectory = archiveDirectory
         self.oneSessionPerProcess = oneSessionPerProcess
         self.directory = directory
         self.liveness = liveness
@@ -80,6 +90,23 @@ final class ClaudeSessionStore {
         self.keptFileSize = keptFileSize
         self.clock = clock
         now = clock()
+    }
+
+    /// The sibling folder `<name>-ended` that keeps the event files of ended sessions.
+    static func archiveDirectory(for directory: URL) -> URL {
+        directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + "-ended", directoryHint: .isDirectory)
+    }
+
+    /// Deletes archived files last modified more than `archiveLifetime` ago.
+    func removeExpiredArchives(now: Date) {
+        guard let archiveDirectory else { return }
+        let manager = FileManager.default
+        let files = (try? manager.contentsOfDirectory(at: archiveDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+        for file in files where file.pathExtension == "jsonl" {
+            guard let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+                  now.timeIntervalSince(modified) > Self.archiveLifetime else { continue }
+            try? manager.removeItem(at: file)
+        }
     }
 
     func startWatching() {
@@ -105,6 +132,10 @@ final class ClaudeSessionStore {
     /// Reads appended lines, drops ended and dead sessions with their files, and notifies.
     func reload() {
         now = clock()
+        if ownsFiles, archiveDirectory != nil, lastArchiveSweep.map({ now.timeIntervalSince($0) >= Self.archiveSweepInterval }) ?? true {
+            lastArchiveSweep = now
+            removeExpiredArchives(now: now)
+        }
         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
         var present = Set<String>()
         for file in files where file.pathExtension == "jsonl" {
@@ -123,6 +154,9 @@ final class ClaudeSessionStore {
                 settled[id] = nil
             }
             events[id, default: []] += result.events
+            if !result.events.isEmpty {
+                onEvents?(result.events)
+            }
             offsets[id] = result.offset
             watchFile(id, at: file)
         }
@@ -136,7 +170,9 @@ final class ClaudeSessionStore {
             if let time = interruptTime(of: session) {
                 // Claude Code sends no hook when the user interrupts a turn; it ends here as Codex's `Interrupt` does.
                 addedInterrupts[id] = time
-                events[id, default: []].append(HookEvent(time: time, name: .interrupt, sessionID: id))
+                let interrupt = HookEvent(time: time, name: .interrupt, sessionID: id)
+                events[id, default: []].append(interrupt)
+                onEvents?([interrupt])
                 session = currentSession(id)?.withoutStoppedAgents(now: now) ?? session
             }
             session.agent = agent
@@ -257,7 +293,18 @@ final class ClaudeSessionStore {
 
     private func remove(_ id: String) {
         if ownsFiles {
-            try? FileManager.default.removeItem(at: HookEventFile.url(for: id, in: directory))
+            let url = HookEventFile.url(for: id, in: directory)
+            if let archiveDirectory {
+                let manager = FileManager.default
+                let target = HookEventFile.url(for: id, in: archiveDirectory)
+                try? manager.createDirectory(at: archiveDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+                try? manager.removeItem(at: target)
+                if (try? manager.moveItem(at: url, to: target)) == nil {
+                    try? manager.removeItem(at: url)
+                }
+            } else {
+                try? FileManager.default.removeItem(at: url)
+            }
         }
         forget(id)
     }
