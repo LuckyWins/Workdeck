@@ -58,16 +58,19 @@ struct FeedBuilderTests {
     }
 
     @Test func aPostToolUseNeverAddsASecondStep() {
+        // Production shape: PreToolUse carries the tool; PostToolUse carries no tool or action.
         let items = withoutDays(build([
             event(.userPromptSubmit, 0),
-            event(.preToolUse, 1) { $0.action = "Edit a.swift"; $0.tool = "Edit" },
-            event(.postToolUse, 2) { $0.tool = "Edit"; $0.editedFile = "a.swift"; $0.linesAdded = 2; $0.linesRemoved = 1 },
-            event(.postToolUse, 3) { $0.tool = "Bash"; $0.action = "stray" },
-            event(.stop, 4),
+            event(.preToolUse, 1) { $0.action = "Edit a.swift"; $0.tool = "Edit"; $0.toolUseID = "t1" },
+            event(.preToolUse, 2) { $0.action = "Edit b.swift"; $0.tool = "Edit" },
+            event(.postToolUse, 3) { $0.toolUseID = "t1"; $0.editedFile = "a.swift"; $0.linesAdded = 2; $0.linesRemoved = 1 },
+            event(.postToolUse, 4) { $0.editedFile = "b.swift"; $0.linesAdded = 5; $0.linesRemoved = 0 },
+            event(.stop, 5),
         ]))
         guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
-        #expect(steps.count == 1)
+        #expect(steps.count == 2)
         #expect(steps[0].files == ["a.swift"] && steps[0].added == 2 && steps[0].removed == 1)
+        #expect(steps[1].files == ["b.swift"] && steps[1].added == 5)
     }
 
     @Test func twoChatsInterleaveByTime() {
@@ -204,7 +207,7 @@ struct FeedBuilderTests {
             event(.userPromptSubmit, 0) { $0.reason = "SECRET PROMPT" },
             step(1, "Read a.swift"),
             event(.preToolUse, 2) { $0.action = "Edit RateLimiter.swift"; $0.tool = "Edit" },
-            event(.postToolUse, 2.5) { $0.tool = "Edit"; $0.editedFile = "RateLimiter.swift"; $0.linesAdded = 1; $0.linesRemoved = 0 },
+            event(.postToolUse, 2.5) { $0.editedFile = "RateLimiter.swift"; $0.linesAdded = 1; $0.linesRemoved = 0 },
             event(.notification, 3) { $0.notificationType = "permission_prompt"; $0.action = "Bash · Run the tests" },
             event(.stop, 4),
         ], limits: [(fixedNow.addingTimeInterval(5), "80 %")])

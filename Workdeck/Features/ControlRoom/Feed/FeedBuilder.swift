@@ -33,10 +33,13 @@ nonisolated enum FeedBuilder {
         }
         // `sorted` is not stable; the index keeps the generation order for equal times.
         let cutoff = now.addingTimeInterval(-history)
+        var seen = Set<String>()
         var kept = entries.enumerated()
             .filter { $0.element.time >= cutoff }
             .sorted { ($0.element.time, $0.offset) < ($1.element.time, $1.offset) }
             .map(\.element)
+            // Items of one kind, chat and time are duplicates: ids stay unique.
+            .filter { seen.insert($0.item.id).inserted }
         if filter.needsYouOnly {
             kept = kept.filter {
                 if case .needsYou(_, _, _, false) = $0.item { return true }
@@ -60,7 +63,6 @@ nonisolated enum FeedBuilder {
         var out: [Entry] = []
         var steps: [FeedStep] = []
         var stepIndexByTool: [String: Int] = [:]
-        var stepTools: [String?] = []
         var lastStepAt: Date?
         var lastAction: String?
         var turnStart: Date?
@@ -71,7 +73,6 @@ nonisolated enum FeedBuilder {
             }
             steps = []
             stepIndexByTool = [:]
-            stepTools = []
             lastStepAt = nil
         }
 
@@ -90,17 +91,15 @@ nonisolated enum FeedBuilder {
                 if let summary = event.action ?? event.tool {
                     if let id = event.toolUseID { stepIndexByTool[id] = steps.count }
                     steps.append(FeedStep(summary: summary, files: [], added: nil, removed: nil))
-                    stepTools.append(event.tool)
                     lastStepAt = event.time
                 }
             case .postToolUse:
                 guard event.agentID == nil else { break }
-                addCounts(event, to: &steps, tools: stepTools, index: stepIndexByTool)
+                addCounts(event, to: &steps, index: stepIndexByTool)
             case .subagentStart:
                 let name = event.agentDescription ?? event.agentTaskName ?? event.agentType
                 if let name {
                     steps.append(FeedStep(summary: name, files: [], added: nil, removed: nil))
-                    stepTools.append(nil)
                     lastStepAt = event.time
                 }
             case .notification, .permissionRequest:
@@ -142,7 +141,7 @@ nonisolated enum FeedBuilder {
 
     /// A `PostToolUse` adds its counts and files to its call's step, never a step of its own: by the tool call's ID, or
     /// without one the latest step of the same tool that has no counts yet (as `SessionReducer` pairs them).
-    private static func addCounts(_ event: HookEvent, to steps: inout [FeedStep], tools: [String?], index: [String: Int]) {
+    private static func addCounts(_ event: HookEvent, to steps: inout [FeedStep], index: [String: Int]) {
         var files = event.editedFile.map { [$0] } ?? []
         files += event.editedFiles ?? []
         let counts = event.lineCounts
@@ -151,7 +150,7 @@ nonisolated enum FeedBuilder {
         if let id = event.toolUseID, let found = index[id] {
             target = found
         } else {
-            target = steps.indices.last { tools[$0] != nil && tools[$0] == event.tool && steps[$0].added == nil && steps[$0].files.isEmpty }
+            target = steps.indices.last { steps[$0].added == nil && steps[$0].files.isEmpty }
         }
         guard let target else { return }
         let old = steps[target]

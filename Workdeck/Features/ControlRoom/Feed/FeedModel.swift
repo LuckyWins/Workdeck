@@ -43,9 +43,9 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
     var id: String {
         switch self {
         case let .you(chat, at): "you-\(chat.sessionID)-\(at.timeIntervalSince1970)"
-        case let .steps(chat, steps, at): "steps-\(chat.sessionID)-\(at.timeIntervalSince1970)-\(steps.count)"
+        case let .steps(chat, _, at): "steps-\(chat.sessionID)-\(at.timeIntervalSince1970)"
         case let .words(_, key): "words-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
-        case let .needsYou(_, request, key, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)-\(request)"
+        case let .needsYou(_, _, key, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .system(chat, line, at): "system-\(chat?.sessionID ?? "all")-\(line)-\(at.timeIntervalSince1970)"
         case let .day(date): "day-\(date.timeIntervalSince1970)"
         }
