@@ -172,3 +172,20 @@ The user's first pass over the installed build (`docs/testing.md`, CR1–CR13) c
 - **Unit:** the steps rule of §12.3 in the feed builder; the call reader (a Claude Code `tool_use` by ID, `AskUserQuestion`'s questions and options, a `Bash` command, a Codex `function_call`, a missing call, a bounded read); the prompt reader (a string prompt, text blocks with images, a slash command, meta, compact-summary and tool-result lines skipped, Codex `user_message`); privacy tests for the new types; the launch rule (`unknown` and by hand open, login does not).
 - **Manual:** CR4 and CR5 rewritten for the new rule; CR8 shows the question and its options; a new case for the prompt in "You"; a selection case with a non-blue accent.
 - `docs/control-room.md`, `CLAUDE.md` (privacy and the architecture entry), `docs/install.md`'s privacy list, the popover screenshots (`make screenshots`).
+
+### 12.7 The look of artboard 0 (amends §4, §5, §8; the user, 2026-12-16: "the blocks differ from variant 0 of the prototype, the chat and the left column too" → "both, as in 0")
+
+The private design canvas's artboard 0 (with 1F for the one-chat panel) is the reference for the list and the feed. What belongs to later parts stays out: the terminal grid and pane slots (part 2), the message field and capsules that answer (part 3), Macs and runs (part 5). The pick stays gray (§12.2, the user's later decision), not 0's blue.
+
+**The list**
+- **Everyone:** a blue rounded tile with `#`, the name, and under it the newest waiting chat's request as `project: request` (else the newest words' preview, else nothing); the number of chats waiting as a red badge.
+- **A repository:** a small rounded tile in the repository's color with its initial, the name in bold, the number of its chats. The color comes from the name (a fixed palette of system colors other than the status colors, the same name always the same color).
+- **A chat:** indented under its repository, with a 2 pt stripe in the repository's color on its leading edge and rounded trailing corners; the avatar (24 pt) with its status ring; the title, in bold while it waits; under it what it asks while it waits, in orange, else the last words' preview in gray; the time since its last activity on the trailing side (`now`, `4m`, `2h`, `yest.`); the tmux mark stays. The account moves from the row into the feed's header and the row's help tag. *(My calls: time from 1F; the tmux mark kept for part 2.)*
+- **Ended** stays a collapsed section below, rows in the same shape, dimmed.
+
+**The feed**
+- **No avatars.** Each agent message has a line above its bubble: in Everyone `project › title · tag · time`, in a chat `tag · time`. Tags: `finished in 50m` green (the turn's words; the "Finished in" footer goes away), `needs you` orange, `answered` gray. The bubble: radius 14 with a 4 pt bottom-leading corner, 13 pt text, the system fill; orange-tinted with a thin orange border while it waits.
+- **You:** a caption `you → project › title · time` in Everyone, `you · time` in a chat, over the blue bubble (radius 14, 4 pt bottom-trailing corner, at most 85 % wide).
+- **Event rows** instead of centered lines and the "N steps" line (1F's one-chat panel): a monospaced time, a symbol, the text — a turn's steps as one row (its latest step, `· N steps`, `+A −R`) that expands into one row per step with each step's own time and kind symbol; compacting, interrupted, failed, ended and the limit alerts as rows of the same shape. **Everyone** shows the messages (words, needs you, You) and the rows for limits, interrupted and failed; the steps, compacting and ended rows show only in a chat's own feed. *(My call: 0's Everyone shows messages only; interrupted and failed stay because a turn without words would otherwise vanish there.)*
+- Day headers stay.
+- **The header:** a tile (Everyone's `#`; a chat's repository tile with its initial) with the title and a subtitle — Everyone: `N chats · N waiting`; a chat: `project · agent · account · status`. In a chat an `All` capsule returns to Everyone, beside Open. The "Needs you" filter stays in the toolbar.
