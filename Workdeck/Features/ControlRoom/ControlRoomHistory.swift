@@ -12,6 +12,8 @@ nonisolated enum ControlRoomHistory {
             let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
             for file in files where file.pathExtension == "jsonl" {
                 let id = file.deletingPathExtension().lastPathComponent
+                // The window closed meanwhile: what was read is dropped anyway.
+                if Task.isCancelled { return result }
                 guard HookPayloadFilter.isSafeIdentifier(id) else { continue }
                 if let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate, modified < since {
                     continue
@@ -73,6 +75,17 @@ nonisolated enum ControlRoomHistory {
         return items.filter { $0.time >= start }
     }
 
+    /// A limit alert as Everyone shows it (the account named, Codex marked); `nil` for every other alert.
+    static func limitLabel(_ alert: LimitsAlert) -> String? {
+        switch alert {
+        case .threshold, .reset:
+            let title = LimitsText.alertTitle(alert, showsAccount: true)
+            return alert.agent == .codex ? "\(title) · \(AgentKind.codex.name)" : title
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable:
+            return nil
+        }
+    }
+
     /// The project as the feed names it: the folder's name, else the agent's.
     static func project(cwd: String?, agent: AgentKind) -> String {
         guard let cwd, !cwd.isEmpty else { return agent.name }
@@ -88,27 +101,6 @@ nonisolated enum ControlRoomHistory {
     static func chat(_ sessionID: String, agent: AgentKind, events: [HookEvent]) -> FeedChat {
         let session = SessionReducer.reduce(events)
         return FeedChat(sessionID: sessionID, agent: agent, project: project(cwd: session?.cwd, agent: agent), account: session?.instance)
-    }
-}
-
-/// Tells a line read twice from two different events: the tap re-delivers a file read again from the start (a relaunch,
-/// a recreated file), and the history load may read lines the tap delivers next. Async hooks write out of order, so an
-/// earlier time alone does not mean "seen".
-nonisolated struct HookEventKey: Hashable, Sendable {
-    let time: Date
-    let name: HookEventName
-    let toolUseID: String?
-    let agentID: String?
-    let notificationType: String?
-    let action: String?
-
-    init(_ event: HookEvent) {
-        time = event.time
-        name = event.name
-        toolUseID = event.toolUseID
-        agentID = event.agentID
-        notificationType = event.notificationType
-        action = event.action
     }
 }
 

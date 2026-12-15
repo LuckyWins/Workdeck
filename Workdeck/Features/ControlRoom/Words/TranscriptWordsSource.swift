@@ -5,13 +5,15 @@ import Foundation
 nonisolated protocol AgentWordsSource: Sendable {
     /// The words of each turn ending at one of `turnEnds`, read off the main actor; a turn without text is left out.
     func words(for chat: FeedChat, turnEnds: [Date]) async -> [Date: AgentWords]
-    /// The chat's title as the Chats window reads it; `nil` without one (Codex chats have none).
-    func title(for chat: FeedChat) async -> String?
+    /// The chat's title as the Chats window reads it, for a chat last active at `activeAt`; `nil` without one (Codex
+    /// chats have none).
+    func title(for chat: FeedChat, activeAt: Date) async -> String?
 }
 
 /// Reads words and titles from the agents' own transcripts: a Claude Code chat's in its account's folder, a Codex
-/// chat's session file under `~/.codex/sessions`. Lookups are cached, misses too (looked for again at most once a
-/// minute); nothing read is kept.
+/// chat's session file under `~/.codex/sessions`. Lookups are cached, misses too: a miss is looked for again after a
+/// minute, or at once for a turn that ended after it (a new chat's transcript appears after its first prompt).
+/// Nothing read is kept.
 nonisolated struct TranscriptWordsSource: AgentWordsSource {
     private let finder: TranscriptFinder
 
@@ -35,12 +37,12 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
     }
 
     func words(for chat: FeedChat, turnEnds: [Date]) async -> [Date: AgentWords] {
-        guard !turnEnds.isEmpty, let file = await finder.file(for: chat) else { return [:] }
+        guard let newest = turnEnds.max(), let file = await finder.file(for: chat, activeAt: newest) else { return [:] }
         return await Self.read(file, agent: chat.agent, turnEnds: turnEnds)
     }
 
-    func title(for chat: FeedChat) async -> String? {
-        guard chat.agent == .claudeCode, let file = await finder.file(for: chat) else { return nil }
+    func title(for chat: FeedChat, activeAt: Date) async -> String? {
+        guard chat.agent == .claudeCode, let file = await finder.file(for: chat, activeAt: activeAt) else { return nil }
         return await Self.peekTitle(file)
     }
 
@@ -58,8 +60,8 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
     }
 }
 
-/// Finds and remembers each chat's transcript; a miss is looked for again at most once a minute, since a Codex lookup
-/// walks up to 30 day folders.
+/// Finds and remembers each chat's transcript. A miss is remembered for a minute, since a Codex lookup walks up to 30
+/// day folders; a request about activity after the miss looks again, as the file may have appeared since.
 actor TranscriptFinder {
     static let missRetryInterval: TimeInterval = 60
     /// Past this many remembered chats the cache starts over.
@@ -83,14 +85,14 @@ actor TranscriptFinder {
         self.clock = clock
     }
 
-    func file(for chat: FeedChat) -> URL? {
+    func file(for chat: FeedChat, activeAt: Date) -> URL? {
         let key = Key(agent: chat.agent, account: chat.account, sessionID: chat.sessionID)
         if let url = found[key] {
             if FileManager.default.fileExists(atPath: url.path) { return url }
             found[key] = nil
         }
         let now = clock()
-        if let missed = misses[key], now.timeIntervalSince(missed) < Self.missRetryInterval { return nil }
+        if let missed = misses[key], now.timeIntervalSince(missed) < Self.missRetryInterval, activeAt <= missed { return nil }
         if found.count + misses.count >= Self.maxEntries {
             found = [:]
             misses = [:]

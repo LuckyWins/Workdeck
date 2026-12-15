@@ -27,6 +27,50 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         ], displayStyle: .struct)
     }
 
+    /// The live chats' rows: listed sessions only (blank ones are not), grouped.
+    static func live(
+        _ sessions: [ClaudeSession],
+        chats: [String: FeedChat],
+        titles: [String: String],
+        previews: [String: TurnKey],
+        inTmux: (ClaudeSession) -> Bool
+    ) -> [ControlRoomChat] {
+        grouped(sessions.map { session in
+            ControlRoomChat(
+                chat: chats[session.id] ?? ControlRoomHistory.chat(session),
+                title: titles[session.id],
+                status: session.status,
+                inTmux: inTmux(session),
+                lastActivity: session.lastEventAt,
+                preview: previews[session.id]
+            )
+        })
+    }
+
+    /// The ended chats' rows: held sessions that are not live, did something, and were active `since`; by their end.
+    static func ended(
+        _ summaries: [String: HeldEvents.Summary],
+        live: Set<String>,
+        chats: [String: FeedChat],
+        titles: [String: String],
+        previews: [String: TurnKey],
+        since: Date
+    ) -> [ControlRoomChat] {
+        byEnd(summaries.compactMap { id, summary in
+            guard !live.contains(id), summary.hasActivity, summary.last >= since, let chat = chats[id] else { return nil }
+            return ControlRoomChat(chat: chat, title: titles[id], status: nil, inTmux: false, lastActivity: summary.last, preview: previews[id])
+        })
+    }
+
+    /// Each chat's newest turn with words read: its row's preview.
+    static func previews(_ keys: some Sequence<TurnKey>) -> [String: TurnKey] {
+        var previews: [String: TurnKey] = [:]
+        for key in keys where key.end > previews[key.sessionID]?.end ?? .distantPast {
+            previews[key.sessionID] = key
+        }
+        return previews
+    }
+
     /// Live chats grouped by project: projects by their latest activity, chats likewise, newest first.
     static func grouped(_ rows: [ControlRoomChat]) -> [ControlRoomChat] {
         var latest: [String: Date] = [:]

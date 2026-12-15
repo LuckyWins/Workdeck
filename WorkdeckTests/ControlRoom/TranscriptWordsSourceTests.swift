@@ -1,9 +1,16 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import Workdeck
 
-final class SourceTestClock: @unchecked Sendable {
-    var now = fixedNow
+/// The source's clock, moved by the test.
+final class SourceTestClock: Sendable {
+    private let time = Mutex(fixedNow)
+
+    var now: Date {
+        get { time.withLock { $0 } }
+        set { time.withLock { $0 = newValue } }
+    }
 }
 
 struct TranscriptWordsSourceTests {
@@ -61,7 +68,7 @@ struct TranscriptWordsSourceTests {
         #expect(await source.words(for: chat("s1", account: "main"), turnEnds: [end])[end] == AgentWords(text: "Main words."))
         #expect(await source.words(for: chat("s2", account: "work"), turnEnds: [end])[end] == AgentWords(text: "Work words."))
         #expect(await source.words(for: chat("s2"), turnEnds: [end]).isEmpty)
-        #expect(await source.title(for: chat("s1")) == "Main chat")
+        #expect(await source.title(for: chat("s1"), activeAt: fixedNow) == "Main chat")
     }
 
     @Test func readsACodexChatsSessionFile() async throws {
@@ -70,19 +77,34 @@ struct TranscriptWordsSourceTests {
         let source = makeSource()
         let end = fixedNow.addingTimeInterval(4)
         #expect(await source.words(for: chat("cx1", agent: .codex), turnEnds: [end])[end] == AgentWords(text: "Codex words."))
-        #expect(await source.title(for: chat("cx1", agent: .codex)) == nil)
+        #expect(await source.title(for: chat("cx1", agent: .codex), activeAt: fixedNow) == nil)
     }
 
     @Test func aMissIsLookedForAgainAfterAMinute() async throws {
         let source = makeSource()
         let end = fixedNow.addingTimeInterval(2)
+        clock.now = fixedNow.addingTimeInterval(5)
         #expect(await source.words(for: chat("late"), turnEnds: [end]).isEmpty)
         try write(claudeTranscript("Now here."), to: home.appending(path: ".claude/projects/-p-Workdeck/late.jsonl"))
 
         clock.now = fixedNow.addingTimeInterval(30)
         #expect(await source.words(for: chat("late"), turnEnds: [end]).isEmpty)
-        clock.now = fixedNow.addingTimeInterval(61)
+        clock.now = fixedNow.addingTimeInterval(66)
         #expect(await source.words(for: chat("late"), turnEnds: [end])[end] == AgentWords(text: "Now here."))
+    }
+
+    @Test func aMissDoesNotHideALaterTurn() async throws {
+        let source = makeSource()
+        // The title is looked for at the first prompt, before Claude Code has written the transcript.
+        #expect(await source.title(for: chat("new"), activeAt: fixedNow) == nil)
+        try write([
+            json(["type": "user", "timestamp": stamp(1), "message": ["role": "user", "content": "go"]]),
+            json(["type": "assistant", "timestamp": stamp(8), "message": ["role": "assistant", "content": [["type": "text", "text": "First turn done."]]]]),
+        ], to: home.appending(path: ".claude/projects/-p-Workdeck/new.jsonl"))
+
+        clock.now = fixedNow.addingTimeInterval(10)
+        let end = fixedNow.addingTimeInterval(10)
+        #expect(await source.words(for: chat("new"), turnEnds: [end])[end] == AgentWords(text: "First turn done."))
     }
 
     @Test func anAccountLabelNeverLeavesTheHomeFolder() {

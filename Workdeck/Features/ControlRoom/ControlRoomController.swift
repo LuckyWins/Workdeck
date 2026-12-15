@@ -11,8 +11,8 @@ final class ControlRoomController {
     /// The feed opens on today and yesterday; `loadEarlierDays()` reaches back a day at a time.
     static let initialDays = 2
     static let maxDays = 7
-    /// A tapped "needs you" this recent may have its words not written yet: it is read once more if they are missing.
-    /// An older one is a line read again (a relaunch, a recreated file).
+    /// A "needs you" this recent may have its words not written yet: it is read once more if they are missing. An
+    /// older one is a line read again (a relaunch, a recreated file).
     static let freshNeedsYou: TimeInterval = 30
 
     /// Set by the window as it appears and disappears.
@@ -31,12 +31,14 @@ final class ControlRoomController {
         didSet {
             guard filter != oldValue, isOpen, pendingTaps == nil else { return }
             rebuildItems()
-            requestReads()
+            reader.request(rows: live + ended, items: items, held: held, chats: chats)
         }
     }
     private(set) var items: [FeedItem] = []
     /// Days the feed shows, today included.
     private(set) var shownDays = initialDays
+    /// The start of today: the view names `.day` items relative to it. Moves at midnight.
+    private(set) var today: Date
 
     @ObservationIgnored private let claudeSessions: () -> [ClaudeSession]
     @ObservationIgnored private let codexSessions: () -> [ClaudeSession]
@@ -53,15 +55,13 @@ final class ControlRoomController {
     @ObservationIgnored private var interrupts: [(AgentKind, HookEvent)] = []
 
     // Held while open.
-    @ObservationIgnored private var events: [String: [HookEvent]] = [:]
-    @ObservationIgnored private var seen: [String: Set<HookEventKey>] = [:]
-    @ObservationIgnored private var summaries: [String: Summary] = [:]
-    @ObservationIgnored private var agents: [String: AgentKind] = [:]
+    @ObservationIgnored private var held = HeldEvents()
     @ObservationIgnored private var chats: [String: FeedChat] = [:]
     @ObservationIgnored private var liveSessions: [ClaudeSession] = []
     @ObservationIgnored private var liveIDs: Set<String> = []
     /// Tapped while the history loads, taken after it; `nil` otherwise.
     @ObservationIgnored private var pendingTaps: [(AgentKind, [HookEvent])]?
+    @ObservationIgnored private var historyLoad: Task<Void, Never>?
     @ObservationIgnored private var itemsAreStale = true
     @ObservationIgnored private var refreshIsScheduled = false
     @ObservationIgnored private var isObservingSessions = false
@@ -69,15 +69,8 @@ final class ControlRoomController {
     @ObservationIgnored private var showing = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    /// What the list needs of a session's events without walking them.
-    private struct Summary {
-        var last: Date
-        var hasActivity = false
-        /// The newest `Stop` or "needs you": the turn whose words preview the chat.
-        var newestWords: Date?
-    }
-
-    /// `historyDirectories`: each agent's live event folder and its archive.
+    /// `historyDirectories`: each agent's live event folder and its archive. `dayChanges` calls its handler when the
+    /// calendar day changes.
     init(
         claudeSessions: @escaping () -> [ClaudeSession],
         codexSessions: @escaping () -> [ClaudeSession],
@@ -88,7 +81,8 @@ final class ControlRoomController {
         activateCodex: @escaping (String) -> Void,
         clock: @escaping () -> Date = { Date() },
         calendar: Calendar = .current,
-        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        dayChanges: (@escaping @MainActor @Sendable () -> Void) -> Void = { ControlRoomController.observeDayChanges($0) }
     ) {
         self.claudeSessions = claudeSessions
         self.codexSessions = codexSessions
@@ -99,7 +93,16 @@ final class ControlRoomController {
         self.activateCodex = activateCodex
         self.clock = clock
         self.calendar = calendar
+        today = calendar.startOfDay(for: clock())
         reader.onRead = { [weak self] in self?.rebuildRows() }
+        dayChanges { [weak self] in self?.dayChanged() }
+    }
+
+    /// `NSCalendarDayChanged`: midnight, or a change of the clock or the time zone. Observed for the app's life.
+    static func observeDayChanges(_ handler: @escaping @MainActor @Sendable () -> Void) {
+        _ = NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { handler() }
+        }
     }
 
     // MARK: For the window
@@ -118,11 +121,11 @@ final class ControlRoomController {
     }
 
     func loadEarlierDays() {
-        guard shownDays < Self.maxDays else { return }
+        guard isOpen, shownDays < Self.maxDays else { return }
         shownDays += 1
-        guard isOpen, pendingTaps == nil else { return }
+        guard pendingTaps == nil else { return }
         rebuildItems()
-        requestReads()
+        reader.request(rows: live + ended, items: items, held: held, chats: chats)
     }
 
     // MARK: Inputs
@@ -135,13 +138,13 @@ final class ControlRoomController {
             pendingTaps?.append((agent, batch))
             return
         }
-        guard !takeTapped(batch, from: agent).isEmpty else { return }
+        guard !take(batch, from: agent).isEmpty else { return }
         scheduleRefresh()
     }
 
     /// An alert the notch showed; limit alerts stay for Everyone while Workdeck runs (spec §5, §7a).
     func noteAlert(_ alert: LimitsAlert, at date: Date) {
-        guard let label = Self.limitLabel(alert) else { return }
+        guard let label = ControlRoomHistory.limitLabel(alert) else { return }
         let cutoff = clock().addingTimeInterval(-FeedBuilder.history)
         limits = limits.filter { $0.0 >= cutoff } + [(date, label)]
         itemsAreStale = true
@@ -149,17 +152,9 @@ final class ControlRoomController {
         scheduleRefresh()
     }
 
-    static func limitLabel(_ alert: LimitsAlert) -> String? {
-        switch alert {
-        case .threshold, .reset:
-            let title = LimitsText.alertTitle(alert, showsAccount: true)
-            return alert.agent == .codex ? "\(title) · \(AgentKind.codex.name)" : title
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable:
-            return nil
-        }
-    }
+    // MARK: For tests only
 
-    /// Waits for the history load, the reads and a scheduled refresh to finish (tests).
+    /// Waits for the history load, the reads and a scheduled refresh to finish.
     func settle() async {
         repeat {
             while let task = tasks.values.first {
@@ -167,6 +162,11 @@ final class ControlRoomController {
             }
             await reader.settle()
         } while !tasks.isEmpty || !reader.isIdle
+    }
+
+    /// Events held now, across sessions.
+    var heldEventCount: Int {
+        held.count
     }
 
     // MARK: Opening and closing
@@ -177,9 +177,10 @@ final class ControlRoomController {
         pendingTaps = []
         let directories = historyDirectories
         let since = clock().addingTimeInterval(-FeedBuilder.history)
-        track { [weak self] in
+        historyLoad = track { [weak self] in
             let history = await Self.loadHistory(directories, since: since)
             guard let self, self.showing == showing else { return }
+            historyLoad = nil
             for agent in AgentKind.allCases {
                 for sessionEvents in history[agent, default: [:]].values {
                     take(sessionEvents, from: agent)
@@ -191,7 +192,7 @@ final class ControlRoomController {
             let taps = pendingTaps ?? []
             pendingTaps = nil
             for (agent, batch) in taps {
-                takeTapped(batch, from: agent)
+                take(batch, from: agent)
             }
             itemsAreStale = true
             refresh()
@@ -200,11 +201,10 @@ final class ControlRoomController {
 
     private func stopShowing() {
         showing += 1
+        historyLoad?.cancel()
+        historyLoad = nil
         pendingTaps = nil
-        events = [:]
-        seen = [:]
-        summaries = [:]
-        agents = [:]
+        held = HeldEvents()
         chats = [:]
         liveSessions = []
         liveIDs = []
@@ -225,39 +225,18 @@ final class ControlRoomController {
 
     // MARK: Events
 
-    /// Adds the events not held yet; a line delivered twice (history and tap, or a file read again) is taken once.
+    /// Holds the events not held yet, from the history or the tap; a "needs you" that just came is marked fresh.
     @discardableResult
     private func take(_ batch: [HookEvent], from agent: AgentKind) -> [HookEvent] {
-        var taken: [HookEvent] = []
-        for event in batch {
-            guard seen[event.sessionID, default: []].insert(HookEventKey(event)).inserted else { continue }
-            events[event.sessionID, default: []].append(event)
-            var summary = summaries[event.sessionID] ?? Summary(last: event.time)
-            summary.last = max(summary.last, event.time)
-            summary.hasActivity = summary.hasActivity || ControlRoomHistory.isActivity(event)
-            if ControlRoomHistory.hasWords(event) {
-                summary.newestWords = max(summary.newestWords ?? event.time, event.time)
-            }
-            summaries[event.sessionID] = summary
-            if agents[event.sessionID] == nil {
-                agents[event.sessionID] = agent
-            }
-            taken.append(event)
-        }
-        if !taken.isEmpty {
-            itemsAreStale = true
-        }
-        return taken
-    }
-
-    /// Also during the history load, which may take the line first.
-    @discardableResult
-    private func takeTapped(_ batch: [HookEvent], from agent: AgentKind) -> [HookEvent] {
-        let recent = clock().addingTimeInterval(-Self.freshNeedsYou)
-        for event in batch where ControlRoomHistory.isNeedsYou(event) && event.time >= recent {
+        let now = clock()
+        let taken = held.take(batch, from: agent, cutoff: now.addingTimeInterval(-FeedBuilder.history))
+        guard !taken.isEmpty else { return [] }
+        itemsAreStale = true
+        let recent = now.addingTimeInterval(-Self.freshNeedsYou)
+        for event in taken where ControlRoomHistory.isNeedsYou(event) && event.time >= recent {
             reader.noteFresh(TurnKey(sessionID: event.sessionID, end: event.time))
         }
-        return take(batch, from: agent)
+        return taken
     }
 
     private func keepInterrupts(_ batch: [HookEvent], from agent: AgentKind) {
@@ -265,6 +244,18 @@ final class ControlRoomController {
         guard !added.isEmpty else { return }
         let cutoff = clock().addingTimeInterval(-FeedBuilder.history)
         interrupts = interrupts.filter { $0.1.time >= cutoff } + added.map { (agent, $0) }
+    }
+
+    /// Lets go of what is past the kept days: events, their chats and words, limits and interrupts.
+    private func prune(now: Date) {
+        let cutoff = now.addingTimeInterval(-FeedBuilder.history)
+        limits = limits.filter { $0.0 >= cutoff }
+        interrupts = interrupts.filter { $0.1.time >= cutoff }
+        guard held.prune(before: cutoff, live: liveIDs) else { return }
+        itemsAreStale = true
+        let kept = Set(held.events.keys).union(liveIDs)
+        chats = chats.filter { kept.contains($0.key) }
+        reader.prune(before: cutoff, keeping: kept)
     }
 
     // MARK: Refreshing
@@ -282,8 +273,16 @@ final class ControlRoomController {
         }
     }
 
+    private func dayChanged() {
+        today = calendar.startOfDay(for: clock())
+        guard isOpen, pendingTaps == nil else { return }
+        itemsAreStale = true
+        refresh()
+    }
+
     private func refresh() {
         guard isOpen, pendingTaps == nil else { return }
+        let now = clock()
         let sessions = currentSessions()
         for session in sessions {
             let chat = ControlRoomHistory.chat(session)
@@ -299,11 +298,12 @@ final class ControlRoomController {
             itemsAreStale = true
             refreshTmux()
         }
+        prune(now: now)
         if itemsAreStale {
             rebuildItems()
         }
         rebuildRows()
-        requestReads()
+        reader.request(rows: live + ended, items: items, held: held, chats: chats)
     }
 
     /// Both stores' sessions, blank ones included (live, but not listed); a change refreshes once.
@@ -337,11 +337,15 @@ final class ControlRoomController {
     private func rebuildItems() {
         itemsAreStale = false
         let now = clock()
+        let startOfToday = calendar.startOfDay(for: now)
+        if startOfToday != today {
+            today = startOfToday
+        }
         var shown: [String: [HookEvent]] = [:]
-        for (id, sessionEvents) in events where summaries[id]?.hasActivity == true {
+        for (id, sessionEvents) in held.events where held.summaries[id]?.hasActivity == true {
             shown[id] = sessionEvents
             if chats[id] == nil {
-                chats[id] = ControlRoomHistory.chat(id, agent: agents[id] ?? .claudeCode, events: sessionEvents)
+                chats[id] = ControlRoomHistory.chat(id, agent: held.agents[id] ?? .claudeCode, events: sessionEvents)
             }
         }
         let all = FeedBuilder.items(events: shown, chats: chats, live: liveIDs, limits: limits, filter: filter, now: now, calendar: calendar)
@@ -352,32 +356,25 @@ final class ControlRoomController {
         }
         // A range that reached back to the newest message shows more days; earlier days continue from there.
         if !filter.needsYouOnly, case let .day(first)? = shownItems.first,
-           let days = calendar.dateComponents([.day], from: first, to: calendar.startOfDay(for: now)).day, days + 1 > shownDays {
+           let days = calendar.dateComponents([.day], from: first, to: startOfToday).day, days + 1 > shownDays {
             shownDays = min(days + 1, Self.maxDays)
         }
     }
 
     private func rebuildRows() {
         let titles = reader.titles
-        var previews: [String: TurnKey] = [:]
-        for key in reader.words.keys where key.end > previews[key.sessionID]?.end ?? .distantPast {
-            previews[key.sessionID] = key
+        let previews = ControlRoomChat.previews(reader.words.keys)
+        let liveRows = ControlRoomChat.live(liveSessions, chats: chats, titles: titles, previews: previews) { [tmux] in
+            tmux.sessionName(for: $0) != nil
         }
-        let liveRows = ControlRoomChat.grouped(liveSessions.map { session in
-            ControlRoomChat(
-                chat: chats[session.id] ?? ControlRoomHistory.chat(session),
-                title: titles[session.id],
-                status: session.status,
-                inTmux: tmux.sessionName(for: session) != nil,
-                lastActivity: session.lastEventAt,
-                preview: previews[session.id]
-            )
-        })
-        let cutoff = clock().addingTimeInterval(-FeedBuilder.history)
-        let endedRows = ControlRoomChat.byEnd(summaries.compactMap { id, summary in
-            guard !liveIDs.contains(id), summary.hasActivity, summary.last >= cutoff, let chat = chats[id] else { return nil }
-            return ControlRoomChat(chat: chat, title: titles[id], status: nil, inTmux: false, lastActivity: summary.last, preview: previews[id])
-        })
+        let endedRows = ControlRoomChat.ended(
+            held.summaries,
+            live: liveIDs,
+            chats: chats,
+            titles: titles,
+            previews: previews,
+            since: clock().addingTimeInterval(-FeedBuilder.history)
+        )
         if liveRows != live {
             live = liveRows
         }
@@ -386,37 +383,15 @@ final class ControlRoomController {
         }
     }
 
-    // MARK: Reading words and titles
-
-    /// Titles of the listed chats; words of the turns the feed shows and of each listed chat's newest. Each once.
-    private func requestReads() {
-        let rows = live + ended
-        var wanted: [String: [TurnKey]] = [:]
-        for row in rows {
-            reader.readTitle(of: row.chat)
-            if let end = summaries[row.id]?.newestWords {
-                wanted[row.id, default: []].append(TurnKey(sessionID: row.id, end: end))
-            }
-        }
-        for item in items {
-            switch item {
-            case let .words(_, key), let .needsYou(_, _, key, _): wanted[key.sessionID, default: []].append(key)
-            case .you, .steps, .system, .day: break
-            }
-        }
-        for (id, keys) in wanted.sorted(by: { $0.key < $1.key }) {
-            if let chat = chats[id] {
-                reader.readWords(keys, of: chat, events: events[id] ?? [])
-            }
-        }
-    }
-
     /// Runs `work` on the main actor and keeps it until it ends, for `settle()`.
-    private func track(_ work: @escaping @MainActor () async -> Void) {
+    @discardableResult
+    private func track(_ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
         let id = UUID()
-        tasks[id] = Task { [weak self] in
+        let task = Task { [weak self] in
             await work()
             self?.tasks[id] = nil
         }
+        tasks[id] = task
+        return task
     }
 }

@@ -49,9 +49,25 @@ actor FakeWordsSource: AgentWordsSource {
         return result
     }
 
-    func title(for chat: FeedChat) async -> String? {
+    func title(for chat: FeedChat, activeAt: Date) async -> String? {
         titleCalls.append(chat.sessionID)
         return titles[chat.sessionID]
+    }
+}
+
+/// The controller's clock, moved by the test.
+@MainActor
+final class ControlRoomTestClock {
+    var now = fixedNow.addingTimeInterval(3600)
+}
+
+/// Stands in for `NSCalendarDayChanged`.
+@MainActor
+final class DayChangeTrigger {
+    var handler: (@MainActor @Sendable () -> Void)?
+
+    func fire() {
+        handler?()
     }
 }
 
@@ -68,8 +84,9 @@ struct ControlRoomControllerTests {
     let source = FakeWordsSource()
     let tmux = FakeWorkdeckTmux()
     let activated = ActivatedSessions()
-    /// The controller's now: an hour after `fixedNow`.
-    let now = fixedNow.addingTimeInterval(3600)
+    /// The controller's now: an hour after `fixedNow` until a test moves it.
+    let clock = ControlRoomTestClock()
+    let dayChange = DayChangeTrigger()
 
     var claudeLive: URL { root.appending(path: "sessions") }
     var claudeArchive: URL { ClaudeSessionStore.archiveDirectory(for: claudeLive) }
@@ -85,6 +102,8 @@ struct ControlRoomControllerTests {
     private func makeController() -> ControlRoomController {
         let lists = lists
         let activated = activated
+        let clock = clock
+        let dayChange = dayChange
         return ControlRoomController(
             claudeSessions: { lists.claude },
             codexSessions: { lists.codex },
@@ -93,9 +112,10 @@ struct ControlRoomControllerTests {
             tmux: tmux,
             activateClaude: { activated.claude.append($0) },
             activateCodex: { activated.codex.append($0) },
-            clock: { [now] in now },
+            clock: { clock.now },
             calendar: calendar,
-            sleep: { _ in }
+            sleep: { _ in },
+            dayChanges: { dayChange.handler = $0 }
         )
     }
 
@@ -353,6 +373,60 @@ struct ControlRoomControllerTests {
         #expect(controller.shownDays == 6)
     }
 
+    @Test func aLoadedRecentNeedsYouIsRetried() async {
+        write([event(.userPromptSubmit, 3590, session: "live"), event(.permissionRequest, 3595, session: "live")], to: claudeLive)
+        lists.claude = [session("live", last: 3595, status: .waiting)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(3595)) == 2)
+    }
+
+    // MARK: Keeping only the kept days
+
+    @Test func heldEventsOlderThanSevenDaysArePruned() async {
+        write(turn("old", at: -6.5 * 86_400), to: claudeArchive)
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        await source.script("Old words.", at: fixedNow.addingTimeInterval(-6.5 * 86_400 + 2))
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.ended.map(\.id) == ["old"])
+        #expect(controller.words(for: key("old", -6.5 * 86_400 + 2)) == AgentWords(text: "Old words."))
+        #expect(controller.heldEventCount == 6)
+
+        clock.now = fixedNow.addingTimeInterval(86_400)
+        dayChange.fire()
+        await controller.settle()
+        #expect(controller.ended.isEmpty)
+        #expect(controller.heldEventCount == 3)
+        #expect(controller.words(for: key("old", -6.5 * 86_400 + 2)) == nil)
+        // A line of the pruned days read again is not held again.
+        controller.receive(turn("old", at: -6.5 * 86_400), from: .claudeCode)
+        await controller.settle()
+        #expect(controller.heldEventCount == 3)
+    }
+
+    @Test func aDayChangeRebuildsTheHeaders() async {
+        write(turn("live", at: -86_400), to: claudeLive)
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        let days = { controller.items.compactMap { if case let .day(day) = $0 { day } else { nil } } }
+        let startOfToday = calendar.startOfDay(for: fixedNow)
+        #expect(days() == [startOfToday.addingTimeInterval(-86_400), startOfToday])
+        #expect(controller.today == startOfToday)
+
+        clock.now = fixedNow.addingTimeInterval(86_400)
+        dayChange.fire()
+        await controller.settle()
+        #expect(controller.today == startOfToday.addingTimeInterval(86_400))
+        #expect(days() == [startOfToday])
+    }
+
     // MARK: The list
 
     @Test func liveChatsAreGroupedAndOrdered() async {
@@ -408,13 +482,39 @@ struct ControlRoomControllerTests {
         #expect(controller.items.contains { if case .system(_, .ended, _) = $0 { true } else { false } })
     }
 
+    @Test func aNewChatsTitleIsReadAfterItsFirstTurn() async {
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        // Its row comes with its first prompt, before Claude Code has written a title.
+        lists.claude = [session("new", last: 3590, status: .working)]
+        controller.receive([event(.userPromptSubmit, 3590, session: "new")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.live.first?.title == nil)
+
+        await source.setTitle("Fix the limiter", for: "new")
+        controller.receive([event(.stop, 3592, session: "new")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.live.first?.title == "Fix the limiter")
+
+        // A step asks for nothing; a renamed chat's next turn brings its new title.
+        controller.receive([event(.preToolUse, 3594, session: "new") { $0.action = "Read a.swift" }], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.titleCalls.count == 2)
+        await source.setTitle("Rate limiter", for: "new")
+        controller.receive([event(.stop, 3596, session: "new")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.live.first?.title == "Rate limiter")
+        #expect(await source.titleCalls.count == 3)
+    }
+
     @Test func titlesAreReadOncePerChatWhileOpen() async {
         lists.claude = [session("live", last: 2)]
         await source.setTitle("Fix the limiter", for: "live")
         let controller = makeController()
         controller.isOpen = true
         await controller.settle()
-        controller.receive(turn("live", at: 0), from: .claudeCode)
+        controller.receive([event(.userPromptSubmit, 0, session: "live"), event(.preToolUse, 1, session: "live") { $0.action = "Read a.swift" }], from: .claudeCode)
         await controller.settle()
         #expect(controller.live.first?.title == "Fix the limiter")
         #expect(await source.titleCalls == ["live"])
@@ -432,7 +532,7 @@ struct ControlRoomControllerTests {
         await source.setTitle("Secret title", for: "live")
         let reader = ControlRoomReader(source: source, sleep: { _ in })
         let chat = FeedChat(sessionID: "live", agent: .claudeCode, project: "Workdeck", account: nil)
-        reader.readTitle(of: chat)
+        reader.readTitle(of: chat, turn: nil, activeAt: fixedNow)
         reader.readWords([key("live", 2)], of: chat, events: turn("live", at: 0))
         await reader.settle()
         #expect(reader.titles["live"] == "Secret title")
@@ -479,11 +579,36 @@ struct ControlRoomControllerTests {
         let controller = makeController()
         controller.receive(turn("live", at: 10), from: .claudeCode)
         lists.claude = [session("live", last: 13)]
+        controller.loadEarlierDays()
         await controller.settle()
 
         #expect(await source.calls.isEmpty)
         #expect(await source.titleCalls.isEmpty)
         #expect(tmux.refreshes == 0)
+        #expect(controller.shownDays == ControlRoomController.initialDays)
+        #expect(controller.items.isEmpty && controller.live.isEmpty && controller.ended.isEmpty)
+    }
+
+    @Test func nothingIsReadAfterClosing() async {
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.isOpen = false
+        await controller.settle()
+        let calls = await source.calls.count
+        let titleCalls = await source.titleCalls.count
+        let refreshes = tmux.refreshes
+
+        controller.receive(turn("live", at: 3590), from: .claudeCode)
+        lists.claude = [session("live", last: 3592), session("other", project: "Api", last: 3592)]
+        dayChange.fire()
+        await controller.settle()
+        #expect(await source.calls.count == calls)
+        #expect(await source.titleCalls.count == titleCalls)
+        #expect(tmux.refreshes == refreshes)
+        #expect(controller.heldEventCount == 0)
         #expect(controller.items.isEmpty && controller.live.isEmpty && controller.ended.isEmpty)
     }
 
