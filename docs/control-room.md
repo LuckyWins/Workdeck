@@ -10,7 +10,7 @@ One window for every Claude Code and Codex chat on this Mac. The list on the lef
 
 While the window is open Workdeck shows in the Dock and in ⌘Tab; closing it returns Workdeck to the menu bar. **Open** on a live chat (on hover, in the feed's header, or by double-clicking the row) brings its terminal or VS Code window forward, as a click in the notch does.
 
-Chats come from the session hooks, so connect them first (Settings → Claude Code or Codex → Session hooks). "Needs you" means a permission request, not an idle prompt.
+Chats come from the session hooks, so connect them first (Settings → Claude Code or Codex → Session hooks). "Needs you" means a permission prompt (Claude Code's `permission_prompt` notification or a Codex `PermissionRequest`), not an idle prompt.
 
 ## The last 7 days
 

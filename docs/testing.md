@@ -293,7 +293,7 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | # | Case | Steps | Expected |
 |---|------|-------|----------|
 | CR1 | Open from the popover | Popover → Claude Code row → Control Room… | The window opens in front of other apps on the first open; Workdeck shows in the Dock and ⌘Tab. |
-| CR2 | Reopen while running | Quit nothing; with Workdeck running and the window closed, open Workdeck from Spotlight (then Launchpad, Finder, the Dock). | The window opens each time. |
+| CR2 | Reopen while running | With Workdeck running and the window closed, open Workdeck from Spotlight (then Launchpad, Finder, the Dock). | The window opens each time. |
 | CR3 | Dock presence | Close the window. | Workdeck leaves the Dock and ⌘Tab; the menu bar item stays. |
 | CR4 | Launch kind by hand | Quit Workdeck, start it from Spotlight, then run `/usr/bin/log show --predicate 'subsystem == "com.appcreators.workdeck" && category == "app"' --last 10m`. | `launch kind: byHand` is logged and the window opens (or `unknown` is logged and it does not: record which). |
 | CR5 | Launch kind at login | Turn on Launch at login, log out and in, run the same `log show`. | `launch kind: login` (or `unknown`: record it) and no window opens. |
@@ -304,7 +304,7 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR10 | Scrolling | Scroll up in a long feed while the agent works, then come back to the bottom. | Scrolling up stops following; returning to the bottom resumes it. |
 | CR11 | Open | Open each of the three chats by hovering its row, from the feed's header and by double-clicking the row. | The right terminal tab or VS Code window comes forward each time. |
 | CR12 | Earlier days | Scroll to the top of a feed with earlier days. | Earlier days load at the top without the view jumping. |
-| CR13 | Window frame | Move and resize the window, close it, open it again. | It returns to the same frame. |
+| CR13 | Window frame | Move and resize the window, close it, open it again. | It returns to the same frame (the frame comes from the window scene's restoration: record what happens). |
 | CR14 | Codex session-ID probe | In a Codex chat, compare the hook's `session_id` in `sessions-codex/` with the UUID in its `~/.codex/sessions/…/rollout-*.jsonl` name. | They match, and the Codex chats show their words (if not, record both IDs). |
 | CR15 | Next day | After a restart the next day, open Control Room. | Yesterday's chats are in Ended with their words; chats older than 7 days are gone. |
 

@@ -94,6 +94,7 @@ Open Settings from the gear in the popover and click **Try Demo** under General.
 
 - No account, no analytics, no telemetry. The only network calls are the opt-in usage endpoint, to Anthropic, and the daily update check, to GitHub.
 - Prompts, answers, file contents and chat titles are never stored or logged; tool calls keep only the tool name, a short description or target with secret-looking values masked, and line counts.
+- Control Room reads what an agent said from its transcript (Claude Code) or session file (Codex) to draw its window, in memory only; your prompts are not read. Event files of ended sessions are kept for 7 days.
 - The login token is read from your Keychain only for the opt-in usage call; it is never refreshed, stored or logged.
 - Codex limits come from Codex's own session files and `codex app-server`; Workdeck never reads Codex's login.
 - Quick notes live in Reminders and, once cleaned up, in a local archive; their text is never logged or kept anywhere else.
