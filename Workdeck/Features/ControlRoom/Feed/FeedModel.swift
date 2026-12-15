@@ -24,10 +24,14 @@ nonisolated struct PromptKey: Hashable, Sendable {
 nonisolated enum FeedStepKind: Hashable, Sendable {
     case command, edit, read, web, subagent, other
 
+    /// Claude Code's calls that start a subagent.
+    static let spawnTools: Set<String> = ["Task", "Agent"]
+
     /// `nil` is a subagent's start.
     init(tool: String?) {
         switch tool {
         case nil: self = .subagent
+        case let tool? where Self.spawnTools.contains(tool): self = .subagent
         case "Bash", "BashOutput", "KillShell", "shell", "exec_command", "local_shell", "shell_command": self = .command
         case "Edit", "MultiEdit", "Write", "NotebookEdit", "apply_patch": self = .edit
         case "Read", "Grep", "Glob", "LS": self = .read

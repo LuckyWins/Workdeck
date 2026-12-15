@@ -79,7 +79,7 @@ struct FeedBuilderTests {
         ("Bash", FeedStepKind.command), ("BashOutput", .command), ("KillShell", .command), ("shell", .command), ("exec_command", .command),
         ("local_shell", .command), ("shell_command", .command), ("Edit", .edit), ("MultiEdit", .edit), ("Write", .edit), ("NotebookEdit", .edit),
         ("apply_patch", .edit), ("Read", .read), ("Grep", .read), ("Glob", .read), ("LS", .read), ("WebFetch", .web), ("WebSearch", .web),
-        ("web_search", .web), ("TodoWrite", .other), ("mcp__x__y", .other),
+        ("web_search", .web), ("Task", .subagent), ("Agent", .subagent), ("TodoWrite", .other), ("mcp__x__y", .other),
     ])
     func theKindTable(tool: String, kind: FeedStepKind) {
         #expect(FeedStepKind(tool: tool) == kind)
@@ -108,6 +108,27 @@ struct FeedBuilderTests {
         ]))
         #expect(calls(items) == [nil])
         #expect(stepLists(items).map { $0.map(\.summary) } == [["Task"]])
+    }
+
+    @Test func aPromptWhileASubagentRunsHasNoCall() {
+        // A background subagent: its spawn call returns at once, and the main agent works on meanwhile.
+        let running = [
+            event(.userPromptSubmit, 0), pre(1, "Task", "t"), event(.subagentStart, 1.5) { $0.agentID = "x"; $0.agentType = "Explore" },
+            event(.postToolUse, 2) { $0.toolUseID = "t" }, pre(3, "Bash", "b"), pre(3.5, "Bash", "s", agent: "x"),
+        ]
+        // Claude Code's prompt names no agent: it may be the subagent's, so no call is shown and no step moves.
+        let prompt = event(.notification, 4) { $0.notificationType = "permission_prompt" }
+        let items = withoutDays(build(running + [prompt]))
+        #expect(calls(items) == [nil])
+        #expect(stepLists(items).map { $0.map(\.summary) } == [["Task", "Explore", "Bash"]])
+        // Once it stopped, the main agent's open call is the card's again.
+        let stopped = withoutDays(build(running + [event(.subagentStop, 3.8) { $0.agentID = "x" }, prompt]))
+        #expect(calls(stopped) == ["b"])
+        #expect(stepLists(stopped).map { $0.map(\.summary) } == [["Task", "Explore"]])
+        // A subagent of an earlier turn does not count in the next one.
+        let later = event(.notification, 8) { $0.notificationType = "permission_prompt" }
+        let nextTurn = withoutDays(build(running + [prompt, event(.stop, 5), event(.userPromptSubmit, 6), pre(7, "Bash", "c"), later]))
+        #expect(calls(nextTurn) == [nil, "c"])
     }
 
     @Test func stepsCarryTheirKind() {

@@ -68,13 +68,27 @@ import Foundation
             json(["type": "response_item", "timestamp": "2026-12-15T10:00:00.000Z", "payload": payload])
         }
         let url = try write([
-            item(["type": "function_call", "call_id": "c1", "arguments": json(["command": "pwd"])]),
-            item(["type": "function_call", "call_id": "c2", "arguments": json(["command": ["git", "log", "-1"]])]),
+            item(["type": "function_call", "name": "shell_command", "call_id": "c1", "arguments": json(["command": "pwd"])]),
+            item(["type": "function_call", "name": "local_shell", "call_id": "c2", "arguments": json(["command": ["git", "log", "-1"]])]),
             item(["type": "custom_tool_call", "name": "exec", "call_id": "c3", "input": "tools.exec_command({cmd: \"ls\"})"]),
         ])
         #expect(PendingCallReader.codexCall(in: url, id: "c1") == .command("pwd"))
         #expect(PendingCallReader.codexCall(in: url, id: "c2") == .command("git log -1"))
         #expect(PendingCallReader.codexCall(in: url, id: "c3") == .command("tools.exec_command({cmd: \"ls\"})"))
+    }
+
+    @Test func codexCallsOfOtherToolsShowNothing() throws {
+        func item(_ payload: [String: Any]) -> String {
+            json(["type": "response_item", "timestamp": "2026-12-15T10:00:00.000Z", "payload": payload])
+        }
+        let url = try write([
+            item(["type": "function_call", "name": "send_message", "call_id": "c1", "arguments": json(["message": "hi", "command": "not a command"])]),
+            item(["type": "function_call", "call_id": "c2", "arguments": json(["cmd": "ls"])]),
+            item(["type": "custom_tool_call", "name": "apply_patch", "call_id": "c3", "input": "*** Begin Patch"]),
+            item(["type": "custom_tool_call", "call_id": "c4", "input": "ls"]),
+            item(["type": "function_call", "name": "exec_command", "call_id": "c5", "arguments": json(["cmd": "make test"])]),
+        ])
+        #expect(PendingCallReader.codexCalls(in: url, ids: ["c1", "c2", "c3", "c4", "c5"]) == ["c5": .command("make test")])
     }
 
     @Test func severalClaudeCallsInOneScan() throws {

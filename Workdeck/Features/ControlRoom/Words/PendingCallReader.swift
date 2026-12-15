@@ -32,7 +32,11 @@ nonisolated enum PendingCallReader {
         return found
     }
 
-    /// A `function_call`, `local_shell_call` or `custom_tool_call` with this `call_id`: the command it runs.
+    /// Codex's shell tools, as a `function_call` names them; other calls (`send_message`, `spawn_agent`…) show nothing.
+    static let codexShellTools: Set<String> = ["shell", "exec_command", "local_shell", "shell_command"]
+
+    /// A shell `function_call`, a `local_shell_call` or an `exec` `custom_tool_call` with this `call_id`: the command
+    /// it runs.
     static func codexCall(in file: URL, id: String, maxBytes: Int = 8 << 20) -> PendingCall? {
         codexCalls(in: file, ids: [id], maxBytes: maxBytes)[id]
     }
@@ -52,14 +56,19 @@ nonisolated enum PendingCallReader {
             let command: PendingCall?
             switch payload["type"] as? String {
             case "function_call":
-                guard let text = payload["arguments"] as? String,
-                      let arguments = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
-                else { return true }
-                command = (arguments["cmd"] as? String).flatMap(Self.command) ?? shellText(arguments["command"])
+                if let name = payload["name"] as? String, codexShellTools.contains(name) {
+                    guard let text = payload["arguments"] as? String,
+                          let arguments = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
+                    else { return true }
+                    command = (arguments["cmd"] as? String).flatMap(Self.command) ?? shellText(arguments["command"])
+                } else {
+                    command = nil
+                }
             case "local_shell_call":
                 command = shellText((payload["action"] as? [String: Any])?["command"])
             case "custom_tool_call":
-                command = (payload["input"] as? String).flatMap(Self.command)
+                // The VS Code extension's `exec` takes the command as its input; another tool's input is not one.
+                command = payload["name"] as? String == "exec" ? (payload["input"] as? String).flatMap(Self.command) : nil
             default:
                 return true
             }

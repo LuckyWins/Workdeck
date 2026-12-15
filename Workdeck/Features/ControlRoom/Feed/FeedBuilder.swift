@@ -75,6 +75,8 @@ nonisolated enum FeedBuilder {
         var openCall: [String?: (id: String, tool: String?)] = [:]
         /// A waiting call taken out of its group: it becomes a step after the card if it runs (by tool-use ID).
         var deferred: [String: (step: FeedStep, tool: String?)] = [:]
+        /// The subagents started in this turn that have not stopped, by agent ID.
+        var runningSubagents: Set<String> = []
 
         func flush() {
             if !steps.isEmpty, let at = lastStepAt {
@@ -103,6 +105,7 @@ nonisolated enum FeedBuilder {
                 lastAction = nil
                 agentActions = [:]
                 openCall = [:]
+                runningSubagents = []
                 turnStart = event.time
                 out.append(Entry(time: event.time, item: .you(chat, at: event.time)))
             case .preToolUse:
@@ -126,15 +129,20 @@ nonisolated enum FeedBuilder {
                 }
                 addCounts(event, to: &steps, tools: stepTools, index: stepIndexByTool)
             case .subagentStart:
+                if let agentID = event.agentID { runningSubagents.insert(agentID) }
                 let name = event.agentDescription ?? event.agentTaskName ?? event.agentType
                 if let name {
                     addStep(FeedStep(summary: name, kind: .subagent, files: [], added: nil, removed: nil), tool: nil, id: nil, at: event.time)
                 }
             case .notification, .permissionRequest:
                 if event.name == .permissionRequest || event.notificationType == "permission_prompt" {
-                    // A prompt without an agent ID may be a subagent's: the main agent's open spawn call is not it.
+                    // A prompt without an agent ID may be a subagent's (Claude Code's `permission_prompt` never names
+                    // one): the main agent's open spawn call is not it, and while a subagent runs no main call is sure.
                     let open = openCall[event.agentID]
-                    let call = open.flatMap { event.agentID == nil && ($0.tool == "Task" || $0.tool == "Agent") ? nil : $0.id }
+                    let call = open.flatMap { open in
+                        let unsure = event.agentID == nil && (open.tool.map(FeedStepKind.spawnTools.contains) == true || !runningSubagents.isEmpty)
+                        return unsure ? nil : open.id
+                    }
                     // The waiting call is the card's, not a step before it; it becomes one if it runs. The group
                     // keeps its `since` and `at` on purpose: its id and place in the feed stay stable.
                     if event.agentID == nil, let call, let at = stepIndexByTool[call] {
@@ -174,7 +182,9 @@ nonisolated enum FeedBuilder {
                 agentActions = [:]
                 openCall = [:]
                 turnStart = nil
-            case .sessionStart, .sessionEnd, .subagentStop:
+            case .subagentStop:
+                if let agentID = event.agentID { runningSubagents.remove(agentID) }
+            case .sessionStart, .sessionEnd:
                 break
             }
         }
