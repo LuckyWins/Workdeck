@@ -15,7 +15,7 @@ nonisolated enum PromptReader {
                   let time = (root["timestamp"] as? String).flatMap(formatters.date)
             else { return nil }
             // A user line that is not a prompt still stamps the time, so the scan can tell it is past the window.
-            return (time, claudePromptText(root))
+            return (time, claudePromptText(root) ?? queuedPromptText(root))
         }
     }
 
@@ -73,8 +73,22 @@ nonisolated enum PromptReader {
               let message = line["message"] as? [String: Any]
         else { return nil }
         if let kind = (line["origin"] as? [String: Any])?["kind"] as? String, kind != typedOrigin { return nil }
-        if let text = message["content"] as? String { return promptString(text) }
-        guard let blocks = message["content"] as? [[String: Any]] else { return nil }
+        return promptText(content: message["content"])
+    }
+
+    /// The text of a queued prompt: a `queued_command` attachment, which Claude Code writes for a prompt sent while the
+    /// agent works. Only the user's own (`origin.kind` absent or `human`) count.
+    static func queuedPromptText(_ line: [String: Any]) -> String? {
+        guard line["type"] as? String == "attachment", let attachment = line["attachment"] as? [String: Any],
+              attachment["type"] as? String == "queued_command" else { return nil }
+        if let kind = (attachment["origin"] as? [String: Any])?["kind"] as? String, kind != typedOrigin { return nil }
+        return promptText(content: attachment["prompt"])
+    }
+
+    /// A prompt's content, a string or blocks, as the prompt text.
+    private static func promptText(content: Any?) -> String? {
+        if let text = content as? String { return promptString(text) }
+        guard let blocks = content as? [[String: Any]] else { return nil }
         /// Each text, and `nil` for an image, in order.
         var parts: [String?] = []
         for block in blocks {
@@ -136,9 +150,10 @@ nonisolated enum PromptReader {
         return text[open.upperBound..<close.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Raw bytes: a user line that is not a tool result.
+    /// Raw bytes: a user line that is not a tool result, or a queued prompt.
     private static func mightBeClaudePrompt(_ line: Data) -> Bool {
-        TranscriptTail.hasString(line, key: "type", value: "user") && !TranscriptTail.hasString(line, key: "type", value: "tool_result")
+        (TranscriptTail.hasString(line, key: "type", value: "user") && !TranscriptTail.hasString(line, key: "type", value: "tool_result"))
+            || line.range(of: Data(#""queued_command""#.utf8)) != nil
     }
 
     private struct Candidate {

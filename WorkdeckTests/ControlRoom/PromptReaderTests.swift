@@ -14,6 +14,30 @@ import Foundation
         return json(object)
     }
 
+    private func queued(_ seconds: Double, prompt: Any, kind: String? = "human") -> String {
+        var attachment: [String: Any] = ["type": "queued_command", "prompt": prompt, "commandMode": "prompt", "timestamp": stamp(seconds)]
+        if let kind { attachment["origin"] = ["kind": kind] }
+        return json(["type": "attachment", "attachment": attachment, "timestamp": stamp(seconds)])
+    }
+
+    @Test func aQueuedPromptIsAPrompt() throws {
+        let url = try write([queued(0, prompt: "Also run the linter")])
+        #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]) == [at(0): AgentWords(text: "Also run the linter")])
+    }
+
+    @Test func aQueuedNonHumanCommandIsNotAPrompt() throws {
+        let url = try write([queued(0, prompt: "Build finished", kind: "task-notification")])
+        #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]).isEmpty)
+    }
+
+    @Test func aQueuedPromptKeepsTheFilters() throws {
+        let url = try write([queued(0, prompt: "<task-notification>done</task-notification>")])
+        #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]).isEmpty)
+        let blocks: [[String: Any]] = [["type": "text", "text": "Look"], ["type": "image", "source": [:]]]
+        let second = try write([queued(5, prompt: blocks)])
+        #expect(PromptReader.claudePrompts(in: second, starts: [at(5)])[at(5)]?.text == "Look\n\n[image]")
+    }
+
     @Test func aStringPromptMatchesItsStart() throws {
         let url = try write([user(-0.03, content: "Fix the limiter")])
         let prompts = PromptReader.claudePrompts(in: url, starts: [at(0)])
