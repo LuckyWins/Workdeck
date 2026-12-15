@@ -71,9 +71,65 @@ struct FeedBuilderTests {
         guard case let .needsYou(_, request, _, answered) = open.last else { Issue.record("no needsYou"); return }
         #expect(request == "Bash · Run the tests")
         #expect(!answered)
-        let done = withoutDays(build([event(.userPromptSubmit, 0), prompt, step(3, "Bash")]))
+        // Approved: the tool ran and the main agent's PostToolUse came.
+        let done = withoutDays(build([event(.userPromptSubmit, 0), prompt, event(.postToolUse, 3)]))
         guard case let .needsYou(_, _, _, answeredLater) = done.first(where: { if case .needsYou = $0 { true } else { false } }) else { Issue.record("no needsYou"); return }
         #expect(answeredLater)
+    }
+
+    /// Whether the first request in `events` is answered.
+    private func isAnswered(_ events: [HookEvent]) -> Bool? {
+        for item in build(events) {
+            if case let .needsYou(_, _, _, answered) = item { return answered }
+        }
+        return nil
+    }
+
+    @Test func otherAgentsCallsDoNotAnswerARequest() {
+        let asked = [
+            event(.userPromptSubmit, 0),
+            event(.subagentStart, 1) { $0.agentID = "A"; $0.agentType = "Explore" },
+            event(.subagentStart, 1.5) { $0.agentID = "B"; $0.agentType = "Plan" },
+            event(.notification, 2) { $0.notificationType = "permission_prompt"; $0.agentID = "A" },
+        ]
+        // B and the main agent work on while A waits, as the notch sees it.
+        let others = asked + [
+            event(.preToolUse, 3) { $0.agentID = "B"; $0.action = "Read b.swift"; $0.toolUseID = "b1" },
+            event(.postToolUse, 4) { $0.agentID = "B"; $0.toolUseID = "b1" },
+            event(.preToolUse, 5) { $0.action = "Read c.swift"; $0.toolUseID = "m1" },
+            event(.postToolUse, 6) { $0.toolUseID = "m1" },
+        ]
+        #expect(isAnswered(others) == false)
+        // A's call ran: approved.
+        #expect(isAnswered(others + [event(.postToolUse, 7) { $0.agentID = "A"; $0.toolUseID = "a1" }]) == true)
+        // A turn's end or a new prompt ends every wait.
+        #expect(isAnswered(others + [event(.stop, 8)]) == true)
+        #expect(isAnswered(others + [event(.interrupt, 8)]) == true)
+        #expect(isAnswered(others + [event(.userPromptSubmit, 8)]) == true)
+        // The main agent's wait is not answered by a subagent's call either.
+        let mainAsked = [event(.userPromptSubmit, 0), event(.notification, 2) { $0.notificationType = "permission_prompt" }]
+        #expect(isAnswered(mainAsked + [event(.postToolUse, 3) { $0.agentID = "B" }]) == false)
+        #expect(isAnswered(mainAsked + [event(.postToolUse, 3)]) == true)
+        // A Claude Code wait outlasts the next PreToolUse (parallel calls); only the call's end answers it.
+        #expect(isAnswered(mainAsked + [step(3, "Read d.swift")]) == false)
+    }
+
+    @Test func aCodexRequestEndsOnThatAgentsNextEvent() {
+        let asked = [event(.userPromptSubmit, 0), event(.permissionRequest, 2) { $0.action = "Bash · Run the tests" }]
+        #expect(isAnswered(asked + [event(.preToolUse, 3) { $0.agentID = "worker"; $0.action = "Read a.swift" }]) == false)
+        #expect(isAnswered(asked + [event(.preToolUse, 3) { $0.action = "Bash · Run the tests" }]) == true)
+    }
+
+    @Test func aSubagentsRequestNamesItsOwnAction() {
+        let items = build([
+            event(.userPromptSubmit, 0),
+            event(.preToolUse, 1) { $0.action = "Read main.swift" },
+            event(.preToolUse, 2) { $0.agentID = "A"; $0.action = "Bash · Run the migration" },
+            event(.notification, 3) { $0.notificationType = "permission_prompt"; $0.agentID = "A" },
+            event(.notification, 4) { $0.notificationType = "permission_prompt"; $0.agentID = "B" },
+        ])
+        let requests = items.compactMap { item -> String? in if case let .needsYou(_, request, _, _) = item { request } else { nil } }
+        #expect(requests == ["Bash · Run the migration", ""])
     }
 
     @Test func aPostToolUseNeverAddsASecondStep() {

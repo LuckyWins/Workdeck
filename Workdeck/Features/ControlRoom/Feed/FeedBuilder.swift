@@ -67,7 +67,9 @@ nonisolated enum FeedBuilder {
         var stepTools: [String?] = []
         var firstStepAt: Date?
         var lastStepAt: Date?
+        /// The main agent's latest action in the turn, and each subagent's.
         var lastAction: String?
+        var agentActions: [String: String] = [:]
         var turnStart: Date?
 
         func flush() {
@@ -92,11 +94,15 @@ nonisolated enum FeedBuilder {
             case .userPromptSubmit:
                 flush()
                 lastAction = nil
+                agentActions = [:]
                 turnStart = event.time
                 out.append(Entry(time: event.time, item: .you(chat, at: event.time)))
             case .preToolUse:
                 // A subagent's inner calls are not the parent's steps.
-                guard event.agentID == nil else { break }
+                if let agentID = event.agentID {
+                    agentActions[agentID] = event.action ?? event.tool ?? agentActions[agentID]
+                    break
+                }
                 lastAction = event.action ?? event.tool ?? lastAction
                 if let summary = event.action ?? event.tool {
                     if let id = event.toolUseID { stepIndexByTool[id] = steps.count }
@@ -117,9 +123,12 @@ nonisolated enum FeedBuilder {
             case .notification, .permissionRequest:
                 if event.name == .permissionRequest || event.notificationType == "permission_prompt" {
                     flush()
-                    let request = event.action ?? lastAction ?? ""
+                    // The request's own action, else the asking agent's latest: never another agent's.
+                    let previous = if let agentID = event.agentID { agentActions[agentID] } else { lastAction }
+                    let request = event.action ?? event.tool ?? previous ?? ""
                     let key = TurnKey(sessionID: chat.sessionID, end: event.time)
-                    out.append(Entry(time: event.time, item: .needsYou(chat, request: request, key: key, answered: index < events.count - 1 || !isLive)))
+                    let answered = !isLive || events[(index + 1)...].contains { endsWait(event, $0) }
+                    out.append(Entry(time: event.time, item: .needsYou(chat, request: request, key: key, answered: answered)))
                 }
             case .preCompact:
                 flush()
@@ -129,16 +138,19 @@ nonisolated enum FeedBuilder {
                 out.append(Entry(time: event.time, item: .words(chat, key: TurnKey(sessionID: chat.sessionID, end: event.time))))
                 out.append(Entry(time: event.time, item: .system(chat, .finished(duration: event.time.timeIntervalSince(turnStart ?? event.time)), at: event.time)))
                 lastAction = nil
+                agentActions = [:]
                 turnStart = nil
             case .stopFailure:
                 flush()
                 out.append(Entry(time: event.time, item: .system(chat, .failed, at: event.time)))
                 lastAction = nil
+                agentActions = [:]
                 turnStart = nil
             case .interrupt:
                 flush()
                 out.append(Entry(time: event.time, item: .system(chat, .interrupted, at: event.time)))
                 lastAction = nil
+                agentActions = [:]
                 turnStart = nil
             case .sessionStart, .sessionEnd, .subagentStop:
                 break
@@ -149,6 +161,27 @@ nonisolated enum FeedBuilder {
             out.append(Entry(time: last.time, item: .system(chat, .ended, at: last.time)))
         }
         return out
+    }
+
+    /// Whether `event`, after `request`, ends the wait it began, as the notch's reducer decides (`SessionReducer`): a
+    /// new prompt, the turn's end, a compaction, the idle prompt or a new start always do. Claude Code's wait ends on a
+    /// `PostToolUse` of the agent that asked (`nil` for the main agent), or its next request; the other agents work on
+    /// meanwhile. Codex's (`PermissionRequest`) ends on that agent's next event.
+    private static func endsWait(_ request: HookEvent, _ event: HookEvent) -> Bool {
+        switch event.name {
+        case .userPromptSubmit, .stop, .stopFailure, .interrupt, .preCompact, .sessionEnd:
+            return true
+        case .sessionStart:
+            return event.source != "compact"
+        case .notification where event.notificationType == "idle_prompt":
+            return true
+        default:
+            guard event.agentID == request.agentID else { return false }
+            if request.name == .permissionRequest {
+                return true
+            }
+            return event.name == .postToolUse || ControlRoomHistory.isNeedsYou(event)
+        }
     }
 
     /// A `PostToolUse` adds its counts and files to its call's step, never a step of its own: by the tool call's ID, or
