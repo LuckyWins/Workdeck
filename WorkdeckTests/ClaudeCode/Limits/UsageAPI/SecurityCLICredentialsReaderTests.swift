@@ -82,7 +82,19 @@ struct SystemProcessRunnerTests {
         let result = SystemProcessRunner().run(URL(filePath: "/bin/sleep"), arguments: ["30"], timeout: 0.3)
         #expect(result.timedOut)
         #expect(result.stdout.isEmpty)
-        #expect(Date().timeIntervalSince(start) < 5)
+        // Well under the 30 s sleep: the process was killed, not waited for.
+        #expect(Date().timeIntervalSince(start) < 20)
+    }
+
+    /// A grandchild that keeps stdout open after the child exited is not waited for: the run returns as it does
+    /// when the output never ends (`timedOut`, no output), long before the grandchild's sleep ends.
+    @Test(.timeLimit(.minutes(1)))
+    func aGrandchildHoldingThePipeIsNotWaitedFor() {
+        let start = Date()
+        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "(sleep 30) & printf hi"], timeout: 30)
+        #expect(result.timedOut)
+        #expect(result.stdout.isEmpty)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test func missingExecutableFails() {
@@ -102,10 +114,10 @@ struct SystemProcessRunnerTests {
     @Test(.timeLimit(.minutes(1)))
     func killsAProcessThatIgnoresTerminate() {
         let start = Date()
-        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "trap '' TERM; sleep 3"], timeout: 0.3)
+        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "trap '' TERM; sleep 30"], timeout: 0.3)
         #expect(result.timedOut)
         #expect(result.exitCode == SIGKILL)
-        #expect(Date().timeIntervalSince(start) < 2.5)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     /// Workdeck started from a Claude Code session inherits its variables; `open` would pass them on to Terminal.

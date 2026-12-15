@@ -41,6 +41,7 @@ struct ChatsWindow: View {
                 }
             }
             .frame(minWidth: 520, minHeight: 360)
+            .background(TmuxRefresh(controller: controller))
             .task { await controller.reload() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 Task { await controller.reload() }
@@ -50,10 +51,15 @@ struct ChatsWindow: View {
                 isPresented: Binding(get: { controller.pendingContinue != nil }, set: { if !$0 { controller.pendingContinue = nil } }),
                 presenting: controller.pendingContinue
             ) { pending in
+                if pending.inTmux {
+                    Button("Attach to It") { Task { await controller.attachOrContinue(pending) } }
+                }
                 Button("Continue Anyway") { Task { await controller.confirm(pending) } }
                 Button("Cancel", role: .cancel) { controller.pendingContinue = nil }
             } message: { pending in
-                Text("This chat is open in \(pending.hostName). Writing to it from two places corrupts it; close it there first.")
+                Text(pending.inTmux
+                    ? "This chat is open in Workdeck's tmux on this Mac. Writing to it from two places corrupts it."
+                    : "This chat is open in \(pending.hostName). Writing to it from two places corrupts it; close it there first.")
             }
             .alert(
                 "Couldn’t continue the chat",
@@ -134,6 +140,7 @@ private struct ChatRow: View {
 
     var body: some View {
         let canOpen = controller.projectExists(chat)
+        let inTmux = controller.tmuxName(of: chat) != nil
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(chat.title ?? "Untitled chat")
@@ -145,6 +152,10 @@ private struct ChatRow: View {
                     }
                     if controller.liveSession(of: chat) != nil {
                         ChatTag(text: "live", tint: .green)
+                    }
+                    if inTmux {
+                        ChatTag(text: "● tmux")
+                            .help("This chat runs in Workdeck's tmux.")
                     }
                     if chat.isSplit {
                         ChatTag(text: "split", tint: .orange)
@@ -158,19 +169,28 @@ private struct ChatRow: View {
             Spacer(minLength: 8)
             if isHovering || choosing != nil {
                 let account = controller.defaultAccount(for: chat)
-                Button("Terminal") { open(.terminal, on: account) }
-                    .disabled(!canOpen)
-                    .help(account.map { "Open in Terminal as \($0.name)" } ?? "Open in Terminal as…")
-                    .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) { chooser(.terminal) }
+                if inTmux {
+                    Button("Attach") { Task { await controller.attach(chat) } }
+                        .help("Attach to it in Terminal")
+                        // Continue with Another Account… in the menu chooses here, among the accounts but the owner.
+                        .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) {
+                            chooser(.terminal, among: controller.targets(for: chat))
+                        }
+                } else {
+                    Button("Terminal") { open(.terminal, on: account) }
+                        .disabled(!canOpen)
+                        .help(account.map { "Open in Terminal as \($0.name)" } ?? "Open in Terminal as…")
+                        .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) { chooser(.terminal) }
+                }
                 if controller.canOpenVSCode {
                     Button("VS Code") { open(.vscode, on: account) }
                         .disabled(!canOpen)
                         .help(account.map { "Open in VS Code as \($0.name)" } ?? "Open in VS Code as…")
                         .popover(isPresented: chooserBinding(.vscode), arrowEdge: .bottom) { chooser(.vscode) }
                 }
-                if hasLinkActions {
+                if hasMenuActions {
                     Menu {
-                        linkActions
+                        menuActions
                     } label: {
                         Image(systemName: "ellipsis.circle")
                     }
@@ -183,7 +203,11 @@ private struct ChatRow: View {
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
-        .contextMenu { linkActions }
+        .contextMenu { menuActions }
+        // The Terminal chooser hangs from Terminal or Attach; when one replaces the other it is closed.
+        .onChange(of: inTmux) {
+            if choosing == .terminal { choosing = nil }
+        }
         .help(canOpen ? "" : "The project folder is gone.")
         .alert(
             "Unlink from \(unlinking?.name ?? "")?",
@@ -211,10 +235,11 @@ private struct ChatRow: View {
         Binding(get: { choosing == destination }, set: { if !$0, choosing == destination { choosing = nil } })
     }
 
-    private func chooser(_ destination: ChatsController.Destination) -> some View {
+    /// `among` is every account unless given.
+    private func chooser(_ destination: ChatsController.Destination, among instances: [ClaudeInstance]? = nil) -> some View {
         AccountChooser(
             title: destination == .vscode ? "Open in VS Code as…" : "Open in Terminal as…",
-            instances: controller.instances.instances,
+            instances: instances ?? controller.instances.instances,
             plans: controller.instances.plans
         ) { instance in
             choosing = nil
@@ -222,7 +247,21 @@ private struct ChatRow: View {
         }
     }
 
-    /// The `…` and context menus manage links; opening is on the Terminal and VS Code buttons.
+    /// The `…` and context menus: continuing a chat in Workdeck's tmux with an account (its Attach button takes the
+    /// place of Terminal), and links.
+    @ViewBuilder
+    private var menuActions: some View {
+        if controller.canContinueWithAnotherAccount(chat) {
+            Button("Continue with Another Account…") { choosing = .terminal }
+                .disabled(!controller.projectExists(chat))
+            if hasLinkActions {
+                Divider()
+            }
+        }
+        linkActions
+    }
+
+    /// Opening is on the Terminal, Attach and VS Code buttons.
     @ViewBuilder
     private var linkActions: some View {
         ForEach(controller.linkTargets(for: chat)) { target in
@@ -247,6 +286,21 @@ private struct ChatRow: View {
         !controller.linkTargets(for: chat).isEmpty || !controller.linkedInstances(of: chat).isEmpty
     }
 
+    private var hasMenuActions: Bool {
+        hasLinkActions || controller.canContinueWithAnotherAccount(chat)
+    }
+
+}
+
+/// Lists Workdeck's tmux panes again when the window appears and when a live session starts or ends, so the
+/// `● tmux` tags follow. A view of its own: session changes then redraw neither the list nor the bar.
+private struct TmuxRefresh: View {
+    let controller: ChatsController
+
+    var body: some View {
+        Color.clear
+            .task(id: controller.livePIDs) { await controller.refreshTmux() }
+    }
 }
 
 /// A project's section header: its title, and on hover a new chat in Terminal or VS Code and the default account (spec §16).

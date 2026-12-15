@@ -1,10 +1,5 @@
 import Foundation
 
-nonisolated enum SettingsReviewAction: Equatable, Sendable {
-    case connect
-    case disconnect
-}
-
 nonisolated enum SettingsReviewKind: Equatable, Sendable {
     case statusLine
     case hooks

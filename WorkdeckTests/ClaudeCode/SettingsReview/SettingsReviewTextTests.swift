@@ -32,6 +32,7 @@ struct SettingsReviewTextTests {
         let codex = SettingsReview(kind: .hooks, action: .connect, changes: [hooks])
         #expect(SettingsReviewText.title(for: codex) == "Changes to hooks.json")
         #expect(SettingsReviewText.changedSinceShown(for: codex) == "hooks.json changed since this preview. Review the new changes.")
+        #expect(SettingsReviewText.changedSinceShown(fileName: "settings.json") == "settings.json changed since this preview. Review the new changes.")
         #expect(SettingsReviewText.title(for: review(.hooks, .connect)) == "Changes to settings.json")
     }
 }

@@ -535,12 +535,15 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func theAlertTapComesWithTheExpansion() async {
-        let (presenter, _) = makePresenter()
+        // A long alert: a loaded machine can expand the notch later than a short one would stay up, and the tap is
+        // felt only while the alert is on screen.
+        let (presenter, _) = makePresenter(alertDuration: .seconds(5))
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         var expansionsAtTap: [Int] = []
         haptics.onPerform = { [surface] in expansionsAtTap.append(surface.alertsAtExpand.count) }
         presenter.flash([.sessionNeedsYou(project: "vitastir")])
+        await waitFor { !expansionsAtTap.isEmpty }
         await settle(presenter)
         #expect(expansionsAtTap == [1])
     }
@@ -919,11 +922,17 @@ struct NotchPresenterTests {
         #expect(opened == ["vitastir"])
     }
 
-    /// Polls until `condition` holds; the test's time limit bounds it. The full suite keeps the main actor busy for
+    /// Polls until `condition` holds, for at most `limit` (generous: the full suite keeps the main actor busy for
     /// seconds at a time, so these tests wait for what happens and check the order of events, never a short deadline
-    /// or a fixed sleep that a presenter that is right but late would fail.
-    private func waitFor(_ condition: () -> Bool) async {
+    /// or a fixed sleep that a presenter that is right but late would fail). A condition that never holds records an
+    /// issue naming it and returns.
+    private func waitFor(_ what: String = #fileID, line: Int = #line, limit: Duration = .seconds(10), _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + limit
         while !condition() {
+            if ContinuousClock.now >= deadline {
+                Issue.record("Timed out after \(limit) waiting for the condition at \(what):\(line)")
+                return
+            }
             try? await Task.sleep(for: .milliseconds(5))
         }
     }

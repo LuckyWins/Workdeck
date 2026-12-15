@@ -14,9 +14,15 @@ It downloads the latest version into Applications, checks it is signed by Workde
 
 The first time you turn on Closed-Lid Mode, macOS asks you to approve Workdeck's helper: click **Open System Settings…** in the popover and allow Workdeck in **General → Login Items & Extensions**. See [Closed-Lid Mode](closed-lid-mode.md#first-run).
 
+The installer also links the `workdeck` command into `~/.local/bin` (see [The workdeck Command](cli.md)). If `~/.local/bin` is not on your `PATH`, it prints the line to add to `~/.zshrc`; tmux keeps chats running when SSH drops, and it says so when it is missing.
+
 ## Updates
 
 With automatic checks on (Workdeck asks once, on its second launch), it looks for a new version on GitHub once a day: the notch says so once, the popover shows a row above Quit, and **Install** opens the standard update window, which installs it in place and relaunches. Settings → About → **Release notes** lists every version and what changed (from `CHANGELOG.md`).
+
+### From the terminal
+
+`workdeck update` (or `/update` in the `workdeck` view) installs the newest version from the terminal, also over SSH: it runs the same installer as the command above, bundled in the app, and says `Workdeck x is up to date.` when there is nothing newer. Chats in Workdeck's tmux keep running, and Closed-Lid Mode stays as it is. Only the copy in `/Applications` updates. The installer's `--check` option (`bash install.sh --check`) only reads the update feed and prints the newest version and build. See [The workdeck Command](cli.md#settings-accounts-and-updates).
 
 ## Setup
 
@@ -110,6 +116,7 @@ More in [Closed-Lid Mode](closed-lid-mode.md#troubleshooting) and [Claude Code](
 1. Turn off Closed-Lid Mode, disconnect Claude Code in Settings (restores your status line and removes the hooks), and quit Workdeck.
 2. In **System Settings → General → Login Items & Extensions**, turn off Workdeck.
 3. Delete `Workdeck.app`.
+4. Delete the `workdeck` command's link, which now points nowhere: `rm ~/.local/bin/workdeck`.
 
 ## Building from Source
 
@@ -145,6 +152,9 @@ ClaudeUsage/       Code shared by the app and the status line command
 WorkdeckStatusLine/ Claude Code status line command (workdeck-statusline)
 ClaudeHooks/       Code shared by the app and the hook command
 WorkdeckHook/      Claude Code hook command (workdeck-hook)
+AgentCore/         Chats, instances, sessions, limits: shared by the app and the command
+CLIKit/            The command's logic, compiled into the app and the command
+WorkdeckCLI/       The workdeck command (main.swift only)
 WorkdeckTests/     Unit tests (Swift Testing)
 specs/             Design specs
 plans/             Implementation plans

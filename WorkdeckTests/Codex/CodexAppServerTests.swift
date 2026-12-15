@@ -84,7 +84,7 @@ struct CodexAppServerTests {
             isComplete: { _ in false }, timeout: .milliseconds(300), maxBytes: 1 << 20
         )
         #expect(data == nil)
-        #expect(Date().timeIntervalSince(start) < 5)
+        #expect(Date().timeIntervalSince(start) < 20)
     }
 
     @Test(.timeLimit(.minutes(1)))

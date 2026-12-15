@@ -23,6 +23,22 @@ struct ClaudeCodeSettingsTests {
         #expect(!settings.notifyWhenFinished)
         #expect(settings.finishedAfterMinutes == 10)
         #expect(!settings.notifyWhenNeedsYou)
+        #expect(!settings.runsTerminalChatsInTmux)
+    }
+
+    @Test func tmuxSettingIsStoredUnderItsKey() {
+        let defaults = makeDefaults()
+        let settings = ClaudeCodeSettings(defaults: defaults)
+        settings.runsTerminalChatsInTmux = true
+        #expect(defaults.bool(forKey: "claudeSessions.runTerminalChatsInTmux"))
+        #expect(ClaudeCodeSettings(defaults: defaults).runsTerminalChatsInTmux)
+    }
+
+    @Test func tmuxSettingTexts() {
+        #expect(TmuxSettingText.isEnabled(tmuxAvailable: true))
+        #expect(!TmuxSettingText.isEnabled(tmuxAvailable: false))
+        #expect(TmuxSettingText.caption(tmuxAvailable: true) == "Chats Workdeck opens in Terminal keep running when the window closes, and you can attach to them over SSH with workdeck.")
+        #expect(TmuxSettingText.caption(tmuxAvailable: false) == "Needs tmux: brew install tmux")
     }
 
     @Test func theStoredNearLimitsModeReadsAsWithSessions() {

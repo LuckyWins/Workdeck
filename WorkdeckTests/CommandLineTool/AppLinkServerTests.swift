@@ -1,0 +1,517 @@
+import Foundation
+import Security
+import Testing
+@testable import Workdeck
+
+private nonisolated enum TestHost {
+    /// This test process (hosted in Workdeck.app) satisfies the app's requirement: signed by Workdeck's team.
+    static let isSignedAsTheApp: Bool = {
+        var code: SecCode?
+        var requirement: SecRequirement?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecRequirementCreateWithString(SignedPeerVerifier.Requirement.app.text as CFString, [], &requirement)
+                == errSecSuccess,
+              let requirement else { return false }
+        return SecCodeCheckValidity(code, [], requirement) == errSecSuccess
+    }()
+}
+
+/// A blocking client for the tests, run off the main actor (the handler needs it).
+private nonisolated enum TestClient {
+    struct Outcome: Sendable {
+        var connected: Bool
+        var connectedAt: ContinuousClock.Instant = .now
+        var data: Data
+        /// The server closed the connection (end of file or reset), rather than the client giving up.
+        var closed: Bool
+        var closedAt: ContinuousClock.Instant
+    }
+
+    /// `endWriting` shuts the client's sending side after the request, as a client that sends no more would.
+    static func exchange(_ socketURL: URL, _ request: String?, endWriting: Bool = false) async -> Outcome {
+        await Task.detached {
+            run(socketURL.path(percentEncoded: false), request.map { Data($0.utf8) }, endWriting: endWriting)
+        }.value
+    }
+
+    /// Sends `request`, then reads nothing: every 50 ms it writes one more space, which fails once the server has
+    /// closed the connection. `connectedAt` is when the request was sent, `closedAt` when the server's close was
+    /// seen; `data` is what had arrived by then. Gives up after 12 s.
+    static func sendWithoutReading(_ socketURL: URL, _ request: String) async -> Outcome {
+        await Task.detached { stall(socketURL.path(percentEncoded: false), Data(request.utf8)) }.value
+    }
+
+    private static func run(_ path: String, _ request: Data?, endWriting: Bool) -> Outcome {
+        let descriptor = connected(to: path)
+        defer { if descriptor >= 0 { close(descriptor) } }
+        guard descriptor >= 0 else {
+            return Outcome(connected: false, data: Data(), closed: false, closedAt: .now)
+        }
+        let connectedAt = ContinuousClock.now
+        if let request {
+            request.withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
+        }
+        if endWriting {
+            shutdown(descriptor, SHUT_WR)
+        }
+        let (data, closed) = readAll(descriptor)
+        return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: closed, closedAt: .now)
+    }
+
+    private static func stall(_ path: String, _ request: Data) -> Outcome {
+        let descriptor = connected(to: path)
+        defer { if descriptor >= 0 { close(descriptor) } }
+        guard descriptor >= 0 else {
+            return Outcome(connected: false, data: Data(), closed: false, closedAt: .now)
+        }
+        request.withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
+        let sentAt = ContinuousClock.now
+        var closed = false
+        while !closed, ContinuousClock.now - sentAt < .seconds(12) {
+            var space = UInt8(ascii: " ")
+            if write(descriptor, &space, 1) < 0, errno == EPIPE || errno == ECONNRESET {
+                closed = true
+            } else {
+                usleep(50_000)
+            }
+        }
+        let closedAt = ContinuousClock.now
+        let (data, _) = readAll(descriptor)
+        return Outcome(connected: true, connectedAt: sentAt, data: data, closed: closed, closedAt: closedAt)
+    }
+
+    /// A blocking socket connected to `path`, or -1.
+    private static func connected(to path: String) -> Int32 {
+        let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
+        var on: Int32 = 1
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        var wait = timeval(tv_sec: 10, tv_usec: 0)
+        _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: Array(path.utf8)) }
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
+            }
+        }
+        guard result == 0 else {
+            close(descriptor)
+            return -1
+        }
+        return descriptor
+    }
+
+    /// Reads 1 KB at a time until the server closes (`true`), or until the client's own 10 s receive timeout or
+    /// another error (`false`: the server never closed the connection).
+    private static func readAll(_ descriptor: Int32) -> (Data, Bool) {
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1024)
+        while true {
+            let count = read(descriptor, &buffer, buffer.count)
+            if count > 0 {
+                data.append(contentsOf: buffer[..<count])
+            } else if count == 0 || errno == ECONNRESET {
+                return (data, true)
+            } else if errno != EINTR {
+                return (data, false)
+            }
+        }
+    }
+}
+
+/// A request as the command sends it: `{"request":"<name>"}` and a newline.
+private func line(_ name: String) -> String {
+    #"{"request":""# + name + "\"}\n"
+}
+
+/// About 300 KB of text in which every position differs from its neighbours': `000000000,000000001,…`.
+private func largeText() -> String {
+    (0..<30_000).map { String(format: "%09d,", $0) }.joined()
+}
+
+@MainActor
+struct AppLinkServerTests {
+    /// A short folder under /tmp: a socket's path must fit in 104 bytes.
+    private func makeFolder() -> URL {
+        URL(filePath: "/tmp").appending(path: "wd-\(UUID().uuidString.prefix(8))")
+    }
+
+    private func makeServer(
+        _ socketURL: URL,
+        lid: FakeLidControl,
+        tmux: FakeTmuxStart = FakeTmuxStart(),
+        verifier: PeerVerifying,
+        timeout: Duration = .seconds(2)
+    ) -> AppLinkServer {
+        AppLinkServer(
+            socketURL: socketURL, verifier: verifier, handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl()),
+            timeout: timeout)
+    }
+
+    private func answer(_ outcome: TestClient.Outcome) throws -> AppLinkResponse {
+        try JSONDecoder().decode(AppLinkResponse.self, from: outcome.data)
+    }
+
+    @Test func answersOneRequestPerConnection() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let verifier = FakePeerVerifier(trusted: true)
+        let server = makeServer(socketURL, lid: lid, verifier: verifier)
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(outcome.connected)
+        #expect(outcome.closed)
+        // One JSON line.
+        #expect(outcome.data.last == UInt8(ascii: "\n"))
+        #expect(outcome.data.filter { $0 == UInt8(ascii: "\n") }.count == 1)
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+        #expect(verifier.count == 1)
+
+        // A second line on the same connection is never read.
+        let twice = await TestClient.exchange(socketURL, line("lid-status") + line("lid-on"))
+        #expect(try answer(twice) == AppLinkResponse(lid: FakeLidControl.sample))
+        #expect(lid.setCalls.isEmpty)
+        #expect(verifier.count == 2)
+    }
+
+    @Test func untrustedPeerIsClosedUnanswered() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let tmux = FakeTmuxStart()
+        let verifier = FakePeerVerifier(trusted: false)
+        let server = makeServer(socketURL, lid: lid, tmux: tmux, verifier: verifier)
+        try server.start()
+        defer { server.stop() }
+
+        for request in [line("lid-on"), line("start-tmux")] {
+            let outcome = await TestClient.exchange(socketURL, request)
+            #expect(outcome.connected)
+            #expect(outcome.closed)
+            #expect(outcome.data.isEmpty)
+        }
+        #expect(verifier.count == 2)
+        #expect(!lid.wasTouched)
+        #expect(tmux.count == 0)
+    }
+
+    /// Timing is measured on the client's own thread and the server's queue only, never through the main actor, which
+    /// other suites keep busy.
+    @Test func slowClientTimesOut() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let server = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true), timeout: .seconds(1))
+        try server.start()
+        defer { server.stop() }
+
+        let silentClient = Task { await TestClient.exchange(socketURL, nil) }
+        // Another client while the silent one holds its connection.
+        let served = await TestClient.exchange(socketURL, line("lid-status"))
+        let silent = await silentClient.value
+
+        #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
+        #expect(silent.connected)
+        // Closed by the server, with nothing said, once its time was up.
+        #expect(silent.closed)
+        #expect(silent.data.isEmpty)
+        #expect(silent.closedAt - silent.connectedAt >= .milliseconds(900))
+        #expect(silent.closedAt - silent.connectedAt < .seconds(6))
+
+        // And the next client after it.
+        let next = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(try answer(next) == AppLinkResponse(lid: FakeLidControl.sample))
+    }
+
+    @Test func oversizedRequestIsRefused() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let tmux = FakeTmuxStart()
+        let server = makeServer(socketURL, lid: lid, tmux: tmux, verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        // Valid JSON but for its length.
+        let long = #"{"request":"lid-on"}"# + String(repeating: " ", count: AppLink.maxRequestBytes)
+        for request in [long, long + "\n", String(repeating: "a", count: 4096)] {
+            let outcome = await TestClient.exchange(socketURL, request)
+            #expect(outcome.closed)
+            #expect(try answer(outcome) == AppLinkResponse(error: "Unknown request."))
+        }
+        // A request whose line never ends runs nothing either.
+        let unfinished = await TestClient.exchange(socketURL, #"{"request":"lid-on"}"#, endWriting: true)
+        #expect(unfinished.closed)
+        #expect(try answer(unfinished) == AppLinkResponse(error: "Unknown request."))
+        let empty = await TestClient.exchange(socketURL, nil, endWriting: true)
+        #expect(empty.closed)
+        #expect(empty.data.isEmpty)
+        #expect(!lid.wasTouched)
+        #expect(tmux.count == 0)
+    }
+
+    @Test func aRequestOfExactlyTheCapIsRead() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let server = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        let request = #"{"request":"lid-status"}"#
+        let atTheCap = request + String(repeating: " ", count: AppLink.maxRequestBytes - request.utf8.count)
+        let outcome = await TestClient.exchange(socketURL, atTheCap + "\n")
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+    }
+
+    /// Local sockets buffer about 8 KB each way: an answer far larger goes out as the client reads, byte for byte.
+    @Test func aLargeAnswerArrivesWhole() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let large = largeText()
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: FakeTmuxStart(result: large),
+            verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        // The client reads 1 KB at a time.
+        let outcome = await TestClient.exchange(socketURL, line("start-tmux"))
+        var expected = try JSONEncoder().encode(AppLinkResponse(error: large))
+        expected.append(UInt8(ascii: "\n"))
+        #expect(expected.count > 300_000)
+        #expect(outcome.closed)
+        #expect(outcome.data.count == expected.count)
+        #expect(outcome.data == expected)
+    }
+
+    /// A client that never reads cannot hold its connection: the answer is dropped once its 5 s are up, and other
+    /// clients are served meanwhile. Timing is measured on the clients' own threads.
+    @Test func anAnswerNobodyReadsIsDroppedAfterItsDeadline() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let large = largeText()
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: FakeTmuxStart(result: large),
+            verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux")) }
+        try await Task.sleep(for: .milliseconds(500))
+        let served = await TestClient.exchange(socketURL, line("lid-status"))
+        let stuck = await stuckClient.value
+
+        #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
+        #expect(served.closedAt < stuck.closedAt)
+        #expect(stuck.closed)
+        // Waited for the client, up to the deadline and no longer.
+        #expect(stuck.closedAt - stuck.connectedAt >= .milliseconds(4900))
+        #expect(stuck.closedAt - stuck.connectedAt < .seconds(8))
+        // What fit in the socket's buffers arrived, and nothing after it.
+        #expect(!stuck.data.isEmpty)
+        #expect(stuck.data.count < large.utf8.count)
+    }
+
+    @Test func stoppingDropsAnAnswerStillBeingWritten() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: FakeTmuxStart(result: largeText()),
+            verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+
+        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux")) }
+        try await Task.sleep(for: .milliseconds(500))
+        server.stop()
+        let stuck = await stuckClient.value
+
+        #expect(stuck.closed)
+        #expect(stuck.closedAt - stuck.connectedAt < .seconds(4))
+        #expect(!FileManager.default.fileExists(atPath: socketURL.path))
+    }
+
+    /// Working out an answer is not cut off by the server: the 2 s timeout is for reading the request only.
+    @Test func aSlowHandlerIsNotCutOff() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let tmux = FakeTmuxStart(result: "tmux is not installed on this Mac.", delay: .seconds(3))
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), tmux: tmux, verifier: FakePeerVerifier(trusted: true),
+            timeout: .seconds(2))
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, line("start-tmux"))
+        #expect(outcome.closed)
+        #expect(try answer(outcome) == AppLinkResponse(error: "tmux is not installed on this Mac."))
+        #expect(outcome.closedAt - outcome.connectedAt >= .milliseconds(2900))
+        #expect(tmux.count == 1)
+    }
+
+    @Test func socketAndFolderPermissions() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o755])
+        // A socket file an earlier run left behind.
+        let stale = try AppLinkSocket.listen(at: socketURL)
+        close(stale.descriptor)
+        #expect(FileManager.default.fileExists(atPath: socketURL.path))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: folder.path)
+
+        let lid = FakeLidControl()
+        let server = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+
+        let folderMode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+        let socketMode = try FileManager.default.attributesOfItem(atPath: socketURL.path)[.posixPermissions] as? Int
+        #expect(folderMode == 0o700)
+        #expect(socketMode == 0o600)
+        #expect(AppLinkSocket.identity(of: socketURL) != stale.file)
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+
+        server.stop()
+        #expect(!FileManager.default.fileExists(atPath: socketURL.path))
+        let after = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(!after.connected)
+    }
+
+    @Test func stopLeavesANewerServersSocket() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let earlier = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true))
+        try earlier.start()
+        let later = makeServer(socketURL, lid: lid, verifier: FakePeerVerifier(trusted: true))
+        try later.start()
+        defer { later.stop() }
+
+        earlier.stop()
+        #expect(FileManager.default.fileExists(atPath: socketURL.path))
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+    }
+
+    /// A listener released without `stop`, even while it backs off, closes its socket instead of crashing.
+    @Test func aListenerReleasedWhilePausedClosesItsSocket() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let bound = try AppLinkSocket.listen(at: socketURL)
+        var listener: AppLinkListener? = AppLinkListener(
+            descriptor: bound.descriptor, verifier: FakePeerVerifier(trusted: true), timeout: .seconds(1),
+            answer: { _ in AppLinkResponse() })
+        listener?.resume()
+        listener?.pauseAcceptingForTests()
+        listener = nil
+
+        var refused = false
+        for _ in 0..<40 where !refused {
+            refused = !(await TestClient.exchange(socketURL, nil, endWriting: true).connected)
+            if !refused { try await Task.sleep(for: .milliseconds(50)) }
+        }
+        #expect(refused)
+    }
+
+    @Test func aFileInTheSocketsPlaceIsLeftAlone() throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        try Data("keep".utf8).write(to: socketURL)
+        let server = makeServer(socketURL, lid: FakeLidControl(), verifier: FakePeerVerifier(trusted: true))
+
+        #expect(throws: AppLinkSocket.Failure.occupied) { try server.start() }
+        #expect(try String(contentsOf: socketURL, encoding: .utf8) == "keep")
+    }
+
+    @Test func tooLongASocketPathIsAnError() {
+        let folder = URL(filePath: "/tmp").appending(path: String(repeating: "x", count: 120))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let server = makeServer(
+            AppLink.socketURL(supportDirectory: folder), lid: FakeLidControl(), verifier: FakePeerVerifier(trusted: true))
+        #expect(throws: AppLinkSocket.Failure.pathTooLong) { try server.start() }
+    }
+
+    // MARK: The real signature check
+
+    @Test func requirementsNameTheCommandAndTheApp() {
+        #expect(SignedPeerVerifier.Requirement.command.text
+            == "anchor apple generic and identifier \"com.appcreators.workdeck.cli\" and certificate leaf[subject.OU] = \"J55BY69CVU\"")
+        #expect(SignedPeerVerifier.Requirement.app.text == HelperConstants.clientRequirement)
+        for requirement in [SignedPeerVerifier.Requirement.command, .app] {
+            var compiled: SecRequirement?
+            #expect(SecRequirementCreateWithString(requirement.text as CFString, [], &compiled) == errSecSuccess)
+        }
+    }
+
+    @Test func aRequirementThatDoesNotCompileTrustsNoOne() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let verifier = SignedPeerVerifier(requirement: .init(text: "not a requirement ("))
+        let server = makeServer(socketURL, lid: lid, verifier: verifier)
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(outcome.closed)
+        #expect(outcome.data.isEmpty)
+        #expect(!lid.wasTouched)
+    }
+
+    /// The test process is the app (`com.appcreators.workdeck`), not the command: refused before anything is read.
+    @Test func realVerifierRefusesThisTestProcess() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let tmux = FakeTmuxStart()
+        let server = makeServer(socketURL, lid: lid, tmux: tmux, verifier: SignedPeerVerifier(requirement: .command))
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, line("lid-on"))
+        #expect(outcome.connected)
+        #expect(outcome.closed)
+        #expect(outcome.data.isEmpty)
+        #expect(!lid.wasTouched)
+        #expect(tmux.count == 0)
+    }
+
+    /// The same check with the app's requirement passes, so the refusal above comes from the command's identifier and
+    /// not from a check that fails for everyone. Runs only when the test host is signed by Workdeck's team.
+    @Test(.enabled(if: TestHost.isSignedAsTheApp))
+    func realVerifierAcceptsWhatItsRequirementNames() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let lid = FakeLidControl()
+        let server = makeServer(
+            socketURL, lid: lid, verifier: SignedPeerVerifier(requirement: .app))
+        try server.start()
+        defer { server.stop() }
+
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+    }
+}

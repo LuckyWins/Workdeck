@@ -41,6 +41,45 @@ struct ClaudeInstancesControllerTests {
         #expect(controller.accounts["work"] == "work@example.com")
     }
 
+    /// The command line signs in itself (CLI settings spec §5.4), and reads the accounts through its own checks.
+    @Test func addWithoutSignInOpensNoTerminalAndReadsNoAccount() throws {
+        let directory = home.appending(path: ".claude-work")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data(#"{"oauthAccount":{"emailAddress":"work@example.com"}}"#.utf8).write(to: directory.appending(path: ".claude.json"))
+        let launcher = FakeTerminalLauncher()
+        let controller = makeController(launcher: launcher)
+        #expect(controller.addWithoutSignIn(named: "work") == nil)
+        #expect(controller.instances.map(\.name) == ["main", "work"])
+        #expect(zshrc.contains("alias claude-work="))
+        #expect(launcher.commands.isEmpty)
+        #expect(controller.accounts.isEmpty)
+    }
+
+    /// Why not comes back to the caller; the window's own message stays.
+    @Test func addWithoutSignInAnswersWhyNot() {
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        controller.error = "The window's message."
+        #expect(controller.addWithoutSignIn(named: "Work") == InstanceNameError.invalidCharacters.message)
+        #expect(controller.error == "The window's message.")
+        #expect(controller.instances.map(\.name) == ["main"])
+    }
+
+    /// Skipped instances are not read; what was read before stays.
+    @Test func refreshingCanSkipInstances() async throws {
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        await controller.add(named: "work")
+        let accountFile = home.appending(path: ".claude-work/.claude.json")
+        try Data(#"{"oauthAccount":{"emailAddress":"work@example.com","organizationType":"claude_pro"}}"#.utf8).write(to: accountFile)
+        try Data(#"{"oauthAccount":{"emailAddress":"me@example.com"}}"#.utf8).write(to: home.appending(path: ".claude.json"))
+        await controller.refreshAccounts(skipping: ["work"])
+        #expect(controller.accounts == ["main": "me@example.com"])
+        await controller.refreshAccounts()
+        try Data(#"{"oauthAccount":{"emailAddress":"new@example.com"}}"#.utf8).write(to: accountFile)
+        await controller.refreshAccounts(skipping: ["work"])
+        #expect(controller.accounts["work"] == "work@example.com")
+        #expect(controller.plans["work"] == "Pro")
+    }
+
     @Test func addRejectsAnInvalidName() async {
         let launcher = FakeTerminalLauncher()
         let controller = makeController(launcher: launcher)

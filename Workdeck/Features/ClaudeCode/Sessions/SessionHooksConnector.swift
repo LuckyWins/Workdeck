@@ -10,6 +10,8 @@ protocol SessionHooksConnecting {
     /// What `connect()` / `disconnect()` would write, without writing; `nil` when nothing would change.
     func plannedConnect() throws -> SettingsChange?
     func plannedDisconnect() throws -> SettingsChange?
+    /// Every file planning reads.
+    var reviewFiles: [URL] { get }
 }
 
 extension SessionHooksConnecting {
@@ -50,6 +52,10 @@ struct SessionHooksConnector: SessionHooksConnecting {
 
     var canConnect: Bool {
         FileManager.default.isExecutableFile(atPath: binaryPath)
+    }
+
+    var reviewFiles: [URL] {
+        [file.url]
     }
 
     /// Connected when every required event has Workdeck's hook; a partial set is repaired by connecting again.

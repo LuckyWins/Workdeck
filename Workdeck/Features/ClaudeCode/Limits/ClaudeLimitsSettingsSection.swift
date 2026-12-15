@@ -33,7 +33,7 @@ struct ClaudeLimitsSettingsSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(footer)
                     .foregroundStyle(controller.connectError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
-                Text(Self.apiDisclaimer)
+                Text(LimitsText.apiDisclaimer)
                     .foregroundStyle(.secondary)
             }
         }
@@ -51,6 +51,4 @@ struct ClaudeLimitsSettingsSection: View {
         }
         return "Reads plan usage from Claude Code's status line (Pro and Max plans)."
     }
-
-    static let apiDisclaimer = "Fetching from Anthropic uses the login token Claude Code stores in your Keychain to call an undocumented Anthropic endpoint every 5 minutes. Anthropic's terms do not allow third-party use of Claude Code credentials, and the endpoint may change or stop working."
 }

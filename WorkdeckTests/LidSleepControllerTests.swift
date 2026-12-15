@@ -304,6 +304,55 @@ struct LidSleepControllerTests {
         #expect(helper.sleepDisabled)
     }
 
+    /// Turned off while a failed takeover waits to retry (just after a restart): the retry must not turn sleep off
+    /// again.
+    @Test func turningOffDuringATakeoverRetryKeepsItOff() async {
+        helper.sleepDisabled = true
+        helper.setFailures = 1
+        let controller = LidSleepController(
+            helper: helper, installer: installer, powerMonitor: power, thermalMonitor: thermal,
+            settings: settings, appVersion: "1.0 (1)", takeoverRetryDelay: .milliseconds(300), registerRetryDelay: .zero
+        )
+        let refresh = Task { await controller.refresh() }
+        for _ in 0..<10_000 where helper.setCalls.isEmpty {
+            await Task.yield()
+        }
+        // The first attempt failed; the takeover waits to retry with the switch enabled.
+        #expect(helper.setCalls == [true])
+        #expect(controller.isActive)
+        #expect(controller.canToggle)
+
+        await controller.setEnabled(false)
+        await refresh.value
+        #expect(helper.setCalls.last == false)
+        #expect(!helper.sleepDisabled)
+        #expect(!controller.isActive)
+        #expect(!controller.isWanted)
+    }
+
+    /// Turned off and on again while a failed takeover waits: `enable` holds the helper, so the retry sends nothing.
+    @Test func turningOffAndOnDuringATakeoverRetrySendsNothingMore() async {
+        helper.sleepDisabled = true
+        helper.setFailures = 1
+        let controller = LidSleepController(
+            helper: helper, installer: installer, powerMonitor: power, thermalMonitor: thermal,
+            settings: settings, appVersion: "1.0 (1)", takeoverRetryDelay: .milliseconds(300), registerRetryDelay: .zero
+        )
+        let refresh = Task { await controller.refresh() }
+        for _ in 0..<10_000 where helper.setCalls.isEmpty {
+            await Task.yield()
+        }
+        #expect(helper.setCalls == [true])
+
+        await controller.setEnabled(false)
+        await controller.setEnabled(true)
+        await refresh.value
+        #expect(helper.setCalls == [true, false, true])
+        #expect(helper.sleepDisabled)
+        #expect(controller.isActive)
+        #expect(controller.isWanted)
+    }
+
     @Test func aFailedReadAtLaunchStillResumes() async {
         settings.closedLidModeWanted = true
         helper.readFailures = 1

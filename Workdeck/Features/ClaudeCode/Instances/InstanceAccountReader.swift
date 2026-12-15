@@ -9,8 +9,13 @@ nonisolated enum InstanceAccountReader {
     }
 
     static func account(in file: URL) -> Account? {
-        guard let data = try? Data(contentsOf: file),
-              let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        guard let data = try? Data(contentsOf: file) else { return nil }
+        return account(from: data)
+    }
+
+    /// The account in a `.claude.json` read by the caller, such as the app link's `LinkSafeRead`.
+    static func account(from data: Data) -> Account? {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let oauth = root["oauthAccount"] as? [String: Any] else { return nil }
         let email = (oauth["emailAddress"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let plan = planLabel(

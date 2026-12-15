@@ -8,11 +8,19 @@
 #   2. reads the release feed Workdeck's own updates use (appcast.xml on GitHub) for the newest version;
 #   3. downloads that zip into a temporary folder and checks it is signed by Workdeck's team (J55BY69CVU);
 #   4. quits a running Workdeck like a restart, so Closed-Lid Mode carries over;
-#   5. puts the app in /Applications (the old one stays until the new one is fully copied) and opens it.
-# It never uses sudo and touches nothing but /Applications/Workdeck.app and its temporary folder.
+#   5. puts the app in /Applications (the old one stays until the new one is fully copied);
+#   6. links the workdeck command into ~/.local/bin (a file of that name that is not Workdeck's stays), says when that
+#      folder is not on PATH or tmux is missing, and opens the app.
+# It never uses sudo and touches nothing but /Applications/Workdeck.app, ~/.local/bin/workdeck (creating ~/.local/bin,
+# and ~/.local, to hold the link) and its temporary folder. Over an app already in place it ends with the version
+# installed only: the next steps are for a first install.
 #
-# For testing: WORKDECK_APPCAST_URL reads another feed, WORKDECK_INSTALL_DIR installs elsewhere; with another
-# install folder the running Workdeck is neither quit nor opened.
+# With --check it only reads the feed (steps 1 and 2): it prints the newest version and its build ("1.9.0 142") and
+# exits 0 when that release fits this Mac, exits 1 with the refusal when it does not, and 2 when the feed cannot be
+# read. The workdeck command runs the copy inside Workdeck.app (`workdeck update`).
+#
+# For testing: WORKDECK_APPCAST_URL reads another feed, WORKDECK_INSTALL_DIR installs elsewhere, WORKDECK_BIN_DIR
+# links the command elsewhere; with another install folder the running Workdeck is neither quit nor opened.
 #
 # Everything runs from `main` on the last line, so a download cut short runs nothing.
 
@@ -20,12 +28,15 @@ set -euo pipefail
 
 APPCAST_URL="${WORKDECK_APPCAST_URL:-https://github.com/LuckyWins/Workdeck/releases/latest/download/appcast.xml}"
 INSTALL_DIR="${WORKDECK_INSTALL_DIR:-/Applications}"
+BIN_DIR="${WORKDECK_BIN_DIR:-$HOME/.local/bin}"
 TEAM_ID="J55BY69CVU"
 # Workdeck itself (its bundle id), signed by a certificate of Workdeck's team.
 REQUIREMENT="anchor apple generic and identifier \"com.appcreators.workdeck\" and certificate leaf[subject.OU] = \"$TEAM_ID\""
 # The floor before the feed says more: the feed's sparkle:minimumSystemVersion decides (check_release_fits).
 MINIMUM_MACOS=26
 SYSTEM_INSTALL_DIR="/Applications"
+# How a feed that cannot be read exits: 1 when installing, 2 with --check.
+FEED_FAILURE=1
 
 say() {
   if [ -t 1 ]; then
@@ -35,13 +46,14 @@ say() {
   fi
 }
 
+# Prints the error and exits with $2, 1 when not given.
 fail() {
   if [ -t 2 ]; then
     printf '\033[1;31mError:\033[0m %s\n' "$1" >&2
   else
     printf 'Error: %s\n' "$1" >&2
   fi
-  exit 1
+  exit "${2:-1}"
 }
 
 check_mac() {
@@ -52,14 +64,15 @@ check_mac() {
   [ "$major" -ge "$MINIMUM_MACOS" ] || fail "Workdeck needs macOS $MINIMUM_MACOS or later (this Mac has $version)."
 }
 
-# Sets VERSION and ZIP_URL from the feed's newest item.
+# Sets VERSION, BUILD and ZIP_URL from the feed's newest item. A feed that cannot be read exits with FEED_FAILURE.
 read_appcast() {
   local feed="$1/appcast.xml"
   curl -fsSL "$APPCAST_URL" -o "$feed" 2>/dev/null \
-    || fail "Could not download the release information. Check the connection and try again."
+    || fail "Could not download the release information. Check the connection and try again." "$FEED_FAILURE"
   VERSION="$(xmllint --xpath 'string(//item[1]/*[local-name()="shortVersionString"])' "$feed" 2>/dev/null || true)"
+  BUILD="$(xmllint --xpath 'string(//item[1]/*[local-name()="version"])' "$feed" 2>/dev/null || true)"
   ZIP_URL="$(xmllint --xpath 'string(//item[1]/enclosure/@url)' "$feed" 2>/dev/null || true)"
-  [ -n "$ZIP_URL" ] && [ -n "$VERSION" ] || fail "The release information has no download."
+  [ -n "$ZIP_URL" ] && [ -n "$VERSION" ] || fail "The release information has no download." "$FEED_FAILURE"
   MINIMUM_SYSTEM="$(xmllint --xpath 'string(//item[1]/*[local-name()="minimumSystemVersion"])' "$feed" 2>/dev/null || true)"
 }
 
@@ -155,6 +168,48 @@ swap_app() {
   rm -rf "$previous" 2>/dev/null || warn "Could not remove the previous version at $previous; you can delete it."
 }
 
+# Links the workdeck command (inside the app) into BIN_DIR, and says when BIN_DIR is not on PATH or tmux is missing.
+link_command() {
+  local tool="$INSTALL_DIR/Workdeck.app/Contents/Helpers/workdeck" link="$BIN_DIR/workdeck" shown
+  # An older release has no command.
+  [ -x "$tool" ] || return 0
+  shown="${link/#$HOME/~}"
+  if [ -e "$link" ] || [ -L "$link" ]; then
+    local current=""
+    [ -L "$link" ] && current="$(readlink "$link")"
+    case "$current" in
+      */Contents/Helpers/workdeck) ;;
+      *)
+        warn "$shown exists and is not Workdeck's; left as it is."
+        return 0
+        ;;
+    esac
+  fi
+  if ! { mkdir -p "$BIN_DIR" && ln -sfn "$tool" "$link"; } 2>/dev/null; then
+    warn "Could not link the workdeck command in $BIN_DIR."
+    return 0
+  fi
+  say "Linked the workdeck command: $shown"
+  case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *)
+      echo "    ${BIN_DIR/#$HOME/~} is not on your PATH. Add this line to ~/.zshrc:"
+      case "$BIN_DIR" in
+        "$HOME"/*)
+          echo "      export PATH=\"\$HOME${BIN_DIR#"$HOME"}:\$PATH\""
+          ;;
+        *)
+          echo "      export PATH=\"$BIN_DIR:\$PATH\""
+          ;;
+      esac
+      ;;
+  esac
+  if ! command -v tmux > /dev/null 2>&1; then
+    say "Chats you start from workdeck keep running after SSH disconnects"
+    echo "    only with tmux. Install it with: brew install tmux"
+  fi
+}
+
 # After the running Workdeck was quit, a failure must not leave it closed (Closed-Lid Mode would end).
 reopen_previous() {
   if [ "${QUIT_DONE:-false}" = true ] && [ -e "$INSTALL_DIR/Workdeck.app" ]; then
@@ -162,7 +217,26 @@ reopen_previous() {
   fi
 }
 
+# --check: the newest version and its build when that release fits this Mac; nothing is downloaded or changed.
+check_newest() {
+  check_mac
+  TMP_DIR="$(mktemp -d)"
+  trap 'rm -rf "${TMP_DIR:-}"' EXIT
+  FEED_FAILURE=2
+  read_appcast "$TMP_DIR"
+  check_release_fits
+  echo "$VERSION $BUILD"
+}
+
 main() {
+  case "${1:-}" in
+    "") ;;
+    --check)
+      check_newest
+      return
+      ;;
+    *) fail "Unknown option \"$1\"." ;;
+  esac
   check_mac
   # Global: the EXIT trap runs after main has returned.
   TMP_DIR="$(mktemp -d)"
@@ -172,21 +246,25 @@ main() {
   check_release_fits
   download "$TMP_DIR"
   verify "$TMP_DIR/unzipped/Workdeck.app"
-  local system_install=false
+  local system_install=false updating=false
   [ "$INSTALL_DIR" = "$SYSTEM_INSTALL_DIR" ] && system_install=true
+  if [ -e "$INSTALL_DIR/Workdeck.app" ] || [ -L "$INSTALL_DIR/Workdeck.app" ]; then updating=true; fi
   stage_app "$TMP_DIR/unzipped/Workdeck.app"
   if $system_install; then
     quit_running
     QUIT_DONE=true
   fi
   swap_app
+  link_command
   if $system_install; then
     say "Opening Workdeck"
     open "$INSTALL_DIR/Workdeck.app"
   fi
   echo "Workdeck $VERSION is installed."
-  echo "Next: click the Workdeck icon in the menu bar → gear → Settings → Connect."
-  echo "Updates install themselves from now on."
+  if ! $updating; then
+    echo "Next: click the Workdeck icon in the menu bar → gear → Settings → Connect."
+    echo "Updates install themselves from now on."
+  fi
 }
 
 main "$@"

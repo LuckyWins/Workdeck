@@ -225,9 +225,166 @@ Watch the event files with `ls -la ~/Library/Application\ Support/Workdeck/sessi
 | P1 | Install command | With Workdeck installed and Closed-Lid Mode on, paste the command from the page into Terminal. | The `==>` steps print with the version; Workdeck quits and reopens on its own; no Gatekeeper or Automation prompt; Closed-Lid Mode stays on through the switch; the last lines say the version and what next. |
 | P2 | The page | Open luckywins.github.io/Workdeck in light and dark mode, click Copy, follow every link, paste the link in a chat. | The icon and texts show in both modes; Copy puts the exact command on the clipboard and says Copied; Read the script, Release notes and GitHub open the right pages; the chat shows a card with the icon. |
 
+## Command Line Checklist
+
+Needs `make install` and Settings → General → Command Line Tool → **Install**. Turn on Remote Login (System Settings → General → Sharing, only this user) and turn it off afterwards if it was off. Run the commands inside a shell opened with `ssh localhost`: a command passed to `ssh` directly gets no terminal, so titles would not show.
+
+| # | Case | Steps | Expected |
+|---|------|-------|----------|
+| C1 | Install | Settings → General → Command Line Tool → Install; then `ls -l ~/.local/bin/workdeck` in a new shell. | The row shows the link and Installed; the link points into `/Applications/Workdeck.app/Contents/Helpers/workdeck`; a file of that name that is not Workdeck's is left alone. |
+| C2 | Chats | `ssh localhost`, then `workdeck chats`. | The same chats as the Chats window (last 30 days), with titles; `workdeck chats --all` adds older ones; `--account NAME` keeps one account's. |
+| C3 | Piped | `workdeck chats \| cat`. | No titles: ID, project, account, age and tags separated by tabs. |
+| C4 | Sessions | With a Claude Code session working and one waiting, `workdeck sessions`. | The notch's order and statuses; the session files are untouched afterwards. |
+| C5 | Limits | `workdeck limits`. | The same percents and resets as the popover for every account and Codex; an account without a snapshot says `no data yet`. |
+| C6 | Nothing created | Before the commands, note the contents of `~/Library/Application Support/Workdeck`; compare after. | No new folder or file from the commands. |
+| C7 | Settings over SSH | `workdeck chats --account NAME` with a second account set up in the app. | The account is found, so the app's settings are read in the SSH session. |
+| C8 | Odd names and errors | `workdeck chats --account nobody`, `workdeck nonsense`, `workdeck --help`. | Exit codes 1, 2 and 0; a message on stderr for the first two. |
+| C9 | Quit | `workdeck`, press Ctrl-C; again, type `/exit` and ⏎; again with `/quit`. | The view is erased each time and the prompt is clean: `stty -a` shows `icanon` and `echo`, the cursor is visible. |
+| C10 | Killed or hung up | With the view open, `kill -TERM` its process; again with `kill -HUP` (a dropped SSH connection) and `kill -INT`. | The shell prompt is back, `stty -a` on that terminal shows `icanon` and `echo`, typing works. |
+| C11 | Small and resized window | `stty rows 12 cols 50`, then `workdeck`; with it open, change the window to 20 rows, then 10 rows by 40 columns, then back to 24×80. | The frame never wraps a line or leaves stale rows, lists scroll inside it, and it redraws at each new size. |
+| C12 | Continue with another account | Home → select a chat → Tab → choose another account. | The chat is linked into that account, `claude --resume <id>` runs there (`CLAUDE_CONFIG_DIR` set), and Home comes back with the list reloaded when `claude` exits. |
+| C13 | New chat | `/new` → ⏎ on a project → choose an account. | `claude` starts without arguments in the project folder on that account; when it exits, Home comes back with the list reloaded. |
+| C14 | Resume and new commands | `workdeck resume ID --as NAME`; `workdeck resume ID` for a chat a live session has open; `--force`; `--as nobody`; `workdeck new FOLDER --as NAME`; a missing folder; no ID. | Exit codes are `claude`'s, 1 for a refusal (the open-chat message names the chat and says `--force`; the unknown account lists the accounts; a missing folder is named), 2 for no ID. |
+| C15 | Logged in over SSH | Remote Login on; from `ssh -t localhost` (or the Mac mini), `workdeck new <a project under ~/Documents> --as main`, then ask Claude Code to read a file of the project. | The detach line shows, then Claude Code is logged in (no `Not logged in`) and reads the file. Note whether macOS asks at the Mac's screen for folder access, and for which app. |
+| C16 | Keys inside tmux | In that chat: Shift-Enter, colors and the spinner, then Ctrl-\. | Shift-Enter makes a new line; colors look as in the same terminal outside tmux; Ctrl-\ detaches and the shell or the view comes back. |
+| C17 | Attach, also from two places | `workdeck` → Live → ⏎ on the chat; at the same time from Terminal at the Mac. | The chat comes back with its history; both clients show the same screen. |
+| C18 | Dropped connection | Close the SSH client while attached; log in again, `workdeck` → Live. | The chat is still running and attaches. |
+| C19 | The app started by the command | Quit Workdeck at the Mac; over SSH `workdeck new …`. | Workdeck starts at the Mac and the chat opens; a Closed-Lid Mode that was on is on again after this restart. |
+| C20 | Inside the user's own tmux | Run `workdeck` inside a tmux of the user's; continue a chat; Ctrl-\. | Attaching and detaching work; the user's tmux is untouched. |
+| C21 | Chat in tmux | Manual, by the user with a real `claude` login (a stub cannot run there: the tmux server has the app's environment). Continue a real chat from the view; Ctrl-\; look at Live; ⏎ on the session. In the chat type `/clear` and send a message, Ctrl-\, then ⏎ on its Live row again; `workdeck attach <the new ID>`. | The chat runs inside Workdeck's tmux session; Ctrl-\ brings Home back with the chat still running; the session shows in Live and ⏎ attaches. After `/clear` (a new session ID, the tmux session keeps the old name) ⏎ on Live and `workdeck attach` with the new ID attach to the same tmux session, and continuing the old chat from Chats starts `<old ID>-2` instead of joining it. Kill the sessions afterwards (`tmux -L workdeck kill-session -t =<name>`), never the server. |
+| C22 | tmux missing | On the Mac mini before tmux is installed: `workdeck`, continue a chat, press `i`. | The warning, `i` installing with Homebrew, the Run here question with its SSH lines (`security unlock-keychain`). |
+| C23 | `/lid` | `/lid` in the view, then Esc. | The real state, power and heat show; Esc leaves without changing anything (never press ⏎ on it). |
+| C24 | `lid` command | `workdeck lid status`; `workdeck lid off` without `--yes`. While Closed-Lid Mode is off and the Mac cannot turn it on (on battery below the threshold set in Settings), `workdeck lid on`. | The state prints; `off` prints the question and `Run workdeck lid off --yes`, exit 1, nothing changed. The refused `lid on` prints the state, exits 1 and says why on stderr (the app's notice, or `Closed-Lid Mode is still off.`); `lid status` afterwards still Off. |
+| C25 | tmux on its own for privacy permissions | Manual, by the user. Install this build; end any Workdeck tmux server started before it (`tmux -L workdeck kill-server`, only with the user's consent: it ends their chats in it). Over SSH, start a chat in a project under `~/Documents` and ask Claude Code to read a file of the project. | Claude Code is logged in; reading the file either works or macOS asks at the Mac's screen for tmux (not Workdeck) to access Documents. |
+
+C15–C21 and C25 are the user's manual checks over `ssh localhost` (they need a real `claude` login), C22 needs a Mac without tmux; C23 and C24 are read-only (C24's `lid on` only while the Mac refuses it) and can run in a pseudo-terminal. C9–C14 can run without SSH and without touching real chats: set `HOME` and `WORKDECK_CLI_HOME` to a temporary folder holding fixture transcripts (`.claude/projects/<project>/<id>.jsonl` with a `cwd` and an `ai-title` line, the same for one extra account such as `.claude-personal`) and a `.zshrc` that puts a stub `claude` first on `PATH` (it prints its arguments and `CLAUDE_CONFIG_DIR`). `WORKDECK_CLI_HOME` is a testing aid read only by the command's environment: Foundation ignores `HOME`, so without it the command still reads the real home folder. Drive the view with `/usr/bin/expect` (change the window with `stty rows N columns M < <the pty's slave device>`). Linking writes the app's real `claudeChats.links`: note `defaults read com.appcreators.workdeck claudeChats.links` first and write the same value back afterwards. Session files and snapshots still come from the real `~/Library/Application Support/Workdeck`, read only. Over real SSH the checks run again on the Mac mini with the finished build.
+
+## Settings, Accounts and Updates From the Terminal Checklist
+
+Needs `make install` and the command linked. Remote Login on for the SSH cases (turn it off afterwards if it was off); a temporary `authorized_keys` entry only with the user's consent, removed afterwards. Run the commands in a shell opened with `ssh localhost`.
+
+| # | Case | Steps | Expected |
+|---|------|-------|----------|
+| G1 | Switches | With Settings open at the Mac, `workdeck`, `/settings`: flip Launch at login, Run Terminal chats in tmux, Fetch usage (after its terms) and the battery floor. | Each change shows in the open Settings window; a refused Launch at login says why under the row; the tmux switch is dimmed without tmux. |
+| G2 | Connect with the diff | `/settings` → Status line (and Session hooks) → ⏎. Then again, editing that `settings.json` between the diff and the confirmation. | The diff equals the window's; confirming writes it with a backup. After the edit nothing is written and the new diff shows with `changed since this preview…`. Disconnect shows the removal diff. |
+| G3 | Add an account over SSH | `/settings` → Add account… → a new name; sign in through tmux. | The name box checks as the window does; `~/.claude-<name>` and the `claude-<name>` alias exist; `claude` runs in Workdeck's tmux, logs in and saves the Keychain item; back in `/settings` the email shows. |
+| G4 | SSH without tmux | On a Mac without tmux, or with Homebrew's tmux moved aside in both places it can be (`mv /opt/homebrew/bin/tmux /opt/homebrew/bin/tmux.off` and, if it exists, `mv /usr/local/bin/tmux /usr/local/bin/tmux.off`), both moved back afterwards: a `PATH` without tmux hides nothing, since Workdeck looks in Homebrew's folders first. Over SSH: Add an account, and Sign In for a signed-out one. | Add adds the account, then says `Signing in over SSH needs tmux on this Mac: brew install tmux`; `claude` is not started. |
+| G5 | Remove | `/settings` → an extra account → Remove…. | The question has the window's text; the alias is gone from `~/.zshrc`, the account from Workdeck, the folder stays. |
+| G6 | Default Account | `/chats` → → on a project header → Default account… → another account. | The header shows `default:`; the Chats window shows it at once; None clears it. |
+| G7 | `workdeck update` over SSH | Install an older build in `/Applications`, then over SSH with a chat running in Workdeck's tmux and Closed-Lid Mode on: `workdeck update`. | `Checking for updates…`, `Updating Workdeck x → y…`, the script's lines; Workdeck restarts on the new build; the chat and Closed-Lid Mode survive; run again says up to date. |
+| G8 | App older than the command | Run an older Workdeck app with this command (`/settings`, `/lid`, `workdeck lid status`). | `This Workdeck is older than the workdeck command. Restart Workdeck, then try again.` |
+
+### App and Workdeck's tmux
+
+By the user at the Mac after `make install`, with a real `claude` login and tmux installed.
+
+| # | Check | Steps | Expected |
+|---|---|---|---|
+| T1 | Setting on, continue a chat | Turn on Run Terminal chats in tmux (Settings → Claude Code · Sessions); continue a chat from the Chats window; close the Terminal window. | Terminal opens attached to a tmux chat; after closing, the chat keeps running and the notch and Live show it. |
+| T2 | Attach from the notch | Click that session in the notch; with that window open, click again (Terminal and, if installed, iTerm2). | A new Terminal window attaches; the second click brings that tab forward. |
+| T3 | Chats window | Open Chats… while the chat runs in tmux. | The chat shows `● tmux` and Attach instead of Terminal. |
+| T4 | Another account | Continue that chat with another account (Continue with Another Account… in its `…` menu). | The chooser lists every account but the chat's owner; choosing one shows the alert with Attach to It, Continue Anyway and Cancel. |
+| T5 | Quick note hand-off | A quick note to Claude Code with ⌘↩. | The agent runs in Workdeck's tmux inside a Terminal window. |
+| T6 | Two places | Attach to the same chat over `ssh localhost` and in Terminal at once. | Both attach to the one chat. |
+| T7 | Continue a chat open elsewhere | With the setting on, a chat open outside tmux (in Terminal or VS Code): Terminal, then Continue Anyway in the Chats window. | A Terminal window attaches to the new tmux session; it does not refuse with the chat's Live note. |
+
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
+
+### 2026-12-15 — build of `0ae0532`, macOS 27.0.1, MacBook Pro — the user at the Mac
+
+| # | Result | Notes |
+|---|---|---|
+| G1 | ✅ Pass | Every switch flipped from `/settings` showed in the open Settings window. |
+| G2–G8 | ⏳ Not run | Deferred to a later session. |
+
+### 2026-12-14 — build of `6db013a`, macOS 27.0.1, MacBook Pro — the user at the Mac, Terminal.app, Run Terminal chats in tmux on
+
+| # | Result | Notes |
+|---|---|---|
+| T1 | ✅ Pass | The chat continued from the Chats window opened in Workdeck's tmux; after closing the window it kept running. |
+| T2 | ✅ Pass | A click in the notch attached a new Terminal window; the second click brought it forward. |
+| T3 | ✅ Pass | `● tmux` and Attach instead of Terminal. |
+| T4 | ✅ Pass | The chooser left out the chat's owner; the alert showed Attach to It, Continue Anyway and Cancel. |
+| T5 | ✅ Pass | A quick note handed to Claude Code ran in Workdeck's tmux. |
+| T6 | ✅ Pass | |
+| T7 | ✅ Pass | Continue Anyway on a chat open outside tmux attached to the new session (`<id>` and `<id>-2` both listed afterwards). |
+
+### 2026-12-10 — builds of `5351630` and `ae92e91`, macOS 27.0.1, MacBook Pro — the user over `ssh localhost` from Terminal.app, after the fixes (tmux started as its own process, matching by pane process, true colour)
+
+| # | Result | Notes |
+|---|---|---|
+| C16 | ✅ Pass | On `ae92e91`: the mascot and the blue of commands look as in Terminal.app outside tmux. Cause of the earlier difference: Claude Code clamps to 256 colours under tmux unless `CLAUDE_CODE_TMUX_TRUECOLOR` is set (its env-vars docs); Workdeck's tmux now passes true colour and sets it for the chat. |
+| C21 | ✅ Pass | On `5351630`: `/clear` in the chat, a message, Ctrl-\, then Live ⏎ attached to the same tmux session. |
+| C25 | ✅ Pass | On `5351630`, a fresh Workdeck tmux server: logged in over SSH; the project was in `~/Development` (not a protected folder), so no folder prompt appeared. A project under `~/Documents` is still to try. |
+| Closed-Lid Mode | ✅ Pass | On, Workdeck quit and started again, turned off right away: it stayed off (the takeover-retry fix). |
+
+### 2026-12-10 — build of `9fc1a14`, macOS 27.0.1, MacBook Pro — the user over `ssh localhost` from Terminal.app (temporary `authorized_keys` entry, removed afterwards)
+
+| # | Result | Notes |
+|---|---|---|
+| C15 | ✅ Pass | Logged in over SSH; the project's files were read; no folder prompt reported (the tmux server was still started as Workdeck's then). |
+| C16 | ✅ Pass with a note | Shift-Enter and Ctrl-\ worked. The Claude mascot looked more orange than in Terminal.app outside tmux: the configuration forced RGB for every outer terminal; since `897ec61` tmux detects it (to check again). |
+| C17 | ✅ Pass | Live ⏎ returned to the chat with its history, also from Terminal at the Mac. |
+| C18 | ✅ Pass | After closing the SSH client the chat kept running and attached again. |
+| C19 | ✅ Pass | `workdeck new` over SSH started Workdeck at the Mac; Closed-Lid Mode was on again after the restart. |
+| C20 | — Not run | The user does not use tmux. |
+
+### 2026-12-10 — build of `9fc1a14`, macOS 27.0.1, MacBook Pro — Closed-Lid Mode from the terminal, local pseudo-terminal (Python `pty`, `NO_COLOR`, the installed command), read-only
+
+C21 is left to the manual checks (the tmux server runs with the app's environment, so a fixture chat there would start the real `claude`); C22 is checked on the Mac mini.
+
+| # | Result | Notes |
+|---|---|---|
+| C23 | ✅ Pass | `/lid` + ⏎ on the command menu showed `Asking Workdeck…`, then `● On · stays on after restarts until you turn it off`, `Power power adapter`, `Heat normal` and `⏎ turn off · esc back`; Esc returned to Home, and the process ended on Ctrl-C. ⏎ was never pressed on the lid screen. |
+| C24 | ✅ Pass | `workdeck lid status` printed the same state, exit 0. `workdeck lid off` without `--yes` printed `Turn off Closed-Lid Mode?`, the sleep warning and `Run workdeck lid off --yes to turn it off.`, exit 1; `lid status` afterwards still On. |
+
+### 2026-12-10 — build of `bf31636`, macOS 27.0.1, MacBook Pro — job control in a local pseudo-terminal (`/usr/bin/expect`; a scratch driver around `HereLauncher` and `SystemTerminal` with a stub instead of `claude`), the view through `/Applications`
+
+| # | Result | Notes |
+|---|---|---|
+| C9 | ✅ Pass | `/q` and `/ex` each showed ` › /exit      Leave Workdeck`, and ⏎ left the view with exit code 0; `/` lists `/exit` last, no `/quit` row. |
+| C12 | ✅ Pass | Ctrl-Z in the stub, then `fg`: the stub read the next line, the view came back in the foreground. Ctrl-Z, `bg`, then a command that left the terminal with an ended foreground group for 4 s while the stub ended in the background: the view did not take the terminal (it stopped on `SIGTTOU`) and came back on `fg`; the build before `98da6bf` took the terminal from the shell here. With no job-control shell (the driver leading the session, as with `ssh -t host workdeck`): Ctrl-Z was discarded, the stub went on, the view came back. |
+| C14 | ✅ Pass | `workdeck chats --account DEV` listed dev's chats (account names ignore case). |
+
+On `6f576ca`: a fixture home and a stub `claude` that ends without a new line. Answering the view's cursor question (`ESC[6n`) with column 13: the view wrote `\r\n` and a cleared line, the stub's last line stayed whole above the frame. Not answering: after 300 ms the row of spaces as before. `claudeChats.links` unchanged.
+
+### 2026-12-10 — build of `f4c0716`, macOS 27.0.1, MacBook Pro — interactive view in a local pseudo-terminal (`/usr/bin/expect`, no SSH), after the final fixes
+
+Real data for navigation only (no ⏎ on a chat, no account picked); a fixture home with one chat and a stub `claude` for ⏎. `claudeChats.links` was the same before and after.
+
+| # | Result | Notes |
+|---|---|---|
+| C9 | ✅ Pass | The first frame showed the box and `Reading chats…`, the chats followed; `/li` drew ` /li▏` with ` › /limits    Plan limits of every account` under it; `/limits`, `/help` (lists `pgup pgdn`) and `/chats` opened, PgDn/PgUp and Esc worked. Ctrl-C left `icanon echo`. |
+| C10 | ✅ Pass | `kill -INT` from outside left `icanon echo`. Stopped with `kill -TSTP`, then `bg`, then `kill -TERM`: the process ended (not stopped on `SIGTTOU` in its handler) and the shell kept `icanon echo`. |
+| C12 | ✅ Pass | Fixture: `/chats` → ⏎ on the fixture chat ran the stub with `--resume <id>` in its folder (owner, nothing linked); Home came back. Ctrl-Z in the stub, `bg` then `fg` at once: the single `fg` gave the stub the terminal (it read the next line); with the old stop handling it stopped again. |
+
+### 2026-12-10 — build of `a071341` plus the `WORKDECK_CLI_HOME` override, macOS 27.0.1, MacBook Pro — interactive view in a local pseudo-terminal (`/usr/bin/expect`, no SSH)
+
+Fixture home with `main` and `personal` transcripts and a stub `claude`; `claudeChats.links` was restored to its exact earlier value (15 entries, `dev/…`, `main/…`, `personal/…` IDs) after C12 and C14. The `ssh` variants are still to run on the Mac mini.
+
+| # | Result | Notes |
+|---|---|---|
+| C9 | ✅ Pass | Ctrl-C and `/quit` each erased the view; `stty -a` showed `icanon echo`, the cursor-show sequence was written. |
+| C10 | ✅ Pass | `kill -TERM` (`zsh: terminated`) and `kill -HUP` (`zsh: hangup`) left a working shell with `icanon echo`. |
+| C11 | ✅ Pass | At 12x50 the frame was 11 rows with every line cut (`wee…`, `tab account · / commands ·…`); live resize to 20x50 grew it with the Live and Recent sections, to 10x40 shrank it to the box plus two chats, back to 24x80 restored it. Replayed through a small terminal emulator (autowrap on): no wrapped characters in any frame. Checked with a crude emulator, not by eye in a real terminal. |
+| C12 | ✅ Pass | ⏎ continued with `main` (stub: `--resume <id>`); Tab then `2` linked into `personal` (`CLAUDE_CONFIG_DIR` set, hard link in the fixture, row shows `main+pers…`); Home came back after the stub exited. |
+| C13 | ✅ Pass | `/new` → project → account `2`: stub ran without arguments in the project folder with `personal`. The view returned on the project list, not Home; since fixed (spec §5.5: Home comes back), checked again below from `/chats`. |
+| C14 | ✅ Pass | `resume … --as dev` exit 0; the open chat refused with exit 1; `--force --as personal` exit 0; `--as nobody` exit 1 listing the accounts; `new … --as dev` exit 0; a missing folder exit 1; `resume` without an ID exit 2. |
+
+### 2026-12-10 — commit `96af989`, macOS 27.0.1, MacBook Pro — command line over `ssh localhost`
+
+| # | Result | Notes |
+|---|---|---|
+| C1 | ✅ Pass | Install in Settings created `~/.local/bin/workdeck` → `/Applications/Workdeck.app/Contents/Helpers/workdeck`; `~/.local/bin` was already on the login `PATH`, so `command -v workdeck` found it in the SSH shell. |
+| C2 | ✅ Pass | With a terminal (`ssh -tt`): titles shown, Cyrillic titles keep the columns, `open` on the chats with a live session; `--account dev` lists dev's own and linked chats. `--all` not run. |
+| C3 | ✅ Pass | Piped: ID, project, account, age, tags, tab-separated, no titles. |
+| C4 | ✅ Pass | A working and an idle session in the notch's order; no waiting session at the time. A long step description is not cut to the terminal width (left for the interactive view). |
+| C5 | ✅ Pass | Three accounts and Codex; `personal` (20 days old) and Codex (51 days old) show `updated 20d ago` / `51d ago`; Codex shows only its weekly window. |
+| C6 | ✅ Pass | `~/Library/Application Support/Workdeck` listing identical before and after. |
+| C7 | ✅ Pass | The unknown-account error listed `main, personal, dev` in the SSH session: the app's settings are read over SSH (spec §11 probe 3). |
+| C8 | ✅ Pass | `--account nope` exits 1 with the message on stderr over SSH; `--help` exits 0 and an unknown command exits 2 (checked locally). |
 
 ### 2026-11-05 — commit `9dafb4e`, macOS 27.0.1, MacBook Pro
 

@@ -152,7 +152,7 @@ struct AccountLimitsTests {
         // "Notify when a limit resets" is on by default.
         let (controller, settings) = makeController()
         var changes = 0
-        controller.onAccountChanged = { changes += 1 }
+        controller.onAccountChanged = { _ in changes += 1 }
         let accountURL = root.appending(path: ".claude.json")
         let store = controller.main.store
         func show(_ account: String, _ usage: UsageWindow) throws {
@@ -179,7 +179,7 @@ struct AccountLimitsTests {
     @Test func checkingAccountsNoticesASwitch() {
         let (controller, _) = makeController()
         var changes = 0
-        controller.onAccountChanged = { changes += 1 }
+        controller.onAccountChanged = { _ in changes += 1 }
         let accountURL = root.appending(path: ".claude.json")
         writeAccountFile("A", to: accountURL)
         controller.start()
@@ -187,6 +187,45 @@ struct AccountLimitsTests {
         // What reading the accounts in Settings → Instances does.
         controller.checkAccounts()
         #expect(changes == 1)
+    }
+
+    /// The app link's report does not read an account file its rule refuses (CLI settings spec §6.3); a move noticed
+    /// meanwhile hands the skipped names on, so the refresh it starts skips them too.
+    @Test func checkingAccountsCanSkipOne() {
+        let (controller, _) = makeController()
+        var handedOn: [Set<String>] = []
+        controller.onAccountChanged = { handedOn.append($0) }
+        let accountURL = root.appending(path: ".claude.json")
+        writeAccountFile("A", to: accountURL)
+        controller.start()
+        writeAccountFile("B", to: accountURL)
+        controller.checkAccounts(skipping: ["main"])
+        #expect(handedOn.isEmpty)
+        controller.checkAccounts(skipping: ["personal"])
+        #expect(handedOn == [["personal"]])
+        // The window's own reads skip nothing.
+        writeAccountFile("C", to: accountURL)
+        controller.checkAccounts()
+        #expect(handedOn == [["personal"], []])
+    }
+
+    /// While names are held back, every check skips them and a move noticed hands them on.
+    @Test func heldBackAccountsAreSkippedAndHandedOn() {
+        let (controller, _) = makeController()
+        var handedOn: [Set<String>] = []
+        controller.onAccountChanged = { handedOn.append($0) }
+        let accountURL = root.appending(path: ".claude.json")
+        writeAccountFile("A", to: accountURL)
+        controller.start()
+        writeAccountFile("B", to: accountURL)
+        controller.skippingAccounts(["main"]) { controller.checkAccounts() }
+        #expect(handedOn.isEmpty)
+        controller.skippingAccounts(["personal"]) { controller.checkAccounts(skipping: ["other"]) }
+        #expect(handedOn == [["personal", "other"]])
+        // The hold ends with the work.
+        writeAccountFile("C", to: accountURL)
+        controller.checkAccounts()
+        #expect(handedOn == [["personal", "other"], []])
     }
 
     @Test func fetchAndRefreshApplyToEveryAccount() {

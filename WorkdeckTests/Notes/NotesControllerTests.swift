@@ -45,14 +45,17 @@ struct NotesControllerTests {
         instances: [ClaudeInstance]? = nil,
         codex: URL? = nil,
         candidates: [FolderCandidate] = [],
-        launcher override: (any TerminalLaunching)? = nil
+        launcher override: (any TerminalLaunching)? = nil,
+        tmux: FakeWorkdeckTmux? = nil,
+        runsInTmux: Bool = true
     ) -> NotesController {
         let all = instances ?? self.instances
         let clock = clock
         return NotesController(
             settings: settings, store: store, launcher: override ?? launcher,
             instances: { all }, codexBinary: { codex }, folderCandidates: { candidates }, now: { clock.date },
-            calendar: calendar, reloadDelay: .milliseconds(20)
+            calendar: calendar, reloadDelay: .milliseconds(20),
+            tmux: tmux, runsInTmux: { runsInTmux }
         )
     }
 
@@ -589,6 +592,92 @@ struct NotesControllerTests {
         #expect(recorded.at == now)
     }
 
+    @Test func aNoteRunsInTmuxWithTheSwitchOn() async throws {
+        _ = listWithFolder()
+        let reminder = item("r1", title: "Check the migration")
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        let controller = makeController(tmux: tmux)
+
+        let result = await controller.handOff(reminder)
+
+        #expect(result == .started(label: "Claude · main", listTitle: "Workdeck"))
+        let run = try #require(tmux.runs.first)
+        #expect(run.command == ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration", trueColorInTmux: true))
+        #expect(run.command.contains("CLAUDE_CODE_TMUX_TRUECOLOR=1 claude"))
+        #expect(run.directory == URL(filePath: folder.path))
+        #expect(UUID(uuidString: run.baseName) != nil)
+        #expect(run.baseName == run.baseName.lowercased())
+        #expect(commands().isEmpty)
+        #expect(settings.handOff(of: "r1")?.label == "Claude · main")
+        #expect(store.items.first?.notes == "Given to Claude · main, Nov 6, 14:32")
+    }
+
+    @Test func aCodexNoteRunsInTmuxUnchanged() async throws {
+        let workdeck = list("work", "Workdeck")
+        store.listInfos = [workdeck]
+        settings.markUsed("work")
+        settings.remember(AgentDestination(agent: .codex, instance: nil, folder: folder.path), for: "work")
+        let reminder = item("r1")
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        let controller = makeController(codex: codexURL, tmux: tmux)
+
+        _ = await controller.handOff(reminder)
+
+        let run = try #require(tmux.runs.first)
+        #expect(run.command == ShellCommand.codex(codexURL, in: URL(filePath: folder.path), prompt: "Check the migration"))
+        #expect(commands().isEmpty)
+    }
+
+    @Test func aNoteNeverReachesTmuxArguments() async throws {
+        _ = listWithFolder()
+        let prompt = "-rf it's $HOME\nsecond `line`"
+        let reminder = item("r1", title: prompt)
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        let controller = makeController(tmux: tmux)
+
+        _ = await controller.handOff(reminder)
+
+        let run = try #require(tmux.runs.first)
+        // The prompt appears once, inside quoted(), after `--`; nothing else (base name, directory) carries it.
+        #expect(run.command.hasSuffix(" claude -- " + ShellCommand.quoted(prompt)))
+        #expect(!run.command.contains(prompt))  // only its quoted form is there
+        #expect(!run.baseName.contains("rf") && !run.baseName.contains(prompt))
+        #expect(!run.directory.path.contains(prompt))
+        #expect(!ShellCommand.quoted(prompt).contains("it's"))
+    }
+
+    @Test func aNoteGoesToTerminalWithoutTheSwitch() async {
+        _ = listWithFolder()
+        let reminder = item("r1")
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        let controller = makeController(tmux: tmux, runsInTmux: false)
+
+        _ = await controller.handOff(reminder)
+
+        #expect(tmux.runs.isEmpty)
+        #expect(commands() == [ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration")])
+    }
+
+    @Test func aNoteGoesToTerminalWhenTmuxDoesNotStart() async {
+        _ = listWithFolder()
+        let reminder = item("r1")
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        tmux.runSucceeds = false
+        let controller = makeController(tmux: tmux)
+
+        let result = await controller.handOff(reminder)
+
+        #expect(result == .started(label: "Claude · main", listTitle: "Workdeck"))
+        #expect(tmux.runs.count == 1)
+        #expect(commands() == [ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration")])
+        #expect(settings.handOff(of: "r1") != nil)
+    }
+
     @Test func theNoteLineIsAppendedToExistingNotes() async {
         _ = listWithFolder()
         var reminder = item("r1")
@@ -705,6 +794,21 @@ struct NotesControllerTests {
         #expect(store.calls.allSatisfy { if case .appendNote = $0 { false } else { true } })
         // The command is kept for the user to copy, as Chats does.
         #expect(controller.failedCommand == ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration"))
+    }
+
+    @Test func aFailedTmuxAndTerminalOfferThePlainCommand() async {
+        _ = listWithFolder()
+        let reminder = item("r1")
+        store.items = [reminder]
+        let tmux = FakeWorkdeckTmux()
+        tmux.runSucceeds = false
+        let controller = makeController(launcher: FakeTerminalLauncher(fails: true), tmux: tmux)
+
+        let result = await controller.handOff(reminder)
+
+        #expect(result == .failed("Couldn't open Terminal"))
+        #expect(controller.failedCommand == ShellCommand.claude(.main(home: home), in: URL(filePath: folder.path), prompt: "Check the migration"))
+        #expect(controller.failedCommand?.contains("TMUX_TRUECOLOR") == false)
     }
 
     @Test func aFailedLaunchCanBeTriedAgainAtOnce() async {

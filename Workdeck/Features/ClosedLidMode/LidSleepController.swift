@@ -93,6 +93,11 @@ final class LidSleepController {
         settings.batteryThreshold
     }
 
+    /// The Mac's heat as the safeguard reads it; for the command's report.
+    var thermalState: ProcessInfo.ThermalState {
+        thermalMonitor.current
+    }
+
     /// The remembered choice: on until the user turns it off or a safeguard does (closed-lid persistence spec §3.1).
     var isWanted: Bool {
         settings.closedLidModeWanted
@@ -205,6 +210,9 @@ final class LidSleepController {
         for attempt in 0..<3 where !holdsHelper {
             if attempt > 0 {
                 try? await Task.sleep(for: takeoverRetryDelay)
+                // Turned off during the wait: never turn sleep off again behind the user's back. Turned off and on
+                // again: `enable` holds the helper already.
+                guard isActive, isWanted, !holdsHelper else { return }
             }
             if (try? await helper.setSleepDisabled(true)) != nil {
                 holdsHelper = true

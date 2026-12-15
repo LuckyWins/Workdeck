@@ -1,0 +1,97 @@
+import Foundation
+
+/// Reads what the view shows with part 1's readers; it never writes, deletes or trims a file. One `ChatIndex` is kept,
+/// so its cache of transcript peeks makes each later scan read only the chats that changed.
+struct InteractiveDataSource {
+    /// The instances, their chats and each project's Default Account, read together since the chats depend on both.
+    struct Chats {
+        var instances: [ClaudeInstance]
+        var chats: [ChatSummary]
+        var defaultAccounts: [String: String]
+    }
+
+    private let index = ChatIndex()
+
+    func load(_ environment: CLIEnvironment) async -> InteractiveData {
+        let chats = await self.chats(environment)
+        var data = loadWithoutChats(environment)
+        data.instances = chats.instances
+        data.chats = chats.chats
+        data.defaultAccounts = chats.defaultAccounts
+        data.chatsScanned = true
+        return data
+    }
+
+    /// Everything but the chats, read at once without scanning a transcript, so the view shows before the scan ends.
+    func loadWithoutChats(_ environment: CLIEnvironment) -> InteractiveData {
+        var data = InteractiveData(
+            macName: environment.macName(),
+            home: environment.home,
+            instances: ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances,
+            limits: limits(environment),
+            defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
+            thresholds: thresholds(environment),
+            chatsScanned: false,
+            tmux: environment.currentTmux(),
+            isSSH: environment.isSSH,
+            availableUpdate: availableUpdate(environment)
+        )
+        loadSessions(into: &data, environment)
+        return data
+    }
+
+    func chats(_ environment: CLIEnvironment) async -> Chats {
+        let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
+        let links = ChatLinkStore(defaults: environment.appDefaults).links
+        return Chats(
+            instances: instances,
+            chats: await index.scan(instances, links: links),
+            defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults)
+        )
+    }
+
+    /// The live sessions, and each one's ancestors (`WorkdeckTmux.ancestors(of:parent:)`) as process → parent, which
+    /// `InteractiveData.tmuxName(for:)` matches against the tmux panes.
+    func loadSessions(into data: inout InteractiveData, _ environment: CLIEnvironment) {
+        data.sessions = CLISessions.live(in: environment)
+        var parents: [Int32: Int32] = [:]
+        var walked: Set<Int32> = []
+        for case let pid? in data.sessions.map(\.pid) where walked.insert(pid).inserted {
+            var child = pid
+            for ancestor in WorkdeckTmux.ancestors(of: pid, parent: environment.parentPID) {
+                parents[child] = ancestor
+                child = ancestor
+            }
+        }
+        data.parentPIDs = parents
+    }
+
+    /// The sessions in Workdeck's tmux, listed on a dispatch queue (it waits for a process, up to
+    /// `TmuxSessions.callTimeout`, which must not hold a thread of the cooperative pool); empty when tmux is missing
+    /// or no server runs.
+    func tmuxSessions(_ environment: CLIEnvironment) async -> [TmuxSession] {
+        guard let tmux = environment.currentTmux() else { return [] }
+        let call = environment.tmuxCall
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: TmuxSessions.panes(tmux: tmux, call: call) ?? [])
+            }
+        }
+    }
+
+    /// The update the app remembers in its defaults, kept only when its build is newer than this command's app: the
+    /// app forgets one only at launch, on "not found" or on skip. None outside an app (build 0), where `/update`
+    /// refuses. Never the network.
+    func availableUpdate(_ environment: CLIEnvironment) -> AvailableUpdate? {
+        guard environment.appBuild > 0 else { return nil }
+        return AvailableUpdate.remembered(in: environment.appDefaults).flatMap { $0.build > environment.appBuild ? $0 : nil }
+    }
+
+    func limits(_ environment: CLIEnvironment) -> [CLILimitsBlock] {
+        CLILimits.blocks(in: environment)
+    }
+
+    func thresholds(_ environment: CLIEnvironment) -> [Int] {
+        LimitsThresholds.read(from: environment.appDefaults)
+    }
+}

@@ -13,7 +13,7 @@ struct WorkdeckApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback)
+            SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux)
         }
 
         Window("Claude Code Chats", id: ChatsWindow.id) {

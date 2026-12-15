@@ -4,10 +4,10 @@ import ServiceManagement
 
 @Observable
 final class AppSettings {
-    static let thresholdRange = 10...50
-    static let thresholdStep = 5
+    static let thresholdRange = BatteryFloor.range
+    static let thresholdStep = BatteryFloor.step
     static let defaultThreshold = 20
-    static let thresholdOptions = Array(stride(from: thresholdRange.lowerBound, through: thresholdRange.upperBound, by: thresholdStep))
+    static let thresholdOptions = BatteryFloor.options
 
     private enum Keys {
         static let batteryThreshold = "batteryThreshold"
@@ -15,6 +15,7 @@ final class AppSettings {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let loginItem: any LoginItemControlling
 
     /// Battery percentage below which Closed-Lid Mode turns itself off while on battery.
     var batteryThreshold: Int {
@@ -35,25 +36,40 @@ final class AppSettings {
 
     private(set) var launchAtLogin: Bool
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .standard, loginItem: any LoginItemControlling = SMAppService.mainApp) {
         self.defaults = defaults
+        self.loginItem = loginItem
         let stored = defaults.object(forKey: Keys.batteryThreshold) as? Int
         batteryThreshold = Self.normalizedThreshold(stored ?? Self.defaultThreshold)
         closedLidModeWanted = defaults.bool(forKey: Keys.closedLidModeWanted)
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        launchAtLogin = loginItem.status == .enabled
     }
 
-    func setLaunchAtLogin(_ enabled: Bool) {
+    /// `nil` once the login item is as asked, else why not (CLI settings spec §5.2); the switch shows the new state
+    /// either way.
+    @discardableResult
+    func setLaunchAtLogin(_ enabled: Bool) -> String? {
+        var failure: (any Error)?
         do {
             if enabled {
-                try SMAppService.mainApp.register()
+                try loginItem.register()
             } else {
-                try SMAppService.mainApp.unregister()
+                try loginItem.unregister()
             }
         } catch {
-            // The status below reflects what actually happened.
+            failure = error
         }
-        launchAtLogin = SMAppService.mainApp.status == .enabled
+        // The status reflects what actually happened.
+        let status = loginItem.status
+        launchAtLogin = status == .enabled
+        guard launchAtLogin != enabled else { return nil }
+        if enabled, status == .requiresApproval {
+            return LoginItemText.needsApproval
+        }
+        if let failure {
+            return LoginItemText.refused(failure)
+        }
+        return enabled ? LoginItemText.didNotTurnOn : LoginItemText.didNotTurnOff
     }
 
     /// Clamps to `thresholdRange` and rounds to the nearest `thresholdStep`.

@@ -32,6 +32,9 @@ final class ClaudeSessionsController {
 
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
+    @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
+    /// The last click's work, for tests to await.
+    @ObservationIgnored private(set) var openTask: Task<Void, Never>?
     @ObservationIgnored private let sleepPreventer: any SleepPreventing
     @ObservationIgnored private let frontmostBundleID: @MainActor () -> String?
     @ObservationIgnored private var previousSessions: [ClaudeSession] = []
@@ -46,6 +49,7 @@ final class ClaudeSessionsController {
         store: ClaudeSessionStore,
         hooksConnector: any SessionHooksConnecting,
         activator: any WindowActivating,
+        tmux: (any WorkdeckTmuxing)? = nil,
         sleepPreventer: any SleepPreventing,
         frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
         makeHooksConnector: ((ClaudeInstance) -> any SessionHooksConnecting)? = nil,
@@ -55,6 +59,7 @@ final class ClaudeSessionsController {
         self.store = store
         self.hooksConnector = hooksConnector
         self.activator = activator
+        self.tmux = tmux
         self.sleepPreventer = sleepPreventer
         self.frontmostBundleID = frontmostBundleID
         self.makeHooksConnector = makeHooksConnector
@@ -183,21 +188,11 @@ final class ClaudeSessionsController {
     }
 
     func reviewHooksConnect() {
-        hooksReview = makeHooksReview(.connect)
-        if hooksReview == nil {
-            // Nothing to write: the file may already hold Workdeck's hooks, put there outside Workdeck.
-            hooksStatus = hooksConnector.status
-        }
-        onChange?()
+        openHooksReview(.connect)
     }
 
     func reviewHooksDisconnect() {
-        hooksReview = makeHooksReview(.disconnect)
-        if hooksReview == nil {
-            // Nothing to write: Workdeck's hooks are already gone; disconnecting still updates the state.
-            disconnectHooks()
-        }
-        onChange?()
+        openHooksReview(.disconnect)
     }
 
     func cancelHooksReview() {
@@ -215,14 +210,13 @@ final class ClaudeSessionsController {
             return
         }
         hooksReview = nil
-        switch shown.action {
-        case .connect: connectHooks(reviewed: shown.changes)
-        case .disconnect: disconnectHooks(reviewed: shown.changes)
-        }
+        applyReview(shown.action, reviewed: shown.changes)
     }
 
-    /// Main and the extra instances the action would change, as `connectHooks()` and `disconnectHooks()` pick them.
-    private func makeHooksReview(_ action: SettingsReviewAction) -> SettingsReview? {
+    /// What the action would write for main and the extra instances, as `connectHooks()` and `disconnectHooks()` pick
+    /// them. Never opens, replaces or closes the window's `hooksReview`; a planning error shows where the window
+    /// shows it.
+    func planReview(_ action: SettingsReviewAction) -> ReviewPlan {
         var changes: [SettingsChange] = []
         do {
             if let change = try action == .connect ? hooksConnector.plannedConnect() : hooksConnector.plannedDisconnect() {
@@ -235,7 +229,7 @@ final class ClaudeSessionsController {
             // Main's file must be fixed before connecting; disconnecting still reviews the others, as
             // `disconnectHooks()` goes on with them.
             if action == .connect {
-                return nil
+                return .failed(error.localizedDescription)
             }
         }
         for name in extraConnectors.keys {
@@ -252,7 +246,47 @@ final class ClaudeSessionsController {
                 instanceHooks[name] = InstanceHooks(status: entry.connector.status, error: message(for: error, directory: entry.directory))
             }
         }
-        return changes.isEmpty ? nil : SettingsReview(kind: .hooks, action: action, changes: SettingsReview.ordered(changes))
+        return changes.isEmpty ? .nothingToWrite : .changes(SettingsReview.ordered(changes))
+    }
+
+    /// What the window does when a plan has nothing to write (or could not be planned).
+    func settleNothingToWrite(_ action: SettingsReviewAction) {
+        switch action {
+        case .connect:
+            // The file may already hold Workdeck's hooks, put there outside Workdeck.
+            hooksStatus = hooksConnector.status
+        case .disconnect:
+            // Workdeck's hooks are already gone; disconnecting still updates the state.
+            disconnectHooks()
+        }
+        onChange?()
+    }
+
+    /// Writes a confirmed plan: only the reviewed files, each only if it is still as reviewed.
+    func applyReview(_ action: SettingsReviewAction, reviewed: [SettingsChange]) {
+        switch action {
+        case .connect: connectHooks(reviewed: reviewed)
+        case .disconnect: disconnectHooks(reviewed: reviewed)
+        }
+    }
+
+    /// Every file `planReview` may read, for either action.
+    var reviewFiles: [URL] {
+        hooksConnector.reviewFiles + extraConnectors.keys.sorted().flatMap { extraConnectors[$0]?.connector.reviewFiles ?? [] }
+    }
+
+    private func openHooksReview(_ action: SettingsReviewAction) {
+        hooksReview = makeHooksReview(action)
+        if hooksReview == nil {
+            settleNothingToWrite(action)
+        } else {
+            onChange?()
+        }
+    }
+
+    private func makeHooksReview(_ action: SettingsReviewAction) -> SettingsReview? {
+        guard case let .changes(changes) = planReview(action) else { return nil }
+        return SettingsReview(kind: .hooks, action: action, changes: changes)
     }
 
     private func message(for error: any Error, directory: URL) -> String {
@@ -328,13 +362,28 @@ final class ClaudeSessionsController {
 
     func activateSession(id: String) {
         guard let session = store.sessions.first(where: { $0.id == id }) else { return }
-        activator.activate(session)
+        open(session)
     }
 
     /// Session alerts know only the project; sessions in one project share its window.
     func activateProject(named name: String) {
         guard let session = store.sessions.first(where: { $0.projectName == name }) else { return }
-        activator.activate(session)
+        open(session)
+    }
+
+    /// A chat in Workdeck's tmux is attached to; any other has its window brought forward.
+    private func open(_ session: ClaudeSession) {
+        guard let tmux, tmux.isAvailable else {
+            activator.activate(session)
+            return
+        }
+        // A click while one is being opened is ignored, so a chat is never attached to twice.
+        guard openTask == nil else { return }
+        let activator = activator
+        openTask = Task {
+            await SessionOpening.open(session, tmux: tmux, activator: activator)
+            openTask = nil
+        }
     }
 
     /// Holds the power assertion while a connected session works, if the setting is on.

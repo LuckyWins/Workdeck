@@ -19,6 +19,9 @@ final class CodexSessionsController {
 
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
+    @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
+    /// The last click's work, for tests to await.
+    @ObservationIgnored private(set) var openTask: Task<Void, Never>?
     @ObservationIgnored private let sleepPreventer: any SleepPreventing
     @ObservationIgnored private let notch: NotchSettings
     @ObservationIgnored private let frontmostBundleID: @MainActor () -> String?
@@ -29,6 +32,7 @@ final class CodexSessionsController {
         store: ClaudeSessionStore,
         hooksConnector: any SessionHooksConnecting,
         activator: any WindowActivating,
+        tmux: (any WorkdeckTmuxing)? = nil,
         sleepPreventer: any SleepPreventing,
         notch: NotchSettings,
         frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
@@ -36,6 +40,7 @@ final class CodexSessionsController {
         self.store = store
         self.hooksConnector = hooksConnector
         self.activator = activator
+        self.tmux = tmux
         self.sleepPreventer = sleepPreventer
         self.notch = notch
         self.frontmostBundleID = frontmostBundleID
@@ -69,19 +74,11 @@ final class CodexSessionsController {
     }
 
     func reviewHooksConnect() {
-        hooksReview = makeReview(.connect)
-        if hooksReview == nil {
-            hooksStatus = hooksConnector.status
-        }
-        onChange?()
+        openReview(.connect)
     }
 
     func reviewHooksDisconnect() {
-        hooksReview = makeReview(.disconnect)
-        if hooksReview == nil {
-            disconnect(reviewed: nil)
-        }
-        onChange?()
+        openReview(.disconnect)
     }
 
     func cancelHooksReview() {
@@ -99,20 +96,70 @@ final class CodexSessionsController {
             return
         }
         hooksReview = nil
-        switch shown.action {
-        case .connect: connect(reviewed: shown.changes.first)
-        case .disconnect: disconnect(reviewed: shown.changes.first)
+        applyReview(shown.action, reviewed: shown.changes)
+    }
+
+    /// What the action would write to Codex's `hooks.json`. Never opens, replaces or closes the window's
+    /// `hooksReview`; a planning error shows where the window shows it.
+    func planReview(_ action: SettingsReviewAction) -> ReviewPlan {
+        do {
+            let change = try action == .connect ? hooksConnector.plannedConnect() : hooksConnector.plannedDisconnect()
+            hooksError = nil
+            return change.map { .changes([$0]) } ?? .nothingToWrite
+        } catch {
+            hooksError = error.localizedDescription
+            // The file must be fixed before connecting; disconnecting still runs, as in the window, and reports it.
+            return action == .connect ? .failed(error.localizedDescription) : .nothingToWrite
         }
+    }
+
+    /// What the window does when a plan has nothing to write (or could not be planned).
+    func settleNothingToWrite(_ action: SettingsReviewAction) {
+        switch action {
+        case .connect: hooksStatus = hooksConnector.status
+        case .disconnect: disconnect(reviewed: nil)
+        }
+        onChange?()
+    }
+
+    /// Writes a confirmed plan, only if the file is still as reviewed.
+    func applyReview(_ action: SettingsReviewAction, reviewed: [SettingsChange]) {
+        // Without a reviewed change the connector would write unreviewed.
+        guard let change = reviewed.first else { return }
+        switch action {
+        case .connect: connect(reviewed: change)
+        case .disconnect: disconnect(reviewed: change)
+        }
+    }
+
+    /// Every file `planReview` may read.
+    var reviewFiles: [URL] {
+        hooksConnector.reviewFiles
     }
 
     func activateSession(id: String) {
         guard let session = store.sessions.first(where: { $0.id == id }) else { return }
-        activator.activate(session)
+        open(session)
     }
 
     func activateProject(named name: String) {
         guard let session = store.sessions.first(where: { $0.projectName == name }) else { return }
-        activator.activate(session)
+        open(session)
+    }
+
+    /// A chat in Workdeck's tmux is attached to; any other has its window brought forward.
+    private func open(_ session: ClaudeSession) {
+        guard let tmux, tmux.isAvailable else {
+            activator.activate(session)
+            return
+        }
+        // A click while one is being opened is ignored, so a chat is never attached to twice.
+        guard openTask == nil else { return }
+        let activator = activator
+        openTask = Task {
+            await SessionOpening.open(session, tmux: tmux, activator: activator)
+            openTask = nil
+        }
     }
 
     /// Holds a power assertion while a connected Codex session works, if the shared setting is on.
@@ -154,15 +201,18 @@ final class CodexSessionsController {
         listedSessions = isHooksConnected ? store.sessions : []
     }
 
-    private func makeReview(_ action: SettingsReviewAction) -> SettingsReview? {
-        do {
-            let change = try action == .connect ? hooksConnector.plannedConnect() : hooksConnector.plannedDisconnect()
-            hooksError = nil
-            return change.map { SettingsReview(kind: .hooks, action: action, changes: [$0]) }
-        } catch {
-            hooksError = error.localizedDescription
-            return nil
+    private func openReview(_ action: SettingsReviewAction) {
+        hooksReview = makeReview(action)
+        if hooksReview == nil {
+            settleNothingToWrite(action)
+        } else {
+            onChange?()
         }
+    }
+
+    private func makeReview(_ action: SettingsReviewAction) -> SettingsReview? {
+        guard case let .changes(changes) = planReview(action) else { return nil }
+        return SettingsReview(kind: .hooks, action: action, changes: changes)
     }
 
     /// New session data: announce transitions, then redraw.

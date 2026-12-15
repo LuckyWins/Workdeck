@@ -23,8 +23,22 @@ final class FakeHelperClient: HelperClientProtocol {
     /// The next calls of `isSleepDisabled` that fail before it starts succeeding.
     var readFailures = 0
 
+    /// When set, `setSleepDisabled` suspends until `releaseHeldSets()` is called; every held call is released.
+    var holdSets = false
+    private var heldSets: [CheckedContinuation<Void, Never>] = []
+    var isSetHeld: Bool { !heldSets.isEmpty }
+
+    func releaseHeldSets() {
+        let held = heldSets
+        heldSets = []
+        held.forEach { $0.resume() }
+    }
+
     func setSleepDisabled(_ disabled: Bool) async throws {
         setCalls.append(disabled)
+        if holdSets {
+            await withCheckedContinuation { heldSets.append($0) }
+        }
         if let setError { throw setError }
         if setFailures > 0 {
             setFailures -= 1

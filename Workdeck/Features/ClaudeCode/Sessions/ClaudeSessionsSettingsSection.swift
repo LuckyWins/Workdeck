@@ -2,6 +2,19 @@ import SwiftUI
 
 struct ClaudeSessionsSettingsSection: View {
     @Bindable var controller: ClaudeSessionsController
+    @Bindable var settings: ClaudeCodeSettings
+    let tmux: any WorkdeckTmuxing
+
+    /// Read when the section is made, so the caption never flashes "Needs tmux", and again when it appears: tmux may
+    /// have been installed since Settings last opened.
+    @State private var tmuxAvailable: Bool
+
+    init(controller: ClaudeSessionsController, settings: ClaudeCodeSettings, tmux: any WorkdeckTmuxing) {
+        self.controller = controller
+        self.settings = settings
+        self.tmux = tmux
+        _tmuxAvailable = State(initialValue: tmux.isAvailable)
+    }
 
     var body: some View {
         Section {
@@ -16,12 +29,20 @@ struct ClaudeSessionsSettingsSection: View {
             if let review = controller.hooksReview {
                 SettingsChangeReview(review: review, onCancel: controller.cancelHooksReview, onConfirm: controller.confirmHooksReview)
             }
+            VStack(alignment: .leading, spacing: 4) {
+                Toggle("Run Terminal chats in tmux", isOn: $settings.runsTerminalChatsInTmux)
+                    .disabled(!TmuxSettingText.isEnabled(tmuxAvailable: tmuxAvailable))
+                Text(TmuxSettingText.caption(tmuxAvailable: tmuxAvailable))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         } header: {
             SettingsHeader("Claude Code · Sessions", agent: .claudeCode)
         } footer: {
             Text(footer)
                 .foregroundStyle(controller.hooksError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
         }
+        .onAppear { tmuxAvailable = tmux.isAvailable }
     }
 
     private var footer: String {

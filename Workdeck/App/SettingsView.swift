@@ -12,6 +12,8 @@ struct SettingsView: View {
     let demo: DemoMode
     let updates: UpdateController
     let feedback: FeedbackSender
+    let commandLineTool: CommandLineToolController
+    let tmux: any WorkdeckTmuxing
 
     @State private var diagnosticsState = DiagnosticsCopyState.idle
 
@@ -22,6 +24,7 @@ struct SettingsView: View {
                     get: { settings.launchAtLogin },
                     set: { settings.setLaunchAtLogin($0) }
                 ))
+                CommandLineToolRow(controller: commandLineTool)
                 LabeledContent("Demo") {
                     HStack {
                         if demo.isActive {
@@ -72,7 +75,7 @@ struct SettingsView: View {
             )
 
             ClaudeLimitsSettingsSection(controller: claudeCode.limits)
-            ClaudeSessionsSettingsSection(controller: claudeCode.sessions)
+            ClaudeSessionsSettingsSection(controller: claudeCode.sessions, settings: claudeCode.settings, tmux: tmux)
             InstancesSettingsSection(controller: instances, claudeCode: claudeCode)
             CodexSettingsSection(controller: codex)
             NotesSettingsSection(controller: notes, shortcuts: notesShortcuts)

@@ -11,6 +11,7 @@ final class FakeConnector: ClaudeCodeConnecting {
     var status: ClaudeConnectionStatus = .notConnected
     var canConnect = true
     var backupPath = "/tmp/settings.json.workdeck-backup"
+    var reviewFiles: [URL] = []
     var connectError: (any Error)?
     private(set) var repairCount = 0
 
@@ -203,6 +204,7 @@ final class FakeActivity: SessionActivityMonitoring {
 final class FakeHooksConnector: SessionHooksConnecting {
     var status: ClaudeConnectionStatus = .notConnected
     var canConnect = true
+    var reviewFiles: [URL] = []
     var connectError: (any Error)?
     private(set) var repairs: [Bool] = []
 
@@ -226,13 +228,17 @@ final class FakeHooksConnector: SessionHooksConnecting {
 
     var plan: SettingsChange?
     var planError: (any Error)?
+    /// Runs while a change is planned, as another process could change the file meanwhile.
+    var whilePlanning: (() -> Void)?
 
     func plannedConnect() throws -> SettingsChange? {
+        whilePlanning?()
         if let planError { throw planError }
         return plan
     }
 
     func plannedDisconnect() throws -> SettingsChange? {
+        whilePlanning?()
         if let planError { throw planError }
         return plan
     }

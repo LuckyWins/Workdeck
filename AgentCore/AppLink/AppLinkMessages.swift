@@ -1,0 +1,131 @@
+import Foundation
+
+/// What the command may ask the app over its socket (settings spec §6.2). A request is one `AppLinkCall`: one JSON
+/// object on one line.
+nonisolated enum AppLinkRequest: String, Codable, Equatable, Sendable, CaseIterable {
+    case lidStatus = "lid-status"
+    case lidOn = "lid-on"
+    case lidOff = "lid-off"
+    case startTmux = "start-tmux"
+    case settings
+    case set
+    case review
+    case apply
+    case accountAdd = "account-add"
+    case accountRemove = "account-remove"
+    case defaultAccount = "default-account"
+}
+
+/// A setting `set` changes.
+nonisolated enum LinkSetting: String, Codable, Equatable, Sendable, CaseIterable {
+    case launchAtLogin = "launch-at-login"
+    case batteryFloor = "battery-floor"
+    case fetchUsage = "fetch-usage"
+    case tmuxChats = "tmux-chats"
+}
+
+/// A setting's new value: a single JSON bool or number, never a string or an object.
+nonisolated enum LinkValue: Codable, Equatable, Sendable {
+    case bool(Bool)
+    case int(Int)
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if let flag = try? container.decode(Bool.self) {
+            self = .bool(flag)
+        } else {
+            self = .int(try container.decode(Int.self))
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .bool(let flag): try container.encode(flag)
+        case .int(let number): try container.encode(number)
+        }
+    }
+}
+
+/// What a `review` or `apply` is about.
+nonisolated enum LinkReviewKind: String, Codable, Equatable, Sendable, CaseIterable {
+    case statusLine = "status-line"
+    case claudeHooks = "claude-hooks"
+    case codexHooks = "codex-hooks"
+}
+
+/// One request with its fields, as sent: `{"request":"<name>", …fields}`, the fields left out when `nil`. Anything
+/// that does not decode into it, an unknown name or a value of another type, is not a request.
+nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
+    var request: AppLinkRequest
+    var setting: LinkSetting?
+    var value: LinkValue?
+    var kind: LinkReviewKind?
+    var action: SettingsReviewAction?
+    var digest: String?
+    var name: String?
+    var project: String?
+    var account: String?
+
+    init(
+        request: AppLinkRequest,
+        setting: LinkSetting? = nil,
+        value: LinkValue? = nil,
+        kind: LinkReviewKind? = nil,
+        action: SettingsReviewAction? = nil,
+        digest: String? = nil,
+        name: String? = nil,
+        project: String? = nil,
+        account: String? = nil
+    ) {
+        self.request = request
+        self.setting = setting
+        self.value = value
+        self.kind = kind
+        self.action = action
+        self.digest = digest
+        self.name = name
+        self.project = project
+        self.account = account
+    }
+
+    /// A request without fields, such as `lid-status`.
+    init(_ request: AppLinkRequest) {
+        self.init(request: request)
+    }
+}
+
+nonisolated struct LidReport: Codable, Equatable, Sendable {
+    var isActive: Bool
+    var isWanted: Bool
+    var needsApproval: Bool
+    var unavailable: String?
+    var onBattery: Bool
+    var batteryPercent: Int?
+    var threshold: Int
+    /// "nominal", "fair", "serious" or "critical".
+    var thermal: String
+    /// The subtitle's text when it explains a refusal, a cut-off or an error.
+    var notice: String?
+}
+
+nonisolated struct AppLinkResponse: Codable, Equatable, Sendable {
+    var error: String?
+    var lid: LidReport?
+    var settings: SettingsReport?
+    var review: LinkReview?
+    /// A line to show beside the answer, such as an alias note.
+    var note: String?
+}
+
+nonisolated enum AppLink {
+    static func socketURL(supportDirectory: URL) -> URL {
+        supportDirectory.appending(path: "cli.sock")
+    }
+
+    /// A request line's length, without its newline.
+    static let maxRequestBytes = 1024
+
+    /// The app's answer to a request it does not know: from an app older than the command, its cue to say so.
+    static let unknownRequest = "Unknown request."
+}

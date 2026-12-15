@@ -21,6 +21,10 @@ struct CodexHooksConnector: SessionHooksConnecting {
         isExecutable(binaryPath)
     }
 
+    var reviewFiles: [URL] {
+        [file.url]
+    }
+
     var status: ClaudeConnectionStatus {
         guard let hooks = (try? file.read())?["hooks"] as? [String: Any] else { return .notConnected }
         let complete = Self.events.allSatisfy { !SessionHooksConnector.workdeckCommands(in: hooks[$0]).isEmpty }

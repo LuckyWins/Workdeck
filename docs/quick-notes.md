@@ -62,6 +62,7 @@ With the field empty, the panel lists the open notes of the lists you used here 
 - The default is **Claude Code on the main instance**. A click on the destination line or **⌘⇧↩** opens the picker: every Claude Code instance, then Codex while its tool is on and `codex` is installed, and **Change Folder…**. Your choice and the folder are remembered **per list**; the default list's choice applies to notes without a project.
 - An instance that no longer exists falls back to main. A list without a folder, or whose folder is gone, asks where the agent should start: folders where Claude Code ran (from your chats and live sessions, the ones named like the project first, each with when an agent last ran there), or **Choose Other Folder…**. Esc keeps the note saved without starting anything.
 - The title reaches the shell only quoted, after `--`, so a note that starts with `-` or holds `$(…)`, quotes or backticks is passed as text.
+- With **Run Terminal chats in tmux** on (Settings → Claude Code · Sessions), the agent starts in Workdeck's tmux inside the Terminal window, so it keeps running when the window closes ([Chats in tmux](claude-code.md#chats-in-tmux)). The note's text never reaches tmux's arguments. Without tmux, or if it does not start, a plain Terminal window opens.
 - The reminder gets one line in its notes: `Given to Claude · main, Nov 6, 14:32`. Giving the same note again within 5 seconds is ignored. If Terminal cannot be opened, the panel offers the command to copy.
 
 ## Cleanup and the Archive

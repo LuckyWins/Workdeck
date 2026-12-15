@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let settings = AppSettings()
@@ -66,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 store: ClaudeSessionStore(directory: SessionsDirectory.standard(), liveness: SystemProcessLiveness(), interrupts: TranscriptInterruptReader.standard()),
                 hooksConnector: SessionHooksConnector.standard(),
                 activator: WindowActivator(workspace: SystemWorkspace(), vscodeWorkspaces: WorkdeckPaths.standard().supportDirectory.appending(path: "vscode")),
+                tmux: workdeckTmux,
                 sleepPreventer: PowerAssertionSleepPreventer(),
                 makeHooksConnector: { SessionHooksConnector.forInstance($0) },
                 mainSettingsURL: ClaudeSettingsFile.standard().url
@@ -85,6 +87,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             store: ClaudeSessionStore(directory: SessionsDirectory.codex(), liveness: SystemProcessLiveness(), agent: .codex, oneSessionPerProcess: false),
             hooksConnector: CodexHooksConnector.standard(),
             activator: WindowActivator(workspace: SystemWorkspace()),
+            tmux: workdeckTmux,
             sleepPreventer: PowerAssertionSleepPreventer(),
             notch: notch.settings
         ),
@@ -114,6 +117,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         launcher: TerminalAppLauncher.standard(),
         liveSessions: { [unowned self] in self.claudeCode.sessions.store.sessions },
         vscode: SystemVSCodeLauncher.standard(),
+        tmux: workdeckTmux,
+        runsInTmux: { [unowned self] in self.claudeCode.settings.runsTerminalChatsInTmux && self.workdeckTmux.isAvailable },
     )
 
     /// The Instances window: compares and copies skills, MCP servers, plugins and instructions (Instances spec §2).
@@ -153,7 +158,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // Codex is offered while its tool is on and the command is installed.
             codexBinary: { codexSettings.isEnabled ? CodexBinaryLocator.standard().locate() : nil },
             folderCandidates: { folders.candidates() },
-            now: { Date() }
+            now: { Date() },
+            tmux: workdeckTmux,
+            runsInTmux: { [unowned self] in self.claudeCode.settings.runsTerminalChatsInTmux && self.workdeckTmux.isAvailable }
         )
     }()
 
@@ -210,6 +217,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }()
 
+    /// The `workdeck` command's link in `~/.local/bin` (CLI spec §4).
+    private(set) lazy var commandLineTool = CommandLineToolController(
+        link: .standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main)
+    )
+
+    /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
+    /// one starter, so starts asked for together run one after another.
+    private let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory)
+
+    /// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6).
+    private(set) lazy var workdeckTmux: WorkdeckTmuxController = {
+        let launcher = TerminalAppLauncher.standard()
+        return WorkdeckTmuxController(
+            tmux: { WorkdeckTmuxController.installedTmux() },
+            starter: tmuxStarter,
+            // The bundled command, never one from `PATH`.
+            workdeck: CommandLineToolLink.standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main).toolURL,
+            launcher: launcher,
+            scripts: SystemScriptRunner(),
+            // Next to Terminal's own scripts.
+            scriptFolder: launcher.directory
+        )
+    }()
+
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -234,8 +265,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // What a quit from the menu would also do, except restoring sleep.
             demo.stop()
             recap.save()
+            appLink?.stop()
         }
         Task { await lidSleep.refresh() }
+        startAppLink()
         instances.onAdded = { [unowned self] in claudeCode.instanceAdded($0) }
         instances.onRemoving = { [unowned self] in claudeCode.instanceRemoving($0) }
         claudeCode.onOpenChats = { [unowned self] sessionID in
@@ -244,11 +277,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         recap.onOpenStatistics = { WindowOpener.shared.open(StatisticsWindow.id) }
         claudeCode.planLabels = { [unowned self] in instances.plans }
-        instances.onAccountsRefreshed = { [unowned self] in
-            claudeCode.limits.checkAccounts()
+        instances.onAccountsRefreshed = { [unowned self] skipped in
+            claudeCode.limits.checkAccounts(skipping: skipped)
             claudeCode.refresh()
         }
-        claudeCode.limits.onAccountChanged = { [unowned self] in Task { await instances.refreshAccounts() } }
+        // Accounts the app link holds back stay unread by the refresh a noticed move starts (CLI settings spec §6.3).
+        claudeCode.limits.onAccountChanged = { [unowned self] skipped in Task { await instances.refreshAccounts(skipping: skipped) } }
         Task { await instances.refreshAccounts() }
         claudeCode.setInstances(instances.instances)
         claudeCode.start()
@@ -289,9 +323,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keeps the SIGTERM handler alive (closed-lid persistence spec §3.4).
     private var restartSignal: (any DispatchSourceSignal)?
 
+    /// The `workdeck` command's socket into the app: Closed-Lid Mode, Workdeck's tmux server, and the settings and
+    /// accounts (CLI spec §7.3, CLI settings spec §6).
+    private var appLink: AppLinkServer?
+
+    private func startAppLink() {
+        let support = WorkdeckPaths.standard().supportDirectory
+        let starter = tmuxStarter
+        let info = Bundle.main.infoDictionary ?? [:]
+        let handler = AppLinkHandler(
+            lid: lidSleep,
+            tmux: { await starter.startInBackground() },
+            settings: AppSettingsLink(
+                settings: settings,
+                lid: lidSleep,
+                claudeCode: claudeCode,
+                instances: instances,
+                codex: codex,
+                chats: chats,
+                tmux: workdeckTmux,
+                version: info["CFBundleShortVersionString"] as? String ?? "",
+                build: Int(info["CFBundleVersion"] as? String ?? "") ?? 0
+            )
+        )
+        let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
+        do {
+            try server.start()
+            appLink = server
+        } catch {
+            // The app goes on; only the command's requests are unavailable. The reason is named without the error's
+            // text, which may hold the home folder's path.
+            let reason = (error as? AppLinkSocket.Failure).map { "\($0)" } ?? "folder"
+            WorkdeckLog.cli.error("socket did not start: \(reason, privacy: .public)")
+        }
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         demo.stop()
         recap.save()
+        appLink?.stop()
         lidSleep.prepareForTermination()
     }
 }

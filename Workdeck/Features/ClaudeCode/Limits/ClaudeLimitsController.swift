@@ -15,8 +15,11 @@ final class ClaudeLimitsController {
 
     /// Limits data or their settings changed; the composer redraws.
     @ObservationIgnored var onChange: (() -> Void)?
-    /// An instance was found signed in to another account; its labels need reading again.
-    @ObservationIgnored var onAccountChanged: (() -> Void)?
+    /// An instance was found signed in to another account; its labels need reading again, except the accounts held
+    /// back meanwhile (the app link's, CLI settings spec §6.3), which the refresh it starts skips too.
+    @ObservationIgnored var onAccountChanged: ((Set<String>) -> Void)?
+    /// Accounts whose files are not read while `skippingAccounts` runs, by label.
+    @ObservationIgnored private var heldBack: Set<String> = []
     /// The screen became active (unlocked, displays awake) or not.
 
     @ObservationIgnored private let activity: any SessionActivityMonitoring
@@ -174,11 +177,23 @@ final class ClaudeLimitsController {
         }
     }
 
-    /// Reads every instance's account again, as Settings → Instances does when it shows them.
-    func checkAccounts() {
-        for account in accounts {
-            account.store.checkAccount()
+    /// Reads every instance's account again, as Settings → Instances does when it shows them, except the accounts
+    /// labelled in `skipped` or held back.
+    func checkAccounts(skipping skipped: Set<String> = []) {
+        skippingAccounts(skipped) {
+            for account in accounts where !heldBack.contains(account.label) {
+                account.store.checkAccount()
+            }
         }
+    }
+
+    /// Runs `work` with the accounts labelled in `names` held back: `checkAccounts` skips them, and a move to another
+    /// account noticed meanwhile hands them on with `onAccountChanged`.
+    func skippingAccounts<Value>(_ names: Set<String>, _ work: () -> Value) -> Value {
+        let previous = heldBack
+        heldBack.formUnion(names)
+        defer { heldBack = previous }
+        return work()
     }
 
     /// A Settings control changed something the notch shows.
@@ -254,23 +269,11 @@ final class ClaudeLimitsController {
     }
 
     func reviewConnect() {
-        review = makeReview(.connect)
-        if review == nil {
-            // Nothing to write: the files may already hold Workdeck's command, put there outside Workdeck.
-            for account in accounts {
-                account.refreshStatus()
-            }
-        }
-        onChange?()
+        openReview(.connect)
     }
 
     func reviewDisconnect() {
-        review = makeReview(.disconnect)
-        if review == nil {
-            // Nothing to write: Workdeck's entries are already gone; disconnecting still updates the state.
-            disconnect()
-        }
-        onChange?()
+        openReview(.disconnect)
     }
 
     func cancelReview() {
@@ -288,14 +291,12 @@ final class ClaudeLimitsController {
             return
         }
         review = nil
-        switch shown.action {
-        case .connect: connect(reviewed: shown.changes)
-        case .disconnect: disconnect(reviewed: shown.changes)
-        }
+        applyReview(shown.action, reviewed: shown.changes)
     }
 
-    /// Main and the extra accounts the action would change, as `connect()` and `disconnect()` pick them.
-    private func makeReview(_ action: SettingsReviewAction) -> SettingsReview? {
+    /// What the action would write for main and the extra accounts it changes, as `connect()` and `disconnect()` pick
+    /// them. Never opens, replaces or closes the window's `review`; a planning error shows where the window shows it.
+    func planReview(_ action: SettingsReviewAction) -> ReviewPlan {
         let candidates = action == .connect ? [main] + extras.filter { !$0.isConnected } : accounts
         var changes: [SettingsChange] = []
         for account in candidates {
@@ -308,11 +309,53 @@ final class ClaudeLimitsController {
                 // Main's file must be fixed before connecting; disconnecting still reviews the others, as
                 // `disconnect()` goes on with them. An extra's error shows in Instances.
                 if account === main, action == .connect {
-                    return nil
+                    return .failed(main.connectError ?? error.localizedDescription)
                 }
             }
         }
-        return changes.isEmpty ? nil : SettingsReview(kind: .statusLine, action: action, changes: SettingsReview.ordered(changes))
+        return changes.isEmpty ? .nothingToWrite : .changes(SettingsReview.ordered(changes))
+    }
+
+    /// What the window does when a plan has nothing to write (or could not be planned).
+    func settleNothingToWrite(_ action: SettingsReviewAction) {
+        switch action {
+        case .connect:
+            // The files may already hold Workdeck's command, put there outside Workdeck.
+            for account in accounts {
+                account.refreshStatus()
+            }
+        case .disconnect:
+            // Workdeck's entries are already gone; disconnecting still updates the state.
+            disconnect()
+        }
+        onChange?()
+    }
+
+    /// Writes a confirmed plan: only the reviewed files, each only if it is still as reviewed.
+    func applyReview(_ action: SettingsReviewAction, reviewed: [SettingsChange]) {
+        switch action {
+        case .connect: connect(reviewed: reviewed)
+        case .disconnect: disconnect(reviewed: reviewed)
+        }
+    }
+
+    /// Every file `planReview` may read, for either action.
+    var reviewFiles: [URL] {
+        accounts.flatMap(\.connector.reviewFiles)
+    }
+
+    private func openReview(_ action: SettingsReviewAction) {
+        review = makeReview(action)
+        if review == nil {
+            settleNothingToWrite(action)
+        } else {
+            onChange?()
+        }
+    }
+
+    private func makeReview(_ action: SettingsReviewAction) -> SettingsReview? {
+        guard case let .changes(changes) = planReview(action) else { return nil }
+        return SettingsReview(kind: .statusLine, action: action, changes: changes)
     }
 
     /// Threshold and reset alerts since the previous call, per account and labeled with it; none while the
@@ -344,7 +387,10 @@ final class ClaudeLimitsController {
     private func begin(_ account: AccountLimits) {
         account.start(
             onChange: { [weak self] in self?.onChange?() },
-            onAccountChange: { [weak self] in self?.onAccountChanged?() }
+            onAccountChange: { [weak self] in
+                guard let self else { return }
+                onAccountChanged?(heldBack)
+            }
         )
         account.poller.setPaused(!activity.isActive)
         if settings.fetchFromAPI {

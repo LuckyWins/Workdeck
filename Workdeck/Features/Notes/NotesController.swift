@@ -81,6 +81,10 @@ final class NotesController {
     /// every reload and after asking, so the popover row follows it.
     private(set) var access: RemindersAccess
 
+    /// Workdeck's tmux, and whether hand-offs run there: Run Terminal chats in tmux is on and tmux is installed.
+    @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
+    @ObservationIgnored private let runsInTmux: () -> Bool
+
     init(
         settings: NotesSettings,
         store: any RemindersStoring,
@@ -90,8 +94,12 @@ final class NotesController {
         folderCandidates: @escaping () -> [FolderCandidate],
         now: @escaping () -> Date,
         calendar: Calendar = .autoupdatingCurrent,
-        reloadDelay: Duration = .milliseconds(300)
+        reloadDelay: Duration = .milliseconds(300),
+        tmux: (any WorkdeckTmuxing)? = nil,
+        runsInTmux: @escaping () -> Bool = { false }
     ) {
+        self.tmux = tmux
+        self.runsInTmux = runsInTmux
         self.settings = settings
         self.store = store
         self.launcher = launcher
@@ -439,7 +447,8 @@ final class NotesController {
         guard let folder = destination.folder, Self.directoryExists(folder) else {
             return .needsFolder(listID: item.listID, listTitle: listTitle)
         }
-        guard let command = command(for: destination, in: URL(filePath: folder), prompt: item.title) else {
+        let inTmux = tmux != nil && runsInTmux()
+        guard let command = command(for: destination, in: URL(filePath: folder), prompt: item.title, inTmux: inTmux) else {
             WorkdeckLog.notes.error("Could not hand a note to \(destination.label, privacy: .public): the agent was not found")
             return .failed("Couldn't find \(destination.label)")
         }
@@ -448,9 +457,13 @@ final class NotesController {
         let time = now()
         // Set before the wait: a second press during the launch must find it.
         lastHandOff = (item.id, time)
-        guard await launcher.open(command) else {
+        // What plain Terminal runs, and what the alert offers to copy when nothing opens.
+        let plainCommand = inTmux
+            ? self.command(for: destination, in: URL(filePath: folder), prompt: item.title, inTmux: false) ?? command
+            : command
+        guard await open(command, in: URL(filePath: folder), inTmux: inTmux, plain: plainCommand) else {
             lastHandOff = nil
-            failedCommand = command
+            failedCommand = plainCommand
             WorkdeckLog.notes.error("Could not open Terminal for \(destination.label, privacy: .public)")
             return .failed(Self.terminalFailure)
         }
@@ -467,12 +480,22 @@ final class NotesController {
         return .started(label: destination.label, listTitle: listTitle)
     }
 
-    private func command(for destination: AgentDestination, in folder: URL, prompt: String) -> String? {
+    /// Runs the command in Workdeck's tmux when asked to; plain Terminal otherwise, and when tmux does not start, so the
+    /// note still reaches the agent.
+    private func open(_ command: String, in folder: URL, inTmux: Bool, plain: String) async -> Bool {
+        if inTmux, let tmux {
+            if await tmux.run(command, baseName: UUID().uuidString.lowercased(), in: folder) != nil { return true }
+            WorkdeckLog.notes.error("Could not start a hand-off in tmux; opening Terminal instead")
+        }
+        return await launcher.open(inTmux ? plain : command)
+    }
+
+    private func command(for destination: AgentDestination, in folder: URL, prompt: String, inTmux: Bool) -> String? {
         switch destination.agent {
         case .claude:
             let name = destination.instance ?? ClaudeInstance.mainName
             guard let instance = instances().first(where: { $0.name == name }) else { return nil }
-            return ShellCommand.claude(instance, in: folder, prompt: prompt)
+            return ShellCommand.claude(instance, in: folder, prompt: prompt, trueColorInTmux: inTmux)
         case .codex:
             guard let binary = codexBinary() else { return nil }
             return ShellCommand.codex(binary, in: folder, prompt: prompt)

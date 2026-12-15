@@ -66,6 +66,17 @@ struct LineDiffTests {
         #expect(LineDiff.blocks(old: "a\nb\n", new: "a\nb") == [])
     }
 
+    @Test func blocksRoundTripThroughJSON() throws {
+        // The command line receives the window's blocks over the app link.
+        let blocks: [DiffBlock] = [
+            .lines([DiffLine(kind: .context, text: "{"), DiffLine(kind: .removed, text: "a"), DiffLine(kind: .added, text: "b")]),
+            .unchanged(4),
+        ]
+        let data = try JSONEncoder().encode(blocks)
+        #expect(try JSONDecoder().decode([DiffBlock].self, from: data) == blocks)
+        #expect(String(decoding: data, as: UTF8.self).contains(#""kind":"added""#))
+    }
+
     @Test func tooLargeTextsAreNotCompared() {
         #expect(LineDiff.blocks(old: text(numbered(1001)), new: text(numbered(1000))) == nil)
         #expect(LineDiff.blocks(old: text(numbered(1000)), new: text(numbered(1000))) == [])
