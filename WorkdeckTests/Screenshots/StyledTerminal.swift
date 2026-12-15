@@ -1,0 +1,100 @@
+import AppKit
+import SwiftUI
+@testable import Workdeck
+
+/// One row of a drawn Terminal's screen.
+enum TerminalScreenLine: Equatable {
+    /// A line of the command line tool's own frame.
+    case styled(StyledLine)
+    /// A Claude Code answer line: `⏺` in Claude Code's color, then the text.
+    case agent(String)
+    /// Plain shell text: a prompt, a typed command, `Connection to mac-mini closed.`
+    case text(String)
+}
+
+struct TerminalScreen: Equatable {
+    var title: String
+    var lines: [TerminalScreenLine]
+}
+
+/// The command line tool's colors (`TerminalPalette`) as SwiftUI colors, in the drawn Terminal's default foreground.
+enum TerminalColors {
+    static let foreground = Color.white.opacity(0.85)
+
+    static func style(for role: StyleRole) -> (bold: Bool, color: Color) {
+        let style = TerminalPalette.style(for: role)
+        guard let color = style.color else { return (style.bold, foreground) }
+        return (style.bold, Color(.sRGB, red: Double(color.red) / 255, green: Double(color.green) / 255, blue: Double(color.blue) / 255))
+    }
+}
+
+/// A drawn Terminal of a fixed size, `columns` by `rows` monospaced cells, so every frame of a scene has the same
+/// window. Lines beyond `rows` are not drawn.
+struct StyledTerminal: View {
+    static let fontSize: CGFloat = 13
+    static let horizontalPadding: CGFloat = 14
+    static let verticalPadding: CGFloat = 12
+
+    let screen: TerminalScreen
+    var columns = 80
+    var rows = 24
+
+    init(screen: TerminalScreen, columns: Int = 80, rows: Int = 24) {
+        self.screen = screen
+        self.columns = columns
+        self.rows = rows
+    }
+
+    private static var font: NSFont { .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
+    private static var cellWidth: CGFloat { font.maximumAdvancement.width }
+    private static var rowHeight: CGFloat { ceil(NSLayoutManager().defaultLineHeight(for: font)) }
+
+    static func size(columns: Int, rows: Int) -> CGSize {
+        CGSize(
+            width: ceil(CGFloat(columns) * cellWidth) + 2 * horizontalPadding,
+            height: TerminalChrome<EmptyView>.titleBarHeight + CGFloat(rows) * rowHeight + 2 * verticalPadding
+        )
+    }
+
+    var body: some View {
+        let size = Self.size(columns: columns, rows: rows)
+        TerminalChrome(title: screen.title, width: size.width) {
+            VStack(alignment: .leading, spacing: 0) {
+                // By position: two equal lines are still two rows.
+                ForEach(Array(screen.lines.prefix(rows).enumerated()), id: \.offset) { _, line in
+                    row(line)
+                        .frame(height: Self.rowHeight, alignment: .leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: Self.fontSize, design: .monospaced))
+            .padding(.horizontal, Self.horizontalPadding)
+            .padding(.vertical, Self.verticalPadding)
+            .frame(width: size.width, height: size.height - TerminalChrome<EmptyView>.titleBarHeight, alignment: .topLeading)
+        }
+    }
+
+    @ViewBuilder
+    private func row(_ line: TerminalScreenLine) -> some View {
+        switch line {
+        case .styled(let styled):
+            Text(Self.attributed(styled)).lineLimit(1)
+        case .agent(let text):
+            Text("⏺ ").foregroundStyle(AgentKind.claudeCode.color) + Text(text).foregroundStyle(TerminalColors.foreground)
+        case .text(let text):
+            Text(text).foregroundStyle(TerminalColors.foreground).lineLimit(1)
+        }
+    }
+
+    private static func attributed(_ line: StyledLine) -> AttributedString {
+        var result = AttributedString()
+        for span in line.spans {
+            let style = TerminalColors.style(for: span.role)
+            var piece = AttributedString(span.text)
+            piece.foregroundColor = style.color
+            piece.font = .system(size: fontSize, weight: style.bold ? .bold : .regular, design: .monospaced)
+            result.append(piece)
+        }
+        return result
+    }
+}

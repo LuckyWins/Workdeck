@@ -171,7 +171,7 @@ nonisolated enum ANSI {
 }
 
 /// Spec §8's colors: the hex for true color, the number for 256 colors.
-private nonisolated enum TerminalPalette {
+nonisolated enum TerminalPalette {
     struct Color {
         var red: Int
         var green: Int
