@@ -473,6 +473,14 @@ struct ScreenshotTests {
     }
 
     @Test(.enabled(if: ScreenshotRenderer.isEnabled))
+    func cliTerminalAnimation() async throws {
+        let animation = CLITerminalAnimation()
+        try expectAnimation(try await animation.write(), canvas: animation.canvas, limit: 8_000_000)
+        let still = try animation.writeStill()
+        #expect(FileManager.default.fileExists(atPath: still.path))
+    }
+
+    @Test(.enabled(if: ScreenshotRenderer.isEnabled))
     func everyImageWasWritten() {
         // The suite is serialized and runs in declaration order, so this comes last: every image of spec §2 must have
         // been written in this run, not merely be on disk from an earlier one.
@@ -480,7 +488,8 @@ struct ScreenshotTests {
                              "statistics-light", "statistics-dark", "chats-light", "chats-dark", "instances-light", "instances-dark",
                              "notch-hover-animated", "notch-alert-animated", "notes-capture", "notes-capture-animated",
                              "alert-session-animated", "alert-session", "switch-account-animated",
-                             "closed-lid-animated", "closed-lid", "instances-animated", "week-frame", "week-body", "week-grid-empty"]
+                             "closed-lid-animated", "closed-lid", "instances-animated", "week-frame", "week-body", "week-grid-empty",
+                             "cli-terminal-animated", "cli-home"]
         #expect(expected.isSubset(of: ScreenshotRenderer.writtenThisRun), "missing: \(expected.subtracting(ScreenshotRenderer.writtenThisRun).sorted())")
     }
 }

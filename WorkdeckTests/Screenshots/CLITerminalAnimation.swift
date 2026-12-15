@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 @testable import Workdeck
 
 /// The landing tour's CLI tab (landing CLI scene spec §4): `workdeck` over SSH on made-up data. Every frame of the
@@ -28,8 +29,9 @@ struct CLITerminalAnimation {
         .transition("workdeck", 0.6, rate: typingRate),
         .hold("home", 1.5),
         // A key a beat (`firstVisit`): `/`, ⏎ on /chats, ↓ past orbit-app's header to its chat, → for its actions,
-        // ⏎ on Continue with…, then ⏎ on its own account continues it.
-        .hold("menu", 0.6), .hold("chats", 0.6), .hold("header", 0.35), .hold("chat", 0.7), .hold("actions", 0.8),
+        // ⏎ on Continue with…, then ⏎ on its own account continues it. The menu holds longest: Home makes room for its
+        // eight rows (blank lines go, Live keeps one row), and the eye follows that before the menu is read.
+        .hold("menu", 0.9), .hold("chats", 0.6), .hold("header", 0.35), .hold("chat", 0.7), .hold("actions", 0.8),
         .hold("picker", 0.8),
         .hold("claude", 1.3),
         .hold("drop", 1.0),
@@ -253,5 +255,62 @@ struct CLITerminalAnimation {
             size: 1,
             projectExists: true
         )
+    }
+}
+
+// MARK: Recording
+
+@MainActor
+extension CLITerminalAnimation {
+    /// The drawn Terminal: `columns` by `rows` cells.
+    static var windowSize: CGSize {
+        StyledTerminal.size(columns: columns, rows: rows)
+    }
+
+    /// The window with room for its shadow on every side, on a clear canvas, as the other window scenes.
+    var canvas: CGSize {
+        let margin = AlertSessionAnimation.windowMargin
+        return CGSize(width: (Self.windowSize.width + 2 * margin).rounded(.up), height: (Self.windowSize.height + 2 * margin).rounded(.up))
+    }
+
+    func write() async throws -> URL {
+        let frames = SceneTimeline.frames(Self.phases, transitionRate: 30)
+        let state = CLITerminalState(screen: Self.screen(at: frames[0]))
+        return try await ScreenshotRenderer.writeAnimation(
+            CLITerminalView(state: state, canvas: canvas), canvas: canvas, frames: frames, name: "cli-terminal-animated"
+        ) { frame in
+            let screen = Self.screen(at: frame)
+            if state.screen != screen { state.screen = screen }
+        }
+    }
+
+    /// The still for reduced motion: Home as the view opens, on the animation's canvas, so both show at one scale.
+    func writeStill() throws -> URL {
+        guard let home = SceneTimeline.frames(Self.phases).first(where: { $0.phase == "home" }) else {
+            throw ScreenshotRenderer.Failure.noBitmap("cli-home: the scene has no home phase")
+        }
+        let view = CLITerminalView(state: CLITerminalState(screen: Self.screen(at: home)), canvas: canvas)
+        return try ScreenshotRenderer.write(view, name: "cli-home", dark: true, width: canvas.width)
+    }
+}
+
+/// What a frame of the CLI scene shows, set by the recorder before each capture.
+@Observable
+final class CLITerminalState {
+    var screen: TerminalScreen
+
+    init(screen: TerminalScreen) {
+        self.screen = screen
+    }
+}
+
+/// The CLI scene's canvas: the drawn Terminal in its middle, its shadow in the margin around it.
+struct CLITerminalView: View {
+    let state: CLITerminalState
+    let canvas: CGSize
+
+    var body: some View {
+        StyledTerminal(screen: state.screen, columns: CLITerminalAnimation.columns, rows: CLITerminalAnimation.rows)
+            .frame(width: canvas.width, height: canvas.height)
     }
 }
