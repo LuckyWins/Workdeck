@@ -41,8 +41,13 @@ struct CLITerminalAnimationTests {
         return state
     }
 
-    @Test func theSceneLastsAboutFourteenSeconds() {
-        #expect((13...15).contains(SceneTimeline.length(Scene.phases)))
+    /// Every screen a frame draws: one, or a dissolve's two.
+    private func screens(_ frame: SceneFrame) -> [TerminalScreen] {
+        Scene.shown(at: frame).screens
+    }
+
+    @Test func theSceneLastsAboutSeventeenSeconds() {
+        #expect((16...18).contains(SceneTimeline.length(Scene.phases)))
     }
 
     @Test func typingRunsAtMostThirtyFramesASecond() {
@@ -54,7 +59,66 @@ struct CLITerminalAnimationTests {
     @Test func theSceneEndsAsItStarts() throws {
         let first = try #require(frames.first), last = try #require(frames.last)
         #expect(last.repeatsFirstFrame)
-        #expect(Scene.screen(at: first) == Scene.screen(at: last))
+        #expect(Scene.shown(at: first) == .screen(Scene.screen(at: first)))
+        #expect(Scene.shown(at: first) == Scene.shown(at: last))
+    }
+
+    /// Calm pacing (the user, 2026-12-15): a screen worth reading holds 1.5–2 s, the menu about 1.2 s, a selection
+    /// move about 0.5 s.
+    @Test func everyScreenHoldsLongEnoughToRead() {
+        func shown(_ phases: [String]) -> TimeInterval {
+            Scene.phases.filter { phases.contains($0.name) }.map(\.duration).reduce(0, +)
+        }
+        // Chats until the first ↓; Home after reconnecting until ⏎, with the ↑ to the live chat.
+        for screen in [["home"], ["chats"], ["claude"], ["home2", "live"], ["attach"]] {
+            #expect((1.5...2.0).contains(shown(screen)), "\(screen)")
+        }
+        // The dropped connection's lines stay while ssh is typed again.
+        #expect(shown(["drop"]) >= 1.0)
+        #expect(shown(["drop", "reconnect"]) >= 2.0)
+        #expect((1.0...1.4).contains(shown(["menu"])))
+        for move in ["header", "chat", "live"] {
+            #expect((0.4...0.7).contains(shown([move])), "\(move)")
+        }
+    }
+
+    /// A screen change dissolves; typing and selection moves change the screen at once, as in a real terminal.
+    @Test func theScreenChangesDissolveAndKeyMovesDoNot() {
+        let dissolvedInto = Scene.phases.compactMap { Scene.dissolveNeighbours($0.name)?.to }
+        #expect(dissolvedInto == ["home", "menu", "chats", "claude", "drop", "home2", "attach", "end"])
+        for phase in Scene.phases where Scene.dissolveNeighbours(phase.name) != nil {
+            #expect(phase.duration == Scene.dissolveLength, "\(phase.name)")
+            #expect(phase.sampling == .transition, "\(phase.name)")
+        }
+        #expect((0.15...0.25).contains(Scene.dissolveLength))
+        for frame in frames where Scene.dissolveNeighbours(frame.phase) == nil {
+            #expect(Scene.shown(at: frame) == .screen(Scene.screen(at: frame)), "\(frame.phase)")
+        }
+    }
+
+    /// A dissolve blends the screen its phase follows and the screen that comes next, no other, and fades the new one
+    /// in step by step; the title switches halfway.
+    @Test func theDissolvesBlendOnlyTheirNeighbours() throws {
+        for phase in Scene.phases {
+            guard let (fromPhase, toPhase) = Scene.dissolveNeighbours(phase.name) else { continue }
+            let before = try #require(frames.last { $0.phase == fromPhase }, "\(fromPhase)")
+            let after = try #require(frames.first { $0.phase == toPhase }, "\(toPhase)")
+            let blended = frames.filter { $0.phase == phase.name }
+            #expect(blended.count >= 4, "\(phase.name)")
+            var last = 0.0
+            for frame in blended {
+                guard case .dissolve(let from, let to, let progress) = Scene.shown(at: frame) else {
+                    Issue.record("\(phase.name) shows a frame that is not a dissolve")
+                    continue
+                }
+                #expect(from == Scene.screen(at: before), "\(phase.name)")
+                #expect(to == Scene.screen(at: after), "\(phase.name)")
+                #expect(from != to, "\(phase.name)")
+                #expect(progress > last && progress < 1, "\(phase.name): \(progress)")
+                last = progress
+                #expect(Scene.shown(at: frame).title == (progress < 0.5 ? from.title : to.title), "\(phase.name)")
+            }
+        }
     }
 
     @Test func everyBeatShowsTheRealScreen() throws {
@@ -117,15 +181,6 @@ struct CLITerminalAnimationTests {
         }
         #expect(chat.projectName == "orbit-app")
 
-        // Its actions, with the continue item selected and drawn.
-        let actions = try #require(Scene.viewState("actions"))
-        #expect(actions.screen == .actions(chat))
-        let items = ActionsScreen.items(for: chat, instances: actions.data.instances)
-        let continueItem = try #require(items.first { $0.kind == .continueWith })
-        #expect(items[actions.selection] == continueItem)
-        let actionLines = parts(Scene.screen(at: try frame("actions"))).view
-        #expect(actionLines.contains { $0.plainText.contains("› " + continueItem.label) })
-
         // After the connection dropped: Home with the chat among the live sessions, working, then selected.
         let home2 = parts(Scene.screen(at: try frame("home2"))).view
         #expect(home2.contains { $0.plainText.contains("orbit-app") && $0.plainText.contains("working") })
@@ -145,13 +200,13 @@ struct CLITerminalAnimationTests {
         #expect(Scene.firstVisit.effectsBefore.isEmpty)
         #expect(Scene.secondVisit.effectsBefore.isEmpty)
 
-        let picker = try #require(Scene.viewState("picker"))
-        guard case .accountPicker(let box) = picker.screen, case .continueChat(let chat) = box.purpose else {
-            Issue.record("the picker does not continue a chat")
+        // ⏎ on orbit-app's chat in Chats continues it at once, with its owner, in Workdeck's tmux.
+        let selected = try #require(Scene.viewState("chat"))
+        guard case .chat(let chat) = ChatsScreen.rows(selected, now: Scene.now)[selected.selection] else {
+            Issue.record("the selected row is not a chat")
             return
         }
-        // Its own account, the box's first choice.
-        #expect(box.choices[picker.selection] == chat.owner)
+        #expect(chat.projectName == "orbit-app")
         #expect(Scene.firstVisit.effects == [.continueChat(chat, chat.owner, here: false)])
 
         let live = try #require(Scene.viewState("live"))
@@ -175,10 +230,11 @@ struct CLITerminalAnimationTests {
 
     @Test func everyFrameFitsTheWindow() {
         for frame in frames {
-            let screen = Scene.screen(at: frame)
-            #expect(screen.lines.count <= Scene.rows, "\(frame.phase)")
-            for line in screen.lines {
-                #expect(text(line).count <= Scene.columns, "\(frame.phase): \(text(line))")
+            for screen in screens(frame) {
+                #expect(screen.lines.count <= Scene.rows, "\(frame.phase)")
+                for line in screen.lines {
+                    #expect(text(line).count <= Scene.columns, "\(frame.phase): \(text(line))")
+                }
             }
         }
     }
@@ -210,12 +266,13 @@ struct CLITerminalAnimationTests {
         let user = NSUserName()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         for frame in frames {
-            let screen = Scene.screen(at: frame)
-            for text in [screen.title] + screen.lines.map(text) {
-                if user.count >= 3 {
-                    #expect(!text.contains(user), "\(frame.phase)")
+            for screen in screens(frame) {
+                for text in [screen.title] + screen.lines.map(text) {
+                    if user.count >= 3 {
+                        #expect(!text.contains(user), "\(frame.phase)")
+                    }
+                    #expect(!text.contains(home), "\(frame.phase)")
                 }
-                #expect(!text.contains(home), "\(frame.phase)")
             }
         }
     }

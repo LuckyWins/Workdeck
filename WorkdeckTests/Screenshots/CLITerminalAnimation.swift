@@ -6,7 +6,7 @@ import SwiftUI
 /// view is the command's own (`InteractiveModel.lines`), each beat's state made from the one before by its own key
 /// handling (`InteractiveModel.handle`). Around it the shell, Claude Code in Workdeck's tmux and the dropped connection
 /// are drawn, as the alert scene draws Claude Code. The view draws inline under the shell's lines, as the real one does,
-/// in the rows they leave.
+/// in the rows they leave. A screen change is a short dissolve that blends two of these frames, nothing else.
 struct CLITerminalAnimation {
     static let columns = 80
     static let rows = 24
@@ -22,25 +22,47 @@ struct CLITerminalAnimation {
     static let spinnerFrame = 4
     /// Typing's frames a second: about a character a frame.
     static let typingRate: Double = 20
+    /// A screen change's cross-fade: short, so the scene stays a terminal. Five frames: each blends the two screens
+    /// all over the window, so each costs about as much as the screens' text, and the file has to stay small.
+    static let dissolveLength: TimeInterval = 0.2
+    static let dissolveRate: Double = 25
 
+    /// Calm pacing (the user, 2026-12-15): a screen worth reading holds 1.5–2 s, the menu 1.2 s, a selection move
+    /// about 0.5 s. Typing and selection moves change the screen at once, as in a real terminal; every other change
+    /// (another screen of the view, the view opening, Claude Code, the dropped connection, the loop's start) dissolves.
     static let phases: [ScenePhase] = [
-        .hold("local", 0.7),
+        .hold("local", 0.6),
         .transition("ssh", 1.0, rate: typingRate),
         .transition("workdeck", 0.6, rate: typingRate),
-        .hold("home", 1.5),
-        // A key a beat (`firstVisit`): `/`, ⏎ on /chats, ↓ past orbit-app's header to its chat, → for its actions,
-        // ⏎ on Continue with…, then ⏎ on its own account continues it. The menu holds longest: Home makes room for its
-        // eight rows (blank lines go, Live keeps one row), and the eye follows that before the menu is read.
-        .hold("menu", 0.9), .hold("chats", 0.6), .hold("header", 0.35), .hold("chat", 0.7), .hold("actions", 0.8),
-        .hold("picker", 0.8),
-        .hold("claude", 1.3),
-        .hold("drop", 1.0),
+        dissolve(into: "home"), .hold("home", 1.7),
+        // A key a beat (`firstVisit`): `/`, ⏎ on /chats, ↓ past orbit-app's header to its chat, then ⏎ continues
+        // it. The menu dissolves in too: Home makes room for its eight rows (blank lines go, Live keeps one row).
+        dissolve(into: "menu"), .hold("menu", 1.2),
+        dissolve(into: "chats"), .hold("chats", 1.5), .hold("header", 0.5), .hold("chat", 0.5),
+        dissolve(into: "claude"), .hold("claude", 1.6),
+        dissolve(into: "drop"), .hold("drop", 1.2),
         .transition("reconnect", 1.3, rate: typingRate),
         // `secondVisit`: Home as it opens, ↑ to the chat's live session, then ⏎ attaches to it.
-        .hold("home2", 0.6), .hold("live", 0.8),
-        .hold("attach", 1.3),
-        .hold("end", 0.3),
+        dissolve(into: "home2"), .hold("home2", 1.3), .hold("live", 0.5),
+        dissolve(into: "attach"), .hold("attach", 1.6),
+        dissolve(into: "end"), .hold("end", 0.3),
     ]
+
+    private static let dissolvePrefix = "dissolve:"
+
+    /// The cross-fade from the phase before it into `phase`, which must come next.
+    static func dissolve(into phase: String) -> ScenePhase {
+        .transition(dissolvePrefix + phase, dissolveLength, rate: dissolveRate)
+    }
+
+    /// The phases a dissolve leads from and into; nil for any other phase.
+    static func dissolveNeighbours(_ phase: String) -> (from: String, to: String)? {
+        guard phase.hasPrefix(dissolvePrefix), let index = phases.firstIndex(where: { $0.name == phase }),
+              index > 0, index + 1 < phases.count else { return nil }
+        let to = phases[index + 1].name
+        precondition(dissolvePrefix + to == phase, "\(phase) is not followed by its phase")
+        return (phases[index - 1].name, to)
+    }
 
     // MARK: The view's beats
 
@@ -77,14 +99,13 @@ struct CLITerminalAnimation {
         }
     }
 
-    /// From Home to orbit-app's chat in Chats and its actions; the last ⏎ continues it with its owner in Workdeck's
-    /// tmux (`.continueChat`), which the scene shows as Claude Code at work in the chat.
+    /// From Home to orbit-app's chat in Chats; the last ⏎ continues it at once with its owner in Workdeck's tmux
+    /// (`.continueChat`), which the scene shows as Claude Code at work in the chat.
     static let firstVisit = Visit(
         data: data(afterReconnect: false),
         shell: [.text(localPrompt + ssh), .text(remotePrompt + workdeck)],
         opens: "home",
-        keys: [(.character("/"), "menu"), (.enter, "chats"), (.down, "header"), (.down, "chat"), (.right, "actions"),
-               (.enter, "picker")],
+        keys: [(.character("/"), "menu"), (.enter, "chats"), (.down, "header"), (.down, "chat")],
         last: .enter
     )
 
@@ -134,6 +155,19 @@ struct CLITerminalAnimation {
 
     private static let localScreen = TerminalScreen(title: localTitle, lines: [.text(localPrompt + caret)])
 
+    /// What the window shows at `frame`: its phase's screen, or within a dissolve the phase before's last screen
+    /// fading into the next phase's first, at the frame's middle moment, so no frame shows either one alone.
+    static func shown(at frame: SceneFrame) -> TerminalFrame {
+        guard let (from, to) = dissolveNeighbours(frame.phase) else { return .screen(screen(at: frame)) }
+        let progress = min(1, (frame.phaseTime + frame.delay / 2) / dissolveLength)
+        return .dissolve(from: screen(of: from, progress: 1), to: screen(of: to, progress: 0), progress: progress)
+    }
+
+    private static func screen(of phase: String, progress: Double) -> TerminalScreen {
+        screen(at: SceneFrame(time: 0, delay: 0, isLive: false, phase: phase, phaseTime: 0, progress: progress))
+    }
+
+    /// The screen of a phase other than a dissolve.
     static func screen(at frame: SceneFrame) -> TerminalScreen {
         for visit in [firstVisit, secondVisit] {
             guard let state = visit.states[frame.phase] else { continue }
@@ -275,12 +309,12 @@ extension CLITerminalAnimation {
 
     func write() async throws -> URL {
         let frames = SceneTimeline.frames(Self.phases, transitionRate: 30)
-        let state = CLITerminalState(screen: Self.screen(at: frames[0]))
+        let state = CLITerminalState(frame: Self.shown(at: frames[0]))
         return try await ScreenshotRenderer.writeAnimation(
             CLITerminalView(state: state, canvas: canvas), canvas: canvas, frames: frames, name: "cli-terminal-animated"
         ) { frame in
-            let screen = Self.screen(at: frame)
-            if state.screen != screen { state.screen = screen }
+            let shown = Self.shown(at: frame)
+            if state.frame != shown { state.frame = shown }
         }
     }
 
@@ -289,7 +323,7 @@ extension CLITerminalAnimation {
         guard let home = SceneTimeline.frames(Self.phases).first(where: { $0.phase == "home" }) else {
             throw ScreenshotRenderer.Failure.noBitmap("cli-home: the scene has no home phase")
         }
-        let view = CLITerminalView(state: CLITerminalState(screen: Self.screen(at: home)), canvas: canvas)
+        let view = CLITerminalView(state: CLITerminalState(frame: Self.shown(at: home)), canvas: canvas)
         return try ScreenshotRenderer.write(view, name: "cli-home", dark: true, width: canvas.width)
     }
 }
@@ -297,10 +331,10 @@ extension CLITerminalAnimation {
 /// What a frame of the CLI scene shows, set by the recorder before each capture.
 @Observable
 final class CLITerminalState {
-    var screen: TerminalScreen
+    var frame: TerminalFrame
 
-    init(screen: TerminalScreen) {
-        self.screen = screen
+    init(frame: TerminalFrame) {
+        self.frame = frame
     }
 }
 
@@ -310,7 +344,7 @@ struct CLITerminalView: View {
     let canvas: CGSize
 
     var body: some View {
-        StyledTerminal(screen: state.screen, columns: CLITerminalAnimation.columns, rows: CLITerminalAnimation.rows)
+        StyledTerminal(frame: state.frame, columns: CLITerminalAnimation.columns, rows: CLITerminalAnimation.rows)
             .frame(width: canvas.width, height: canvas.height)
     }
 }

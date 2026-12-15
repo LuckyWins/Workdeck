@@ -36,6 +36,22 @@ struct StyledTerminalTests {
         #expect(StyledTerminal.size(columns: 80, rows: 30).height > size.height)
     }
 
+    @Test func aDissolveKeepsTheWindowAndSwitchesTheTitleHalfway() {
+        let size = StyledTerminal.size(columns: 80, rows: 24)
+        let from = TerminalScreen(title: "from", lines: [.text("a")])
+        let to = TerminalScreen(title: "to", lines: Array(repeating: .styled(StyledLine("x", .accent)), count: 40))
+        for progress in [0.1, 0.49, 0.5, 0.9] {
+            let frame = TerminalFrame.dissolve(from: from, to: to, progress: progress)
+            #expect(frame.title == (progress < 0.5 ? "from" : "to"))
+            #expect(frame.screens == [from, to])
+            let host = NSHostingView(rootView: StyledTerminal(frame: frame))
+            #expect(abs(host.fittingSize.width - size.width) < 1)
+            #expect(abs(host.fittingSize.height - size.height) < 1)
+        }
+        #expect(TerminalFrame.screen(from).title == "from")
+        #expect(TerminalFrame.screen(from).screens == [from])
+    }
+
     @Test(arguments: [
         (String(repeating: "M", count: 80), false),
         (String(repeating: "M", count: 80), true),

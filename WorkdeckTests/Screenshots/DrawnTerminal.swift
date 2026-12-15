@@ -58,6 +58,8 @@ struct DrawnTerminal: View {
 struct TerminalChrome<Content: View>: View {
     static var titleBarHeight: CGFloat { 28 }
     static var cornerRadius: CGFloat { 12 }
+    /// The near-black behind the content.
+    static var bodyColor: Color { Color(white: 0.118) }
 
     let title: String
     let width: CGFloat
@@ -89,7 +91,7 @@ struct TerminalChrome<Content: View>: View {
             content
         }
         .frame(width: width)
-        .background(Color(white: 0.118))
+        .background(Self.bodyColor)
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius))
         .overlay(RoundedRectangle(cornerRadius: Self.cornerRadius).stroke(Color.white.opacity(0.2), lineWidth: 1))
         .shadow(color: .black.opacity(0.55), radius: 30, y: 12)

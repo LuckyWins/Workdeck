@@ -17,6 +17,30 @@ struct TerminalScreen: Equatable {
     var lines: [TerminalScreenLine]
 }
 
+/// What a drawn Terminal shows in one frame: a screen, or one screen dissolving into the next. The window stays as it
+/// is; only its content cross-fades.
+enum TerminalFrame: Equatable {
+    case screen(TerminalScreen)
+    /// `to` drawn over `from`, opaque, at `progress` (0…1) opacity: the lines both screens share stay as they are.
+    case dissolve(from: TerminalScreen, to: TerminalScreen, progress: Double)
+
+    /// The title bar's: a dissolve's switches at its midpoint.
+    var title: String {
+        switch self {
+        case .screen(let screen): screen.title
+        case .dissolve(let from, let to, let progress): progress < 0.5 ? from.title : to.title
+        }
+    }
+
+    /// Every screen the frame draws.
+    var screens: [TerminalScreen] {
+        switch self {
+        case .screen(let screen): [screen]
+        case .dissolve(let from, let to, _): [from, to]
+        }
+    }
+}
+
 /// The command line tool's colors (`TerminalPalette`) as SwiftUI colors, in the drawn Terminal's default foreground.
 enum TerminalColors {
     static let foreground = Color.white.opacity(0.85)
@@ -37,14 +61,18 @@ struct StyledTerminal: View {
     static let horizontalPadding: CGFloat = 14
     static let verticalPadding: CGFloat = 12
 
-    let screen: TerminalScreen
+    let frame: TerminalFrame
     let columns: Int
     let rows: Int
 
-    init(screen: TerminalScreen, columns: Int = 80, rows: Int = 24) {
-        self.screen = screen
+    init(frame: TerminalFrame, columns: Int = 80, rows: Int = 24) {
+        self.frame = frame
         self.columns = columns
         self.rows = rows
+    }
+
+    init(screen: TerminalScreen, columns: Int = 80, rows: Int = 24) {
+        self.init(frame: .screen(screen), columns: columns, rows: rows)
     }
 
     private static var font: NSFont { .monospacedSystemFont(ofSize: fontSize, weight: .regular) }
@@ -60,20 +88,47 @@ struct StyledTerminal: View {
 
     var body: some View {
         let size = Self.size(columns: columns, rows: rows)
-        TerminalChrome(title: screen.title, width: size.width) {
-            VStack(alignment: .leading, spacing: 0) {
-                // By position: two equal lines are still two rows.
-                ForEach(Array(screen.lines.prefix(rows).enumerated()), id: \.offset) { _, line in
-                    row(line)
-                        .frame(height: Self.rowHeight, alignment: .leading)
-                }
-                Spacer(minLength: 0)
-            }
-            .font(Self.drawnFont)
-            .padding(.horizontal, Self.horizontalPadding)
-            .padding(.vertical, Self.verticalPadding)
-            .frame(width: size.width, height: size.height - TerminalChrome<EmptyView>.titleBarHeight, alignment: .topLeading)
+        // The window draws a dissolve's first screen as it draws any screen; the next screen fades in over its content
+        // from outside the window's subtree, so the window's shadow stays as it is (a fading layer inside it shifts the
+        // shadow's pixels a little, and a scene would then store the whole canvas for each such frame).
+        TerminalChrome(title: frame.title, width: size.width) {
+            content(frame.screens[0], size: size)
         }
+        .overlay(alignment: .bottom) {
+            if case .dissolve(_, let to, let progress) = frame {
+                // On the window's own background and faded as one layer, so a pixel both screens share keeps its color
+                // and the frame is the two screens mixed, not one seen through the other. Inside the window's stroke.
+                content(to, size: size)
+                    .background(TerminalChrome<EmptyView>.bodyColor)
+                    .mask {
+                        UnevenRoundedRectangle(
+                            bottomLeadingRadius: TerminalChrome<EmptyView>.cornerRadius - Self.strokeInset,
+                            bottomTrailingRadius: TerminalChrome<EmptyView>.cornerRadius - Self.strokeInset
+                        )
+                        .padding([.horizontal, .bottom], Self.strokeInset)
+                    }
+                    .compositingGroup()
+                    .opacity(progress)
+            }
+        }
+    }
+
+    /// How far a dissolve's fading screen stays inside the window's edge, clear of its stroke.
+    private static let strokeInset: CGFloat = 1
+
+    private func content(_ screen: TerminalScreen, size: CGSize) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // By position: two equal lines are still two rows.
+            ForEach(Array(screen.lines.prefix(rows).enumerated()), id: \.offset) { _, line in
+                row(line)
+                    .frame(height: Self.rowHeight, alignment: .leading)
+            }
+            Spacer(minLength: 0)
+        }
+        .font(Self.drawnFont)
+        .padding(.horizontal, Self.horizontalPadding)
+        .padding(.vertical, Self.verticalPadding)
+        .frame(width: size.width, height: size.height - TerminalChrome<EmptyView>.titleBarHeight, alignment: .topLeading)
     }
 
     @ViewBuilder
