@@ -27,6 +27,12 @@ struct LinkedFileRuleTests {
         LinkedFileRule.refusal(for: home.appending(path: path), home: home)
     }
 
+    /// The long-s tests need a volume that folds `ſ` (U+017F) into `s`; without it they fail here, with the reason.
+    private func requireFoldingVolume() throws {
+        try #require(FileManager.default.fileExists(atPath: home.appending(path: "Document\u{17F}").path),
+                     "This test needs a volume that folds the long s (U+017F) into s.")
+    }
+
     private func protected(_ path: String, _ folder: String) -> String {
         "\(path) links into \(folder), which macOS protects. Change it in Settings on this Mac."
     }
@@ -122,6 +128,7 @@ struct LinkedFileRuleTests {
         try file("Documents/x.json")
         try link(".claude/settings.json", to: home.appending(path: "Document\u{17F}/x.json").path)
         try link(".claude-x", to: home.appending(path: "Document\u{17F}").path)
+        try requireFoldingVolume()
         #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
         #expect(refusal(".claude-x/settings.json") == protected("~/.claude-x", "~/Documents"))
     }
@@ -131,12 +138,15 @@ struct LinkedFileRuleTests {
         try file("real/settings.json")
         try link("Documents", to: home.appending(path: "real").path)
         try link(".claude/settings.json", to: home.appending(path: "Document\u{17F}/settings.json").path)
+        try requireFoldingVolume()
         #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
     }
 
+    /// A relative target is resolved from the link's folder; another spelling of a protected folder is still refused.
     @Test func aRelativeTargetByAnotherSpellingIsRefused() throws {
         try file("Documents/settings.json")
         try link(".claude/settings.json", to: "../Document\u{17F}/settings.json")
+        try requireFoldingVolume()
         #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
     }
 
