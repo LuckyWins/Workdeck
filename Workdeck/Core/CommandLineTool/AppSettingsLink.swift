@@ -251,7 +251,7 @@ final class AppSettingsLink: SettingsControlling {
             ?? firstRefusal([instance.directory.appending(path: "settings.json"), instance.accountFile, instances.aliasFileURL]) {
             return .failure(LinkRefusal(text: refusal))
         }
-        if let problem = realFolderProblem(instance) {
+        if let problem = Self.realFolderProblem(instance, home: home) {
             return .failure(LinkRefusal(text: problem))
         }
         // The Claude Code tool takes the account in meanwhile: a move it notices must not read a refused file.
@@ -263,8 +263,9 @@ final class AppSettingsLink: SettingsControlling {
 
     /// Makes sure `~/.claude-<name>` is a real folder before the window's Add uses it, which would take a link put
     /// there since the check (spec §6.3, "Check, then use"): `mkdir` makes a missing one and never follows a link at
-    /// the last part; an existing one must be a folder by `lstat`. `nil` when it is, else the text to answer.
-    private func realFolderProblem(_ instance: ClaudeInstance) -> String? {
+    /// the last part; an existing one must be a folder by `lstat`. `nil` when it is, else the text to answer: a link's
+    /// as `LinkedFileRule.accountFolderRefusal` words it, anything else that is not a folder its own.
+    static func realFolderProblem(_ instance: ClaudeInstance, home: URL) -> String? {
         let path = instance.directory.path
         guard mkdir(path, 0o700) != 0 else { return nil }
         let failure = errno
@@ -272,10 +273,23 @@ final class AppSettingsLink: SettingsControlling {
             return "Could not create \(instance.displayPath(home: home)): \(String(cString: strerror(failure)))."
         }
         var info = stat()
-        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
-            return LinkedFileRule.accountFolderText(instance, home: home)
+        guard lstat(path, &info) == 0 else {
+            // Gone again since `mkdir` found it.
+            return LinkSafeRead.changedText(instance.directory, home: home)
         }
-        return nil
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR:
+            return nil
+        case S_IFLNK:
+            return LinkedFileRule.accountFolderText(instance, home: home)
+        default:
+            return notAFolderText(instance, home: home)
+        }
+    }
+
+    /// Why `account-add` does not take a `~/.claude-<name>` that is a file, or anything else but a folder or a link.
+    static func notAFolderText(_ instance: ClaudeInstance, home: URL) -> String {
+        "\(instance.displayPath(home: home)) is a file, not a folder. Remove it or choose another name."
     }
 
     /// As the window's Remove; the success value is the alias line Workdeck could not delete, if any.

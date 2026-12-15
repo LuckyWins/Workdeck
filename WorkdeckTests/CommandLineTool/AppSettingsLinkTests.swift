@@ -623,9 +623,23 @@ struct AppSettingsLinkTests {
         try write("x", to: ".claude-work")
         let parts = makeLink()
         #expect(await parts.link.addAccount(named: "work")
-            == .failure(LinkRefusal(text: "~/.claude-work is a link; add this account in Settings on this Mac.")))
+            == .failure(LinkRefusal(text: "~/.claude-work is a file, not a folder. Remove it or choose another name.")))
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(zshrc == nil)
+    }
+
+    /// A link put in place of the folder after `accountFolderRefusal` looked, as a race would leave it, is refused
+    /// with the link's text, and nothing is made through it.
+    @Test func theFolderCheckRefusesALinkPutThereSinceTheCheck() throws {
+        try FileManager.default.createDirectory(at: home.appending(path: "dotfiles/claude-work"), withIntermediateDirectories: true)
+        try link(".claude-work", to: home.appending(path: "dotfiles/claude-work").path)
+        let work = ClaudeInstance.extra(named: "work", home: home)
+        #expect(AppSettingsLink.realFolderProblem(work, home: home)
+            == "~/.claude-work is a link; add this account in Settings on this Mac.")
+        try link(".claude-gone", to: home.appending(path: "nowhere").path)
+        #expect(AppSettingsLink.realFolderProblem(.extra(named: "gone", home: home), home: home)
+            == "~/.claude-gone is a link; add this account in Settings on this Mac.")
+        #expect(!FileManager.default.fileExists(atPath: home.appending(path: "nowhere").path))
     }
 
     /// A folder `mkdir` cannot make is not made another way.
