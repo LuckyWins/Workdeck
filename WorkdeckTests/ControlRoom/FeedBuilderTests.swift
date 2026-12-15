@@ -73,6 +73,33 @@ struct FeedBuilderTests {
         #expect(steps[1].files == ["b.swift"] && steps[1].added == 5)
     }
 
+    @Test func aPostWithoutIDSkipsASubagentStart() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0),
+            event(.preToolUse, 1) { $0.action = "Edit a.swift"; $0.tool = "Edit" },
+            event(.subagentStart, 2) { $0.agentID = "a1"; $0.agentType = "Explore" },
+            event(.postToolUse, 3) { $0.editedFile = "a.swift"; $0.linesAdded = 4; $0.linesRemoved = 0 },
+            event(.stop, 4),
+        ]))
+        guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
+        #expect(steps.count == 2)
+        #expect(steps[0].added == 4 && steps[0].files == ["a.swift"])
+        #expect(steps[1].added == nil && steps[1].files.isEmpty)
+    }
+
+    @Test func aPostWithoutIDSkipsANonEditingStep() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0),
+            event(.preToolUse, 1) { $0.action = "Edit a.swift"; $0.tool = "Edit" },
+            event(.preToolUse, 2) { $0.action = "Run the tests"; $0.tool = "Bash" },
+            event(.postToolUse, 3) { $0.editedFile = "a.swift"; $0.linesAdded = 4; $0.linesRemoved = 0 },
+            event(.stop, 4),
+        ]))
+        guard case let .steps(_, steps, _) = items[1] else { Issue.record("shape \(items)"); return }
+        #expect(steps[0].added == 4)
+        #expect(steps[1].added == nil && steps[1].files.isEmpty)
+    }
+
     @Test func twoChatsInterleaveByTime() {
         let other = FeedChat(sessionID: "s2", agent: .codex, project: "Other", account: nil)
         let items = FeedBuilder.items(

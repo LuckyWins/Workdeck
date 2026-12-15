@@ -60,6 +60,11 @@ nonisolated enum HookPayloadFilter {
 
     static let editTools: Set<String> = ["Edit", "MultiEdit", "Write"]
 
+    /// Whether a tool's `PostToolUse` can carry line counts: Claude's edit tools and Codex's `apply_patch`.
+    static func yieldsLineCounts(toolName: String) -> Bool {
+        editTools.contains(toolName) || toolName == "apply_patch"
+    }
+
     /// Lines an applied edit added and removed, from Claude Code's `tool_response` (spec §2.1): the `+` and `-` lines
     /// of its patch, or every line of a file `Write` created. The text is only counted, never kept.
     static func lineCounts(toolName: String, response: [String: Any]?) -> LineCounts? {
