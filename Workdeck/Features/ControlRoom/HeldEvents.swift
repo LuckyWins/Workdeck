@@ -18,6 +18,8 @@ nonisolated struct HeldEvents {
     private(set) var events: [String: [HookEvent]] = [:]
     private(set) var summaries: [String: Summary] = [:]
     private(set) var agents: [String: AgentKind] = [:]
+    /// The oldest event held, across sessions: `prune` has nothing to do before it.
+    private(set) var oldest: Date?
     /// Tells a line read twice from two events: the tap re-delivers a file read again from the start, and the
     /// history load may read lines the tap delivers next. Async hooks write out of order, so an earlier time alone
     /// does not mean "seen".
@@ -36,6 +38,7 @@ nonisolated struct HeldEvents {
             guard seen[id, default: []].insert(HookEventKey(event)).inserted else { continue }
             events[id, default: []].append(event)
             summaries[id] = Self.summary(summaries[id], adding: event)
+            oldest = min(oldest ?? event.time, event.time)
             if agents[id] == nil {
                 agents[id] = agent
             }
@@ -45,9 +48,12 @@ nonisolated struct HeldEvents {
     }
 
     /// Drops events older than `cutoff` with their keys, and the sessions left with nothing; a live session keeps its
-    /// agent. Returns whether anything was dropped.
+    /// agent. Returns whether anything was dropped. Touches nothing while the oldest event held is not past `cutoff`,
+    /// and then only the sessions whose first event is.
     mutating func prune(before cutoff: Date, live: Set<String>) -> Bool {
+        guard let oldest, oldest < cutoff else { return false }
         var dropped = false
+        defer { self.oldest = summaries.values.map(\.first).min() }
         for (id, summary) in summaries where summary.first < cutoff {
             dropped = true
             let kept = (events[id] ?? []).filter { $0.time >= cutoff }

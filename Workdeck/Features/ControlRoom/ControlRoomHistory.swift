@@ -45,8 +45,9 @@ nonisolated enum ControlRoomHistory {
 
     private static let boundaryNames: Set<HookEventName> = [.userPromptSubmit, .stop, .stopFailure, .interrupt]
 
-    /// The turn ends to read for `keys`: each key's time and the boundary just before it (a prompt, a turn's end or a
-    /// "needs you"), else the chat's first event, so text written before the turn is never taken for it.
+    /// The turn ends to read for `keys`: each key's time, the boundary just before it (a prompt, a turn's end or a
+    /// "needs you"), else the chat's first event, so text written before the turn is never taken for it, and the
+    /// boundary just after it, so a line stamped late (`AgentWordsReader.lateGrace`) is never taken from the next turn.
     static func turnEnds(for keys: [TurnKey], in events: [HookEvent]) -> [Date] {
         let boundaries = events
             .filter { boundaryNames.contains($0.name) || isNeedsYou($0) }
@@ -59,17 +60,33 @@ nonisolated enum ControlRoomHistory {
             if let bound = boundaries.last(where: { $0 < key.end }) ?? first.flatMap({ $0 < key.end ? $0 : nil }) {
                 ends.insert(bound)
             }
+            if let bound = boundaries.first(where: { $0 > key.end }) {
+                ends.insert(bound)
+            }
         }
         return ends.sorted()
+    }
+
+    /// The start of the oldest of `days` shown days, today included.
+    static func rangeStart(days: Int, now: Date, calendar: Calendar) -> Date {
+        let today = calendar.startOfDay(for: now)
+        return calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: today) ?? today
+    }
+
+    /// Whether `items` hold a message (anything but a day header) at or after `start`.
+    static func hasMessage(_ items: [FeedItem], since start: Date) -> Bool {
+        items.contains { item in
+            if case .day = item { return false }
+            return item.time >= start
+        }
     }
 
     /// The items of the shown days, today included; when those hold no message, the range reaches back to the newest
     /// message's day, so the feed never looks empty while the kept days are not.
     static func inRange(_ items: [FeedItem], days: Int, now: Date, calendar: Calendar) -> [FeedItem] {
-        let today = calendar.startOfDay(for: now)
-        var start = calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: today) ?? today
+        var start = rangeStart(days: days, now: now, calendar: calendar)
         let isMessage: (FeedItem) -> Bool = { if case .day = $0 { false } else { true } }
-        if !items.contains(where: { isMessage($0) && $0.time >= start }), let newest = items.last(where: isMessage) {
+        if !hasMessage(items, since: start), let newest = items.last(where: isMessage) {
             start = min(start, calendar.startOfDay(for: newest.time))
         }
         return items.filter { $0.time >= start }

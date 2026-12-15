@@ -134,7 +134,12 @@ nonisolated enum AgentWordsReader {
 
     // MARK: Reading
 
-    /// For each turn end, the text of the last assistant line after the previous turn end and at or before this one.
+    /// How long after a turn's end its last line may be stamped: Codex may write its closing line after the `Stop`
+    /// hook ran.
+    static let lateGrace: TimeInterval = 2
+
+    /// For each turn end, the text of the last assistant line after the previous turn end and at or before this one;
+    /// a turn with none takes a line stamped up to `lateGrace` after its end and before the next one.
     static func claudeWords(in transcript: URL, turnEnds: [Date], maxBytes: Int = 8 << 20) -> [Date: AgentWords] {
         words(in: transcript, turnEnds: turnEnds, maxBytes: maxBytes, parse: claudeEntry)
     }
@@ -187,13 +192,19 @@ nonisolated enum AgentWordsReader {
         }
         // `entries` runs newest first.
         var result: [Date: AgentWords] = [:]
-        var previous: Date?
-        for end in ends {
+        for (index, end) in ends.enumerated() {
+            let previous = index > 0 ? ends[index - 1] : nil
+            let next = index + 1 < ends.count ? ends[index + 1] : nil
             let turn = entries.filter { entry in entry.time <= end && (previous.map { $0 < entry.time } ?? true) }
-            if let pick = turn.first(where: { $0.isFinal }) ?? turn.first {
+            // Only a turn with no line of its own looks past its end, and never at or past the next bound.
+            let late = turn.isEmpty
+                ? entries.filter { entry in
+                    entry.time > end && entry.time <= end.addingTimeInterval(lateGrace) && (next.map { entry.time < $0 } ?? true)
+                }
+                : []
+            if let pick = turn.first(where: { $0.isFinal }) ?? turn.first ?? late.first(where: { $0.isFinal }) ?? late.first {
                 result[end] = AgentWords(text: pick.text)
             }
-            previous = end
         }
         return result
     }

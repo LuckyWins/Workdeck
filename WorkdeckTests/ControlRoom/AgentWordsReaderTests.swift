@@ -97,6 +97,27 @@ import Foundation
         #expect(words[at(11)]?.text == "second answer")
     }
 
+    @Test func aLineStampedJustAfterTheStopIsTheTurnsWhenItHasNoOther() throws {
+        func item(_ seconds: Double, _ payload: [String: Any], type: String = "response_item") -> String {
+            json(["timestamp": stamp(seconds), "type": type, "payload": payload])
+        }
+        func closing(_ seconds: Double, _ text: String) -> String {
+            item(seconds, ["type": "task_complete", "last_agent_message": text], type: "event_msg")
+        }
+        let prompt = item(0, ["type": "message", "role": "user", "content": [["type": "input_text", "text": "go"]]])
+        // The prompt at 0, the Stop hook at 5, Codex's closing line a second later.
+        let late = try write([prompt, closing(6, "closing words")])
+        #expect(AgentWordsReader.codexWords(in: late, turnEnds: [at(0), at(5)])[at(5)]?.text == "closing words")
+        // Past the grace it is not the turn's.
+        let tooLate = try write([prompt, closing(5 + AgentWordsReader.lateGrace + 0.5, "later words")])
+        #expect(AgentWordsReader.codexWords(in: tooLate, turnEnds: [at(0), at(5)])[at(5)] == nil)
+        // Never at or past the next bound: the next prompt came at 5.5.
+        #expect(AgentWordsReader.codexWords(in: late, turnEnds: [at(0), at(5), at(5.5)])[at(5)] == nil)
+        // A turn with a line of its own keeps it.
+        let own = try write([prompt, item(3, ["type": "message", "role": "assistant", "content": [["type": "output_text", "text": "own words"]]]), closing(6, "next turn's")])
+        #expect(AgentWordsReader.codexWords(in: own, turnEnds: [at(0), at(5)])[at(5)]?.text == "own words")
+    }
+
     @Test func findsTheClaudeTranscriptInAnyProject() throws {
         let config = FileManager.default.temporaryDirectory.appending(path: "cfg-\(UUID().uuidString)")
         let project = config.appending(path: "projects/-some-project")

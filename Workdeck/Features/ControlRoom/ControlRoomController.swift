@@ -11,9 +11,11 @@ final class ControlRoomController {
     /// The feed opens on today and yesterday; `loadEarlierDays()` reaches back a day at a time.
     static let initialDays = 2
     static let maxDays = 7
-    /// A "needs you" this recent may have its words not written yet: it is read once more if they are missing. An
-    /// older one is a line read again (a relaunch, a recreated file).
-    static let freshNeedsYou: TimeInterval = 30
+    /// A `Stop` or "needs you" this recent may have its words not written yet: they are read once more if missing.
+    /// An older one is a line read again (a relaunch, a recreated file).
+    static let freshTurnEnd: TimeInterval = 30
+    /// Hook events come in bursts (a file per call); the feed is built again at most this often.
+    static let refreshInterval: TimeInterval = 0.25
 
     /// Set by the window as it appears and disappears.
     var isOpen = false {
@@ -51,6 +53,7 @@ final class ControlRoomController {
     @ObservationIgnored private let activateCodex: (String) -> Void
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private let calendar: Calendar
+    @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
 
     // Kept while closed: limit alerts (in no file) and the interrupts the store adds (in no file either).
     @ObservationIgnored private var limits: [(Date, String)] = []
@@ -66,6 +69,9 @@ final class ControlRoomController {
     @ObservationIgnored private var historyLoad: Task<Void, Never>?
     @ObservationIgnored private var itemsAreStale = true
     @ObservationIgnored private var refreshIsScheduled = false
+    @ObservationIgnored private var lastRefreshAt: Date?
+    /// The live set changed since the last prune: a chat that was live with nothing held may go.
+    @ObservationIgnored private var liveChangedSincePrune = false
     @ObservationIgnored private var isObservingSessions = false
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
@@ -95,6 +101,7 @@ final class ControlRoomController {
         self.activateCodex = activateCodex
         self.clock = clock
         self.calendar = calendar
+        self.sleep = sleep
         today = calendar.startOfDay(for: clock())
         reader.onRead = { [weak self] in self?.rebuildRows() }
         dayChanges { [weak self] in self?.dayChanged() }
@@ -176,6 +183,9 @@ final class ControlRoomController {
         chats.count
     }
 
+    /// How many times the feed's items were built.
+    @ObservationIgnored private(set) var itemRebuilds = 0
+
     // MARK: Opening and closing
 
     private func startShowing() {
@@ -220,6 +230,8 @@ final class ControlRoomController {
         liveIDs = []
         reader.reset()
         refreshIsScheduled = false
+        lastRefreshAt = nil
+        liveChangedSincePrune = false
         isObservingSessions = false
         items = []
         live = []
@@ -235,15 +247,16 @@ final class ControlRoomController {
 
     // MARK: Events
 
-    /// Holds the events not held yet, from the history or the tap; a "needs you" that just came is marked fresh.
+    /// Holds the events not held yet, from the history or the tap; a `Stop` or "needs you" that just came is marked
+    /// fresh.
     @discardableResult
     private func take(_ batch: [HookEvent], from agent: AgentKind) -> [HookEvent] {
         let now = clock()
         let taken = held.take(batch, from: agent, cutoff: now.addingTimeInterval(-FeedBuilder.history))
         guard !taken.isEmpty else { return [] }
         itemsAreStale = true
-        let recent = now.addingTimeInterval(-Self.freshNeedsYou)
-        for event in taken where ControlRoomHistory.isNeedsYou(event) && event.time >= recent {
+        let recent = now.addingTimeInterval(-Self.freshTurnEnd)
+        for event in taken where ControlRoomHistory.hasWords(event) && event.time >= recent {
             reader.noteFresh(TurnKey(sessionID: event.sessionID, end: event.time))
         }
         return taken
@@ -256,14 +269,20 @@ final class ControlRoomController {
         interrupts = interrupts.filter { $0.1.time >= cutoff } + added.map { (agent, $0) }
     }
 
-    /// Lets go of what is past the kept days: events, their chats and words, limits and interrupts.
+    /// Lets go of what is past the kept days: events, their chats and words, limits and interrupts. Cheap when
+    /// nothing aged out and the live set is as it was.
     private func prune(now: Date) {
         let cutoff = now.addingTimeInterval(-FeedBuilder.history)
-        limits = limits.filter { $0.0 >= cutoff }
-        interrupts = interrupts.filter { $0.1.time >= cutoff }
-        if held.prune(before: cutoff, live: liveIDs) {
-            itemsAreStale = true
+        if limits.contains(where: { $0.0 < cutoff }) {
+            limits = limits.filter { $0.0 >= cutoff }
         }
+        if interrupts.contains(where: { $0.1.time < cutoff }) {
+            interrupts = interrupts.filter { $0.1.time >= cutoff }
+        }
+        let dropped = held.prune(before: cutoff, live: liveIDs)
+        guard dropped || liveChangedSincePrune else { return }
+        itemsAreStale = itemsAreStale || dropped
+        liveChangedSincePrune = false
         // Also a chat that was live with nothing held, once it ends.
         let kept = Set(held.events.keys).union(liveIDs)
         if chats.keys.contains(where: { !kept.contains($0) }) {
@@ -275,21 +294,29 @@ final class ControlRoomController {
     // MARK: Refreshing
 
     /// Runs after the current main-actor work, so a store's reload has stored its sessions by then; several taps and
-    /// changes in a row make one refresh.
+    /// changes in a row make one refresh. At most one refresh runs per `refreshInterval`: the first after a quiet
+    /// spell at once, a later one when the interval is up, with every change that came meanwhile.
     private func scheduleRefresh() {
         guard !refreshIsScheduled else { return }
         refreshIsScheduled = true
         let showing = showing
+        let wait = lastRefreshAt.map { Self.refreshInterval - clock().timeIntervalSince($0) } ?? 0
+        let sleep = sleep
         track { [weak self] in
+            if wait > 0 {
+                await sleep(.seconds(wait))
+            }
             guard let self, self.showing == showing else { return }
             refreshIsScheduled = false
             refresh()
         }
     }
 
+    /// A new day: the headers move, and the days shown grow by one so the oldest of them stays in view.
     private func dayChanged() {
         today = calendar.startOfDay(for: clock())
         guard isOpen, pendingTaps == nil else { return }
+        shownDays = min(shownDays + 1, Self.maxDays)
         itemsAreStale = true
         refresh()
     }
@@ -297,6 +324,7 @@ final class ControlRoomController {
     private func refresh() {
         guard isOpen, pendingTaps == nil else { return }
         let now = clock()
+        lastRefreshAt = now
         let sessions = currentSessions()
         for session in sessions {
             let chat = ControlRoomHistory.chat(session)
@@ -309,6 +337,7 @@ final class ControlRoomController {
         let ids = Set(sessions.map(\.id))
         if ids != liveIDs {
             liveIDs = ids
+            liveChangedSincePrune = true
             itemsAreStale = true
             refreshTmux()
         }
@@ -348,23 +377,39 @@ final class ControlRoomController {
         }
     }
 
+    /// Builds the feed from the chats active in the days shown; "Needs you" and a range with no message in it (which
+    /// reaches back to the newest message) from every chat held.
     private func rebuildItems() {
         itemsAreStale = false
+        itemRebuilds += 1
         let now = clock()
         let startOfToday = calendar.startOfDay(for: now)
         if startOfToday != today {
             today = startOfToday
         }
-        var shown: [String: [HookEvent]] = [:]
-        for (id, sessionEvents) in held.events where held.summaries[id]?.hasActivity == true {
-            shown[id] = sessionEvents
-            if chats[id] == nil {
-                chats[id] = ControlRoomHistory.chat(id, agent: held.agents[id] ?? .claudeCode, events: sessionEvents)
-            }
+        // Every chat with activity gets its `FeedChat`, once: Ended lists all the kept days.
+        for (id, summary) in held.summaries where summary.hasActivity && chats[id] == nil {
+            chats[id] = ControlRoomHistory.chat(id, agent: held.agents[id] ?? .claudeCode, events: held.events[id] ?? [])
         }
-        let all = FeedBuilder.items(events: shown, chats: chats, live: liveIDs, limits: limits, filter: filter, now: now, calendar: calendar)
-        // "Needs you" lists every waiting request, whatever its day.
-        let shownItems = filter.needsYouOnly ? all : ControlRoomHistory.inRange(all, days: shownDays, now: now, calendar: calendar)
+        let rangeStart = ControlRoomHistory.rangeStart(days: shownDays, now: now, calendar: calendar)
+        /// The items of the chats whose last event is at or after `since`: a chat that ended before it has no item there.
+        func build(since: Date?) -> [FeedItem] {
+            var shown: [String: [HookEvent]] = [:]
+            for (id, summary) in held.summaries where summary.hasActivity && summary.last >= (since ?? .distantPast) {
+                shown[id] = held.events[id]
+            }
+            return FeedBuilder.items(events: shown, chats: chats, live: liveIDs, limits: limits, filter: filter, now: now, calendar: calendar)
+        }
+        let shownItems: [FeedItem]
+        if filter.needsYouOnly {
+            // "Needs you" lists every waiting request, whatever its day.
+            shownItems = build(since: nil)
+        } else {
+            let recent = ControlRoomHistory.inRange(build(since: rangeStart), days: shownDays, now: now, calendar: calendar)
+            shownItems = ControlRoomHistory.hasMessage(recent, since: rangeStart)
+                ? recent
+                : ControlRoomHistory.inRange(build(since: nil), days: shownDays, now: now, calendar: calendar)
+        }
         if shownItems != items {
             items = shownItems
         }

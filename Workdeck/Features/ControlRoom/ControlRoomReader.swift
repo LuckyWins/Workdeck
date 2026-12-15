@@ -7,8 +7,9 @@ import Observation
 /// stored or logged; `prune` drops what is past the kept days and `reset()` drops all of it.
 @Observable
 final class ControlRoomReader {
-    /// A "needs you" whose transcript has no text yet is read once more after this.
-    static let needsYouRetryDelay: Duration = .seconds(1)
+    /// A turn that just ended or a "needs you" that just came, whose words were not found, is read once more after
+    /// this: the agent may not have written them yet.
+    static let retryDelay: Duration = .seconds(1)
 
     private(set) var words: [TurnKey: AgentWords] = [:]
     private(set) var titles: [String: String] = [:]
@@ -21,7 +22,7 @@ final class ControlRoomReader {
     @ObservationIgnored private var askedWords: Set<TurnKey> = []
     /// The newest `Stop` each chat's title was asked after; `.distantPast` for a chat asked before its first.
     @ObservationIgnored private var titleTurns: [String: Date] = [:]
-    /// "Needs you" turns that just arrived: their words may not be written yet.
+    /// Turns that just ended and "needs you" turns that just came: their words may not be written yet.
     @ObservationIgnored private var fresh: Set<TurnKey> = []
     @ObservationIgnored private var queue: [Read] = []
     @ObservationIgnored private var isReading = false
@@ -44,7 +45,8 @@ final class ControlRoomReader {
         tasks.isEmpty
     }
 
-    /// A "needs you" that just came, by the tap or the history load: read once more if its words are not there yet.
+    /// A `Stop` or "needs you" that just came, by the tap or the history load: read once more if its words are not
+    /// there yet.
     func noteFresh(_ key: TurnKey) {
         fresh.insert(key)
     }
@@ -172,7 +174,7 @@ final class ControlRoomReader {
     private func retry(_ read: Read, generation: Int) {
         let sleep = sleep
         track { [weak self] in
-            await sleep(Self.needsYouRetryDelay)
+            await sleep(Self.retryDelay)
             guard let self, self.generation == generation else { return }
             enqueue(read)
         }

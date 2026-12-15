@@ -71,6 +71,29 @@ final class DayChangeTrigger {
     }
 }
 
+/// A sleep the test holds: each call waits until `release()` while `isHolding`; records what was asked.
+@MainActor
+final class HeldSleep {
+    private(set) var asked: [Duration] = []
+    var isHolding = true
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func sleep(_ duration: Duration) async {
+        asked.append(duration)
+        guard isHolding else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        isHolding = false
+        let released = waiters
+        waiters = []
+        for waiter in released {
+            waiter.resume()
+        }
+    }
+}
+
 @MainActor
 final class ActivatedSessions {
     var claude: [String] = []
@@ -99,7 +122,7 @@ struct ControlRoomControllerTests {
         return calendar
     }
 
-    private func makeController() -> ControlRoomController {
+    private func makeController(sleep: @escaping @Sendable (Duration) async -> Void = { _ in }) -> ControlRoomController {
         let lists = lists
         let activated = activated
         let clock = clock
@@ -114,7 +137,7 @@ struct ControlRoomControllerTests {
             activateCodex: { activated.codex.append($0) },
             clock: { clock.now },
             calendar: calendar,
-            sleep: { _ in },
+            sleep: sleep,
             dayChanges: { dayChange.handler = $0 }
         )
     }
@@ -313,6 +336,19 @@ struct ControlRoomControllerTests {
         #expect(await source.calls(asking: fixedNow.addingTimeInterval(3595)) == 2)
     }
 
+    @Test func aStopThatJustCameIsReadOnceMoreWithoutWords() async {
+        lists.claude = [session("live", last: 3595)]
+        // Codex may write its closing line a moment after the Stop hook.
+        await source.script("Done.", at: fixedNow.addingTimeInterval(3595), fromAttempt: 2)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive([event(.userPromptSubmit, 3590, session: "live"), event(.stop, 3595, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.words(for: key("live", 3595)) == AgentWords(text: "Done."))
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(3595)) == 2)
+    }
+
     @Test func anOldNeedsYouReadAgainIsNotRetried() async {
         lists.claude = [session("live", last: 5, status: .waiting)]
         let controller = makeController()
@@ -424,7 +460,92 @@ struct ControlRoomControllerTests {
         dayChange.fire()
         await controller.settle()
         #expect(controller.today == startOfToday.addingTimeInterval(86_400))
-        #expect(days() == [startOfToday])
+        // The days shown grow with the new one: the oldest shown stays in view at midnight.
+        #expect(controller.shownDays == ControlRoomController.initialDays + 1)
+        #expect(days() == [startOfToday.addingTimeInterval(-86_400), startOfToday])
+        for day in 2...10 {
+            clock.now = fixedNow.addingTimeInterval(Double(day) * 86_400)
+            dayChange.fire()
+        }
+        await controller.settle()
+        #expect(controller.shownDays == ControlRoomController.maxDays)
+    }
+
+    // MARK: Refreshing
+
+    @Test func burstsOfHookEventsRefreshTheFeedAtMostFourTimesASecond() async throws {
+        let held = HeldSleep()
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController { await held.sleep($0) }
+        controller.isOpen = true
+        await controller.settle()
+        let rebuilds = controller.itemRebuilds
+
+        // Batches as a store's reloads hand them over, each in its own main-actor turn, inside the interval.
+        controller.receive([event(.userPromptSubmit, 0, session: "live")], from: .claudeCode)
+        for _ in 0..<100 where held.asked.isEmpty {
+            await Task.yield()
+        }
+        #expect(held.asked == [.seconds(ControlRoomController.refreshInterval)], "the refresh waits for the interval")
+        controller.receive([event(.preToolUse, 1, session: "live") { $0.action = "Read a.swift" }], from: .claudeCode)
+        await Task.yield()
+        controller.receive([event(.stop, 2, session: "live")], from: .claudeCode)
+        await Task.yield()
+        #expect(controller.itemRebuilds == rebuilds)
+        #expect(wordsKeys(controller.items).isEmpty)
+
+        // One refresh, with every batch: the last one is not lost.
+        held.release()
+        await controller.settle()
+        #expect(controller.itemRebuilds == rebuilds + 1)
+        #expect(wordsKeys(controller.items) == [key("live", 2)])
+        #expect(held.asked.count == 1)
+
+        // After a quiet spell the next batch refreshes at once.
+        held.isHolding = true
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 10, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(held.asked.count == 1)
+        #expect(controller.itemRebuilds == rebuilds + 2)
+    }
+
+    @Test func pruningTouchesNothingUntilTheOldestEventAges() {
+        var held = HeldEvents()
+        _ = held.take(turn("a", at: 0) + turn("b", at: 100), from: .claudeCode, cutoff: .distantPast)
+        #expect(held.oldest == fixedNow)
+        let nothingAged = held.prune(before: fixedNow, live: [])
+        #expect(!nothingAged && held.count == 6)
+        let aged = held.prune(before: fixedNow.addingTimeInterval(50), live: [])
+        #expect(aged && held.count == 3)
+        #expect(held.oldest == fixedNow.addingTimeInterval(100))
+        let again = held.prune(before: fixedNow.addingTimeInterval(50), live: [])
+        #expect(!again)
+    }
+
+    @Test func needsYouStillListsAnOlderWaitingRequest() async {
+        // Waiting since three days ago: outside the two days shown, but "Needs you" lists it.
+        write([
+            event(.userPromptSubmit, -3 * 86_400, session: "live"),
+            event(.permissionRequest, -3 * 86_400 + 5, session: "live") { $0.action = "Bash · Run the migration" },
+        ], to: claudeLive)
+        write(turn("other", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: -3 * 86_400 + 5, status: .waiting), session("other", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(!controller.items.contains { if case .needsYou = $0 { true } else { false } })
+        controller.filter.needsYouOnly = true
+        await controller.settle()
+        let requests = controller.items.compactMap { if case let .needsYou(_, request, _, false) = $0 { request } else { nil } }
+        #expect(requests == ["Bash · Run the migration"])
+    }
+
+    @Test func turnEndsReachTheBoundsOnBothSides() {
+        let events = turn("live", at: 0) + turn("live", at: 10) + turn("live", at: 20)
+        // The Stop at 12: from the prompt at 10 to the next prompt at 20.
+        #expect(ControlRoomHistory.turnEnds(for: [key("live", 12)], in: events) == [10, 12, 20].map { fixedNow.addingTimeInterval($0) })
+        #expect(ControlRoomHistory.turnEnds(for: [key("live", 22)], in: events) == [20, 22].map { fixedNow.addingTimeInterval($0) })
     }
 
     // MARK: The list
