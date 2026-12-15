@@ -297,13 +297,13 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR3 | Dock presence | Close the window. | Workdeck leaves the Dock and ⌘Tab; the menu bar item stays. |
 | CR4 | Launch kind by hand | Quit Workdeck, start it from Spotlight, then run `/usr/bin/log show --predicate 'subsystem == "com.appcreators.workdeck" && category == "app"' --last 10m`. | `launch kind: byHand` is logged and the window opens (or `unknown` is logged and it does not: record which). |
 | CR5 | Launch kind at login | Turn on Launch at login, log out and in, run the same `log show`. | `launch kind: login` (or `unknown`: record it) and no window opens. |
-| CR6 | Three chats, two repositories | Start a Claude Code chat in Workdeck's tmux, one in VS Code and one Codex chat, the Codex one in the second repository. | Each shows as a row with its agent, project and status; working ones first. |
+| CR6 | Three chats, two repositories | Start a Claude Code chat in Workdeck's tmux, one in VS Code and one Codex chat, the Codex one in the second repository. | Each shows as a row with its agent, project and status, grouped by repository; repositories and chats in order of their latest activity. |
 | CR7 | A turn's words | Let a chat finish a turn. | Its words appear under the steps line in the feed and as the row's last words. |
-| CR8 | Permission prompt | Ask a chat for a command that needs approval. | The row moves to the top as needs you; the feed shows the request, and it stays at the bottom when its words arrive after. |
+| CR8 | Permission prompt | Ask a chat for a command that needs approval. | The row's ring shows needs you (the row keeps its place by latest activity); the feed shows the request, and it stays at the bottom when its words arrive after. |
 | CR9 | Expanded steps | Expand a steps line while the agent works. | It stays open as new steps arrive. |
 | CR10 | Scrolling | Scroll up in a long feed while the agent works, then come back to the bottom. | Scrolling up stops following; returning to the bottom resumes it. |
 | CR11 | Open | Open each of the three chats by hovering its row, from the feed's header and by double-clicking the row. | The right terminal tab or VS Code window comes forward each time. |
-| CR12 | Earlier days | Scroll to the top of a feed with earlier days. | Earlier days load at the top without the view jumping. |
+| CR12 | Earlier days | Scroll to the top of a feed with earlier days. | One earlier day loads each time you reach the top (scroll down a little and back up for the next), without the view jumping. |
 | CR13 | Window frame | Move and resize the window, close it, open it again. | It returns to the same frame (the frame comes from the window scene's restoration: record what happens). |
 | CR14 | Codex session-ID probe | In a Codex chat, compare the hook's `session_id` in `sessions-codex/` with the UUID in its `~/.codex/sessions/…/rollout-*.jsonl` name. | They match, and the Codex chats show their words (if not, record both IDs). |
 | CR15 | Next day | After a restart the next day, open Control Room. | Yesterday's chats are in Ended with their words; chats older than 7 days are gone. |

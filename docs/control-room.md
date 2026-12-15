@@ -1,6 +1,6 @@
 # Control Room
 
-One window for every Claude Code and Codex chat on this Mac. The list on the left holds the live chats (needing you first, then working, then idle) and, under Ended, the chats of the last 7 days. The feed on the right shows the chat you pick as a conversation: what the agent did (a line of steps per turn, which you can expand), what it said at the end of the turn, a permission request while it waits for you, and a "You" marker where you sent a prompt. Earlier days load at the top as you scroll up.
+One window for every Claude Code and Codex chat on this Mac. The list on the left holds the live chats, grouped by repository, repositories and chats by their latest activity (a ring around each avatar shows whether it works, waits for you or is idle) and, under Ended, the chats of the last 7 days. The feed on the right shows the chat you pick as a conversation: what the agent did (a line of steps per turn, which you can expand), what it said at the end of the turn, a permission request while it waits for you, and a "You" marker where you sent a prompt. Earlier days load at the top as you scroll up, a day each time you reach it.
 
 ## Opening it
 
@@ -20,5 +20,5 @@ Hooks write one event file per session. When a session ends, Workdeck keeps its 
 
 - What an agent said is read from its own files only to draw the window: a Claude Code chat's transcript in its account's folder, a Codex chat's session file under `~/.codex/sessions`. It lives in memory while the window is open and is dropped when it closes; it is never stored, logged, copied into diagnostics or sent anywhere.
 - Your prompts are never read: lines that are not the agent's are skipped before any decoding. "You" markers carry no text.
-- Chat titles are display-only, as in the Chats window. `~/.codex/auth.json` is never read.
+- Chat titles are read from a transcript's title lines only and are display-only, as in the Chats window. `~/.codex/auth.json` is never read.
 - The archive holds the same event data as the live files (event names, IDs, tool names and short descriptions), never prompts or answers.
