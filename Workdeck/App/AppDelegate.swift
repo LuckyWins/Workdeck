@@ -2,6 +2,12 @@ import AppKit
 import OSLog
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// The Dock and ⌘Tab presence follows Control Room's window (control room spec §3).
+    private(set) lazy var presence = ControlRoomPresence(
+        policy: SystemActivationPolicy(),
+        openWindow: { WindowOpener.shared.open(ControlRoomWindow.id) }
+    )
+
     let settings = AppSettings()
     let demo = DemoMode()
     private(set) lazy var lidSleep = LidSleepController(
@@ -316,6 +322,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         claudeCode.setInstances(instances.instances)
         // Before the stores' first read: the interrupts they add are in no file.
         let controlRoom = self.controlRoom
+        controlRoom.onOpenChange = { [unowned self] in presence.windowOpenChanged($0) }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }
@@ -352,6 +359,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowOpener.shared.open(ReleaseNotesWindow.id)
         }
         updates.start()
+        // Only the kind is logged; the manual pass reads it after a real login.
+        let kind = LaunchKind.detect(event: NSAppleEventManager.shared().currentAppleEvent)
+        WorkdeckLog.app.info("launch kind: \(kind.rawValue, privacy: .public)")
+        presence.launched(kind)
+    }
+
+    /// Spotlight, Launchpad, Finder or the Dock while Workdeck runs.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        presence.reopened()
+        return true
     }
 
     /// Keeps the SIGTERM handler alive (closed-lid persistence spec §3.4).

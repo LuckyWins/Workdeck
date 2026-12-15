@@ -1,0 +1,61 @@
+import AppKit
+import Carbon.HIToolbox
+
+/// How the app was started, read from its launch Apple event (control room spec §3).
+nonisolated enum LaunchKind: String, Equatable, Sendable {
+    /// Started as a login item: nothing opens.
+    case login
+    /// Started by the user (Spotlight, Finder, Dock): Control Room opens.
+    case byHand
+    /// macOS gave no flag that tells which: nothing opens.
+    case unknown
+
+    /// Reads `keyAEPropData` of the launch event. Only a login flag and a different, present flag are told apart; an
+    /// event without the parameter is `.unknown`, since a login launch may arrive that way too.
+    static func detect(event: NSAppleEventDescriptor?) -> LaunchKind {
+        guard let flag = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else { return .unknown }
+        if flag.enumCodeValue == OSType(keyAELaunchedAsLogInItem) { return .login }
+        return .byHand
+    }
+}
+
+/// The app's activation policy, behind a protocol so the presence can be tested.
+protocol ActivationPolicySetting {
+    func set(_ policy: NSApplication.ActivationPolicy)
+}
+
+struct SystemActivationPolicy: ActivationPolicySetting {
+    func set(_ policy: NSApplication.ActivationPolicy) {
+        NSApp.setActivationPolicy(policy)
+    }
+}
+
+/// Workdeck shows in the Dock and ⌘Tab while Control Room is open and goes back to the menu bar when it closes; it
+/// opens the window when the app is reopened or started by hand (control room spec §3).
+final class ControlRoomPresence {
+    private let policy: any ActivationPolicySetting
+    private let openWindow: () -> Void
+
+    init(policy: any ActivationPolicySetting, openWindow: @escaping () -> Void) {
+        self.policy = policy
+        self.openWindow = openWindow
+    }
+
+    /// The controller's `onOpenChange`.
+    func windowOpenChanged(_ isOpen: Bool) {
+        policy.set(isOpen ? .regular : .accessory)
+    }
+
+    func shouldOpenAtLaunch(_ kind: LaunchKind) -> Bool {
+        kind == .byHand
+    }
+
+    func launched(_ kind: LaunchKind) {
+        if shouldOpenAtLaunch(kind) { openWindow() }
+    }
+
+    /// Spotlight, Launchpad, Finder or the Dock while Workdeck runs.
+    func reopened() {
+        openWindow()
+    }
+}
