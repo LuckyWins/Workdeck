@@ -127,3 +127,46 @@ In part 1 the feed also takes the middle of the window, where part 2 puts the te
 - `CLAUDE.md`: the architecture entry for `Workdeck/Features/ControlRoom/` and the privacy rule of §6.
 - `CHANGELOG.md`: a line under Unreleased → New.
 - README and landing page: later, when Control Room has more parts.
+
+## 12. Amendments After the Manual Pass (2026-12-15)
+
+The user's first pass over the installed build (`docs/testing.md`, CR1–CR13) changed these points. Where this section and an earlier one disagree, this section wins.
+
+### 12.1 Opening the window (amends §3)
+
+- **The probe:** a launch from Spotlight (macOS 27 launches through CoreServicesUIAgent) and `open` from Terminal both carry no launch event data: `launch kind: unknown`. macOS does not mark a launch by hand, so "only a launch by hand opens the window" never opens it.
+- **The rule now:** every launch opens Control Room except one whose launch event carries the login-item flag. Whether a login launch through `SMAppService.mainApp` carries that flag is checked after the next restart (CR5). If it does not, a later change adds a fallback (a launch shortly after the login session started counts as a login launch); until then such a launch would open the window.
+- **The menu (the user):** an icon button in the popover's header, beside Statistics and Settings, opens Control Room; the Claude Code row keeps Chats… and Instances… only. *(My call: the symbol and its help text "Control Room"; builder's call on the exact symbol.)*
+
+### 12.2 The list's selection (amends §4, §8)
+
+- **The user:** the picked row has a neutral gray highlight whatever the system accent; status rings, agent marks and the account's color look the same on the picked row as on the others. Picking by click, ↑↓, Return and double-click (Open) and VoiceOver's selected state keep working.
+
+### 12.3 Steps (amends §5)
+
+- **The call that needs you is not repeated as a step.** A step whose call is waiting for a permission prompt or `PermissionRequest` is left out of the steps line before the "needs you" message, which stands for it; a steps line left with no steps is not shown. If the call runs after the answer (its `PostToolUse`), it counts as a step after the message, with its line counts. `AskUserQuestion` is never a step.
+- **On the agent's side:** the steps line sits on the agent's side, aligned with its messages, not centered; expanded, it lists one step per line with a symbol for its kind (a command, an edit, a read or search, the web, a subagent, other) and the counts as `+A` in green and `−R` in red, as wide as the messages. *(My call; the symbols are the builder's call.)*
+
+### 12.4 What a chat needs from you (amends §5, §7a)
+
+- **The user asked to see the question.** The "needs you" message shows the waiting call's input, read from the transcript by the call's ID (the session's latest `PreToolUse` without a `PostToolUse`): in a Claude Code transcript the assistant line's `tool_use` block with that `id`; in a Codex session file the `function_call` with that `call_id`, if the probe shows the hook's `tool_use_id` is that ID (else Codex keeps the hook's summary).
+  - `AskUserQuestion`: each question's header, question and options (each option's label and description), and "Choose any" when it allows several.
+  - A shell command (Claude Code's `Bash`, Codex's shell call): the command in a monospaced font, up to six lines with the rest behind a click.
+  - Other tools: the hook's summary, as before.
+- Read once when the event arrives and once more about a second later if the transcript does not have the call yet (as words are); not found, the message shows the hook's summary.
+- **Answering stays in part 3** (writing to agents). Part 1 only shows the question.
+- Same rules as the agent's words (§6): display only, in memory while the window is open, never stored, logged or in `description` or `customMirror`.
+
+### 12.5 "You" shows the prompt (amends §5, §6, §10; privacy rule change, the user: "show what I wrote")
+
+- The "You" bubble shows the prompt that started the turn, read from the transcript for display only; the hook still never stores prompts (`HookPayloadFilter` is unchanged).
+  - **Claude Code:** the turn's first `user` line that is a prompt: not `isMeta`, not `isCompactSummary`, its content a string or text blocks (never a `tool_result`), stamped from shortly before the turn's `UserPromptSubmit` to the turn's end. A slash command shows as `/name args` (from its `<command-name>` and `<command-args>`); a command's output lines are not prompts; each pasted image shows as `[image]`.
+  - **Codex:** the turn's `event_msg` of type `user_message` (its `message`), not the `response_item` user lines, which carry the environment context.
+- Drawn like the agent's words: Markdown as plain text, up to six lines with the rest behind a click; white on the blue bubble. Not found: "You", as before.
+- **Privacy (amends §6 and `CLAUDE.md`):** prompts join the agent's words under §6: read from transcripts for the screen only, held in memory while the window is open, dropped when it closes, never written to `UserDefaults`, a file, a log, Copy Diagnostics, the feedback attachment, `recap.json`, the CLI's output or a process argument, and kept out of `description` and `customMirror`.
+
+### 12.6 Testing and documentation
+
+- **Unit:** the steps rule of §12.3 in the feed builder; the call reader (a Claude Code `tool_use` by ID, `AskUserQuestion`'s questions and options, a `Bash` command, a Codex `function_call`, a missing call, a bounded read); the prompt reader (a string prompt, text blocks with images, a slash command, meta, compact-summary and tool-result lines skipped, Codex `user_message`); privacy tests for the new types; the launch rule (`unknown` and by hand open, login does not).
+- **Manual:** CR4 and CR5 rewritten for the new rule; CR8 shows the question and its options; a new case for the prompt in "You"; a selection case with a non-blue accent.
+- `docs/control-room.md`, `CLAUDE.md` (privacy and the architecture entry), `docs/install.md`'s privacy list, the popover screenshots (`make screenshots`).
