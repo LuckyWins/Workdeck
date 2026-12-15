@@ -36,8 +36,8 @@ struct StyledTerminal: View {
     static let verticalPadding: CGFloat = 12
 
     let screen: TerminalScreen
-    var columns = 80
-    var rows = 24
+    let columns: Int
+    let rows: Int
 
     init(screen: TerminalScreen, columns: Int = 80, rows: Int = 24) {
         self.screen = screen
@@ -80,7 +80,8 @@ struct StyledTerminal: View {
         case .styled(let styled):
             Text(Self.attributed(styled)).lineLimit(1)
         case .agent(let text):
-            Text("⏺ ").foregroundStyle(AgentKind.claudeCode.color) + Text(text).foregroundStyle(TerminalColors.foreground)
+            (Text("⏺ ").foregroundStyle(AgentKind.claudeCode.color) + Text(text).foregroundStyle(TerminalColors.foreground))
+                .lineLimit(1)
         case .text(let text):
             Text(text).foregroundStyle(TerminalColors.foreground).lineLimit(1)
         }

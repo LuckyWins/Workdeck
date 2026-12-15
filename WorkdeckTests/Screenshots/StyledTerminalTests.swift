@@ -35,4 +35,10 @@ struct StyledTerminalTests {
         #expect(StyledTerminal.size(columns: 100, rows: 24).width > size.width)
         #expect(StyledTerminal.size(columns: 80, rows: 30).height > size.height)
     }
+
+    @Test func theWidthHoldsTheColumnsOfMonospacedCells() {
+        let advance = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular).maximumAdvancement.width
+        let width = StyledTerminal.size(columns: 80, rows: 24).width
+        #expect(width >= 80 * advance + 2 * StyledTerminal.horizontalPadding)
+    }
 }
