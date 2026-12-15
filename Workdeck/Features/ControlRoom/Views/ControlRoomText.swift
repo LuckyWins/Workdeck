@@ -16,6 +16,8 @@ nonisolated enum ControlRoomText {
     static let answered = "Answered"
     static let showMore = "Show more"
     static let showLess = "Show less"
+    /// Under a question that takes several of its options.
+    static let chooseAny = "Choose any"
     static let inTmux = "In Workdeck's tmux"
     static let collapseSidebar = "Collapse Sidebar"
     static let expandSidebar = "Expand Sidebar"
@@ -50,16 +52,17 @@ nonisolated enum ControlRoomText {
         return "\(lines) in \(files == 1 ? "1 file" : "\(files) files")"
     }
 
-    /// One step, expanded: its counts and its files, e.g. "+10 −2 · RateLimiter.swift"; `nil` when it has neither.
-    static func stepDetail(_ step: FeedStep) -> String? {
-        var parts: [String] = []
-        if step.added != nil || step.removed != nil {
-            parts.append("+\(step.added ?? 0) \u{2212}\(step.removed ?? 0)")
-        }
-        if !step.files.isEmpty {
-            parts.append(step.files.joined(separator: ", "))
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    /// One step's counts, expanded: "+10" and "−2", drawn in green and red; `nil` when it has none.
+    static func stepCounts(_ step: FeedStep) -> (added: String, removed: String)? {
+        guard step.added != nil || step.removed != nil else { return nil }
+        return ("+\(step.added ?? 0)", "\u{2212}\(step.removed ?? 0)")
+    }
+
+    /// One step's files, expanded, e.g. "a.swift, b.swift": those its summary does not name already ("Edit a.swift"
+    /// names its file; Codex's "apply_patch" names none); `nil` when none is left.
+    static func stepFiles(_ step: FeedStep) -> String? {
+        let files = step.files.filter { !step.summary.contains($0) }
+        return files.isEmpty ? nil : files.joined(separator: ", ")
     }
 
     /// A day header: "Today", "Yesterday", else the weekday and date in the user's locale.
@@ -164,5 +167,70 @@ nonisolated enum ControlRoomText {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let parsed = try? AttributedString(markdown: line, options: options) else { return line }
         return String(parsed.characters)
+    }
+}
+
+nonisolated extension FeedStepKind {
+    /// The SF Symbol of a step of this kind in an expanded steps line (spec §12.3).
+    var symbol: String {
+        switch self {
+        case .command: "terminal"
+        case .edit: "pencil"
+        case .read: "doc.text.magnifyingglass"
+        case .web: "globe"
+        case .subagent: "person.2"
+        case .other: "circle.dashed"
+        }
+    }
+}
+
+/// One line of a "needs you" card under its label, in order (spec §12.4). It holds the waiting call's text for display
+/// only: its description and mirror leave the text out.
+nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// The hook's one-line summary, e.g. "Bash · Run npm run migrate".
+    case request(String)
+    /// A question's short header.
+    case header(String)
+    case question(String)
+    /// An option of the question above, numbered from 1 as the terminal numbers them.
+    case option(number: Int, label: String, detail: String?)
+    /// The question above takes several of its options.
+    case chooseAny
+    /// A shell command, as written.
+    case command(String)
+
+    /// What the card shows for its request and the call it waits on: an `AskUserQuestion`'s questions without the
+    /// request line (the tool's name), a command under the request line, else the request line alone.
+    static func lines(request: String, call: PendingCall?) -> [NeedsYouLine] {
+        let requestLine = request.isEmpty ? [] : [NeedsYouLine.request(request)]
+        switch call {
+        case let .questions(questions) where !questions.isEmpty:
+            return questions.flatMap { question in
+                var lines: [NeedsYouLine] = []
+                if let header = question.header, !header.isEmpty {
+                    lines.append(.header(header))
+                }
+                lines.append(.question(question.question))
+                if question.allowsSeveral {
+                    lines.append(.chooseAny)
+                }
+                for (index, option) in question.options.enumerated() {
+                    lines.append(.option(number: index + 1, label: option.label, detail: option.detail))
+                }
+                return lines
+            }
+        case let .command(command) where !command.allSatisfy(\.isWhitespace):
+            return requestLine + [.command(command)]
+        case .questions, .command, nil:
+            return requestLine
+        }
+    }
+
+    var description: String {
+        "NeedsYouLine"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
     }
 }

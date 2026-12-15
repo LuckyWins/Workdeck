@@ -16,6 +16,9 @@ struct ControlRoomAvatar: View {
     let status: SessionStatus?
     var size: CGFloat = 26
 
+    /// Room for the ring around the circle, on every side.
+    static let ringInset: CGFloat = 3
+
     var body: some View {
         ZStack {
             Circle()
@@ -23,7 +26,7 @@ struct ControlRoomAvatar: View {
             AgentIcon(agent: agent, size: size * 0.56)
         }
         .frame(width: size, height: size)
-        .padding(3)
+        .padding(Self.ringInset)
         .overlay {
             if let status {
                 Circle()
@@ -54,50 +57,76 @@ struct ControlRoomEveryoneAvatar: View {
 }
 
 /// An agent's words, already plain text (`ControlRoomText.plain`), cut at `ControlRoomText.collapsedLines` unless
-/// expanded.
+/// expanded; a command in a monospaced font.
 struct ControlRoomWordsText: View {
     let plain: String
     var isExpanded: Bool
+    var isCode = false
 
     var body: some View {
+        if isCode {
+            text.font(.system(.body, design: .monospaced))
+        } else {
+            text
+        }
+    }
+
+    private var text: some View {
         Text(verbatim: plain)
             .lineLimit(isExpanded ? nil : ControlRoomText.collapsedLines)
             .fixedSize(horizontal: false, vertical: true)
     }
 }
 
-/// The words with "Show more" when they are longer than the cut.
+/// The words with "Show more" when they are longer than the cut: an agent's words, a prompt in the blue bubble, or a
+/// waiting command.
 struct ControlRoomWords: View {
-    /// The words as plain text, made once per bubble for the text and its two measures.
+    enum Look {
+        /// An agent's words: Markdown as plain text, a link to show more.
+        case words
+        /// The user's prompt, white on blue: Markdown as plain text, a white underlined link.
+        case prompt
+        /// A shell command: as written, monospaced.
+        case command
+    }
+
+    /// The words as shown, made once per bubble for the text and its two measures.
     private let plain: String
+    private let look: Look
 
     @State private var isExpanded = false
     @State private var collapsedHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
 
-    init(text: String) {
-        plain = ControlRoomText.plain(text)
+    init(text: String, look: Look = .words) {
+        plain = Self.shown(text, look: look)
+        self.look = look
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ControlRoomWordsText(plain: plain, isExpanded: isExpanded)
+            text(isExpanded: isExpanded)
                 .textSelection(.enabled)
                 // Both heights are measured hidden, so "Show less" stays while the words are open.
                 .background {
                     ZStack {
-                        measured(ControlRoomWordsText(plain: plain, isExpanded: false)) { collapsedHeight = $0 }
-                        measured(ControlRoomWordsText(plain: plain, isExpanded: true)) { fullHeight = $0 }
+                        measured(text(isExpanded: false)) { collapsedHeight = $0 }
+                        measured(text(isExpanded: true)) { fullHeight = $0 }
                     }
                     .hidden()
                 }
             if Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight) {
-                Button(isExpanded ? ControlRoomText.showLess : ControlRoomText.showMore) {
-                    isExpanded.toggle()
-                }
-                .buttonStyle(.link)
-                .font(.caption)
+                toggle
+                    .font(.caption)
             }
+        }
+    }
+
+    /// The text as shown: Markdown as plain text, a command as written.
+    static func shown(_ text: String, look: Look) -> String {
+        switch look {
+        case .words, .prompt: ControlRoomText.plain(text)
+        case .command: text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 
@@ -106,8 +135,59 @@ struct ControlRoomWords: View {
         fullHeight > collapsedHeight + 1
     }
 
+    private func text(isExpanded: Bool) -> ControlRoomWordsText {
+        ControlRoomWordsText(plain: plain, isExpanded: isExpanded, isCode: look == .command)
+    }
+
+    @ViewBuilder
+    private var toggle: some View {
+        let title = isExpanded ? ControlRoomText.showLess : ControlRoomText.showMore
+        if look == .prompt {
+            // The link color would vanish on the blue bubble.
+            Button {
+                isExpanded.toggle()
+            } label: {
+                Text(title)
+                    .underline()
+                    .foregroundStyle(.white)
+            }
+            .buttonStyle(.plain)
+            .pointerStyle(.link)
+        } else {
+            Button(title) {
+                isExpanded.toggle()
+            }
+            .buttonStyle(.link)
+        }
+    }
+
     private func measured(_ view: some View, _ action: @escaping (CGFloat) -> Void) -> some View {
         view.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { action($0) }
+    }
+}
+
+/// "You" on the user's side: the prompt that started the turn, white on blue as in Messages, cut like the agent's
+/// words; "You" alone when it was not read.
+struct ControlRoomYouBubble: View {
+    let prompt: AgentWords?
+
+    var body: some View {
+        Group {
+            if let prompt, !prompt.text.allSatisfy(\.isWhitespace) {
+                ControlRoomWords(text: prompt.text, look: .prompt)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(ControlRoomText.you)
+            } else {
+                Text(ControlRoomText.you)
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        // Blue whatever the accent: red or orange would read as an alert here.
+        .background(Color.blue, in: UnevenRoundedRectangle(
+            topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14
+        ))
     }
 }
 
@@ -138,10 +218,10 @@ struct ControlRoomMessage: View {
             case let .you(chat, at):
                 you(chat, at: at)
             case let .steps(chat, steps, _, _):
-                ControlRoomStepsLine(steps: steps, label: showsChat ? chatLabel(chat) : nil)
+                ControlRoomStepsLine(steps: steps, label: showsChat ? chatLabel(chat) : nil, inset: Self.agentInset(showsChat: showsChat))
             case let .needsYou(chat, request, key, _, answered):
                 leading(chat, at: key.end) {
-                    ControlRoomNeedsYou(request: request, words: controller.words(for: key), answered: answered)
+                    ControlRoomNeedsYou(request: request, words: controller.words(for: key), call: controller.call(for: key), answered: answered)
                 } footer: {
                     EmptyView()
                 }
@@ -161,6 +241,21 @@ struct ControlRoomMessage: View {
         }
     }
 
+    /// The avatar's size beside Everyone's messages.
+    static let avatarSize: CGFloat = 24
+    /// Between the avatar and its message.
+    static let avatarSpacing: CGFloat = 8
+    /// The widest an agent's message, or a prompt, gets.
+    static let messageWidth: CGFloat = 620
+    /// Kept free beside a message, on the other side's edge.
+    static let otherSideRoom: CGFloat = 48
+
+    /// Where the agent's messages start: past the avatar's column in Everyone, at the edge in one chat. The steps line
+    /// starts there too.
+    static func agentInset(showsChat: Bool) -> CGFloat {
+        showsChat ? avatarSize + 2 * ControlRoomAvatar.ringInset + avatarSpacing : 0
+    }
+
     private func title(_ chat: FeedChat) -> String {
         chats[chat.sessionID].map(ControlRoomText.rowTitle) ?? chat.project
     }
@@ -174,9 +269,9 @@ struct ControlRoomMessage: View {
         _ chat: FeedChat, at time: Date,
         @ViewBuilder content: () -> some View, @ViewBuilder footer: () -> some View
     ) -> some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: Self.avatarSpacing) {
             if showsChat {
-                ControlRoomAvatar(agent: chat.agent, status: chats[chat.sessionID]?.status, size: 24)
+                ControlRoomAvatar(agent: chat.agent, status: chats[chat.sessionID]?.status, size: Self.avatarSize)
             }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
@@ -195,12 +290,12 @@ struct ControlRoomMessage: View {
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: 620, alignment: .leading)
-            Spacer(minLength: 48)
+            .frame(maxWidth: Self.messageWidth, alignment: .leading)
+            Spacer(minLength: Self.otherSideRoom)
         }
     }
 
-    /// A new prompt, on the user's side: a marker only, never the prompt.
+    /// A new prompt, on the user's side: what the user wrote, when it was read (spec §12.5).
     private func you(_ chat: FeedChat, at time: Date) -> some View {
         HStack {
             Spacer(minLength: 120)
@@ -214,17 +309,11 @@ struct ControlRoomMessage: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                Text(ControlRoomText.you)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    // Blue as in Messages, whatever the accent: red or orange would read as an alert here.
-                    .background(Color.blue, in: UnevenRoundedRectangle(
-                        topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14
-                    ))
+                .accessibilityElement(children: .combine)
+                ControlRoomYouBubble(prompt: controller.prompt(for: PromptKey(sessionID: chat.sessionID, at: time)))
             }
+            .frame(maxWidth: Self.messageWidth, alignment: .trailing)
         }
-        .accessibilityElement(children: .combine)
     }
 }
 
@@ -243,63 +332,110 @@ struct ControlRoomChatLabel: View {
     }
 }
 
-/// A turn's steps in one small line; a click lists them.
+/// A turn's steps in one small line on the agent's side; a click lists them, one per line with its kind's symbol.
 struct ControlRoomStepsLine: View {
     let steps: [FeedStep]
     let label: ControlRoomChatLabel?
+    /// Where the agent's messages start (`ControlRoomMessage.agentInset`).
+    let inset: CGFloat
 
-    @State private var isExpanded = false
+    @State private var isExpanded: Bool
+
+    /// Between the listed steps.
+    static let rowSpacing: CGFloat = 4
+
+    init(steps: [FeedStep], label: ControlRoomChatLabel?, inset: CGFloat = 0, isExpanded: Bool = false) {
+        self.steps = steps
+        self.label = label
+        self.inset = inset
+        _isExpanded = State(initialValue: isExpanded)
+    }
 
     var body: some View {
-        VStack(spacing: 6) {
-            Button {
-                isExpanded.toggle()
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .accessibilityHidden(true)
-                    if let label {
-                        label
-                        Text(verbatim: "·")
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 6) {
+                Button {
+                    isExpanded.toggle()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "chevron.right")
+                            .font(.caption2.weight(.semibold))
+                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                            .accessibilityHidden(true)
+                        if let label {
+                            label
+                            Text(verbatim: "·")
+                        }
+                        Text(verbatim: ControlRoomText.stepsLine(steps))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
-                    Text(verbatim: ControlRoomText.stepsLine(steps))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
+                    .contentShape(Rectangle())
                 }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
-            if isExpanded {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        HStack(alignment: .firstTextBaseline, spacing: 8) {
-                            Text(verbatim: step.summary)
-                                .foregroundStyle(.primary)
-                            if let detail = ControlRoomText.stepDetail(step) {
-                                Text(verbatim: detail)
-                            }
+                .buttonStyle(.plain)
+                .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
+                if isExpanded {
+                    VStack(alignment: .leading, spacing: Self.rowSpacing) {
+                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                            ControlRoomStepRow(step: step)
                         }
                     }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 7)
+                    // As wide as the messages.
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .frame(maxWidth: 520, alignment: .leading)
-                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
             }
+            .frame(maxWidth: ControlRoomMessage.messageWidth, alignment: .leading)
+            Spacer(minLength: ControlRoomMessage.otherSideRoom)
         }
+        .padding(.leading, inset)
         .font(.caption)
         .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity)
     }
 }
 
-/// What a chat needs from the user: highlighted until the chat moves on.
+/// One listed step: its kind's symbol, its summary, its counts (`+A` green, `−R` red) and the files its summary does
+/// not name.
+struct ControlRoomStepRow: View {
+    let step: FeedStep
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: step.kind.symbol)
+                // One column for every symbol, so the summaries line up.
+                .frame(width: 16)
+                .accessibilityHidden(true)
+            Text(verbatim: step.summary)
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .layoutPriority(1)
+            if let counts = ControlRoomText.stepCounts(step) {
+                // A count of zero stays gray: color marks only what changed.
+                Text(verbatim: counts.added)
+                    .foregroundStyle((step.added ?? 0) > 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                Text(verbatim: counts.removed)
+                    .foregroundStyle((step.removed ?? 0) > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            }
+            if let files = ControlRoomText.stepFiles(step) {
+                Text(verbatim: files)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .monospacedDigit()
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// What a chat needs from the user: highlighted until the chat moves on. It shows the waiting call when it was read:
+/// an `AskUserQuestion`'s questions and options, or a command under the request; else the request (spec §12.4).
 struct ControlRoomNeedsYou: View {
     let request: String
     let words: AgentWords?
+    let call: PendingCall?
     let answered: Bool
 
     var body: some View {
@@ -307,15 +443,84 @@ struct ControlRoomNeedsYou: View {
             Label(answered ? ControlRoomText.answered : ControlRoomText.needsYou, systemImage: answered ? "checkmark.bubble" : "exclamationmark.bubble.fill")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(answered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
-            if !request.isEmpty {
-                Text(verbatim: request)
-                    .fontWeight(.medium)
+            let lines = NeedsYouLine.lines(request: request, call: call)
+            // Under the request line, the agent's words follow what it asks; questions have no such line, and the
+            // words that lead up to them come first, as in the chat.
+            let wordsFirst = Self.wordsFirst(lines)
+            if wordsFirst, let words {
+                ControlRoomWords(text: words.text)
             }
-            if let words {
+            ForEach(Array(lines.enumerated()), id: \.offset) { index, line in
+                self.line(line)
+                    // A new question stands apart from what is above it.
+                    .padding(.top, index > 0 && Self.startsQuestion(line, after: lines[index - 1]) ? 6 : 0)
+            }
+            if !wordsFirst, let words {
                 ControlRoomWords(text: words.text)
             }
         }
         .bubble(tint: answered ? nil : .orange)
+    }
+
+    /// The agent's words come before the lines when there is no request line to head them.
+    private static func wordsFirst(_ lines: [NeedsYouLine]) -> Bool {
+        guard let first = lines.first else { return false }
+        if case .request = first {
+            return false
+        }
+        return true
+    }
+
+    @ViewBuilder
+    private func line(_ line: NeedsYouLine) -> some View {
+        switch line {
+        case let .request(text):
+            Text(verbatim: text)
+                .fontWeight(.medium)
+        case let .header(text):
+            Text(verbatim: text)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case let .question(text):
+            Text(verbatim: text)
+                .fontWeight(.medium)
+                .fixedSize(horizontal: false, vertical: true)
+        case let .option(number, label, detail):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(verbatim: "\(number).")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verbatim: label)
+                    if let detail, !detail.isEmpty {
+                        Text(verbatim: detail)
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+        case .chooseAny:
+            Text(ControlRoomText.chooseAny)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        case let .command(text):
+            ControlRoomWords(text: text, look: .command)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 6))
+        }
+    }
+
+    /// A question's header, or a question without one, after another question's lines.
+    private static func startsQuestion(_ line: NeedsYouLine, after previous: NeedsYouLine) -> Bool {
+        switch (line, previous) {
+        case (.header, _): true
+        case (.question, .header): false
+        case (.question, _): true
+        default: false
+        }
     }
 }
 

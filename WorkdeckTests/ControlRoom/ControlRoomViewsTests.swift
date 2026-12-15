@@ -330,6 +330,191 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.plain("2 * 3 * 4 and last_seen_at") == "2 * 3 * 4 and last_seen_at")
     }
 
+    // MARK: You, the waiting call, the steps line
+
+    @Test func youShowsThePrompt() async {
+        func width(_ view: some View) -> CGFloat {
+            ControlRoomHosting.size(of: view).width
+        }
+        // The bubble: the prompt as plain text, else "You".
+        let bubblePadding = width(ControlRoomYouBubble(prompt: nil)) - width(Text(ControlRoomText.you))
+        #expect(bubblePadding == 24)
+        #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "Fix the **flaky** limiter test"))) == width(Text(verbatim: "Fix the flaky limiter test")) + bubblePadding)
+        #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "  \n"))) == width(ControlRoomYouBubble(prompt: nil)))
+
+        // In the feed: each "You" shows the prompt the controller holds for its turn.
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let today = fixture.now.addingTimeInterval(-25 * 60)
+        let yesterday = fixture.now.addingTimeInterval(-(24 * 60 + 20) * 60)
+        let short = "Now polish the footer"
+        let long = "Make the review screen's footer count lines the way the notch does"
+        await fixture.source.scriptPrompt(short, at: today)
+        await fixture.source.scriptPrompt(long, at: yesterday)
+        let controller = fixture.makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.prompt(for: PromptKey(sessionID: "review", at: today))?.text == short)
+        let chat = FeedChat(sessionID: "review", agent: .claudeCode, project: "Workdeck", account: nil)
+        func row(_ at: Date) -> some View {
+            ControlRoomMessage(row: .item(.you(chat, at: at)), controller: controller, chats: [:], showsChat: false)
+        }
+        #expect(width(row(yesterday)) - width(row(today)) == width(Text(verbatim: long)) - width(Text(verbatim: short)))
+        controller.isOpen = false
+    }
+
+    @Test func aLongPromptIsCutWithShowMore() async {
+        func lines(_ count: Int) -> AgentWords {
+            AgentWords(text: (1...count).map { "Line \($0)" }.joined(separator: "\n"))
+        }
+        let six = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: lines(6))) { $0 > 0 }
+        let seven = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: lines(7))) { $0 > six + 8 }
+        let twenty = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: lines(20))) { $0 > six + 8 }
+        // Six lines, then "Show more" under them, as the agent's words are.
+        #expect(seven > six + 8, "the bubble did not measure within 5 s")
+        #expect(twenty == seven)
+        let whole = ControlRoomHosting.height(of: ControlRoomWordsText(plain: ControlRoomText.plain(lines(20).text), isExpanded: true).frame(width: 300))
+        #expect(twenty < whole)
+    }
+
+    @Test func aQuestionShowsItsOptions() {
+        let database = AskedQuestion(header: "Database", question: "Which database should the migration target?", options: [
+            AskedOption(label: "Postgres", detail: "The production database."),
+            AskedOption(label: "SQLite", detail: nil),
+        ], allowsSeveral: false)
+        let checks = AskedQuestion(header: nil, question: "Which checks should run after it?", options: [
+            AskedOption(label: "Lint", detail: "SwiftLint on the changed files."),
+            AskedOption(label: "Tests", detail: "The whole suite."),
+        ], allowsSeveral: true)
+        let lines = NeedsYouLine.lines(request: "AskUserQuestion", call: .questions([database, checks]))
+        #expect(lines == [
+            .header("Database"),
+            .question("Which database should the migration target?"),
+            .option(number: 1, label: "Postgres", detail: "The production database."),
+            .option(number: 2, label: "SQLite", detail: nil),
+            .question("Which checks should run after it?"),
+            .chooseAny,
+            .option(number: 1, label: "Lint", detail: "SwiftLint on the changed files."),
+            .option(number: 2, label: "Tests", detail: "The whole suite."),
+        ])
+        #expect(ControlRoomText.chooseAny == "Choose any")
+        // The request line, the tool's name here, is not shown.
+        #expect(!lines.contains(.request("AskUserQuestion")))
+        // Without a call: the request, as before; with no questions read, too.
+        #expect(NeedsYouLine.lines(request: "AskUserQuestion", call: nil) == [.request("AskUserQuestion")])
+        #expect(NeedsYouLine.lines(request: "AskUserQuestion", call: .questions([])) == [.request("AskUserQuestion")])
+        #expect(NeedsYouLine.lines(request: "", call: nil).isEmpty)
+        // Display only: the lines' descriptions and mirrors leave the text out.
+        #expect(!String(describing: lines).contains("Postgres"))
+        #expect(lines.allSatisfy { Mirror(reflecting: $0).children.isEmpty })
+
+        // Laid out, the card grows with each question.
+        func height(_ call: PendingCall?) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: call, answered: false).frame(width: 500))
+        }
+        #expect(height(.questions([database])) > height(nil))
+        #expect(height(.questions([database, checks])) > height(.questions([database])))
+    }
+
+    @Test func aCommandShowsMonospaced() async {
+        let request = "Bash · Run npm run migrate"
+        let command = "npm run migrate -- --only `date +%F`_users *.sql"
+        #expect(NeedsYouLine.lines(request: request, call: .command(command)) == [.request(request), .command(command)])
+        #expect(NeedsYouLine.lines(request: request, call: .command(" \n")) == [.request(request)])
+        // The command as written: Markdown marks stay; words and prompts drop them.
+        #expect(ControlRoomWords.shown(command, look: .command) == command)
+        #expect(ControlRoomWords.shown("**Fix** it", look: .prompt) == "Fix it")
+        // Monospaced: every character takes the same width.
+        func width(_ text: String, code: Bool) -> CGFloat {
+            ControlRoomHosting.size(of: ControlRoomWordsText(plain: text, isExpanded: false, isCode: code)).width
+        }
+        #expect(width("iiiiiiii", code: true) == width("MMMMMMMM", code: true))
+        #expect(width("iiiiiiii", code: false) < width("MMMMMMMM", code: false))
+
+        // A long command: six lines, then "Show more".
+        func lines(_ count: Int) -> String {
+            (1...count).map { "echo step \($0)" }.joined(separator: "\n")
+        }
+        let six = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(6), look: .command)) { $0 > 0 }
+        let cut = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(20), look: .command)) { $0 > six + 8 }
+        #expect(cut > six + 8, "the command did not measure within 5 s")
+        #expect(cut < ControlRoomHosting.height(of: ControlRoomWordsText(plain: lines(20), isExpanded: true, isCode: true).frame(width: 300)))
+
+        // The card: the request line, then the command under it.
+        func height(_ call: PendingCall?) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomNeedsYou(request: request, words: nil, call: call, answered: false).frame(width: 500))
+        }
+        #expect(height(.command(command)) > height(nil))
+    }
+
+    @Test func stepsLineSitsOnTheAgentsSide() {
+        // In Everyone the agent's messages start past the avatar's column; in one chat at the edge.
+        let avatar = ControlRoomHosting.size(of: ControlRoomAvatar(agent: .claudeCode, status: .working, size: ControlRoomMessage.avatarSize)).width
+        #expect(ControlRoomMessage.agentInset(showsChat: true) == avatar + ControlRoomMessage.avatarSpacing)
+        #expect(ControlRoomMessage.agentInset(showsChat: false) == 0)
+
+        let controller = ControlRoomFixture().makeController()
+        let chat = FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil)
+        let steps = [FeedStep(summary: "Edit a.swift", kind: .edit, files: ["a.swift"], added: 3, removed: 1)]
+        /// Where the row's first text starts in a feed 800 points wide.
+        func textStart(_ item: FeedItem, everyone: Bool) -> CGFloat {
+            let row = ControlRoomMessage(row: .item(item), controller: controller, chats: [:], showsChat: everyone)
+            return ControlRoomHosting.textLeading(of: row, width: 800)
+        }
+        for everyone in [true, false] {
+            let inset = ControlRoomMessage.agentInset(showsChat: everyone)
+            // A message's header starts at the inset.
+            let request = FeedItem.needsYou(chat, request: "Bash · Run the tests", key: TurnKey(sessionID: "s1", end: fixedNow), call: nil, answered: false)
+            #expect(textStart(request, everyone: everyone) == inset)
+            // The steps line starts there too: its text comes right after the chevron (and the chat's mark), not
+            // centered in the feed.
+            let line = textStart(.steps(chat, steps: steps, since: fixedNow, at: fixedNow), everyone: everyone)
+            #expect(line > inset && line < inset + 40, "the steps line's text starts at \(line)")
+        }
+        // Expanded, the line stays where it was.
+        let collapsed = ControlRoomHosting.textLeading(of: ControlRoomStepsLine(steps: steps, label: nil, inset: 38), width: 800)
+        let expanded = ControlRoomHosting.textLeading(of: ControlRoomStepsLine(steps: steps, label: nil, inset: 38, isExpanded: true), width: 800)
+        #expect(collapsed == expanded)
+    }
+
+    @Test func expandedStepsShowKindsAndCounts() {
+        func step(_ summary: String, _ kind: FeedStepKind, files: [String] = [], added: Int? = nil, removed: Int? = nil) -> FeedStep {
+            FeedStep(summary: summary, kind: kind, files: files, added: added, removed: removed)
+        }
+        let steps = [
+            step("Run the tests", .command),
+            step("Edit RateLimiter.swift", .edit, files: ["RateLimiter.swift"], added: 3, removed: 1),
+            step("Read Package.swift", .read),
+            step("Fetch the release notes", .web),
+            step("Explore the limiter", .subagent),
+            step("TodoWrite", .other),
+            step("apply_patch", .edit, files: ["a.swift", "b.swift"], added: 5, removed: 0),
+        ]
+        // A symbol per kind, each one the system has.
+        let symbols = [FeedStepKind.command, .edit, .read, .web, .subagent, .other].map(\.symbol)
+        #expect(symbols == ["terminal", "pencil", "doc.text.magnifyingglass", "globe", "person.2", "circle.dashed"])
+        for symbol in symbols {
+            #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)")
+        }
+        // An edit's counts, "+3" and "−1"; its file only when the summary does not name it.
+        let counts = ControlRoomText.stepCounts(steps[1])
+        #expect(counts?.added == "+3" && counts?.removed == "\u{2212}1")
+        #expect(ControlRoomText.stepCounts(steps[0]) == nil)
+        #expect(ControlRoomText.stepFiles(steps[1]) == nil)
+        #expect(ControlRoomText.stepFiles(steps[6]) == "a.swift, b.swift")
+        #expect(ControlRoomText.stepCounts(steps[6])?.removed == "\u{2212}0")
+
+        // Laid out, the expanded line takes one row per step: its symbol, summary and counts.
+        func line(_ count: Int, expanded: Bool = true) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomStepsLine(steps: Array(steps.prefix(count)), label: nil, isExpanded: expanded).frame(width: 600))
+        }
+        #expect(line(1, expanded: false) < line(1))
+        for count in 2...steps.count {
+            let row = ControlRoomHosting.height(of: ControlRoomStepRow(step: steps[count - 1]).font(.caption))
+            #expect(abs(line(count) - line(count - 1) - row - ControlRoomStepsLine.rowSpacing) <= 1, "step \(count)")
+        }
+    }
+
     @Test func sidebarRowShowsProjectWithoutTitle() {
         #expect(ControlRoomText.rowTitle(row(title: nil)) == "api-server")
         #expect(ControlRoomText.rowTitle(row(title: "  ")) == "api-server")
@@ -431,7 +616,8 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomFeedView.placeholder(for: controller) == ControlRoomText.nothingWaiting)
     }
 
-    /// Renders the window for a look, light and dark, into the folder `WORKDECK_CONTROL_ROOM_RENDER` names (passed as
+    /// Renders the window, the whole feed with its steps expanded (in pages) and the waiting call's cards for a look,
+    /// light and dark, into the folder `WORKDECK_CONTROL_ROOM_RENDER` names (passed as
     /// `TEST_RUNNER_WORKDECK_CONTROL_ROOM_RENDER=<folder>`, run alone with `-only-testing`; add
     /// `TEST_RUNNER_WORKDECK_SCREENSHOTS=1` to draw as an active app). Without it nothing is rendered, and nothing is
     /// ever written into the repository.
@@ -468,7 +654,29 @@ struct ControlRoomViewsTests {
             let rail = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(isRail: true)))
                 .frame(width: ControlRoomWindow.railWidth, height: 560)
             try await ControlRoomHosting.render(rail, size: CGSize(width: ControlRoomWindow.railWidth, height: 560), dark: dark, to: folder.appending(path: "sidebar-rail-\(suffix).png"))
+            // The whole feed at the window's feed width, every steps line expanded: Everyone and two chats.
+            for (name, chat) in [("everyone", nil), ("review", "review"), ("migrate", "migrate")] as [(String, String?)] {
+                controller.filter = FeedFilter(chat: chat, needsYouOnly: false)
+                await controller.settle()
+                let column = ControlRoomFeedColumn(controller: controller, width: 720)
+                let height = await ControlRoomHosting.fittingHeight(column, width: 720, timeout: .seconds(1)) { _ in false }
+                // A window is no taller than the screen: a page at a time, each under the title bar.
+                let page: CGFloat = 820
+                for (index, top) in stride(from: 0, to: height, by: page).enumerated() {
+                    let shown = column
+                        .frame(height: height, alignment: .top)
+                        .offset(y: -top)
+                        .frame(width: 720, height: page, alignment: .top)
+                        .clipped()
+                        .padding(.top, 40)
+                    try await ControlRoomHosting.render(shown, size: CGSize(width: 720, height: page + 40), dark: dark, to: folder.appending(path: "feed-\(name)-\(index + 1)-\(suffix).png"))
+                }
+            }
             controller.isOpen = false
+            // The waiting call's cards on their own: waiting and answered.
+            let cards = ControlRoomCallCards()
+            let cardsHeight = await ControlRoomHosting.fittingHeight(cards, width: 640, timeout: .seconds(1)) { _ in false }
+            try await ControlRoomHosting.render(cards, size: CGSize(width: 640, height: cardsHeight), dark: dark, to: folder.appending(path: "cards-\(suffix).png"))
             let emptyController = ControlRoomFixture().makeController()
             try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController), size: CGSize(width: 820, height: 520), dark: dark, to: folder.appending(path: "empty-\(suffix).png")) {
                 await emptyController.settle()
@@ -478,6 +686,63 @@ struct ControlRoomViewsTests {
                 await emptyController.settle()
             }
         }
+    }
+}
+
+/// The feed's rows for a look, as `ControlRoomFeedView` lays them out but without scrolling, every steps line
+/// expanded.
+private struct ControlRoomFeedColumn: View {
+    let controller: ControlRoomController
+    let width: CGFloat
+
+    var body: some View {
+        let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
+        let showsChat = controller.filter.chat == nil
+        let rows = ControlRoomFeedRow.rows(controller.items) { controller.words(for: $0) != nil }
+        VStack(spacing: 12) {
+            ForEach(rows) { row in
+                if case let .item(.steps(chat, steps, _, _)) = row {
+                    let title = chats[chat.sessionID].map(ControlRoomText.rowTitle) ?? chat.project
+                    ControlRoomStepsLine(
+                        steps: steps, label: showsChat ? ControlRoomChatLabel(agent: chat.agent, title: title) : nil,
+                        inset: ControlRoomMessage.agentInset(showsChat: showsChat), isExpanded: true
+                    )
+                } else {
+                    ControlRoomMessage(row: row, controller: controller, chats: chats, showsChat: showsChat)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 14)
+        .frame(width: width)
+    }
+}
+
+/// A "needs you" card for each kind of call, waiting and answered, with made-up text.
+private struct ControlRoomCallCards: View {
+    var body: some View {
+        let questions = PendingCall.questions([
+            AskedQuestion(header: "Database", question: "Which database should the migration target?", options: [
+                AskedOption(label: "Postgres", detail: "The production database; the migration runs in one transaction."),
+                AskedOption(label: "SQLite", detail: "Local only, for the tests."),
+            ], allowsSeveral: false),
+            AskedQuestion(header: nil, question: "Which checks should run after it?", options: [
+                AskedOption(label: "Lint", detail: nil),
+                AskedOption(label: "Tests", detail: "The whole suite."),
+                AskedOption(label: "Screenshots", detail: nil),
+            ], allowsSeveral: true),
+        ])
+        let long = PendingCall.command((1...12).map { "echo \"step \($0) of the release checklist\"" }.joined(separator: " && \\\n"))
+        VStack(alignment: .leading, spacing: 12) {
+            ControlRoomNeedsYou(request: "AskUserQuestion", words: AgentWords(text: "Two things before I start:"), call: questions, answered: false)
+            ControlRoomNeedsYou(request: "Bash · Run the release checklist", words: nil, call: long, answered: false)
+            ControlRoomNeedsYou(request: "Bash · Run npm run migrate", words: nil, call: .command("npm run migrate"), answered: true)
+            ControlRoomNeedsYou(request: "WebFetch · docs.example.com", words: nil, call: nil, answered: false)
+        }
+        .frame(maxWidth: ControlRoomMessage.messageWidth, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.top, 40)
+        .padding(.bottom, 14)
     }
 }
 
@@ -543,6 +808,11 @@ final class ControlRoomFixture {
         ]
     }
 
+    /// A made-up prompt for the turn started `minutesAgo`.
+    private func prompt(_ text: String, at minutesAgo: TimeInterval) async {
+        await source.scriptPrompt(text, at: now.addingTimeInterval(-minutesAgo * 60))
+    }
+
     private func tool(_ minutesAgo: TimeInterval, _ session: String, _ project: String, _ tool: String, _ action: String) -> HookEvent {
         event(.preToolUse, minutesAgo, session, project) { $0.tool = tool; $0.action = action; $0.toolUseID = "\(session)-\(minutesAgo)" }
     }
@@ -552,9 +822,34 @@ final class ControlRoomFixture {
         var claude: [HookEvent] = []
         var codex: [HookEvent] = []
 
-        // Workdeck · Review screen polish: Claude Code, working, in Workdeck's tmux; a turn yesterday, one today.
+        // Workdeck · Review screen polish: Claude Code, working, in Workdeck's tmux; a turn yesterday with a question
+        // answered, one today.
         claude += [event(.userPromptSubmit, day + 50, "review", "Workdeck")]
+        await prompt("""
+        Polish the review screen before the release:
+
+        - split the diff so each hunk draws once
+        - keep **masked** values masked in the copy
+        - count lines in the footer the way the notch does
+        - fold hunks longer than 40 lines
+        - check it in light and dark
+
+        Run the review tests when you are done.
+        """, at: day + 50)
         claude += [tool(day + 49, "review", "Workdeck", "Read", "Read ReviewScreen.swift")]
+        claude += [event(.preToolUse, day + 48, "review", "Workdeck") { $0.tool = "AskUserQuestion"; $0.action = "AskUserQuestion"; $0.toolUseID = "review-ask" }]
+        claude += [event(.notification, day + 47.9, "review", "Workdeck") { $0.notificationType = "permission_prompt"; $0.action = "AskUserQuestion" }]
+        claude += [event(.postToolUse, day + 47, "review", "Workdeck") { $0.toolUseID = "review-ask" }]
+        await source.scriptCall(.questions([
+            AskedQuestion(header: "Long hunks", question: "Where should a long hunk fold?", options: [
+                AskedOption(label: "After 40 lines", detail: "As the notch's diff does; the rest behind a click."),
+                AskedOption(label: "Never", detail: "Every line shows; the screen scrolls."),
+            ], allowsSeveral: false),
+            AskedQuestion(header: "Checks", question: "Which checks should run when it is done?", options: [
+                AskedOption(label: "Review tests", detail: nil),
+                AskedOption(label: "Screenshots", detail: "make screenshots, light and dark."),
+            ], allowsSeveral: true),
+        ]), id: "review-ask")
         claude += edit(day + 46, "review", "Workdeck", file: "ReviewScreen.swift", added: 42, removed: 3)
         claude += [tool(day + 44, "review", "Workdeck", "Bash", "Run the review tests")]
         claude += [event(.stop, day + 41, "review", "Workdeck")]
@@ -570,9 +865,11 @@ final class ControlRoomFixture {
         All 61 tests pass. Next I would move the colors into `ScreenParts`.
         """, at: now.addingTimeInterval(-(day + 41) * 60))
         claude += [event(.userPromptSubmit, day + 20, "review", "Workdeck")]
+        await prompt("Move the colors into `ScreenParts`.", at: day + 20)
         claude += [tool(day + 19, "review", "Workdeck", "Read", "Read ScreenParts.swift")]
         claude += [event(.interrupt, day + 18, "review", "Workdeck")]
         claude += [event(.userPromptSubmit, 25, "review", "Workdeck")]
+        await prompt("Go on, and build the app when the colors are in.", at: 25)
         claude += [tool(24, "review", "Workdeck", "Read", "Read ScreenParts.swift")]
         claude += edit(22, "review", "Workdeck", file: "ScreenParts.swift", added: 8, removed: 1)
         claude += [tool(2, "review", "Workdeck", "Bash", "Build the app")]
@@ -580,14 +877,21 @@ final class ControlRoomFixture {
 
         // api-server · Add last_seen and migrate: Claude Code on the "work" account, waiting for a permission.
         claude += [event(.userPromptSubmit, 40, "migrate", "api-server") { $0.instance = "work" }]
+        await prompt("Add `last_seen_at` to users, write the migration and run it on staging.", at: 40)
         claude += edit(36, "migrate", "api-server", file: "user.ts", added: 12, removed: 3)
         claude += edit(33, "migrate", "api-server", file: "0042_add_last_seen.sql", added: 20, removed: 0, tool: "Write")
+        claude += [tool(3.05, "migrate", "api-server", "Bash", "Run npm run migrate")]
         claude += [event(.notification, 3, "migrate", "api-server") { $0.notificationType = "permission_prompt"; $0.action = "Bash · Run npm run migrate" }]
+        await source.scriptCall(.command("""
+        npm run migrate -- --env=staging && \\
+          psql "$STAGING_DATABASE_URL" -c "select count(*) from users where last_seen_at is null"
+        """), id: "migrate-3.05")
         await source.script("The model and the migration are ready. May I run `npm run migrate` now?", at: now.addingTimeInterval(-3 * 60))
         await source.setTitle("Add last_seen and migrate", for: "migrate")
 
         // Workdeck, Codex, no title: idle after a finished turn.
         codex += [event(.userPromptSubmit, 130, "cx1", "Workdeck")]
+        await prompt("The notch flashes twice when both agents alert at once. Fix it.", at: 130)
         codex += [tool(129, "cx1", "Workdeck", "Bash", "Read NotchComposer.swift")]
         codex += edit(126, "cx1", "Workdeck", file: "NotchComposer.swift", added: 5, removed: 5, tool: "apply_patch")
         codex += [event(.stop, 120, "cx1", "Workdeck")]
@@ -637,7 +941,40 @@ enum ControlRoomHosting {
 
     /// The height `view` lays out to, without drawing it.
     static func height(of view: some View) -> CGFloat {
-        NSHostingView(rootView: view).fittingSize.height
+        size(of: view).height
+    }
+
+    /// The size `view` lays out to on its own, without drawing it.
+    static func size(of view: some View) -> CGSize {
+        NSHostingView(rootView: view).fittingSize
+    }
+
+    /// Where the view's first text starts at `width`, by layout: SwiftUI places the guide List separators follow
+    /// (`listRowSeparatorLeading`) at a row's first text, and a layout reads it without drawing.
+    static func textLeading(of view: some View, width: CGFloat) -> CGFloat {
+        let probe = TextLeadingProbe()
+        _ = NSHostingView(rootView: TextLeadingLayout(probe: probe) { view.frame(width: width) }).fittingSize
+        return probe.leading
+    }
+
+    private final class TextLeadingProbe {
+        var leading: CGFloat = .nan
+    }
+
+    /// Lays out its one view as it is and notes where that view's first text starts.
+    private struct TextLeadingLayout: Layout {
+        let probe: TextLeadingProbe
+
+        func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+            guard let view = subviews.first else { return .zero }
+            let dimensions = view.dimensions(in: proposal)
+            probe.leading = dimensions[.listRowSeparatorLeading]
+            return CGSize(width: dimensions.width, height: dimensions.height)
+        }
+
+        func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+            subviews.first?.place(at: bounds.origin, proposal: proposal)
+        }
     }
 
     /// Shows the view in a window, draws it with its title bar and toolbar, and closes the window (callers poll for
