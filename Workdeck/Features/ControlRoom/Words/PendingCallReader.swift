@@ -5,45 +5,67 @@ import Foundation
 nonisolated enum PendingCallReader {
     /// The `assistant` line whose `tool_use` block has this ID.
     static func claudeCall(in transcript: URL, id: String, maxBytes: Int = 8 << 20) -> PendingCall? {
-        var found: PendingCall?
+        claudeCalls(in: transcript, ids: [id], maxBytes: maxBytes)[id]
+    }
+
+    /// For each ID, the newest `assistant` line with a `tool_use` block of that ID; one scan, which stops once every
+    /// ID is found. An ID whose call shows nothing (another tool) is left out.
+    static func claudeCalls(in transcript: URL, ids: [String], maxBytes: Int = 8 << 20) -> [String: PendingCall] {
+        var remaining = Set(ids)
+        var found: [String: PendingCall] = [:]
+        guard !remaining.isEmpty else { return found }
         TranscriptTail.scan(transcript, maxBytes: maxBytes) { line in
-            guard TranscriptTail.hasString(line, key: "id", value: id),
+            let candidates = remaining.filter { TranscriptTail.hasString(line, key: "id", value: $0) }
+            guard !candidates.isEmpty,
                   let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   root["type"] as? String == "assistant",
                   let message = root["message"] as? [String: Any],
-                  let blocks = message["content"] as? [[String: Any]],
-                  let block = blocks.first(where: { $0["type"] as? String == "tool_use" && $0["id"] as? String == id })
+                  let blocks = message["content"] as? [[String: Any]]
             else { return true }
-            found = call(tool: block["name"] as? String ?? "", input: block["input"] as? [String: Any] ?? [:])
-            return false
+            for block in blocks where block["type"] as? String == "tool_use" {
+                guard let id = block["id"] as? String, candidates.contains(id) else { continue }
+                remaining.remove(id)
+                found[id] = call(tool: block["name"] as? String ?? "", input: block["input"] as? [String: Any] ?? [:])
+            }
+            return !remaining.isEmpty
         }
         return found
     }
 
     /// A `function_call`, `local_shell_call` or `custom_tool_call` with this `call_id`: the command it runs.
     static func codexCall(in file: URL, id: String, maxBytes: Int = 8 << 20) -> PendingCall? {
-        var found: PendingCall?
+        codexCalls(in: file, ids: [id], maxBytes: maxBytes)[id]
+    }
+
+    /// For each ID, the command of the newest call with that `call_id`; one scan, which stops once every ID is found.
+    static func codexCalls(in file: URL, ids: [String], maxBytes: Int = 8 << 20) -> [String: PendingCall] {
+        var remaining = Set(ids)
+        var found: [String: PendingCall] = [:]
+        guard !remaining.isEmpty else { return found }
         TranscriptTail.scan(file, maxBytes: maxBytes) { line in
-            guard TranscriptTail.hasString(line, key: "call_id", value: id),
+            guard remaining.contains(where: { TranscriptTail.hasString(line, key: "call_id", value: $0) }),
                   let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   root["type"] as? String == "response_item",
                   let payload = root["payload"] as? [String: Any],
-                  payload["call_id"] as? String == id
+                  let id = payload["call_id"] as? String, remaining.contains(id)
             else { return true }
+            let command: PendingCall?
             switch payload["type"] as? String {
             case "function_call":
                 guard let text = payload["arguments"] as? String,
                       let arguments = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any]
                 else { return true }
-                found = (arguments["cmd"] as? String).flatMap(command) ?? shellText(arguments["command"])
+                command = (arguments["cmd"] as? String).flatMap(Self.command) ?? shellText(arguments["command"])
             case "local_shell_call":
-                found = shellText((payload["action"] as? [String: Any])?["command"])
+                command = shellText((payload["action"] as? [String: Any])?["command"])
             case "custom_tool_call":
-                found = (payload["input"] as? String).flatMap(command)
+                command = (payload["input"] as? String).flatMap(Self.command)
             default:
                 return true
             }
-            return false
+            remaining.remove(id)
+            found[id] = command
+            return !remaining.isEmpty
         }
         return found
     }

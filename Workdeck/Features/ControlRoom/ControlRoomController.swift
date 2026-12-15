@@ -104,6 +104,7 @@ final class ControlRoomController {
         self.sleep = sleep
         today = calendar.startOfDay(for: clock())
         reader.onRead = { [weak self] in self?.rebuildRows() }
+        reader.heldEvents = { [weak self] in self?.held.events[$0] ?? [] }
         dayChanges { [weak self] in self?.dayChanged() }
     }
 

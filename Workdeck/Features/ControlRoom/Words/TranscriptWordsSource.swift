@@ -9,9 +9,9 @@ nonisolated protocol AgentWordsSource: Sendable {
     /// The prompt of each turn started (`UserPromptSubmit`) at one of `starts`, read off the main actor; a start
     /// without one is left out. `activeAt` as for `words`.
     func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords]
-    /// The call with this tool call ID, as a "needs you" shows it; `nil` when it is not in the transcript or shows
-    /// only the hook's summary. `activeAt` as for `words`.
-    func call(for chat: FeedChat, id: String, activeAt: Date) async -> PendingCall?
+    /// The calls with these tool call IDs, as a "needs you" shows them, read in one go; an ID not in the transcript,
+    /// or whose call shows only the hook's summary, is left out. `activeAt` as for `words`.
+    func calls(for chat: FeedChat, ids: [String], activeAt: Date) async -> [String: PendingCall]
     /// The chat's title as the Chats window reads it, for a chat last active at `activeAt`; `nil` without one (Codex
     /// chats have none).
     func title(for chat: FeedChat, activeAt: Date) async -> String?
@@ -53,9 +53,9 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
         return await Self.readPrompts(file, agent: chat.agent, starts: starts)
     }
 
-    func call(for chat: FeedChat, id: String, activeAt: Date) async -> PendingCall? {
-        guard !id.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return nil }
-        return await Self.readCall(file, agent: chat.agent, id: id)
+    func calls(for chat: FeedChat, ids: [String], activeAt: Date) async -> [String: PendingCall] {
+        guard !ids.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return [:] }
+        return await Self.readCalls(file, agent: chat.agent, ids: ids)
     }
 
     func title(for chat: FeedChat, activeAt: Date) async -> String? {
@@ -80,10 +80,10 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
     }
 
     @concurrent
-    private static func readCall(_ file: URL, agent: AgentKind, id: String) async -> PendingCall? {
+    private static func readCalls(_ file: URL, agent: AgentKind, ids: [String]) async -> [String: PendingCall] {
         switch agent {
-        case .claudeCode: PendingCallReader.claudeCall(in: file, id: id)
-        case .codex: PendingCallReader.codexCall(in: file, id: id)
+        case .claudeCode: PendingCallReader.claudeCalls(in: file, ids: ids)
+        case .codex: PendingCallReader.codexCalls(in: file, ids: ids)
         }
     }
 

@@ -120,11 +120,10 @@ struct TranscriptWordsSourceTests {
         let work = chat("s1", account: "work")
 
         #expect(await source.prompts(for: work, starts: [start], activeAt: start)[start] == AgentWords(text: "Run the tests"))
-        #expect(await source.call(for: work, id: "toolu_1", activeAt: start) == .command("make test"))
-        #expect(await source.call(for: work, id: "toolu_2", activeAt: start) == nil)
+        #expect(await source.calls(for: work, ids: ["toolu_1", "toolu_2"], activeAt: start) == ["toolu_1": .command("make test")])
         // Another account's folder has no such chat.
         #expect(await source.prompts(for: chat("s1"), starts: [start], activeAt: start).isEmpty)
-        #expect(await source.call(for: chat("s1"), id: "toolu_1", activeAt: start) == nil)
+        #expect(await source.calls(for: chat("s1"), ids: ["toolu_1"], activeAt: start).isEmpty)
     }
 
     @Test func promptsAndCallsComeFromACodexSessionFile() async throws {
@@ -139,7 +138,7 @@ struct TranscriptWordsSourceTests {
         let codex = chat("cx1", agent: .codex)
 
         #expect(await source.prompts(for: codex, starts: [start], activeAt: start)[start] == AgentWords(text: "Run the tests"))
-        #expect(await source.call(for: codex, id: "call_1", activeAt: start) == .command("make test"))
+        #expect(await source.calls(for: codex, ids: ["call_1"], activeAt: start) == ["call_1": .command("make test")])
     }
 
     @MainActor

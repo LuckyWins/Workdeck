@@ -27,8 +27,10 @@ actor FakeWordsSource: AgentWordsSource {
     private(set) var calls: [Call] = []
     private(set) var titleCalls: [String] = []
     private(set) var promptReads: [PromptRead] = []
-    /// The IDs of the waiting calls asked for, in order.
-    private(set) var callReads: [String] = []
+    /// The IDs each read of waiting calls asked for, sorted, in order.
+    private(set) var callReads: [[String]] = []
+    /// Which kind each read was ("words", "prompts", "calls", "title"), in order.
+    private(set) var order: [String] = []
     private var scripted: [Date: (words: AgentWords, fromAttempt: Int)] = [:]
     private var attempts: [Date: Int] = [:]
     private var titles: [String: String] = [:]
@@ -65,10 +67,11 @@ actor FakeWordsSource: AgentWordsSource {
     }
 
     func callReads(asking id: String) -> Int {
-        callReads.filter { $0 == id }.count
+        callReads.filter { $0.contains(id) }.count
     }
 
     func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords] {
+        order.append("prompts")
         promptReads.append(PromptRead(sessionID: chat.sessionID, starts: starts.sorted()))
         var result: [Date: AgentWords] = [:]
         for start in Set(starts) {
@@ -80,14 +83,21 @@ actor FakeWordsSource: AgentWordsSource {
         return result
     }
 
-    func call(for chat: FeedChat, id: String, activeAt: Date) async -> PendingCall? {
-        callReads.append(id)
-        callAttempts[id, default: 0] += 1
-        guard let answer = scriptedCalls[id], callAttempts[id, default: 0] >= answer.fromAttempt else { return nil }
-        return answer.call
+    func calls(for chat: FeedChat, ids: [String], activeAt: Date) async -> [String: PendingCall] {
+        order.append("calls")
+        callReads.append(ids.sorted())
+        var result: [String: PendingCall] = [:]
+        for id in Set(ids) {
+            callAttempts[id, default: 0] += 1
+            if let answer = scriptedCalls[id], callAttempts[id, default: 0] >= answer.fromAttempt {
+                result[id] = answer.call
+            }
+        }
+        return result
     }
 
     func words(for chat: FeedChat, turnEnds: [Date], activeAt: Date) async -> [Date: AgentWords] {
+        order.append("words")
         calls.append(Call(sessionID: chat.sessionID, turnEnds: turnEnds.sorted()))
         var result: [Date: AgentWords] = [:]
         for end in Set(turnEnds) {
@@ -100,6 +110,7 @@ actor FakeWordsSource: AgentWordsSource {
     }
 
     func title(for chat: FeedChat, activeAt: Date) async -> String? {
+        order.append("title")
         titleCalls.append(chat.sessionID)
         return titles[chat.sessionID]
     }
@@ -127,11 +138,23 @@ final class HeldSleep {
     private(set) var asked: [Duration] = []
     var isHolding = true
     private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var askWaiters: [(count: Int, waiter: CheckedContinuation<Void, Never>)] = []
 
     func sleep(_ duration: Duration) async {
         asked.append(duration)
+        let reached = askWaiters.filter { $0.count <= asked.count }
+        askWaiters.removeAll { $0.count <= asked.count }
+        for entry in reached {
+            entry.waiter.resume()
+        }
         guard isHolding else { return }
         await withCheckedContinuation { waiters.append($0) }
+    }
+
+    /// Returns once `count` sleeps have been asked for.
+    func untilAsked(_ count: Int) async {
+        guard asked.count < count else { return }
+        await withCheckedContinuation { askWaiters.append((count, $0)) }
     }
 
     func release() {
@@ -553,23 +576,39 @@ struct ControlRoomControllerTests {
         controller.receive(waitingCall("live", at: 3590, id: "b"), from: .claudeCode)
         await controller.settle()
         #expect(controller.call(for: key("live", 3595)) == .command("make test"))
-        #expect(await source.callReads == ["b"])
+        #expect(await source.callReads == [["b"]])
+    }
+
+    @Test func aChatsCallsAreReadInOneScanAfterItsPrompts() async {
+        write(waitingCall("live", at: 0, id: "a") + waitingCall("live", at: 100, id: "b"), to: claudeLive)
+        lists.claude = [session("live", last: 105, status: .waiting)]
+        await source.scriptCall(.command("swift build"), id: "a")
+        await source.scriptCall(.command("make test"), id: "b")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.call(for: key("live", 5)) == .command("swift build"))
+        #expect(controller.call(for: key("live", 105)) == .command("make test"))
+        #expect(await source.callReads == [["a", "b"]])
+        // "You" shows more than an earlier card: prompts are read first.
+        #expect(await source.order.filter { $0 != "title" } == ["words", "prompts", "calls"])
     }
 
     @Test func aFreshCallIsReadOnceMoreLater() async {
         let held = HeldSleep()
         lists.claude = [session("live", last: 3595, status: .waiting)]
         await source.scriptCall(.command("make test"), id: "b", fromAttempt: 2)
+        // The words and the prompt are found at once: the call's is the only retry.
+        await source.script("May I run the tests?", at: fixedNow.addingTimeInterval(3595))
+        await source.scriptPrompt("Run the tests", at: fixedNow.addingTimeInterval(3590))
         let controller = makeController { await held.sleep($0) }
         controller.isOpen = true
         await controller.settle()
         // Past the refresh interval, so the tap refreshes at once: the only wait is the retry's.
         clock.now = clock.now.addingTimeInterval(1)
         controller.receive(waitingCall("live", at: 3590, id: "b"), from: .claudeCode)
-        for _ in 0..<1000 {
-            if await source.callReads(asking: "b") == 1 { break }
-            await Task.yield()
-        }
+        await held.untilAsked(1)
+        #expect(held.asked == [ControlRoomReader.retryDelay])
         #expect(await source.callReads(asking: "b") == 1)
         #expect(controller.call(for: key("live", 3595)) == nil)
 
@@ -616,7 +655,50 @@ struct ControlRoomControllerTests {
         ], from: .claudeCode)
         await controller.settle()
         #expect(controller.call(for: key("live", 3595)) == .command("make test"))
-        #expect(await source.callReads == ["a", "b"])
+        #expect(await source.callReads == [["a"], ["b"]])
+    }
+
+    @Test func aQueuedReadThatWentStaleAsksTheSourceNothing() async {
+        let reader = ControlRoomReader(source: source, sleep: { _ in })
+        let chat = FeedChat(sessionID: "live", agent: .claudeCode, project: "Workdeck", account: nil)
+        // Queued behind one another; each goes stale before its turn comes.
+        reader.readWords([key("live", 2)], of: chat, events: turn("live", at: 0))
+        reader.readPrompts([promptKey("live", 0)], of: chat, events: turn("live", at: 0))
+        reader.readCalls([key("live", 5): "a"], of: chat)
+        reader.readCalls([key("live", 5): "b"], of: chat)
+        reader.prune(before: fixedNow.addingTimeInterval(3), keeping: ["live"])
+        await reader.settle()
+        #expect(await source.calls.isEmpty)
+        #expect(await source.promptReads.isEmpty)
+        #expect(await source.callReads == [["b"]])
+    }
+
+    @Test func aPromptRetryReadsThePromptsTypedSince() async {
+        let held = HeldSleep()
+        lists.claude = [session("live", last: 3595, status: .working)]
+        let first = fixedNow.addingTimeInterval(3590)
+        let second = fixedNow.addingTimeInterval(3595)
+        await source.scriptPrompt("Run the tests", at: first, fromAttempt: 2)
+        await source.scriptPrompt("Only the fast ones", at: second)
+        let controller = makeController { await held.sleep($0) }
+        controller.isOpen = true
+        await controller.settle()
+        // Past the refresh interval each time, so the taps refresh at once: the only wait is the retry's.
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3590, session: "live")], from: .claudeCode)
+        await held.untilAsked(1)
+
+        // Typed again while the first prompt waits for its retry.
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3595, session: "live")], from: .claudeCode)
+        held.release()
+        await controller.settle()
+        let reads = await source.promptReads.filter { $0.starts.contains(first) }.map(\.starts)
+        // The first read, the second prompt's, and the retry, which competes with the second prompt for lines.
+        #expect(reads.count == 3)
+        #expect(reads.filter { $0 == [first] }.count == 1)
+        #expect(controller.prompt(for: promptKey("live", 3590)) == AgentWords(text: "Run the tests"))
+        #expect(controller.prompt(for: promptKey("live", 3595)) == AgentWords(text: "Only the fast ones"))
     }
 
     @Test func closingDropsPromptsAndCalls() async {
@@ -667,7 +749,7 @@ struct ControlRoomControllerTests {
         let reader = ControlRoomReader(source: source, sleep: { _ in })
         let chat = FeedChat(sessionID: "live", agent: .claudeCode, project: "Workdeck", account: nil)
         reader.readPrompts([promptKey("live", 0)], of: chat, events: turn("live", at: 0))
-        reader.readCall("b", key: key("live", 5), of: chat)
+        reader.readCalls([key("live", 5): "b"], of: chat)
         await reader.settle()
         #expect(reader.prompts[promptKey("live", 0)] == AgentWords(text: "Secret prompt"))
         #expect(reader.calls[key("live", 5)] == .command("echo secret"))

@@ -77,6 +77,37 @@ import Foundation
         #expect(PendingCallReader.codexCall(in: url, id: "c3") == .command("tools.exec_command({cmd: \"ls\"})"))
     }
 
+    @Test func severalClaudeCallsInOneScan() throws {
+        let url = try write([
+            assistant([toolUse("toolu_1", "Bash", ["command": "make test"])]),
+            // Calls made together share a line.
+            assistant([toolUse("toolu_2", "Bash", ["command": "swift build"]), toolUse("toolu_3", "Read", ["file_path": "/tmp/x"])]),
+        ])
+        let calls = PendingCallReader.claudeCalls(in: url, ids: ["toolu_1", "toolu_2", "toolu_3", "toolu_4"])
+        #expect(calls == ["toolu_1": .command("make test"), "toolu_2": .command("swift build")])
+    }
+
+    @Test func severalCodexCallsInOneScan() throws {
+        func item(_ payload: [String: Any]) -> String {
+            json(["type": "response_item", "timestamp": "2026-12-15T10:00:00.000Z", "payload": payload])
+        }
+        let url = try write([
+            item(["type": "function_call", "name": "exec_command", "call_id": "call_1", "arguments": json(["cmd": "ls -la"])]),
+            item(["type": "local_shell_call", "call_id": "call_2", "action": ["type": "exec", "command": ["git", "status"]]]),
+        ])
+        let calls = PendingCallReader.codexCalls(in: url, ids: ["call_1", "call_2", "call_9"])
+        #expect(calls == ["call_1": .command("ls -la"), "call_2": .command("git status")])
+    }
+
+    @Test func anIDsNewestLineWins() throws {
+        let url = try write([
+            assistant([toolUse("toolu_1", "Bash", ["command": "older"])]),
+            assistant([toolUse("toolu_1", "Bash", ["command": "newer"])]),
+            assistant([toolUse("toolu_2", "Bash", ["command": "other"])]),
+        ])
+        #expect(PendingCallReader.claudeCalls(in: url, ids: ["toolu_1", "toolu_2"]) == ["toolu_1": .command("newer"), "toolu_2": .command("other")])
+    }
+
     @Test func aLongerIDDoesNotMatchAShorterOne() throws {
         let url = try write([assistant([toolUse("toolu_12", "Bash", ["command": "make test"])])])
         #expect(PendingCallReader.claudeCall(in: url, id: "toolu_1") == nil)
