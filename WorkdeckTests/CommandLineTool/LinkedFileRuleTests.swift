@@ -126,6 +126,20 @@ struct LinkedFileRuleTests {
         #expect(refusal(".claude-x/settings.json") == protected("~/.claude-x", "~/Documents"))
     }
 
+    /// `~/Documents` may itself be a link (to a folder of the home folder): another spelling of it is still refused.
+    @Test func aProtectedFolderThatIsALinkIsRefusedByAnotherSpelling() throws {
+        try file("real/settings.json")
+        try link("Documents", to: home.appending(path: "real").path)
+        try link(".claude/settings.json", to: home.appending(path: "Document\u{17F}/settings.json").path)
+        #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
+    }
+
+    @Test func aRelativeTargetByAnotherSpellingIsRefused() throws {
+        try file("Documents/settings.json")
+        try link(".claude/settings.json", to: "../Document\u{17F}/settings.json")
+        #expect(refusal(".claude/settings.json") == protected("~/.claude/settings.json", "~/Documents"))
+    }
+
     @Test(arguments: [
         ("DOCUMENT\u{17F}", "Documents"),
         ("dOcUmEnT\u{17F}", "Documents"),

@@ -192,10 +192,10 @@ struct EffectRunnerTests {
         var state = await loadedState()
         link.answer = .failure(.failed(AppLink.unknownRequest))
         await perform(.loadLid, &state)
-        #expect(state.data.lid == .unreachable(CLISettings.olderApp))
+        #expect(state.data.lid == .unreachable(AppLinkError.olderApp))
         await perform(.setLid(true), &state)
-        #expect(state.message == StyledLine(CLISettings.olderApp, .error))
-        #expect(state.data.lid == .unreachable(CLISettings.olderApp))
+        #expect(state.message == StyledLine(AppLinkError.olderApp, .error))
+        #expect(state.data.lid == .unreachable(AppLinkError.olderApp))
     }
 
     /// `/settings` only asks the app (started first when needed): no chat scan, the other data stays.
@@ -1191,7 +1191,7 @@ struct EffectRunnerTests {
         // An older app does not know the request.
         link.answer = .failure(.failed(AppLink.unknownRequest))
         await perform(.setDefaultAccount(project: "-project", account: "work"), &state)
-        #expect(state.message == StyledLine(CLISettings.olderApp, .error))
+        #expect(state.message == StyledLine(AppLinkError.olderApp, .error))
     }
 
     /// While the app is started for a settings request, the view says so over the request's notice (settings spec

@@ -221,7 +221,7 @@ struct SettingsScreenTests {
         #expect(text(F.settingsState(.unreachable(AppLinkError.appDidNotStart.message)), width: 120) == [
             " Settings", " Workdeck didn't start on this Mac. Start it there, then try again.", " esc back",
         ])
-        let older = text(F.settingsState(.unreachable(CLISettings.olderApp)), width: 60)
+        let older = text(F.settingsState(.unreachable(AppLinkError.olderApp)), width: 60)
         #expect(older.count > 3)
         #expect(older.allSatisfy { CLIText.displayWidth($0) < 60 })
         #expect(older.last == " esc back")

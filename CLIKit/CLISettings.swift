@@ -15,9 +15,6 @@ nonisolated enum SettingsLoad: Equatable, Sendable {
 /// The settings requests `/settings` sends over the app link (settings spec §6.2). Each starts the app first when it
 /// is not running (§5.7), as the tmux path does.
 nonisolated enum CLISettings {
-    /// A running app that answers a new request with `Unknown request.` is older than the command (§5.7).
-    static let olderApp = AppLinkError.olderApp
-
     /// The settings an answer carries; one without them is unreadable.
     static func load(_ result: Result<AppLinkResponse, AppLinkError>) -> SettingsLoad {
         switch result {

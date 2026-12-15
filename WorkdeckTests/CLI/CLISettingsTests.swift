@@ -38,9 +38,9 @@ struct CLISettingsTests {
 
     @Test func anOlderAppSaysRestart() async {
         link.answer = .failure(.failed("Unknown request."))
-        #expect(await link.settingsReport() == .unreachable(CLISettings.olderApp))
-        #expect(await link.set(.fetchUsage, to: .bool(false)) == (.unreachable(CLISettings.olderApp), nil))
-        #expect(CLISettings.olderApp == "This Workdeck is older than the workdeck command. Restart Workdeck, then try again.")
+        #expect(await link.settingsReport() == .unreachable(AppLinkError.olderApp))
+        #expect(await link.set(.fetchUsage, to: .bool(false)) == (.unreachable(AppLinkError.olderApp), nil))
+        #expect(AppLinkError.olderApp == "This Workdeck is older than the workdeck command. Restart Workdeck, then try again.")
     }
 
     @Test func anAnswerWithoutSettingsIsUnreadable() async {
@@ -93,7 +93,7 @@ struct CLISettingsTests {
         link.answer = .failure(.failed("settings.json is not valid JSON."))
         #expect(await link.review(.statusLine, .connect) == .failed("settings.json is not valid JSON."))
         link.answer = .failure(.failed("Unknown request."))
-        #expect(await link.review(.statusLine, .connect) == .failed(CLISettings.olderApp))
+        #expect(await link.review(.statusLine, .connect) == .failed(AppLinkError.olderApp))
         link.answer = .success(AppLinkResponse())
         #expect(await link.review(.statusLine, .connect) == .failed("Workdeck's answer was unreadable."))
         link.ensured = .failure(.appDidNotStart)
@@ -139,7 +139,7 @@ struct CLISettingsTests {
         #expect(await link.addAccount("team") == AccountChange(settings: .report(report), refusal: "Not now."))
         link.respond = nil
         link.answer = .failure(.failed("Unknown request."))
-        #expect(await link.removeAccount("dev") == AccountChange(settings: .unreachable(CLISettings.olderApp)))
+        #expect(await link.removeAccount("dev") == AccountChange(settings: .unreachable(AppLinkError.olderApp)))
         link.ensured = .failure(.appDidNotStart)
         let sent = link.calls.count
         #expect(await link.addAccount("team") == AccountChange(settings: .unreachable(AppLinkError.appDidNotStart.message)))
