@@ -72,35 +72,86 @@ struct ControlRoomViewsTests {
         // Hosted, seven lines show six and "Show more" under them, once the bubble measured itself.
         let sixLines = await ControlRoomHosting.fittingHeight(ControlRoomWordsText(plain: lines(6), isExpanded: false))
         let seven = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: lines(7))) { $0 > sixLines + 8 }
-        #expect(seven > sixLines + 8)
+        #expect(seven > sixLines + 8, "the bubble did not measure within 5 s")
+    }
+
+    private func view(at offset: CGFloat, height: CGFloat, bottom: Bool = false) -> ControlRoomScrollEdges {
+        ControlRoomScrollEdges(top: offset <= 0, bottom: bottom, offset: offset, contentHeight: height)
     }
 
     @Test func theFeedFollowsTheBottomOnlyWhenAtIt() {
-        func edges(bottom: Bool, height: CGFloat) -> ControlRoomScrollEdges {
-            ControlRoomScrollEdges(top: false, bottom: bottom, contentHeight: height)
-        }
         var follow = ControlRoomScrollFollow()
         /// Whether the view scrolls after this geometry.
         func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
             follow.take(new)
         }
-        #expect(!scrolls(edges(bottom: true, height: 800)))
+        #expect(!scrolls(view(at: 200, height: 800, bottom: true)))
         // A row grew in place at the bottom (its words arrived): scroll on.
-        #expect(scrolls(edges(bottom: false, height: 900)))
-        // On the way down, a tick short of the bottom with the same height is not the user scrolling up.
-        #expect(!scrolls(edges(bottom: false, height: 900)))
+        #expect(scrolls(view(at: 200, height: 900)))
+        // On the way down, a tick short of the bottom.
+        #expect(!scrolls(view(at: 250, height: 900)))
         #expect(follow.isFollowing)
         // The next growth still follows.
-        #expect(scrolls(edges(bottom: false, height: 1000)))
-        #expect(!scrolls(edges(bottom: true, height: 1000)))
-        // The user scrolls up: off the bottom, nothing grew.
-        #expect(!scrolls(edges(bottom: false, height: 1000)))
+        #expect(scrolls(view(at: 250, height: 1000)))
+        #expect(!scrolls(view(at: 300, height: 1000, bottom: true)))
+        // The user wheels up and lets go off the bottom.
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 100, height: 1000)))
+        follow.userScrolling(false)
         #expect(!follow.isFollowing)
         // Growth now leaves the view where the user put it.
-        #expect(!scrolls(edges(bottom: false, height: 1100)))
+        #expect(!scrolls(view(at: 100, height: 1100)))
         // Back at the bottom by hand: following again.
-        #expect(!scrolls(edges(bottom: true, height: 1100)))
-        #expect(scrolls(edges(bottom: false, height: 1200)))
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 400, height: 1100, bottom: true)))
+        follow.userScrolling(false)
+        #expect(follow.isFollowing)
+        #expect(scrolls(view(at: 400, height: 1200)))
+    }
+
+    @Test func aDragDuringAFollowStopsFollowing() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        #expect(scrolls(view(at: 200, height: 900)))
+        // The user grabs the feed before the scroll lands; growth meanwhile waits for them.
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 220, height: 1000)))
+        follow.userScrolling(false)
+        #expect(!follow.isFollowing)
+        #expect(!scrolls(view(at: 220, height: 1100)))
+    }
+
+    @Test func aShrinkOffTheBottomKeepsFollowing() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        #expect(scrolls(view(at: 200, height: 900)))
+        // Words folded away ("Show less") while the scroll was on its way: the content shrank, nobody scrolled.
+        #expect(!scrolls(view(at: 150, height: 850)))
+        #expect(follow.isFollowing)
+        #expect(scrolls(view(at: 150, height: 950)))
+    }
+
+    @Test func aFollowThatNeverLandsCannotPinTheView() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        #expect(scrolls(view(at: 200, height: 900)))
+        // The scroll to the bottom did nothing; ticks come and go.
+        #expect(!scrolls(view(at: 200, height: 900)))
+        #expect(!scrolls(view(at: 200, height: 900)))
+        // The user drags the scroll bar up, which may come without a scroll phase: nothing is left waiting to land
+        // that would take it for Workdeck's own scroll.
+        #expect(!scrolls(view(at: 50, height: 900)))
+        #expect(!follow.isFollowing)
+        #expect(!scrolls(view(at: 50, height: 1000)))
     }
 
     @Test func aJumpToTheBottomForgetsTheOldFeed() {
@@ -108,14 +159,15 @@ struct ControlRoomViewsTests {
         func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
             follow.take(new)
         }
-        _ = follow.take(ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 2000))
-        _ = follow.take(ControlRoomScrollEdges(top: true, bottom: false, contentHeight: 2000))
+        _ = follow.take(view(at: 1200, height: 2000, bottom: true))
+        follow.userScrolling(true)
+        _ = follow.take(view(at: 0, height: 2000))
+        follow.userScrolling(false)
         #expect(!follow.isFollowing)
         // Another chat: its feed is shorter than the old one, and still followed down.
         follow.jumpToBottom()
         #expect(follow.isFollowing && follow.edges.contentHeight == 0)
-        #expect(scrolls(ControlRoomScrollEdges(top: true, bottom: false, contentHeight: 900)))
-        #expect(!scrolls(ControlRoomScrollEdges(top: true, bottom: false, contentHeight: 900)))
+        #expect(scrolls(view(at: 0, height: 900)))
         #expect(follow.isFollowing)
     }
 

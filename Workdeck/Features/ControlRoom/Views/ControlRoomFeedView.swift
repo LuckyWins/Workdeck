@@ -35,48 +35,57 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Where the feed's scroll view stands.
+/// Where the feed's scroll view stands: at its top, at its bottom, how far down it shows (`offset`, the visible top in
+/// content points) and how tall the content is.
 nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
     var top: Bool
     var bottom: Bool
+    var offset: CGFloat = 0
     var contentHeight: CGFloat
 }
 
 /// Keeps the feed on its bottom (spec §5: the view follows the bottom unless scrolled up). Pure: the view hands it
-/// each new geometry and scrolls when it says so.
+/// each new geometry and each change of whether the user is scrolling, and scrolls when it says so.
+///
+/// Only the user stops the following: a scroll of theirs (a drag, a wheel, its deceleration) that ends off the bottom.
+/// Content that grows or shrinks never does. Inputs that may come without a scroll phase (the scroll bar, the
+/// keyboard) still show as the view moving up over content of the same height, which nothing of Workdeck's does:
+/// its own scrolls go down. No state waits for a scroll to land, so a scroll that never lands leaves nothing behind.
 nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     private(set) var edges = ControlRoomScrollEdges(top: false, bottom: true, contentHeight: 0)
-    /// Growth keeps the view on the bottom: it showed the bottom last, or is on its way there.
+    /// Growth keeps the view on the bottom.
     private(set) var isFollowing = true
-    /// A scroll to the bottom was asked and has not landed: a tick short of the bottom on the way is not the user
-    /// scrolling up.
-    private(set) var isScrolling = false
+    /// The user is moving the feed; growth waits until they let go.
+    private(set) var isUserScrolling = false
 
-    /// Takes the scroll view's new geometry; `true` when the view is to scroll to its bottom. Content that grew while
-    /// following (a new row, or words arriving in a row already drawn) scrolls on; moving off the bottom with nothing
-    /// grown is the user scrolling up, and growth then leaves the view where it is.
+    /// Takes the scroll view's new geometry; `true` when the view is to scroll to its bottom.
     mutating func take(_ new: ControlRoomScrollEdges) -> Bool {
         defer { edges = new }
         if new.bottom {
             isFollowing = true
-            isScrolling = false
             return false
         }
-        guard isFollowing else { return false }
-        if new.contentHeight > edges.contentHeight {
-            isScrolling = true
-            return true
-        }
-        if !isScrolling {
+        if new.contentHeight == edges.contentHeight, new.offset < edges.offset - 1 {
             isFollowing = false
+            return false
         }
-        return false
+        return isFollowing && !isUserScrolling && new.contentHeight > edges.contentHeight
+    }
+
+    /// The scroll phase changed: `isScrolling` while the user drags, wheels or the scroll decelerates. A scroll of
+    /// theirs that ends off the bottom stops the following; one that ends on it resumes it.
+    mutating func userScrolling(_ isScrolling: Bool) {
+        if isScrolling {
+            isUserScrolling = true
+        } else if isUserScrolling {
+            isUserScrolling = false
+            isFollowing = edges.bottom
+        }
     }
 
     /// The feed jumps to its bottom (another chat or filter): what was measured before is another feed's.
     mutating func jumpToBottom() {
         self = ControlRoomScrollFollow()
-        isScrolling = true
     }
 }
 
@@ -128,12 +137,16 @@ struct ControlRoomFeedView: View {
             ControlRoomScrollEdges(
                 top: geometry.visibleRect.minY <= Self.edgeSlack,
                 bottom: geometry.visibleRect.maxY >= geometry.contentSize.height - Self.edgeSlack,
+                offset: geometry.visibleRect.minY,
                 contentHeight: geometry.contentSize.height
             )
         } action: { _, new in
             if follow.take(new) {
                 position.scrollTo(edge: .bottom)
             }
+        }
+        .onScrollPhaseChange { _, phase in
+            follow.userScrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
         }
         .onChange(of: controller.filter) {
             follow.jumpToBottom()
