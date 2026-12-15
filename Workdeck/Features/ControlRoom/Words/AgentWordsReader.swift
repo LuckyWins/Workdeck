@@ -11,21 +11,43 @@ nonisolated enum AgentWordsReader {
         TranscriptLocator.claudeTranscript(sessionID: sessionID, projectsDirectory: configDirectory.appending(path: "projects"))
     }
 
-    /// `<sessions>/YYYY/MM/DD/rollout-<timestamp>-<sessionID>.jsonl`, newest day first.
+    /// The newest day folders searched; a miss walks all of them, so callers cache misses.
+    static let codexDayFolderLimit = 30
+
+    /// `<sessions>/YYYY/MM/DD/rollout-<YYYY-MM-DDTHH-MM-SS>-<sessionID>.jsonl`, newest day first, at most
+    /// `codexDayFolderLimit` day folders. Callers cache a miss rather than searching again at once.
     static func codexSessionFile(sessionID: String, sessionsDirectory: URL) -> URL? {
         guard TranscriptLocator.isSafe(sessionID) else { return nil }
-        let suffix = "-\(sessionID).jsonl"
+        var visited = 0
         for year in children(of: sessionsDirectory) {
             for month in children(of: year) {
                 for day in children(of: month) {
+                    guard visited < codexDayFolderLimit else { return nil }
+                    visited += 1
                     let files = (try? FileManager.default.contentsOfDirectory(at: day, includingPropertiesForKeys: nil)) ?? []
-                    if let match = files.first(where: { $0.lastPathComponent.hasPrefix("rollout-") && $0.lastPathComponent.hasSuffix(suffix) }) {
+                    if let match = files.first(where: { isRollout($0.lastPathComponent, sessionID: sessionID) }) {
                         return match
                     }
                 }
             }
         }
         return nil
+    }
+
+    /// The part after `rollout-` and the 19-character timestamp plus its dash must be exactly the ID.
+    static func isRollout(_ name: String, sessionID: String) -> Bool {
+        guard name.hasPrefix("rollout-") else { return false }
+        return name.dropFirst("rollout-".count).dropFirst(20) == "\(sessionID).jsonl"
+    }
+
+    /// A raw-byte check before any decoding, so user lines are never parsed. It may keep a line that is not an assistant
+    /// line; it never drops one that is.
+    static func mightBeClaudeAssistant(_ line: Data) -> Bool {
+        line.range(of: Data(#""type":"assistant""#.utf8)) != nil || line.range(of: Data(#""type": "assistant""#.utf8)) != nil
+    }
+
+    static func mightBeCodexAnswer(_ line: Data) -> Bool {
+        line.range(of: Data(#""assistant""#.utf8)) != nil || line.range(of: Data("task_complete".utf8)) != nil
     }
 
     private static func children(of url: URL) -> [URL] {
@@ -100,7 +122,8 @@ nonisolated enum AgentWordsReader {
     }
 
     private static func claudeEntry(_ line: Data, _ formatters: Formatters) -> Entry? {
-        guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+        guard mightBeClaudeAssistant(line),
+              let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               root["type"] as? String == "assistant",
               let time = (root["timestamp"] as? String).flatMap(formatters.date),
               let message = root["message"] as? [String: Any],
@@ -112,7 +135,8 @@ nonisolated enum AgentWordsReader {
     }
 
     private static func codexEntry(_ line: Data, _ formatters: Formatters) -> Entry? {
-        guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+        guard mightBeCodexAnswer(line),
+              let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
               let kind = root["type"] as? String,
               let time = (root["timestamp"] as? String).flatMap(formatters.date),
               let payload = root["payload"] as? [String: Any]

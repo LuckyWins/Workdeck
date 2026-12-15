@@ -4,7 +4,7 @@ import Foundation
 nonisolated enum TranscriptLocator {
     /// An ID that is one path component, so it cannot point outside the folder it is looked up in.
     static func isSafe(_ sessionID: String) -> Bool {
-        !sessionID.isEmpty && sessionID.allSatisfy { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }
+        !sessionID.isEmpty && sessionID.unicodeScalars.allSatisfy { $0.isASCII && ($0.properties.isAlphabetic || ("0"..."9").contains($0) || $0 == "-" || $0 == "_") }
     }
 
     static func claudeTranscript(sessionID: String, projectsDirectory: URL) -> URL? {

@@ -118,6 +118,38 @@ import Foundation
         #expect(AgentWordsReader.codexSessionFile(sessionID: "other", sessionsDirectory: root) == nil)
     }
 
+    @Test func codexNamesMatchTheWholeID() {
+        #expect(AgentWordsReader.isRollout("rollout-2026-12-15T10-00-00-aaaa-bbbb.jsonl", sessionID: "aaaa-bbbb"))
+        #expect(!AgentWordsReader.isRollout("rollout-2026-12-15T10-00-00-aaaa-bbbb.jsonl", sessionID: "bbbb"))
+    }
+
+    @Test func codexSearchStopsAtTheNewestDays() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "codex-\(UUID().uuidString)")
+        for day in 1...31 {
+            let folder = root.appending(path: "2026/10/\(String(format: "%02d", day))")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let name = "rollout-2026-10-\(String(format: "%02d", day))T10-00-00-id\(day).jsonl"
+            try "".write(to: folder.appending(path: name), atomically: true, encoding: .utf8)
+        }
+        #expect(AgentWordsReader.codexSessionFile(sessionID: "id31", sessionsDirectory: root) != nil)
+        #expect(AgentWordsReader.codexSessionFile(sessionID: "id2", sessionsDirectory: root) != nil)
+        #expect(AgentWordsReader.codexSessionFile(sessionID: "id1", sessionsDirectory: root) == nil)
+    }
+
+    @Test func userLinesAreNeverDecoded() {
+        let user = Data(#"{"type":"user","message":{"content":"my prompt"}}"#.utf8)
+        #expect(!AgentWordsReader.mightBeClaudeAssistant(user))
+        #expect(AgentWordsReader.mightBeClaudeAssistant(Data(assistant(1, blocks: [text("x")]).utf8)))
+        let codexUser = Data(#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#.utf8)
+        #expect(!AgentWordsReader.mightBeCodexAnswer(codexUser))
+        #expect(AgentWordsReader.mightBeCodexAnswer(Data(#"{"payload":{"type":"task_complete"}}"#.utf8)))
+    }
+
+    @Test func idsOutsideASCIIAreUnsafe() {
+        #expect(!TranscriptLocator.isSafe("абв"))
+        #expect(TranscriptLocator.isSafe("abc-12_x"))
+    }
+
     @Test func wordsStayOutOfDescriptions() {
         let words = AgentWords(text: "secret plan")
         #expect(!String(describing: words).contains("secret"))
