@@ -79,7 +79,35 @@ struct CLITerminalAnimationTests {
                                                    calendar: Scene.calendar), "\(phase)")
         }
 
-        // Chats, with orbit-app's chat selected.
+        // `/`: Home with the command menu open, /chats highlighted, every command drawn.
+        let menu = try #require(Scene.viewState("menu"))
+        #expect(menu.screen == .home)
+        #expect(menu.commandMenu == "")
+        #expect(CommandMenu.matches("")[menu.commandSelection].name == "/chats")
+        let menuLines = parts(Scene.screen(at: try frame("menu"))).view
+        #expect(CommandMenu.lines(typed: "", selected: menu.commandSelection).allSatisfy { menuLines.contains($0) })
+
+        // ⏎: Chats, on its first chat.
+        let opened = try #require(Scene.viewState("chats"))
+        #expect(opened.screen == .chats)
+        #expect(opened.commandMenu == nil)
+        guard case .chat = ChatsScreen.rows(opened, now: Scene.now)[opened.selection] else {
+            Issue.record("Chats does not open on a chat")
+            return
+        }
+
+        // ↓: orbit-app's project header, its name drawn as selected.
+        let header = try #require(Scene.viewState("header"))
+        #expect(header.screen == .chats)
+        guard case .header(let group, _) = ChatsScreen.rows(header, now: Scene.now)[header.selection] else {
+            Issue.record("the selected row is not a project header")
+            return
+        }
+        #expect(group.title == "orbit-app")
+        let headerLines = parts(Scene.screen(at: try frame("header"))).view
+        #expect(headerLines.line(containing: "▍ orbit-app")?.role(of: "orbit-app") == .selected)
+
+        // ↓: Chats, with orbit-app's chat selected.
         let chats = try #require(Scene.viewState("chat"))
         #expect(chats.screen == .chats)
         let rows = ChatsScreen.rows(chats, now: Scene.now)
@@ -155,15 +183,27 @@ struct CLITerminalAnimationTests {
         }
     }
 
+    /// No frame shows anything that depends on the time zone today: the limits' resets are under a day away and drawn
+    /// as durations (`↺ 1h 20m`), chat ages are durations, and Codex's block, whose week reset is a weekday and a time,
+    /// is not in the data. So this pins only that every beat is drawn with a UTC calendar; the system's own time zone
+    /// is varied by running the suite with `TEST_RUNNER_TZ` (no global state is changed here). A frame that comes to
+    /// show a date or a clock time should also be checked against a far-off calendar here.
     @Test func theSceneUsesItsOwnCalendar() throws {
         #expect(Scene.calendar.timeZone == TimeZone(identifier: "UTC"))
         var utc = Calendar(identifier: .gregorian)
         utc.timeZone = try #require(TimeZone(identifier: "UTC"))
+
         let (shell, view) = parts(Scene.screen(at: try frame("home")))
         #expect(view == InteractiveModel.lines(
             opened(Scene.data(afterReconnect: false)), width: Scene.columns, height: Scene.rows - shell.count,
             now: Scene.now, calendar: utc
         ))
+        for phase in Scene.phases.map(\.name) {
+            guard let state = Scene.viewState(phase) else { continue }
+            let view = parts(Scene.screen(at: try frame(phase))).view
+            #expect(view == InteractiveModel.lines(state, width: Scene.columns, height: state.viewHeight, now: Scene.now,
+                                                   calendar: utc), "\(phase)")
+        }
     }
 
     @Test func noFrameShowsThisMac() {
