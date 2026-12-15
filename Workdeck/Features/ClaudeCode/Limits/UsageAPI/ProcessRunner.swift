@@ -34,9 +34,10 @@ nonisolated struct SystemProcessRunner: ProcessRunning {
             Self.stop(process, exited: exited)
             return ProcessResult(exitCode: process.isRunning ? -1 : process.terminationStatus, stdout: Data(), timedOut: true)
         }
-        // EOF follows exit unless a grandchild still holds the pipe; do not wait for it forever. The caller's own
-        // budget bounds the wait, which also leaves room for a slow reader thread on a loaded machine.
-        guard let data = reader.wait(until: .now() + timeout) else {
+        // EOF follows exit unless a grandchild still holds the pipe; do not wait for it forever. 5 s leaves room for
+        // a slow reader thread on a loaded machine and bounds a grandchild that keeps the pipe open, so a run takes
+        // at most `timeout` plus 5 s however long the caller's budget is.
+        guard let data = reader.wait(until: .now() + min(timeout, 5)) else {
             return ProcessResult(exitCode: process.terminationStatus, stdout: Data(), timedOut: true)
         }
         return ProcessResult(exitCode: process.terminationStatus, stdout: data, timedOut: false)

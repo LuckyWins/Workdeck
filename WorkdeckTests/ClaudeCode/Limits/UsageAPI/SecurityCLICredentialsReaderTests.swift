@@ -86,6 +86,17 @@ struct SystemProcessRunnerTests {
         #expect(Date().timeIntervalSince(start) < 20)
     }
 
+    /// A grandchild that keeps stdout open after the child exited is not waited for: the run returns as it does
+    /// when the output never ends (`timedOut`, no output), long before the grandchild's sleep ends.
+    @Test(.timeLimit(.minutes(1)))
+    func aGrandchildHoldingThePipeIsNotWaitedFor() {
+        let start = Date()
+        let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "(sleep 30) & printf hi"], timeout: 30)
+        #expect(result.timedOut)
+        #expect(result.stdout.isEmpty)
+        #expect(Date().timeIntervalSince(start) < 20)
+    }
+
     @Test func missingExecutableFails() {
         let result = SystemProcessRunner().run(URL(filePath: "/nonexistent/tool"), arguments: [], timeout: 1)
         #expect(result.exitCode == -1)
