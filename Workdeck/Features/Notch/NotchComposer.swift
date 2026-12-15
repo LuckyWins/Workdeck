@@ -40,6 +40,8 @@ final class NotchComposer {
     @ObservationIgnored var onSuspendedAlert: (() -> Void)?
     /// A click on the update alert: open Release Notes on that version (in-app updates spec §2.3).
     @ObservationIgnored var onOpenReleaseNotes: ((String) -> Void)?
+    /// Every alert as it comes, with its time: Control Room keeps the limit alerts for its feed (control room spec §5).
+    @ObservationIgnored var onAlert: ((LimitsAlert, Date) -> Void)?
     /// A recap card waits for Got it: the notch stays up whatever the mode.
     @ObservationIgnored var recapKeepsVisible = false
     /// The quick notes panel is open where the notch is: the notch hides and alerts wait (quick notes spec §3).
@@ -169,6 +171,12 @@ final class NotchComposer {
         // Session alerts are logged by their policy; the presenter decides whether anything shows.
         for alert in alerts where LimitsText.alertProject(alert) == nil {
             WorkdeckLog.alerts.notice("\(LimitsText.alertTitle(alert, showsAccount: true), privacy: .public), alert")
+        }
+        if let onAlert {
+            let now = clock()
+            for alert in alerts {
+                onAlert(alert, now)
+            }
         }
         guard !isSuspended else {
             suspendedAlerts += alerts

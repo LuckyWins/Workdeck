@@ -100,6 +100,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         composer: notch
     )
 
+    /// Control Room: every live chat and what its agent did and said (control room spec). One for the app's life; it
+    /// reads only while its window is open.
+    private(set) lazy var controlRoom: ControlRoomController = {
+        let claudeStore = claudeCode.sessions.store
+        let codexStore = codex.sessions.store
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return ControlRoomController(
+            claudeSessions: { claudeStore.sessions + claudeStore.blankSessions },
+            codexSessions: { codexStore.sessions + codexStore.blankSessions },
+            historyDirectories: [
+                .claudeCode: [claudeStore.directory, ClaudeSessionStore.archiveDirectory(for: claudeStore.directory)],
+                .codex: [codexStore.directory, ClaudeSessionStore.archiveDirectory(for: codexStore.directory)],
+            ],
+            words: TranscriptWordsSource(
+                configDirectory: TranscriptWordsSource.instanceDirectory(home: home),
+                codexSessions: CodexSessionFiles.root(home: home)
+            ),
+            tmux: workdeckTmux,
+            activateClaude: { [unowned self] in claudeCode.sessions.activateSession(id: $0) },
+            activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) }
+        )
+    }()
+
     /// The weekly recap and Statistics across agents (Codex recap spec §5).
     private(set) lazy var recap = RecapController(
         composer: notch,
@@ -291,6 +314,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         claudeCode.limits.onAccountChanged = { [unowned self] skipped in Task { await instances.refreshAccounts(skipping: skipped) } }
         Task { await instances.refreshAccounts() }
         claudeCode.setInstances(instances.instances)
+        // Before the stores' first read: the interrupts they add are in no file.
+        let controlRoom = self.controlRoom
+        claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
+        codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
+        notch.onAlert = { controlRoom.noteAlert($0, at: $1) }
         claudeCode.start()
         codex.start()
         recap.start()

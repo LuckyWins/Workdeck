@@ -263,6 +263,30 @@ struct NotchComposerTests {
         #expect(presenter.flashes == [[.sessionNeedsYou(project: "a")]])
     }
 
+    @Test func alertsReachTheListenerOnceWhenTheyCome() {
+        let composer = makeComposer()
+        add(part(.claudeCode), to: composer)
+        var heard: [(LimitsAlert, Date)] = []
+        composer.onAlert = { heard.append(($0, $1)) }
+        composer.refresh(alerts: [.sessionNeedsYou(project: "a")])
+        composer.setSuspended(true)
+        composer.flash([.updateAvailable(version: "9.9")])
+        composer.setSuspended(false)
+        #expect(heard.map(\.0) == [.sessionNeedsYou(project: "a"), .updateAvailable(version: "9.9")])
+        #expect(heard.allSatisfy { $0.1 == fixedNow })
+    }
+
+    @Test func theDemosDroppedAlertsReachNoListener() {
+        let composer = makeComposer()
+        var demo = part(.claudeCode)
+        demo.isDemo = true
+        add(demo, to: composer)
+        var heard = 0
+        composer.onAlert = { _, _ in heard += 1 }
+        composer.refresh(alerts: [.sessionNeedsYou(project: "a")])
+        #expect(heard == 0)
+    }
+
     @Test func suspendingHidesTheNotchAndHoldsAlerts() throws {
         let composer = makeComposer()
         add(part(.claudeCode, sessions: [session("a", at: 0)]), to: composer)

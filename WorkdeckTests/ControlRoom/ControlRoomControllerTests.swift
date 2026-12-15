@@ -1,0 +1,500 @@
+import Foundation
+import Observation
+import Testing
+@testable import Workdeck
+
+/// The two stores' sessions, observed as the stores' are.
+@MainActor
+@Observable
+final class FakeLiveSessions {
+    var claude: [ClaudeSession] = []
+    var codex: [ClaudeSession] = []
+}
+
+/// Answers words by turn end, from a given attempt on, and records every call.
+actor FakeWordsSource: AgentWordsSource {
+    struct Call: Equatable, Sendable {
+        let sessionID: String
+        let turnEnds: [Date]
+    }
+
+    private(set) var calls: [Call] = []
+    private(set) var titleCalls: [String] = []
+    private var scripted: [Date: (words: AgentWords, fromAttempt: Int)] = [:]
+    private var attempts: [Date: Int] = [:]
+    private var titles: [String: String] = [:]
+
+    /// `text` is the answer for `end` from the `fromAttempt`-th call that asks for it on.
+    func script(_ text: String, at end: Date, fromAttempt: Int = 1) {
+        scripted[end] = (AgentWords(text: text), fromAttempt)
+    }
+
+    func setTitle(_ title: String, for sessionID: String) {
+        titles[sessionID] = title
+    }
+
+    func calls(asking end: Date) -> Int {
+        calls.filter { $0.turnEnds.contains(end) }.count
+    }
+
+    func words(for chat: FeedChat, turnEnds: [Date]) async -> [Date: AgentWords] {
+        calls.append(Call(sessionID: chat.sessionID, turnEnds: turnEnds.sorted()))
+        var result: [Date: AgentWords] = [:]
+        for end in Set(turnEnds) {
+            attempts[end, default: 0] += 1
+            if let answer = scripted[end], attempts[end, default: 0] >= answer.fromAttempt {
+                result[end] = answer.words
+            }
+        }
+        return result
+    }
+
+    func title(for chat: FeedChat) async -> String? {
+        titleCalls.append(chat.sessionID)
+        return titles[chat.sessionID]
+    }
+}
+
+@MainActor
+final class ActivatedSessions {
+    var claude: [String] = []
+    var codex: [String] = []
+}
+
+@MainActor
+struct ControlRoomControllerTests {
+    let root = makeTemporaryDirectory()
+    let lists = FakeLiveSessions()
+    let source = FakeWordsSource()
+    let tmux = FakeWorkdeckTmux()
+    let activated = ActivatedSessions()
+    /// The controller's now: an hour after `fixedNow`.
+    let now = fixedNow.addingTimeInterval(3600)
+
+    var claudeLive: URL { root.appending(path: "sessions") }
+    var claudeArchive: URL { ClaudeSessionStore.archiveDirectory(for: claudeLive) }
+    var codexLive: URL { root.appending(path: "sessions-codex") }
+    var codexArchive: URL { ClaudeSessionStore.archiveDirectory(for: codexLive) }
+
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private func makeController() -> ControlRoomController {
+        let lists = lists
+        let activated = activated
+        return ControlRoomController(
+            claudeSessions: { lists.claude },
+            codexSessions: { lists.codex },
+            historyDirectories: [.claudeCode: [claudeLive, claudeArchive], .codex: [codexLive, codexArchive]],
+            words: source,
+            tmux: tmux,
+            activateClaude: { activated.claude.append($0) },
+            activateCodex: { activated.codex.append($0) },
+            clock: { [now] in now },
+            calendar: calendar,
+            sleep: { _ in }
+        )
+    }
+
+    private func session(_ id: String, project: String = "Workdeck", agent: AgentKind = .claudeCode, last seconds: TimeInterval = 0, status: SessionStatus = .idle, blank: Bool = false) -> ClaudeSession {
+        var session = ClaudeSession(id: id, cwd: "/p/\(project)", status: status, since: fixedNow.addingTimeInterval(seconds), lastEventAt: fixedNow.addingTimeInterval(seconds))
+        session.agent = agent
+        session.isBlank = blank
+        return session
+    }
+
+    private func event(_ name: HookEventName, _ seconds: TimeInterval, session: String, project: String = "Workdeck", _ configure: (inout HookEvent) -> Void = { _ in }) -> HookEvent {
+        hookEvent(name, at: seconds, session: session) {
+            $0.cwd = "/p/\(project)"
+            configure(&$0)
+        }
+    }
+
+    /// A prompt, a step and a `Stop` `seconds` after `fixedNow`.
+    private func turn(_ session: String, at seconds: TimeInterval, project: String = "Workdeck") -> [HookEvent] {
+        [
+            event(.userPromptSubmit, seconds, session: session, project: project),
+            event(.preToolUse, seconds + 1, session: session, project: project) { $0.action = "Read a.swift"; $0.toolUseID = "\(session)-\(seconds)" },
+            event(.stop, seconds + 2, session: session, project: project),
+        ]
+    }
+
+    private func write(_ events: [HookEvent], to directory: URL) {
+        for event in events {
+            writeSessionEvent(event, to: directory)
+        }
+    }
+
+    private func key(_ session: String, _ seconds: TimeInterval) -> TurnKey {
+        TurnKey(sessionID: session, end: fixedNow.addingTimeInterval(seconds))
+    }
+
+    private func wordsKeys(_ items: [FeedItem]) -> [TurnKey] {
+        items.compactMap { if case let .words(_, key) = $0 { key } else { nil } }
+    }
+
+    private func count(_ items: [FeedItem], _ match: (FeedItem) -> Bool) -> Int {
+        items.filter(match).count
+    }
+
+    // MARK: History
+
+    @Test func openingLoadsHistoryFromLiveAndArchivedFiles() async {
+        write(turn("live", at: 0), to: claudeLive)
+        write(turn("old", at: -86_400), to: claudeArchive)
+        write(turn("cx", at: -600, project: "Api"), to: codexArchive)
+        write(turn("gone", at: -8 * 86_400), to: claudeArchive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(Set(wordsKeys(controller.items)) == [key("live", 2), key("old", -86_398), key("cx", -598)])
+        #expect(controller.live.map(\.id) == ["live"])
+        #expect(controller.ended.map(\.id) == ["cx", "old"])
+        #expect(controller.ended.first?.chat == FeedChat(sessionID: "cx", agent: .codex, project: "Api", account: nil))
+    }
+
+    @Test func anEventLoadedAndTappedShowsOnce() async {
+        let events = turn("live", at: 0)
+        write(events, to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        // The store re-reads the file from the start after a relaunch or when it is recreated.
+        controller.receive(events, from: .claudeCode)
+        controller.receive([events[2]], from: .claudeCode)
+        await controller.settle()
+
+        #expect(wordsKeys(controller.items) == [key("live", 2)])
+        #expect(count(controller.items) { if case .you = $0 { true } else { false } } == 1)
+        let steps = controller.items.compactMap { if case let .steps(_, steps, _) = $0 { steps } else { nil } }
+        #expect(steps.map(\.count) == [1])
+    }
+
+    @Test func tappedEventsDuringTheLoadShowOnce() async {
+        let events = turn("live", at: 0)
+        write(events, to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        controller.receive(events, from: .claudeCode)
+        await controller.settle()
+        #expect(wordsKeys(controller.items) == [key("live", 2)])
+        let steps = controller.items.compactMap { if case let .steps(_, steps, _) = $0 { steps } else { nil } }
+        #expect(steps.map(\.count) == [1])
+    }
+
+    @Test func aLateWrittenEarlierEventIsKept() async {
+        lists.claude = [session("live", last: 10)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive([event(.userPromptSubmit, 0, session: "live"), event(.stop, 10, session: "live")], from: .claudeCode)
+        // Async hooks finish out of order: this step's line comes after the Stop's.
+        controller.receive([event(.preToolUse, 5, session: "live") { $0.action = "Run the tests" }], from: .claudeCode)
+        await controller.settle()
+        let steps = controller.items.compactMap { if case let .steps(_, steps, _) = $0 { steps } else { nil } }
+        #expect(steps.flatMap { $0.map(\.summary) } == ["Run the tests"])
+    }
+
+    @Test func closingDropsWordsAndHistory() async {
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        await source.script("Done.", at: fixedNow.addingTimeInterval(2))
+        await source.setTitle("Fix the limiter", for: "live")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.words(for: key("live", 2)) == AgentWords(text: "Done."))
+        #expect(controller.live.first?.title == "Fix the limiter")
+
+        controller.isOpen = false
+        await controller.settle()
+        #expect(controller.words(for: key("live", 2)) == nil)
+        #expect(controller.items.isEmpty)
+        #expect(controller.live.isEmpty && controller.ended.isEmpty)
+    }
+
+    @Test func reportsWhenItOpensAndCloses() {
+        let controller = makeController()
+        var reported: [Bool] = []
+        controller.onOpenChange = { reported.append($0) }
+        controller.isOpen = true
+        controller.isOpen = true
+        controller.isOpen = false
+        #expect(reported == [true, false])
+    }
+
+    // MARK: Words
+
+    @Test func aStopReadsTheTurnsWords() async {
+        lists.claude = [session("live", last: 10)]
+        await source.script("All tests pass.", at: fixedNow.addingTimeInterval(10))
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive([event(.userPromptSubmit, 0, session: "live"), event(.stop, 10, session: "live")], from: .claudeCode)
+        await controller.settle()
+
+        #expect(controller.words(for: key("live", 10)) == AgentWords(text: "All tests pass."))
+        // The prompt bounds the turn, so an earlier turn's text is never taken for this one.
+        #expect(await source.calls == [.init(sessionID: "live", turnEnds: [fixedNow, fixedNow.addingTimeInterval(10)])])
+        #expect(controller.live.first?.preview == key("live", 10))
+    }
+
+    @Test func needsYouRetriesOnce() async {
+        lists.claude = [session("live", last: 3595, status: .waiting)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive([
+            event(.userPromptSubmit, 3590, session: "live"),
+            event(.notification, 3595, session: "live") { $0.notificationType = "permission_prompt" },
+        ], from: .claudeCode)
+        await controller.settle()
+
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(3595)) == 2)
+        #expect(controller.words(for: key("live", 3595)) == nil)
+    }
+
+    @Test func needsYouWordsArriveOnTheRetry() async {
+        lists.claude = [session("live", last: 3595, status: .waiting)]
+        await source.script("May I run the tests?", at: fixedNow.addingTimeInterval(3595), fromAttempt: 2)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive([
+            event(.userPromptSubmit, 3590, session: "live"),
+            event(.permissionRequest, 3595, session: "live"),
+        ], from: .claudeCode)
+        await controller.settle()
+
+        #expect(controller.words(for: key("live", 3595)) == AgentWords(text: "May I run the tests?"))
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(3595)) == 2)
+    }
+
+    @Test func aNeedsYouTakenByTheLoadIsRetriedToo() async {
+        let events = [
+            event(.userPromptSubmit, 3590, session: "live"),
+            event(.permissionRequest, 3595, session: "live"),
+        ]
+        write(events, to: claudeLive)
+        lists.claude = [session("live", last: 3595, status: .waiting)]
+        let controller = makeController()
+        controller.isOpen = true
+        // The window opens as the store reads the same lines.
+        controller.receive(events, from: .claudeCode)
+        await controller.settle()
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(3595)) == 2)
+    }
+
+    @Test func anOldNeedsYouReadAgainIsNotRetried() async {
+        lists.claude = [session("live", last: 5, status: .waiting)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        // A relaunch re-reads a file whose prompt is an hour old.
+        controller.receive([
+            event(.userPromptSubmit, 0, session: "live"),
+            event(.permissionRequest, 5, session: "live"),
+        ], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(5)) == 1)
+    }
+
+    @Test func loadedTurnsAreReadOnceForTheDaysShown() async {
+        write(turn("live", at: 0), to: claudeLive)
+        write(turn("live", at: -3 * 86_400), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        let firstCalls = await source.calls
+        #expect(firstCalls.flatMap(\.turnEnds).contains(fixedNow.addingTimeInterval(2)))
+        #expect(!firstCalls.flatMap(\.turnEnds).contains(fixedNow.addingTimeInterval(-3 * 86_400 + 2)))
+
+        controller.loadEarlierDays()
+        controller.loadEarlierDays()
+        await controller.settle()
+        let calls = await source.calls
+        #expect(calls.flatMap(\.turnEnds).contains(fixedNow.addingTimeInterval(-3 * 86_400 + 2)))
+        #expect(await source.calls(asking: fixedNow.addingTimeInterval(2)) == 1)
+    }
+
+    @Test func earlierDaysStopAtSeven() async {
+        write(turn("live", at: 0), to: claudeLive)
+        write(turn("live", at: -3 * 86_400), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(wordsKeys(controller.items) == [key("live", 2)])
+        for _ in 0..<10 {
+            controller.loadEarlierDays()
+        }
+        await controller.settle()
+        #expect(controller.shownDays == 7)
+        #expect(wordsKeys(controller.items) == [key("live", -3 * 86_400 + 2), key("live", 2)])
+    }
+
+    @Test func anEmptyRangeReachesBackToTheNewestMessage() async {
+        write(turn("old", at: -4 * 86_400), to: claudeArchive)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(wordsKeys(controller.items) == [key("old", -4 * 86_400 + 2)])
+        #expect(controller.shownDays == 5)
+        controller.loadEarlierDays()
+        #expect(controller.shownDays == 6)
+    }
+
+    // MARK: The list
+
+    @Test func liveChatsAreGroupedAndOrdered() async {
+        lists.claude = [
+            session("a", project: "Alpha", last: 10),
+            session("b", project: "Beta", last: 30, status: .working),
+            session("c", project: "Alpha", last: 20),
+            session("blank", project: "Gamma", last: 40, blank: true),
+        ]
+        lists.codex = [session("d", project: "Beta", agent: .codex, last: 5)]
+        tmux.names = ["c": "c"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.live.map(\.id) == ["b", "d", "c", "a"])
+        #expect(controller.live.map(\.status) == [.working, .idle, .idle, .idle])
+        #expect(controller.live.map(\.inTmux) == [false, false, true, false])
+        #expect(controller.live[1].chat.agent == .codex)
+        #expect(tmux.refreshes >= 1)
+    }
+
+    @Test func endedChatsComeFromTheArchive() async {
+        write(turn("live", at: 0), to: claudeLive)
+        write(turn("e1", at: -2 * 86_400), to: claudeArchive)
+        write(turn("e2", at: -1800), to: claudeArchive)
+        write([event(.sessionStart, -900, session: "blank")], to: claudeArchive)
+        write(turn("expired", at: -8 * 86_400), to: claudeArchive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.ended.map(\.id) == ["e2", "e1"])
+        #expect(controller.ended.map(\.lastActivity) == [fixedNow.addingTimeInterval(-1798), fixedNow.addingTimeInterval(-2 * 86_400 + 2)])
+        #expect(controller.ended.allSatisfy { $0.status == nil && !$0.inTmux })
+    }
+
+    @Test func aPickedChatThatEndsStaysPicked() async {
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.filter.chat = "live"
+        await controller.settle()
+
+        lists.claude = []
+        await controller.settle()
+        #expect(controller.filter.chat == "live")
+        #expect(controller.live.isEmpty)
+        #expect(controller.ended.map(\.id) == ["live"])
+        #expect(controller.items.contains { if case .system(_, .ended, _) = $0 { true } else { false } })
+    }
+
+    @Test func titlesAreReadOncePerChatWhileOpen() async {
+        lists.claude = [session("live", last: 2)]
+        await source.setTitle("Fix the limiter", for: "live")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive(turn("live", at: 0), from: .claudeCode)
+        await controller.settle()
+        #expect(controller.live.first?.title == "Fix the limiter")
+        #expect(await source.titleCalls == ["live"])
+    }
+
+    @Test func aRowLeavesItsTitleOutOfItsDescriptions() {
+        let row = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil), title: "Secret plan", status: .idle, inTmux: false, lastActivity: fixedNow, preview: nil)
+        #expect(!String(describing: row).contains("Secret"))
+        #expect(!String(reflecting: row).contains("Secret"))
+        #expect(!Mirror(reflecting: row).children.contains { "\($0.value)".contains("Secret") })
+    }
+
+    @Test func theReaderLeavesWordsAndTitlesOutOfItsMirror() async {
+        await source.script("Secret words", at: fixedNow.addingTimeInterval(2))
+        await source.setTitle("Secret title", for: "live")
+        let reader = ControlRoomReader(source: source, sleep: { _ in })
+        let chat = FeedChat(sessionID: "live", agent: .claudeCode, project: "Workdeck", account: nil)
+        reader.readTitle(of: chat)
+        reader.readWords([key("live", 2)], of: chat, events: turn("live", at: 0))
+        await reader.settle()
+        #expect(reader.titles["live"] == "Secret title")
+        var dumped = ""
+        dump(reader, to: &dumped)
+        #expect(!dumped.contains("Secret"))
+    }
+
+    // MARK: Limits, Open, closed
+
+    @Test func limitsSinceStartShowInEveryone() async {
+        let window = UsageWindow(kind: .fiveHour, usedPercent: 85, resetsAt: fixedNow.addingTimeInterval(7200))
+        let controller = makeController()
+        controller.noteAlert(.threshold(window, threshold: 80), at: fixedNow.addingTimeInterval(60))
+        controller.noteAlert(.sessionFinished(project: "Workdeck", worked: 60), at: fixedNow.addingTimeInterval(70))
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 2)]
+        controller.isOpen = true
+        await controller.settle()
+
+        let limits = controller.items.compactMap { if case let .system(nil, .limit(label), _) = $0 { label } else { nil } }
+        #expect(limits == ["5-hour limit at 80% · main"])
+        controller.filter.chat = "live"
+        await controller.settle()
+        #expect(!controller.items.contains { if case .system(_, .limit, _) = $0 { true } else { false } })
+    }
+
+    @Test func openCallsTheOwningController() async {
+        lists.claude = [session("c1", last: 1)]
+        lists.codex = [session("x1", agent: .codex, last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.open("c1")
+        controller.open("x1")
+        controller.open("unknown")
+        #expect(activated.claude == ["c1"])
+        #expect(activated.codex == ["x1"])
+    }
+
+    @Test func nothingIsReadWhileClosed() async {
+        write(turn("live", at: 0), to: claudeLive)
+        lists.claude = [session("live", last: 12)]
+        let controller = makeController()
+        controller.receive(turn("live", at: 10), from: .claudeCode)
+        lists.claude = [session("live", last: 13)]
+        await controller.settle()
+
+        #expect(await source.calls.isEmpty)
+        #expect(await source.titleCalls.isEmpty)
+        #expect(tmux.refreshes == 0)
+        #expect(controller.items.isEmpty && controller.live.isEmpty && controller.ended.isEmpty)
+    }
+
+    @Test func anInterruptTappedWhileClosedShowsWhenOpened() async {
+        write([event(.userPromptSubmit, 0, session: "live")], to: claudeLive)
+        lists.claude = [session("live", last: 0)]
+        let controller = makeController()
+        // The store adds it from the transcript; it is in no event file.
+        controller.receive([HookEvent(time: fixedNow.addingTimeInterval(30), name: .interrupt, sessionID: "live")], from: .claudeCode)
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.items.contains { if case .system(_, .interrupted, _) = $0 { true } else { false } })
+    }
+}
