@@ -294,6 +294,7 @@ struct ControlRoomControllerTests {
         lists.claude = [session("live", last: 2)]
         let controller = makeController()
         controller.isOpen = true
+        controller.filter = FeedFilter(chat: "live", needsYouOnly: false)
         await controller.settle()
         // The store re-reads the file from the start after a relaunch or when it is recreated.
         controller.receive(events, from: .claudeCode)
@@ -312,6 +313,7 @@ struct ControlRoomControllerTests {
         lists.claude = [session("live", last: 2)]
         let controller = makeController()
         controller.isOpen = true
+        controller.filter = FeedFilter(chat: "live", needsYouOnly: false)
         controller.receive(events, from: .claudeCode)
         await controller.settle()
         #expect(wordsKeys(controller.items) == [key("live", 2)])
@@ -323,6 +325,7 @@ struct ControlRoomControllerTests {
         lists.claude = [session("live", last: 10)]
         let controller = makeController()
         controller.isOpen = true
+        controller.filter = FeedFilter(chat: "live", needsYouOnly: false)
         await controller.settle()
         controller.receive([event(.userPromptSubmit, 0, session: "live"), event(.stop, 10, session: "live")], from: .claudeCode)
         // Async hooks finish out of order: this step's line comes after the Stop's.

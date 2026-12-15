@@ -40,6 +40,15 @@ nonisolated enum FeedBuilder {
             .map(\.element)
             // Items of one kind, chat and time are duplicates: ids stay unique.
             .filter { seen.insert($0.item.id).inserted }
+        if filter.chat == nil {
+            // Everyone shows messages: steps, compactions and ended lines belong to one chat's view.
+            kept = kept.filter {
+                switch $0.item {
+                case .steps, .system(_, .compacting, _), .system(_, .ended, _): false
+                default: true
+                }
+            }
+        }
         if filter.needsYouOnly {
             kept = kept.filter {
                 if case .needsYou(_, _, _, _, false) = $0.item { return true }
@@ -119,7 +128,7 @@ nonisolated enum FeedBuilder {
                 // The question's own card shows it: it is never a step.
                 if let summary = event.action ?? event.tool, event.tool != "AskUserQuestion" {
                     let kind = event.tool.map { FeedStepKind(tool: $0) } ?? .other
-                    addStep(FeedStep(summary: summary, kind: kind, files: [], added: nil, removed: nil), tool: event.tool, id: event.toolUseID, at: event.time)
+                    addStep(FeedStep(summary: summary, kind: kind, files: [], added: nil, removed: nil, at: event.time), tool: event.tool, id: event.toolUseID, at: event.time)
                 }
             case .postToolUse:
                 if let id = event.toolUseID, openCall[event.agentID]?.id == id { openCall[event.agentID] = nil }
@@ -132,7 +141,7 @@ nonisolated enum FeedBuilder {
                 if let agentID = event.agentID { runningSubagents.insert(agentID) }
                 let name = event.agentDescription ?? event.agentTaskName ?? event.agentType
                 if let name {
-                    addStep(FeedStep(summary: name, kind: .subagent, files: [], added: nil, removed: nil), tool: nil, id: nil, at: event.time)
+                    addStep(FeedStep(summary: name, kind: .subagent, files: [], added: nil, removed: nil, at: event.time), tool: nil, id: nil, at: event.time)
                 }
             case .notification, .permissionRequest:
                 if event.name == .permissionRequest || event.notificationType == "permission_prompt" {
@@ -233,6 +242,6 @@ nonisolated enum FeedBuilder {
         }
         guard let target else { return }
         let old = steps[target]
-        steps[target] = FeedStep(summary: old.summary, kind: old.kind, files: old.files + files, added: counts?.added ?? old.added, removed: counts?.removed ?? old.removed)
+        steps[target] = FeedStep(summary: old.summary, kind: old.kind, files: old.files + files, added: counts?.added ?? old.added, removed: counts?.removed ?? old.removed, at: old.at)
     }
 }

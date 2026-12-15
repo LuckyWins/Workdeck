@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct ControlRoomViewsTests {
     private func step(_ summary: String, files: [String] = [], added: Int? = nil, removed: Int? = nil) -> FeedStep {
-        FeedStep(summary: summary, kind: .other, files: files, added: added, removed: removed)
+        FeedStep(summary: summary, kind: .other, files: files, added: added, removed: removed, at: Date(timeIntervalSince1970: 0))
     }
 
     private func row(title: String?, project: String = "api-server") -> ControlRoomChat {
@@ -551,7 +551,7 @@ struct ControlRoomViewsTests {
 
         let controller = ControlRoomFixture().makeController()
         let chat = FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil)
-        let steps = [FeedStep(summary: "Edit a.swift", kind: .edit, files: ["a.swift"], added: 3, removed: 1)]
+        let steps = [FeedStep(summary: "Edit a.swift", kind: .edit, files: ["a.swift"], added: 3, removed: 1, at: Date(timeIntervalSince1970: 0))]
         /// Where the row's first text starts in a feed 800 points wide.
         func textStart(_ item: FeedItem, everyone: Bool) -> CGFloat {
             let row = ControlRoomMessage(row: .item(item), controller: controller, chats: [:], showsChat: everyone)
@@ -575,7 +575,7 @@ struct ControlRoomViewsTests {
 
     @Test func expandedStepsShowKindsAndCounts() {
         func step(_ summary: String, _ kind: FeedStepKind, files: [String] = [], added: Int? = nil, removed: Int? = nil) -> FeedStep {
-            FeedStep(summary: summary, kind: kind, files: files, added: added, removed: removed)
+            FeedStep(summary: summary, kind: kind, files: files, added: added, removed: removed, at: Date(timeIntervalSince1970: 0))
         }
         let steps = [
             step("Run the tests", .command),
@@ -613,7 +613,7 @@ struct ControlRoomViewsTests {
 
     @Test func aStepsFileIsLeftOutOnlyWhenItsSummaryNamesItWhole() {
         func files(_ summary: String, _ files: [String]) -> String? {
-            ControlRoomText.stepFiles(FeedStep(summary: summary, kind: .edit, files: files, added: 1, removed: 0))
+            ControlRoomText.stepFiles(FeedStep(summary: summary, kind: .edit, files: files, added: 1, removed: 0, at: Date(timeIntervalSince1970: 0)))
         }
         #expect(files("Edit Map.swift", ["Map.swift"]) == nil)
         #expect(files("Edit RoadMap.swift", ["Map.swift"]) == "Map.swift")

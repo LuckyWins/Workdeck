@@ -48,6 +48,8 @@ nonisolated struct FeedStep: Hashable, Sendable {
     let files: [String]
     let added: Int?
     let removed: Int?
+    /// The `PreToolUse` or `SubagentStart` time; a deferred step keeps its `PreToolUse` time.
+    let at: Date
 }
 
 nonisolated enum FeedSystemLine: Hashable, Sendable {

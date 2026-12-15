@@ -16,11 +16,44 @@ struct FeedBuilderTests {
     private func step(_ seconds: TimeInterval, _ action: String) -> HookEvent {
         event(.preToolUse, seconds) { $0.action = action }
     }
-    private func build(_ events: [HookEvent], live: Set<String> = ["s1"], limits: [(Date, String)] = [], filter: FeedFilter = FeedFilter(chat: nil, needsYouOnly: false), now: Date? = nil) -> [FeedItem] {
+    private func build(_ events: [HookEvent], live: Set<String> = ["s1"], limits: [(Date, String)] = [], filter: FeedFilter = FeedFilter(chat: "s1", needsYouOnly: false), now: Date? = nil) -> [FeedItem] {
         FeedBuilder.items(events: ["s1": events], chats: ["s1": chat], live: live, limits: limits, filter: filter, now: now ?? fixedNow.addingTimeInterval(3600), calendar: calendar)
     }
+    private let everyone = FeedFilter(chat: nil, needsYouOnly: false)
     private func withoutDays(_ items: [FeedItem]) -> [FeedItem] {
         items.filter { if case .day = $0 { false } else { true } }
+    }
+
+    @Test func stepsKeepTheirOwnTimes() {
+        let items = withoutDays(build([event(.userPromptSubmit, 0), step(1, "A"), step(2, "B"), step(3, "C"), event(.stop, 4)]))
+        #expect(stepLists(items).first?.map(\.at) == [1, 2, 3].map { fixedNow.addingTimeInterval($0) })
+    }
+
+    @Test func everyoneLeavesChatOnlyRowsOut() {
+        let events = [
+            event(.userPromptSubmit, 0), step(1, "A"), event(.preCompact, 2), step(3, "B"), event(.stop, 4),
+        ]
+        let all = withoutDays(build(events, live: [], filter: everyone))
+        #expect(stepLists(all).isEmpty)
+        #expect(!all.contains(.system(chat, .compacting, at: fixedNow.addingTimeInterval(2))))
+        #expect(!all.contains(.system(chat, .ended, at: fixedNow.addingTimeInterval(4))))
+        #expect(all.contains { if case .you = $0 { true } else { false } })
+        #expect(all.contains { if case .words = $0 { true } else { false } })
+        #expect(all.contains(.system(chat, .finished(duration: 4), at: fixedNow.addingTimeInterval(4))))
+        let own = withoutDays(build(events, live: []))
+        #expect(stepLists(own).count == 2)
+        #expect(own.contains(.system(chat, .compacting, at: fixedNow.addingTimeInterval(2))))
+        #expect(own.contains(.system(chat, .ended, at: fixedNow.addingTimeInterval(4))))
+    }
+
+    @Test func everyoneKeepsInterruptedAndFailed() {
+        let items = withoutDays(build([
+            event(.userPromptSubmit, 0), step(1, "A"), event(.interrupt, 2),
+            event(.userPromptSubmit, 3), event(.stopFailure, 4),
+        ], filter: everyone))
+        #expect(items.contains(.system(chat, .interrupted, at: fixedNow.addingTimeInterval(2))))
+        #expect(items.contains(.system(chat, .failed, at: fixedNow.addingTimeInterval(4))))
+        #expect(stepLists(items).isEmpty)
     }
 
     @Test func aTurnBecomesYouStepsAndWords() {
@@ -389,7 +422,7 @@ struct FeedBuilderTests {
     @Test func everyoneShowsLimitsAChatDoesNot() {
         let limits = [(fixedNow.addingTimeInterval(5), "80 %")]
         let events = [event(.userPromptSubmit, 0), event(.stop, 1)]
-        #expect(build(events, limits: limits).contains(.system(nil, .limit("80 %"), at: fixedNow.addingTimeInterval(5))))
+        #expect(build(events, limits: limits, filter: everyone).contains(.system(nil, .limit("80 %"), at: fixedNow.addingTimeInterval(5))))
         #expect(!build(events, limits: limits, filter: FeedFilter(chat: "s1", needsYouOnly: false)).contains(.system(nil, .limit("80 %"), at: fixedNow.addingTimeInterval(5))))
     }
 
