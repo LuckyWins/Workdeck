@@ -48,7 +48,7 @@ nonisolated enum AgentWordsReader {
     /// A raw-byte check before any decoding, so user lines are never parsed. It may keep a line that is not an assistant
     /// line; it never drops one that is.
     static func mightBeClaudeAssistant(_ line: Data) -> Bool {
-        line.range(of: Data(#""type":"assistant""#.utf8)) != nil || line.range(of: Data(#""type": "assistant""#.utf8)) != nil
+        TranscriptTail.hasString(line, key: "type", value: "assistant")
     }
 
     /// The line's own `type` is one the parser reads (`response_item`, `event_msg`), so a `compacted` line, whose

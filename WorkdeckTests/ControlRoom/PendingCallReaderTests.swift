@@ -3,17 +3,8 @@ import Foundation
 @testable import Workdeck
 
 @Suite struct PendingCallReaderTests {
-    private func json(_ object: [String: Any]) -> String {
-        String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
-    }
-
-    private func write(_ lines: [String]) throws -> URL {
-        let folder = FileManager.default.temporaryDirectory.appending(path: "calls-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let url = folder.appending(path: "t.jsonl")
-        try (lines.joined(separator: "\n") + "\n").write(to: url, atomically: true, encoding: .utf8)
-        return url
-    }
+    private func json(_ object: [String: Any]) -> String { TranscriptFixtures.json(object) }
+    private func write(_ lines: [String]) throws -> URL { try TranscriptFixtures.write(lines) }
 
     private func assistant(_ blocks: [[String: Any]]) -> String {
         json(["type": "assistant", "timestamp": "2026-12-15T10:00:00.000Z", "message": ["role": "assistant", "content": blocks]])
@@ -70,6 +61,30 @@ import Foundation
         #expect(PendingCallReader.codexCall(in: url, id: "call_2") == .command("make test"))
         #expect(PendingCallReader.codexCall(in: url, id: "call_3") == .command("git status"))
         #expect(PendingCallReader.codexCall(in: url, id: "call_4") == nil)
+    }
+
+    @Test func codexCommandShapes() throws {
+        func item(_ payload: [String: Any]) -> String {
+            json(["type": "response_item", "timestamp": "2026-12-15T10:00:00.000Z", "payload": payload])
+        }
+        let url = try write([
+            item(["type": "function_call", "call_id": "c1", "arguments": json(["command": "pwd"])]),
+            item(["type": "function_call", "call_id": "c2", "arguments": json(["command": ["git", "log", "-1"]])]),
+            item(["type": "custom_tool_call", "name": "exec", "call_id": "c3", "input": "tools.exec_command({cmd: \"ls\"})"]),
+        ])
+        #expect(PendingCallReader.codexCall(in: url, id: "c1") == .command("pwd"))
+        #expect(PendingCallReader.codexCall(in: url, id: "c2") == .command("git log -1"))
+        #expect(PendingCallReader.codexCall(in: url, id: "c3") == .command("tools.exec_command({cmd: \"ls\"})"))
+    }
+
+    @Test func aLongerIDDoesNotMatchAShorterOne() throws {
+        let url = try write([assistant([toolUse("toolu_12", "Bash", ["command": "make test"])])])
+        #expect(PendingCallReader.claudeCall(in: url, id: "toolu_1") == nil)
+    }
+
+    @Test func questionsWithoutTextGiveNothing() {
+        #expect(PendingCallReader.call(tool: "AskUserQuestion", input: ["questions": [["header": "H", "options": []], ["question": ""]]]) == nil)
+        #expect(PendingCallReader.call(tool: "AskUserQuestion", input: [:]) == nil)
     }
 
     @Test func pendingCallKeepsTextOutOfDescriptions() {

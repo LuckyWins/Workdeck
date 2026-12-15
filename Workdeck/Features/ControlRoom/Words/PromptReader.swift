@@ -19,21 +19,46 @@ nonisolated enum PromptReader {
         }
     }
 
-    /// The same for a Codex rollout: the `user_message` events.
+    /// The same for a Codex rollout: a `user_message` event, or a `response_item` user `message` (what the VS Code
+    /// extension writes). One prompt may be in both; they stamp within a moment of each other and serve one start.
     static func codexPrompts(in file: URL, starts: [Date], maxBytes: Int = 8 << 20) -> [Date: AgentWords] {
         prompts(in: file, starts: starts, maxBytes: maxBytes) { line, formatters in
-            guard line.range(of: Data(#""user_message""#.utf8)) != nil,
+            guard line.range(of: Data(#""user_message""#.utf8)) != nil || TranscriptTail.hasString(line, key: "role", value: "user"),
                   let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
-                  root["type"] as? String == "event_msg",
                   let payload = root["payload"] as? [String: Any],
-                  payload["type"] as? String == "user_message",
                   let time = (root["timestamp"] as? String).flatMap(formatters.date)
             else { return nil }
-            var parts: [String] = []
-            if let message = payload["message"] as? String, !message.isEmpty { parts.append(message) }
-            parts += (payload["images"] as? [Any] ?? []).map { _ in "[image]" }
-            return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
+            switch (root["type"] as? String, payload["type"] as? String) {
+            case ("event_msg", "user_message"):
+                var parts: [String] = []
+                if let message = payload["message"] as? String, !message.isEmpty { parts.append(message) }
+                parts += (payload["images"] as? [Any] ?? []).map { _ in "[image]" }
+                return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
+            case ("response_item", "message"):
+                guard payload["role"] as? String == "user", let blocks = payload["content"] as? [[String: Any]] else { return nil }
+                var parts: [String] = []
+                for block in blocks {
+                    switch block["type"] as? String {
+                    case "input_text":
+                        guard let text = block["text"] as? String, !text.isEmpty else { continue }
+                        if parts.isEmpty, startsWithTag(text) { return (time, nil) }
+                        parts.append(text)
+                    case "input_image": parts.append("[image]")
+                    default: break
+                    }
+                }
+                return (time, parts.isEmpty ? nil : parts.joined(separator: "\n\n"))
+            default:
+                return nil
+            }
         }
+    }
+
+    /// `<name>` at the start: a tag name of letters, digits, `_` and `-`. Codex's context blocks start so.
+    private static func startsWithTag(_ text: String) -> Bool {
+        guard text.hasPrefix("<"), let close = text.firstIndex(of: ">") else { return false }
+        let name = text[text.index(after: text.startIndex)..<close]
+        return !name.isEmpty && name.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "_" || $0 == "-" }
     }
 
     /// The text a Claude Code user line shows as the prompt; `nil` when it is not one.
@@ -48,7 +73,10 @@ nonisolated enum PromptReader {
         for block in blocks {
             switch block["type"] as? String {
             case "tool_result": return nil
-            case "text": if let text = block["text"] as? String, !text.isEmpty { parts.append(text) }
+            case "text":
+                guard let text = block["text"] as? String, !text.isEmpty else { continue }
+                if parts.isEmpty, isNotPrompt(text) { return nil }
+                parts.append(text)
             case "image": parts.append("[image]")
             default: break
             }
@@ -62,9 +90,15 @@ nonisolated enum PromptReader {
             let args = tag("command-args", in: text) ?? ""
             return args.isEmpty ? name : "\(name) \(args)"
         }
-        let notPrompts = ["<local-command-stdout>", "<local-command-stderr>", "<bash-stdout>", "<bash-stderr>", "[Request interrupted by user"]
-        if text.isEmpty || notPrompts.contains(where: { text.hasPrefix($0) }) { return nil }
-        return text
+        return text.isEmpty || isNotPrompt(text) ? nil : text
+    }
+
+    /// Lines Claude Code writes as the user's but the user did not type: command output, a bash input echo, the
+    /// local-command caveat and an interrupt.
+    private static func isNotPrompt(_ text: String) -> Bool {
+        let marks = ["<local-command-stdout>", "<local-command-stderr>", "<local-command-caveat>", "<bash-input>", "<bash-stdout>",
+                     "<bash-stderr>", TranscriptInterrupts.marker]
+        return marks.contains { text.hasPrefix($0) }
     }
 
     private static func tag(_ name: String, in text: String) -> String? {
@@ -75,9 +109,7 @@ nonisolated enum PromptReader {
 
     /// Raw bytes: a user line that is not a tool result.
     private static func mightBeClaudePrompt(_ line: Data) -> Bool {
-        let isUser = line.range(of: Data(#""type":"user""#.utf8)) != nil || line.range(of: Data(#""type": "user""#.utf8)) != nil
-        let isResult = line.range(of: Data(#""type":"tool_result""#.utf8)) != nil || line.range(of: Data(#""type": "tool_result""#.utf8)) != nil
-        return isUser && !isResult
+        TranscriptTail.hasString(line, key: "type", value: "user") && !TranscriptTail.hasString(line, key: "type", value: "tool_result")
     }
 
     private struct Candidate {

@@ -7,6 +7,7 @@ nonisolated enum TranscriptTail {
     /// at the file's start, or after `maxBytes` have been read. A first piece cut by the limit is never visited; the
     /// last piece of the file may be half written, and `visit` must cope with a line that does not decode.
     static func scan(_ url: URL, maxBytes: Int, chunkBytes: Int = 256 << 10, visit: (Data) -> Bool) {
+        let chunkBytes = max(1, chunkBytes)
         guard let handle = try? FileHandle(forReadingFrom: url) else { return }
         defer { try? handle.close() }
         let size = (try? handle.seekToEnd()) ?? 0
@@ -32,5 +33,11 @@ nonisolated enum TranscriptTail {
                 if !visit(Data(line)) { return }
             }
         }
+    }
+
+    /// A raw-byte check before any decoding: the line holds `"<key>":"<value>"`, written with or without a space after
+    /// the colon. Quotes inside string values are escaped, so text cannot match it by accident.
+    static func hasString(_ line: Data, key: String, value: String) -> Bool {
+        line.range(of: Data("\"\(key)\":\"\(value)\"".utf8)) != nil || line.range(of: Data("\"\(key)\": \"\(value)\"".utf8)) != nil
     }
 }

@@ -7,7 +7,7 @@ nonisolated enum PendingCallReader {
     static func claudeCall(in transcript: URL, id: String, maxBytes: Int = 8 << 20) -> PendingCall? {
         var found: PendingCall?
         TranscriptTail.scan(transcript, maxBytes: maxBytes) { line in
-            guard mentions(line, key: "id", value: id),
+            guard TranscriptTail.hasString(line, key: "id", value: id),
                   let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   root["type"] as? String == "assistant",
                   let message = root["message"] as? [String: Any],
@@ -20,11 +20,11 @@ nonisolated enum PendingCallReader {
         return found
     }
 
-    /// A `function_call` or `local_shell_call` with this `call_id`: the shell command it runs.
+    /// A `function_call`, `local_shell_call` or `custom_tool_call` with this `call_id`: the command it runs.
     static func codexCall(in file: URL, id: String, maxBytes: Int = 8 << 20) -> PendingCall? {
         var found: PendingCall?
         TranscriptTail.scan(file, maxBytes: maxBytes) { line in
-            guard mentions(line, key: "call_id", value: id),
+            guard TranscriptTail.hasString(line, key: "call_id", value: id),
                   let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   root["type"] as? String == "response_item",
                   let payload = root["payload"] as? [String: Any],
@@ -38,6 +38,8 @@ nonisolated enum PendingCallReader {
                 found = (arguments["cmd"] as? String).flatMap(command) ?? shellText(arguments["command"])
             case "local_shell_call":
                 found = shellText((payload["action"] as? [String: Any])?["command"])
+            case "custom_tool_call":
+                found = (payload["input"] as? String).flatMap(command)
             default:
                 return true
             }
@@ -78,11 +80,5 @@ nonisolated enum PendingCallReader {
         guard let words = value as? [String], !words.isEmpty else { return nil }
         if words.count == 3, words[1] == "-lc" { return command(words[2]) }
         return command(words.joined(separator: " "))
-    }
-
-    /// A raw-byte check before any decoding: the line holds `"<key>":"<value>"`. Quotes inside string values are
-    /// escaped, so text cannot match it by accident, and it never drops a line that has the key.
-    private static func mentions(_ line: Data, key: String, value: String) -> Bool {
-        line.range(of: Data(#""\#(key)":"\#(value)""#.utf8)) != nil || line.range(of: Data(#""\#(key)": "\#(value)""#.utf8)) != nil
     }
 }
