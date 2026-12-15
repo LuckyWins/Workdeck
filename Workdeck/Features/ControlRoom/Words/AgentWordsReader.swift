@@ -222,7 +222,7 @@ nonisolated enum AgentWordsReader {
         }
     }
 
-    private struct Formatters {
+    struct Formatters {
         let fractional: ISO8601DateFormatter = {
             let formatter = ISO8601DateFormatter()
             formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
