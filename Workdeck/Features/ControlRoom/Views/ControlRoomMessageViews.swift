@@ -63,11 +63,14 @@ struct ControlRoomWordsText: View {
     var isExpanded: Bool
     var isCode = false
 
+    /// Between the words' lines: about 1.45 times the 13 point text, as in the design.
+    static let lineSpacing: CGFloat = 3
+
     var body: some View {
         if isCode {
             text.font(.system(.body, design: .monospaced))
         } else {
-            text
+            text.lineSpacing(Self.lineSpacing)
         }
     }
 
@@ -124,7 +127,7 @@ struct ControlRoomWords: View {
                 }
             if Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight) {
                 toggle
-                    .font(.caption)
+                    .font(.subheadline)
             }
         }
     }
@@ -194,61 +197,67 @@ struct ControlRoomYouBubble: View {
         Group {
             if let prompt, !prompt.text.allSatisfy(\.isWhitespace) {
                 ControlRoomWords(text: prompt.text, look: .prompt)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(ControlRoomText.you)
             } else {
                 Text(ControlRoomText.you)
             }
         }
+        .font(.body)
         .foregroundStyle(.white)
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, ControlRoomMessage.bubbleInsets.width)
+        .padding(.vertical, ControlRoomMessage.bubbleInsets.height)
         // Blue whatever the accent: red or orange would read as an alert here.
         .background(Color.blue, in: UnevenRoundedRectangle(
-            topLeadingRadius: 14, bottomLeadingRadius: 14, bottomTrailingRadius: 4, topTrailingRadius: 14
+            topLeadingRadius: ControlRoomMessage.bubbleRadius, bottomLeadingRadius: ControlRoomMessage.bubbleRadius,
+            bottomTrailingRadius: ControlRoomMessage.bubbleCorner, topTrailingRadius: ControlRoomMessage.bubbleRadius
         ))
     }
 }
 
-/// One row of the feed.
+/// One row of the feed (spec §12.7): the agent's messages on the leading side under their header line, "You" on the
+/// trailing side under its caption, event rows for the steps and system lines, and day headers. No avatars: in
+/// Everyone the header line and the caption name the chat.
 struct ControlRoomMessage: View {
     let row: ControlRoomFeedRow
     let controller: ControlRoomController
-    /// The listed chats by session ID, for titles and states.
+    /// The listed chats by session ID, for titles.
     let chats: [String: ControlRoomChat]
     /// Everyone: each message names its chat.
     let showsChat: Bool
+    /// Steps groups start expanded (for a look).
+    var expandsSteps = false
+
+    /// Between a header line or a caption and its bubble.
+    static let captionSpacing: CGFloat = 4
+    /// A bubble's text from its edges: 11 points across, 7 down.
+    static let bubbleInsets = CGSize(width: 11, height: 7)
+    static let bubbleRadius: CGFloat = 14
+    /// The corner toward the bubble's side: bottom leading for the agent, bottom trailing for "You".
+    static let bubbleCorner: CGFloat = 4
 
     var body: some View {
         switch row {
         case let .words(chat, key, finished):
             if let words = controller.words(for: key) {
-                leading(chat, at: key.end) {
+                agent(ControlRoomMessageLine(place: place(chat), tag: finished.map(ControlRoomTag.finished), time: clock(key.end))) {
                     ControlRoomWords(text: words.text)
                         .bubble()
-                } footer: {
-                    if let finished {
-                        Text(ControlRoomText.finished(finished))
-                    }
                 }
             }
         case let .item(item):
             switch item {
             case let .you(chat, at):
                 you(chat, at: at)
-            case let .steps(chat, steps, _, _):
-                ControlRoomStepsLine(steps: steps, label: showsChat ? chatLabel(chat) : nil, inset: Self.agentInset(showsChat: showsChat))
+            case let .steps(_, steps, _, _):
+                ControlRoomStepsRow(steps: steps, isExpanded: expandsSteps)
             case let .needsYou(chat, request, key, _, answered):
-                leading(chat, at: key.end, answered: answered) {
+                agent(ControlRoomMessageLine(place: place(chat), tag: .needs(answered: answered), time: clock(key.end))) {
                     ControlRoomNeedsYou(request: request, words: controller.words(for: key), call: controller.call(for: key), answered: answered)
-                } footer: {
-                    EmptyView()
                 }
             case let .system(chat, line, at):
-                ControlRoomSystemLine(line: line, at: at, label: showsChat ? chat.map(chatLabel) : nil)
+                ControlRoomEventRowView(row: .system(line, at: at, place: chat.flatMap(place), calendar: .current))
             case let .day(day):
                 Text(ControlRoomText.dayHeader(day, today: controller.today, calendar: .current))
-                    .font(.caption.weight(.semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity)
                     .padding(.top, 8)
@@ -260,214 +269,323 @@ struct ControlRoomMessage: View {
         }
     }
 
-    /// The avatar's size beside Everyone's messages.
-    static let avatarSize: CGFloat = 24
-    /// Between the avatar and its message.
-    static let avatarSpacing: CGFloat = 8
-    /// The widest an agent's message, or a prompt, gets.
-    static let messageWidth: CGFloat = 620
-    /// Kept free beside a message, on the other side's edge.
-    static let otherSideRoom: CGFloat = 48
-
-    /// Where the agent's messages start: past the avatar's column in Everyone, at the edge in one chat. The steps line
-    /// starts there too.
-    static func agentInset(showsChat: Bool) -> CGFloat {
-        showsChat ? avatarSize + 2 * ControlRoomAvatar.ringInset + avatarSpacing : 0
+    /// The chat a message names in Everyone; `nil` in the chat's own feed.
+    private func place(_ chat: FeedChat) -> ControlRoomPlace? {
+        guard showsChat else { return nil }
+        return ControlRoomPlace(project: chat.project, title: chats[chat.sessionID]?.title)
     }
 
-    private func title(_ chat: FeedChat) -> String {
-        chats[chat.sessionID].map(ControlRoomText.rowTitle) ?? chat.project
+    private func clock(_ date: Date) -> String {
+        ControlRoomText.clock(date, calendar: .current)
     }
 
-    private func chatLabel(_ chat: FeedChat) -> ControlRoomChatLabel {
-        ControlRoomChatLabel(agent: chat.agent, title: title(chat))
-    }
-
-    /// The agent's side: in Everyone with its chat's avatar and title; a "needs you" message's state (`answered`) as
-    /// a tag in its header line.
-    private func leading(
-        _ chat: FeedChat, at time: Date, answered: Bool? = nil,
-        @ViewBuilder content: () -> some View, @ViewBuilder footer: () -> some View
-    ) -> some View {
-        HStack(alignment: .top, spacing: Self.avatarSpacing) {
-            if showsChat {
-                ControlRoomAvatar(agent: chat.agent, status: chats[chat.sessionID]?.status, size: Self.avatarSize)
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                ControlRoomMessageHeader(title: showsChat ? title(chat) : nil, answered: answered, time: time)
+    /// The agent's side: the header line over the message, one element for VoiceOver.
+    private func agent(_ line: ControlRoomMessageLine, @ViewBuilder content: () -> some View) -> some View {
+        ControlRoomSideLayout {
+            VStack(alignment: .leading, spacing: Self.captionSpacing) {
+                ControlRoomMessageHeader(line: line)
                 content()
-                footer()
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
-            .frame(maxWidth: Self.messageWidth, alignment: .leading)
-            Spacer(minLength: Self.otherSideRoom)
+            .accessibilityElement(children: .combine)
         }
     }
 
-    /// A new prompt, on the user's side: what the user wrote, when it was read (spec §12.5).
+    /// A new prompt, on the user's side: the caption over what the user wrote, when it was read (spec §12.5, §12.7).
     private func you(_ chat: FeedChat, at time: Date) -> some View {
-        HStack {
-            Spacer(minLength: 120)
-            VStack(alignment: .trailing, spacing: 3) {
-                HStack(spacing: 6) {
-                    if showsChat {
-                        Text(verbatim: title(chat))
-                            .lineLimit(1)
-                    }
-                    Text(time, format: .dateTime.hour().minute())
-                }
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .accessibilityElement(children: .combine)
+        ControlRoomSideLayout(trailing: true) {
+            VStack(alignment: .trailing, spacing: Self.captionSpacing) {
+                ControlRoomYouCaptionView(caption: ControlRoomYouCaption(place: place(chat), time: clock(time)))
                 ControlRoomYouBubble(prompt: controller.prompt(for: PromptKey(sessionID: chat.sessionID, at: time)))
             }
-            .frame(maxWidth: Self.messageWidth, alignment: .trailing)
+            .accessibilityElement(children: .combine)
         }
     }
 }
 
-/// The line above an agent's message: in Everyone the chat's title, then a "needs you" message's state as a small
-/// tag ("Needs you" in orange, "Answered" in gray), then the time.
+/// Puts its one view on the agent's side (leading) or the user's (trailing), at most `fraction` of the width offered
+/// and never wider than `maxWidth` (spec §12.7: a bubble at most 85 % of the feed). The row itself takes the width
+/// offered.
+struct ControlRoomSideLayout: Layout {
+    var trailing = false
+
+    static let fraction: CGFloat = 0.85
+    /// Long lines stay readable in a wide window.
+    static let maxWidth: CGFloat = 620
+
+    /// The widest the view gets in a row `width` wide.
+    static func limit(for width: CGFloat?) -> CGFloat {
+        guard let width, width.isFinite else { return maxWidth }
+        return min(width * fraction, maxWidth)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let size = view.sizeThatFits(ProposedViewSize(width: Self.limit(for: proposal.width), height: nil))
+        guard let width = proposal.width, width.isFinite else { return size }
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        let frame = frame(of: view, in: bounds)
+        view.place(at: frame.origin, proposal: ProposedViewSize(frame.size))
+    }
+
+    /// The view's guides, where it is placed: the feed's tests and List-like guides see its text where it is drawn.
+    func explicitAlignment(
+        of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()
+    ) -> CGFloat? {
+        guard let view = subviews.first else { return nil }
+        let frame = frame(of: view, in: bounds)
+        return view.dimensions(in: ProposedViewSize(frame.size))[explicit: guide].map { frame.minX + $0 }
+    }
+
+    private func frame(of view: LayoutSubview, in bounds: CGRect) -> CGRect {
+        let size = view.sizeThatFits(ProposedViewSize(width: Self.limit(for: bounds.width), height: nil))
+        let x = trailing ? bounds.maxX - size.width : bounds.minX
+        return CGRect(x: x, y: bounds.minY, width: size.width, height: size.height)
+    }
+}
+
+/// The line above an agent's message (spec §12.7): in Everyone the chat, its project in bold, then the state's tag in
+/// its color and the time; in a chat the tag and the time. The title gives way first when the line is narrow.
 struct ControlRoomMessageHeader: View {
-    let title: String?
-    /// A "needs you" message's state: whether the chat moved on; `nil` for the agent's words.
-    let answered: Bool?
-    let time: Date
+    let line: ControlRoomMessageLine
 
     var body: some View {
-        HStack(spacing: 6) {
-            if let title {
-                Text(verbatim: title)
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if let place = line.place {
+                Text(verbatim: place.project)
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
                     .lineLimit(1)
+                    .layoutPriority(1)
+                if let title = place.title {
+                    ControlRoomSeparator(mark: "›")
+                    Text(verbatim: title)
+                        .lineLimit(1)
+                }
+                ControlRoomSeparator()
             }
-            if let answered {
-                Text(NeedsYouLine.tag(answered: answered))
+            if let tag = line.tag {
+                Text(verbatim: tag.text)
                     .fontWeight(.semibold)
-                    .foregroundStyle(answered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                    .foregroundStyle(tag.tint.style)
                     .fixedSize()
+                ControlRoomSeparator()
             }
-            Text(time, format: .dateTime.hour().minute())
+            Text(verbatim: line.time)
                 .fixedSize()
         }
-        .font(.caption)
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(line.spoken)
+    }
+}
+
+/// The caption above a "You" bubble (spec §12.7): "you → " and, in Everyone, the chat in light blue, then the time.
+struct ControlRoomYouCaptionView: View {
+    let caption: ControlRoomYouCaption
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(verbatim: "you")
+                .fixedSize()
+            if let place = caption.place {
+                ControlRoomSeparator(mark: "→")
+                Text(verbatim: place.text)
+                    .foregroundStyle(chatColor)
+                    .lineLimit(1)
+            }
+            ControlRoomSeparator()
+            Text(verbatim: caption.time)
+                .fixedSize()
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(caption.spoken)
+    }
+
+    /// The system blue, lighter on a dark window.
+    private var chatColor: Color {
+        colorScheme == .dark ? Color.blue.mix(with: .white, by: 0.4) : .blue
+    }
+}
+
+/// "·" between the parts of a header line or an event row; never cut.
+struct ControlRoomSeparator: View {
+    var mark = "·"
+
+    var body: some View {
+        Text(verbatim: mark)
+            .fixedSize()
+            .accessibilityHidden(true)
+    }
+}
+
+/// An event row's time: monospaced, in a column of its own, so the rows' symbols and texts line up.
+struct ControlRoomEventTime: View {
+    let time: String
+
+    static let font = Font.subheadline.monospaced()
+
+    var body: some View {
+        Text(verbatim: time)
+            .font(Self.font)
+            .frame(width: ControlRoomEventRowView.timeWidth, alignment: .leading)
+    }
+}
+
+/// One event row (spec §12.7): the time, the symbol in its color, the text (in Everyone after the chat it belongs to)
+/// and the lines added and removed. A steps group's row has its disclosure chevron after the text; a step listed under
+/// it is set in a little.
+struct ControlRoomEventRowView: View {
+    let row: ControlRoomEventRow
+    /// A steps group's disclosure: whether it is open; `nil` for a row that does not expand.
+    var isExpanded: Bool?
+    /// A step listed under its group.
+    var isNested = false
+
+    static let timeWidth: CGFloat = 36
+    static let symbolWidth: CGFloat = 16
+    static let symbolHeight: CGFloat = 12
+    static let spacing: CGFloat = 8
+    /// How far a listed step's symbol and text sit in from its group's.
+    static let nestedInset: CGFloat = 14
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
+            ControlRoomEventTime(time: row.time)
+            Image(systemName: row.symbol)
+                .foregroundStyle(row.tint.style)
+                // Lower than the text's line, so a tall symbol leaves the row as tall as its text.
+                .frame(width: Self.symbolWidth, height: Self.symbolHeight)
+                .padding(.leading, isNested ? Self.nestedInset : 0)
+                .accessibilityHidden(true)
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                if let place = row.place {
+                    Text(verbatim: place.project)
+                        .fontWeight(.semibold)
+                        .lineLimit(1)
+                        .layoutPriority(1)
+                    if let title = place.title {
+                        ControlRoomSeparator(mark: "›")
+                        Text(verbatim: title)
+                            .lineLimit(1)
+                    }
+                    ControlRoomSeparator()
+                }
+                Text(verbatim: row.text)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .layoutPriority(2)
+                if let counts = row.counts {
+                    ControlRoomSeparator()
+                    // A count of zero stays gray: color marks only what changed.
+                    Text(verbatim: counts.addedText)
+                        .foregroundStyle(counts.added > 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                        .fixedSize()
+                    Text(verbatim: counts.removedText)
+                        .foregroundStyle(counts.removed > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .fixedSize()
+                }
+                if let isExpanded {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        .accessibilityHidden(true)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .font(.callout)
+        .monospacedDigit()
         .foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
     }
 }
 
-/// A chat named in Everyone's small lines: the agent's mark and the title.
-struct ControlRoomChatLabel: View {
-    let agent: AgentKind
-    let title: String
-
-    var body: some View {
-        HStack(spacing: 4) {
-            AgentIcon(agent: agent, size: 11)
-            Text(verbatim: title)
-                .fontWeight(.medium)
-                .lineLimit(1)
-        }
-    }
-}
-
-/// A turn's steps in one small line on the agent's side; a click lists them, one per line with its kind's symbol.
-struct ControlRoomStepsLine: View {
+/// A turn's steps as one event row that a click expands into a row per step, each with its own time and kind's
+/// symbol (spec §12.3, §12.7). A single step is its own row, with nothing to expand.
+struct ControlRoomStepsRow: View {
     let steps: [FeedStep]
-    let label: ControlRoomChatLabel?
-    /// Where the agent's messages start (`ControlRoomMessage.agentInset`).
-    let inset: CGFloat
 
     @State private var isExpanded: Bool
 
-    /// Between the listed steps.
+    /// Between the group's row and each listed step.
     static let rowSpacing: CGFloat = 4
 
-    init(steps: [FeedStep], label: ControlRoomChatLabel?, inset: CGFloat = 0, isExpanded: Bool = false) {
+    init(steps: [FeedStep], isExpanded: Bool = false) {
         self.steps = steps
-        self.label = label
-        self.inset = inset
         _isExpanded = State(initialValue: isExpanded)
     }
 
     var body: some View {
-        HStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
+        if steps.count > 1 {
+            VStack(alignment: .leading, spacing: Self.rowSpacing) {
                 Button {
                     isExpanded.toggle()
                 } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                            .accessibilityHidden(true)
-                        if let label {
-                            label
-                            Text(verbatim: "·")
-                        }
-                        Text(verbatim: ControlRoomText.stepsLine(steps))
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .contentShape(Rectangle())
+                    ControlRoomEventRowView(row: .group(steps, calendar: .current), isExpanded: isExpanded)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
                 if isExpanded {
-                    VStack(alignment: .leading, spacing: Self.rowSpacing) {
-                        ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                            ControlRoomStepRow(step: step)
-                        }
+                    ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                        ControlRoomEventRowView(row: .step(step, calendar: .current), isNested: true)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    // As wide as the messages.
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
-            .frame(maxWidth: ControlRoomMessage.messageWidth, alignment: .leading)
-            Spacer(minLength: ControlRoomMessage.otherSideRoom)
+        } else if let step = steps.first {
+            ControlRoomEventRowView(row: .step(step, calendar: .current))
         }
-        .padding(.leading, inset)
-        .font(.caption)
-        .foregroundStyle(.secondary)
     }
 }
 
-/// One listed step: its kind's symbol, its summary, its counts (`+A` green, `−R` red) and the files its summary does
-/// not name.
-struct ControlRoomStepRow: View {
-    let step: FeedStep
+/// A small rounded tile (spec §12.7): Everyone's `#` on blue, or a repository's initial on the repository's color.
+struct ControlRoomTile: View {
+    enum Kind: Hashable {
+        case everyone
+        case repository(String)
+    }
+
+    let kind: Kind
+    var size: CGFloat = 24
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: step.kind.symbol)
-                // One column for every symbol, so the summaries line up.
-                .frame(width: 16)
-                .accessibilityHidden(true)
-            Text(verbatim: step.summary)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .layoutPriority(1)
-            if let counts = ControlRoomText.stepCounts(step) {
-                // A count of zero stays gray: color marks only what changed.
-                Text(verbatim: counts.added)
-                    .foregroundStyle((step.added ?? 0) > 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
-                Text(verbatim: counts.removed)
-                    .foregroundStyle((step.removed ?? 0) > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+            .fill(fill)
+            .frame(width: size, height: size)
+            .overlay {
+                Text(verbatim: mark)
+                    .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
             }
-            if let files = ControlRoomText.stepFiles(step) {
-                Text(verbatim: files)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-            }
+            .accessibilityHidden(true)
+    }
+
+    /// A repository's color: the one place the list's repository colors come in; a neutral gray until then.
+    static func color(forRepository project: String) -> Color {
+        Color(nsColor: .systemGray)
+    }
+
+    private var fill: Color {
+        switch kind {
+        case .everyone: .blue
+        case let .repository(project): Self.color(forRepository: project)
         }
-        .monospacedDigit()
-        .accessibilityElement(children: .combine)
+    }
+
+    private var mark: String {
+        switch kind {
+        case .everyone: "#"
+        case let .repository(project): ControlRoomText.initial(project)
+        }
     }
 }
 
@@ -557,68 +675,42 @@ struct ControlRoomNeedsYou: View {
     }
 }
 
-/// A small centered line: finished, interrupted, failed, compacting, ended, or a limit.
-struct ControlRoomSystemLine: View {
-    let line: FeedSystemLine
-    let at: Date
-    let label: ControlRoomChatLabel?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            if let label {
-                label
-                Text(verbatim: "·")
-            }
-            Image(systemName: symbol)
-                .foregroundStyle(color)
-            Text(verbatim: ControlRoomText.system(line))
-            Text(verbatim: "·")
-            Text(at, format: .dateTime.hour().minute())
-        }
-        .font(.caption)
-        .foregroundStyle(.secondary)
-        .lineLimit(1)
-        .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var symbol: String {
-        switch line {
-        case .finished: "checkmark.circle"
-        case .interrupted: "stop.circle"
-        case .failed: "exclamationmark.triangle"
-        case .compacting: "arrow.down.right.and.arrow.up.left"
-        case .ended: "xmark.circle"
-        case .limit: "gauge.with.dots.needle.67percent"
-        }
-    }
-
-    private var color: Color {
-        switch line {
-        case .finished: .green
-        case .failed: .red
-        case .limit: .orange
-        case .compacting: SessionStatus.compacting.ringColor
-        case .interrupted, .ended: .secondary
+extension ControlRoomTint {
+    /// The system's color for the tint; compacting's is the notch's.
+    var style: AnyShapeStyle {
+        switch self {
+        case .secondary: AnyShapeStyle(.secondary)
+        case .green: AnyShapeStyle(.green)
+        case .orange: AnyShapeStyle(.orange)
+        case .red: AnyShapeStyle(.red)
+        case .blue: AnyShapeStyle(.blue)
+        case .cyan: AnyShapeStyle(SessionStatus.compacting.ringColor)
         }
     }
 }
 
 extension View {
-    /// A message bubble on the agent's side, in a system material; tinted for "needs you".
+    /// A message bubble on the agent's side (spec §12.7): radius 14 with a 4 point corner at the bottom leading, 13 point
+    /// text on the system fill; orange-tinted with a thin orange border while it waits ("needs you").
     func bubble(tint: Color? = nil) -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 14, bottomLeadingRadius: 4, bottomTrailingRadius: 14, topTrailingRadius: 14)
-        return padding(.horizontal, 12)
-            .padding(.vertical, 8)
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: ControlRoomMessage.bubbleRadius, bottomLeadingRadius: ControlRoomMessage.bubbleCorner,
+            bottomTrailingRadius: ControlRoomMessage.bubbleRadius, topTrailingRadius: ControlRoomMessage.bubbleRadius
+        )
+        return font(.body)
+            .padding(.horizontal, ControlRoomMessage.bubbleInsets.width)
+            .padding(.vertical, ControlRoomMessage.bubbleInsets.height)
             .background {
-                shape.fill(.regularMaterial)
                 if let tint {
-                    shape.fill(tint.opacity(0.12))
+                    shape.fill(tint.opacity(0.13))
                 } else {
-                    // A material over the plain window barely shows; the system fill lifts it, in light and dark.
-                    shape.fill(.quaternary.opacity(0.7))
+                    shape.fill(.fill.secondary)
                 }
             }
-            .overlay(shape.strokeBorder(tint?.opacity(0.55) ?? Color.primary.opacity(0.06), lineWidth: 1))
+            .overlay {
+                if let tint {
+                    shape.strokeBorder(tint.opacity(0.5), lineWidth: 1)
+                }
+            }
     }
 }

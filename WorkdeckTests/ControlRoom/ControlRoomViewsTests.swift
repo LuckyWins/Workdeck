@@ -5,8 +5,11 @@ import Testing
 
 @MainActor
 struct ControlRoomViewsTests {
-    private func step(_ summary: String, files: [String] = [], added: Int? = nil, removed: Int? = nil) -> FeedStep {
-        FeedStep(summary: summary, kind: .other, files: files, added: added, removed: removed, at: Date(timeIntervalSince1970: 0))
+    private func step(
+        _ summary: String, _ kind: FeedStepKind = .other, files: [String] = [], added: Int? = nil, removed: Int? = nil,
+        minute: TimeInterval = 0
+    ) -> FeedStep {
+        FeedStep(summary: summary, kind: kind, files: files, added: added, removed: removed, at: fixedNow.addingTimeInterval(minute * 60))
     }
 
     private func row(title: String?, project: String = "api-server") -> ControlRoomChat {
@@ -20,23 +23,175 @@ struct ControlRoomViewsTests {
         )
     }
 
+    /// fixedNow is 12:00 here.
+    private var utc: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private let review = ControlRoomPlace(project: "Workdeck", title: "Review screen polish")
+
     // MARK: Text rules
 
-    @Test func stepsLineReadsAsSpecified() {
+    @Test func timesAreHoursAndMinutes() {
+        #expect(ControlRoomText.clock(fixedNow, calendar: utc) == "12:00")
+        #expect(ControlRoomText.clock(fixedNow.addingTimeInterval(-(2 * 3600 + 55 * 60)), calendar: utc) == "09:05")
+        #expect(ControlRoomText.clock(fixedNow.addingTimeInterval(12 * 3600 - 60), calendar: utc) == "23:59")
+    }
+
+    @Test func tagsReadAndColorAsSpecified() {
+        #expect(ControlRoomTag.finished(50 * 60).text == "finished in 50m")
+        #expect(ControlRoomTag.finished(65 * 60).text == "finished in 1h 5m")
+        #expect(ControlRoomTag.needsYou.text == "needs you")
+        #expect(ControlRoomTag.answered.text == "answered")
+        #expect(ControlRoomTag.finished(45).tint == .green)
+        #expect(ControlRoomTag.needsYou.tint == .orange)
+        #expect(ControlRoomTag.answered.tint == .secondary)
+        #expect(ControlRoomTag.needs(answered: false) == .needsYou)
+        #expect(ControlRoomTag.needs(answered: true) == .answered)
+    }
+
+    @Test func messageLinesNameTheChatOnlyInEveryone() {
+        // Everyone: project › title · tag · time; a chat: tag · time.
+        #expect(ControlRoomMessageLine(place: review, tag: .finished(50 * 60), time: "15:39").text
+            == "Workdeck › Review screen polish · finished in 50m · 15:39")
+        #expect(ControlRoomMessageLine(place: nil, tag: .finished(50 * 60), time: "15:39").text == "finished in 50m · 15:39")
+        let migrate = ControlRoomPlace(project: "api-server", title: "Add last_seen and migrate")
+        #expect(ControlRoomMessageLine(place: migrate, tag: .needsYou, time: "16:17").text == "api-server › Add last_seen and migrate · needs you · 16:17")
+        #expect(ControlRoomMessageLine(place: nil, tag: .answered, time: "15:32").text == "answered · 15:32")
+        #expect(ControlRoomMessageLine(place: nil, tag: nil, time: "15:32").text == "15:32")
+        // A chat without a title of its own is named by its project alone.
+        for title in [nil, "  ", "Workdeck"] as [String?] {
+            #expect(ControlRoomPlace(project: "Workdeck", title: title).text == "Workdeck")
+        }
+        // VoiceOver hears words, not arrows.
+        #expect(ControlRoomMessageLine(place: review, tag: .finished(50 * 60), time: "15:39").spoken
+            == "Review screen polish in Workdeck, finished in 50m, 15:39")
+        #expect(ControlRoomMessageLine(place: nil, tag: .needsYou, time: "16:17").spoken == "needs you, 16:17")
+        // Titles are display-only: the descriptions and mirrors leave them out.
+        let line = ControlRoomMessageLine(place: review, tag: .needsYou, time: "16:17")
+        let caption = ControlRoomYouCaption(place: review, time: "15:30")
+        let event = ControlRoomEventRow.system(.interrupted, at: fixedNow, place: review, calendar: utc)
+        for described in [String(describing: line), String(describing: caption), String(describing: event), String(describing: review)] {
+            #expect(!described.contains("Review screen"))
+        }
+        for value in [line, caption, event, review] as [Any] {
+            var dumped = ""
+            dump(value, to: &dumped)
+            #expect(!dumped.contains("Review screen"))
+        }
+    }
+
+    @Test func theYouCaptionNamesTheChatOnlyInEveryone() {
+        #expect(ControlRoomYouCaption(place: review, time: "15:30").text == "you → Workdeck › Review screen polish · 15:30")
+        #expect(ControlRoomYouCaption(place: nil, time: "15:30").text == "you · 15:30")
+        #expect(ControlRoomYouCaption(place: ControlRoomPlace(project: "Workdeck", title: nil), time: "13:00").text == "you → Workdeck · 13:00")
+        #expect(ControlRoomYouCaption(place: review, time: "15:30").spoken == "You to Review screen polish in Workdeck, 15:30")
+        #expect(ControlRoomYouCaption(place: nil, time: "15:30").spoken == "You, 15:30")
+    }
+
+    @Test func aStepsGroupIsOneEventRow() {
         let steps = [
-            step("Read RateLimiter.swift"),
-            step("Edit RateLimiter.swift", files: ["RateLimiter.swift"], added: 10, removed: 2),
-            step("Edit RateLimiter.swift", files: ["RateLimiter.swift"], added: 2, removed: 1),
+            step("Read RateLimiter.swift", .read),
+            step("Edit RateLimiter.swift", .edit, files: ["RateLimiter.swift"], added: 10, removed: 2, minute: 1),
+            step("Edit RateLimiter.swift", .edit, files: ["RateLimiter.swift"], added: 2, removed: 1, minute: 2),
         ]
-        #expect(ControlRoomText.stepsLine(steps) == "3 steps · Edit RateLimiter.swift · +12 \u{2212}3 in 1 file")
-        #expect(ControlRoomText.stepsLine([step("Run the tests")]) == "1 step · Run the tests")
-        let twoFiles = [
-            step("Edit a.swift", files: ["a.swift"], added: 1, removed: 0),
-            step("Edit b.swift", files: ["b.swift"], added: 4, removed: 2),
+        // <latest step> · N steps · +A −R, at the latest step's time with its kind's symbol.
+        let group = ControlRoomEventRow.group(steps, calendar: utc)
+        #expect(group.time == "12:02")
+        #expect(group.symbol == "pencil")
+        #expect(group.tint == .blue)
+        #expect(group.text == "Edit RateLimiter.swift · 3 steps")
+        #expect(group.counts == ControlRoomCounts(added: 12, removed: 3))
+        #expect(group.line == "Edit RateLimiter.swift · 3 steps · +12 \u{2212}3")
+        #expect(group.place == nil)
+        // No step with counts: none shown.
+        let commands = [step("Read Package.swift", .read), step("Run the tests", .command, minute: 3)]
+        let plain = ControlRoomEventRow.group(commands, calendar: utc)
+        #expect(plain.line == "Run the tests · 2 steps")
+        #expect(plain.symbol == "terminal" && plain.tint == .secondary && plain.time == "12:03")
+        // One step is a row of its own: no "1 step".
+        #expect(ControlRoomEventRow.group([steps[1]], calendar: utc) == ControlRoomEventRow.step(steps[1], calendar: utc))
+    }
+
+    @Test func eachExpandedStepHasItsOwnTimeAndSymbol() {
+        let edit = ControlRoomEventRow.step(step("Edit RateLimiter.swift", .edit, files: ["RateLimiter.swift"], added: 3, removed: 1, minute: 7), calendar: utc)
+        #expect(edit.time == "12:07" && edit.symbol == "pencil" && edit.tint == .blue)
+        #expect(edit.line == "Edit RateLimiter.swift · +3 \u{2212}1")
+        #expect(edit.counts?.addedText == "+3" && edit.counts?.removedText == "\u{2212}1")
+        // Files its summary does not name follow it; counts of zero still show.
+        let patch = ControlRoomEventRow.step(step("apply_patch", .edit, files: ["a.swift", "b.swift"], added: 5, removed: 0, minute: 8), calendar: utc)
+        #expect(patch.line == "apply_patch · a.swift, b.swift · +5 \u{2212}0")
+        let command = ControlRoomEventRow.step(step("Run the tests", .command, minute: 9), calendar: utc)
+        #expect(command.line == "Run the tests" && command.counts == nil && command.symbol == "terminal" && command.time == "12:09")
+        #expect(ControlRoomEventRow.step(step("Explore the limiter", .subagent), calendar: utc).symbol == "person.2")
+    }
+
+    @Test func systemLinesAreEventRows() {
+        func row(_ line: FeedSystemLine, place: ControlRoomPlace? = nil) -> ControlRoomEventRow {
+            ControlRoomEventRow.system(line, at: fixedNow.addingTimeInterval(-60), place: place, calendar: utc)
+        }
+        let expected: [(FeedSystemLine, String, ControlRoomTint, String)] = [
+            (.compacting, "arrow.down.right.and.arrow.up.left", .cyan, "Compacting"),
+            (.interrupted, "stop.circle", .secondary, "Interrupted"),
+            (.failed, "exclamationmark.triangle", .red, "Failed"),
+            (.ended, "xmark.circle", .secondary, "Ended"),
+            (.limit("5-hour limit at 80% · main"), "gauge.with.dots.needle.67percent", .orange, "5-hour limit at 80% · main"),
+            (.finished(duration: 600), "checkmark.circle", .green, "Finished in 10m"),
         ]
-        #expect(ControlRoomText.stepsLine(twoFiles) == "2 steps · Edit b.swift · +5 \u{2212}2 in 2 files")
-        // A patch can name files without counts: no counts, nothing to add.
-        #expect(ControlRoomText.stepsLine([step("apply_patch", files: ["a.swift"])]) == "1 step · apply_patch")
+        for (line, symbol, tint, text) in expected {
+            let event = row(line)
+            #expect(event.time == "11:59", "\(line)")
+            #expect(event.symbol == symbol, "\(line)")
+            #expect(event.tint == tint, "\(line)")
+            #expect(event.text == text && event.line == text, "\(line)")
+            #expect(event.counts == nil)
+            #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)")
+        }
+        // Everyone names the chat first.
+        #expect(row(.interrupted, place: review).line == "Workdeck › Review screen polish · Interrupted")
+    }
+
+    @Test func theHeaderSaysWhatIsShown() {
+        #expect(ControlRoomText.everyoneSummary(live: 3, waiting: 1) == "3 chats · 1 waiting")
+        #expect(ControlRoomText.everyoneSummary(live: 1, waiting: 0) == "1 chat")
+        #expect(ControlRoomText.everyoneSummary(live: 0, waiting: 0) == nil)
+        let migrate = FeedChat(sessionID: "migrate", agent: .claudeCode, project: "api-server", account: "work")
+        #expect(ControlRoomText.chatSubtitle(migrate, status: .waiting) == "api-server · Claude Code · work · waiting for you")
+        #expect(ControlRoomText.chatSubtitle(migrate, status: nil) == "api-server · Claude Code · work · ended")
+        let codex = FeedChat(sessionID: "cx1", agent: .codex, project: "Workdeck", account: nil)
+        #expect(ControlRoomText.chatSubtitle(codex, status: .idle) == "Workdeck · Codex · idle")
+        // The repository's tile shows its initial.
+        #expect(ControlRoomText.initial("api-server") == "A")
+        #expect(ControlRoomText.initial("Workdeck") == "W")
+        #expect(ControlRoomText.initial("_tools") == "T")
+        #expect(ControlRoomText.initial("") == "?")
+    }
+
+    @Test func theAllCapsuleShowsInAChatAndPicksEveryone() {
+        #expect(ControlRoomFeedHeader.actions(filter: FeedFilter(chat: nil, needsYouOnly: false), isLive: false).isEmpty)
+        #expect(ControlRoomFeedHeader.actions(filter: FeedFilter(chat: "migrate", needsYouOnly: false), isLive: true) == [.all, .open])
+        #expect(ControlRoomFeedHeader.actions(filter: FeedFilter(chat: "settings", needsYouOnly: false), isLive: false) == [.all])
+        // All returns to Everyone and leaves the "Needs you" filter as it is.
+        let controller = ControlRoomFixture().makeController()
+        controller.filter = FeedFilter(chat: "migrate", needsYouOnly: true)
+        ControlRoomFeedHeader.showEveryone(controller)
+        #expect(controller.filter == FeedFilter(chat: nil, needsYouOnly: true))
+    }
+
+    @Test func bubblesTakeAtMostMostOfTheWidth() {
+        #expect(ControlRoomSideLayout.limit(for: 500) == 425)
+        #expect(ControlRoomSideLayout.limit(for: 2_000) == ControlRoomSideLayout.maxWidth)
+        #expect(ControlRoomSideLayout.limit(for: nil) == ControlRoomSideLayout.maxWidth)
+        // Event rows sit closer together than messages.
+        let chat = FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil)
+        let compacting = ControlRoomFeedRow.item(.system(chat, .compacting, at: fixedNow))
+        let steps = ControlRoomFeedRow.item(.steps(chat, steps: [step("Read a.swift")], since: fixedNow, at: fixedNow))
+        let you = ControlRoomFeedRow.item(.you(chat, at: fixedNow))
+        #expect(ControlRoomFeedRow.spacing(after: nil, before: you) == 0)
+        #expect(ControlRoomFeedRow.spacing(after: steps, before: compacting) < ControlRoomFeedRow.spacing(after: you, before: steps))
+        #expect(ControlRoomFeedRow.spacing(after: compacting, before: you) == ControlRoomFeedRow.spacing(after: you, before: steps))
     }
 
     @Test func longWordsAreCutAtSixLines() {
@@ -330,15 +485,15 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.plain("2 * 3 * 4 and last_seen_at") == "2 * 3 * 4 and last_seen_at")
     }
 
-    // MARK: You, the waiting call, the steps line
+    // MARK: You, the waiting call, the event rows
 
     @Test func youShowsThePrompt() async {
         func width(_ view: some View) -> CGFloat {
             ControlRoomHosting.size(of: view).width
         }
-        // The bubble: the prompt as plain text, else "You".
+        // The bubble: the prompt as plain text, else "You"; 11 points on each side.
         let bubblePadding = width(ControlRoomYouBubble(prompt: nil)) - width(Text(ControlRoomText.you))
-        #expect(bubblePadding == 24)
+        #expect(bubblePadding == 22)
         #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "Fix the **flaky** limiter test"))) == width(Text(verbatim: "Fix the flaky limiter test")) + bubblePadding)
         #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "  \n"))) == width(ControlRoomYouBubble(prompt: nil)))
 
@@ -459,18 +614,17 @@ struct ControlRoomViewsTests {
     }
 
     @Test func theStateIsATagInTheHeader() {
-        #expect(NeedsYouLine.tag(answered: false) == "Needs you")
-        #expect(NeedsYouLine.tag(answered: true) == "Answered")
         // The tag sits in the header line: wider by the tag, no taller.
-        let plain = ControlRoomHosting.size(of: ControlRoomMessageHeader(title: "Add last_seen and migrate", answered: nil, time: fixedNow))
-        for answered in [false, true] {
-            let tagged = ControlRoomHosting.size(of: ControlRoomMessageHeader(title: "Add last_seen and migrate", answered: answered, time: fixedNow))
+        let place = ControlRoomPlace(project: "api-server", title: "Add last_seen and migrate")
+        let plain = ControlRoomHosting.size(of: ControlRoomMessageHeader(line: ControlRoomMessageLine(place: place, tag: nil, time: "16:17")))
+        for tag in [ControlRoomTag.needsYou, .answered, .finished(50 * 60)] {
+            let tagged = ControlRoomHosting.size(of: ControlRoomMessageHeader(line: ControlRoomMessageLine(place: place, tag: tag, time: "16:17")))
             #expect(tagged.width > plain.width + 20)
             #expect(tagged.height == plain.height)
         }
         // A long title gives way to the tag and the time.
-        let long = String(repeating: "A very long chat title ", count: 20)
-        let squeezed = ControlRoomHosting.size(of: ControlRoomMessageHeader(title: long, answered: false, time: fixedNow).frame(width: 300))
+        let long = ControlRoomPlace(project: "api-server", title: String(repeating: "A very long chat title ", count: 20))
+        let squeezed = ControlRoomHosting.size(of: ControlRoomMessageHeader(line: ControlRoomMessageLine(place: long, tag: .needsYou, time: "16:17")).frame(width: 300))
         #expect(squeezed.height == plain.height)
         // The bubble no longer carries the state: waiting and answered lay out alike.
         let call = PendingCall.questions([AskedQuestion(header: nil, question: "Keep hero variant A or B?", options: [
@@ -543,40 +697,61 @@ struct ControlRoomViewsTests {
         #expect(height(.command(command)) > height(nil))
     }
 
-    @Test func stepsLineSitsOnTheAgentsSide() {
-        // In Everyone the agent's messages start past the avatar's column; in one chat at the edge.
-        let avatar = ControlRoomHosting.size(of: ControlRoomAvatar(agent: .claudeCode, status: .working, size: ControlRoomMessage.avatarSize)).width
-        #expect(ControlRoomMessage.agentInset(showsChat: true) == avatar + ControlRoomMessage.avatarSpacing)
-        #expect(ControlRoomMessage.agentInset(showsChat: false) == 0)
+    @Test func everyoneMessagesHaveNoAvatarAndWordsNoFooter() async {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let controller = fixture.makeController()
+        controller.isOpen = true
+        await controller.settle()
+        defer { controller.isOpen = false }
+        let chat = FeedChat(sessionID: "cx1", agent: .codex, project: "Workdeck", account: nil)
+        let key = TurnKey(sessionID: "cx1", end: fixture.now.addingTimeInterval(-120 * 60))
+        #expect(controller.words(for: key) != nil)
+        func message(_ row: ControlRoomFeedRow, everyone: Bool) -> ControlRoomMessage {
+            ControlRoomMessage(row: row, controller: controller, chats: [:], showsChat: everyone)
+        }
+        let request = FeedItem.needsYou(chat, request: "Bash · Run the tests", key: TurnKey(sessionID: "cx1", end: fixedNow), call: nil, answered: false)
+        for everyone in [true, false] {
+            // No avatar column: the header line starts at the edge, in Everyone as in a chat.
+            #expect(ControlRoomHosting.textLeading(of: message(.words(chat, key: key, finished: 600), everyone: everyone), width: 800) == 0)
+            #expect(ControlRoomHosting.textLeading(of: message(.item(request), everyone: everyone), width: 800) == 0)
+            // The turn's duration is the header line's tag, not a footer under the bubble.
+            let tagged = ControlRoomHosting.size(of: message(.words(chat, key: key, finished: 600), everyone: everyone).frame(width: 800))
+            let bare = ControlRoomHosting.size(of: message(.words(chat, key: key, finished: nil), everyone: everyone).frame(width: 800))
+            #expect(tagged.height == bare.height, "everyone: \(everyone)")
+        }
+    }
 
+    @Test func anEventRowsTimeIsAMonospacedColumnAtTheMessagesEdge() {
+        // Every time takes the same column, whatever its digits.
+        let widths = ["11:11", "00:00", "20:08"].map { ControlRoomHosting.size(of: ControlRoomEventTime(time: $0)).width }
+        #expect(widths.allSatisfy { $0 == ControlRoomEventRowView.timeWidth }, "\(widths)")
+        let natural = ["11:11", "00:00"].map { ControlRoomHosting.size(of: Text(verbatim: $0).font(ControlRoomEventTime.font)).width }
+        #expect(natural[0] == natural[1] && natural[0] <= ControlRoomEventRowView.timeWidth, "\(natural)")
+
+        // Leading-aligned with the messages: a row's time starts where a message's header line does.
         let controller = ControlRoomFixture().makeController()
         let chat = FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil)
-        let steps = [FeedStep(summary: "Edit a.swift", kind: .edit, files: ["a.swift"], added: 3, removed: 1, at: Date(timeIntervalSince1970: 0))]
-        /// Where the row's first text starts in a feed 800 points wide.
-        func textStart(_ item: FeedItem, everyone: Bool) -> CGFloat {
-            let row = ControlRoomMessage(row: .item(item), controller: controller, chats: [:], showsChat: everyone)
-            return ControlRoomHosting.textLeading(of: row, width: 800)
+        let steps = [
+            FeedStep(summary: "Read a.swift", kind: .read, files: [], added: nil, removed: nil, at: fixedNow),
+            FeedStep(summary: "Edit a.swift", kind: .edit, files: ["a.swift"], added: 3, removed: 1, at: fixedNow),
+        ]
+        func textStart(_ item: FeedItem, everyone: Bool = false) -> CGFloat {
+            ControlRoomHosting.textLeading(of: ControlRoomMessage(row: .item(item), controller: controller, chats: [:], showsChat: everyone), width: 800)
         }
-        for everyone in [true, false] {
-            let inset = ControlRoomMessage.agentInset(showsChat: everyone)
-            // A message's header starts at the inset.
-            let request = FeedItem.needsYou(chat, request: "Bash · Run the tests", key: TurnKey(sessionID: "s1", end: fixedNow), call: nil, answered: false)
-            #expect(textStart(request, everyone: everyone) == inset)
-            // The steps line starts there too: its text comes right after the chevron (and the chat's mark), not
-            // centered in the feed.
-            let line = textStart(.steps(chat, steps: steps, since: fixedNow, at: fixedNow), everyone: everyone)
-            #expect(line > inset && line < inset + 40, "the steps line's text starts at \(line)")
-        }
-        // Expanded, the line stays where it was.
-        let collapsed = ControlRoomHosting.textLeading(of: ControlRoomStepsLine(steps: steps, label: nil, inset: 38), width: 800)
-        let expanded = ControlRoomHosting.textLeading(of: ControlRoomStepsLine(steps: steps, label: nil, inset: 38, isExpanded: true), width: 800)
-        #expect(collapsed == expanded)
+        let request = FeedItem.needsYou(chat, request: "Bash · Run the tests", key: TurnKey(sessionID: "s1", end: fixedNow), call: nil, answered: false)
+        #expect(textStart(request) == 0)
+        #expect(textStart(.steps(chat, steps: steps, since: fixedNow, at: fixedNow)) == 0)
+        #expect(textStart(.system(chat, .compacting, at: fixedNow)) == 0)
+        #expect(textStart(.system(chat, .interrupted, at: fixedNow), everyone: true) == 0)
+        #expect(textStart(.system(nil, .limit("5-hour limit at 80% · main"), at: fixedNow), everyone: true) == 0)
+        // Expanded, the group's row stays where it was.
+        let collapsed = ControlRoomHosting.textLeading(of: ControlRoomStepsRow(steps: steps), width: 800)
+        let expanded = ControlRoomHosting.textLeading(of: ControlRoomStepsRow(steps: steps, isExpanded: true), width: 800)
+        #expect(collapsed == 0 && expanded == 0)
     }
 
     @Test func expandedStepsShowKindsAndCounts() {
-        func step(_ summary: String, _ kind: FeedStepKind, files: [String] = [], added: Int? = nil, removed: Int? = nil) -> FeedStep {
-            FeedStep(summary: summary, kind: kind, files: files, added: added, removed: removed, at: Date(timeIntervalSince1970: 0))
-        }
         let steps = [
             step("Run the tests", .command),
             step("Edit RateLimiter.swift", .edit, files: ["RateLimiter.swift"], added: 3, removed: 1),
@@ -592,22 +767,31 @@ struct ControlRoomViewsTests {
         for symbol in symbols {
             #expect(NSImage(systemSymbolName: symbol, accessibilityDescription: nil) != nil, "\(symbol)")
         }
-        // An edit's counts, "+3" and "−1"; its file only when the summary does not name it.
-        let counts = ControlRoomText.stepCounts(steps[1])
-        #expect(counts?.added == "+3" && counts?.removed == "\u{2212}1")
-        #expect(ControlRoomText.stepCounts(steps[0]) == nil)
+        // An edit's file only when the summary does not name it.
         #expect(ControlRoomText.stepFiles(steps[1]) == nil)
         #expect(ControlRoomText.stepFiles(steps[6]) == "a.swift, b.swift")
-        #expect(ControlRoomText.stepCounts(steps[6])?.removed == "\u{2212}0")
 
-        // Laid out, the expanded line takes one row per step: its symbol, summary and counts.
-        func line(_ count: Int, expanded: Bool = true) -> CGFloat {
-            ControlRoomHosting.height(of: ControlRoomStepsLine(steps: Array(steps.prefix(count)), label: nil, isExpanded: expanded).frame(width: 600))
+        // Every row is as tall as its text, whatever its symbol: the rows keep an even rhythm.
+        let systemLines: [FeedSystemLine] = [.compacting, .interrupted, .failed, .ended, .limit("5-hour limit at 80% · main"), .finished(duration: 60)]
+        let rows = steps.map { ControlRoomEventRow.step($0, calendar: .current) }
+            + systemLines.map { ControlRoomEventRow.system($0, at: fixedNow, place: nil, calendar: .current) }
+        let heights = Set(rows.map { ControlRoomHosting.height(of: ControlRoomEventRowView(row: $0).frame(width: 600)) })
+        #expect(heights.count == 1, "\(heights)")
+
+        // Laid out, the expanded group takes one row per step under its own.
+        func group(_ count: Int, expanded: Bool = true) -> CGFloat {
+            ControlRoomHosting.height(of: ControlRoomStepsRow(steps: Array(steps.prefix(count)), isExpanded: expanded).frame(width: 600))
         }
-        #expect(line(1, expanded: false) < line(1))
+        #expect(group(2, expanded: false) < group(2))
+        // One step is a row of its own, with nothing to expand.
+        #expect(group(1, expanded: false) == group(1))
         for count in 2...steps.count {
-            let row = ControlRoomHosting.height(of: ControlRoomStepRow(step: steps[count - 1]).font(.caption))
-            #expect(abs(line(count) - line(count - 1) - row - ControlRoomStepsLine.rowSpacing) <= 1, "step \(count)")
+            // The group's own row shows the latest step's symbol, so it is measured collapsed with the same steps.
+            let listed = steps.prefix(count).map {
+                ControlRoomHosting.height(of: ControlRoomEventRowView(row: .step($0, calendar: .current), isNested: true).frame(width: 600))
+            }
+            let expected = listed.reduce(0) { $0 + $1 + ControlRoomStepsRow.rowSpacing }
+            #expect(abs(group(count) - group(count, expanded: false) - expected) <= 1, "steps: \(count)")
         }
     }
 
@@ -645,7 +829,7 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.dayHeader(fixedNow.addingTimeInterval(-2 * day), today: fixedNow, calendar: calendar, locale: locale) == "Saturday, October 3")
     }
 
-    @Test func finishedFollowsItsWordsAsTheFooter() {
+    @Test func finishedBecomesItsWordsTag() {
         let chat = FeedChat(sessionID: "a", agent: .claudeCode, project: "Workdeck", account: nil)
         let other = FeedChat(sessionID: "b", agent: .claudeCode, project: "Workdeck", account: nil)
         let read = TurnKey(sessionID: "a", end: fixedNow)
@@ -657,14 +841,22 @@ struct ControlRoomViewsTests {
             .system(other, .finished(duration: 5), at: read.end),
             .words(chat, key: missing),
             .system(chat, .finished(duration: 40), at: missing.end),
+            .system(chat, .interrupted, at: missing.end.addingTimeInterval(60)),
         ]
-        let rows = ControlRoomFeedRow.rows(items) { $0 == read }
+        let rows = ControlRoomFeedRow.rows(items, everyone: false) { $0 == read }
         #expect(rows == [
             .item(.day(fixedNow)),
             .words(chat, key: read, finished: 90),
             .item(.system(other, .finished(duration: 5), at: read.end)),
-            // Without words the turn shows its steps and system lines only.
+            // Without words a chat's turn shows its steps and system lines only.
             .item(.system(chat, .finished(duration: 40), at: missing.end)),
+            .item(.system(chat, .interrupted, at: missing.end.addingTimeInterval(60))),
+        ])
+        // Everyone shows messages and the limit, interrupted and failed rows: a finished line no words took is left out.
+        #expect(ControlRoomFeedRow.rows(items, everyone: true) { $0 == read } == [
+            .item(.day(fixedNow)),
+            .words(chat, key: read, finished: 90),
+            .item(.system(chat, .interrupted, at: missing.end.addingTimeInterval(60))),
         ])
     }
 
@@ -860,6 +1052,9 @@ struct ControlRoomViewsTests {
             let fixture = ControlRoomFixture()
             await fixture.fill()
             let controller = fixture.makeController()
+            // A limit alert for Everyone, as the notch noted it.
+            let window5h = UsageWindow(kind: .fiveHour, usedPercent: 82, resetsAt: fixture.now.addingTimeInterval(2 * 3600))
+            controller.noteAlert(.threshold(window5h, threshold: 80), at: fixture.now.addingTimeInterval(-11 * 60))
             // The window opens the controller as it appears and closes it with the window.
             func window(_ name: String, _ filter: FeedFilter, _ state: ControlRoomWindowState = ControlRoomWindowState()) async throws {
                 controller.filter = filter
@@ -929,7 +1124,7 @@ struct ControlRoomViewsTests {
     }
 }
 
-/// The feed's rows for a look, as `ControlRoomFeedView` lays them out but without scrolling, every steps line
+/// The feed's rows for a look, as `ControlRoomFeedView` lays them out but without scrolling, every steps group
 /// expanded.
 private struct ControlRoomFeedColumn: View {
     let controller: ControlRoomController
@@ -938,21 +1133,14 @@ private struct ControlRoomFeedColumn: View {
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
         let showsChat = controller.filter.chat == nil
-        let rows = ControlRoomFeedRow.rows(controller.items) { controller.words(for: $0) != nil }
-        VStack(spacing: 12) {
-            ForEach(rows) { row in
-                if case let .item(.steps(chat, steps, _, _)) = row {
-                    let title = chats[chat.sessionID].map(ControlRoomText.rowTitle) ?? chat.project
-                    ControlRoomStepsLine(
-                        steps: steps, label: showsChat ? ControlRoomChatLabel(agent: chat.agent, title: title) : nil,
-                        inset: ControlRoomMessage.agentInset(showsChat: showsChat), isExpanded: true
-                    )
-                } else {
-                    ControlRoomMessage(row: row, controller: controller, chats: chats, showsChat: showsChat)
-                }
+        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat) { controller.words(for: $0) != nil }
+        VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                ControlRoomMessage(row: row, controller: controller, chats: chats, showsChat: showsChat, expandsSteps: true)
+                    .padding(.top, ControlRoomFeedRow.spacing(after: index > 0 ? rows[index - 1] : nil, before: row))
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, ControlRoomFeedView.horizontalPadding)
         .padding(.vertical, 14)
         .frame(width: width)
     }
@@ -1000,15 +1188,15 @@ private struct ControlRoomCallCards: View {
                 ControlRoomNeedsYou(request: "WebFetch · docs.example.com", words: nil, call: nil, answered: false)
             }
         }
-        .frame(maxWidth: ControlRoomMessage.messageWidth, alignment: .leading)
+        .frame(maxWidth: ControlRoomSideLayout.maxWidth, alignment: .leading)
         .padding(.horizontal, 10)
         .padding(.top, 40)
         .padding(.bottom, 14)
     }
 
     private func message(answered: Bool, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            ControlRoomMessageHeader(title: nil, answered: answered, time: fixedNow)
+        VStack(alignment: .leading, spacing: ControlRoomMessage.captionSpacing) {
+            ControlRoomMessageHeader(line: ControlRoomMessageLine(place: nil, tag: .needs(answered: answered), time: "16:17"))
             content()
         }
     }
@@ -1147,6 +1335,7 @@ final class ControlRoomFixture {
         await prompt("Go on, and build the app when the colors are in.", at: 25)
         claude += [tool(24, "review", "Workdeck", "Read", "Read ScreenParts.swift")]
         claude += edit(22, "review", "Workdeck", file: "ScreenParts.swift", added: 8, removed: 1)
+        claude += [event(.preCompact, 12, "review", "Workdeck")]
         claude += [tool(2, "review", "Workdeck", "Bash", "Build the app")]
         await source.setTitle("Review screen polish", for: "review")
 

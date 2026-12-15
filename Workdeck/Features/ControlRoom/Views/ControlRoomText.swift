@@ -13,7 +13,8 @@ nonisolated enum ControlRoomText {
     static let nothingWaiting = "No agent is waiting for you."
     static let open = "Open"
     static let you = "You"
-    static let answered = "Answered"
+    /// The capsule in a chat's header that returns to Everyone.
+    static let all = "All"
     static let showMore = "Show more"
     static let showLess = "Show less"
     /// After the capsules of a question that takes several of its options.
@@ -26,37 +27,6 @@ nonisolated enum ControlRoomText {
     static let collapsedLines = 6
     /// A row's preview is one line; this much of the words is enough to fill it.
     static let previewLength = 200
-
-    /// "3 steps · Edit RateLimiter.swift · +12 −3 in 1 file": the count, the latest step, and the turn's line counts
-    /// over its distinct files. The counts are left out when no step has any.
-    static func stepsLine(_ steps: [FeedStep]) -> String {
-        var parts = [steps.count == 1 ? "1 step" : "\(steps.count) steps"]
-        if let latest = steps.last?.summary {
-            parts.append(latest)
-        }
-        if let counts = counts(steps) {
-            parts.append(counts)
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    /// "+12 −3 in 1 file", or "+12 −3" when no file was named; `nil` when no step has counts.
-    static func counts(_ steps: [FeedStep]) -> String? {
-        let counted = steps.filter { $0.added != nil || $0.removed != nil }
-        guard !counted.isEmpty else { return nil }
-        let added = counted.reduce(0) { $0 + ($1.added ?? 0) }
-        let removed = counted.reduce(0) { $0 + ($1.removed ?? 0) }
-        let files = Set(steps.flatMap(\.files)).count
-        let lines = "+\(added) \u{2212}\(removed)"
-        guard files > 0 else { return lines }
-        return "\(lines) in \(files == 1 ? "1 file" : "\(files) files")"
-    }
-
-    /// One step's counts, expanded: "+10" and "−2", drawn in green and red; `nil` when it has none.
-    static func stepCounts(_ step: FeedStep) -> (added: String, removed: String)? {
-        guard step.added != nil || step.removed != nil else { return nil }
-        return ("+\(step.added ?? 0)", "\u{2212}\(step.removed ?? 0)")
-    }
 
     /// One step's files, expanded, e.g. "a.swift, b.swift": those its summary does not name already ("Edit a.swift"
     /// names its file; Codex's "apply_patch" names none); `nil` when none is left.
@@ -109,14 +79,33 @@ nonisolated enum ControlRoomText {
         return chat.chat.project
     }
 
-    /// Everyone's header: "3 chats, 1 waiting"; `nil` when no chat runs (the list says so).
+    /// Everyone's subtitle: "3 chats · 1 waiting"; `nil` when no chat runs (the list says so).
     static func everyoneSummary(live: Int, waiting: Int) -> String? {
         guard live > 0 else { return nil }
         let chats = live == 1 ? "1 chat" : "\(live) chats"
-        return waiting > 0 ? "\(chats), \(waiting) waiting" : chats
+        return waiting > 0 ? "\(chats) · \(waiting) waiting" : chats
     }
 
-    /// "Finished in 45s", "Finished in 12m", "Finished in 1h 5m".
+    /// A chat's subtitle: "api-server · Claude Code · work · waiting for you"; the account only when it is not the main
+    /// one, "ended" once the chat ended.
+    static func chatSubtitle(_ chat: FeedChat, status: SessionStatus?) -> String {
+        [chat.project, chat.agent.name, chat.account, status.map(SessionsText.statusText) ?? ended.lowercased()]
+            .compactMap(\.self)
+            .joined(separator: " · ")
+    }
+
+    /// A repository tile's letter: the name's first letter or digit, uppercased; "?" when it has none.
+    static func initial(_ project: String) -> String {
+        project.first { $0.isLetter || $0.isNumber }.map { String($0).uppercased() } ?? "?"
+    }
+
+    /// A time in the feed, "09:05": hours and minutes, so event rows keep one column.
+    static func clock(_ date: Date, calendar: Calendar) -> String {
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+
+    /// A chat's turn whose words were not read: "Finished in 45s", "Finished in 12m", "Finished in 1h 5m".
     static func finished(_ duration: TimeInterval) -> String {
         "Finished in \(shortDuration(duration))"
     }
@@ -189,20 +178,6 @@ nonisolated enum ControlRoomText {
     }
 }
 
-nonisolated extension FeedStepKind {
-    /// The SF Symbol of a step of this kind in an expanded steps line (spec §12.3).
-    var symbol: String {
-        switch self {
-        case .command: "terminal"
-        case .edit: "pencil"
-        case .read: "doc.text.magnifyingglass"
-        case .web: "globe"
-        case .subagent: "person.2"
-        case .other: "circle.dashed"
-        }
-    }
-}
-
 /// One part of a "needs you" message's bubble, in order (spec §12.4): the hook's summary, a command, or a question
 /// whose options sit under it as capsules. It holds the waiting call's text for display only: its description and
 /// mirror leave the text out.
@@ -226,11 +201,6 @@ nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, Cus
         case .questions, .command, nil:
             return requestLine
         }
-    }
-
-    /// The state in the message's header line: "Needs you" while the chat waits, "Answered" once it moved on.
-    static func tag(answered: Bool) -> String {
-        answered ? ControlRoomText.answered : ControlRoomText.needsYou
     }
 
     var description: String {

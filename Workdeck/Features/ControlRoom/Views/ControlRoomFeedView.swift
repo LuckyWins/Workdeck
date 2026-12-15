@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// One row the feed draws: an item as it is, or an agent's words with the turn's finished line as their footer.
+/// One row the feed draws: an item as it is, or an agent's words with the turn's duration as their tag.
 nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     case item(FeedItem)
     case words(FeedChat, key: TurnKey, finished: TimeInterval?)
@@ -12,14 +12,16 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// The feed's rows: words that were read take the finished line right after them (same chat) as their footer;
-    /// words not read leave their turn with its steps and system lines only (spec §6).
-    static func rows(_ items: [FeedItem], hasWords: (TurnKey) -> Bool) -> [ControlRoomFeedRow] {
+    /// The feed's rows: words that were read take the finished line right after them (same chat) as their tag (spec
+    /// §12.7); words not read leave their turn with its steps and system lines only (spec §6). Everyone shows messages
+    /// and the limit, interrupted and failed rows, so a finished line no words took is left out there.
+    static func rows(_ items: [FeedItem], everyone: Bool, hasWords: (TurnKey) -> Bool) -> [ControlRoomFeedRow] {
         var rows: [ControlRoomFeedRow] = []
         var index = items.startIndex
         while index < items.endIndex {
             defer { index += 1 }
             guard case let .words(chat, key) = items[index] else {
+                if everyone, case .system(_, .finished, _) = items[index] { continue }
                 rows.append(.item(items[index]))
                 continue
             }
@@ -32,6 +34,25 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
             rows.append(.words(chat, key: key, finished: finished))
         }
         return rows
+    }
+
+    /// Between two messages, or a message and an event row.
+    static let messageSpacing: CGFloat = 12
+    /// Between two event rows, which read as one list.
+    static let eventSpacing: CGFloat = 6
+
+    /// The space above `row`, after `previous` (none above the first).
+    static func spacing(after previous: ControlRoomFeedRow?, before row: ControlRoomFeedRow) -> CGFloat {
+        guard let previous else { return 0 }
+        return previous.isEventRow && row.isEventRow ? eventSpacing : messageSpacing
+    }
+
+    /// A steps group or a system line: drawn as an event row.
+    var isEventRow: Bool {
+        switch self {
+        case .item(.steps), .item(.system): true
+        case .item, .words: false
+        }
     }
 }
 
@@ -202,16 +223,17 @@ struct ControlRoomFeedView: View {
     }
 
     private func feed(chats: [String: ControlRoomChat]) -> some View {
-        let rows = ControlRoomFeedRow.rows(controller.items) { controller.words(for: $0) != nil }
         let showsChat = controller.filter.chat == nil
+        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat) { controller.words(for: $0) != nil }
         return ScrollView {
-            LazyVStack(spacing: 12) {
-                ForEach(rows) { row in
+            LazyVStack(spacing: 0) {
+                ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                     ControlRoomMessage(row: row, controller: controller, chats: chats, showsChat: showsChat)
+                        .padding(.top, ControlRoomFeedRow.spacing(after: index > 0 ? rows[index - 1] : nil, before: row))
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 20)
+            .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, 14)
         }
         // A long feed opens on its newest; a short one starts at the top, like a page.
@@ -269,6 +291,8 @@ struct ControlRoomFeedView: View {
 
     /// Points from an edge that still count as at it.
     private static let edgeSlack: CGFloat = 24
+    /// Between the feed's rows and the window's edges.
+    static let horizontalPadding: CGFloat = 20
 
     private struct EarlierDays: Equatable {
         var atTop: Bool
@@ -290,31 +314,44 @@ struct ControlRoomFeedView: View {
     }
 }
 
-/// The feed's header: Everyone, or the picked chat with Open.
+/// The feed's header (spec §12.7): a tile, the title and a subtitle. Everyone: the blue `#` tile, "N chats · N waiting";
+/// a chat: its repository's tile, its title, "project · agent · account · status", `All`, which returns to Everyone,
+/// and Open while it runs.
 struct ControlRoomFeedHeader: View {
     let controller: ControlRoomController
     let chats: [String: ControlRoomChat]
+
+    /// The capsules on the header's trailing side.
+    enum Action: Hashable {
+        case all
+        case open
+    }
+
+    /// The capsules a header shows: none in Everyone; in a chat `All`, and Open while it runs.
+    static func actions(filter: FeedFilter, isLive: Bool) -> [Action] {
+        guard filter.chat != nil else { return [] }
+        return isLive ? [.all, .open] : [.all]
+    }
+
+    /// `All`: back to Everyone; the "Needs you" filter stays as it is.
+    static func showEveryone(_ controller: ControlRoomController) {
+        controller.filter.chat = nil
+    }
 
     var body: some View {
         HStack(spacing: 10) {
             if let id = controller.filter.chat {
                 picked(id)
             } else {
-                ControlRoomEveryoneAvatar(size: 28)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(ControlRoomText.everyone)
-                        .font(.headline)
-                    if let summary = ControlRoomText.everyoneSummary(live: controller.live.count, waiting: controller.live.filter { $0.status == .waiting }.count) {
-                        Text(summary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                ControlRoomTile(kind: .everyone)
+                titles(ControlRoomText.everyone, subtitle: ControlRoomText.everyoneSummary(
+                    live: controller.live.count, waiting: controller.live.filter { $0.status == .waiting }.count
+                ))
                 Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 8)
+        .padding(.vertical, 9)
         .background(.bar)
         .overlay(alignment: .bottom) {
             Divider()
@@ -326,41 +363,46 @@ struct ControlRoomFeedHeader: View {
         let row = chats[id]
         let chat = row?.chat ?? controller.items.lazy.compactMap(\.chat).first { $0.sessionID == id }
         if let chat {
-            ControlRoomAvatar(agent: chat.agent, status: row?.status, size: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(verbatim: row.map(ControlRoomText.rowTitle) ?? chat.project)
-                    .font(.headline)
-                    .lineLimit(1)
-                Text(verbatim: subtitle(chat, status: row?.status))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
+            ControlRoomTile(kind: .repository(chat.project))
+            titles(row.map(ControlRoomText.rowTitle) ?? chat.project, subtitle: ControlRoomText.chatSubtitle(chat, status: row?.status))
             Spacer(minLength: 0)
-            if row?.status != nil {
-                Button {
-                    controller.open(id)
-                } label: {
-                    Label(ControlRoomText.open, systemImage: "arrow.up.forward.app")
+            ForEach(Self.actions(filter: controller.filter, isLive: row?.status != nil), id: \.self) { action in
+                switch action {
+                case .all:
+                    Button(ControlRoomText.all) {
+                        Self.showEveryone(controller)
+                    }
+                    .help("Show every chat")
+                case .open:
+                    Button {
+                        controller.open(id)
+                    } label: {
+                        Label(ControlRoomText.open, systemImage: "arrow.up.forward.app")
+                    }
+                    .help("Bring its terminal forward")
                 }
-                .help("Bring its terminal forward")
             }
+            .buttonStyle(.bordered)
+            .buttonBorderShape(.capsule)
+            .controlSize(.small)
         } else {
             Spacer(minLength: 0)
         }
     }
 
-    /// "api-server · work · waiting for you", "Workdeck · Ended".
-    private func subtitle(_ chat: FeedChat, status: SessionStatus?) -> String {
-        var parts = [chat.project]
-        if let account = chat.account {
-            parts.append(account)
+    /// The title, 13 points semibold, over the subtitle, 11 points gray.
+    private func titles(_ title: String, subtitle: String?) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(verbatim: title)
+                .font(.body.weight(.semibold))
+                .lineLimit(1)
+            if let subtitle {
+                Text(verbatim: subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
         }
-        if chat.agent == .codex {
-            parts.append(chat.agent.name)
-        }
-        parts.append(status.map(SessionsText.statusText) ?? ControlRoomText.ended)
-        return parts.joined(separator: " · ")
     }
 }
 
