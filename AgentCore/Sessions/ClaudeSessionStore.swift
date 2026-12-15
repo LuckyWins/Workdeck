@@ -99,7 +99,7 @@ final class ClaudeSessionStore {
 
     /// Deletes archived files last modified more than `archiveLifetime` ago.
     func removeExpiredArchives(now: Date) {
-        guard let archiveDirectory else { return }
+        guard ownsFiles, let archiveDirectory, archiveDirectory != directory else { return }
         let manager = FileManager.default
         let files = (try? manager.contentsOfDirectory(at: archiveDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
         for file in files where file.pathExtension == "jsonl" {
@@ -294,12 +294,17 @@ final class ClaudeSessionStore {
     private func remove(_ id: String) {
         if ownsFiles {
             let url = HookEventFile.url(for: id, in: directory)
-            if let archiveDirectory {
+            if let archiveDirectory, archiveDirectory != directory {
                 let manager = FileManager.default
                 let target = HookEventFile.url(for: id, in: archiveDirectory)
                 try? manager.createDirectory(at: archiveDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-                try? manager.removeItem(at: target)
-                if (try? manager.moveItem(at: url, to: target)) == nil {
+                let archived: Bool
+                if manager.fileExists(atPath: target.path) {
+                    archived = (try? manager.replaceItemAt(target, withItemAt: url)) != nil
+                } else {
+                    archived = (try? manager.moveItem(at: url, to: target)) != nil
+                }
+                if !archived {
                     try? manager.removeItem(at: url)
                 }
             } else {

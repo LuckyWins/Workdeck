@@ -64,7 +64,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ),
             sessions: ClaudeSessionsController(
                 settings: settings,
-                store: ClaudeSessionStore(directory: SessionsDirectory.standard(), liveness: SystemProcessLiveness(), interrupts: TranscriptInterruptReader.standard(), archiveDirectory: ClaudeSessionStore.archiveDirectory(for: SessionsDirectory.standard())),
+                store: {
+                    let directory = SessionsDirectory.standard()
+                    return ClaudeSessionStore(directory: directory, liveness: SystemProcessLiveness(), interrupts: TranscriptInterruptReader.standard(), archiveDirectory: ClaudeSessionStore.archiveDirectory(for: directory))
+                }(),
                 hooksConnector: SessionHooksConnector.standard(),
                 activator: WindowActivator(workspace: SystemWorkspace(), vscodeWorkspaces: WorkdeckPaths.standard().supportDirectory.appending(path: "vscode")),
                 tmux: workdeckTmux,
@@ -84,7 +87,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             fetcher: CodexAppServerClient(locator: .standard(), runner: SystemCodexProcessRunner())
         ),
         sessions: CodexSessionsController(
-            store: ClaudeSessionStore(directory: SessionsDirectory.codex(), liveness: SystemProcessLiveness(), agent: .codex, oneSessionPerProcess: false, archiveDirectory: ClaudeSessionStore.archiveDirectory(for: SessionsDirectory.codex())),
+            store: {
+                let directory = SessionsDirectory.codex()
+                return ClaudeSessionStore(directory: directory, liveness: SystemProcessLiveness(), agent: .codex, oneSessionPerProcess: false, archiveDirectory: ClaudeSessionStore.archiveDirectory(for: directory))
+            }(),
             hooksConnector: CodexHooksConnector.standard(),
             activator: WindowActivator(workspace: SystemWorkspace()),
             tmux: workdeckTmux,

@@ -411,6 +411,19 @@ struct ClaudeSessionStoreTests {
         #expect(!FileManager.default.fileExists(atPath: archive.path))
     }
 
+    @Test func aRecreatedFileIsReadFromTheStartAndReachesTheTapAgain() throws {
+        start("s1")
+        let store = makeStore()
+        var received: [HookEvent] = []
+        store.onEvents = { received += $0 }
+        store.reload()
+        // The tap does not dedupe: the feed that listens to it does.
+        try FileManager.default.removeItem(at: HookEventFile.url(for: "s1", in: directory))
+        start("s1")
+        store.reload()
+        #expect(received.map(\.name) == [.sessionStart, .sessionStart])
+    }
+
     @Test func theArchiveIsASiblingFolder() {
         let url = URL(filePath: "/x/Workdeck/sessions-codex")
         #expect(ClaudeSessionStore.archiveDirectory(for: url).path == "/x/Workdeck/sessions-codex-ended")
