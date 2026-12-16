@@ -4,6 +4,11 @@ import Foundation
 /// through here for display only.
 nonisolated enum ControlRoomText {
     static let title = "Control Room"
+    /// The pane picker's section titles and the title of a chat that has none yet (part 2 spec §7).
+    static let pickerWaitingOffScreen = "WAITING FOR YOU, NOT ON SCREEN"
+    static let pickerOffScreen = "NOT ON SCREEN"
+    static let pickerOnScreen = "ON SCREEN · SWAPS PLACES"
+    static let pickerNewChat = "new chat"
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"

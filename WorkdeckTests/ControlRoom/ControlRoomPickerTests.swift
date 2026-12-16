@@ -1,0 +1,123 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+@MainActor
+struct ControlRoomPickerTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+    private var calendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        return calendar
+    }
+
+    private func chat(
+        _ name: String, project: String = "Workdeck", title: String? = "A title", status: SessionStatus = .idle,
+        since: TimeInterval = -60, active: TimeInterval = -60
+    ) -> ControlRoomTmuxChat {
+        ControlRoomTmuxChat(
+            sessionName: name,
+            chat: FeedChat(sessionID: "id-\(name)", agent: .claudeCode, project: project, account: nil),
+            title: title, status: status, since: now.addingTimeInterval(since),
+            lastActivity: now.addingTimeInterval(active), isBlank: title == nil
+        )
+    }
+
+    private func sections(
+        _ chats: [ControlRoomTmuxChat], grid: ControlRoomGrid = ControlRoomGrid(), query: String = "",
+        call: @escaping (String) -> PendingCall? = { _ in nil }
+    ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
+        ControlRoomPicker.sections(
+            chats: Dictionary(uniqueKeysWithValues: chats.map { ($0.sessionName, $0) }),
+            grid: grid, query: query, call: call, now: now
+        )
+    }
+
+    private func text(_ chat: ControlRoomTmuxChat, call: @escaping (String) -> PendingCall? = { _ in nil }) -> String {
+        let row = sections([chat], call: call).first!.1.first!
+        return row.state.text(now: now, calendar: calendar)
+    }
+
+    @Test func sectionsSplitWaitingOffScreenOnScreen() {
+        var grid = ControlRoomGrid()
+        grid.place("on", in: 0)
+        let result = sections([
+            chat("on"), chat("wait", status: .waiting), chat("off"),
+        ], grid: grid)
+        #expect(result.map(\.0) == [.waitingOffScreen, .offScreen, .onScreen])
+        #expect(result.map { $0.1.map(\.id) } == [["wait"], ["off"], ["on"]])
+        #expect(ControlRoomPickerSection.waitingOffScreen.title == "WAITING FOR YOU, NOT ON SCREEN")
+        #expect(ControlRoomPickerSection.offScreen.title == "NOT ON SCREEN")
+        #expect(ControlRoomPickerSection.onScreen.title == "ON SCREEN · SWAPS PLACES")
+        #expect(sections([chat("off")]).map(\.0) == [.offScreen])
+        #expect(sections([]).isEmpty)
+    }
+
+    @Test func aWaitingChatOnScreenStaysOnScreen() {
+        var grid = ControlRoomGrid()
+        grid.place("w", in: 1)
+        let result = sections([chat("w", status: .waiting)], grid: grid)
+        #expect(result.map(\.0) == [.onScreen])
+    }
+
+    @Test func onScreenRowsCarryTheirSlot() {
+        var grid = ControlRoomGrid()
+        grid.place("b", in: 2)
+        let result = sections([chat("a"), chat("b")], grid: grid)
+        #expect(result.first { $0.0 == .onScreen }?.1.first?.slot == 2)
+        #expect(result.first { $0.0 == .offScreen }?.1.first?.slot == nil)
+    }
+
+    @Test func searchMatchesProjectAndTitleIgnoringCase() {
+        let chats = [chat("a", project: "Billing", title: "Fix tax"), chat("b", project: "Site", title: "BILLING page"),
+                     chat("c", project: "Other", title: "nothing")]
+        #expect(sections(chats, query: "billing").flatMap(\.1).map(\.id).sorted() == ["a", "b"])
+        #expect(sections(chats, query: "  TAX ").flatMap(\.1).map(\.id) == ["a"])
+        #expect(sections(chats, query: "zzz").isEmpty)
+    }
+
+    @Test func statesReadAsDrawn() {
+        let question = PendingCall.questions([AskedQuestion(header: nil, question: "Q?", options: [], allowsSeveral: false)])
+        let waiting = chat("w", status: .waiting, since: -180)
+        #expect(text(waiting, call: { _ in question }) == "asks a question · 3m")
+        #expect(text(waiting, call: { _ in .command("ls") }) == "needs you · 3m")
+        #expect(text(waiting) == "needs you · 3m")
+        #expect(text(chat("x", status: .working)) == "working")
+        #expect(text(chat("x", status: .compacting)) == "working")
+        #expect(text(chat("x", active: -240)) == "✓ finished")
+        #expect(text(chat("x", active: -11 * 60)) == "idle 11 min")
+        #expect(text(chat("x", active: -2 * 3600)) == "idle 2 h")
+        #expect(text(chat("x", active: -3 * 86400)) == "idle 3 d")
+        #expect(text(chat("x", active: -3600)) == "idle 1 h")
+    }
+
+    @Test func theCallIsLookedUpBySessionID() {
+        var asked: [String] = []
+        _ = sections([chat("w", status: .waiting)], call: { asked.append($0); return nil })
+        #expect(asked == ["id-w"])
+    }
+
+    @Test func orangeIsForWaitingStates() {
+        #expect(ControlRoomPickerState.needsYou(since: now).isOrange)
+        #expect(ControlRoomPickerState.asksQuestion(since: now).isOrange)
+        #expect(!ControlRoomPickerState.working.isOrange)
+        #expect(!ControlRoomPickerState.finished.isOrange)
+        #expect(!ControlRoomPickerState.idle(since: now).isOrange)
+    }
+
+    @Test func aBlankChatIsANewChat() {
+        #expect(sections([chat("a", title: nil)]).first?.1.first?.title == "new chat")
+    }
+
+    @Test func rowsSortByLastActivityNewestFirst() {
+        let result = sections([chat("old", active: -500), chat("new", active: -10), chat("mid", active: -100)])
+        #expect(result.first?.1.map(\.id) == ["new", "mid", "old"])
+    }
+
+    @Test func descriptionsLeaveTheTitleOut() {
+        let row = sections([chat("a", title: "Secret title")]).first!.1.first!
+        #expect(!"\(row)".contains("Secret"))
+        #expect(!String(reflecting: row).contains("Secret"))
+        #expect(!String(describing: Mirror(reflecting: row).children.map { "\($0.value)" }).contains("Secret"))
+    }
+}
