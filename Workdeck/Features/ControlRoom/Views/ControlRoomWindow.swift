@@ -43,8 +43,8 @@ struct ControlRoomWindowState: Equatable {
 
 /// Control Room (control room spec §3–§8, terminals spec §3): every chat on this Mac on the left, the terminals of the
 /// chats in Workdeck's tmux in the middle, what their agents did and said on the right. The window opens the
-/// controller's showing and closes it: nothing is read while it is closed. The window's shortcuts (⌥1–6, ⌥Z, ⌥N, ⌘0)
-/// are taken before a pane's terminal sees them.
+/// controller's showing and closes it: nothing is read while it is closed. The window's shortcuts (⌥1–6, ⌥Z, ⌥N, ⌘0,
+/// ⌥⌘0) are taken before a pane's terminal sees them.
 struct ControlRoomWindow: View {
     static let id = "control-room"
     /// The list collapsed to its avatars; wide enough for the window's buttons above it.

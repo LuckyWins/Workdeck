@@ -262,9 +262,9 @@ nonisolated enum ControlRoomWorking: Equatable, Sendable {
     }
 }
 
-/// The working line in Everyone (spec §12.8, part 2b §8): `Review screen is working` (the project when a chat has no title), `A and B are working`, `A, B and
-/// 2 more are working`, the chats in the list's order. Titles are display-only: the description and the mirror leave
-/// the names out.
+/// The working line in Everyone (spec §12.8, part 2b §8): `Review screen is working` (the project when a chat has no
+/// title), `A and B are working`, `A, B and 2 more are working`, the chats in the list's order. Titles are
+/// display-only: the description and the mirror leave the names out.
 nonisolated struct ControlRoomWorkingLine: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// The first two chats at work.
     let named: [ControlRoomPlace]

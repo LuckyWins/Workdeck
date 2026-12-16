@@ -809,11 +809,32 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomWindow.railBelow(chatPanelHidden: true) == ControlRoomWindow.railBelow - ControlRoomWindow.feedWidth)
     }
 
+    @Test func theShortcutsLineShowsWholeEntriesOnly() {
+        // Drawn in a width that holds some entries and not all: the ink stops short of the right edge, as a cut word
+        // would run to it. The widest line leaves its ink well inside the wide width too.
+        func inkEnd(width: CGFloat) -> CGFloat {
+            let host = NSHostingView(rootView: ControlRoomShortcutsLine(layout: .threeByTwo).frame(width: width, height: 24).environment(\.colorScheme, .light))
+            host.frame = CGRect(x: 0, y: 0, width: width, height: 24)
+            host.layoutSubtreeIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return 0 }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            var last: CGFloat = 0
+            for x in 0..<rep.pixelsWide {
+                for y in 0..<rep.pixelsHigh where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 { last = CGFloat(x); break }
+            }
+            return last * host.bounds.width / CGFloat(rep.pixelsWide)
+        }
+        for width in [200, 260, 330, 420] as [CGFloat] {
+            let end = inkEnd(width: width)
+            #expect(end > 0 && end < width - 2, "ink runs to \(end) in \(width) pt")
+        }
+    }
+
     @Test func theShortcutsLineNamesTheChatPanel() {
         #expect(ControlRoomText.shortcutsLine(for: .twoByOne) == "⌥1–2 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list · ⌥⌘0 chat panel")
     }
 
-    @Test func aHiddenChatPanelLeavesTheFeedOutAndKeepsTheListWideTo800() async throws {
+    @Test func aHiddenChatPanelLeavesTheFeedOutAndKeepsTheListWideDownTo762() async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         let (room, grid) = await make(fixture, chats: nil, open: false)
@@ -828,7 +849,7 @@ struct ControlRoomGridViewsTests {
             grid.toggleChatPanel()
             await Self.expectSoon("the feed is still in the window") { Self.feedScrollView(in: window) == nil }
             // 1100 pt is wide enough for the list once the panel is gone.
-            await Self.expectSoon("the list stayed a rail") { Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1 }
+            await Self.expectSoon("the list did not expand once the panel was hidden") { Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1 }
             let labels = window.toolbar?.items.map(\.label) ?? []
             #expect(labels.contains("Show the chat panel"), "toolbar: \(labels)")
             grid.toggleChatPanel()

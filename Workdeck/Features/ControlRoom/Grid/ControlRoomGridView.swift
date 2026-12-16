@@ -250,14 +250,20 @@ struct ControlRoomLayoutSwitch: View {
 }
 
 /// The window's shortcuts under the grid (2A): each key monospaced in the primary color, what it does in gray.
-private struct ControlRoomShortcutsLine: View {
+struct ControlRoomShortcutsLine: View {
     let layout: ControlRoomGridLayout
 
     var body: some View {
-        HStack(spacing: 18) {
-            ForEach(ControlRoomText.shortcuts(for: layout), id: \.keys) { shortcut in
-                Text("\(Text(verbatim: shortcut.keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary)) \(Text(verbatim: shortcut.action))")
-                    .fixedSize()
+        let shortcuts = ControlRoomText.shortcuts(for: layout)
+        // Whole entries only: the line with every entry, then with the last one dropped, and so on.
+        ViewThatFits(in: .horizontal) {
+            ForEach(Array((1...shortcuts.count).reversed()), id: \.self) { count in
+                HStack(spacing: 18) {
+                    ForEach(shortcuts.prefix(count), id: \.keys) { shortcut in
+                        Text("\(Text(verbatim: shortcut.keys).font(.system(size: 12, design: .monospaced)).foregroundStyle(.primary)) \(Text(verbatim: shortcut.action))")
+                            .fixedSize()
+                    }
+                }
             }
         }
         .font(.system(size: 12))
