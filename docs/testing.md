@@ -315,6 +315,15 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
 
+### 2026-12-16 — build of `2be1a4d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
+
+| # | Result | Notes |
+|---|---|---|
+| CR18 (Show more) | ❌ Fail, fixed | Show more on long words resting on the feed's bottom ended the app (`NSGenericException`: more Update Constraints in Window passes than views): the following scrolled to the bottom from inside the layout pass while the words' height animated, and the lazy stack answered each scroll with another height. Reproduced offscreen with words of 3,500 characters at Everyone's bottom; fixed in `c2e2106` (the feed holds still while a row the user opens or closes moves). |
+| CR18 (steps) | ✅ Pass | A turn's steps open and close smoothly. |
+| CR18 (`↓ N new`) | ✅ Pass | The scroll down is smooth and nothing rises in over it; slowed from 0.3 s to 0.45 s at the user's wish in `c2e2106`. |
+| CR16 (again) | ✅ Pass | `ed1a681`: the prompt sent mid-turn showed about a second after the running call ended. |
+
 ### 2026-12-16 — builds of `320643a` and `3e1818d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
 
 | # | Result | Notes |
