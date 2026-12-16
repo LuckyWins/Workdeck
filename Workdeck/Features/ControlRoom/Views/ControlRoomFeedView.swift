@@ -94,7 +94,8 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
 /// items are known, none arrives. Within the same feed, an item not known before arrived live; it rises in once, when
 /// its row first shows within `window` (a turn's words show once they are read, a second or so after its end). By item,
 /// not row: a turn's words read after the history loaded belong to the history. More days shown keep the feed: what
-/// they bring is loaded, while what arrived still rises and still counts below.
+/// they bring, older than all that showed, is loaded; what comes after the oldest item that showed arrived, also in
+/// the same pass; and what arrived before still rises and still counts below.
 nonisolated struct ControlRoomArrivals: Equatable, Sendable {
     /// Which feed shows: a change of any part but `shownDays` makes the next items loaded, not arrived.
     struct Feed: Equatable, Sendable {
@@ -130,16 +131,14 @@ nonisolated struct ControlRoomArrivals: Equatable, Sendable {
             return
         }
         isNewFeed = false
-        guard feed.shownDays == shown.shownDays else {
-            // An earlier day loaded (or a new day began): its items are history, and what came live stays as it was.
-            self.feed = feed
-            known.formUnion(ids)
-            return
-        }
         if !arrived.isEmpty {
             arrived = arrived.filter { now.timeIntervalSince($0.value) < Self.window }
         }
-        for id in ids where known.insert(id).inserted {
+        // The feed runs oldest first. When an earlier day loaded (or a new day began), what comes before the oldest
+        // item that showed is that day's history; what comes after it came live, in the same pass.
+        let history = feed.shownDays == shown.shownDays ? 0 : ids.firstIndex(where: known.contains) ?? ids.count
+        self.feed = feed
+        for (index, id) in ids.enumerated() where known.insert(id).inserted && index >= history {
             arrived[id] = now
             if !isFollowing {
                 unseen.insert(id)

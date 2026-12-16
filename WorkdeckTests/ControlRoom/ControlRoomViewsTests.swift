@@ -652,7 +652,7 @@ struct ControlRoomViewsTests {
         #expect(first.options.map(\.help) == ["The production database.", nil])
         #expect(second.options.map(\.help) == ["SwiftLint on the changed files.", nil])
         #expect(first.options.map(\.spoken) == ["Option 1, Postgres, The production database.", "Option 2, SQLite"])
-        // A blank description reads as none.
+        // A blank description, Tests' here, reads as none: no help tag, nothing more for VoiceOver.
         #expect(second.options.map(\.spoken) == ["Option 1, Lint, SwiftLint on the changed files.", "Option 2, Tests"])
         // "Choose any" follows the capsules of a question that takes several, and no other.
         #expect(first.caption == nil)
@@ -1026,10 +1026,18 @@ struct ControlRoomViewsTests {
         #expect(!earlier.contains { arrivals.arrives($0.id, now: fixedNow.addingTimeInterval(1)) })
         // A message that came live just before the day loaded still rises in.
         #expect(arrivals.arrives(needs.id, now: fixedNow.addingTimeInterval(1)))
+        // An earlier day that loads in the same pass as a live message: the day is history, the message came live.
+        let earlier2 = [ControlRoomFeedRow.item(.day(time(-2880))), .item(.you(chat, at: time(-2870)))]
+        let evenMoreDays = ControlRoomArrivals.Feed(isOpen: true, isLoading: false, filter: feed.filter, shownDays: feed.shownDays + 2)
+        let you4 = ControlRoomFeedRow.item(.you(chat, at: time(7.5)))
+        arrivals.take((earlier2 + earlier).map(\.id) + items + [you4.id], feed: evenMoreDays, isFollowing: false, now: fixedNow.addingTimeInterval(1.5))
+        #expect(!earlier2.contains { arrivals.arrives($0.id, now: fixedNow.addingTimeInterval(1.5)) })
+        #expect(arrivals.arrives(you4.id, now: fixedNow.addingTimeInterval(1.5)))
+        #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4]) == 3)
         // And what comes after it still counts.
         let you3 = ControlRoomFeedRow.item(.you(chat, at: time(8)))
-        arrivals.take(earlier.map(\.id) + items + [you3.id], feed: moreDays, isFollowing: false, now: fixedNow.addingTimeInterval(2))
-        #expect(arrivals.newBelow(earlier + rows + [words2, you3]) == 3)
+        arrivals.take((earlier2 + earlier).map(\.id) + items + [you4.id, you3.id], feed: evenMoreDays, isFollowing: false, now: fixedNow.addingTimeInterval(2))
+        #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 4)
         // Back at the bottom: nothing is new below.
         arrivals.caughtUp()
         #expect(arrivals.newBelow(rows + [words2]) == 0)
