@@ -32,6 +32,69 @@ import Foundation
         #expect(call == expected)
     }
 
+    @Test func anAnsweredQuestionCarriesItsAnswers() throws {
+        let input: [String: Any] = ["questions": [
+            ["question": "Which parts?", "options": [["label": "All"], ["label": "None"]]],
+            ["question": "Which extras?", "multiSelect": true, "options": [["label": "Docs"], ["label": "Tests"], ["label": "Lint"]]],
+            ["question": "Which name?", "options": [["label": "A"], ["label": "B"]]],
+            ["question": "Skipped?", "options": [["label": "Yes"]]],
+        ]]
+        let asked = assistant([toolUse("toolu_1", "AskUserQuestion", input)])
+        let result = json([
+            "type": "user", "timestamp": "2026-12-15T10:00:05.000Z",
+            "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_1", "content": "answered"]]],
+            "toolUseResult": [
+                "answers": ["Which parts?": "None", "Which extras?": "Docs, Lint", "Which name?": "Something else"],
+                "annotations": ["Which parts?": ["notes": "Keep it short"]],
+            ],
+        ])
+        let other = json([
+            "type": "user", "timestamp": "2026-12-15T10:00:06.000Z",
+            "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_2", "content": "answers"]]],
+            "toolUseResult": ["answers": ["Which parts?": "All"]],
+        ])
+        guard case let .questions(questions) = PendingCallReader.claudeCall(in: try write([asked, result, other]), id: "toolu_1") else {
+            Issue.record("no questions")
+            return
+        }
+        #expect(questions.map(\.answer) == [
+            AskedAnswer(chosen: [1], typed: nil, note: "Keep it short"),
+            AskedAnswer(chosen: [0, 2], typed: nil, note: nil),
+            AskedAnswer(chosen: [], typed: "Something else", note: nil),
+            nil,
+        ])
+        // Not answered yet: no answers.
+        guard case let .questions(waiting) = PendingCallReader.claudeCall(in: try write([asked]), id: "toolu_1") else {
+            Issue.record("no questions")
+            return
+        }
+        #expect(waiting.allSatisfy { $0.answer == nil })
+    }
+
+    @Test func anAnswersTextIsMatchedToItsOptions() {
+        let options = [AskedOption(label: "Docs", detail: nil), AskedOption(label: "Docs, extra", detail: nil), AskedOption(label: "Tests", detail: nil)]
+        func answer(_ text: String, several: Bool = true, note: String? = nil) -> AskedAnswer? {
+            AskedAnswer.from(text: text, note: note, options: options, allowsSeveral: several)
+        }
+        // A label holding another's text is taken whole.
+        #expect(answer("Docs, extra, Tests") == AskedAnswer(chosen: [1, 2], typed: nil, note: nil))
+        #expect(answer("Tests, Docs") == AskedAnswer(chosen: [0, 2], typed: nil, note: nil))
+        // What is no label is typed text.
+        #expect(answer("Docs, my own words") == AskedAnswer(chosen: [0], typed: "my own words", note: nil))
+        // A question that takes one: a label whole, else typed text.
+        #expect(answer("Docs, extra", several: false) == AskedAnswer(chosen: [1], typed: nil, note: nil))
+        #expect(answer("Docs, Tests", several: false) == AskedAnswer(chosen: [], typed: "Docs, Tests", note: nil))
+        // Nothing to show.
+        #expect(answer("  ") == nil)
+        #expect(answer("", note: " ") == nil)
+        #expect(answer("", note: "Only a note") == AskedAnswer(chosen: [], typed: nil, note: "Only a note"))
+        // Display only.
+        let shown = answer("Docs, my own words", note: "secret note")
+        for described in [String(describing: shown), String(reflecting: shown as Any)] {
+            #expect(!described.contains("my own") && !described.contains("secret"))
+        }
+    }
+
     @Test func bashCommandByID() throws {
         let url = try write([assistant([toolUse("toolu_1", "Bash", ["command": "make test"])])])
         #expect(PendingCallReader.claudeCall(in: url, id: "toolu_1") == .command("make test"))

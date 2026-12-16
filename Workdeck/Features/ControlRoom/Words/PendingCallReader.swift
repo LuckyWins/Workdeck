@@ -9,15 +9,27 @@ nonisolated enum PendingCallReader {
     }
 
     /// For each ID, the newest `assistant` line with a `tool_use` block of that ID; one scan, which stops once every
-    /// ID is found. An ID whose call shows nothing (another tool) is left out.
+    /// ID is found. An ID whose call shows nothing (another tool) is left out. An `AskUserQuestion` answered since
+    /// carries the answers its result line holds (newer, so met first).
     static func claudeCalls(in transcript: URL, ids: [String], maxBytes: Int = 8 << 20) -> [String: PendingCall] {
         var remaining = Set(ids)
         var found: [String: PendingCall] = [:]
+        var results: [String: [String: Any]] = [:]
         guard !remaining.isEmpty else { return found }
         TranscriptTail.scan(transcript, maxBytes: maxBytes) { line in
             let candidates = remaining.filter { TranscriptTail.hasString(line, key: "id", value: $0) }
-            guard !candidates.isEmpty,
-                  let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+            if candidates.isEmpty {
+                // Only a question's result holds answers: other results (a command's output) are never decoded.
+                if line.range(of: Data(#""answers""#.utf8)) != nil,
+                   let id = remaining.first(where: { results[$0] == nil && TranscriptTail.hasString(line, key: "tool_use_id", value: $0) }),
+                   let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
+                   root["type"] as? String == "user",
+                   let result = root["toolUseResult"] as? [String: Any] {
+                    results[id] = result
+                }
+                return true
+            }
+            guard let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],
                   root["type"] as? String == "assistant",
                   let message = root["message"] as? [String: Any],
                   let blocks = message["content"] as? [[String: Any]]
@@ -26,10 +38,25 @@ nonisolated enum PendingCallReader {
                 guard let id = block["id"] as? String, candidates.contains(id) else { continue }
                 remaining.remove(id)
                 found[id] = call(tool: block["name"] as? String ?? "", input: block["input"] as? [String: Any] ?? [:])
+                    .map { answered($0, by: results[id]) }
             }
             return !remaining.isEmpty
         }
         return found
+    }
+
+    /// The questions with the answers of their result: `answers` by question text, `annotations`' notes.
+    static func answered(_ call: PendingCall, by result: [String: Any]?) -> PendingCall {
+        guard case let .questions(questions) = call, let answers = result?["answers"] as? [String: Any] else { return call }
+        let annotations = result?["annotations"] as? [String: Any] ?? [:]
+        return .questions(questions.map { question in
+            var question = question
+            let note = (annotations[question.question] as? [String: Any])?["notes"] as? String
+            if let text = answers[question.question] as? String {
+                question.answer = AskedAnswer.from(text: text, note: note, options: question.options, allowsSeveral: question.allowsSeveral)
+            }
+            return question
+        })
     }
 
     /// Codex's shell tools, as a `function_call` names them; other calls (`send_message`, `spawn_agent`…) show nothing.

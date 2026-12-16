@@ -33,8 +33,9 @@ final class ControlRoomReader {
     @ObservationIgnored private let clock: () -> Date
     @ObservationIgnored private var askedWords: Set<TurnKey> = []
     @ObservationIgnored private var askedPrompts: Set<PromptKey> = []
-    /// The call ID each "needs you" was last asked for: a call written late may change it.
-    @ObservationIgnored private var askedCalls: [TurnKey: String] = [:]
+    /// What each "needs you" last asked of its call: a call written late may change its ID, and an answer brings the
+    /// question's answers.
+    @ObservationIgnored private var askedCalls: [TurnKey: CallAsk] = [:]
     /// The newest `Stop` each chat's title was asked after; `.distantPast` for a chat asked before its first.
     @ObservationIgnored private var titleTurns: [String: Date] = [:]
     /// Turns that just ended and "needs you" turns that just came: their words and call may not be written yet.
@@ -49,11 +50,17 @@ final class ControlRoomReader {
     @ObservationIgnored private var generation = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
 
+    /// What a "needs you" asks of the call it waits on: the call's ID, and whether it was answered (a question's answers
+    /// are written then).
+    struct CallAsk: Hashable, Sendable {
+        let id: String
+        var answered = false
+    }
+
     private enum Read {
         case words(FeedChat, keys: [TurnKey], turnEnds: [Date], isRetry: Bool)
         case prompts(FeedChat, keys: [PromptKey], starts: [Date], isRetry: Bool)
-        /// The call ID each "needs you" waits on.
-        case calls(FeedChat, ids: [TurnKey: String], isRetry: Bool)
+        case calls(FeedChat, asks: [TurnKey: CallAsk], isRetry: Bool)
         case title(FeedChat, activeAt: Date)
     }
 
@@ -95,7 +102,7 @@ final class ControlRoomReader {
     func request(rows: [ControlRoomChat], items: [FeedItem], held: HeldEvents, chats: [String: FeedChat]) {
         var wanted: [String: [TurnKey]] = [:]
         var wantedPrompts: [String: [PromptKey]] = [:]
-        var wantedCalls: [String: [TurnKey: String]] = [:]
+        var wantedCalls: [String: [TurnKey: CallAsk]] = [:]
         for row in rows {
             let summary = held.summaries[row.id]
             readTitle(of: row.chat, turn: summary?.newestStop, activeAt: summary?.newestStop ?? row.lastActivity)
@@ -107,10 +114,10 @@ final class ControlRoomReader {
             switch item {
             case let .words(_, key):
                 wanted[key.sessionID, default: []].append(key)
-            case let .needsYou(_, _, key, call, _):
+            case let .needsYou(_, _, key, call, answered):
                 wanted[key.sessionID, default: []].append(key)
                 if let call {
-                    wantedCalls[key.sessionID, default: [:]][key] = call
+                    wantedCalls[key.sessionID, default: [:]][key] = CallAsk(id: call, answered: answered)
                 }
             case let .you(chat, at):
                 wantedPrompts[chat.sessionID, default: []].append(PromptKey(sessionID: chat.sessionID, at: at))
@@ -160,17 +167,23 @@ final class ControlRoomReader {
     }
 
     /// Reads, in one go, the call each "needs you" key waits on (by call ID), unless it is the one last asked for
-    /// there; a call read for another ID before is let go.
-    func readCalls(_ ids: [TurnKey: String], of chat: FeedChat) {
-        let new = ids.filter { askedCalls[$0.key] != $0.value }
-        guard !new.isEmpty else { return }
-        for (key, id) in new {
-            askedCalls[key] = id
-            if calls[key] != nil {
+    /// there; a call read for another ID before is let go. Answered since, a question is read again for its answers.
+    func readCalls(_ asks: [TurnKey: CallAsk], of chat: FeedChat) {
+        var new: [TurnKey: CallAsk] = [:]
+        for (key, ask) in asks where askedCalls[key] != ask {
+            let before = askedCalls[key]
+            askedCalls[key] = ask
+            if before?.id == ask.id {
+                // Only the answer changed: a command shows nothing more, and an answer is never taken back.
+                if !ask.answered { continue }
+                if case .command? = calls[key] { continue }
+            } else if calls[key] != nil {
                 calls[key] = nil
             }
+            new[key] = ask
         }
-        enqueue(.calls(chat, ids: new, isRetry: false))
+        guard !new.isEmpty else { return }
+        enqueue(.calls(chat, asks: new, isRetry: false))
     }
 
     /// Drops words, calls and prompts of turns before `cutoff`, and the titles of chats no longer held.
@@ -296,18 +309,24 @@ final class ControlRoomReader {
                     }
                 }
             }
-        case let .calls(chat, ids, isRetry):
-            // Pruned, or asked for another ID since: that read decides.
-            let ids = ids.filter { askedCalls[$0.key] == $0.value }
-            guard !ids.isEmpty else { return }
-            let activeAt = isRetry ? clock() : ids.keys.map(\.end).max() ?? clock()
-            let found = await source.calls(for: chat, ids: Set(ids.values).sorted(), activeAt: activeAt)
+        case let .calls(chat, asks, isRetry):
+            // Pruned, or asked for another ID or answered since: that read decides.
+            let asks = asks.filter { askedCalls[$0.key] == $0.value }
+            guard !asks.isEmpty else { return }
+            let activeAt = isRetry ? clock() : asks.keys.map(\.end).max() ?? clock()
+            let found = await source.calls(for: chat, ids: Set(asks.values.map(\.id)).sorted(), activeAt: activeAt)
             guard self.generation == generation else { return }
-            let missing = hold(Array(ids.keys), into: \.calls, isAsked: { askedCalls[$0] == ids[$0] }, fresh: fresh, isRetry: isRetry) {
-                ids[$0].flatMap { found[$0] }
+            var missing = hold(Array(asks.keys), into: \.calls, isAsked: { askedCalls[$0] == asks[$0] }, fresh: fresh, isRetry: isRetry) {
+                asks[$0].flatMap { found[$0.id] }
+            }
+            if !isRetry {
+                // Its answers may be written a moment after the answer: a question found without them is read once more.
+                missing += asks.filter { key, ask in
+                    ask.answered && !missing.contains(key) && found[ask.id].map(Self.lacksAnswers) == true
+                }.map(\.key)
             }
             if !missing.isEmpty {
-                retry(.calls(chat, ids: ids.filter { missing.contains($0.key) }, isRetry: true), generation: generation)
+                retry(.calls(chat, asks: asks.filter { missing.contains($0.key) }, isRetry: true), generation: generation)
             }
         }
     }
@@ -337,6 +356,11 @@ final class ControlRoomReader {
             onRead?()
         }
         return missing
+    }
+
+    private static func lacksAnswers(_ call: PendingCall) -> Bool {
+        guard case let .questions(questions) = call else { return false }
+        return questions.allSatisfy { $0.answer == nil }
     }
 
     private func retry(_ read: Read, generation: Int) {

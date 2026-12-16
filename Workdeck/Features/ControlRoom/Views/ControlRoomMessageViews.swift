@@ -632,7 +632,7 @@ struct ControlRoomNeedsYou: View {
     }
 
     var body: some View {
-        let lines = NeedsYouLine.lines(request: request, call: call)
+        let lines = NeedsYouLine.lines(request: request, call: call, answered: answered)
         let questions = Self.questions(lines)
         VStack(alignment: .leading, spacing: Self.capsuleSpacing) {
             if questions.isEmpty {

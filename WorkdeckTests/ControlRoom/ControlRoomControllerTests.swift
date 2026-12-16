@@ -36,7 +36,7 @@ actor FakeWordsSource: AgentWordsSource {
     private var titles: [String: String] = [:]
     private var scriptedPrompts: [Date: (words: AgentWords, fromAttempt: Int)] = [:]
     private var promptAttempts: [Date: Int] = [:]
-    private var scriptedCalls: [String: (call: PendingCall, fromAttempt: Int)] = [:]
+    private var scriptedCalls: [String: [(call: PendingCall, fromAttempt: Int)]] = [:]
     private var callAttempts: [String: Int] = [:]
 
     /// `text` is the answer for `end` from the `fromAttempt`-th call that asks for it on.
@@ -51,7 +51,7 @@ actor FakeWordsSource: AgentWordsSource {
 
     /// `call` is the answer for the call `id` from the `fromAttempt`-th read that asks for it on.
     func scriptCall(_ call: PendingCall, id: String, fromAttempt: Int = 1) {
-        scriptedCalls[id] = (call, fromAttempt)
+        scriptedCalls[id, default: []].append((call, fromAttempt))
     }
 
     func setTitle(_ title: String, for sessionID: String) {
@@ -89,7 +89,8 @@ actor FakeWordsSource: AgentWordsSource {
         var result: [String: PendingCall] = [:]
         for id in Set(ids) {
             callAttempts[id, default: 0] += 1
-            if let answer = scriptedCalls[id], callAttempts[id, default: 0] >= answer.fromAttempt {
+            // The script that starts latest among those started.
+            if let answer = scriptedCalls[id]?.filter({ callAttempts[id, default: 0] >= $0.fromAttempt }).max(by: { $0.fromAttempt < $1.fromAttempt }) {
                 result[id] = answer.call
             }
         }
@@ -622,6 +623,59 @@ struct ControlRoomControllerTests {
         #expect(await source.callReads(asking: "b") == 2)
     }
 
+    @Test func anAnsweredQuestionIsReadForItsAnswers() async {
+        let asked = AskedQuestion(header: nil, question: "Which database?", options: [
+            AskedOption(label: "Postgres", detail: "The production one."), AskedOption(label: "SQLite", detail: nil),
+        ], allowsSeveral: false)
+        var answered = asked
+        answered.answer = AskedAnswer(chosen: [1], typed: nil, note: nil)
+        lists.claude = [session("live", last: 3595, status: .waiting)]
+        await source.scriptCall(.questions([asked]), id: "q")
+        // The answer is written a moment after the chat goes on: the read right after it does not find it yet.
+        await source.scriptCall(.questions([answered]), id: "q", fromAttempt: 3)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([
+            event(.userPromptSubmit, 3590, session: "live"),
+            event(.preToolUse, 3591, session: "live") { $0.tool = "AskUserQuestion"; $0.action = "AskUserQuestion"; $0.toolUseID = "q" },
+            event(.permissionRequest, 3595, session: "live"),
+        ], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.call(for: key("live", 3595)) == .questions([asked]))
+        #expect(await source.callReads(asking: "q") == 1)
+
+        // Answered: read again, and once more a second later, which finds the answer.
+        clock.now = clock.now.addingTimeInterval(10)
+        controller.receive([event(.postToolUse, 3605, session: "live") { $0.tool = "AskUserQuestion"; $0.toolUseID = "q" }], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.call(for: key("live", 3595)) == .questions([answered]))
+        #expect(await source.callReads(asking: "q") == 3)
+        // Nothing more to read.
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.stop, 3610, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.callReads(asking: "q") == 3)
+    }
+
+    @Test func anAnsweredCommandIsNotReadAgain() async {
+        lists.claude = [session("live", last: 3595, status: .waiting)]
+        await source.scriptCall(.command("make test"), id: "b")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive(waitingCall("live", at: 3590, id: "b"), from: .claudeCode)
+        await controller.settle()
+        #expect(await source.callReads(asking: "b") == 1)
+        clock.now = clock.now.addingTimeInterval(10)
+        controller.receive([event(.postToolUse, 3605, session: "live") { $0.tool = "Bash"; $0.toolUseID = "b" }], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.callReads(asking: "b") == 1)
+        #expect(controller.call(for: key("live", 3595)) == .command("make test"))
+    }
+
     @Test func aCallNotFoundKeepsTheSummary() async {
         lists.claude = [session("live", last: 3595, status: .waiting)]
         let controller = makeController()
@@ -667,8 +721,8 @@ struct ControlRoomControllerTests {
         // Queued behind one another; each goes stale before its turn comes.
         reader.readWords([key("live", 2)], of: chat, events: turn("live", at: 0))
         reader.readPrompts([promptKey("live", 0)], of: chat, events: turn("live", at: 0))
-        reader.readCalls([key("live", 5): "a"], of: chat)
-        reader.readCalls([key("live", 5): "b"], of: chat)
+        reader.readCalls([key("live", 5): .init(id: "a")], of: chat)
+        reader.readCalls([key("live", 5): .init(id: "b")], of: chat)
         reader.prune(before: fixedNow.addingTimeInterval(3), keeping: ["live"])
         await reader.settle()
         #expect(await source.calls.isEmpty)
@@ -803,7 +857,7 @@ struct ControlRoomControllerTests {
         let reader = ControlRoomReader(source: source, sleep: { _ in })
         let chat = FeedChat(sessionID: "live", agent: .claudeCode, project: "Workdeck", account: nil)
         reader.readPrompts([promptKey("live", 0)], of: chat, events: turn("live", at: 0))
-        reader.readCalls([key("live", 5): "b"], of: chat)
+        reader.readCalls([key("live", 5): .init(id: "b")], of: chat)
         await reader.settle()
         #expect(reader.prompts[promptKey("live", 0)] == AgentWords(text: "Secret prompt"))
         #expect(reader.calls[key("live", 5)] == .command("echo secret"))

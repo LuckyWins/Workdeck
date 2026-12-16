@@ -296,12 +296,13 @@ nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, Cus
     case command(String)
 
     /// What the message shows for its request and the call it waits on: an `AskUserQuestion`'s questions without the
-    /// request line (the tool's name), a command under the request line, else the request line alone.
-    static func lines(request: String, call: PendingCall?) -> [NeedsYouLine] {
+    /// request line (the tool's name), a command under the request line, else the request line alone. `answered`: the
+    /// chat moved on.
+    static func lines(request: String, call: PendingCall?, answered: Bool = false) -> [NeedsYouLine] {
         let requestLine = request.isEmpty ? [] : [NeedsYouLine.request(request)]
         switch call {
         case let .questions(questions) where !questions.isEmpty:
-            return questions.map { .question(NeedsYouQuestion($0)) }
+            return questions.map { .question(NeedsYouQuestion($0, answered: answered)) }
         case let .command(command) where !command.allSatisfy(\.isWhitespace):
             return requestLine + [.command(command)]
         case .questions, .command, nil:
@@ -318,18 +319,33 @@ nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, Cus
     }
 }
 
-/// A question of a "needs you" message: its text in the bubble, its options as capsules under it, and "Choose any"
-/// after them when it takes several. Display only, as `NeedsYouLine`.
+/// A question of a "needs you" message: its text in the bubble, its options as capsules under it (each beside its
+/// description when any has one), and "Choose any" while it waits when it takes several. Answered, the options the
+/// user chose stand out, with what they typed and their note. Display only, as `NeedsYouLine`.
 nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let text: String
     let options: [NeedsYouOption]
-    /// "Choose any" when the question takes several of its options, else `nil`.
+    /// "Choose any" when the question takes several of its options and waits, else `nil`.
     let caption: String?
+    /// What the user typed instead of or besides the options.
+    let typed: String?
+    /// A note the user added to their answer.
+    let note: String?
 
-    init(_ question: AskedQuestion) {
+    init(_ question: AskedQuestion, answered: Bool = false) {
         text = question.question
-        options = question.options.enumerated().map { NeedsYouOption(number: $0.offset + 1, label: $0.element.label, detail: $0.element.detail) }
-        caption = question.allowsSeveral ? ControlRoomText.chooseAny : nil
+        let chosen = Set(question.answer?.chosen ?? [])
+        options = question.options.enumerated().map {
+            NeedsYouOption(number: $0.offset + 1, label: $0.element.label, detail: $0.element.detail, isChosen: chosen.contains($0.offset))
+        }
+        caption = question.allowsSeveral && !answered && question.answer == nil ? ControlRoomText.chooseAny : nil
+        typed = question.answer?.typed
+        note = question.answer?.note
+    }
+
+    /// The options sit in a list, each beside its description, when any has one; else as capsules in a row.
+    var listsDetails: Bool {
+        options.contains { $0.shownDetail != nil }
     }
 
     var description: String {
@@ -341,27 +357,29 @@ nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertibl
     }
 }
 
-/// An option as a capsule under its question, numbered from 1 as the terminal numbers them. Its description is the
-/// capsule's help tag, not a line, and part of what VoiceOver reads for it. Display only, as `NeedsYouLine`.
+/// An option as a capsule under its question, numbered from 1 as the terminal numbers them, with its description
+/// beside it, which VoiceOver reads with it. Display only, as `NeedsYouLine`.
 nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let number: Int
     let label: String
-    /// The option's description, shown as the capsule's help tag and read with its label.
+    /// The option's description, shown beside the capsule and read with its label.
     let detail: String?
+    /// The user chose it.
+    var isChosen = false
 
     /// "1 · Postgres".
     var capsule: String {
         "\(number) · \(label)"
     }
 
-    /// What VoiceOver reads, the description included: "Option 1, Postgres, The production database". A label, not a
-    /// hint, so it stays when the message reads as one element.
+    /// What VoiceOver reads, the description included: "Option 1, Postgres, The production database, chosen". A label,
+    /// not a hint, so it stays when the message reads as one element.
     var spoken: String {
-        ["Option \(number)", label, help].compactMap(\.self).joined(separator: ", ")
+        ["Option \(number)", label, shownDetail, isChosen ? "chosen" : nil].compactMap(\.self).joined(separator: ", ")
     }
 
-    /// The help tag: the description, `nil` when there is none.
-    var help: String? {
+    /// The description as shown, `nil` when there is none.
+    var shownDetail: String? {
         guard let detail, !detail.allSatisfy(\.isWhitespace) else { return nil }
         return detail
     }

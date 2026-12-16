@@ -639,6 +639,35 @@ struct ControlRoomViewsTests {
         #expect(cut == seven)
     }
 
+    @Test func anAnsweredQuestionShowsWhatWasChosen() throws {
+        var question = AskedQuestion(header: nil, question: "Which checks should run?", options: [
+            AskedOption(label: "Lint", detail: "SwiftLint on the changed files."),
+            AskedOption(label: "Tests", detail: nil),
+            AskedOption(label: "UI tests", detail: nil),
+        ], allowsSeveral: true)
+        question.answer = AskedAnswer(chosen: [0, 2], typed: "only the fast ones", note: "before lunch")
+        let shown = NeedsYouQuestion(question, answered: true)
+        #expect(shown.options.map(\.isChosen) == [true, false, true])
+        #expect(shown.typed == "only the fast ones" && shown.note == "before lunch")
+        // Answered, it no longer asks to choose.
+        #expect(shown.caption == nil)
+        #expect(shown.options.map(\.spoken) == [
+            "Option 1, Lint, SwiftLint on the changed files., chosen", "Option 2, Tests", "Option 3, UI tests, chosen",
+        ])
+        // Answered without an answer read (declined, or not written): nothing chosen, and no "Choose any" either.
+        var unread = question
+        unread.answer = nil
+        let declined = NeedsYouQuestion(unread, answered: true)
+        #expect(declined.options.allSatisfy { !$0.isChosen } && declined.caption == nil && declined.typed == nil)
+        // Still waiting: "Choose any".
+        #expect(NeedsYouQuestion(unread).caption == "Choose any")
+        #expect(NeedsYouLine.lines(request: "AskUserQuestion", call: .questions([question]), answered: true) == [.question(shown)])
+        // Display only.
+        for described in [String(describing: shown), String(describing: shown.options)] {
+            #expect(!described.contains("fast") && !described.contains("lunch") && !described.contains("Lint"))
+        }
+    }
+
     @Test func aQuestionShowsItsOptions() throws {
         let database = AskedQuestion(header: "Database", question: "Which database should the migration target?", options: [
             AskedOption(label: "Postgres", detail: "The production database."),
@@ -657,14 +686,18 @@ struct ControlRoomViewsTests {
         // Each question is a short paragraph of its own text: its header is left out.
         #expect(first.text == "Which database should the migration target?")
         #expect(second.text == "Which checks should run after it?")
-        // Its options are capsules, "1 · label"; a description is only the capsule's help tag and part of what
-        // VoiceOver reads for it: a label, which the message's combined element keeps (a hint would be lost there).
+        // Its options are capsules, "1 · label", each beside its description when any has one, which VoiceOver reads
+        // with it: a label, which the message's combined element keeps (a hint would be lost there).
         #expect(first.options.map(\.capsule) == ["1 · Postgres", "2 · SQLite"])
         #expect(second.options.map(\.capsule) == ["1 · Lint", "2 · Tests"])
-        #expect(first.options.map(\.help) == ["The production database.", nil])
-        #expect(second.options.map(\.help) == ["SwiftLint on the changed files.", nil])
+        #expect(first.options.map(\.shownDetail) == ["The production database.", nil])
+        #expect(second.options.map(\.shownDetail) == ["SwiftLint on the changed files.", nil])
+        #expect(first.listsDetails && second.listsDetails)
+        #expect(!NeedsYouQuestion(AskedQuestion(header: nil, question: "Go?", options: [
+            AskedOption(label: "Yes", detail: nil), AskedOption(label: "No", detail: " "),
+        ], allowsSeveral: false)).listsDetails)
         #expect(first.options.map(\.spoken) == ["Option 1, Postgres, The production database.", "Option 2, SQLite"])
-        // A blank description, Tests' here, reads as none: no help tag, nothing more for VoiceOver.
+        // A blank description, Tests' here, reads as none: nothing beside the capsule, nothing more for VoiceOver.
         #expect(second.options.map(\.spoken) == ["Option 1, Lint, SwiftLint on the changed files.", "Option 2, Tests"])
         // "Choose any" follows the capsules of a question that takes several, and no other.
         #expect(first.caption == nil)
@@ -690,14 +723,28 @@ struct ControlRoomViewsTests {
         }
         #expect(height(.questions([database])) > height(nil))
         #expect(height(.questions([database, checks])) > height(.questions([database])))
-        // A header and the descriptions add no line; nor does a third short option, which joins the capsules' row.
+        // Without descriptions the capsules share a row: a third short option adds no line. With one, each option
+        // has a line beside its description, and a long description wraps there rather than widening the message.
         let bare = AskedQuestion(header: nil, question: database.question, options: database.options.map { AskedOption(label: $0.label, detail: nil) }, allowsSeveral: false)
         let third = AskedQuestion(header: nil, question: database.question, options: bare.options + [AskedOption(label: "MySQL", detail: nil)], allowsSeveral: false)
-        #expect(height(.questions([database])) == height(.questions([bare])))
         #expect(height(.questions([third])) == height(.questions([bare])))
-        // Compact: one bubble line and one row of capsules, as in 1F, about four lines of text in all.
         let line = ControlRoomHosting.height(of: Text(verbatim: "Line"))
-        #expect(height(.questions([database])) < 4 * line + 16, "the message is \(height(.questions([database]))) tall")
+        #expect(height(.questions([database])) > height(.questions([bare])) + line / 2)
+        let long = AskedQuestion(header: nil, question: database.question, options: [
+            AskedOption(label: "Postgres", detail: String(repeating: "The production database, shared by every service. ", count: 6)),
+            AskedOption(label: "SQLite", detail: nil),
+        ], allowsSeveral: false)
+        #expect(height(.questions([long])) > height(.questions([database])) + 2 * line)
+        // Three options, one short description: each option one line, the longest label too.
+        let checksOnly = AskedQuestion(header: nil, question: "Which checks?", options: [
+            AskedOption(label: "Lint", detail: nil), AskedOption(label: "Tests", detail: "The whole suite."),
+            AskedOption(label: "Screenshots", detail: nil),
+        ], allowsSeveral: false)
+        let oneLine = ControlRoomHosting.height(of: ControlRoomOptionCapsule(option: NeedsYouOption(number: 3, label: "Screenshots", detail: nil), answered: false))
+        let rows = ControlRoomHosting.height(of: ControlRoomOptionCapsules(question: NeedsYouQuestion(checksOnly), answered: false).frame(width: 500))
+        #expect(abs(rows - (3 * oneLine + 2 * 5)) <= 1, "\(rows) for rows of \(oneLine)")
+        // Compact without descriptions: one bubble line and one row of capsules, as in 1F, about four lines in all.
+        #expect(height(.questions([bare])) < 4 * line + 16, "the message is \(height(.questions([bare]))) tall")
         // The agent's words lead the question in its bubble.
         #expect(height(.questions([database]), words: AgentWords(text: "Two things before I start:")) > height(.questions([database])))
     }
@@ -1721,6 +1768,18 @@ private struct ControlRoomMotionFrames: View {
 /// A "needs you" message for each kind of call, waiting and answered, with made-up text: its header line (the state's
 /// tag and the time) over what `ControlRoomNeedsYou` draws, as one chat's feed shows it.
 private struct ControlRoomCallCards: View {
+    /// The questions answered: the first option of the first, two options and typed words for the second.
+    static func answered(_ call: PendingCall) -> PendingCall {
+        guard case let .questions(questions) = call else { return call }
+        return .questions(questions.enumerated().map { index, question in
+            var question = question
+            question.answer = index == 0
+                ? AskedAnswer(chosen: [0], typed: nil, note: nil)
+                : AskedAnswer(chosen: [0, 1], typed: "and the UI tests on staging", note: nil)
+            return question
+        })
+    }
+
     var body: some View {
         let questions = PendingCall.questions([
             AskedQuestion(header: "Database", question: "Which database should the migration target?", options: [
@@ -1754,7 +1813,7 @@ private struct ControlRoomCallCards: View {
                 ControlRoomNeedsYou(request: "Bash · Run npm run migrate", words: AgentWords(text: "May I run the migration now?"), call: .command("npm run migrate"), answered: true)
             }
             message(answered: true) {
-                ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: questions, answered: true)
+                ControlRoomNeedsYou(request: "AskUserQuestion", words: nil, call: Self.answered(questions), answered: true)
             }
             message(answered: false) {
                 ControlRoomNeedsYou(request: "WebFetch · docs.example.com", words: nil, call: nil, answered: false)
