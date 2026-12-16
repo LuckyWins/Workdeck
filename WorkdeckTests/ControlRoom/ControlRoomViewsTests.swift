@@ -1727,7 +1727,8 @@ struct ControlRoomViewsTests {
             let fixture = ControlRoomFixture()
             await fixture.fill()
             await fixture.addWebsite()
-            // Every live chat runs in Workdeck's tmux; Codex's client ends at once (detached), hero waits off screen.
+            // Every live chat runs in Workdeck's tmux; Codex's client ends at once (detached). review, migrate and cx1 are
+            // placed (pinned); hero, the chat left over, fills pane 4 on its own each time the window opens.
             fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
             let controller = fixture.makeController()
             let grid = fixture.makeGrid(for: controller)
@@ -1768,8 +1769,9 @@ struct ControlRoomViewsTests {
                 grid.toggleZoom()
             }
             try await window("narrow", FeedFilter(chat: nil, needsYouOnly: false), size: CGSize(width: 1100, height: 760))
-            // The pane picker (0G) open on pane 3, as a title's ⌄ opens it: hero waits and review works off screen,
-            // api-server's chat and Codex's are on screen. Then a search.
+            // The pane picker (0G) open on pane 3, as a title's ⌄ opens it: review works off screen; Codex's chat is in
+            // pane 1, hero fills pane 4 on its own, and pane 2 stays empty (cleared, it keeps its pin). api-server's chat
+            // is the picker's own pane's, left out. Then a search.
             for slot in 0..<4 {
                 grid.clear(slot)
             }

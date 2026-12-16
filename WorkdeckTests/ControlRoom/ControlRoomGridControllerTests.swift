@@ -385,7 +385,8 @@ struct ControlRoomGridControllerTests {
         #expect(controller.counts.onScreen == 2)
         #expect(controller.show(session: "e", isNew: false))
         #expect(controller.grid.session(in: 0) == "e")
-        #expect(controller.grid.session(in: 4) == nil)
+        // e left its hidden slot, which ends empty and unpinned: nothing was swapped into it.
+        #expect(controller.grid.session(in: 4) == nil && !controller.grid.isPinned(4))
         #expect(controller.grid.slots.filter { $0 == "e" }.count == 1)
         #expect(controller.focusRequest == 0)
 
@@ -394,7 +395,7 @@ struct ControlRoomGridControllerTests {
         controller.place("d", in: 0)
         controller.place("f", in: 3)
         controller.place("e", in: 4)
-        #expect(controller.grid.firstEmptySlot == nil)
+        #expect(controller.grid.onScreen.count == 4)
         #expect(controller.show(session: "e", isNew: false))
         #expect(controller.pickerPreselect == "e")
         #expect(controller.grid.slots.filter { $0 == "e" }.count == 1)
@@ -497,8 +498,10 @@ struct ControlRoomGridControllerTests {
         #expect(stored() == saved)
         room.isOpen = false
         room.isOpen = true
+        #expect(controller.grid.session(in: 0) == "p")       // pinned: back as it was
         #expect(controller.grid.session(in: 1) == nil)       // reloaded from the store
         await room.settle()
+        #expect(controller.grid.session(in: 0) == "p")
         #expect(controller.grid.session(in: 1) == "a")       // filled again after the read
         room.isOpen = false
     }
@@ -611,27 +614,111 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
-    /// While the picker holds the keyboard, the pane it gives it back to keeps its chat, before the pick and after it.
-    @Test func theFillLeavesThePaneThePickerGivesTheKeyboardBackTo() async {
+    /// While the picker holds the keyboard, neither the picker's own pane nor the one it gives the keyboard back to
+    /// gives way; after the pick, the pane the keyboard goes back to keeps its chat, through the focus request and after
+    /// its terminal takes the keyboard.
+    @Test func theFillLeavesThePickersPaneAndTheOneItGivesTheKeyboardBackTo() async {
         let (controller, room) = await make(
             chats: ["a": .idle, "b": .idle, "w": .working, "x": .working], grid: ControlRoomGrid(layout: .twoByOne)
         )
         #expect(controller.grid.session(in: 0) == "a" && controller.grid.session(in: 1) == "b")
         controller.keyboardSlot = 0
         controller.openPicker(for: 1)
-        // w comes to wait; a, whose pane takes the keyboard back, has been idle the longest.
+        // w comes to wait; a and b are idle, a the longest.
         fixture.lists.claude = [
             session("a", minutesAgo: 30), session("b", minutesAgo: 5), session("w", status: .waiting), session("x", status: .working),
         ]
         await room.settle()
-        #expect(controller.grid.session(in: 0) == "a" && controller.grid.session(in: 1) == "w")
+        #expect(controller.grid.session(in: 0) == "a" && controller.grid.session(in: 1) == "b")   // neither gave way
+        #expect(controller.counts.waitingOffScreen == 1)
         #expect(controller.pickerSlot == 1)
-        // "Leave pane 2 empty": w waits off screen again, and pane 1, which the keyboard goes back to, keeps a.
+        // "Leave pane 2 empty": b goes back to the list, and pane 1, which the keyboard goes back to, keeps a.
         controller.choose(.leaveEmpty)
         #expect(controller.grid.session(in: 1) == nil && controller.grid.isPinned(1))
         #expect(controller.grid.session(in: 0) == "a")
         #expect(controller.focusRequest == 0 && controller.pickerSlot == nil)
+        // Its terminal takes the keyboard, then the request ends: a stays.
+        controller.keyboardSlot = 0
+        controller.focusHandled()
+        #expect(controller.grid.session(in: 0) == "a")
         #expect(controller.counts.waitingOffScreen == 1)
+        room.isOpen = false
+    }
+
+    /// A pane in use is protected only while it is (part 2b spec §4): when the keyboard leaves it, a chat that waits
+    /// takes it.
+    @Test func aPaneTheKeyboardLeavesGivesWayToAWaitingChat() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["p"], pinned: [0])
+        let (controller, room) = await make(chats: ["p": .idle, "i": .idle, "w": .working], grid: saved)
+        #expect(controller.grid.session(in: 1) == "i")
+        controller.keyboardSlot = 1
+        fixture.lists.claude = fixture.lists.claude.map { $0.id == "w" ? session("w", status: .waiting) : $0 }
+        await room.settle()
+        // i is the only idle automatic pane, and it has the keyboard: nothing gives way.
+        #expect(controller.grid.session(in: 1) == "i")
+        #expect(controller.counts.waitingOffScreen == 1)
+        controller.keyboardSlot = nil
+        #expect(controller.grid.session(in: 1) == "w")
+        #expect(controller.counts.waitingOffScreen == 0)
+        room.isOpen = false
+    }
+
+    /// Leaving the zoom lifts its protection too: the pane that was zoomed gives way to a chat that waits.
+    @Test func leavingTheZoomLetsItsPaneGiveWay() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["p"], pinned: [0])
+        let (controller, room) = await make(chats: ["p": .idle, "i": .idle, "w": .working], grid: saved)
+        controller.toggleZoom(of: 1)
+        controller.focusHandled()
+        #expect(controller.zoomedSlot == 1 && controller.keyboardSlot == nil)
+        fixture.lists.claude = fixture.lists.claude.map { $0.id == "w" ? session("w", status: .waiting) : $0 }
+        await room.settle()
+        #expect(controller.grid.session(in: 1) == "i")       // zoomed: it does not give way
+        controller.toggleZoom()
+        #expect(controller.zoomedSlot == nil)
+        #expect(controller.grid.session(in: 1) == "w")
+        room.isOpen = false
+    }
+
+    /// An automatic pane whose chat ended (its client ended and its session is gone) takes the next chat; one that had
+    /// the keyboard gives it up first (part 2b spec §10).
+    @Test func anEndedAutomaticPaneFillsAgain() async {
+        let (controller, room) = await make(
+            chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle], grid: ControlRoomGrid(layout: .twoByOne)
+        )
+        #expect(controller.grid.onScreen == ["a", "b"])
+        // a's session leaves tmux; while its client runs the pane has not ended, and stays.
+        endChat("a", in: room)
+        await room.settle()
+        #expect(controller.grid.session(in: 0) == "a")
+        controller.clientEnded("a")
+        #expect(controller.grid.session(in: 0) == "c")
+        // b's pane has the keyboard when its chat ends: it gives the keyboard up, then fills.
+        controller.keyboardSlot = 1
+        endChat("b", in: room)
+        await room.settle()
+        #expect(controller.grid.session(in: 1) == "b")
+        controller.clientEnded("b")
+        #expect(controller.keyboardSlot == nil)
+        #expect(controller.grid.session(in: 1) == "d")
+        #expect(controller.endedClients.isEmpty)
+        #expect(controller.grid.pinned.isEmpty)
+        room.isOpen = false
+    }
+
+    /// A pick of a chat remembered in a hidden slot (past the layout's count) takes it off that slot, which ends empty
+    /// and unpinned; the chat it replaces goes into a free automatic pane.
+    @Test func aPickFromAHiddenSlotPushesTheOldChatIntoAFreePane() async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: [nil, nil, nil, nil, "e"], pinned: [4])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "e": .idle], grid: saved)
+        // e is remembered off screen, so it is no candidate: a and b fill panes 1–2, and panes 3–4 stay free.
+        #expect(controller.grid.onScreen == ["a", "b"])
+        controller.openPicker(for: 1)
+        controller.choose(.chat("e"))
+        #expect(controller.grid.session(in: 1) == "e" && controller.grid.isPinned(1))
+        #expect(controller.grid.session(in: 4) == nil && !controller.grid.isPinned(4))
+        #expect(controller.grid.session(in: 2) == "b")       // pushed out, it took the first free automatic pane
+        #expect(controller.grid.pinned == [1])
+        #expect(stored().session(in: 4) == nil && stored().pinned == [1])
         room.isOpen = false
     }
 

@@ -131,15 +131,7 @@ struct ControlRoomGridTests {
         #expect(grid.onScreen == ["x", "b"])
     }
 
-    @Test func firstEmptySlotIsVisibleOnly() {
-        var grid = grid(.twoByTwo, ["a", "b", "c"])
-        #expect(grid.firstEmptySlot == 3)
-        grid.place("d", in: 3)
-        grid.place("e", in: 5)
-        #expect(grid.firstEmptySlot == nil)
-        grid.layout = .threeByTwo
-        #expect(grid.firstEmptySlot == 4)
-        #expect(ControlRoomGrid().firstEmptySlot == 0)
+    @Test func aNewGridHasNothingOnScreen() {
         #expect(ControlRoomGrid().onScreen.isEmpty)
     }
 

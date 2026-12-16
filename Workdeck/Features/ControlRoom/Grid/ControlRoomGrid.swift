@@ -62,10 +62,6 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
         visibleSlots.compactMap { slots[$0] }
     }
 
-    var firstEmptySlot: Int? {
-        visibleSlots.first { slots[$0] == nil }
-    }
-
     /// Puts `session` in `slot`. A chat already in the grid, on screen or remembered, swaps places with whatever
     /// the slot held; a new one replaces it.
     mutating func place(_ session: String, in slot: Int) {

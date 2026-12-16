@@ -1,16 +1,17 @@
 import Foundation
 
 /// What goes into the grid's automatic panes (control room part 2b spec §4, §6). Pure: the controller passes what it
-/// knows and applies the answer. A pane the user pinned, the one with the keyboard, the zoomed one and one whose session
-/// runs no chat yet are never replaced.
+/// knows and applies the answer. A pane the user pinned, a protected one (in use: the keyboard's, the picker's), the
+/// zoomed one and one whose session runs no chat yet are never replaced.
 nonisolated enum ControlRoomGridFill {
     /// `grid` with its shown automatic panes filled: empty and ended ones take the chats not in the grid (those that
-    /// wait on you first, then the newest), then each chat that still waits takes the idlest automatic pane.
+    /// wait on you first, then the newest), then each chat that still waits takes the idlest automatic pane that is not
+    /// protected.
     static func filled(
         _ grid: ControlRoomGrid,
         chats: [String: ControlRoomTmuxChat],
         ended: Set<String>,
-        keyboard: Int?,
+        protected: Set<Int>,
         zoomed: Int?
     ) -> ControlRoomGrid {
         var result = grid
@@ -24,24 +25,24 @@ nonisolated enum ControlRoomGridFill {
         }
 
         for candidate in candidates where candidate.status == .waiting {
-            guard let slot = idlest(in: result, chats: chats, keyboard: keyboard, zoomed: zoomed) else { break }
+            guard let slot = idlest(in: result, chats: chats, protected: protected, zoomed: zoomed) else { break }
             result.place(candidate.sessionName, in: slot)
         }
         return result
     }
 
     /// The pane Open puts a chat in: an empty one, an ended one, the idlest one, the quietest working one; `nil` when
-    /// every automatic pane has the keyboard, waits on you, has no chat yet or is pinned.
+    /// every automatic pane is protected, waits on you, has no chat yet or is pinned.
     static func paneForOpen(
         in grid: ControlRoomGrid,
         chats: [String: ControlRoomTmuxChat],
         ended: Set<String>,
-        keyboard: Int?
+        protected: Set<Int>
     ) -> Int? {
-        let slots = grid.automaticSlots.filter { $0 != keyboard }
+        let slots = grid.automaticSlots.filter { !protected.contains($0) }
         if let slot = slots.first(where: { grid.session(in: $0) == nil }) { return slot }
         if let slot = slots.first(where: { grid.session(in: $0).map(ended.contains) ?? false }) { return slot }
-        if let slot = idlest(in: grid, chats: chats, keyboard: keyboard, zoomed: nil) { return slot }
+        if let slot = idlest(in: grid, chats: chats, protected: protected, zoomed: nil) { return slot }
         return slots
             .compactMap { slot -> (Int, Date)? in
                 guard let chat = chat(in: slot, of: grid, chats),
@@ -69,16 +70,16 @@ nonisolated enum ControlRoomGridFill {
         grid.session(in: slot).flatMap { chats[$0] }
     }
 
-    /// The shown automatic pane whose chat is idle, not blank, not the keyboard's or the zoomed one, active longest ago.
+    /// The shown automatic pane whose chat is idle, not blank, not protected or zoomed, active longest ago.
     private static func idlest(
         in grid: ControlRoomGrid,
         chats: [String: ControlRoomTmuxChat],
-        keyboard: Int?,
+        protected: Set<Int>,
         zoomed: Int?
     ) -> Int? {
         grid.automaticSlots
             .compactMap { slot -> (Int, Date)? in
-                guard slot != keyboard, slot != zoomed, let chat = chat(in: slot, of: grid, chats),
+                guard !protected.contains(slot), slot != zoomed, let chat = chat(in: slot, of: grid, chats),
                       chat.status == .idle, !chat.isBlank else { return nil }
                 return (slot, chat.lastActivity)
             }
