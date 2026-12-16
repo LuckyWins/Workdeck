@@ -191,4 +191,62 @@ struct ControlRoomGridControllerTests {
         #expect(stored().session(in: 2) == nil)
         room.isOpen = false
     }
+
+    @Test func aGridIsNotPrunedWithoutATmuxRead() async {
+        fixture.tmux.isAvailable = false
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["gone", nil, nil, nil])
+        let (controller, room) = await make(grid: saved, open: false)
+        room.isOpen = true
+        #expect(controller.grid.session(in: 0) == "gone")
+        await room.settle()
+        #expect(!room.hasReadTmux)
+        #expect(controller.grid.session(in: 0) == "gone")
+        #expect(stored().session(in: 0) == "gone")
+        room.isOpen = false
+    }
+
+    @Test func nextNeedingYouKeepsTheFocusOnTheOnlyWaitingPane() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .waiting])
+        controller.place("a", in: 0)
+        controller.place("b", in: 1)
+        controller.keyboardSlot = 1
+        controller.nextNeedingYou()
+        #expect(controller.focusRequest == 1)
+        #expect(controller.pickerSlot == nil)
+        room.isOpen = false
+    }
+
+    @Test func showTreatsAChatInAHiddenSlotAsOffScreen() async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: [nil, "a", "b", nil, "e", nil])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "e": .idle], grid: saved)
+        #expect(controller.counts.onScreen == 2)
+        #expect(controller.show(session: "e", isNew: false))
+        #expect(controller.grid.session(in: 0) == "e")
+        #expect(controller.grid.session(in: 4) == nil)
+        #expect(controller.grid.slots.filter { $0 == "e" }.count == 1)
+        #expect(controller.focusRequest == 0)
+
+        // With the visible panes full, the picker is offered instead and the hidden copy stays alone.
+        controller.clear(0)
+        controller.place("d", in: 0)
+        controller.place("f", in: 3)
+        controller.place("e", in: 4)
+        #expect(controller.grid.firstEmptySlot == nil)
+        #expect(controller.show(session: "e", isNew: false))
+        #expect(controller.pickerPreselect == "e")
+        #expect(controller.grid.slots.filter { $0 == "e" }.count == 1)
+        room.isOpen = false
+    }
+
+    @Test func showMovesTheZoomToAChatOnScreen() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
+        controller.place("a", in: 0)
+        controller.place("b", in: 2)
+        controller.toggleZoom()
+        #expect(controller.zoomedSlot == 0)
+        #expect(controller.show(session: "b", isNew: false))
+        #expect(controller.zoomedSlot == 2)
+        #expect(controller.focusRequest == 2)
+        room.isOpen = false
+    }
 }

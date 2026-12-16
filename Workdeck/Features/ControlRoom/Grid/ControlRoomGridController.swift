@@ -108,6 +108,7 @@ final class ControlRoomGridController {
     func nextNeedingYou() {
         let count = grid.layout.slotCount
         let start = keyboardSlot ?? -1
+        // The last offset wraps to the keyboard's own pane: when it is the only one waiting, it keeps the focus.
         for offset in 1...count {
             let slot = ((start + offset) % count + count) % count
             guard let name = grid.session(in: slot), controlRoom.tmuxChats[name]?.status == .waiting else { continue }
