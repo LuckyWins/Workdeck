@@ -324,7 +324,8 @@ Mark each run with the date, build commit, and macOS version. Record only scenar
 | CR18 (`↓ N new`) | ✅ Pass | The scroll down is smooth and nothing rises in over it; slowed from 0.3 s to 0.45 s at the user's wish in `c2e2106`. |
 | CR16 (again) | ✅ Pass | `ed1a681`: the prompt sent mid-turn showed about a second after the running call ended. |
 | CR18 (Show less) | ⚠️ Changed | `c2e2106`: Show more opened well; Show less at the feed's bottom showed blank for a few frames, then rows over one another (filmed offscreen): the rows coming into view above were made only as the height went. Since `5958aa9` the words close at once, Show more where Show less was clicked: ✅ the user, on `5958aa9`. |
-| CR18 (`↓ N new`, again) | ❌ Fail, fixed | `c2e2106` and again on `20e1b93`: the scroll down showed the newest messages alone, then the rest. Filmed offscreen: the animated scroll aimed at the lazy feed's estimated height (5,202 pt for 4,922), jumped past the end in one frame and came back over 0.3 s; scrolling to a row by its ID showed a blank frame instead. The click now jumps to the first new message (the bottom when they fit), no scroll; to check again. |
+| CR18 (`↓ N new`, again) | ❌ Fail, fixed | `c2e2106` and again on `20e1b93`: the scroll down showed the newest messages alone, then the rest. Filmed offscreen: the animated scroll aimed at the lazy feed's estimated height (5,202 pt for 4,922), jumped past the end in one frame and came back over 0.3 s; scrolling to a row by its ID showed a blank frame instead. The click now jumps to the first new message (the bottom when they fit), no scroll: ✅ the user, on `7dcdafd`. |
+| CR18 (Show more, again) | ✅ Pass | `7dcdafd`: long words open smoothly and close at once with Show more where Show less was; the repository's name over them in its list color in Everyone. |
 
 ### 2026-12-16 — builds of `320643a` and `3e1818d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
 
