@@ -55,10 +55,11 @@ final class ControlRoomGridController {
     func windowOpenChanged(_ isOpen: Bool) {
         endedClients = []
         attaches = [:]
+        // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
+        placedThisOpening = []
         if isOpen {
             grid = store.load()
             hasPruned = false
-            placedThisOpening = []
         } else {
             keyboardSlot = nil
             focusRequest = nil

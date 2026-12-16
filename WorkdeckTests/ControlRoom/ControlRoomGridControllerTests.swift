@@ -295,6 +295,16 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// A placement belongs to its opening: the window's closing forgets it, so the next opening's first pass waits
+    /// for tmux before its pane attaches.
+    @Test func closingTheWindowForgetsItsPlacements() async {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.place("x", in: 1)
+        #expect(controller.mayAttach("x"))
+        room.isOpen = false
+        #expect(!controller.mayAttach("x"), "a placement outlived its opening")
+    }
+
     /// With no server (no socket) tmux runs no session for sure: that is a read, and it prunes.
     @Test func noTmuxServerIsAReadThatPrunes() async throws {
         let folder = makeTemporaryDirectory()
