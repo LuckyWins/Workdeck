@@ -944,6 +944,14 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon { abs(Self.sidebarWidth(in: window) - ControlRoomWindow.railWidth) < 1 }
             Self.press("0", characters: "0", modifiers: .command, keyCode: 29, in: window)
             await Self.expectSoon { abs(Self.sidebarWidth(in: window) - listWidth) < 1 }
+            // ⌥⌘0 hides the chat panel and shows it again; the list's rail does not change, and ⌘0's shortcut does not fire.
+            #expect(!grid.isChatPanelHidden)
+            Self.press("0", characters: "º", modifiers: [.command, .option], keyCode: 29, in: window)
+            await Self.expectSoon("⌥⌘0 did not hide the chat panel") { grid.isChatPanelHidden }
+            #expect(abs(Self.sidebarWidth(in: window) - listWidth) < 1)
+            Self.press("0", characters: "º", modifiers: [.command, .option], keyCode: 29, in: window)
+            await Self.expectSoon("⌥⌘0 did not show the chat panel") { !grid.isChatPanelHidden }
+            #expect(abs(Self.sidebarWidth(in: window) - listWidth) < 1)
         }
     }
 
