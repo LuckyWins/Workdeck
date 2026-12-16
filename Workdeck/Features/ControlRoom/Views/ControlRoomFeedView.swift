@@ -90,17 +90,23 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
 /// did not follow its bottom (`↓ N new`). Pure: the feed's body hands it the items' IDs on each pass, with the feed they
 /// belong to, and asks which rows rise in.
 ///
-/// A feed shown for the first time (the window opened, the kept days loaded, another chat or filter, more days) is
-/// loaded: its items are known, none arrives. Within the same feed, an item not known before arrived live; it rises in
-/// once, when its row first shows within `window` (a turn's words show once they are read, a second or so after its
-/// end). By item, not row: a turn's words read after the history loaded belong to the history.
+/// A feed shown for the first time (the window opened, the kept days loaded, another chat or filter) is loaded: its
+/// items are known, none arrives. Within the same feed, an item not known before arrived live; it rises in once, when
+/// its row first shows within `window` (a turn's words show once they are read, a second or so after its end). By item,
+/// not row: a turn's words read after the history loaded belong to the history. More days shown keep the feed: what
+/// they bring is loaded, while what arrived still rises and still counts below.
 nonisolated struct ControlRoomArrivals: Equatable, Sendable {
-    /// Which feed shows: a change of any part makes the next items loaded, not arrived.
+    /// Which feed shows: a change of any part but `shownDays` makes the next items loaded, not arrived.
     struct Feed: Equatable, Sendable {
         var isOpen: Bool
         var isLoading: Bool
         var filter: FeedFilter
         var shownDays: Int
+
+        /// The same feed, perhaps over more or fewer days.
+        func isSame(as other: Feed) -> Bool {
+            isOpen == other.isOpen && isLoading == other.isLoading && filter == other.filter
+        }
     }
 
     /// An arrival whose row shows later than this is simply there.
@@ -117,13 +123,19 @@ nonisolated struct ControlRoomArrivals: Equatable, Sendable {
 
     /// The feed's items now; `isFollowing`: whether it follows its bottom.
     mutating func take(_ ids: [String], feed: Feed, isFollowing: Bool, now: Date) {
-        guard feed == self.feed, feed.isOpen, !feed.isLoading else {
+        guard let shown = self.feed, feed.isSame(as: shown), feed.isOpen, !feed.isLoading else {
             self = ControlRoomArrivals()
             self.feed = feed
             known = Set(ids)
             return
         }
         isNewFeed = false
+        guard feed.shownDays == shown.shownDays else {
+            // An earlier day loaded (or a new day began): its items are history, and what came live stays as it was.
+            self.feed = feed
+            known.formUnion(ids)
+            return
+        }
         if !arrived.isEmpty {
             arrived = arrived.filter { now.timeIntervalSince($0.value) < Self.window }
         }
@@ -315,7 +327,6 @@ struct ControlRoomFeedView: View {
 
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
-        let now = Date()
         // Every pass, also over a placeholder, so a feed that was empty knows what it showed first.
         let _ = arrivals.state.take(
             controller.items.map(\.id),
@@ -323,11 +334,11 @@ struct ControlRoomFeedView: View {
                 isOpen: controller.isOpen, isLoading: controller.isLoading, filter: controller.filter, shownDays: controller.shownDays
             ),
             isFollowing: scroll?.follow.isFollowing ?? true,
-            now: now
+            now: Date()
         )
         Group {
             if !controller.items.isEmpty {
-                feed(chats: chats, now: now)
+                feed(chats: chats)
             } else if let placeholder = Self.placeholder(for: controller) {
                 ContentUnavailableView(placeholder, systemImage: "bubble.left.and.bubble.right")
             } else {
@@ -351,7 +362,7 @@ struct ControlRoomFeedView: View {
         }
     }
 
-    private func feed(chats: [String: ControlRoomChat], now: Date) -> some View {
+    private func feed(chats: [String: ControlRoomChat]) -> some View {
         let showsChat = controller.filter.chat == nil
         let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat) { controller.words(for: $0) != nil }
         let working = ControlRoomWorking.shown(filter: controller.filter, live: controller.live)
@@ -361,7 +372,9 @@ struct ControlRoomFeedView: View {
         return ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                    let isArriving = arrivals.state.arrives(row.id, now: now)
+                    // The lazy stack makes a row when it scrolls into view, perhaps long after this body ran: whether
+                    // it arrived recently is decided with the clock as it is made.
+                    let isArriving = arrivals.state.arrives(row.id, now: Date())
                     ControlRoomMessage(
                         row: row, controller: controller, chats: chats, showsChat: showsChat,
                         isArriving: isArriving, isRunning: running.contains(row.id)

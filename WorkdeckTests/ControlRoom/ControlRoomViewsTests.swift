@@ -964,6 +964,19 @@ struct ControlRoomViewsTests {
         // Messages only: the "needs you"; the words count once they are read and show.
         #expect(arrivals.newBelow(rows) == 1)
         #expect(arrivals.newBelow(rows + [words2]) == 2)
+        // Still scrolled up, an earlier day loads: what it brings is history, and the two still count.
+        let earlier = [ControlRoomFeedRow.item(.day(time(-1440))), .item(.you(chat, at: time(-1430)))]
+        let moreDays = ControlRoomArrivals.Feed(isOpen: true, isLoading: false, filter: feed.filter, shownDays: feed.shownDays + 1)
+        arrivals.take(earlier.map(\.id) + items, feed: moreDays, isFollowing: false, now: fixedNow.addingTimeInterval(1))
+        #expect(!arrivals.isNewFeed)
+        #expect(arrivals.newBelow(earlier + rows + [words2]) == 2)
+        #expect(!earlier.contains { arrivals.arrives($0.id, now: fixedNow.addingTimeInterval(1)) })
+        // A message that came live just before the day loaded still rises in.
+        #expect(arrivals.arrives(needs.id, now: fixedNow.addingTimeInterval(1)))
+        // And what comes after it still counts.
+        let you3 = ControlRoomFeedRow.item(.you(chat, at: time(8)))
+        arrivals.take(earlier.map(\.id) + items + [you3.id], feed: moreDays, isFollowing: false, now: fixedNow.addingTimeInterval(2))
+        #expect(arrivals.newBelow(earlier + rows + [words2, you3]) == 3)
         // Back at the bottom: nothing is new below.
         arrivals.caughtUp()
         #expect(arrivals.newBelow(rows + [words2]) == 0)
