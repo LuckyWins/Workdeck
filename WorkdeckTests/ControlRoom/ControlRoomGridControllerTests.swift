@@ -74,6 +74,23 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    @Test func aSwapLeavesTheOtherPanesPinAlone() async {
+        // Written by hand: the store drops automatic panes, so this is how one is there when the window opens.
+        defaults.set("2x2", forKey: "controlRoom.grid.layout")
+        defaults.set(["a", "b", "", "", "", ""], forKey: "controlRoom.grid.slots")
+        defaults.set([0], forKey: "controlRoom.grid.pinned")
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], open: false)
+        room.isOpen = true
+        await room.settle()
+        #expect(controller.grid.pinned == [0] && controller.grid.session(in: 1) == "b")
+        controller.place("b", in: 0)
+        #expect(controller.grid.session(in: 0) == "b" && controller.grid.session(in: 1) == "a")
+        #expect(controller.grid.isPinned(0) && !controller.grid.isPinned(1))
+        #expect(stored().pinned == [0])
+        #expect(stored().session(in: 0) == "b" && stored().session(in: 1) == nil)
+        room.isOpen = false
+    }
+
     @Test func countsAreOnScreenTotalAndWaitingOffScreen() async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .waiting, "c": .idle])
         controller.place("a", in: 0)
