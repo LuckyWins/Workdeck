@@ -2,9 +2,10 @@ import Foundation
 
 /// What goes into the grid's automatic panes (control room part 2b spec §4, §6). Pure: the controller passes what it
 /// knows and applies the answer. A pane the user pinned, a protected one (in use: the keyboard's, the picker's), the
-/// zoomed one and one whose session runs no chat yet are never replaced.
+/// zoomed one and one whose session runs no chat yet are never replaced, and protected panes are never filled either,
+/// empty or ended: the fill runs again when the protection lifts.
 nonisolated enum ControlRoomGridFill {
-    /// `grid` with its shown automatic panes filled: empty and ended ones take the chats not in the grid (those that
+    /// `grid` with its shown automatic panes filled: empty and ended ones (not protected, not zoomed) take the chats not in the grid (those that
     /// wait on you first, then the newest), then each chat that still waits takes the idlest automatic pane that is not
     /// protected.
     static func filled(
@@ -18,7 +19,7 @@ nonisolated enum ControlRoomGridFill {
         let shown = Set(grid.slots.compactMap { $0 })
         var candidates = chats.values.filter { !shown.contains($0.sessionName) }.sorted(by: isBefore)
 
-        for slot in grid.automaticSlots where slot != zoomed {
+        for slot in grid.automaticSlots where slot != zoomed && !protected.contains(slot) {
             guard !candidates.isEmpty else { break }
             if let name = grid.session(in: slot), !ended.contains(name) { continue }
             result.place(candidates.removeFirst().sessionName, in: slot)

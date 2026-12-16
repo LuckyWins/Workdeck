@@ -48,6 +48,14 @@ struct ControlRoomGridFillTests {
         #expect(two.slots.prefix(4) == ["w", "q", "r", "s"])
     }
 
+    @Test func aProtectedAutomaticPaneIsNotFilledEvenWhenEmptyOrEnded() {
+        let chats = ["a": chat("a", .waiting, at: 1), "b": chat("b", .idle, at: 5)]
+        let empty = ControlRoomGridFill.filled(grid([nil, nil], pinned: [2, 3]), chats: chats, ended: [], protected: [0], zoomed: nil)
+        #expect(empty.session(in: 0) == nil && empty.session(in: 1) == "a")
+        let ended = ControlRoomGridFill.filled(grid(["e", nil], pinned: [2, 3]), chats: chats, ended: ["e"], protected: [0], zoomed: nil)
+        #expect(ended.session(in: 0) == "e" && ended.session(in: 1) == "a")
+    }
+
     @Test func nothingGivesWayToAChatThatDoesNotWait() {
         let chats = ["p": chat("p", .idle, at: 90), "n": chat("n", .working, at: 0)]
         let start = grid(["p"], pinned: [1, 2, 3])

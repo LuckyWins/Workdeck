@@ -654,6 +654,34 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// The pane the picker gives the keyboard back to is never filled, even when its chat ends meanwhile (ruling R2b):
+    /// not while the picker is open, not while the focus request is pending. Once the protection lifts, the fill runs.
+    @Test func aProtectedPaneWhoseChatEndedIsNotFilledUntilTheProtectionLifts() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .working, "w": .working], grid: ControlRoomGrid(layout: .twoByOne))
+        // b works, so it never gives way to w: only the ended pane 0 can take it.
+        #expect(controller.grid.session(in: 0) == "a" && controller.grid.session(in: 1) == "b")
+        controller.keyboardSlot = 0
+        controller.openPicker(for: 1)      // pane 0 is now keyboardBeforePicker; the keyboard is nobody's
+        #expect(controller.keyboardSlot == nil)
+        // a ends (its session is gone, then its client), and w waits.
+        endChat("a", in: room)
+        fixture.lists.claude = fixture.lists.claude.map { $0.id == "w" ? session("w", status: .waiting) : $0 }
+        await room.settle()
+        controller.clientEnded("a")
+        #expect(controller.isEnded("a"))
+        #expect(controller.counts.waitingOffScreen == 1)
+        #expect(controller.grid.session(in: 0) == "a")        // protected: not filled
+        controller.finishPicker()
+        #expect(controller.focusRequest == 0 && controller.pickerSlot == nil)
+        #expect(controller.grid.session(in: 0) == "a")        // the focus request is pending on it
+        // The pane's terminal does not take the keyboard (its client ended): the request ends, and the fill runs.
+        controller.focusHandled()
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil)
+        #expect(controller.grid.session(in: 0) == "w")
+        #expect(controller.grid.session(in: 1) == "b")
+        room.isOpen = false
+    }
+
     /// A pane in use is protected only while it is (part 2b spec §4): when the keyboard leaves it, a chat that waits
     /// takes it.
     @Test func aPaneTheKeyboardLeavesGivesWayToAWaitingChat() async {
