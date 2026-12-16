@@ -921,9 +921,10 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// R16 with the events a Russian layout sends (⌥Z as "я", ⌥N as "т"): the window takes them while a pane has the
-    /// keyboard, and the pane's client receives none of them.
-    @Test func theWindowsKeysWorkOnARussianLayout() async throws {
+    /// R16, R24: with the events a US layout sends (⌥1 as "¡", ⌥Z as "Ω", ⌥N as a dead key) and a Russian one sends
+    /// (⌥Z as "я", ⌥N as "т"), the window takes its keys while a pane has the keyboard, and the pane's client receives
+    /// none of them.
+    @Test func theWindowsKeysNeverReachAPaneOnEveryLayout() async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         fixture.tmux.names = ["review": "review", "migrate": "migrate"]
@@ -935,8 +936,22 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
             await room.settle()
             let first = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            let second = try #require(Self.terminal(in: window, slot: 1, grid: grid))
             Self.click(first, in: window)
             await Self.expectSoon { grid.keyboardSlot == 0 }
+            for terminal in [first, second] {
+                await Self.expectSoon("a pane's client did not start") { Self.screen(of: terminal).contains("ready") }
+            }
+            // US English.
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            await Self.expectSoon("⌥Z did not zoom") { grid.zoomedSlot == 0 }
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            await Self.expectSoon { grid.zoomedSlot == nil }
+            Self.press("n", characters: "", modifiers: .option, keyCode: UInt16(kVK_ANSI_N), in: window)
+            await Self.expectSoon("⌥N did not go to the pane that needs you") { grid.keyboardSlot == 1 }
+            Self.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+            await Self.expectSoon("⌥1 did not focus pane 1") { grid.keyboardSlot == 0 }
+            // Russian.
             Self.press("я", characters: "я", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
             await Self.expectSoon("⌥Z on a Russian layout did not zoom") { grid.zoomedSlot == 0 }
             Self.press("я", characters: "я", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
@@ -946,7 +961,91 @@ struct ControlRoomGridViewsTests {
             Self.press("1", characters: "1", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
             await Self.expectSoon("⌥1 on a Russian layout did not focus pane 1") { grid.keyboardSlot == 0 }
             await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
-            #expect(!Self.screen(of: first).contains("<"), "a window shortcut reached the pane")
+            #expect(!Self.screen(of: first).contains("<"), "a window shortcut reached pane 1")
+            #expect(!Self.screen(of: second).contains("<"), "a window shortcut reached pane 2")
+        }
+    }
+
+    /// R24: one local key monitor takes the window's keys while the window is in use, for that window's events only;
+    /// closing the window removes it, and a window opened again has one of its own.
+    @Test func theWindowsKeyMonitorLivesWithItsWindow() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        var closed: ControlRoomWindowKeys.KeyView?
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let monitoring = Self.keyViews(in: window).filter(\.isMonitoring)
+            #expect(monitoring.count == 1, "\(monitoring.count) key monitors for one window")
+            let keys = try #require(monitoring.first)
+            closed = keys
+            // ⌥Z in another of the app's windows is not this window's.
+            let other = NSWindow(contentRect: CGRect(x: -20_000, y: -19_000, width: 200, height: 100), styleMask: [.titled],
+                                 backing: .buffered, defer: false)
+            other.isReleasedWhenClosed = false
+            other.orderFrontRegardless()
+            defer { other.close() }
+            let elsewhere = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: .option, timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: other.windowNumber, context: nil, characters: "Ω", charactersIgnoringModifiers: "z",
+                isARepeat: false, keyCode: UInt16(kVK_ANSI_Z)
+            ))
+            #expect(keys.take(elsewhere) === elsewhere)
+            #expect(grid.zoomedSlot == nil)
+            // Closing the window removes the monitor, while its views are still there.
+            window.close()
+            #expect(!keys.isMonitoring, "a closed window's key monitor stayed")
+        }
+        #expect(closed?.isMonitoring == false)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            #expect(Self.keyViews(in: window).filter(\.isMonitoring).count == 1)
+            #expect(closed?.isMonitoring == false)
+        }
+    }
+
+    /// R24: while the picker's field has the keyboard, ⌥Z, ⌥N and ⌥1 (US and Russian events) are the window's: the
+    /// field types none of them, and no pane hears them.
+    @Test func theWindowsKeysTypeNothingInThePickersField() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.echoingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
+            await room.settle()
+            for terminal in Self.terminals(in: window) {
+                await Self.expectSoon("a pane's client did not start") { Self.screen(of: terminal).contains("ready") }
+            }
+            for (z, n, typedZ) in [("z", "n", "Ω"), ("я", "т", "я")] {
+                // ⌥Z zooms the picker's pane, an empty one, and leaves the zoom; the field stays empty.
+                grid.openPicker(for: 2)
+                await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+                Self.press(z, characters: typedZ, modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+                await Self.expectSoon("⌥Z (\(z)) did not zoom the picker's pane") { grid.zoomedSlot == 2 }
+                Self.press(z, characters: typedZ, modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+                await Self.expectSoon { grid.zoomedSlot == nil }
+                #expect(Self.pickerField(in: window)?.stringValue == "", "⌥Z (\(z)) typed in the picker's field")
+                // ⌥N: the picker closes and the pane that needs you takes the keyboard.
+                Self.press(n, characters: n == "n" ? "" : n, modifiers: .option, keyCode: UInt16(kVK_ANSI_N), in: window)
+                await Self.expectSoon("⌥N (\(n)) did not close the picker") { grid.pickerSlot == nil }
+                await Self.expectSoon("⌥N (\(n)) did not focus pane 2") { grid.keyboardSlot == 1 }
+                // ⌥1: the picker closes and pane 1 takes the keyboard.
+                grid.openPicker(for: 2)
+                await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+                Self.press("1", characters: z == "z" ? "¡" : "1", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+                await Self.expectSoon("⌥1 did not close the picker") { grid.pickerSlot == nil }
+                await Self.expectSoon("⌥1 did not focus pane 1") { grid.keyboardSlot == 0 }
+            }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            for terminal in Self.terminals(in: window) {
+                #expect(!Self.screen(of: terminal).contains("<"), "a window shortcut reached a pane")
+            }
         }
     }
 
@@ -1357,8 +1456,10 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// A key as the app hands it on: key equivalents first, then the first responder. `characters` is what the key
-    /// types with its modifiers on a US layout (⌥1 types "¡", ⌥N is a dead key and types nothing).
+    /// A key as AppKit hands it on: the app's local key monitors first (each window's `ControlRoomWindowKeys` while it
+    /// monitors, as AppKit calls them before dispatching the event); then a key with ⌘ or ⌃ is offered to the window's
+    /// key equivalents; any other (⌥ alone, plain keys) goes straight to the first responder. `characters` is what the
+    /// key types with its modifiers on a US layout (⌥1 types "¡", ⌥N is a dead key and types nothing).
     static func press(
         _ key: String, characters: String, modifiers: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow
     ) {
@@ -1367,8 +1468,25 @@ struct ControlRoomGridViewsTests {
             windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: key,
             isARepeat: false, keyCode: keyCode
         ) else { return }
-        if !window.performKeyEquivalent(with: event) {
-            window.sendEvent(event)
+        guard let passed = localKeyMonitors(event) else { return }
+        if !modifiers.isDisjoint(with: [.command, .control]), window.performKeyEquivalent(with: passed) {
+            return
         }
+        window.sendEvent(passed)
+    }
+
+    /// The window keys' monitors of every window, in turn: `nil` once one takes the event.
+    static func localKeyMonitors(_ event: NSEvent) -> NSEvent? {
+        let monitors = NSApp.windows.compactMap(\.contentView).flatMap { views(ControlRoomWindowKeys.KeyView.self, in: $0) }
+        var passed: NSEvent? = event
+        for monitor in monitors where monitor.isMonitoring {
+            passed = passed.flatMap(monitor.take)
+        }
+        return passed
+    }
+
+    /// The window keys' views in `window`.
+    static func keyViews(in window: NSWindow) -> [ControlRoomWindowKeys.KeyView] {
+        window.contentView.map { views(ControlRoomWindowKeys.KeyView.self, in: $0) } ?? []
     }
 }

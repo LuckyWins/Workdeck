@@ -40,9 +40,13 @@ nonisolated enum ControlRoomWindowKey: Equatable, Sendable {
     }
 }
 
-/// Takes the window's ⌥ shortcuts in the window's key equivalent pass, which comes before the first responder (a pane's
-/// terminal, the list) sees the key, so none of them reaches an agent as Meta. A `keyboardShortcut` matches the
-/// typed character and misses them on a layout like Russian's (R16); this matches the key. Any other key goes on.
+/// Takes the window's ⌥ shortcuts before the first responder (a pane's terminal, the picker's field, the list) sees
+/// them, so none reaches an agent as Meta or types in a field (R24). AppKit offers a key to the window's key equivalents
+/// first only when it carries ⌘ or ⌃: an ⌥ key goes straight to the first responder. So a local key monitor takes them,
+/// installed while the window is in use and scoped to it: from when the view is in the window (or the window becomes
+/// key again) until it leaves the window or the window closes; one per window. A `keyboardShortcut` matches the typed
+/// character and misses them on a layout like Russian's (R16); this matches the key. Any other key goes on, ⌥ ones
+/// included (Meta for the agents).
 struct ControlRoomWindowKeys: NSViewRepresentable {
     /// Handles a shortcut; `true` when it was taken.
     let onKey: (ControlRoomWindowKey) -> Bool
@@ -57,16 +61,61 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
 
     final class KeyView: NSView {
         var onKey: ((ControlRoomWindowKey) -> Bool)?
+        /// The local key monitor, while the window is in use.
+        private var monitor: Any?
+        /// The window's closing and becoming key, while the view is in it.
+        private var observers: [NSObjectProtocol] = []
 
-        override func performKeyEquivalent(with event: NSEvent) -> Bool {
-            guard event.type == .keyDown,
+        /// The monitor is installed: for tests.
+        var isMonitoring: Bool {
+            monitor != nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            observers.forEach(NotificationCenter.default.removeObserver)
+            observers = []
+            stopMonitoring()
+            guard let window else { return }
+            startMonitoring()
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.stopMonitoring() }
+                },
+                // A window shown again after it closed keeps its views: the monitor comes back with it.
+                center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.startMonitoring() }
+                },
+            ]
+        }
+
+        /// The monitor's handler: `nil` when `event` is one of the window's shortcuts in this view's window and was
+        /// taken, else `event`, which goes on to the first responder.
+        func take(_ event: NSEvent) -> NSEvent? {
+            guard event.type == .keyDown, let window, event.window === window,
                   let key = ControlRoomWindowKey.matching(
                       keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                       modifiers: event.modifierFlags
                   ),
-                  let onKey
-            else { return super.performKeyEquivalent(with: event) }
-            return onKey(key)
+                  let onKey, onKey(key)
+            else { return event }
+            return nil
+        }
+
+        private func startMonitoring() {
+            guard monitor == nil, window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                return self.take(event)
+            }
+        }
+
+        private func stopMonitoring() {
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+            }
+            monitor = nil
         }
 
         /// Never under the mouse.
