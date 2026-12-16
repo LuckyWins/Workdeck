@@ -452,8 +452,9 @@ nonisolated struct ControlRoomPickerShape: Shape {
 }
 
 /// 0G's scrim (R21) over the part of the window it covers while the picker is open: dimmed, but for `lifted`, the
-/// picker's pane's header, which shows through with 0G's blue outline. A click anywhere on it (the header too) closes
-/// the picker, as Esc does, and goes no further: none reaches a pane, the list or the feed.
+/// picker's pane's header, which shows through with 0G's blue outline and keeps its controls (its ⌄ closes the picker,
+/// its ⤢ closes it and zooms). A click anywhere else on it closes the picker, as Esc does, and goes no further: none
+/// reaches a pane, the list or the feed.
 struct ControlRoomPickerScrim: View {
     let grid: ControlRoomGridController
     /// In this view's coordinates.
@@ -473,7 +474,7 @@ struct ControlRoomPickerScrim: View {
                             .offset(x: lifted.minX + inset, y: lifted.minY + inset)
                     }
                 }
-                .contentShape(Rectangle())
+                .contentShape(ControlRoomScrimShape(hole: lifted), eoFill: true)
             }
             .buttonStyle(.plain)
             .focusable(false)

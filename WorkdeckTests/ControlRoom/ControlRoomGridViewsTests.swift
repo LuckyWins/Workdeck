@@ -670,6 +670,29 @@ struct ControlRoomGridViewsTests {
         #expect(loaded == "c1-2")
     }
 
+    /// Only the terminal a slot shows now (its session, the pane's latest attach) reports for the slot; a drag tints a
+    /// pane when its string would be placed, or, when its string is promised for the drop, when it is a row's.
+    @Test func onlyTheSlotsTerminalReportsAndOnlyARowsDragTints() {
+        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["y", "x"])
+        #expect(ControlRoomSessionPane.reportCounts(session: "y", attempt: 1, slot: 0, grid: grid, currentAttempt: 1))
+        // A terminal replaced by another chat, or one from before the pane attached again.
+        #expect(!ControlRoomSessionPane.reportCounts(session: "x", attempt: 1, slot: 0, grid: grid, currentAttempt: 1))
+        #expect(!ControlRoomSessionPane.reportCounts(session: "y", attempt: 0, slot: 0, grid: grid, currentAttempt: 1))
+
+        let accepts: ([String]) -> Bool = { $0 == ["c1-2"] }
+        #expect(ControlRoomPaneDrop.tints(types: [.string], strings: ["c1-2"], accepts: accepts))
+        // Text from another app, readable: not a session.
+        #expect(!ControlRoomPaneDrop.tints(types: [.string], strings: ["Review screen polish"], accepts: accepts))
+        // A row's string promised for the drop: its type tints; anything else does not.
+        #expect(ControlRoomPaneDrop.tints(types: [.string], strings: [], accepts: accepts))
+        #expect(!ControlRoomPaneDrop.tints(types: [.fileURL], strings: [], accepts: accepts))
+        let row = ControlRoomChat(
+            chat: FeedChat(sessionID: "c1", agent: .claudeCode, project: "api-server", account: nil),
+            title: "Fix the limiter", status: .working, tmuxSession: "c1-2", lastActivity: fixedNow, preview: nil
+        )
+        #expect(ControlRoomSidebar.dragItem(for: row).registeredTypeIdentifiers == [NSPasteboard.PasteboardType.string.rawValue])
+    }
+
     // MARK: Hosted
 
     @Test func aChatThatMovesToAnotherPaneKeepsItsTerminal() async throws {
@@ -861,6 +884,10 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon("a click did not attach again") { Self.terminals(in: window).first.map { $0 !== terminal } ?? false }
             await Self.expectSoon("the attached pane has no keyboard") { grid.keyboardSlot == 0 }
             #expect(window.firstResponder === Self.terminals(in: window).first)
+            // The first terminal's report that it left the keyboard, coming last, changes nothing: not the slot's now.
+            terminal.onFirstResponder?(false)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(grid.keyboardSlot == 0, "a terminal from before the attach took the keyboard's blue")
         }
     }
 
@@ -1078,7 +1105,82 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// The lifted header keeps its controls through the scrim's hole: its ⌄ closes the picker, its ⤢ closes it and zooms
+    /// that pane; the keyboard comes back to the pane either way.
+    @Test func theLiftedHeadersControlsWork() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            let chevron = ceil(NSAttributedString(
+                string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
+            ).size().width)
+
+            // ⌄: the picker closes; nothing zooms.
+            grid.openPicker(for: 0)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: chevron / 2, in: window)), in: window)
+            await Self.expectSoon("the lifted header's ⌄ did not close the picker") { grid.pickerSlot == nil }
+            #expect(grid.zoomedSlot == nil)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+
+            // ⤢: the picker closes and the pane zooms.
+            grid.openPicker(for: 0)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            let zoom = chevron + 7 + ControlRoomPaneHeader.zoomWidth / 2
+            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: zoom, in: window)), in: window)
+            await Self.expectSoon("the lifted header's ⤢ did not close the picker and zoom") { grid.pickerSlot == nil && grid.zoomedSlot == 0 }
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+        }
+    }
+
+    /// R20: a drop into the pane with the keyboard gives it to the new chat's terminal. The replaced terminal may report
+    /// it left the keyboard after the new one took it: that report changes nothing.
+    @Test func aReplacedTerminalsLateReportKeepsTheNewOnesKeyboard() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let old = try #require(Self.terminals(in: window).first)
+            Self.click(old, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            #expect(grid.drop(["migrate"], in: 0))
+            await Self.expectSoon("the new chat's terminal did not take the keyboard") {
+                Self.terminals(in: window).first.map { $0 !== old && window.firstResponder === $0 } ?? false
+            }
+            #expect(grid.keyboardSlot == 0)
+            // The new one reported first; the replaced one's report comes last.
+            old.onFirstResponder?(false)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(grid.keyboardSlot == 0, "a replaced terminal's late report took the keyboard's blue")
+        }
+    }
+
     // MARK: Helpers
+
+    /// A point in the header of the pane `terminal` shows in, `fromTrailing` in from the end of the header's content, in
+    /// the content view's coordinates: the header is above the terminal, past the body's padding.
+    static func headerPoint(over terminal: ControlRoomTerminal, fromTrailing: CGFloat, in window: NSWindow) -> CGPoint? {
+        guard let content = window.contentView else { return nil }
+        let rect = terminal.convert(terminal.bounds, to: content)
+        let above = ControlRoomPaneMetrics.terminalVertical + ControlRoomPaneMetrics.headerHeight / 2
+        let x = rect.maxX + ControlRoomPaneMetrics.terminalHorizontal - ControlRoomPaneHeader.horizontalPadding - fromTrailing
+        return CGPoint(x: x, y: content.isFlipped ? rect.minY - above : rect.maxY + above)
+    }
 
     /// The picker's search field, while the picker shows.
     static func pickerField(in window: NSWindow) -> NSTextField? {

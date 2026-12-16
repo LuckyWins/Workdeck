@@ -182,13 +182,14 @@ struct ControlRoomSessionPane: View {
             TimelineView(.everyMinute) { _ in
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
-                    onPick: { grid.openPicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) }
+                    onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) }
                 )
             }
             ZStack {
                 ControlRoomTerminalView(
                     session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
-                    onFirstResponder: firstResponderChanged, onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
+                    onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
+                    onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
                 )
                 .id(attempt)
                 .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
@@ -234,14 +235,24 @@ struct ControlRoomSessionPane: View {
         )
     }
 
-    /// The terminal took or left the keyboard: the grid's blue follows it while its client runs. A report that it left
-    /// may come after a newer focus request (the picker's field took the keyboard, then gave it back): it ends none.
-    private func firstResponderChanged(_ hasKeyboard: Bool) {
+    /// The terminal took or left the keyboard: the grid's blue follows it while its client runs. Only the terminal the
+    /// slot shows now counts (`reportCounts`). A report that it left may come after a newer focus request (the picker's
+    /// field took the keyboard, then gave it back): it ends none.
+    private func firstResponderChanged(_ hasKeyboard: Bool, session: String, attempt: Int) {
+        guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: self.attempt) else { return }
         if hasKeyboard, isAttached {
             grid.keyboardSlot = slot
         } else if !hasKeyboard, grid.keyboardSlot == slot {
             grid.keyboardSlot = nil
         }
+    }
+
+    /// Whether a terminal's report counts: it comes from the terminal `slot` shows now, the one of its session and of the
+    /// pane's latest attach. A terminal another chat replaced (a pick or a drop into the pane with the keyboard) or a
+    /// detached one attached again may report it left the keyboard after the new one took it: that must not take the
+    /// keyboard's blue from the new one.
+    static func reportCounts(session: String, attempt: Int, slot: Int, grid: ControlRoomGrid, currentAttempt: Int) -> Bool {
+        grid.session(in: slot) == session && attempt == currentAttempt
     }
 
     /// The terminal acted on a focus request for this pane: it is over.
@@ -524,14 +535,25 @@ struct ControlRoomSlotSquare: View {
 
 /// A pane takes a list row dropped on it (spec §7): its tmux session's name, which `onDrop` places or refuses. While a
 /// drag that `accepts` takes is over it the pane is tinted; other text (from another app, say) leaves it as it is.
-private struct ControlRoomPaneDrop: ViewModifier {
+struct ControlRoomPaneDrop: ViewModifier {
     @Binding var isTargeted: Bool
     let accepts: ([String]) -> Bool
     let onDrop: ([String]) -> Bool
 
-    /// The strings of the drag in progress, read from the drag pasteboard.
-    static func draggedStrings() -> [String] {
-        NSPasteboard(name: .drag).pasteboardItems?.compactMap { $0.string(forType: .string) } ?? []
+    /// Whether a pane is tinted for the drag over it. A string the drag pasteboard gives is checked as the drop will be
+    /// (text from another app is not tinted); a list row's drag (`ControlRoomSidebar.dragItem`, plain text) may promise
+    /// its string only for the drop, so its type alone tints, and the drop still decides.
+    static func tints(types: [NSPasteboard.PasteboardType], strings: [String], accepts: ([String]) -> Bool) -> Bool {
+        if !strings.isEmpty {
+            return accepts(strings)
+        }
+        return types.contains(.string)
+    }
+
+    /// The drag in progress, from the drag pasteboard.
+    private static func dragged() -> (types: [NSPasteboard.PasteboardType], strings: [String]) {
+        let board = NSPasteboard(name: .drag)
+        return (board.types ?? [], board.pasteboardItems?.compactMap { $0.string(forType: .string) } ?? [])
     }
 
     func body(content: Content) -> some View {
@@ -546,7 +568,8 @@ private struct ControlRoomPaneDrop: ViewModifier {
             .dropDestination(for: String.self) { items, _ in
                 onDrop(items)
             } isTargeted: { targeted in
-                isTargeted = targeted && accepts(Self.draggedStrings())
+                let drag = Self.dragged()
+                isTargeted = targeted && Self.tints(types: drag.types, strings: drag.strings, accepts: accepts)
             }
     }
 }

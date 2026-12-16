@@ -67,6 +67,16 @@ final class ControlRoomGridController {
         pickerSlot = slot
     }
 
+    /// A pane header's title and ⌄: opens its picker, or, when that is open (its header lifted above the scrim), closes it
+    /// as Esc does.
+    func togglePicker(for slot: Int) {
+        if pickerSlot == slot {
+            finishPicker()
+        } else {
+            openPicker(for: slot)
+        }
+    }
+
     func closePicker() {
         pickerSlot = nil
         pickerPreselect = nil
