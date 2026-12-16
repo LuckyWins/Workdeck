@@ -32,6 +32,9 @@ struct ControlRoomGridView: View {
     var body: some View {
         let _ = availabilityChecks
         let content = Self.content(tmuxAvailable: controlRoom.tmuxIsAvailable, binary: paneTmux.binary())
+        // Read here, not only in the overlay's closure, which is not observed: the picker comes and goes with them.
+        let pickerSlot = grid.pickerSlot
+        let opening = grid.pickerOpenings
         VStack(alignment: .leading, spacing: 8) {
             ControlRoomGridHeader(grid: grid, showsPanes: content.showsPanes)
             switch content {
@@ -51,6 +54,12 @@ struct ControlRoomGridView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlayPreferenceValue(ControlRoomPanesFrame.self) { panes in
+            if let slot = pickerSlot, let panes {
+                picker(for: slot, panes: panes)
+                    .id(opening)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             availabilityChecks += 1
         }
@@ -73,30 +82,27 @@ struct ControlRoomGridView: View {
                     .accessibilityHidden(isHidden)
             }
         }
-        .overlay {
-            if let slot = grid.pickerSlot {
-                picker(for: slot, layout: shown.layout, zoomed: zoomed)
-            }
-        }
+        .anchorPreference(key: ControlRoomPanesFrame.self, value: .bounds) { $0 }
     }
 
-    /// The pane picker (0G) over the panes, under its pane's header; a click anywhere else on the grid closes it and
-    /// reaches no pane.
-    private func picker(for slot: Int, layout: ControlRoomGridLayout, zoomed: Int?) -> some View {
+    /// The pane picker (0G) over the grid: 0G's scrim over everything but its pane's header, which it outlines, and the
+    /// picker under that header. A click on the scrim closes the picker and reaches nothing under it.
+    private func picker(for slot: Int, panes: Anchor<CGRect>) -> some View {
         GeometryReader { proxy in
-            let bounds = CGRect(origin: .zero, size: proxy.size)
+            let bounds = proxy[panes]
             // A zoomed pane fills the grid; a pane the zoom hides has its picker there too.
-            let pane = zoomed != nil ? bounds : ControlRoomPaneArrangement.frame(of: slot, layout: layout, in: bounds)
+            let pane = grid.zoomedSlot != nil ? bounds : ControlRoomPaneArrangement.frame(of: slot, layout: grid.grid.layout, in: bounds)
+            let header = CGRect(x: pane.minX, y: pane.minY, width: pane.width, height: ControlRoomPaneMetrics.headerHeight)
             let placement = ControlRoomPickerPlacement(pane: pane, bounds: bounds)
             ZStack(alignment: .topLeading) {
-                ControlRoomPickerDismissal(grid: grid)
+                ControlRoomPickerScrim(grid: grid, lifted: header)
                 ControlRoomPanePickerView(grid: grid, controlRoom: controlRoom, slot: slot, arrowX: placement.arrowX)
                     .frame(width: placement.width)
                     .frame(maxHeight: placement.maxHeight, alignment: .top)
                     .padding(.leading, placement.x)
                     .padding(.top, placement.y)
             }
-            .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+            .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
         }
     }
 
@@ -112,9 +118,9 @@ struct ControlRoomGridView: View {
                 slot: item.slot,
                 content: ControlRoomEmptyPane.content(hasReadTmux: controlRoom.hasReadTmux, tmuxChats: controlRoom.tmuxChats.count),
                 isFocusRequested: grid.focusRequest == item.slot,
-                isPicking: grid.pickerSlot == item.slot,
                 onShow: { grid.openPicker(for: item.slot) },
                 onFocusRequest: { grid.focusHandled() },
+                accepts: { grid.accepts($0, in: item.slot) },
                 onDrop: { grid.drop($0, in: item.slot) }
             )
         }
@@ -133,6 +139,17 @@ private struct ControlRoomPaneItem: Identifiable {
 
     var id: ID {
         session.map(ID.session) ?? .empty(slot)
+    }
+}
+
+/// Where the panes are in the grid, for the picker drawn over them.
+private nonisolated struct ControlRoomPanesFrame: PreferenceKey {
+    static var defaultValue: Anchor<CGRect>? {
+        nil
+    }
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
     }
 }
 

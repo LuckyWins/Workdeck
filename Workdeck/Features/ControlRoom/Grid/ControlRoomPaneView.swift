@@ -130,16 +130,22 @@ nonisolated enum ControlRoomPaneMetrics {
 
     /// The pane's body: the terminal's own background, so the space around it is part of the screen.
     static let body = NSColor(name: nil) { appearance in
-        isDark(appearance) ? NSColor(srgbRed: 0x12 / 255, green: 0x12 / 255, blue: 0x14 / 255, alpha: 1) : .white
+        isDark(appearance) ? rgb(0x12, 0x12, 0x14) : .white
     }
 
     /// The header's bar: 0's `#1F2025` on a dark window; a light gray on a light one.
     static let header = NSColor(name: nil) { appearance in
-        isDark(appearance) ? NSColor(srgbRed: 0x1F / 255, green: 0x20 / 255, blue: 0x25 / 255, alpha: 1) : NSColor(white: 0.955, alpha: 1)
+        isDark(appearance) ? rgb(0x1F, 0x20, 0x25) : NSColor(white: 0.955, alpha: 1)
     }
 
-    private static func isDark(_ appearance: NSAppearance) -> Bool {
+    /// Whether `appearance` is a dark one: the panes' and the picker's colors follow it.
+    static func isDark(_ appearance: NSAppearance) -> Bool {
         appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    /// An sRGB color from 0–255 components, as the artboards give them.
+    static func rgb(_ red: Int, _ green: Int, _ blue: Int, alpha: CGFloat = 1) -> NSColor {
+        NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: alpha)
     }
 }
 
@@ -182,7 +188,7 @@ struct ControlRoomSessionPane: View {
             ZStack {
                 ControlRoomTerminalView(
                     session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
-                    onFirstResponder: firstResponderChanged, onProcessEnd: clientEnded
+                    onFirstResponder: firstResponderChanged, onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
                 )
                 .id(attempt)
                 .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
@@ -210,7 +216,7 @@ struct ControlRoomSessionPane: View {
             }
         }
         .modifier(ControlRoomPaneFrame(border: look.border))
-        .modifier(ControlRoomPaneDrop(isTargeted: $isDropTarget) { grid.drop($0, in: slot) })
+        .modifier(ControlRoomPaneDrop(isTargeted: $isDropTarget, accepts: { grid.accepts($0, in: slot) }) { grid.drop($0, in: slot) })
         .onChange(of: current, initial: true) { _, chat in
             if let chat {
                 lastChat = chat
@@ -220,23 +226,26 @@ struct ControlRoomSessionPane: View {
         .accessibilityLabel(look.spoken(isDetached: isDetached))
     }
 
-    /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17). While the pane's
-    /// picker is open the keyboard is in it, and the pane has the keyboard's blue (0G).
+    /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17).
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
-            slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot || grid.pickerSlot == slot,
-            isRunning: !isEnded, now: now, isCurrent: current != nil
+            slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
+            isCurrent: current != nil
         )
     }
 
-    /// The terminal took or left the keyboard: the grid's blue follows it while its client runs, and a focus request
-    /// for this pane is over.
+    /// The terminal took or left the keyboard: the grid's blue follows it while its client runs. A report that it left
+    /// may come after a newer focus request (the picker's field took the keyboard, then gave it back): it ends none.
     private func firstResponderChanged(_ hasKeyboard: Bool) {
         if hasKeyboard, isAttached {
             grid.keyboardSlot = slot
         } else if !hasKeyboard, grid.keyboardSlot == slot {
             grid.keyboardSlot = nil
         }
+    }
+
+    /// The terminal acted on a focus request for this pane: it is over.
+    private func focusRequestEnded() {
         if grid.focusRequest == slot {
             grid.focusHandled()
         }
@@ -269,11 +278,10 @@ struct ControlRoomEmptyPane: View {
     let content: Content
     /// A focus request for this slot: there is nothing to take the keyboard, so it ends here.
     let isFocusRequested: Bool
-    /// Its picker is open: the pane has the keyboard's blue (0G).
-    var isPicking = false
     let onShow: () -> Void
     let onFocusRequest: () -> Void
-    /// A list row dropped on it: whether it was placed.
+    /// Whether a drag's strings would be placed here, and a drop of them: whether they were.
+    var accepts: ([String]) -> Bool = { _ in false }
     var onDrop: ([String]) -> Bool = { _ in false }
 
     @State private var isDropTarget = false
@@ -307,8 +315,8 @@ struct ControlRoomEmptyPane: View {
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .modifier(ControlRoomPaneFrame(border: isPicking ? .keyboard : .plain))
-        .modifier(ControlRoomPaneDrop(isTargeted: $isDropTarget, onDrop: onDrop))
+        .modifier(ControlRoomPaneFrame(border: .plain))
+        .modifier(ControlRoomPaneDrop(isTargeted: $isDropTarget, accepts: accepts, onDrop: onDrop))
         .onChange(of: isFocusRequested, initial: true) { _, requested in
             if requested {
                 onFocusRequest()
@@ -515,10 +523,16 @@ struct ControlRoomSlotSquare: View {
 }
 
 /// A pane takes a list row dropped on it (spec §7): its tmux session's name, which `onDrop` places or refuses. While a
-/// row is over it the pane is tinted.
+/// drag that `accepts` takes is over it the pane is tinted; other text (from another app, say) leaves it as it is.
 private struct ControlRoomPaneDrop: ViewModifier {
     @Binding var isTargeted: Bool
+    let accepts: ([String]) -> Bool
     let onDrop: ([String]) -> Bool
+
+    /// The strings of the drag in progress, read from the drag pasteboard.
+    static func draggedStrings() -> [String] {
+        NSPasteboard(name: .drag).pasteboardItems?.compactMap { $0.string(forType: .string) } ?? []
+    }
 
     func body(content: Content) -> some View {
         content
@@ -532,7 +546,7 @@ private struct ControlRoomPaneDrop: ViewModifier {
             .dropDestination(for: String.self) { items, _ in
                 onDrop(items)
             } isTargeted: { targeted in
-                isTargeted = targeted
+                isTargeted = targeted && accepts(Self.draggedStrings())
             }
     }
 }

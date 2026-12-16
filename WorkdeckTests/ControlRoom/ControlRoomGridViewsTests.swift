@@ -364,8 +364,7 @@ struct ControlRoomGridViewsTests {
         #expect(grid.pickerSlot == 1)
         // The picker's field takes the keyboard.
         grid.keyboardSlot = nil
-        let sections = ControlRoomPicker.sections(chats: room.tmuxChats, grid: grid.grid, query: "", call: { _ in nil }, now: fixedNow)
-        let list = ControlRoomPickerList(sections: ControlRoomPicker.preselecting(sections, grid.pickerPreselect), preselect: grid.pickerPreselect)
+        let list = ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 1, query: "", now: fixedNow)
         #expect(list.items.first == .chat("s3"))
         let picked = try #require(list.initial)
         #expect(picked == .chat("s3"))
@@ -423,11 +422,13 @@ struct ControlRoomGridViewsTests {
         grid.choose(.chat("d"))
         #expect(grid.grid.session(in: 1) == "d")
         #expect(grid.focusRequest == nil)
-        // The picker moving to another pane keeps the pane to go back to.
+        // The picker moving to another pane keeps the pane to go back to, and is the same opening.
         grid.keyboardSlot = 0
+        let openings = grid.pickerOpenings
         grid.openPicker(for: 1)
-        grid.keyboardSlot = nil
+        #expect(grid.keyboardSlot == nil, "the picker's field has the keyboard")
         grid.openPicker(for: 3)
+        #expect(grid.pickerOpenings == openings + 1)
         grid.finishPicker()
         #expect(grid.focusRequest == 0)
         grid.focusHandled()
@@ -457,13 +458,150 @@ struct ControlRoomGridViewsTests {
         // From off screen: into the pane.
         #expect(grid.drop(["c"], in: 2))
         #expect(grid.grid.session(in: 2) == "c")
-        // Anything else changes nothing: text from another app, several items, none, a slot the layout hides.
+        // Anything else changes nothing, and is not offered the drop's tint: text from another app, several items, none,
+        // a slot the layout hides.
+        #expect(grid.accepts(["c"], in: 3))
+        for (items, slot) in [(["Review screen polish"], 3), (["a", "b"], 3), ([], 3), (["c"], 5)] as [([String], Int)] {
+            #expect(!grid.accepts(items, in: slot), "\(items) in \(slot)")
+        }
         let before = grid.grid
         #expect(!grid.drop(["Review screen polish"], in: 3))
         #expect(!grid.drop(["a", "b"], in: 3))
         #expect(!grid.drop([], in: 3))
         #expect(!grid.drop(["c"], in: 5))
         #expect(grid.grid == before)
+        room.isOpen = false
+    }
+
+    /// 0G lists no pane's own chat in its picker: picking it would change nothing. The other panes' chats stay, to swap.
+    @Test func thePickerLeavesItsOwnPanesChatOut() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle])
+        grid.place("a", in: 0)
+        grid.place("b", in: 1)
+        grid.openPicker(for: 0)
+        let sections = ControlRoomPanePickerView.sections(grid: grid, controlRoom: room, slot: 0, query: "", now: fixedNow)
+        #expect(sections.map(\.0) == [.offScreen, .onScreen])
+        #expect(sections.map { $0.1.map(\.id) } == [["c"], ["b"]])
+        // Its pane's chat alone on screen: no on-screen section at all.
+        grid.clear(1)
+        let alone = ControlRoomPanePickerView.sections(grid: grid, controlRoom: room, slot: 0, query: "", now: fixedNow)
+        #expect(alone.map(\.0) == [.offScreen])
+        #expect(ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 0, query: "", now: fixedNow).items == [.chat("b"), .chat("c"), .leaveEmpty])
+        room.isOpen = false
+    }
+
+    /// R20, for a pick and a drop, zoomed and not: the pane that had the keyboard keeps it, now on its new chat; any
+    /// other keeps it with its terminal; under the zoom the zoom stays on the target, and a terminal the zoom hides gets
+    /// no keyboard.
+    @Test func aPickOrADropKeepsTheKeyboardAsR20Says() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["x": .idle, "y": .idle, "z": .idle, "w": .idle])
+        /// x in pane 1, z in pane 2, y in pane 3; the keyboard in `keyboard`, pane 1 zoomed when `zoomed`.
+        func arrange(keyboard: Int?, zoomed: Bool = false) {
+            grid.closePicker()
+            if grid.zoomedSlot != nil {
+                grid.toggleZoom()
+            }
+            for slot in 0..<4 {
+                grid.clear(slot)
+            }
+            grid.place("x", in: 0)
+            grid.place("z", in: 1)
+            grid.place("y", in: 2)
+            grid.keyboardSlot = zoomed ? 0 : keyboard
+            if zoomed {
+                grid.toggleZoom()
+            }
+            grid.keyboardSlot = keyboard
+            grid.focusHandled()
+        }
+        /// The picker on `slot`, its field with the keyboard.
+        func pick(_ name: String, in slot: Int) {
+            grid.openPicker(for: slot)
+            grid.keyboardSlot = nil
+            grid.choose(.chat(name))
+        }
+
+        // The picker, the target with the keyboard: it stays there, on y.
+        arrange(keyboard: 0)
+        pick("y", in: 0)
+        #expect((grid.grid.session(in: 0), grid.grid.session(in: 2)) == ("y", "x"))
+        #expect(grid.focusRequest == 0)
+        // The picker, the target without it: the keyboard stays in pane 2 (z's).
+        arrange(keyboard: 1)
+        pick("y", in: 0)
+        #expect(grid.focusRequest == 1)
+        // The picker, zoomed on pane 1 with the keyboard: the zoom stays on pane 1, now y, which has the keyboard.
+        arrange(keyboard: 0, zoomed: true)
+        pick("y", in: 0)
+        #expect(grid.zoomedSlot == 0 && grid.focusRequest == 0)
+        #expect(grid.grid.session(in: 0) == "y")
+        // The picker, zoomed, the target another pane (as ⌥N or Open may open it): the zoom goes to the target; the
+        // keyboard's terminal, now hidden, gets no keyboard.
+        arrange(keyboard: 0, zoomed: true)
+        pick("w", in: 3)
+        #expect(grid.zoomedSlot == 3 && grid.focusRequest == nil)
+        // …unless its terminal is the one that moved there.
+        arrange(keyboard: 0, zoomed: true)
+        pick("x", in: 3)
+        #expect(grid.zoomedSlot == 3 && grid.focusRequest == 3)
+
+        // A drop, the target with the keyboard: it stays there, on y (y's terminal takes it).
+        arrange(keyboard: 0)
+        #expect(grid.drop(["y"], in: 0))
+        #expect(grid.keyboardSlot == 0 && grid.focusRequest == 0)
+        // A drop, the target without it: it stays with its terminal, x's, which did not move.
+        arrange(keyboard: 0)
+        #expect(grid.drop(["y"], in: 1))
+        #expect(grid.keyboardSlot == 0 && grid.focusRequest == nil)
+        // A drop of the keyboard's own chat: it goes with its terminal.
+        arrange(keyboard: 0)
+        #expect(grid.drop(["x"], in: 1))
+        #expect(grid.keyboardSlot == 1 && grid.focusRequest == nil)
+        // A drop on the zoomed pane with the keyboard: the zoom stays, y takes the keyboard from x, now hidden.
+        arrange(keyboard: 0, zoomed: true)
+        #expect(grid.drop(["y"], in: 0))
+        #expect(grid.zoomedSlot == 0 && grid.keyboardSlot == 0 && grid.focusRequest == 0)
+        // A drop on the zoomed pane without the keyboard: the zoom stays, no pane gets it.
+        arrange(keyboard: nil, zoomed: true)
+        #expect(grid.drop(["y"], in: 0))
+        #expect(grid.zoomedSlot == 0 && grid.keyboardSlot == nil && grid.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    /// While the picker has the keyboard, ⌥Z zooms its pane and ⌥N walks on from it.
+    @Test func theWindowsKeysActOnThePickersPane() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["a": .waiting, "b": .idle, "c": .waiting, "d": .waiting])
+        for (slot, name) in ["a", "b", "c", "d"].enumerated() {
+            grid.place(name, in: slot)
+        }
+        grid.keyboardSlot = 0
+        grid.openPicker(for: 2)
+        grid.keyboardSlot = nil
+        grid.toggleZoom()
+        #expect(grid.zoomedSlot == 2)
+        #expect(grid.pickerSlot == 2)
+        grid.toggleZoom()
+        // ⌥N: from pane 3, the next that waits is pane 4; the picker closes on the way.
+        grid.nextNeedingYou()
+        #expect(grid.focusRequest == 3)
+        #expect(grid.pickerSlot == nil)
+        room.isOpen = false
+    }
+
+    /// A layout that hides the picker's pane ends the picker as Esc does: the keyboard goes back.
+    @Test func aLayoutThatHidesThePickersPaneGivesTheKeyboardBack() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle])
+        grid.place("a", in: 0)
+        grid.keyboardSlot = 0
+        grid.openPicker(for: 3)
+        grid.keyboardSlot = nil
+        grid.setLayout(.oneAndTwo)
+        #expect(grid.pickerSlot == nil)
+        #expect(grid.focusRequest == 0)
         room.isOpen = false
     }
 
@@ -477,12 +615,22 @@ struct ControlRoomGridViewsTests {
                 title: "Fix the limiter", status: status, tmuxSession: tmux, lastActivity: fixedNow, preview: nil
             )
         }
-        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid) == 0)
+        let running = ["s1": tmuxChat("s1"), "s2": tmuxChat("s2"), "s4": tmuxChat("s4")].mapValues { chat in
+            // Each session runs the chat named after it: c1 in s1, and so on.
+            ControlRoomTmuxChat(
+                sessionName: chat.sessionName, chat: FeedChat(sessionID: "c" + chat.sessionName.dropFirst(), agent: .claudeCode, project: "api-server", account: nil),
+                title: chat.title, status: chat.status, since: chat.since, lastActivity: chat.lastActivity, isBlank: false
+            )
+        }
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid, tmuxChats: running) == 0)
         // In tmux but off screen, not in tmux, remembered in a slot the layout hides, ended.
-        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid, tmuxChats: running) == nil)
+        // Two chats in one session (Codex's app-server): only the one the session runs now carries the number.
+        #expect(ControlRoomSidebar.slot(of: chat("c9", tmux: "s1"), in: grid, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid, tmuxChats: [:]) == nil)
 
         // Drawn: the number on the repository's color at the row's end; off screen the row keeps its colors.
         let width: CGFloat = 280
@@ -498,8 +646,9 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// Only a live chat in Workdeck's tmux drags, as its tmux session's name and nothing else (no title, no project).
-    @Test func onlyTmuxChatsDrag() {
+    /// Only a live chat in Workdeck's tmux drags, as its tmux session's name and nothing else (no title, no project);
+    /// any other row's drag item is empty.
+    @Test func onlyTmuxChatsDrag() async throws {
         func chat(tmux: String?, status: SessionStatus?) -> ControlRoomChat {
             ControlRoomChat(
                 chat: FeedChat(sessionID: "c1", agent: .claudeCode, project: "api-server", account: nil),
@@ -509,6 +658,16 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomSidebar.dragPayload(for: chat(tmux: "c1-2", status: .working)) == "c1-2")
         #expect(ControlRoomSidebar.dragPayload(for: chat(tmux: nil, status: .working)) == nil)
         #expect(ControlRoomSidebar.dragPayload(for: chat(tmux: "c1", status: nil)) == nil)
+        #expect(ControlRoomSidebar.dragItem(for: chat(tmux: nil, status: .working)).registeredTypeIdentifiers.isEmpty)
+        #expect(ControlRoomSidebar.dragItem(for: chat(tmux: "c1", status: nil)).registeredTypeIdentifiers.isEmpty)
+        let item = ControlRoomSidebar.dragItem(for: chat(tmux: "c1-2", status: .working))
+        #expect(item.canLoadObject(ofClass: NSString.self))
+        let loaded: String? = await withCheckedContinuation { continuation in
+            _ = item.loadObject(ofClass: NSString.self) { object, _ in
+                continuation.resume(returning: (object as? NSString).map(String.init))
+            }
+        }
+        #expect(loaded == "c1-2")
     }
 
     // MARK: Hosted
@@ -820,8 +979,7 @@ struct ControlRoomGridViewsTests {
             Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
             await Self.expectSoon("Return did not place the chat") { grid.grid.session(in: 0) == "hero" }
             #expect(grid.pickerSlot == nil)
-            await Self.expectSoon("the keyboard did not go back to pane 2") { grid.keyboardSlot == 1 }
-            #expect(window.firstResponder === second)
+            await Self.expectSoon("the keyboard did not go back to pane 2") { grid.keyboardSlot == 1 && window.firstResponder === second }
 
             // ↓ goes past the captions from review (off screen) to migrate (on screen, newest); Return swaps it into
             // pane 3, and the keyboard goes with migrate's terminal.
@@ -832,8 +990,7 @@ struct ControlRoomGridViewsTests {
             Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
             await Self.expectSoon("↓ and Return did not swap migrate into pane 3") { grid.grid.session(in: 2) == "migrate" }
             #expect(grid.grid.session(in: 1) == "cx1")
-            await Self.expectSoon("the keyboard did not follow migrate's terminal") { grid.keyboardSlot == 2 }
-            #expect(window.firstResponder === second)
+            await Self.expectSoon("the keyboard did not follow migrate's terminal") { grid.keyboardSlot == 2 && window.firstResponder === second }
 
             // Esc: nothing changes; the keyboard comes back.
             let arranged = grid.grid
@@ -866,6 +1023,58 @@ struct ControlRoomGridViewsTests {
             for terminal in Self.terminals(in: window) {
                 #expect(!Self.screen(of: terminal).contains("<"), "a key reached a pane while the picker was open")
             }
+        }
+    }
+
+    /// The list had the keyboard when the picker opened: Esc, a pick and a click outside give it back, so ↑↓ move the
+    /// list's pick again.
+    @Test func thePickerGivesTheKeyboardBackToTheList() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        await fixture.addWebsite()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let list = try #require(window.contentView.flatMap { Self.views(NSTableView.self, in: $0).first }, "no list")
+            window.makeFirstResponder(list)
+            /// ↓ (or ↑) moves the list's pick: the list has the keyboard.
+            @MainActor func listMoves(down: Bool) async -> Bool {
+                let before = room.filter.chat
+                let key = String(UnicodeScalar(down ? NSDownArrowFunctionKey : NSUpArrowFunctionKey)!)
+                Self.press(key, characters: key, modifiers: [.numericPad, .function], keyCode: UInt16(down ? kVK_DownArrow : kVK_UpArrow), in: window)
+                return await ControlRoomHosting.poll(timeout: .seconds(2)) { room.filter.chat != before }
+            }
+            #expect(await listMoves(down: true), "↓ does not move the list's pick")
+
+            // Esc.
+            grid.openPicker(for: 1)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.press("\u{1b}", characters: "\u{1b}", modifiers: [], keyCode: UInt16(kVK_Escape), in: window)
+            await Self.expectSoon { grid.pickerSlot == nil }
+            await Self.expectSoon("Esc did not give the list the keyboard") { window.firstResponder === list }
+            #expect(await listMoves(down: false), "↑ does not move the list's pick after Esc")
+
+            // A pick.
+            grid.openPicker(for: 1)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+            await Self.expectSoon("Return did not place a chat") { grid.pickerSlot == nil && grid.grid.session(in: 1) != nil }
+            await Self.expectSoon("a pick did not give the list the keyboard") { window.firstResponder === list }
+            #expect(grid.keyboardSlot == nil)
+            #expect(await listMoves(down: true), "↓ does not move the list's pick after a pick")
+
+            // A click outside it, on the feed.
+            grid.openPicker(for: 2)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            let feed = try #require(Self.feedScrollView(in: window))
+            Self.click(feed, in: window)
+            await Self.expectSoon("a click on the feed did not close the picker") { grid.pickerSlot == nil }
+            await Self.expectSoon("a click outside did not give the list the keyboard") { window.firstResponder === list }
+            #expect(await listMoves(down: false), "↑ does not move the list's pick after a click outside")
         }
     }
 

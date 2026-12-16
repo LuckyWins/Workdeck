@@ -166,6 +166,9 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// AppKit also changes the first responder during SwiftUI's updates (a pane leaving its window), and the callback
     /// writes the grid's state.
     var onFirstResponder: ((Bool) -> Void)?
+    /// A focus request is over, whatever came of it: called later on the main queue, after its `onFirstResponder`. Only
+    /// this ends a request: a report that the pane left the keyboard may come late, after a newer request was made.
+    var onFocusRequestEnded: (() -> Void)?
     /// The client ended (detached, tmux gone, the session ended) or did not start.
     var onProcessEnd: (() -> Void)?
     /// Shows the context menu; `NSMenu.popUpContextMenu` returns once the menu closes. Tests replace it.
@@ -451,6 +454,10 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
                 // Refused: whoever asked still learns the request is over.
                 self.report(focus: false)
             }
+            let ended = self.onFocusRequestEnded
+            DispatchQueue.main.async {
+                ended?()
+            }
         }
     }
 
@@ -511,6 +518,8 @@ struct ControlRoomTerminalView: NSViewRepresentable {
     let focusRequested: Bool
     let onFirstResponder: (Bool) -> Void
     let onProcessEnd: () -> Void
+    /// A focus request is over (`ControlRoomTerminal.onFocusRequestEnded`).
+    var onFocusRequestEnded: () -> Void = {}
 
     final class Coordinator {
         var focusRequested = false
@@ -530,6 +539,7 @@ struct ControlRoomTerminalView: NSViewRepresentable {
     func updateNSView(_ terminal: ControlRoomTerminal, context: Context) {
         terminal.onFirstResponder = onFirstResponder
         terminal.onProcessEnd = onProcessEnd
+        terminal.onFocusRequestEnded = onFocusRequestEnded
         terminal.apply(dark: context.environment.colorScheme == .dark)
         if focusRequested && !context.coordinator.focusRequested {
             terminal.requestFocus()

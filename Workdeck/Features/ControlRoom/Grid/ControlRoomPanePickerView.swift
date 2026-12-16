@@ -133,13 +133,23 @@ nonisolated enum ControlRoomPickerMetrics {
     static let buttonBorder = NSColor(name: nil) { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.14) : NSColor(white: 0, alpha: 0.12)
     }
+    /// The scrim over the window while the picker is open (R21): 0G's `rgba(6, 7, 9, .55)`; black 22 % on a light window,
+    /// where 0G's would turn it nearly black.
+    static let scrim = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(6, 7, 9, alpha: 0.55) : NSColor(white: 0, alpha: 0.22)
+    }
+    /// The lifted header's outline: 0G's 2 pt `#4DA3FF`; the system blue on a light window.
+    static let liftedBorder = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x4D, 0xA3, 0xFF) : rgb(0x00, 0x7A, 0xFF)
+    }
+    static let liftedBorderWidth: CGFloat = 2
 
     private static func isDark(_ appearance: NSAppearance) -> Bool {
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        ControlRoomPaneMetrics.isDark(appearance)
     }
 
-    private static func rgb(_ red: Int, _ green: Int, _ blue: Int) -> NSColor {
-        NSColor(srgbRed: CGFloat(red) / 255, green: CGFloat(green) / 255, blue: CGFloat(blue) / 255, alpha: 1)
+    private static func rgb(_ red: Int, _ green: Int, _ blue: Int, alpha: CGFloat = 1) -> NSColor {
+        ControlRoomPaneMetrics.rgb(red, green, blue, alpha: alpha)
     }
 }
 
@@ -176,14 +186,32 @@ struct ControlRoomPanePickerView: View {
         }
     }
 
-    /// The sections as they are now: the chats in Workdeck's tmux that match the search, the preselected one first.
-    private func sections(now: Date) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
-        ControlRoomPicker.preselecting(
-            ControlRoomPicker.sections(
-                chats: controlRoom.tmuxChats, grid: grid.grid, query: query, call: { controlRoom.waitingCall(for: $0) }, now: now
-            ),
-            grid.pickerPreselect
+    /// What the picker for `slot` lists (spec §7, 0G): the chats in Workdeck's tmux that match `query` in their sections,
+    /// the pane's own chat left out (picking it would change nothing), the chat `show` opened it for first.
+    static func sections(
+        grid: ControlRoomGridController, controlRoom: ControlRoomController, slot: Int, query: String, now: Date
+    ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
+        let all = ControlRoomPicker.sections(
+            chats: controlRoom.tmuxChats, grid: grid.grid, query: query, call: { controlRoom.waitingCall(for: $0) }, now: now
         )
+        let others = all.compactMap { section, rows -> (ControlRoomPickerSection, [ControlRoomPickerRow])? in
+            let kept = rows.filter { $0.slot != slot }
+            return kept.isEmpty ? nil : (section, kept)
+        }
+        return ControlRoomPicker.preselecting(others, grid.pickerPreselect)
+    }
+
+    /// The lines ↑↓ walk in the picker for `slot`, and the one it starts on.
+    static func list(
+        grid: ControlRoomGridController, controlRoom: ControlRoomController, slot: Int, query: String, now: Date
+    ) -> ControlRoomPickerList {
+        ControlRoomPickerList(
+            sections: sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now), preselect: grid.pickerPreselect
+        )
+    }
+
+    private func sections(now: Date) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
+        Self.sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now)
     }
 
     private func content(now: Date) -> some View {
@@ -210,7 +238,9 @@ struct ControlRoomPanePickerView: View {
             .padding(.bottom, 6)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ControlRoomPickerSearchField(text: $query, focusTurn: focusTurn, onKey: handle)
+            ControlRoomPickerSearchField(text: $query, focusTurn: focusTurn, onKey: handle) { keyboard in
+                grid.pickerKeyboard = keyboard
+            }
             .padding(.vertical, 7)
             .padding(.horizontal, 10)
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color(nsColor: ControlRoomPickerMetrics.fieldBackground)))
@@ -299,7 +329,7 @@ struct ControlRoomPanePickerView: View {
 
     /// A key in the field, against the picker as it is now: two keys may come before it is drawn again.
     private func handle(_ key: ControlRoomPickerKey) {
-        let list = ControlRoomPickerList(sections: sections(now: controlRoom.now()), preselect: grid.pickerPreselect)
+        let list = Self.list(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: controlRoom.now())
         let selected = list.resolve(picked)
         switch key {
         case .up:
@@ -354,12 +384,7 @@ struct ControlRoomPickerRowView: View {
                 .foregroundStyle(row.state.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
                 .lineLimit(1)
                 .fixedSize()
-            if let slot = row.slot {
-                ControlRoomSlotBadge(slot: slot, color: RepositoryColor.color(for: row.project))
-            } else {
-                Color.clear
-                    .frame(width: ControlRoomPaneMetrics.slotSquare, height: ControlRoomPaneMetrics.slotSquare)
-            }
+            ControlRoomSlotRoom(slot: row.slot, color: RepositoryColor.color(for: row.project))
         }
         .opacity(row.slot != nil ? Self.onScreenOpacity : 1)
         .padding(.vertical, 6)
@@ -426,22 +451,65 @@ nonisolated struct ControlRoomPickerShape: Shape {
     }
 }
 
-/// While the picker is open, a click on the part of the window this covers closes it, as Esc does, and goes no
-/// further: none reaches a pane, the list or the feed.
-struct ControlRoomPickerDismissal: View {
+/// 0G's scrim (R21) over the part of the window it covers while the picker is open: dimmed, but for `lifted`, the
+/// picker's pane's header, which shows through with 0G's blue outline. A click anywhere on it (the header too) closes
+/// the picker, as Esc does, and goes no further: none reaches a pane, the list or the feed.
+struct ControlRoomPickerScrim: View {
     let grid: ControlRoomGridController
+    /// In this view's coordinates.
+    var lifted: CGRect?
 
     var body: some View {
         if grid.pickerSlot != nil {
             Button(action: grid.finishPicker) {
-                Color.clear
-                    .contentShape(Rectangle())
+                ZStack(alignment: .topLeading) {
+                    ControlRoomScrimShape(hole: lifted)
+                        .fill(Color(nsColor: ControlRoomPickerMetrics.scrim), style: FillStyle(eoFill: true))
+                    if let lifted {
+                        let inset = ControlRoomPickerMetrics.liftedBorderWidth / 2
+                        ControlRoomLiftedHeaderShape()
+                            .stroke(Color(nsColor: ControlRoomPickerMetrics.liftedBorder), lineWidth: ControlRoomPickerMetrics.liftedBorderWidth)
+                            .frame(width: lifted.width - 2 * inset, height: lifted.height - 2 * inset)
+                            .offset(x: lifted.minX + inset, y: lifted.minY + inset)
+                    }
+                }
+                .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .focusable(false)
             .accessibilityHidden(true)
         }
     }
+}
+
+/// The scrim's area: the whole rectangle, less `hole` (filled even-odd).
+nonisolated struct ControlRoomScrimShape: Shape {
+    var hole: CGRect?
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path(rect)
+        if let hole {
+            path.addPath(ControlRoomLiftedHeaderShape().path(in: hole))
+        }
+        return path
+    }
+}
+
+/// A pane's header as the scrim lifts it: the pane's rounded top corners, square at the bottom (0G: 10 10 0 0, here
+/// the pane's own radius).
+nonisolated struct ControlRoomLiftedHeaderShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        let radius = min(ControlRoomPaneMetrics.cornerRadius, rect.height / 2)
+        return UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous).path(in: rect)
+    }
+}
+
+/// The picker's field's hold on the keyboard, as the grid controller keeps it while the picker shows.
+struct ControlRoomPickerKeyboard {
+    /// The picker closed: the field lets the keyboard go.
+    let release: () -> Void
+    /// The same, and the keyboard goes back to whoever had it before the field (the list), when still in the window.
+    let giveBack: () -> Void
 }
 
 /// A key the picker's field acts on.
@@ -456,21 +524,69 @@ struct ControlRoomPickerSearchField: NSViewRepresentable {
     @Binding var text: String
     let focusTurn: Int
     let onKey: (ControlRoomPickerKey) -> Void
+    /// Gets the keyboard's handle when the field takes it.
+    var onTakeKeyboard: (ControlRoomPickerKeyboard) -> Void = { _ in }
 
     final class Field: NSTextField {
-        /// Takes the keyboard once in a window, after the current update.
-        func focusSoon() {
+        /// Hands the grid controller the keyboard's handle when the field takes it.
+        var onTakeKeyboard: ((ControlRoomPickerKeyboard) -> Void)?
+        /// What had the keyboard before the field took it, when that was not a pane (the list, say): the panes are the
+        /// grid controller's to give it back to.
+        private weak var previous: NSView?
+        /// The picker closed: the field no longer holds on to the keyboard.
+        private var isDone = false
+        private var watch: NSKeyValueObservation?
+
+        /// Takes the keyboard once in a window, after the current update. `again`: it took it before and lost it, and
+        /// takes it back unless a pane has it.
+        func focusSoon(again: Bool = false) {
             DispatchQueue.main.async { [weak self] in
-                guard let self, let window = self.window, self.currentEditor() == nil else { return }
+                guard let self, !self.isDone, let window = self.window, self.currentEditor() == nil else { return }
+                if again, window.firstResponder is ControlRoomTerminal {
+                    return
+                }
+                if !again, let responder = window.firstResponder as? NSView, !(responder is ControlRoomTerminal), !(responder is NSText) {
+                    self.previous = responder
+                }
                 window.makeFirstResponder(self)
+                self.onTakeKeyboard?(ControlRoomPickerKeyboard(
+                    release: { [weak self] in self?.isDone = true },
+                    giveBack: { [weak self] in self?.giveBack() }
+                ))
             }
+        }
+
+        /// Whether the field (its field editor) has the keyboard.
+        var hasKeyboard: Bool {
+            guard let editor = currentEditor() else { return false }
+            return window?.firstResponder === editor
+        }
+
+        /// The keyboard goes back to what had it before the field, when that is still in the window.
+        private func giveBack() {
+            isDone = true
+            guard let window, let previous, previous.window === window else { return }
+            window.makeFirstResponder(previous)
         }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if window != nil {
-                focusSoon()
+            watch = nil
+            guard let window else { return }
+            focusSoon()
+            watch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+                MainActor.assumeIsolated {
+                    self?.firstResponderChanged(in: window)
+                }
             }
+        }
+
+        /// Something took the keyboard while the picker shows. No click can (the scrim takes them all), so it is the
+        /// list's focus coming back after an update of its own: the field takes it back. A pane keeps it: only the
+        /// window's shortcuts give one the keyboard then, and they close the picker.
+        private func firstResponderChanged(in window: NSWindow) {
+            guard !isDone, self.window === window, !hasKeyboard, !(window.firstResponder is ControlRoomTerminal) else { return }
+            focusSoon(again: true)
         }
     }
 
@@ -531,12 +647,30 @@ struct ControlRoomPickerSearchField: NSViewRepresentable {
 
     func updateNSView(_ field: Field, context: Context) {
         context.coordinator.field = self
+        field.onTakeKeyboard = onTakeKeyboard
         if field.stringValue != text {
             field.stringValue = text
         }
         if context.coordinator.focusTurn != focusTurn {
             context.coordinator.focusTurn = focusTurn
             field.focusSoon()
+        }
+    }
+}
+
+/// The end of a chat's row in the list and the picker (0, 0G): its pane's badge while on screen, else the badge's room,
+/// so the rows' other parts line up.
+struct ControlRoomSlotRoom: View {
+    let slot: Int?
+    let color: Color
+
+    var body: some View {
+        if let slot {
+            ControlRoomSlotBadge(slot: slot, color: color)
+        } else {
+            Color.clear
+                .frame(width: ControlRoomPaneMetrics.slotSquare, height: ControlRoomPaneMetrics.slotSquare)
+                .accessibilityHidden(true)
         }
     }
 }

@@ -72,8 +72,8 @@ struct ControlRoomWindow: View {
     var body: some View {
         NavigationSplitView(columnVisibility: $state.visibility) {
             ControlRoomSidebar(controller: controller, state: $state, grid: grid)
-                // While the pane picker is open a click on the list closes it.
-                .overlay { ControlRoomPickerDismissal(grid: grid) }
+                // While the pane picker is open 0G's scrim dims the list, and a click on it closes the picker.
+                .overlay { ControlRoomPickerScrim(grid: grid) }
                 // Collapsing leaves the rail instead of hiding the list.
                 .toolbar(removing: .sidebarToggle)
                 // Outermost: inside `toolbar(removing:)` the column ignores it.
@@ -85,10 +85,12 @@ struct ControlRoomWindow: View {
         } detail: {
             HStack(spacing: 0) {
                 ControlRoomGridView(grid: grid, controlRoom: controller)
-                Divider()
-                ControlRoomFeedView(controller: controller)
-                    .frame(width: Self.feedWidth)
-                    .overlay { ControlRoomPickerDismissal(grid: grid) }
+                HStack(spacing: 0) {
+                    Divider()
+                    ControlRoomFeedView(controller: controller)
+                        .frame(width: Self.feedWidth)
+                }
+                .overlay { ControlRoomPickerScrim(grid: grid) }
             }
         }
         .toolbar {

@@ -120,16 +120,24 @@ struct ControlRoomSidebar: View {
         live.isEmpty && !isRail ? ControlRoomText.noAgents : nil
     }
 
-    /// The pane a row shows in (0): a live chat whose tmux session is in a slot the layout shows.
-    static func slot(of chat: ControlRoomChat, in grid: ControlRoomGrid) -> Int? {
-        guard chat.status != nil, let session = chat.tmuxSession else { return nil }
+    /// The pane a row shows in (0): a live chat whose tmux session is in a slot the layout shows, and is the chat that
+    /// session runs now (`tmuxChats`), so a session with two chats (Codex's app-server) badges one row.
+    static func slot(of chat: ControlRoomChat, in grid: ControlRoomGrid, tmuxChats: [String: ControlRoomTmuxChat]) -> Int? {
+        guard chat.status != nil, let session = chat.tmuxSession, tmuxChats[session]?.chat.sessionID == chat.chat.sessionID else {
+            return nil
+        }
         return grid.slot(of: session)
     }
 
     /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux as its tmux session's name only,
-    /// never its title or project; any other chat does not drag.
+    /// never its title or project; any other chat carries nothing.
     static func dragPayload(for chat: ControlRoomChat) -> String? {
         chat.status != nil ? chat.tmuxSession : nil
+    }
+
+    /// The drag's item for a row: the session's name as plain text, or an empty item that no pane takes.
+    static func dragItem(for chat: ControlRoomChat) -> NSItemProvider {
+        dragPayload(for: chat).map { NSItemProvider(object: $0 as NSString) } ?? NSItemProvider()
     }
 
     /// The list's pick is the feed's filter: Everyone for none.
@@ -181,25 +189,13 @@ struct ControlRoomSidebar: View {
         let open: (() -> Void)? = chat.status != nil ? { controller.open(chat.id) } : nil
         let rowPick = ControlRoomPick.chat(chat.id)
         let highlight = ControlRoomPickedRow.Highlight.chat(indent: state.isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
-        let slot = grid.flatMap { Self.slot(of: chat, in: $0.grid) }
+        let slot = grid.flatMap { Self.slot(of: chat, in: $0.grid, tmuxChats: controller.tmuxChats) }
         return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: open, slot: slot)
             .modifier(ControlRoomPickedRow(
                 pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open
             ))
-            .modifier(ControlRoomChatDrag(session: Self.dragPayload(for: chat)))
-    }
-}
-
-/// A row that drags onto a pane as its tmux session's name; a row without one does not drag.
-private struct ControlRoomChatDrag: ViewModifier {
-    let session: String?
-
-    func body(content: Content) -> some View {
-        if let session {
-            content.draggable(session)
-        } else {
-            content
-        }
+            // One modifier on every row, so a row keeps its identity when its chat enters Workdeck's tmux.
+            .onDrag { Self.dragItem(for: chat) }
     }
 }
 
@@ -490,13 +486,7 @@ struct ControlRoomChatRow: View {
                     // The row's own Open action stands for it.
                     .accessibilityHidden(true)
                 }
-                if let slot {
-                    ControlRoomSlotBadge(slot: slot, color: RepositoryColor.color(for: chat.chat.project))
-                } else {
-                    Color.clear
-                        .frame(width: ControlRoomPaneMetrics.slotSquare, height: ControlRoomPaneMetrics.slotSquare)
-                        .accessibilityHidden(true)
-                }
+                ControlRoomSlotRoom(slot: slot, color: RepositoryColor.color(for: chat.chat.project))
             }
             .padding(.vertical, 5)
             .padding(.leading, ControlRoomListMetrics.stripeWidth + ControlRoomListMetrics.chatPadding)

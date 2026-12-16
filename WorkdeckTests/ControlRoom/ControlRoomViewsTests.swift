@@ -1784,6 +1784,14 @@ struct ControlRoomViewsTests {
                     }
                 }
             }
+            // The same pane zoomed, with the keyboard, its picker open.
+            try await window("picker-zoomed", FeedFilter(chat: nil, needsYouOnly: false)) {
+                grid.focus(2)
+                await ControlRoomHosting.poll { grid.keyboardSlot == 2 }
+                grid.toggleZoom()
+                grid.openPicker(for: 2)
+                await ControlRoomHosting.poll { ControlRoomHosting.pickerField()?.currentEditor() != nil }
+            }
             for slot in 0..<4 {
                 grid.clear(slot)
             }

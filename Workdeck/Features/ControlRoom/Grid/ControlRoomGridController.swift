@@ -16,9 +16,15 @@ final class ControlRoomGridController {
     var pickerSlot: Int?
     /// A chat the picker opens on, when `show` found no free pane for it.
     private(set) var pickerPreselect: String?
+    /// Counts the picker's openings: each one is a new picker (its field, search and selection), even when it closes
+    /// and opens again before the window is drawn.
+    private(set) var pickerOpenings = 0
     /// The pane that had the keyboard when the picker opened: the picker's field takes the keyboard while it shows, and
     /// gives it back when it is done (spec §8: placing a chat never moves the keyboard).
     @ObservationIgnored private var keyboardBeforePicker: Int?
+    /// The picker's field while it holds the keyboard: let go when the picker closes, and handed back to whoever had it
+    /// before (the list) when no pane did. Set by the field.
+    @ObservationIgnored var pickerKeyboard: ControlRoomPickerKeyboard?
 
     @ObservationIgnored private let controlRoom: ControlRoomController
     @ObservationIgnored private let store: ControlRoomGridStore
@@ -49,10 +55,13 @@ final class ControlRoomGridController {
 
     // MARK: Picker
 
-    /// "Show a chat…", the title's ⌄. Moving an open picker to another pane keeps the pane to give the keyboard back to.
+    /// "Show a chat…", the title's ⌄. The picker's field takes the keyboard, so no pane has it while it shows; moving an
+    /// open picker to another pane keeps the pane to give it back to.
     func openPicker(for slot: Int) {
         if pickerSlot == nil {
             keyboardBeforePicker = keyboardSlot
+            keyboardSlot = nil
+            pickerOpenings += 1
         }
         pickerPreselect = nil
         pickerSlot = slot
@@ -62,15 +71,24 @@ final class ControlRoomGridController {
         pickerSlot = nil
         pickerPreselect = nil
         keyboardBeforePicker = nil
+        let keyboard = pickerKeyboard
+        pickerKeyboard = nil
+        keyboard?.release()
     }
 
-    /// The picker is done (a pick, "Leave pane N empty", Esc, a click outside it): it closes, and the pane that had the
-    /// keyboard before it opened takes it back.
+    /// The picker is done (a pick, "Leave pane N empty", Esc, a click outside it, a layout that hides its pane): it
+    /// closes, and the pane that had the keyboard before it opened takes it back, unless the zoom now hides that pane
+    /// (R20). When no pane had it, the picker's field gives it back to whoever had it (the list).
     func finishPicker() {
         let back = keyboardBeforePicker
+        let keyboard = pickerKeyboard
         closePicker()
         if let back {
-            focus(back)
+            if zoomedSlot == nil || zoomedSlot == back {
+                focus(back)
+            }
+        } else {
+            keyboard?.giveBack()
         }
     }
 
@@ -81,7 +99,7 @@ final class ControlRoomGridController {
         switch item {
         case let .chat(name):
             if controlRoom.tmuxChats[name] != nil {
-                place(name, in: slot)
+                put(name, in: slot)
             }
         case .leaveEmpty:
             clear(slot)
@@ -89,13 +107,39 @@ final class ControlRoomGridController {
         finishPicker()
     }
 
-    /// A list row dropped on a pane (spec §7): only a tmux session the window knows is placed, swapping with its pane
-    /// when on screen; anything else (text dragged from another app) changes nothing. The keyboard stays where it was.
+    /// Whether a drop of `items` on `slot` would be placed: exactly one name, a tmux session the window knows, a pane
+    /// the layout shows. Text dragged from another app is not.
+    func accepts(_ items: [String], in slot: Int) -> Bool {
+        guard items.count == 1, let name = items.first else { return false }
+        return controlRoom.tmuxChats[name] != nil && grid.visibleSlots.contains(slot)
+    }
+
+    /// A list row dropped on a pane (spec §7): placed when `accepts` takes it, swapping with its pane when on screen;
+    /// anything else changes nothing. The keyboard follows R20, as a pick does.
     func drop(_ items: [String], in slot: Int) -> Bool {
-        guard items.count == 1, let name = items.first, controlRoom.tmuxChats[name] != nil,
-              grid.visibleSlots.contains(slot) else { return false }
-        place(name, in: slot)
+        guard accepts(items, in: slot), let name = items.first else { return false }
+        put(name, in: slot)
         return true
+    }
+
+    /// A chat the user put into `slot`, with the picker or a drop (R20). The pane that had the keyboard keeps it, now on
+    /// its new chat; otherwise the keyboard stays with its terminal, which a swap may move (`place`). Under the zoom the
+    /// zoom stays on `slot`: a terminal it now hides gets no keyboard back (`finishPicker`).
+    private func put(_ session: String, in slot: Int) {
+        let keyboard = keyboardSlot
+        let back = keyboardBeforePicker
+        place(session, in: slot)
+        if back == slot {
+            keyboardBeforePicker = slot
+        }
+        if zoomedSlot != nil {
+            zoomedSlot = slot
+        }
+        if keyboard == slot {
+            // The chat's terminal takes the keyboard from the one that left the pane.
+            keyboardSlot = slot
+            focus(slot)
+        }
     }
 
     // MARK: Grid
@@ -105,7 +149,8 @@ final class ControlRoomGridController {
         grid.layout = layout
         zoomedSlot = nil
         if let slot = keyboardSlot, !grid.visibleSlots.contains(slot) { keyboardSlot = nil }
-        if let slot = pickerSlot, !grid.visibleSlots.contains(slot) { closePicker() }
+        // A picker whose pane the layout hides is done, as with Esc.
+        if let slot = pickerSlot, !grid.visibleSlots.contains(slot) { finishPicker() }
         save()
     }
 
@@ -175,11 +220,11 @@ final class ControlRoomGridController {
 
     // MARK: Needs you
 
-    /// ⌥N (spec §8): the next pane after the keyboard's that waits for you, wrapping. With none on screen but a chat
-    /// off screen waiting, the keyboard's pane's picker opens to pick it.
+    /// ⌥N (spec §8): the next pane after the keyboard's (or the open picker's) that waits for you, wrapping. With none
+    /// on screen but a chat off screen waiting, the keyboard's pane's picker opens to pick it.
     func nextNeedingYou() {
         let count = grid.layout.slotCount
-        let start = keyboardSlot ?? -1
+        let start = keyboardPane ?? -1
         // The last offset wraps to where the walk started: the keyboard's own pane, which keeps the focus when it is the
         // only one waiting, or the last slot when no pane has the keyboard.
         for offset in 1...count {
