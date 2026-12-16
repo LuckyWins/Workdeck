@@ -315,6 +315,25 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
 
+### 2026-12-16 — builds of `320643a` and `3e1818d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
+
+| # | Result | Notes |
+|---|---|---|
+| CR4 | ✅ Pass | `320643a`: started from Spotlight, the window opened (`launch kind: unknown`). |
+| CR8 | ✅ Pass (questions) | `3e1818d`: an `AskUserQuestion` with two questions: options as capsules, a description in a bubble above its capsule on hover; answered, the chosen options orange with a check and `Choose any` gone. A command waiting was not checked again. |
+| CR9 | ✅ Pass | `3e1818d`: an expanded turn's steps line up under its row with their kind's symbol, without time or counts. |
+| CR16 | ❌ Fail, fixed | `320643a`: a prompt sent while the agent worked stayed a bare "You": Claude Code writes it only when it reaches the agent, after the running call ends, and the reader had given up by then. Fixed in `1eddec6`; to check again. |
+
+### 2026-12-15 and 2026-12-16 — builds of `11c09ae` and `d57102d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
+
+| # | Result | Notes |
+|---|---|---|
+| CR1–CR3 | ✅ Pass | `11c09ae`. |
+| CR4 | ❌ Fail, fixed | `11c09ae`: a Spotlight launch logs `launch kind: unknown` and opened no window; every launch but a login one opens it since `1ad483d`. |
+| CR6 | ⚠️ Changed | `11c09ae`: orange marks on a red accent's selection read badly and the popover's Control Room button did not fit: a gray selection and a header icon since `c3b3ab0` and `da6ef30`. |
+| CR7, CR9, CR10, CR13 | ✅ Pass | `11c09ae`. |
+| CR8 | ⚠️ Changed | `11c09ae`: the question itself was not shown (`ce64be0` shows it); `d57102d`: shown, but the card was too big (drawn as a message since). |
+
 ### 2026-12-15 — build of `0ae0532`, macOS 27.0.1, MacBook Pro — the user at the Mac
 
 | # | Result | Notes |
