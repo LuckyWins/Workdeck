@@ -300,7 +300,7 @@ final class ControlRoomController {
     // MARK: Events
 
     /// Holds the events not held yet, from the history or the tap; a `Stop`, "needs you" or prompt that just came is
-    /// marked fresh.
+    /// marked fresh, and any other event that just came reads its chat's awaited prompts once more.
     @discardableResult
     private func take(_ batch: [HookEvent], from agent: AgentKind) -> [HookEvent] {
         let now = clock()
@@ -308,12 +308,19 @@ final class ControlRoomController {
         guard !taken.isEmpty else { return [] }
         itemsAreStale = true
         let recent = now.addingTimeInterval(-Self.freshTurnEnd)
+        var moved: Set<String> = []
         for event in taken where event.time >= recent {
             if ControlRoomHistory.hasWords(event) {
                 reader.noteFresh(TurnKey(sessionID: event.sessionID, end: event.time))
-            } else if event.name == .userPromptSubmit {
-                reader.noteFreshPrompt(PromptKey(sessionID: event.sessionID, at: event.time))
             }
+            if event.name == .userPromptSubmit {
+                reader.noteFreshPrompt(PromptKey(sessionID: event.sessionID, at: event.time))
+            } else {
+                moved.insert(event.sessionID)
+            }
+        }
+        for sessionID in moved.sorted() {
+            reader.noteMoved(sessionID)
         }
         return taken
     }

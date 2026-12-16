@@ -704,6 +704,57 @@ struct ControlRoomControllerTests {
         #expect(controller.prompt(for: promptKey("live", 3595)) == AgentWords(text: "Only the fast ones"))
     }
 
+    @Test func aPromptWrittenLateIsReadAsItsChatMoves() async {
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let queued = fixedNow.addingTimeInterval(3601)
+        // Sent while the agent works, it is written once it reaches the agent, after the running call ends: neither the
+        // first read nor its retry finds it.
+        await source.scriptPrompt("Only the fast ones", at: queued, fromAttempt: 3)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
+        #expect(await source.promptReads(asking: queued) == 2)
+        // The running call ends: read once more, and found.
+        clock.now = clock.now.addingTimeInterval(20)
+        controller.receive([event(.postToolUse, 3621, session: "live") { $0.tool = "Bash"; $0.toolUseID = "a" }], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.prompt(for: promptKey("live", 3601)) == AgentWords(text: "Only the fast ones"))
+        #expect(await source.promptReads(asking: queued) == 3)
+        // Found: the chat's next events read it no more.
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.preToolUse, 3622, session: "live") { $0.tool = "Bash"; $0.toolUseID = "b" }], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: queued) == 3)
+    }
+
+    @Test func aPromptNeverWrittenIsReadAgainOnlySoOften() async {
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let typed = fixedNow.addingTimeInterval(3601)
+        await source.scriptPrompt("Never written", at: typed, fromAttempt: 1000)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        // Another chat's events read nothing of this one's.
+        controller.receive([event(.preToolUse, 3602, session: "other") { $0.toolUseID = "o" }], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: typed) == 2)
+        for step in 0..<(ControlRoomReader.awaitedReads + 4) {
+            let at = 3602 + TimeInterval(step)
+            clock.now = fixedNow.addingTimeInterval(at)
+            controller.receive([event(.preToolUse, at, session: "live") { $0.toolUseID = "s\(step)" }], from: .claudeCode)
+            await controller.settle()
+        }
+        #expect(await source.promptReads(asking: typed) == 2 + ControlRoomReader.awaitedReads)
+        #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
+    }
+
     @Test func closingDropsPromptsAndCalls() async {
         write(waitingCall("live", at: 3590, id: "b"), to: claudeLive)
         lists.claude = [session("live", last: 3595, status: .waiting)]

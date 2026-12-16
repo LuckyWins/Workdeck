@@ -11,6 +11,10 @@ final class ControlRoomReader {
     /// A turn that just ended, a "needs you" or a prompt that just came, whose words, call or prompt were not found, is
     /// read once more after this: the agent may not have written them yet.
     static let retryDelay: Duration = .seconds(1)
+    /// How many times a prompt that just came and was not found, even on its retry, is read again as its chat's next
+    /// events come: Claude Code writes a prompt sent while the agent works only when it reaches the agent, after the
+    /// running call ends, though stamped when it was sent.
+    static let awaitedReads = 8
 
     private(set) var words: [TurnKey: AgentWords] = [:]
     private(set) var titles: [String: String] = [:]
@@ -37,6 +41,8 @@ final class ControlRoomReader {
     @ObservationIgnored private var fresh: Set<TurnKey> = []
     /// Prompts that just came: their lines may not be written yet.
     @ObservationIgnored private var freshPrompts: Set<PromptKey> = []
+    /// Prompts that just came and were not found on their retry either, with their chat and the reads left.
+    @ObservationIgnored private var awaitedPrompts: [PromptKey: (chat: FeedChat, left: Int)] = [:]
     @ObservationIgnored private var queue: [Read] = []
     @ObservationIgnored private var isReading = false
     /// Changes on every reset, so a read started before it never lands after it.
@@ -71,6 +77,17 @@ final class ControlRoomReader {
     /// yet.
     func noteFreshPrompt(_ key: PromptKey) {
         freshPrompts.insert(key)
+    }
+
+    /// New events of the chat `sessionID` came by the tap or the history load: its awaited prompts are read once more.
+    func noteMoved(_ sessionID: String) {
+        let awaited = awaitedPrompts.filter { $0.key.sessionID == sessionID }
+        guard let chat = awaited.first?.value.chat else { return }
+        for (key, value) in awaited {
+            awaitedPrompts[key] = value.left > 1 ? (value.chat, value.left - 1) : nil
+        }
+        let keys = awaited.keys.sorted { $0.at < $1.at }
+        enqueue(.prompts(chat, keys: keys, starts: keys.map(\.at), isRetry: true))
     }
 
     /// Titles of `rows` (again after each new `Stop`); words of the turns `items` show and of each row's newest; the
@@ -182,6 +199,9 @@ final class ControlRoomReader {
         if freshPrompts.contains(where: { $0.at < cutoff }) {
             freshPrompts = freshPrompts.filter { $0.at >= cutoff }
         }
+        if awaitedPrompts.keys.contains(where: { $0.at < cutoff }) {
+            awaitedPrompts = awaitedPrompts.filter { $0.key.at >= cutoff }
+        }
         if titles.keys.contains(where: { !sessions.contains($0) }) {
             titles = titles.filter { sessions.contains($0.key) }
         }
@@ -202,6 +222,7 @@ final class ControlRoomReader {
         titleTurns = [:]
         fresh = []
         freshPrompts = []
+        awaitedPrompts = [:]
         queue = []
         isReading = false
     }
@@ -264,6 +285,16 @@ final class ControlRoomReader {
             }
             if !missing.isEmpty {
                 retry(.prompts(chat, keys: missing, starts: starts, isRetry: true), generation: generation)
+            }
+            if isRetry {
+                for key in keys where askedPrompts.contains(key) {
+                    if prompts[key] != nil {
+                        awaitedPrompts[key] = nil
+                    } else if freshPrompts.remove(key) != nil {
+                        // Not found on its retry: awaited from now on, so a later read never awaits it again.
+                        awaitedPrompts[key] = (chat, Self.awaitedReads)
+                    }
+                }
             }
         case let .calls(chat, ids, isRetry):
             // Pruned, or asked for another ID since: that read decides.
