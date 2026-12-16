@@ -121,7 +121,9 @@ struct ControlRoomGridView: View {
                 onShow: { grid.openPicker(for: item.slot) },
                 onFocusRequest: { grid.focusHandled() },
                 accepts: { grid.accepts($0, in: item.slot) },
-                onDrop: { grid.drop($0, in: item.slot) }
+                onDrop: { grid.drop($0, in: item.slot) },
+                isPinned: grid.isPinned(item.slot),
+                onTogglePin: { grid.togglePin(item.slot) }
             )
         }
     }

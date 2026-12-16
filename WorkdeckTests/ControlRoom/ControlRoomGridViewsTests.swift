@@ -177,6 +177,18 @@ struct ControlRoomGridViewsTests {
         #expect(key(kVK_ANSI_Keypad1, "1", [.option, .numericPad]) == nil)
     }
 
+    @Test func thePinHasItsTextsAndShowsOnlyWhenPinnedOrHovered() {
+        #expect(ControlRoomText.paneKeptEmpty == "Kept empty")
+        #expect(ControlRoomText.pinHelp(isPinned: true) == "Pinned: the grid keeps this pane as you set it. Click to unpin")
+        #expect(ControlRoomText.pinHelp(isPinned: false) == "Pin: keep this chat here")
+        #expect(ControlRoomText.pinLabel(isPinned: true, number: 3) == "Unpin pane 3")
+        #expect(ControlRoomText.pinLabel(isPinned: false, number: 3) == "Pin pane 3")
+        #expect(ControlRoomPinButton.opacity(isPinned: true, isHovering: false) == 1)
+        #expect(ControlRoomPinButton.opacity(isPinned: false, isHovering: false) == 0)
+        #expect(ControlRoomPinButton.opacity(isPinned: false, isHovering: true) == 1)
+        #expect(ControlRoomPaneHeader.pinWidth > 0)
+    }
+
     /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
     /// when it alone does not fit; the account and the state never are.
     @Test func theHeaderCutsTheTitleFirstAndTheProjectLast() {
@@ -199,7 +211,7 @@ struct ControlRoomGridViewsTests {
             let grid = CGRect(x: 0, y: 0, width: 1400 - list - 1 - ControlRoomWindow.feedWidth - 16, height: 800)
             let pane = ControlRoomPaneArrangement.frame(of: 0, layout: .threeByTwo, in: grid).width
             let fixed = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
-                + ControlRoomPaneHeader.zoomWidth + measured(ControlRoomText.pickerChevron, size: 12) + 5 * 7
+                + ControlRoomPaneHeader.pinWidth + ControlRoomPaneHeader.zoomWidth + measured(ControlRoomText.pickerChevron, size: 12) + 6 * 7
             let available = pane - 2 * ControlRoomPaneHeader.horizontalPadding
             let width = measured(project, size: 12, weight: .bold)
             let fit = ControlRoomPaneHeaderLayout.widths(
@@ -207,7 +219,7 @@ struct ControlRoomGridViewsTests {
             )
             return (fit, width, available - fixed)
         }
-        let short = fit(list: 270, project: "api-server", account: "work", state: "needs you")
+        let short = fit(list: 270, project: "api", account: "work", state: "needs you")
         #expect(short.fit == ControlRoomHeaderWidths(project: short.project, title: 0))
         let long = fit(list: 270, project: "Workdeck", account: "main", state: "working 22 min")
         #expect(long.room < long.project)

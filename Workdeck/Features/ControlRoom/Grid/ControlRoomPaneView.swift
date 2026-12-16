@@ -178,7 +178,8 @@ struct ControlRoomSessionPane: View {
             TimelineView(.everyMinute) { _ in
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
-                    onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) }
+                    isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
+                    onTogglePin: { grid.togglePin(slot) }
                 )
             }
             if grid.mayAttach(session) {
@@ -299,7 +300,12 @@ struct ControlRoomEmptyPane: View {
     var accepts: ([String]) -> Bool = { _ in false }
     var onDrop: ([String]) -> Bool = { _ in false }
 
+    /// The pane's pin (part 2b spec §3): a pinned empty pane is kept empty.
+    var isPinned = false
+    var onTogglePin: () -> Void = {}
+
     @State private var isDropTarget = false
+    @State private var isHovering = false
 
     /// What an empty pane says: where to start a chat once tmux was read and runs none.
     static func content(hasReadTmux: Bool, tmuxChats: Int) -> Content {
@@ -311,12 +317,14 @@ struct ControlRoomEmptyPane: View {
             HStack(spacing: 7) {
                 ControlRoomSlotSquare(number: slot + 1, color: .gray)
                 Spacer(minLength: 0)
+                ControlRoomPinButton(number: slot + 1, isPinned: isPinned, isHovering: isHovering, action: onTogglePin)
             }
             .modifier(ControlRoomPaneHeaderBar())
+            .onHover { isHovering = $0 }
             VStack(spacing: 10) {
                 switch content {
                 case .empty:
-                    Text(ControlRoomText.paneEmpty)
+                    Text(isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty)
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
                     Button(ControlRoomText.showAChat, action: onShow)
@@ -338,7 +346,7 @@ struct ControlRoomEmptyPane: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Pane \(slot + 1), \(ControlRoomText.paneEmpty)")
+        .accessibilityLabel("Pane \(slot + 1), \(isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty)")
     }
 }
 
@@ -349,11 +357,16 @@ struct ControlRoomEmptyPane: View {
 struct ControlRoomPaneHeader: View {
     let look: ControlRoomPaneLook
     let isZoomed: Bool
+    let isPinned: Bool
     let onPick: () -> Void
     let onZoom: () -> Void
+    let onTogglePin: () -> Void
 
     static let horizontalPadding: CGFloat = 9
     static let zoomWidth: CGFloat = 14
+    static let pinWidth: CGFloat = ControlRoomPinButton.width
+
+    @State private var isHovering = false
 
     var body: some View {
         let pick = "Show another chat in pane \(look.number)"
@@ -388,6 +401,8 @@ struct ControlRoomPaneHeader: View {
                 .foregroundStyle(look.stateTint.textStyle)
                 .lineLimit(1)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            ControlRoomPinButton(number: look.number, isPinned: isPinned, isHovering: isHovering, action: onTogglePin)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             Button(action: onZoom) {
                 Label(
                     isZoomed ? ControlRoomText.unzoom : ControlRoomText.zoom,
@@ -416,6 +431,38 @@ struct ControlRoomPaneHeader: View {
             }
         }
         .modifier(ControlRoomPaneHeaderBar())
+        .onHover { isHovering = $0 }
+    }
+}
+
+/// A pane's pin (part 2b spec §3, artboard 0I): filled and primary while pinned, always shown; an outline in
+/// secondary while automatic, shown only while the pointer is over the pane's header. Its width is fixed, so showing
+/// it moves nothing.
+struct ControlRoomPinButton: View {
+    static let width: CGFloat = 14
+
+    let number: Int
+    let isPinned: Bool
+    let isHovering: Bool
+    let action: () -> Void
+
+    /// 1 for a pinned pane, else 1 only over the header.
+    static func opacity(isPinned: Bool, isHovering: Bool) -> Double {
+        isPinned || isHovering ? 1 : 0
+    }
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: isPinned ? "pin.fill" : "pin")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(isPinned ? .primary : .secondary)
+                .frame(width: Self.width)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .opacity(Self.opacity(isPinned: isPinned, isHovering: isHovering))
+        .help(ControlRoomText.pinHelp(isPinned: isPinned))
+        .accessibilityLabel(ControlRoomText.pinLabel(isPinned: isPinned, number: number))
     }
 }
 

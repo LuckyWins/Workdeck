@@ -37,6 +37,16 @@ nonisolated enum ControlRoomText {
     /// The terminal grid (part 2 spec §4, §5, §11).
     static let terminals = "Terminals"
     static let paneEmpty = "Empty"
+    static let paneKeptEmpty = "Kept empty"
+
+    /// A pane's pin: its help and accessibility label (part 2b spec §3).
+    static func pinHelp(isPinned: Bool) -> String {
+        isPinned ? "Pinned: the grid keeps this pane as you set it. Click to unpin" : "Pin: keep this chat here"
+    }
+
+    static func pinLabel(isPinned: Bool, number: Int) -> String {
+        isPinned ? "Unpin pane \(number)" : "Pin pane \(number)"
+    }
     static let showAChat = "Show a chat…"
     /// In a pane's header, where its chat's state was, once its session ended.
     static let paneEnded = "ended"
