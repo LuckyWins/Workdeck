@@ -10,6 +10,9 @@ import Testing
 @MainActor
 struct ControlRoomGridViewsTests {
     private let defaults = makeTestDefaults()
+    /// Every pane of a 2×2 grid pinned empty: the panes a test does not place stay empty, as the grid's fill leaves
+    /// pinned panes alone (part 2b spec §3).
+    private static let keptEmpty = ControlRoomGrid(layout: .twoByTwo, slots: [], pinned: [0, 1, 2, 3])
 
     private func tmuxChat(
         _ name: String = "s1", project: String = "Workdeck", title: String? = "Review screen", status: SessionStatus = .working,
@@ -238,7 +241,7 @@ struct ControlRoomGridViewsTests {
 
     @Test func theKeyboardMovesWithItsChatWhenTwoPanesSwap() async {
         let fixture = ControlRoomFixture()
-        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle])
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle], grid: Self.keptEmpty)
         grid.place("a", in: 0)
         grid.place("b", in: 2)
         grid.keyboardSlot = 0
@@ -402,7 +405,7 @@ struct ControlRoomGridViewsTests {
     /// moved that; Esc and a click outside do the same; a window shortcut that moves it closes the picker.
     @Test func thePickerGivesTheKeyboardBack() async {
         let fixture = ControlRoomFixture()
-        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle])
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle], grid: Self.keptEmpty)
         grid.place("a", in: 0)
         grid.place("b", in: 1)
         grid.place("c", in: 2)
@@ -480,7 +483,7 @@ struct ControlRoomGridViewsTests {
     /// 0G lists no pane's own chat in its picker: picking it would change nothing. The other panes' chats stay, to swap.
     @Test func thePickerLeavesItsOwnPanesChatOut() async {
         let fixture = ControlRoomFixture()
-        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle])
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle], grid: Self.keptEmpty)
         grid.place("a", in: 0)
         grid.place("b", in: 1)
         grid.openPicker(for: 0)
@@ -918,21 +921,21 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// R25: with no empty pane, a new chat or Open takes the first pane whose chat ended (its client ended and tmux runs
-    /// no chat in its session) before the fallbacks (listed only, the picker).
+    /// R25, now for automatic panes only (part 2b spec §6): with no empty automatic pane, a new chat or Open takes the
+    /// first automatic pane whose chat ended (its client ended and tmux runs no chat in its session) before the
+    /// fallbacks (listed only; for Open the idlest pane, then the picker). A new chat's pane stays automatic; Open pins.
     @Test func withNoEmptyPaneAChatTakesTheFirstEndedPane() async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         await fixture.addWebsite()
         fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
         let (room, grid) = await make(fixture, chats: nil, open: false)
-        for (slot, name) in ["review", "migrate", "cx1", "hero"].enumerated() {
-            grid.place(name, in: slot)
-        }
         let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
         try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 4 }
             await room.settle()
+            // The opening filled the automatic panes: the chats that need you first, then the newest.
+            #expect(grid.grid.onScreen == ["migrate", "hero", "review", "cx1"] && grid.grid.pinned.isEmpty)
             /// The chat in `slot` ends: its session leaves tmux and its client ends.
             @MainActor func end(_ name: String, slot: Int) async throws {
                 let terminal = try #require(Self.terminal(in: window, slot: slot, grid: grid))
@@ -945,15 +948,15 @@ struct ControlRoomGridViewsTests {
                 terminal.terminate()
                 await Self.expectSoon("pane \(slot + 1) did not end") { Self.dimming(of: terminal, in: window) < 0.5 }
             }
-            try await end("hero", slot: 3)
-            try await end("cx1", slot: 2)
-            // A new chat: the first ended pane, pane 3.
+            try await end("cx1", slot: 3)
+            try await end("hero", slot: 1)
+            // A new chat: the first ended pane, pane 2; it stays automatic.
             #expect(grid.show(session: "fresh", isNew: true))
-            #expect(grid.grid.session(in: 2) == "fresh")
-            #expect(grid.focusRequest == 2 || grid.keyboardSlot == 2)
-            // Open: the next ended pane, pane 4, not the picker.
+            #expect(grid.grid.session(in: 1) == "fresh" && !grid.isPinned(1))
+            #expect(grid.focusRequest == 1 || grid.keyboardSlot == 1)
+            // Open: the next ended pane, pane 4, not the picker; Open pins it.
             #expect(grid.show(session: "opened", isNew: false))
-            #expect(grid.grid.session(in: 3) == "opened")
+            #expect(grid.grid.session(in: 3) == "opened" && grid.isPinned(3))
             #expect(grid.pickerSlot == nil)
             // None ended now: a new chat is only listed.
             let arranged = grid.grid
@@ -1335,7 +1338,7 @@ struct ControlRoomGridViewsTests {
         await fixture.fill()
         await fixture.addWebsite()
         fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
-        let (room, grid) = await make(fixture, chats: nil, open: false)
+        let (room, grid) = await make(fixture, chats: nil, grid: Self.keptEmpty, open: false)
         grid.place("review", in: 0)
         let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
         try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
@@ -1424,7 +1427,7 @@ struct ControlRoomGridViewsTests {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         fixture.tmux.names = ["review": "review", "migrate": "migrate"]
-        let (room, grid) = await make(fixture, chats: nil, open: false)
+        let (room, grid) = await make(fixture, chats: nil, grid: Self.keptEmpty, open: false)
         grid.place("review", in: 0)
         let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
         try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
@@ -1545,8 +1548,9 @@ struct ControlRoomGridViewsTests {
 
     /// The fixture's controller and a grid over test defaults, wired as the app wires them. `chats`: sessions of those
     /// names and statuses in tmux under the same names, replacing the fixture's lists; `nil` keeps the fixture's.
+    /// `grid`: a setup grid, stored first (the store keeps its pinned panes only); the opening fills the others.
     private func make(
-        _ fixture: ControlRoomFixture, chats: [String: SessionStatus]?, open: Bool = true
+        _ fixture: ControlRoomFixture, chats: [String: SessionStatus]?, grid setup: ControlRoomGrid? = nil, open: Bool = true
     ) async -> (ControlRoomController, ControlRoomGridController) {
         if let chats {
             fixture.lists.claude = chats.keys.sorted().map {
@@ -1554,6 +1558,7 @@ struct ControlRoomGridViewsTests {
             }
             fixture.tmux.names = Dictionary(uniqueKeysWithValues: chats.keys.map { ($0, $0) })
         }
+        if let setup { ControlRoomGridStore(defaults: defaults).save(setup) }
         let room = fixture.makeController()
         let grid = fixture.makeGrid(for: room, defaults: defaults)
         if open {

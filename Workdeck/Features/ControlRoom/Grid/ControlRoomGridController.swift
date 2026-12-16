@@ -2,7 +2,8 @@ import Foundation
 import Observation
 
 /// The state the terminal grid's window, panes and picker share (control room terminals spec §4, §7, §7a, §8): the
-/// grid, which pane has the keyboard, the zoom, the picker, and the rules for placing a chat. App-level like
+/// grid, which pane has the keyboard, the zoom, the picker, and the rules for placing a chat. The panes the user set are
+/// pinned; the others fill themselves with the chats in Workdeck's tmux (part 2b spec §3, §4). App-level like
 /// `ControlRoomController`; it holds session names only, never a chat's text.
 @MainActor @Observable
 final class ControlRoomGridController {
@@ -37,7 +38,7 @@ final class ControlRoomGridController {
     @ObservationIgnored private let controlRoom: ControlRoomController
     @ObservationIgnored private let store: ControlRoomGridStore
     @ObservationIgnored private let bringForward: () -> Void
-    /// Gone sessions are pruned once per opening, at the first tmux read.
+    /// Gone sessions are pruned once per opening, at the first tmux read; the automatic panes fill only after it.
     @ObservationIgnored private var hasPruned = false
     /// Sessions placed since the window opened: a new chat's agent has not reported yet, so the first tmux read does not
     /// list it, and the prune must not empty its pane. Observed: such a pane attaches at once (`mayAttach`).
@@ -48,8 +49,10 @@ final class ControlRoomGridController {
         self.store = store
         self.bringForward = bringForward
         grid = store.load()
-        // The controller tells each finished tmux refresh; the first one of an opening prunes.
+        // The controller tells each finished tmux refresh; the first one of an opening prunes. Each read and each change
+        // of the chats in tmux (a chat came, went or changed its state) fills the automatic panes.
         controlRoom.onTmuxRead = { [weak self] in self?.tmuxWasRead() }
+        controlRoom.onTmuxChatsChange = { [weak self] in self?.fill() }
     }
 
     func windowOpenChanged(_ isOpen: Bool) {
@@ -57,9 +60,10 @@ final class ControlRoomGridController {
         attaches = [:]
         // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
         placedThisOpening = []
+        hasPruned = false
         if isOpen {
+            // Only pinned panes are stored: the automatic ones start empty and fill after the first tmux read.
             grid = store.load()
-            hasPruned = false
         } else {
             keyboardSlot = nil
             focusRequest = nil
@@ -118,7 +122,8 @@ final class ControlRoomGridController {
     }
 
     /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places), or
-    /// "Leave pane N empty" empties it. A chat that left Workdeck's tmux meanwhile is not placed.
+    /// "Leave pane N empty" empties it; either pins the pane (part 2b spec §3). A chat that left Workdeck's tmux
+    /// meanwhile is not placed. A chat the pick pushed out of the pane may go into a free automatic one.
     func choose(_ item: ControlRoomPickerItem) {
         guard let slot = pickerSlot else { return }
         switch item {
@@ -128,8 +133,10 @@ final class ControlRoomGridController {
             }
         case .leaveEmpty:
             clear(slot)
+            setPinned(true, slot)
         }
         finishPicker()
+        fill()
     }
 
     /// Whether a drop of `items` on `slot` would be placed: exactly one name, a tmux session the window knows, a pane
@@ -139,11 +146,12 @@ final class ControlRoomGridController {
         return controlRoom.tmuxChats[name] != nil && grid.visibleSlots.contains(slot)
     }
 
-    /// A list row dropped on a pane (spec §7): placed when `accepts` takes it, swapping with its pane when on screen;
-    /// anything else changes nothing. The keyboard follows R20, as a pick does.
+    /// A list row dropped on a pane (spec §7): placed when `accepts` takes it, swapping with its pane when on screen, and
+    /// the pane pinned; anything else changes nothing. The keyboard follows R20, as a pick does.
     func drop(_ items: [String], in slot: Int) -> Bool {
         guard accepts(items, in: slot), let name = items.first else { return false }
         put(name, in: slot)
+        fill()
         return true
     }
 
@@ -169,9 +177,14 @@ final class ControlRoomGridController {
 
     // MARK: Grid
 
+    /// A smaller layout forgets the automatic panes it hides (pinned ones are remembered); a larger one fills its new
+    /// automatic panes (part 2b spec §4).
     func setLayout(_ layout: ControlRoomGridLayout) {
         guard layout != grid.layout else { return }
-        grid.layout = layout
+        var next = grid
+        next.layout = layout
+        next.forgetHiddenAutomatic()
+        grid = next
         zoomedSlot = nil
         if let slot = keyboardSlot, !grid.visibleSlots.contains(slot) { keyboardSlot = nil }
         // No pane is left to take a request for a pane the layout hides.
@@ -179,14 +192,19 @@ final class ControlRoomGridController {
         // A picker whose pane the layout hides is done, as with Esc.
         if let slot = pickerSlot, !grid.visibleSlots.contains(slot) { finishPicker() }
         save()
+        fill()
     }
 
+    /// A hand placement (a pick, a drop, Open): pins its pane; a swap leaves the other pane's pin as it was.
     func place(_ session: String, in slot: Int) {
+        place(session, in: slot, pins: true)
+    }
+
+    private func place(_ session: String, in slot: Int, pins: Bool) {
         let before = grid
         let from = grid.slot(of: session)
         grid.place(session, in: slot)
-        // A hand placement (pick, drop, Open) pins its pane; a swap leaves the other pane's pin as it was.
-        if !session.isEmpty { grid.setPinned(true, slot) }
+        if pins, !session.isEmpty { grid.setPinned(true, slot) }
         placedThisOpening.insert(session)
         guard grid != before else { return }
         // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
@@ -213,6 +231,18 @@ final class ControlRoomGridController {
         save()
     }
 
+    /// The pane header's pin (part 2b spec §3): pins a pane as it is, or unpins it, its chat staying until the fill
+    /// moves it; an unpinned empty pane fills.
+    func togglePin(_ slot: Int) {
+        guard grid.visibleSlots.contains(slot) else { return }
+        setPinned(!grid.isPinned(slot), slot)
+        fill()
+    }
+
+    func isPinned(_ slot: Int) -> Bool {
+        grid.isPinned(slot)
+    }
+
     /// Gives `slot` the keyboard. An open picker closes: it has the keyboard, which goes to the pane instead.
     func focus(_ slot: Int) {
         guard grid.visibleSlots.contains(slot) else { return }
@@ -229,12 +259,14 @@ final class ControlRoomGridController {
     // MARK: Clients
 
     /// A pane's client ended (detached, tmux gone, its session ended) or did not start: the pane shows "Detached" or
-    /// "ended" and gives up the keyboard's blue; nothing typed there reaches a chat.
+    /// "ended" and gives up the keyboard's blue; nothing typed there reaches a chat. An automatic pane whose chat ended
+    /// then fills (part 2b spec §10).
     func clientEnded(_ session: String) {
         endedClients.insert(session)
         if let slot = grid.slot(of: session), keyboardSlot == slot {
             keyboardSlot = nil
         }
+        fill()
     }
 
     /// A new terminal for `session`'s pane, which attaches, with the keyboard: a click on "Detached", or Open and the
@@ -315,25 +347,31 @@ final class ControlRoomGridController {
         controlRoom.hasReadTmux || controlRoom.tmuxChats[session] != nil || placedThisOpening.contains(session)
     }
 
-    // MARK: Opening a chat (spec §7a)
+    // MARK: Opening a chat (spec §7a, part 2b spec §6)
 
     /// A chat opened from elsewhere in the app while the window is open: focused when on screen (a detached pane
-    /// attaches again first, R25), else put in the first empty pane, else in the first pane whose chat ended (R25),
-    /// else (the grid full) offered in the picker of the keyboard's pane. A new chat with a full grid is only listed in
-    /// the sidebar. `false` while the window is closed; `bringForward` runs on every `true` but the listed-only one.
+    /// attaches again first, R25). Otherwise Open (the notch, Return) takes `ControlRoomGridFill.paneForOpen`, pins it
+    /// and focuses it, or, with no such pane, offers the chat in the picker of the keyboard's pane; a new chat takes
+    /// `paneForNew`, which stays automatic, and is only listed in the sidebar when there is none. `false` while the
+    /// window is closed; `bringForward` runs on every `true` but the listed-only one.
     func show(session: String, isNew: Bool) -> Bool {
         guard controlRoom.isOpen else { return false }
+        defer { fill() }
         if let slot = grid.slot(of: session) {
             if isDetached(session) {
                 attachAgain(session)
             } else {
                 focus(slot)
             }
-        } else if let slot = grid.firstEmptySlot ?? firstEndedSlot {
+        } else if isNew {
+            guard let slot = ControlRoomGridFill.paneForNew(in: grid, ended: endedOnScreen) else { return true }
+            place(session, in: slot, pins: false)
+            focus(slot)
+        } else if let slot = ControlRoomGridFill.paneForOpen(
+            in: grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, keyboard: typingSlot
+        ) {
             place(session, in: slot)
             focus(slot)
-        } else if isNew {
-            return true
         } else {
             openPicker(for: keyboardPane ?? 0)
             pickerPreselect = session
@@ -344,9 +382,35 @@ final class ControlRoomGridController {
 
     // MARK: Private
 
-    /// The first pane on screen whose chat ended (R25).
-    private var firstEndedSlot: Int? {
-        grid.visibleSlots.first { grid.session(in: $0).map(isEnded) ?? false }
+    /// The sessions on screen whose chat ended (R17).
+    private var endedOnScreen: Set<String> {
+        Set(grid.onScreen.filter(isEnded))
+    }
+
+    /// The pane the user types in, which the fill and Open leave alone: the one with the keyboard; while the picker has
+    /// it, the one the picker gives it back to; else the one a focus request is giving it to (`finishPicker` asks for
+    /// the pane back before its terminal takes the keyboard).
+    private var typingSlot: Int? {
+        keyboardSlot ?? keyboardBeforePicker ?? focusRequest
+    }
+
+    private func setPinned(_ isPinned: Bool, _ slot: Int) {
+        guard grid.isPinned(slot) != isPinned else { return }
+        grid.setPinned(isPinned, slot)
+        save()
+    }
+
+    /// Fills the shown automatic panes from the chats in Workdeck's tmux (part 2b spec §4): while the window is open,
+    /// after the opening's prune. It never changes a pinned pane, so nothing it does is stored; the keyboard and the
+    /// zoom stay on their panes.
+    private func fill() {
+        guard controlRoom.isOpen, hasPruned else { return }
+        let filled = ControlRoomGridFill.filled(
+            grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, keyboard: typingSlot, zoomed: zoomedSlot
+        )
+        if filled != grid {
+            grid = filled
+        }
     }
 
     /// A pane that leaves the screen takes its terminal along: shown again, it starts afresh.
@@ -361,11 +425,14 @@ final class ControlRoomGridController {
     }
 
     private func tmuxWasRead() {
-        guard controlRoom.isOpen, controlRoom.hasReadTmux, !hasPruned else { return }
-        hasPruned = true
-        let before = grid
-        grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening))
-        if grid != before { save() }
+        guard controlRoom.isOpen, controlRoom.hasReadTmux else { return }
+        if !hasPruned {
+            hasPruned = true
+            let before = grid
+            grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening))
+            if grid != before { save() }
+        }
+        fill()
     }
 
     private func save() {

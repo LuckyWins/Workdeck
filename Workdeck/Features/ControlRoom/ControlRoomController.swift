@@ -32,6 +32,8 @@ final class ControlRoomController {
     @ObservationIgnored var onOpenChange: ((Bool) -> Void)?
     /// Called each time a tmux refresh has been read and `tmuxChats` is current (the first one sets `hasReadTmux`).
     @ObservationIgnored var onTmuxRead: (() -> Void)?
+    /// Called each time `tmuxChats` changes: a chat came or went, or one changed its state or title.
+    @ObservationIgnored var onTmuxChatsChange: (() -> Void)?
 
     private(set) var live: [ControlRoomChat] = []
     private(set) var ended: [ControlRoomChat] = []
@@ -587,6 +589,7 @@ final class ControlRoomController {
         }
         if tmuxRows != tmuxChats {
             tmuxChats = tmuxRows
+            onTmuxChatsChange?()
         }
         let endedRows = ControlRoomChat.ended(
             held.summaries,
