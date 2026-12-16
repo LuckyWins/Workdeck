@@ -161,6 +161,13 @@ nonisolated struct ControlRoomArrivals: Equatable, Sendable {
         unseen = []
     }
 
+    /// The feed scrolls down to its newest (`↓ N new`): what came while it was scrolled up is simply there, so no row
+    /// rises in over the scroll (the user, 2026-12-16: old and new messages showed in one place).
+    mutating func showNewest() {
+        arrived = [:]
+        unseen = []
+    }
+
     /// The messages among `rows` that came while the feed did not follow its bottom.
     func newBelow(_ rows: [ControlRoomFeedRow]) -> Int {
         guard !unseen.isEmpty else { return 0 }
@@ -304,6 +311,12 @@ nonisolated struct ControlRoomEarlierDays: Equatable, Sendable {
 final class ControlRoomFeedScroll {
     var follow = ControlRoomScrollFollow()
     var earlier = ControlRoomEarlierDays()
+    /// Until when the scroll down from `↓ N new` runs: the lazy stack makes the rows it passes, the content grows, and
+    /// the following goes on down with the same animation rather than jumping there.
+    var showsNewestUntil: Date?
+
+    /// How long the scroll down from `↓ N new` is taken to run, with some slack.
+    static let showNewestDuration: TimeInterval = 0.6
 }
 
 /// The feed (spec §5): Everyone's messages or one chat's, oldest at the top. A long feed opens on the bottom; the feed
@@ -413,7 +426,13 @@ struct ControlRoomFeedView: View {
             let scrolls = scroll.follow.take(new)
             publish(scroll)
             if scrolls {
-                position.scrollTo(edge: .bottom)
+                if let until = scroll.showsNewestUntil, Date() < until {
+                    withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
+                        position.scrollTo(edge: .bottom)
+                    }
+                } else {
+                    position.scrollTo(edge: .bottom)
+                }
             }
         }
         .onScrollPhaseChange { _, phase in
@@ -444,8 +463,10 @@ struct ControlRoomFeedView: View {
 
     /// `↓ N new`: follow the bottom again and scroll down to it; the capsule fades out.
     private func showNewest() {
+        arrivals.state.showNewest()
         let scroll = scrollStorage()
         scroll.follow.resume()
+        scroll.showsNewestUntil = Date().addingTimeInterval(ControlRoomFeedScroll.showNewestDuration)
         publish(scroll)
         withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
             position.scrollTo(edge: .bottom)

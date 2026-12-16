@@ -4,7 +4,7 @@ One window for every Claude Code and Codex chat on this Mac. The list on the lef
 
 ## Motion
 
-New messages rise into the feed and a working agent shows a line with a dots bubble. A live step pulses and its counts roll; a ring's arc turns while a chat works and the ring breathes while the chat waits for you (an idle ring stays still); a message that needs you glows, its chat's row moves to its new place in the list, and the tag cross-fades to `answered` when you answer. Scrolled up, a blue `↓ N new` capsule counts the messages that arrived (not the event rows; click to jump down), and an earlier day loading meanwhile keeps the count. Nothing moves with Reduce Motion on, and earlier days loaded from history never animate.
+New messages rise into the feed and a working agent shows a line with a dots bubble. A live step pulses and its counts roll; a ring's arc turns while a chat works and the ring breathes while the chat waits for you (an idle ring stays still); a message that needs you glows, its chat's row moves to its new place in the list, and the tag cross-fades to `answered` when you answer. Scrolled up, a blue `↓ N new` capsule counts the messages that arrived (not the event rows; click to scroll down to them), and an earlier day loading meanwhile keeps the count. Show more, Show less and a turn's steps open and close smoothly. Nothing moves with Reduce Motion on, and earlier days loaded from history never animate.
 
 ## Opening it
 

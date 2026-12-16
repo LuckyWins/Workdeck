@@ -64,7 +64,9 @@ struct ControlRoomWordsText: View {
 }
 
 /// The words with "Show more" when they are longer than the cut: an agent's words, a prompt in the blue bubble, or a
-/// waiting command.
+/// waiting command. Opening and closing animate the height (the user, 2026-12-16: the block jumped): the whole text is
+/// laid out from the start of opening to the end of closing and drawn clipped to a height going between the two
+/// measures, so the cut's ellipsis comes back only once closed. Words longer than the measures take open at once.
 struct ControlRoomWords: View {
     enum Look {
         /// An agent's words: Markdown as plain text, a link to show more.
@@ -83,21 +85,33 @@ struct ControlRoomWords: View {
     let plain: String
     let collapsed: String
     private let look: Look
+    /// The measures take the whole text: its height can animate.
+    private let isMeasuredWhole: Bool
 
+    /// Open, or opening.
     @State private var isExpanded = false
+    /// The whole text is laid out: from the start of opening to the end of closing.
+    @State private var showsAll = false
     @State private var collapsedHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static let animation = Animation.easeInOut(duration: 0.25)
 
     init(text: String, look: Look = .words) {
         plain = Self.shown(text, look: look)
         collapsed = Self.collapsed(plain)
+        isMeasuredWhole = collapsed.endIndex == plain.endIndex
         self.look = look
     }
 
     var body: some View {
-        let texts = layout(isExpanded: isExpanded)
+        let texts = layout(isExpanded: showsAll)
+        let isCut = Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight)
         VStack(alignment: .leading, spacing: 4) {
-            text(texts.shown, isExpanded: isExpanded)
+            text(texts.shown, isExpanded: showsAll)
+                .frame(height: isCut && isMeasuredWhole ? (isExpanded ? fullHeight : collapsedHeight) : nil, alignment: .top)
+                .clipped()
                 .textSelection(.enabled)
                 // Both heights are measured hidden, so "Show less" stays while the words are open.
                 .background {
@@ -107,7 +121,7 @@ struct ControlRoomWords: View {
                     }
                     .hidden()
                 }
-            if Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight) {
+            if isCut {
                 toggle
                     .font(.subheadline)
             }
@@ -149,7 +163,7 @@ struct ControlRoomWords: View {
         if look == .prompt {
             // The link color would vanish on the blue bubble.
             Button {
-                isExpanded.toggle()
+                toggleExpansion()
             } label: {
                 Text(title)
                     .underline()
@@ -159,9 +173,30 @@ struct ControlRoomWords: View {
             .pointerStyle(.link)
         } else {
             Button(title) {
-                isExpanded.toggle()
+                toggleExpansion()
             }
             .buttonStyle(.link)
+        }
+    }
+
+    private func toggleExpansion() {
+        if reduceMotion {
+            isExpanded.toggle()
+            showsAll = isExpanded
+        } else if isExpanded {
+            withAnimation(Self.animation) {
+                isExpanded = false
+            } completion: {
+                // Not opened again meanwhile.
+                if !isExpanded {
+                    showsAll = false
+                }
+            }
+        } else {
+            showsAll = true
+            withAnimation(Self.animation) {
+                isExpanded = true
+            }
         }
     }
 
@@ -533,6 +568,7 @@ struct ControlRoomStepsRow: View {
     let isRunning: Bool
 
     @State private var isExpanded: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Between the group's row and each listed step.
     static let rowSpacing: CGFloat = 4
@@ -547,7 +583,10 @@ struct ControlRoomStepsRow: View {
         if steps.count > 1 {
             VStack(alignment: .leading, spacing: Self.rowSpacing) {
                 Button {
-                    isExpanded.toggle()
+                    // The steps fade in as the row opens, as Show more opens words (the user, 2026-12-16).
+                    withAnimation(reduceMotion ? nil : ControlRoomWords.animation) {
+                        isExpanded.toggle()
+                    }
                 } label: {
                     ControlRoomEventRowView(row: .group(steps, calendar: .current), isExpanded: isExpanded, pulses: isRunning)
                         .contentShape(Rectangle())
@@ -559,6 +598,7 @@ struct ControlRoomStepsRow: View {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
                         ControlRoomEventRowView(row: .listed(step))
                     }
+                    .transition(.opacity)
                 }
             }
         } else if let step = steps.first {

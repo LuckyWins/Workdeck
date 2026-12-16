@@ -636,7 +636,8 @@ struct ControlRoomViewsTests {
         let seven = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: AgentWords(text: "1\n2\n3\n4\n5\n6\n7"))) { $0 > six + 8 }
         let cut = await ControlRoomHosting.fittingHeight(ControlRoomYouBubble(prompt: AgentWords(text: huge))) { $0 > six + 8 }
         #expect(seven > six + 8, "the bubble did not measure within 5 s")
-        #expect(cut == seven)
+        // Within a point: a cut that can open smoothly is drawn at its measured height, which rounds on its own.
+        #expect(abs(cut - seven) <= 1, "cut \(cut), seven \(seven)")
     }
 
     @Test func anOptionsHintShowsOverItsCapsule() {
@@ -1094,6 +1095,12 @@ struct ControlRoomViewsTests {
         let you3 = ControlRoomFeedRow.item(.you(chat, at: time(8)))
         arrivals.take((earlier2 + earlier).map(\.id) + items + [you4.id, you3.id], feed: evenMoreDays, isFollowing: false, now: fixedNow.addingTimeInterval(2))
         #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 4)
+        // A click on the capsule: what came is simply there, none of it rises in, nothing is new below.
+        var clicked = arrivals
+        clicked.showNewest()
+        #expect(clicked.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 0)
+        #expect(arrivals.arrives(you3.id, now: fixedNow.addingTimeInterval(2)))
+        #expect(!clicked.arrives(you3.id, now: fixedNow.addingTimeInterval(2)))
         // Back at the bottom: nothing is new below.
         arrivals.caughtUp()
         #expect(arrivals.newBelow(rows + [words2]) == 0)
