@@ -46,6 +46,20 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    @Test func aSessionPlacedDuringTheOpeningSurvivesTheFirstPrune() async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["old", nil, nil, nil])
+        let (controller, room) = await make(chats: ["s1": .idle], grid: saved, open: false)
+        room.isOpen = true
+        // Placed before the first tmux read lists it: its agent has not reported yet.
+        controller.place("fresh", in: 1)
+        await room.settle()
+        #expect(room.hasReadTmux)
+        #expect(controller.grid.session(in: 1) == "fresh")
+        #expect(controller.grid.session(in: 0) == nil)
+        #expect(stored().session(in: 1) == "fresh")
+        room.isOpen = false
+    }
+
     @Test func countsAreOnScreenTotalAndWaitingOffScreen() async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .waiting, "c": .idle])
         controller.place("a", in: 0)

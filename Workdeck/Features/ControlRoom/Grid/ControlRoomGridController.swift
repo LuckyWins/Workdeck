@@ -31,6 +31,9 @@ final class ControlRoomGridController {
     @ObservationIgnored private let bringForward: () -> Void
     /// Gone sessions are pruned once per opening, at the first tmux read.
     @ObservationIgnored private var hasPruned = false
+    /// Sessions placed since the window opened: a new chat's agent has not reported yet, so the first tmux read does not
+    /// list it, and the prune must not empty its pane.
+    @ObservationIgnored private var placedThisOpening: Set<String> = []
 
     init(controlRoom: ControlRoomController, store: ControlRoomGridStore, bringForward: @escaping () -> Void) {
         self.controlRoom = controlRoom
@@ -45,6 +48,7 @@ final class ControlRoomGridController {
         if isOpen {
             grid = store.load()
             hasPruned = false
+            placedThisOpening = []
         } else {
             keyboardSlot = nil
             focusRequest = nil
@@ -168,6 +172,7 @@ final class ControlRoomGridController {
         let before = grid
         let from = grid.slot(of: session)
         grid.place(session, in: slot)
+        placedThisOpening.insert(session)
         guard grid != before else { return }
         // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
         // moves the blue border along, and the pane an open picker gives the keyboard back to.
@@ -285,7 +290,7 @@ final class ControlRoomGridController {
         guard controlRoom.isOpen, controlRoom.hasReadTmux, !hasPruned else { return }
         hasPruned = true
         let before = grid
-        grid.keepOnly(Set(controlRoom.tmuxChats.keys))
+        grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening))
         if grid != before { save() }
     }
 

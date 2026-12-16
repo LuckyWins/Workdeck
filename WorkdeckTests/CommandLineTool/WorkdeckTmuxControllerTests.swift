@@ -153,6 +153,17 @@ final class WorkdeckTmuxControllerTests {
         }
     }
 
+    @Test func anEndedSessionIsNotOfferedToControlRoom() async {
+        serverRuns(["other"])
+        let launcher = FakeTerminalLauncher()
+        let workdeckTmux = controller(launcher: launcher)
+        var asked = false
+        workdeckTmux.showsInControlRoom = { _, _ in asked = true; return true }
+        #expect(await workdeckTmux.attach(name: "abc") == false)
+        #expect(!asked)
+        #expect(launcher.commands.isEmpty)
+    }
+
     @Test func anInvalidNameIsRefusedBeforeControlRoomIsAsked() async {
         serverRuns(["abc"])
         let workdeckTmux = controller()
