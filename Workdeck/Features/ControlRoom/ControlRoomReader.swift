@@ -59,7 +59,8 @@ final class ControlRoomReader {
 
     private enum Read {
         case words(FeedChat, keys: [TurnKey], turnEnds: [Date], isRetry: Bool)
-        case prompts(FeedChat, keys: [PromptKey], starts: [Date], isRetry: Bool)
+        /// `followsUp`: a prompt still missing is read once more after `retryDelay`.
+        case prompts(FeedChat, keys: [PromptKey], starts: [Date], isRetry: Bool, followsUp: Bool = false)
         case calls(FeedChat, asks: [TurnKey: CallAsk], isRetry: Bool)
         case title(FeedChat, activeAt: Date)
     }
@@ -86,7 +87,8 @@ final class ControlRoomReader {
         freshPrompts.insert(key)
     }
 
-    /// New events of the chat `sessionID` came by the tap or the history load: its awaited prompts are read once more.
+    /// New events of the chat `sessionID` came by the tap or the history load: its awaited prompts are read once more,
+    /// and again a second later, since the event that ends the running call may come just before the prompt's line.
     func noteMoved(_ sessionID: String) {
         let awaited = awaitedPrompts.filter { $0.key.sessionID == sessionID }
         guard let chat = awaited.first?.value.chat else { return }
@@ -94,7 +96,7 @@ final class ControlRoomReader {
             awaitedPrompts[key] = value.left > 1 ? (value.chat, value.left - 1) : nil
         }
         let keys = awaited.keys.sorted { $0.at < $1.at }
-        enqueue(.prompts(chat, keys: keys, starts: keys.map(\.at), isRetry: true))
+        enqueue(.prompts(chat, keys: keys, starts: keys.map(\.at), isRetry: true, followsUp: true))
     }
 
     /// Titles of `rows` (again after each new `Stop`); words of the turns `items` show and of each row's newest; the
@@ -283,7 +285,7 @@ final class ControlRoomReader {
             if !missing.isEmpty {
                 retry(.words(chat, keys: missing, turnEnds: turnEnds, isRetry: true), generation: generation)
             }
-        case let .prompts(chat, keys, starts, isRetry):
+        case let .prompts(chat, keys, starts, isRetry, followsUp):
             let keys = keys.filter(askedPrompts.contains)
             guard !keys.isEmpty else { return }
             var starts = starts
@@ -298,6 +300,10 @@ final class ControlRoomReader {
             }
             if !missing.isEmpty {
                 retry(.prompts(chat, keys: missing, starts: starts, isRetry: true), generation: generation)
+            }
+            let stillMissing = keys.filter { askedPrompts.contains($0) && prompts[$0] == nil }
+            if followsUp, !stillMissing.isEmpty {
+                retry(.prompts(chat, keys: stillMissing, starts: starts, isRetry: true), generation: generation)
             }
             if isRetry {
                 for key in keys where askedPrompts.contains(key) {

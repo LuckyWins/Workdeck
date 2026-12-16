@@ -785,6 +785,29 @@ struct ControlRoomControllerTests {
         #expect(await source.promptReads(asking: queued) == 3)
     }
 
+    @Test func aPromptWrittenJustAfterTheCallEndsIsReadASecondLater() async {
+        let held = HeldSleep()
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let queued = fixedNow.addingTimeInterval(3601)
+        // Missed by the first read, its retry and the read on the call's end, which comes just before the line.
+        await source.scriptPrompt("Only the fast ones", at: queued, fromAttempt: 4)
+        let controller = makeController { await held.sleep($0) }
+        held.release()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        let before = held.asked.count
+        clock.now = clock.now.addingTimeInterval(20)
+        controller.receive([event(.postToolUse, 3621, session: "live") { $0.tool = "Bash"; $0.toolUseID = "a" }], from: .claudeCode)
+        await controller.settle()
+        // A second later, with no other event of the chat: found.
+        #expect(held.asked[before...].contains(ControlRoomReader.retryDelay))
+        #expect(controller.prompt(for: promptKey("live", 3601)) == AgentWords(text: "Only the fast ones"))
+        #expect(await source.promptReads(asking: queued) == 4)
+    }
+
     @Test func aPromptNeverWrittenIsReadAgainOnlySoOften() async {
         lists.claude = [session("live", last: 3601, status: .working)]
         let typed = fixedNow.addingTimeInterval(3601)
@@ -805,7 +828,8 @@ struct ControlRoomControllerTests {
             controller.receive([event(.preToolUse, at, session: "live") { $0.toolUseID = "s\(step)" }], from: .claudeCode)
             await controller.settle()
         }
-        #expect(await source.promptReads(asking: typed) == 2 + ControlRoomReader.awaitedReads)
+        // Each event's read and its follow-up a second later.
+        #expect(await source.promptReads(asking: typed) == 2 + 2 * ControlRoomReader.awaitedReads)
         #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
     }
 
