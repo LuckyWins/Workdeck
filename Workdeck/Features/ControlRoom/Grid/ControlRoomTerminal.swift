@@ -21,11 +21,114 @@ nonisolated enum ControlRoomPaneClient {
     }
 }
 
-/// One pane's terminal: SwiftTerm's `LocalProcessTerminalView` with the pane's font and colors, Option as Meta, and
+/// A client's output up to its ending (control room terminals spec §5). A tmux client that ends (detached, its session
+/// ended, the server gone) clears the screen (`ESC [ H ESC [ 2 J`), resets its modes (`ESC [ ? … h` or `l`), leaves the
+/// alternate screen (`ESC [ ? 1049 l`) and prints `[exited]` or `[detached …]`. A pane keeps the chat's last screen
+/// instead: from such a clear on (or from a leave that comes without one), nothing is drawn. A clear followed by
+/// anything else (a redraw) is drawn as usual. Bytes that could still turn out to be an ending wait for the next read.
+nonisolated struct ControlRoomScreenFreeze {
+    /// `ESC [ ? 1049 l` (tmux's `rmcup`), `ESC [ ? 1047 l` and `ESC [ ? 47 l`.
+    static let leaveSequences: [[UInt8]] = ["\u{1B}[?1049l", "\u{1B}[?1047l", "\u{1B}[?47l"].map { Array($0.utf8) }
+    /// `clear` of `xterm-256color`, the panes' `TERM`.
+    static let clear = Array("\u{1B}[H\u{1B}[2J".utf8)
+
+    private(set) var isFrozen = false
+    /// The end of the last read that could still be an ending.
+    private var held: [UInt8] = []
+
+    /// What to draw of the next read.
+    mutating func pass(_ bytes: ArraySlice<UInt8>) -> [UInt8] {
+        guard !isFrozen else { return [] }
+        let input = held + bytes
+        held = []
+        var index = input.startIndex
+        while let escape = input[index...].firstIndex(of: 0x1B) {
+            switch Self.ending(in: input[escape...]) {
+            case .complete:
+                isFrozen = true
+                return Array(input[..<escape])
+            case .incomplete:
+                held = Array(input[escape...])
+                return Array(input[..<escape])
+            case .mismatch:
+                index = escape + 1
+            }
+        }
+        return input
+    }
+
+    private enum Match {
+        case complete, incomplete, mismatch
+    }
+
+    private enum Mode {
+        case found(length: Int), incomplete, absent
+    }
+
+    /// Whether `bytes` begin with an ending: a clear, mode resets and a leave, or a leave alone. `incomplete` when they
+    /// stop before it can be told.
+    private static func ending(in bytes: ArraySlice<UInt8>) -> Match {
+        var rest = bytes
+        switch prefix(clear, of: rest) {
+        case .complete:
+            rest = rest.dropFirst(clear.count)
+        case .incomplete:
+            return .incomplete
+        case .mismatch:
+            // Without a clear, only a leave right here.
+            return leave(at: rest)
+        }
+        while true {
+            let leaving = leave(at: rest)
+            guard leaving == .mismatch else { return leaving }
+            switch mode(at: rest) {
+            case .found(let length): rest = rest.dropFirst(length)
+            case .incomplete: return .incomplete
+            case .absent: return .mismatch
+            }
+        }
+    }
+
+    private static func leave(at bytes: ArraySlice<UInt8>) -> Match {
+        let matches = leaveSequences.map { prefix($0, of: bytes) }
+        if matches.contains(.complete) { return .complete }
+        return matches.contains(.incomplete) ? .incomplete : .mismatch
+    }
+
+    /// `sequence` at the start of `bytes`, or `bytes` ending inside it.
+    private static func prefix(_ sequence: [UInt8], of bytes: ArraySlice<UInt8>) -> Match {
+        if bytes.starts(with: sequence) { return .complete }
+        return bytes.count < sequence.count && sequence.starts(with: bytes) ? .incomplete : .mismatch
+    }
+
+    /// A private mode set or reset (`ESC [ ? 12 ; 25 h`) at the start of `bytes`.
+    private static func mode(at bytes: ArraySlice<UInt8>) -> Mode {
+        let introducer = Array("\u{1B}[?".utf8)
+        switch prefix(introducer, of: bytes) {
+        case .complete: break
+        case .incomplete: return .incomplete
+        case .mismatch: return .absent
+        }
+        var length = introducer.count
+        for byte in bytes.dropFirst(introducer.count) {
+            length += 1
+            switch byte {
+            case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: ";"): continue
+            case UInt8(ascii: "h"), UInt8(ascii: "l"): return length > introducer.count + 1 ? .found(length: length) : .absent
+            default: return .absent
+            }
+        }
+        return .incomplete
+    }
+}
+
+/// One pane's terminal: a SwiftTerm `TerminalView` that runs the pane's tmux client in its own `LocalProcess` (the
+/// pattern SwiftTerm documents for a host that handles the bytes), with the pane's font and colors, Option as Meta, and
 /// clicks and drags that stay in the pane (mouse reporting off while any button is held) while the wheel still goes to
-/// tmux.
-/// What it shows lives in SwiftTerm's buffer only while the view does: never logged, stored or copied elsewhere.
-final class ControlRoomTerminal: LocalProcessTerminalView {
+/// tmux. The client's output is drawn up to its ending (`ControlRoomScreenFreeze`), so an ended or detached client
+/// leaves the chat's last screen. What it shows lives in SwiftTerm's buffer only while the view does: never logged,
+/// stored or copied elsewhere.
+final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// SF Mono 11.5 pt, as artboard 0 draws a pane.
     static let paneFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
     /// The artboards' line: 1.5 times the font's size.
@@ -40,6 +143,13 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
     var onFirstResponder: ((Bool) -> Void)?
     /// The client ended (detached, tmux gone, the session ended) or did not start.
     var onProcessEnd: (() -> Void)?
+    /// Shows the context menu; `NSMenu.popUpContextMenu` returns once the menu closes. Tests replace it.
+    var presentMenu: (NSMenu, NSEvent, NSView) -> Void = { NSMenu.popUpContextMenu($0, with: $1, for: $2) }
+
+    /// The pane's client. Its delivery is the main queue, so every callback of `ClientEvents` runs there.
+    let process: LocalProcess
+    /// Held here: the process keeps its delegate weakly.
+    private let events: ClientEvents
 
     private struct Client {
         let executable: String
@@ -49,6 +159,9 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
 
     /// Set by `attach` until the view is in a window with a size.
     private var pendingClient: Client?
+    private var screen = ControlRoomScreenFreeze()
+    /// The rows and columns the client was last given.
+    private var clientSize: TerminalDimensions?
     private var focusPending = false
     private var reportedFocus = false
     private var appliedDark: Bool?
@@ -56,7 +169,12 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
     private var heldButtons: Set<Int> = []
 
     init() {
+        let events = ClientEvents()
+        self.events = events
+        process = LocalProcess(delegate: events, dispatchQueue: .main)
         super.init(frame: .zero)
+        events.terminal = self
+        terminalDelegate = self
         font = Self.paneFont
         // SwiftTerm's spacing multiplies the font's own line (ascent, descent and leading), not its size; a cell then
         // rounds the line up to a whole point.
@@ -96,8 +214,13 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
         startWhenSized()
     }
 
-    /// Ends the client: a start still waiting is dropped, a running client gets `SIGTERM` (`terminate()`), which
-    /// detaches it. The session and its agent keep running.
+    /// Sends the client `SIGTERM`, which detaches it; the session and its agent keep running. The process's own deinit
+    /// does the same, then `SIGKILL`, when the view goes.
+    func terminate() {
+        process.terminate()
+    }
+
+    /// Ends the client: a start still waiting is dropped, a running client is terminated.
     func stop() {
         pendingClient = nil
         terminate()
@@ -136,10 +259,10 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
         }
     }
 
-    // Clicks and drags are the pane's own (spec §8): a drag selects, copied with ⌘C, and a right or middle click never
-    // reaches tmux, whose pane menu could kill or respawn the chat's pane. tmux hears no press, drag or release while a
-    // button is held. The wheel still goes to tmux, which scrolls the chat's history: SwiftTerm reads
-    // `allowMouseReporting` on every event, and it is back on once every button is up.
+    // Clicks and drags are the pane's own (spec §8): a drag selects, copied with ⌘C, a right click opens the pane's
+    // menu, and neither a right nor a middle click reaches tmux, whose pane menu could kill or respawn the chat's pane.
+    // tmux hears no press, drag or release while a button is held. The wheel still goes to tmux, which scrolls the
+    // chat's history: SwiftTerm reads `allowMouseReporting` on every event, and it is back on once every button is up.
 
     override func mouseDown(with event: NSEvent) {
         press(event)
@@ -151,13 +274,16 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
         release(event)
     }
 
+    /// Never SwiftTerm's, which would send the press to tmux: the pane's menu, whose tracking takes the release.
     override func rightMouseDown(with event: NSEvent) {
         press(event)
-        super.rightMouseDown(with: event)
+        if let menu = menu(for: event) {
+            presentMenu(menu, event, self)
+        }
+        release(event)
     }
 
     override func rightMouseUp(with event: NSEvent) {
-        super.rightMouseUp(with: event)
         release(event)
     }
 
@@ -171,16 +297,84 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
         release(event)
     }
 
-    override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
-        super.processTerminated(source, exitCode: exitCode)
+    /// Copy (with a selection) and Paste, as a text view offers them; SwiftTerm has no menu of its own.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard window != nil else { return nil }
+        let menu = NSMenu()
+        for (title, action) in [(ControlRoomText.copy, #selector(TerminalView.copy(_:))),
+                                (ControlRoomText.paste, #selector(TerminalView.paste(_:)))] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            menu.addItem(item)
+        }
+        return menu
+    }
+
+    // MARK: The client
+
+    /// A read of the client's output: drawn up to the client's ending.
+    fileprivate func clientWrote(_ bytes: ArraySlice<UInt8>) {
+        let shown = screen.pass(bytes)
+        if !shown.isEmpty {
+            feed(byteArray: shown[...])
+        }
+    }
+
+    func clientEnded() {
         onProcessEnd?()
     }
 
     /// SwiftTerm sends no `processTerminated` after a failed start.
-    override func processFailedToStart(_ source: LocalProcess, error: LocalProcessError) {
-        super.processFailedToStart(source, error: error)
+    func clientFailedToStart(_ error: LocalProcessError) {
         onProcessEnd?()
     }
+
+    /// Asked by the process as it starts; resizes go through `sizeChanged`. tmux needs the rows and columns only, so
+    /// the pixel sizes stay 0 (unknown).
+    fileprivate func clientWindowSize() -> winsize {
+        let dimensions = terminalDimensions
+        clientSize = dimensions
+        return Self.windowSize(dimensions)
+    }
+
+    private static func windowSize(_ dimensions: TerminalDimensions) -> winsize {
+        winsize(ws_row: UInt16(clamping: dimensions.rows), ws_col: UInt16(clamping: dimensions.cols), ws_xpixel: 0,
+                ws_ypixel: 0)
+    }
+
+    // MARK: TerminalViewDelegate
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        let dimensions = TerminalDimensions(cols: newCols, rows: newRows)
+        guard dimensions != clientSize else { return }
+        var size = Self.windowSize(dimensions)
+        // Only while the client runs; one that starts later asks for its size.
+        if process.updateWindowSize(&size) {
+            clientSize = dimensions
+        }
+    }
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        process.send(data: data)
+    }
+
+    /// A copy made in the client (OSC 52, tmux's copy mode) reaches the pasteboard, as in Terminal. The client never
+    /// reads the pasteboard (`clipboardRead` stays SwiftTerm's `nil`).
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard let text = String(data: content, encoding: .utf8) else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func setTerminalTitle(source: TerminalView, title: String) {}
+
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+
+    func scrolled(source: TerminalView, position: Double) {}
+
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+
+    // MARK: Private
 
     private func press(_ event: NSEvent) {
         heldButtons.insert(Self.button(of: event))
@@ -230,7 +424,43 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
         DispatchQueue.main.async { [weak self] in
             guard let self, let client = self.pendingClient, self.window != nil else { return }
             self.pendingClient = nil
-            self.startProcess(executable: client.executable, args: client.arguments, environment: client.environment)
+            self.screen = ControlRoomScreenFreeze()
+            self.process.startProcess(executable: client.executable, args: client.arguments,
+                                      environment: client.environment)
+        }
+    }
+}
+
+/// The pane's `LocalProcessDelegate`. The process delivers on the main queue (`dispatchQueue: .main`, no direct
+/// delivery), so each callback runs on the main actor; the terminal is weak, as a pane that went hears nothing.
+private nonisolated final class ClientEvents: LocalProcessDelegate {
+    weak var terminal: ControlRoomTerminal?
+
+    func dataReceived(slice: ArraySlice<UInt8>) {
+        let terminal = terminal
+        MainActor.assumeIsolated {
+            terminal?.clientWrote(slice)
+        }
+    }
+
+    func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
+        let terminal = terminal
+        MainActor.assumeIsolated {
+            terminal?.clientEnded()
+        }
+    }
+
+    func processFailedToStart(_ source: LocalProcess, error: LocalProcessError) {
+        let terminal = terminal
+        MainActor.assumeIsolated {
+            terminal?.clientFailedToStart(error)
+        }
+    }
+
+    func getWindowSize() -> winsize {
+        let terminal = terminal
+        return MainActor.assumeIsolated {
+            terminal?.clientWindowSize() ?? winsize()
         }
     }
 }

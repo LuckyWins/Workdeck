@@ -27,6 +27,9 @@ nonisolated enum ControlRoomText {
     static let inTmux = "In Workdeck's tmux"
     static let collapseSidebar = "Collapse Sidebar"
     static let expandSidebar = "Expand Sidebar"
+    /// A terminal pane's context menu, with the system's own titles.
+    static let copy = "Copy"
+    static let paste = "Paste"
 
     /// Lines of an agent's words shown before "Show more".
     static let collapsedLines = 6

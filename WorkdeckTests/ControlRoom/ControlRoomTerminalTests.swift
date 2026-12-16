@@ -62,6 +62,9 @@ struct ControlRoomTerminalTests {
     /// against the flag on every event) still goes to tmux.
     @Test func clicksAndDragsStayInThePaneWhileTheWheelStaysWithTmux() throws {
         let terminal = ControlRoomTerminal()
+        // The menu's tracking would run until it closes: recorded instead, with the flag while it shows.
+        var menus: [(titles: [String], reporting: Bool)] = []
+        terminal.presentMenu = { menu, _, _ in menus.append((menu.items.map(\.title), terminal.allowMouseReporting)) }
         let window = Self.window(holding: terminal)
         defer { window.close() }
         #expect(terminal.allowMouseReporting)
@@ -80,11 +83,15 @@ struct ControlRoomTerminalTests {
         #expect(!terminal.allowMouseReporting)
         terminal.mouseUp(with: try event(.leftMouseUp, x: 120))
         #expect(terminal.allowMouseReporting)
-        // A right click, and a middle one.
+        // A right click opens the pane's menu, never SwiftTerm's reporting; the menu took the release.
         terminal.rightMouseDown(with: try event(.rightMouseDown))
-        #expect(!terminal.allowMouseReporting)
+        #expect(menus.count == 1)
+        #expect(menus.first?.titles == ["Copy", "Paste"])
+        #expect(menus.first?.reporting == false)
+        #expect(terminal.allowMouseReporting)
         terminal.rightMouseUp(with: try event(.rightMouseUp))
         #expect(terminal.allowMouseReporting)
+        // A middle click.
         terminal.otherMouseDown(with: try event(.otherMouseDown))
         #expect(!terminal.allowMouseReporting)
         terminal.otherMouseUp(with: try event(.otherMouseUp))
@@ -125,8 +132,119 @@ struct ControlRoomTerminalTests {
         let terminal = ControlRoomTerminal()
         var ends = 0
         terminal.onProcessEnd = { ends += 1 }
-        terminal.processFailedToStart(terminal.process, error: .forkFailed(EAGAIN))
+        terminal.clientFailedToStart(.forkFailed(EAGAIN))
         #expect(ends == 1)
+    }
+
+    /// The pseudo-terminal has the pane's rows and columns when the client starts and after every resize: here a shell
+    /// that prints `stty size` then, and on each `SIGWINCH`. No tmux.
+    @Test func thePseudoTerminalFollowsThePanesSize() async throws {
+        let terminal = ControlRoomTerminal()
+        let window = Self.window(holding: terminal)
+        defer {
+            terminal.terminate()
+            window.close()
+        }
+        let script = "trap 'stty size' WINCH; stty size; while :; do sleep 0.05; done"
+        terminal.attach((executable: "/bin/sh", arguments: ["-c", script]), environment: ["TERM=xterm-256color"])
+        func reported() -> String {
+            "\(terminal.terminalDimensions.rows) \(terminal.terminalDimensions.cols)"
+        }
+        func shows(_ size: String) -> Bool {
+            (String(data: terminal.getBufferAsData(), encoding: .utf8) ?? "").contains(size)
+        }
+        let started = await ControlRoomHosting.poll { shows(reported()) }
+        try #require(started, "the shell did not report the pane's size within 5 s")
+
+        let before = reported()
+        window.setContentSize(CGSize(width: 900, height: 540))
+        let resized = await ControlRoomHosting.poll { reported() != before && shows(reported()) }
+        #expect(resized, "the shell did not get the new size within 5 s (\(before) → \(reported()))")
+    }
+
+    /// The pane's context menu: Copy, only with a selection, and Paste, both the terminal's own actions.
+    @Test func aRightClickOffersCopyAndPaste() throws {
+        let terminal = ControlRoomTerminal()
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let click = try #require(NSEvent.mouseEvent(
+            with: .rightMouseDown, location: CGPoint(x: 20, y: 100), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+        let menu = try #require(terminal.menu(for: click))
+        #expect(menu.items.map(\.title) == ["Copy", "Paste"])
+        #expect(menu.items.map(\.action) == [#selector(TerminalView.copy(_:)), #selector(TerminalView.paste(_:))])
+        #expect(menu.items.allSatisfy { $0.target === terminal })
+        menu.update()
+        #expect(menu.items.map(\.isEnabled) == [false, true])
+
+        terminal.feed(text: "hello pane")
+        terminal.selectAll(nil)
+        menu.update()
+        #expect(menu.items.map(\.isEnabled) == [true, true])
+    }
+
+    /// The client's output is drawn until it leaves the alternate screen; nothing after, in that read or a later one.
+    @Test(arguments: ControlRoomScreenFreeze.leaveSequences)
+    func aLeftScreenFreezesThePane(sequence: [UInt8]) {
+        var screen = ControlRoomScreenFreeze()
+        #expect(screen.pass(Array("one".utf8)[...]) == Array("one".utf8))
+        #expect(screen.pass((Array("two".utf8) + sequence + Array("[exited]".utf8))[...]) == Array("two".utf8))
+        #expect(screen.isFrozen)
+        #expect(screen.pass(Array("three".utf8)[...]).isEmpty)
+    }
+
+    /// A sequence split across two reads, at every place: the first read's possible start waits for the second.
+    @Test(arguments: ControlRoomScreenFreeze.leaveSequences)
+    func aSplitSequenceStillFreezes(sequence: [UInt8]) {
+        for cut in 1..<sequence.count {
+            var screen = ControlRoomScreenFreeze()
+            let first = screen.pass((Array("abc".utf8) + sequence[..<cut])[...])
+            let second = screen.pass((Array(sequence[cut...]) + Array("[exited]".utf8))[...])
+            #expect(first + second == Array("abc".utf8), "cut at \(cut)")
+            #expect(screen.isFrozen)
+        }
+    }
+
+    /// Other escapes pass whole, even split where a sequence could have begun: what was held comes with the next read.
+    @Test func otherEscapesPassWhole() {
+        let input = Array("a\u{1B}[?1000h\u{1B}[?1049h\u{1B}[?25lb\u{1B}[?47h".utf8)
+        for cut in [3, 9, 12, 17] {
+            var screen = ControlRoomScreenFreeze()
+            let output = screen.pass(input[..<cut]) + screen.pass(input[cut...])
+            #expect(output == input, "cut at \(cut)")
+            #expect(!screen.isFrozen)
+        }
+    }
+
+    /// How tmux 3.8a ends a client, as captured from one: its last screen's bytes, then resets that change nothing
+    /// on screen, then the clear, mode resets, the leave, the title restore and `[exited]`.
+    private static let lastScreen = Array("hello pane\u{1B}[1;24r\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>".utf8)
+    private static let tmuxEnding = Array(("\u{1B}[H\u{1B}[2J\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
+        + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[?1049l\u{1B}[23;0;0t\u{1B}[?2031l[exited]\r\n").utf8)
+
+    /// tmux clears the screen before it leaves the alternate one: the pane stops at that clear, wherever the reads
+    /// split the ending.
+    @Test func tmuxsEndingStopsThePaneAtItsClear() {
+        let input = Self.lastScreen + Self.tmuxEnding
+        for cut in 0...input.count {
+            var screen = ControlRoomScreenFreeze()
+            let output = screen.pass(input[..<cut]) + screen.pass(input[cut...])
+            #expect(output == Self.lastScreen, "cut at \(cut)")
+            #expect(screen.isFrozen)
+        }
+    }
+
+    /// A clear that a redraw follows (tmux on attach or a resize) is drawn, wherever the reads split it.
+    @Test func aRedrawsClearIsDrawn() {
+        let input = Array("one\u{1B}[H\u{1B}[2J\u{1B}[?25lredrawn\u{1B}[H\u{1B}[2J\u{1B}[?1049htwo".utf8)
+        for cut in 0...input.count {
+            var screen = ControlRoomScreenFreeze()
+            let output = screen.pass(input[..<cut]) + screen.pass(input[cut...])
+            #expect(output == input, "cut at \(cut)")
+            #expect(!screen.isFrozen)
+        }
     }
 
     /// `focusRequested` gives the pane the keyboard once, after SwiftUI's update, and the pane says so; a request that
@@ -243,11 +361,11 @@ extension ControlRoomTerminalTests {
             TmuxSessions.runProcess(WorkdeckTmux.clientArguments(tmux, command, socketName: socket))
         }
 
-        /// Starts the test's server with a session running `printf 'hello pane'; sleep 30`.
-        private func startSession() throws {
+        /// Starts the test's server with a session running `command`.
+        private func startSession(running command: String = "printf 'hello pane'; sleep 30") throws {
             #expect(socket != WorkdeckTmux.socketName)
             let start = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path, "-u", "-L", socket, "-f", "/dev/null",
-                         "new-session", "-d", "-s", session, "-x", "80", "-y", "24", "printf 'hello pane'; sleep 30"]
+                         "new-session", "-d", "-s", session, "-x", "80", "-y", "24", command]
             let result = try #require(TmuxSessions.runProcess(start))
             try #require(result.status == 0, "the test's tmux session did not start")
         }
@@ -291,6 +409,49 @@ extension ControlRoomTerminalTests {
             await ControlRoomHosting.poll { ended }
         }
 
+        /// The client is as large as the pane, before and after the pane is resized (tmux 3.8 also takes SwiftTerm's
+        /// in-band size report; `thePseudoTerminalFollowsThePanesSize` covers the pseudo-terminal's own size).
+        @Test func theClientFollowsThePanesSize() async throws {
+            defer { killServer() }
+            try startSession()
+            let terminal = ControlRoomTerminal()
+            let window = ControlRoomTerminalTests.window(holding: terminal)
+            defer { window.close() }
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+            func clientSize() -> String? {
+                call(["list-clients", "-F", "#{client_width}x#{client_height}"])?.output
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            func paneSize() -> String {
+                "\(terminal.terminalDimensions.cols)x\(terminal.terminalDimensions.rows)"
+            }
+            let sized = await ControlRoomHosting.poll { clientSize() == paneSize() }
+            try #require(sized, "the client did not take the pane's size within 5 s")
+
+            let before = paneSize()
+            window.setContentSize(CGSize(width: 900, height: 540))
+            let resized = await ControlRoomHosting.poll { paneSize() != before && clientSize() == paneSize() }
+            #expect(resized, "the client did not follow the resize within 5 s (\(before) → \(paneSize()))")
+        }
+
+        /// What is typed in the pane reaches the session (here `cat`, whose terminal echoes it).
+        @Test func whatIsTypedReachesTheSession() async throws {
+            defer { killServer() }
+            try startSession(running: "cat")
+            let terminal = ControlRoomTerminal()
+            let window = ControlRoomTerminalTests.window(holding: terminal)
+            defer { window.close() }
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+            let attached = await ControlRoomHosting.poll { clientCount == 1 }
+            try #require(attached, "the pane's client did not attach within 5 s")
+
+            terminal.send(txt: "typed in the pane\r")
+            let echoed = await ControlRoomHosting.poll { text(of: terminal).contains("typed in the pane") }
+            #expect(echoed, "the typing did not reach the session within 5 s")
+        }
+
         /// Closing a pane ends its client, which detaches; the session and its process keep running.
         @Test func closingAPaneEndsItsClientNotItsSession() async throws {
             defer { killServer() }
@@ -310,6 +471,32 @@ extension ControlRoomTerminalTests {
             #expect(didEnd, "onProcessEnd did not fire within 5 s")
             #expect(clientCount == 0)
             #expect(hasSession)
+        }
+
+        /// A client that ends (its session killed) or is detached keeps the chat's last screen: tmux's leaving the
+        /// alternate screen, and its `[exited]` or `[detached …]` line after it, are not drawn.
+        @Test(arguments: [["kill-session", "-t", "=pane-test"], ["detach-client", "-s", "=pane-test"]])
+        func anEndedClientLeavesTheLastScreen(end: [String]) async throws {
+            defer { killServer() }
+            try startSession()
+            let terminal = ControlRoomTerminal()
+            var ended = false
+            terminal.onProcessEnd = { ended = true }
+            let window = ControlRoomTerminalTests.window(holding: terminal)
+            defer { window.close() }
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+            let shown = await ControlRoomHosting.poll { text(of: terminal).contains("hello pane") }
+            try #require(shown, "the pane did not show its session within 5 s")
+
+            _ = call(end)
+            let didEnd = await ControlRoomHosting.poll { ended }
+            #expect(didEnd, "the client did not end within 5 s")
+            let last = text(of: terminal)
+            #expect(last.contains("hello pane"))
+            #expect(!last.contains("[exited]"))
+            #expect(!last.contains("[detached"))
+            #expect(!last.contains("[server exited]"))
         }
 
         /// A pane's view that SwiftUI takes away (the window closes, the pane empties or shows another chat) ends its
