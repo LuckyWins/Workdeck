@@ -112,19 +112,23 @@ struct ControlRoomWords: View {
         let texts = layout(isExpanded: showsAll)
         let isCut = Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight)
         VStack(alignment: .leading, spacing: 4) {
-            text(texts.shown, isExpanded: showsAll)
-                .frame(height: isCut && isMeasuredWhole ? (isExpanded ? fullHeight : collapsedHeight) : nil, alignment: .top)
-                .clipped()
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [shown] in shown.height = $0 }
-                .textSelection(.enabled)
-                // Both heights are measured hidden, so "Show less" stays while the words are open.
-                .background {
-                    ZStack {
-                        measured(text(texts.measured, isExpanded: false)) { collapsedHeight = $0 }
-                        measured(text(texts.measured, isExpanded: true)) { fullHeight = $0 }
-                    }
+            // Both heights are measured hidden, so "Show less" stays while the words are open. The measures lie beside
+            // the shown text, not in its background, so they take the width the words are offered rather than the cut
+            // text's (as wide as its widest six lines). Zero points tall, they add no height; the whole text's measure
+            // sets the words' width, which stays as they open.
+            ZStack(alignment: .topLeading) {
+                measured(text(texts.measured, isExpanded: true)) { fullHeight = $0 }
+                    .frame(height: 0, alignment: .top)
                     .hidden()
-                }
+                measured(text(texts.measured, isExpanded: false)) { collapsedHeight = $0 }
+                    .frame(height: 0, alignment: .top)
+                    .hidden()
+                text(texts.shown, isExpanded: showsAll)
+                    .frame(height: isCut && isMeasuredWhole ? (isExpanded ? fullHeight : collapsedHeight) : nil, alignment: .top)
+                    .clipped()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [shown] in shown.height = $0 }
+                    .textSelection(.enabled)
+            }
             if isCut {
                 toggle
                     .font(.subheadline)

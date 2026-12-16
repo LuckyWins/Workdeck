@@ -295,6 +295,17 @@ struct ControlRoomViewsTests {
         #expect(seven > sixLines + 8, "the bubble did not measure within 5 s")
     }
 
+    @Test func cutWordsAreAsWideAsTheWholeText() {
+        // Short lines, then one far wider past the cut: the measures take the width the words are offered, not the
+        // cut text's, so the whole text is measured as it opens and the bubble keeps its width.
+        let text = (1...6).map { "Line \($0)" }.joined(separator: "\n") + "\nA line much wider than any of the six before it."
+        let cut = ControlRoomHosting.size(of: ControlRoomWords(text: text)).width
+        let whole = ControlRoomHosting.size(of: ControlRoomWordsText(plain: text, isExpanded: true)).width
+        let six = ControlRoomHosting.size(of: ControlRoomWordsText(plain: text, isExpanded: false)).width
+        #expect(six < whole - 100)
+        #expect(abs(cut - whole) <= 1, "cut \(cut), whole \(whole)")
+    }
+
     /// A geometry; on the bottom means on the content's very end unless `end` says it is within the slack only.
     private func view(at offset: CGFloat, height: CGFloat, bottom: Bool = false, end: Bool? = nil) -> ControlRoomScrollEdges {
         ControlRoomScrollEdges(top: offset <= 0, bottom: bottom, atEnd: end ?? bottom, offset: offset, contentHeight: height)
