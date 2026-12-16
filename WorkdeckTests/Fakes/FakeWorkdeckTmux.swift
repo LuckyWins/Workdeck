@@ -23,7 +23,14 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     /// The names `run` answered with.
     private(set) var started: [String] = []
 
-    func refresh() async { refreshes += 1 }
+    /// Set to hold `refresh`, after it is counted, until the test resumes it.
+    var refreshGate: (() async -> Void)?
+
+    func refresh() async {
+        refreshes += 1
+        await refreshGate?()
+    }
+
     func sessionName(for session: ClaudeSession) -> String? { names[session.id] }
     /// Set to hold `attach` until the test resumes it.
     var attachGate: (() async -> Void)?

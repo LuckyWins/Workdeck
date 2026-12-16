@@ -154,7 +154,8 @@ nonisolated enum ControlRoomPaneMetrics {
 /// the pane has ended (R17): the terminal stays, dimmed, with "ended" in the header. While the client runs the pane is
 /// live, also between two chats (the gap after `/clear`), whose header has no state then. While detached or ended the
 /// mouse stops above the terminal, whose client is gone (tmux's mouse and focus modes would send it bytes), and the
-/// pane has no keyboard's blue.
+/// pane has no keyboard's blue. A session restored at the opening that tmux may no longer run has no terminal until the
+/// first tmux read (`ControlRoomGridController.mayAttach`): only its header, as for a session with no chat.
 struct ControlRoomSessionPane: View {
     let slot: Int
     let session: String
@@ -185,35 +186,10 @@ struct ControlRoomSessionPane: View {
                     onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) }
                 )
             }
-            ZStack {
-                ControlRoomTerminalView(
-                    session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
-                    onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
-                    onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
-                )
-                .id(attempt)
-                .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
-                .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
-                .opacity(isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
-                .allowsHitTesting(isAttached)
-                if isDetached {
-                    Button(action: attachAgain) {
-                        Text(ControlRoomText.paneDetached)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(.primary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(.regularMaterial, in: Capsule())
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                } else if isEnded {
-                    // The dimmed screen stays; clicks and the wheel stop here.
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture {}
-                }
+            if grid.mayAttach(session) {
+                terminal(isEnded: isEnded, isDetached: isDetached)
+            } else {
+                Color.clear
             }
         }
         .modifier(ControlRoomPaneFrame(border: look.border))
@@ -225,6 +201,40 @@ struct ControlRoomSessionPane: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(look.spoken(isDetached: isDetached))
+    }
+
+    /// The chat's terminal, with the overlay of a detached or ended pane.
+    private func terminal(isEnded: Bool, isDetached: Bool) -> some View {
+        ZStack {
+            ControlRoomTerminalView(
+                session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
+                onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
+                onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
+            )
+            .id(attempt)
+            .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
+            .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
+            .opacity(isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
+            .allowsHitTesting(isAttached)
+            if isDetached {
+                Button(action: attachAgain) {
+                    Text(ControlRoomText.paneDetached)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.regularMaterial, in: Capsule())
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else if isEnded {
+                // The dimmed screen stays; clicks and the wheel stop here.
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {}
+            }
+        }
     }
 
     /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17).

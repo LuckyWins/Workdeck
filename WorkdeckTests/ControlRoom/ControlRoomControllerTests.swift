@@ -1282,6 +1282,22 @@ struct ControlRoomControllerTests {
         #expect(tmux.refreshes == 0)
     }
 
+    /// The grid's panes wait for the first tmux read (terminals spec §10): it is asked for as the window opens, while
+    /// the kept days still load, and it knows the sessions then.
+    @Test func theFirstTmuxReadDoesNotWaitForTheHistory() async {
+        write(turn("a", at: 0), to: claudeLive)
+        lists.claude = [session("a")]
+        tmux.names = ["a": "s1"]
+        let controller = makeController()
+        var reads: [(loading: Bool, sessions: Set<String>)] = []
+        controller.onTmuxRead = { reads.append((controller.isLoading, Set(controller.tmuxChats.keys))) }
+        controller.isOpen = true
+        await controller.settle()
+        #expect(reads.first?.loading == true, "the first tmux read waited for the history")
+        #expect(reads.first?.sessions == ["s1"])
+        #expect(controller.tmuxChats["s1"] != nil)
+    }
+
     @Test func hasReadTmuxTurnsTrueAfterTheFirstRefreshAndFalseOnClose() async {
         let controller = makeController()
         #expect(!controller.hasReadTmux)

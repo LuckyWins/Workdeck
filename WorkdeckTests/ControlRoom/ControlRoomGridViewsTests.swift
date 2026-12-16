@@ -891,6 +891,36 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// A restored slot whose session tmux may no longer run starts no client before the opening's first tmux read (its
+    /// pane shows only its header), and that read empties it; a restored chat tmux runs starts at once.
+    @Test func aGoneSessionStartsNoClientBeforeTheFirstRead() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("gone", in: 1)
+        let gate = Gate()
+        fixture.tmux.refreshGate = { await gate.wait() }
+        let folder = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.recordingClient(in: folder))
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && room.tmuxChats["review"] != nil }
+            await Self.expectSoon("review's client did not start") { Self.starts(in: folder) == ["=review"] }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(!room.hasReadTmux)
+            #expect(grid.grid.session(in: 1) == "gone")
+            #expect(Self.terminals(in: window).count == 1)
+            #expect(Self.starts(in: folder) == ["=review"], "a gone session's pane started a client before the read")
+            gate.open()
+            await room.settle()
+            await Self.expectSoon("the first read did not empty the gone session's slot") { room.hasReadTmux && grid.grid.session(in: 1) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(Self.starts(in: folder) == ["=review"])
+            #expect(Self.terminals(in: window).count == 1)
+        }
+    }
+
     /// R17: a pane ends only when both its client and its session's chat did. Between chats (the gap after `/clear`)
     /// the pane stays live: undimmed, under the mouse, its header without a state.
     @Test func aPaneEndsOnlyWhenItsClientAndItsChatDid() async throws {
@@ -1322,6 +1352,45 @@ struct ControlRoomGridViewsTests {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return ControlRoomPaneTmux(binary: { script }, socketName: "workdeck-test-none")
     }()
+
+    /// A pane client that notes the session it attaches to (its last argument, `=name`) in `starts` in `folder`, then
+    /// sleeps until the pane ends it: a script there stands for tmux.
+    static func recordingClient(in folder: URL) -> ControlRoomPaneTmux {
+        let script = folder.appending(path: "tmux")
+        let text = """
+        #!/bin/sh
+        for last; do :; done
+        printf '%s\\n' "$last" >> "\(folder.path)/starts"
+        exec /bin/sleep 60
+
+        """
+        try? text.write(to: script, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return ControlRoomPaneTmux(binary: { script }, socketName: "workdeck-test-none")
+    }
+
+    /// The sessions `recordingClient(in: folder)` attached to, in order.
+    static func starts(in folder: URL) -> [String] {
+        let text = (try? String(contentsOf: folder.appending(path: "starts"), encoding: .utf8)) ?? ""
+        return text.split(separator: "\n").map(String.init)
+    }
+
+    /// Holds whoever waits on it until it opens.
+    @MainActor final class Gate {
+        private var isOpen = false
+        private var waiting: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            guard !isOpen else { return }
+            await withCheckedContinuation { waiting.append($0) }
+        }
+
+        func open() {
+            isOpen = true
+            waiting.forEach { $0.resume() }
+            waiting = []
+        }
+    }
 
     /// What a terminal's screen and scrollback hold, for checks only.
     static func screen(of terminal: ControlRoomTerminal) -> String {

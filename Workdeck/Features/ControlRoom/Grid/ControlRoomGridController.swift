@@ -32,8 +32,8 @@ final class ControlRoomGridController {
     /// Gone sessions are pruned once per opening, at the first tmux read.
     @ObservationIgnored private var hasPruned = false
     /// Sessions placed since the window opened: a new chat's agent has not reported yet, so the first tmux read does not
-    /// list it, and the prune must not empty its pane.
-    @ObservationIgnored private var placedThisOpening: Set<String> = []
+    /// list it, and the prune must not empty its pane. Observed: such a pane attaches at once (`mayAttach`).
+    private var placedThisOpening: Set<String> = []
 
     init(controlRoom: ControlRoomController, store: ControlRoomGridStore, bringForward: @escaping () -> Void) {
         self.controlRoom = controlRoom
@@ -259,6 +259,14 @@ final class ControlRoomGridController {
         let onScreen = Set(grid.onScreen)
         let waiting = chats.values.filter { $0.status == .waiting && !onScreen.contains($0.sessionName) }
         return (onScreen.filter { chats[$0] != nil }.count, chats.count, waiting.count)
+    }
+
+    /// Whether a pane may run a tmux client for `session` (spec §7, §10). A slot restored at the opening may hold a
+    /// session that is gone: it starts none before the opening's first tmux read, which empties its slot then. A
+    /// session tmux runs a chat in, or one placed during this opening (a new chat whose agent has not reported yet),
+    /// starts at once.
+    func mayAttach(_ session: String) -> Bool {
+        controlRoom.hasReadTmux || controlRoom.tmuxChats[session] != nil || placedThisOpening.contains(session)
     }
 
     // MARK: Opening a chat (spec §7a)

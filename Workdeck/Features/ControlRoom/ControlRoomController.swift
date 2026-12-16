@@ -270,6 +270,10 @@ final class ControlRoomController {
         let showing = showing
         pendingTaps = []
         isLoading = true
+        // The grid's restored panes wait for a tmux read (terminals spec §10): it does not wait for the history.
+        currentSessionList = currentSessions()
+        tmuxIsRequested = true
+        refreshTmux()
         let directories = historyDirectories
         let since = clock().addingTimeInterval(-FeedBuilder.history)
         historyLoad = track { [weak self] in
