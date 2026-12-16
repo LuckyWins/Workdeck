@@ -443,6 +443,20 @@ struct ControlRoomViewsTests {
         #expect(!follow.isFollowing)
     }
 
+    @Test func theSameFeedsHoldIsEqual() {
+        let feed = ControlRoomFeedArrivals()
+        let other = ControlRoomFeedArrivals()
+        var calls: [CGFloat] = []
+        let first = ControlRoomHold(owner: ObjectIdentifier(feed)) { calls.append($0) }
+        let again = ControlRoomHold(owner: ObjectIdentifier(feed)) { _ in }
+        // Made again on the next pass of the same feed: equal, so the rows that read it do not run again.
+        #expect(first == again)
+        #expect(first != ControlRoomHold(owner: ObjectIdentifier(other)) { _ in })
+        #expect(first != ControlRoomHold.none && ControlRoomHold.none == ControlRoomHold.none)
+        first(rising: 12)
+        #expect(calls == [12])
+    }
+
     @Test func scrollFramesReachTheBodyOnlyAtTheTop() {
         var follow = ControlRoomScrollFollow()
         _ = follow.take(view(at: 1200, height: 2000, bottom: true))

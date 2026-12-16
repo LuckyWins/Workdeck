@@ -109,19 +109,34 @@ extension EnvironmentValues {
     /// `nil` in the app.
     @Entry var controlRoomFrame: Date? = nil
     /// Tells the feed that the user opens or closes a row, so it holds still while the row's height moves.
-    @Entry var controlRoomHold = ControlRoomHold { _ in }
+    @Entry var controlRoomHold = ControlRoomHold.none
 }
 
 /// What the user's opening or closing calls before a row's height moves (Show more and Show less, a steps row): the
 /// feed does not scroll while it moves. A scroll to the bottom then could lay the feed out again and again, the lazy
 /// stack answering each with another height, until AppKit ended the app (the user, 2026-12-16). Outside a feed,
 /// nothing.
-struct ControlRoomHold {
+///
+/// Equal by the feed that made it, not by its closure, which is new on each pass of the feed's body: the rows that read
+/// it run again only for another feed.
+struct ControlRoomHold: Equatable {
+    /// Outside a feed: does nothing, with an identity of its own.
+    static var none: ControlRoomHold {
+        ControlRoomHold(owner: ObjectIdentifier(ControlRoomHold.self)) { _ in }
+    }
+
+    /// Which feed made it: an object the feed keeps for its life.
+    private let owner: ObjectIdentifier
     /// Takes how far up the content above the row's end moves (`rising`).
     let action: (CGFloat) -> Void
 
-    init(_ action: @escaping (CGFloat) -> Void) {
+    init(owner: ObjectIdentifier, _ action: @escaping (CGFloat) -> Void) {
+        self.owner = owner
         self.action = action
+    }
+
+    static func == (lhs: ControlRoomHold, rhs: ControlRoomHold) -> Bool {
+        lhs.owner == rhs.owner
     }
 
     /// The row is about to open or close; closing, its end is about to move `rising` points up, which the feed scrolls
