@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftTerm
 import SwiftUI
 import Testing
@@ -24,8 +25,8 @@ struct ControlRoomGridViewsTests {
     // MARK: Pure
 
     @Test func aPaneLookReadsAsDrawn() {
-        func look(_ chat: ControlRoomTmuxChat?, keyboard: Bool = false, running: Bool = true) -> ControlRoomPaneLook {
-            ControlRoomPaneLook.make(slot: 1, chat: chat, hasKeyboard: keyboard, isRunning: running, now: fixedNow)
+        func look(_ chat: ControlRoomTmuxChat?, keyboard: Bool = false, running: Bool = true, current: Bool = true) -> ControlRoomPaneLook {
+            ControlRoomPaneLook.make(slot: 1, chat: chat, hasKeyboard: keyboard, isRunning: running, now: fixedNow, isCurrent: current)
         }
         #expect(look(tmuxChat()) == ControlRoomPaneLook(
             slot: 1, project: "Workdeck", title: "Review screen", account: "main", state: "working 22 min", stateTint: .blue,
@@ -53,6 +54,10 @@ struct ControlRoomGridViewsTests {
         #expect((ended.project, ended.title, ended.state, ended.stateTint, ended.isEnded) == ("Workdeck", "Review screen", "ended", .secondary, true))
         #expect(ended.border == .plain)
         #expect(look(tmuxChat(), keyboard: true, running: false).border == .keyboard)
+
+        // Between chats (the gap after `/clear`): the last chat's names, no state, no needs-you border, not ended.
+        let gap = look(tmuxChat(status: .waiting), current: false)
+        #expect((gap.project, gap.title, gap.state, gap.border, gap.isEnded) == ("Workdeck", "Review screen", "", .plain, false))
 
         // What VoiceOver reads for the pane.
         #expect(look(tmuxChat()).spoken(isDetached: false) == "Pane 2, Workdeck, Review screen, working 22 min")
@@ -135,6 +140,75 @@ struct ControlRoomGridViewsTests {
         #expect(state.isRail)
     }
 
+    /// ⌥1–6 by the number row's keys and ⌥Z, ⌥N by their letters, or by their keys where the layout types no Latin
+    /// letter there (R16): the user types with a Russian layout, where Z is "я" and N is "т".
+    @Test func theWindowsKeysMatchOnEveryLayout() {
+        func key(_ code: Int, _ characters: String, _ modifiers: NSEvent.ModifierFlags = .option) -> ControlRoomWindowKey? {
+            ControlRoomWindowKey.matching(keyCode: UInt16(code), charactersIgnoringModifiers: characters, modifiers: modifiers)
+        }
+        // US.
+        #expect(key(kVK_ANSI_Z, "z") == .zoom)
+        #expect(key(kVK_ANSI_N, "n") == .nextNeedingYou)
+        #expect(key(kVK_ANSI_1, "1") == .focus(0))
+        #expect(key(kVK_ANSI_6, "6") == .focus(5))
+        // Russian.
+        #expect(key(kVK_ANSI_Z, "я") == .zoom)
+        #expect(key(kVK_ANSI_N, "т") == .nextNeedingYou)
+        #expect(key(kVK_ANSI_3, "3") == .focus(2))
+        // French: the key that types z sits where US has W, and the number row types & é " ' ( -.
+        #expect(key(kVK_ANSI_W, "z") == .zoom)
+        #expect(key(kVK_ANSI_Z, "w") == nil)
+        #expect(key(kVK_ANSI_1, "&") == .focus(0))
+        #expect(key(kVK_ANSI_2, "é") == .focus(1))
+        // Not the window's: another letter, other modifiers, the keypad.
+        #expect(key(kVK_ANSI_X, "x") == nil)
+        #expect(key(kVK_ANSI_Z, "z", [.option, .shift]) == nil)
+        #expect(key(kVK_ANSI_Z, "z", [.option, .command]) == nil)
+        #expect(key(kVK_ANSI_Z, "z", [.option, .control]) == nil)
+        #expect(key(kVK_ANSI_Z, "z", []) == nil)
+        #expect(key(kVK_ANSI_Z, "z", [.option, .capsLock]) == .zoom)
+        #expect(key(kVK_ANSI_Keypad1, "1", [.option, .numericPad]) == nil)
+    }
+
+    /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
+    /// when it alone does not fit; the account and the state never are.
+    @Test func theHeaderCutsTheTitleFirstAndTheProjectLast() {
+        func widths(_ available: CGFloat, project: CGFloat = 60, title: CGFloat = 150) -> ControlRoomHeaderWidths {
+            ControlRoomPaneHeaderLayout.widths(available: available, fixed: 200, project: project, title: title, spacing: 7)
+        }
+        #expect(widths(600) == ControlRoomHeaderWidths(project: 60, title: 150))
+        #expect(widths(340) == ControlRoomHeaderWidths(project: 60, title: 73))
+        #expect(widths(300) == ControlRoomHeaderWidths(project: 60, title: 0))
+        #expect(widths(240) == ControlRoomHeaderWidths(project: 40, title: 0))
+        #expect(widths(150) == ControlRoomHeaderWidths(project: 0, title: 0))
+
+        // A pane of 3×2 in a 1400 pt window (the list open: 225 pt inside the header). The title goes first; the project
+        // stays whole beside a short state and is cut last, by what the state, the account and the buttons leave, beside
+        // a long one; with the list on its rail the panes are wider and it is whole.
+        func measured(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular) -> CGFloat {
+            ceil(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).size().width)
+        }
+        func fit(list: CGFloat, project: String, account: String, state: String) -> (fit: ControlRoomHeaderWidths, project: CGFloat, room: CGFloat) {
+            let grid = CGRect(x: 0, y: 0, width: 1400 - list - 1 - ControlRoomWindow.feedWidth - 16, height: 800)
+            let pane = ControlRoomPaneArrangement.frame(of: 0, layout: .threeByTwo, in: grid).width
+            let fixed = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
+                + ControlRoomPaneHeader.zoomWidth + measured(ControlRoomText.pickerChevron, size: 12) + 5 * 7
+            let available = pane - 2 * ControlRoomPaneHeader.horizontalPadding
+            let width = measured(project, size: 12, weight: .bold)
+            let fit = ControlRoomPaneHeaderLayout.widths(
+                available: available, fixed: fixed, project: width, title: measured("› Review screen polish", size: 12), spacing: 7
+            )
+            return (fit, width, available - fixed)
+        }
+        let short = fit(list: 270, project: "api-server", account: "work", state: "needs you")
+        #expect(short.fit == ControlRoomHeaderWidths(project: short.project, title: 0))
+        let long = fit(list: 270, project: "Workdeck", account: "main", state: "working 22 min")
+        #expect(long.room < long.project)
+        #expect(long.fit == ControlRoomHeaderWidths(project: long.room, title: 0))
+        let rail = fit(list: ControlRoomWindow.railWidth, project: "Workdeck", account: "main", state: "working 22 min")
+        #expect(rail.fit.project == rail.project)
+    }
+
     @Test func emptyPanesPointAtTheSettingOnlyWhenNoChatRunsInTmux() {
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 0) == .startInTmux)
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 2) == .empty)
@@ -205,12 +279,16 @@ struct ControlRoomGridViewsTests {
             await room.settle()
             let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
             let migrate = try #require(Self.terminal(in: window, slot: 1, grid: grid))
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
             grid.place("review", in: 1)
-            // The same two terminals, their clients still running, in each other's place.
+            // The same two terminals, their clients still running, in each other's place; the keyboard went along.
             await Self.expectSoon("the panes did not swap") { Self.terminal(in: window, slot: 0, grid: grid) === migrate }
             #expect(Self.terminal(in: window, slot: 1, grid: grid) === review)
             #expect(Set(Self.terminals(in: window).map(ObjectIdentifier.init)) == [ObjectIdentifier(review), ObjectIdentifier(migrate)])
             #expect(review.process.running && migrate.process.running)
+            #expect(window.firstResponder === review)
+            #expect(grid.keyboardSlot == 1)
         }
     }
 
@@ -276,6 +354,19 @@ struct ControlRoomGridViewsTests {
             await room.settle()
             await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
             #expect(Self.terminals(in: window).isEmpty, "a pane runs without tmux")
+            // With no panes the window's keys leave nothing for a pane to take later.
+            Self.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            #expect(grid.focusRequest == nil)
+            #expect(grid.zoomedSlot == nil)
+
+            // tmux installed meanwhile: the window looks again when it becomes key, and the pane shows, without the
+            // keyboard.
+            fixture.tmux.isAvailable = true
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+            await Self.expectSoon("installing tmux did not show the panes") { Self.terminals(in: window).count == 1 }
+            #expect(!(window.firstResponder is ControlRoomTerminal))
+            #expect(grid.keyboardSlot == nil)
         }
     }
 
@@ -339,28 +430,7 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    @Test func aDetachedPaneAttachesAgainOnAClick() async throws {
-        let fixture = ControlRoomFixture()
-        await fixture.fill()
-        let (room, grid) = await make(fixture, chats: nil, open: false)
-        grid.place("review", in: 0)
-        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
-            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
-            await room.settle()
-            let terminal = try #require(Self.terminals(in: window).first)
-            #expect(room.tmuxChats["review"] != nil)
-            // `/usr/bin/true` ends at once while the chat runs: detached, and the overlay takes the mouse, so nothing
-            // reaches the ended client's terminal.
-            await Self.expectSoon("the detached pane's overlay does not take the mouse") { !Self.reaches(terminal, in: window) }
-            #expect(Self.dimming(of: terminal, in: window) == 1, "a detached pane is dimmed")
-            let content = try #require(window.contentView)
-            Self.click(at: terminal.convert(CGPoint(x: terminal.bounds.midX, y: terminal.bounds.midY), to: content), in: window)
-            // A new terminal attaches.
-            await Self.expectSoon("a click did not attach again") { Self.terminals(in: window).first.map { $0 !== terminal } ?? false }
-        }
-    }
-
-    @Test func anEndedPaneKeepsItsScreenDimmed() async throws {
+    @Test func aDetachedPaneGivesUpTheKeyboardAndAttachesAgainOnAClick() async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         let (room, grid) = await make(fixture, chats: nil, open: false)
@@ -370,17 +440,100 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
             await room.settle()
             let terminal = try #require(Self.terminals(in: window).first)
-            // The chat ends: its session leaves Workdeck's tmux.
+            #expect(room.tmuxChats["review"] != nil)
+            Self.click(terminal, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            // The client leaves while the chat runs: detached. The pane gives up the keyboard's blue, and the overlay
+            // takes the mouse, so nothing reaches the ended client's terminal.
+            terminal.terminate()
+            await Self.expectSoon("the detached pane kept the keyboard") { grid.keyboardSlot == nil }
+            await Self.expectSoon("the detached pane's overlay does not take the mouse") { !Self.reaches(terminal, in: window) }
+            #expect(Self.dimming(of: terminal, in: window) == 1, "a detached pane is dimmed")
+            let content = try #require(window.contentView)
+            Self.click(at: terminal.convert(CGPoint(x: terminal.bounds.midX, y: terminal.bounds.midY), to: content), in: window)
+            // A new terminal attaches, with the keyboard.
+            await Self.expectSoon("a click did not attach again") { Self.terminals(in: window).first.map { $0 !== terminal } ?? false }
+            await Self.expectSoon("the attached pane has no keyboard") { grid.keyboardSlot == 0 }
+            #expect(window.firstResponder === Self.terminals(in: window).first)
+        }
+    }
+
+    /// R17: a pane ends only when both its client and its session's chat did. Between chats (the gap after `/clear`)
+    /// the pane stays live: undimmed, under the mouse, its header without a state.
+    @Test func aPaneEndsOnlyWhenItsClientAndItsChatDid() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let terminal = try #require(Self.terminals(in: window).first)
+            // The chat leaves Workdeck's tmux while the client still runs.
             fixture.lists.claude.removeAll { $0.id == "review" }
             fixture.tmux.names = [:]
             room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "review")], from: .claudeCode)
             await room.settle()
             await Self.expectSoon { room.tmuxChats["review"] == nil }
-            // The same terminal: its last screen stays, dimmed, and the mouse no longer reaches it.
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(Self.dimming(of: terminal, in: window) == 1, "a pane whose client runs is dimmed")
+            #expect(Self.reaches(terminal, in: window), "the mouse does not reach a pane whose client runs")
+            // Then its client ends: the same terminal stays, dimmed, and the mouse no longer reaches it.
+            terminal.terminate()
             await Self.expectSoon("the ended pane is not dimmed") { Self.dimming(of: terminal, in: window) < 0.5 }
             #expect(Self.terminals(in: window).first === terminal)
             #expect(!Self.reaches(terminal, in: window), "the mouse reaches an ended pane's terminal")
             #expect(ControlRoomPaneLook.make(slot: 0, chat: nil, hasKeyboard: false, isRunning: false, now: fixture.now).state == ControlRoomText.paneEnded)
+        }
+    }
+
+    /// R16 with the events a Russian layout sends (⌥Z as "я", ⌥N as "т"): the window takes them while a pane has the
+    /// keyboard, and the pane's client receives none of them.
+    @Test func theWindowsKeysWorkOnARussianLayout() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.echoingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
+            await room.settle()
+            let first = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(first, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            Self.press("я", characters: "я", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            await Self.expectSoon("⌥Z on a Russian layout did not zoom") { grid.zoomedSlot == 0 }
+            Self.press("я", characters: "я", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            await Self.expectSoon { grid.zoomedSlot == nil }
+            Self.press("т", characters: "т", modifiers: .option, keyCode: UInt16(kVK_ANSI_N), in: window)
+            await Self.expectSoon("⌥N on a Russian layout did not go to the pane that needs you") { grid.keyboardSlot == 1 }
+            Self.press("1", characters: "1", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+            await Self.expectSoon("⌥1 on a Russian layout did not focus pane 1") { grid.keyboardSlot == 0 }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(!Self.screen(of: first).contains("<"), "a window shortcut reached the pane")
+        }
+    }
+
+    /// An ⌥ key that is not the window's still reaches the pane with the keyboard, as Meta (ESC first).
+    @Test func otherOptionKeysReachThePaneAsMeta() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.echoingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let terminal = try #require(Self.terminals(in: window).first)
+            Self.click(terminal, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            await Self.expectSoon("the echoing client did not start") { Self.screen(of: terminal).contains("ready") }
+            Self.press("x", characters: "≈", modifiers: .option, keyCode: UInt16(kVK_ANSI_X), in: window)
+            await Self.expectSoon("⌥X did not reach the pane as Meta") { Self.screen(of: terminal).contains("<1b><78>") }
+            #expect(grid.zoomedSlot == nil && grid.focusRequest == nil)
         }
     }
 
@@ -402,8 +555,25 @@ struct ControlRoomGridViewsTests {
         try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
         return ControlRoomPaneTmux(binary: { script }, socketName: "workdeck-test-none")
     }()
-    /// A client that ends at once.
-    static let endingClient = ControlRoomPaneTmux(binary: { URL(filePath: "/usr/bin/true") }, socketName: "workdeck-test-none")
+    /// A pane client that prints every byte it is sent as `<hex>`, after "ready": a script in a temporary folder
+    /// stands for tmux and runs Perl on a terminal without line editing or echo.
+    static let echoingClient: ControlRoomPaneTmux = {
+        let script = makeTemporaryDirectory().appending(path: "tmux")
+        let text = """
+        #!/bin/sh
+        stty -icanon -echo min 1
+        exec /usr/bin/perl -e '$| = 1; print "ready "; while (sysread(STDIN, $c, 1)) { printf "<%02x>", ord $c }'
+
+        """
+        try? text.write(to: script, atomically: true, encoding: .utf8)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return ControlRoomPaneTmux(binary: { script }, socketName: "workdeck-test-none")
+    }()
+
+    /// What a terminal's screen and scrollback hold, for checks only.
+    static func screen(of terminal: ControlRoomTerminal) -> String {
+        String(data: terminal.getBufferAsData(), encoding: .utf8) ?? ""
+    }
 
     /// The fixture's controller and a grid over test defaults, wired as the app wires them. `chats`: sessions of those
     /// names and statuses in tmux under the same names, replacing the fixture's lists; `nil` keeps the fixture's.
@@ -430,7 +600,7 @@ struct ControlRoomGridViewsTests {
     static func show(
         _ view: some View, size: CGSize, _ body: (NSWindow) async throws -> Void
     ) async throws {
-        let host = NSHostingView(rootView: view.environment(\.controlRoomPaneTmux, endingClient)
+        let host = NSHostingView(rootView: view.environment(\.controlRoomPaneTmux, .testEnding)
             .transaction { $0.disablesAnimations = true })
         host.sceneBridgingOptions = [.toolbars, .title]
         host.sizingOptions = []

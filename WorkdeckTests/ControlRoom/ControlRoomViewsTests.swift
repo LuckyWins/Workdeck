@@ -1721,6 +1721,7 @@ struct ControlRoomViewsTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let size = CGSize(width: 1400, height: 900)
         let panes = try ControlRoomPaneScreens.client()
+        let endingPanes = try ControlRoomPaneScreens.client(ending: ["cx1", "review"])
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"
             let fixture = ControlRoomFixture()
@@ -1739,7 +1740,7 @@ struct ControlRoomViewsTests {
             // The window opens the controller as it appears and closes it with the window.
             func window(
                 _ name: String, _ filter: FeedFilter, _ state: ControlRoomWindowState = ControlRoomWindowState(),
-                size: CGSize = size, update: () async -> Void = {}
+                size: CGSize = size, panes: ControlRoomPaneTmux = panes, update: () async -> Void = {}
             ) async throws {
                 controller.filter = filter
                 let view = ControlRoomWindow(controller: controller, grid: grid, initialState: state)
@@ -1767,8 +1768,8 @@ struct ControlRoomViewsTests {
                 grid.toggleZoom()
             }
             try await window("narrow", FeedFilter(chat: nil, needsYouOnly: false), size: CGSize(width: 1100, height: 760))
-            // Review's chat ends while it shows: its pane keeps the last screen, dimmed, "ended".
-            try await window("ended", FeedFilter(chat: nil, needsYouOnly: false)) {
+            // Review's chat ends while it shows, and its client with it: its pane keeps the last screen, dimmed, "ended".
+            try await window("ended", FeedFilter(chat: nil, needsYouOnly: false), panes: endingPanes) {
                 fixture.lists.claude.removeAll { $0.id == "review" }
                 fixture.tmux.names["review"] = nil
                 controller.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "review")], from: .claudeCode)
@@ -1862,11 +1863,17 @@ struct ControlRoomViewsTests {
     }
 }
 
+extension ControlRoomPaneTmux {
+    /// Every hosting helper's pane client unless the view sets its own: `/usr/bin/true` ends at once, so a pane shows
+    /// "Detached" and no test can attach to the user's `workdeck` server by accident.
+    static let testEnding = ControlRoomPaneTmux(binary: { URL(filePath: "/usr/bin/true") }, socketName: "workdeck-test-none")
+}
+
 /// Made-up terminal screens for a look at the grid, with no tmux: a script in a temporary folder stands for tmux, prints
-/// a screen like the agent's for the session named last in its arguments and stays; Codex's `cx1` ends at once, so its
-/// pane shows "Detached" over the screen.
+/// a screen like the agent's for the session named last in its arguments and stays; the sessions in `ending` (Codex's
+/// `cx1` by default) end at once, so their panes show "Detached" over the screen, or "ended" once their chat is gone.
 enum ControlRoomPaneScreens {
-    static func client() throws -> ControlRoomPaneTmux {
+    static func client(ending: Set<String> = ["cx1"]) throws -> ControlRoomPaneTmux {
         let script = makeTemporaryDirectory().appending(path: "tmux")
         let review = [
             "\u{1B}[32m●\u{1B}[0m Update(ReviewScreen.swift)",
@@ -1905,7 +1912,10 @@ enum ControlRoomPaneScreens {
         case "${last#=}" in
         review) printf '%s' '\(screen(review))' ;;
         migrate) printf '%s' '\(screen(migrate))' ;;
-        cx1) printf '%s' '\(screen(codex))'; exit 0 ;;
+        cx1) printf '%s' '\(screen(codex))' ;;
+        esac
+        case "${last#=}" in
+        \(ending.sorted().joined(separator: "|"))) exit 0 ;;
         esac
         exec /bin/sleep 60
 
@@ -2325,7 +2335,8 @@ enum ControlRoomHosting {
         return probe.leading
     }
 
-    private final class TextLeadingProbe {
+    /// Written by the layout and read by the test, both on the main thread during one synchronous layout.
+    private final class TextLeadingProbe: @unchecked Sendable {
         var leading: CGFloat = .nan
     }
 
@@ -2378,7 +2389,7 @@ enum ControlRoomHosting {
     static func fittingHeight(
         _ view: some View, width: CGFloat = 300, timeout: Duration = .seconds(5), until isDone: (CGFloat) -> Bool = { _ in true }
     ) async -> CGFloat {
-        let host = NSHostingView(rootView: view.frame(width: width))
+        let host = NSHostingView(rootView: view.frame(width: width).environment(\.controlRoomPaneTmux, .testEnding))
         let window = NSWindow(
             contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 400),
             styleMask: [.borderless], backing: .buffered, defer: false
@@ -2432,7 +2443,7 @@ enum ControlRoomHosting {
     static func typing(
         into view: some View, size: CGSize, _ body: (_ press: (Key) async -> Void) async throws -> Void
     ) async throws {
-        let host = NSHostingView(rootView: view.transaction { $0.disablesAnimations = true })
+        let host = NSHostingView(rootView: view.transaction { $0.disablesAnimations = true }.environment(\.controlRoomPaneTmux, .testEnding))
         let window = KeyboardWindow(
             contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: size), styleMask: [.titled], backing: .buffered, defer: false
         )
@@ -2523,7 +2534,9 @@ enum ControlRoomHosting {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
         let host = NSHostingView(rootView: view
             .environment(\.colorScheme, dark ? .dark : .light)
-            .transaction { $0.disablesAnimations = true })
+            .transaction { $0.disablesAnimations = true }
+            // A pane whose view sets no client of its own runs one that ends at once: no test reaches the `workdeck` server.
+            .environment(\.controlRoomPaneTmux, .testEnding))
         host.sceneBridgingOptions = [.toolbars, .title]
         host.appearance = appearance
         host.sizingOptions = []

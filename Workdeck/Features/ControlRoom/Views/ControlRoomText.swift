@@ -40,6 +40,8 @@ nonisolated enum ControlRoomText {
     /// An empty pane's text while no chat runs in Workdeck's tmux.
     static let startInTmux = "Start chats in Workdeck's tmux: Settings → Run Terminal chats in tmux"
     static let zoom = "Zoom"
+    /// After a pane header's names, opening the picker (0G).
+    static let pickerChevron = "⌄"
     static let unzoom = "Show All Panes"
 
     /// The grid's header: "2 of 5 on screen".

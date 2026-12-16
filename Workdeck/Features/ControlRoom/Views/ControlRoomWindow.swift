@@ -53,12 +53,14 @@ struct ControlRoomWindow: View {
     static let feedWidth: CGFloat = 368
     /// Narrower than this the list is a rail (terminals spec §3).
     static let railBelow: CGFloat = 1130
-    /// The rail, one pane of 480 pt and the feed.
+    /// The spec's minimum: about the rail (88), one pane of 480 pt and the feed (368), 936 pt. With the grid's padding
+    /// and the dividers that pane is a little under 480 pt at this width.
     static let minWidth: CGFloat = 940
 
     @Bindable var controller: ControlRoomController
     let grid: ControlRoomGridController
     @State private var state: ControlRoomWindowState
+    @Environment(\.controlRoomPaneTmux) private var paneTmux
 
     /// `initialState` is for tests; the window starts from it once.
     init(controller: ControlRoomController, grid: ControlRoomGridController, initialState: ControlRoomWindowState = ControlRoomWindowState()) {
@@ -102,7 +104,8 @@ struct ControlRoomWindow: View {
             }
         }
         .background {
-            ControlRoomShortcutKeys(grid: grid) { state.toggleRail() }
+            ControlRoomWindowKeys(onKey: take)
+            ControlRoomRailKey { state.toggleRail() }
         }
         .onGeometryChange(for: Bool.self) { $0.size.width < Self.railBelow } action: { isNarrow in
             state.widthChanged(isNarrow: isNarrow)
@@ -117,32 +120,34 @@ struct ControlRoomWindow: View {
             controller.filter.chat = nil
         }
     }
+
+    /// A window shortcut (spec §8): it moves the keyboard or the zoom only, never what the feed shows. While the grid
+    /// shows no panes (no tmux) it is taken and does nothing, so no request waits for a pane.
+    private func take(_ key: ControlRoomWindowKey) -> Bool {
+        guard ControlRoomGridView.content(tmuxAvailable: controller.tmuxIsAvailable, binary: paneTmux.binary()).showsPanes else {
+            return true
+        }
+        switch key {
+        case let .focus(slot): grid.focus(slot)
+        case .zoom: grid.toggleZoom()
+        case .nextNeedingYou: grid.nextNeedingYou()
+        }
+        return true
+    }
 }
 
-/// The window's shortcuts (terminals spec §8) as buttons no one sees: SwiftUI takes their keys as key equivalents,
-/// before the first responder (a pane's terminal, the list) gets the key. ⌥1–6 give a pane the keyboard, ⌥Z zooms,
-/// ⌥N goes to the next pane that needs you, ⌘0 puts the list on its rail and back; none changes what the feed shows.
-private struct ControlRoomShortcutKeys: View {
-    let grid: ControlRoomGridController
+/// ⌘0 (terminals spec §8), the list's rail and back, as a button no one sees: SwiftUI takes its key as a key equivalent,
+/// before the first responder gets it. Digits are digits on every layout.
+private struct ControlRoomRailKey: View {
     let toggleRail: () -> Void
 
     var body: some View {
-        ZStack {
-            ForEach(0..<ControlRoomGrid.slotLimit, id: \.self) { slot in
-                Button("Pane \(slot + 1)") { grid.focus(slot) }
-                    .keyboardShortcut(KeyEquivalent(Character("\(slot + 1)")), modifiers: .option)
-            }
-            Button(ControlRoomText.zoom) { grid.toggleZoom() }
-                .keyboardShortcut("z", modifiers: .option)
-            Button("Next That Needs You") { grid.nextNeedingYou() }
-                .keyboardShortcut("n", modifiers: .option)
-            Button("Chat List") { toggleRail() }
-                .keyboardShortcut("0", modifiers: .command)
-        }
-        .buttonStyle(.plain)
-        .frame(width: 0, height: 0)
-        .opacity(0)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+        Button("Chat List", action: toggleRail)
+            .keyboardShortcut("0", modifiers: .command)
+            .buttonStyle(.plain)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }

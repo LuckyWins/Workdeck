@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The terminal grid in the middle of the window (control room terminals spec §4, artboards 0 and 2A): "Terminals" with
@@ -20,6 +21,8 @@ struct ControlRoomGridView: View {
     let controlRoom: ControlRoomController
 
     @Environment(\.controlRoomPaneTmux) private var paneTmux
+    /// Counts the times a window became key: tmux is looked for again then (installed with the window open, say).
+    @State private var availabilityChecks = 0
 
     static func content(tmuxAvailable: Bool, binary: URL?) -> Content {
         guard tmuxAvailable, let binary else { return .caption(TmuxSettingText.caption(tmuxAvailable: false)) }
@@ -27,6 +30,7 @@ struct ControlRoomGridView: View {
     }
 
     var body: some View {
+        let _ = availabilityChecks
         let content = Self.content(tmuxAvailable: controlRoom.tmuxIsAvailable, binary: paneTmux.binary())
         VStack(alignment: .leading, spacing: 8) {
             ControlRoomGridHeader(grid: grid, showsPanes: content.showsPanes)
@@ -34,6 +38,12 @@ struct ControlRoomGridView: View {
             case let .caption(text):
                 ContentUnavailableView(text, systemImage: "terminal")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    // No pane can take a focus request: it ends here, so none waits for a pane to come.
+                    .onChange(of: grid.focusRequest, initial: true) { _, request in
+                        if request != nil {
+                            grid.focusHandled()
+                        }
+                    }
             case let .panes(binary):
                 panes(binary)
                 ControlRoomShortcutsLine(layout: grid.grid.layout)
@@ -41,6 +51,9 @@ struct ControlRoomGridView: View {
         }
         .padding(8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            availabilityChecks += 1
+        }
     }
 
     private func panes(_ binary: URL) -> some View {
@@ -114,16 +127,8 @@ private struct ControlRoomGridHeader: View {
             if showsPanes {
                 counts
                 Spacer(minLength: 8)
-                Picker("Layout", selection: Binding(get: { grid.grid.layout }, set: { grid.setLayout($0) })) {
-                    ForEach(ControlRoomGridLayout.allCases, id: \.self) { layout in
-                        Text(verbatim: layout.label).tag(layout)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .controlSize(.small)
-                .fixedSize()
-                .help("How the panes are arranged")
+                ControlRoomLayoutSwitch(layout: grid.grid.layout) { grid.setLayout($0) }
+                    .help("How the panes are arranged")
             } else {
                 Spacer(minLength: 0)
             }
@@ -146,6 +151,55 @@ private struct ControlRoomGridHeader: View {
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .lineLimit(1)
+    }
+}
+
+/// The layout switch as artboard 0 draws it: the labels on a capsule track, the picked one on a capsule of its own, no
+/// dividers. VoiceOver finds one control, a picker named "Layout" with the picked layout as its value.
+struct ControlRoomLayoutSwitch: View {
+    let layout: ControlRoomGridLayout
+    let onPick: (ControlRoomGridLayout) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// The track: white 7 % on a dark window, black 6 % on a light one.
+    static let track = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.06)
+    }
+    /// The picked layout's capsule: white 16 % on a dark window; white, with a faint shadow, on a light one.
+    static let pill = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : .white
+    }
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(ControlRoomGridLayout.allCases, id: \.self) { option in
+                Text(verbatim: option.label)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.primary)
+                    .padding(.vertical, 3)
+                    .padding(.horizontal, 10)
+                    .background {
+                        if option == layout {
+                            Capsule()
+                                .fill(Color(nsColor: Self.pill))
+                                .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.15), radius: 1, y: 0.5)
+                        }
+                    }
+                    .contentShape(Capsule())
+                    .onTapGesture { onPick(option) }
+            }
+        }
+        .padding(3)
+        .background(Capsule().fill(Color(nsColor: Self.track)))
+        .fixedSize()
+        .accessibilityRepresentation {
+            Picker("Layout", selection: Binding(get: { layout }, set: onPick)) {
+                ForEach(ControlRoomGridLayout.allCases, id: \.self) { option in
+                    Text(verbatim: option.label).tag(option)
+                }
+            }
+        }
     }
 }
 

@@ -28,12 +28,16 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
         slot + 1
     }
 
-    /// `chat`: the chat the session runs now, or the last one it ran once it ended; `nil` while not known yet.
-    /// `isRunning`: the session still runs a chat (it is among `ControlRoomController.tmuxChats`). The keyboard's blue
-    /// wins over needs you's orange.
-    static func make(slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date) -> ControlRoomPaneLook {
+    /// `chat`: the chat the session runs now (`isCurrent`), or the last one it ran (the gap after `/clear` until the new
+    /// chat shows, or once the pane ended); `nil` while not known yet. `isRunning`: the pane has not ended (spec §5: its
+    /// client ended and its session is gone). Only a current chat has a state and a needs-you border; the keyboard's
+    /// blue wins over needs you's orange.
+    static func make(
+        slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true
+    ) -> ControlRoomPaneLook {
+        let status = isCurrent ? chat?.status : nil
         let state: (text: String, tint: ControlRoomTint)
-        switch (isRunning, chat?.status) {
+        switch (isRunning, status) {
         case (false, _):
             state = (ControlRoomText.paneEnded, .secondary)
         case (true, .working?), (true, .compacting?):
@@ -47,7 +51,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
         }
         let border: Border = if hasKeyboard {
             .keyboard
-        } else if isRunning, chat?.status == .waiting {
+        } else if isRunning, status == .waiting {
             .needsYou
         } else {
             .plain
@@ -134,9 +138,11 @@ nonisolated enum ControlRoomPaneMetrics {
 }
 
 /// A pane that shows a tmux session (spec §5): the header, the chat's terminal, and, when its client left while the
-/// chat runs, "Detached — click to attach again" over the last screen. Once the session's chat ended the terminal stays,
-/// dimmed, with "ended" in the header. While detached or ended the mouse stops above the terminal: its client is gone,
-/// and tmux's mouse and focus modes would send it bytes.
+/// session runs, "Detached — click to attach again" over the last screen. Once the client ended and the session is gone
+/// the pane has ended (R17): the terminal stays, dimmed, with "ended" in the header. While the client runs the pane is
+/// live, also between two chats (the gap after `/clear`), whose header has no state then. While detached or ended the
+/// mouse stops above the terminal, whose client is gone (tmux's mouse and focus modes would send it bytes), and the
+/// pane has no keyboard's blue.
 struct ControlRoomSessionPane: View {
     let slot: Int
     let session: String
@@ -154,25 +160,27 @@ struct ControlRoomSessionPane: View {
 
     var body: some View {
         let current = controlRoom.tmuxChats[session]
-        let look = look(current: current, now: controlRoom.now())
-        let isDetached = !isAttached && !look.isEnded
+        // Before tmux was read nothing is known to be gone.
+        let isEnded = !isAttached && current == nil && controlRoom.hasReadTmux
+        let isDetached = !isAttached && !isEnded
+        let look = look(current: current, isEnded: isEnded, now: controlRoom.now())
         VStack(spacing: 0) {
             TimelineView(.everyMinute) { _ in
                 ControlRoomPaneHeader(
-                    look: self.look(current: current, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
+                    look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     onPick: { grid.openPicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) }
                 )
             }
             ZStack {
                 ControlRoomTerminalView(
                     session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
-                    onFirstResponder: firstResponderChanged, onProcessEnd: { isAttached = false }
+                    onFirstResponder: firstResponderChanged, onProcessEnd: clientEnded
                 )
                 .id(attempt)
                 .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
                 .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
-                .opacity(look.isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
-                .allowsHitTesting(isAttached && !look.isEnded)
+                .opacity(isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
+                .allowsHitTesting(isAttached)
                 if isDetached {
                     Button(action: attachAgain) {
                         Text(ControlRoomText.paneDetached)
@@ -185,7 +193,7 @@ struct ControlRoomSessionPane: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                } else if look.isEnded {
+                } else if isEnded {
                     // The dimmed screen stays; clicks and the wheel stop here.
                     Color.clear
                         .contentShape(Rectangle())
@@ -203,23 +211,32 @@ struct ControlRoomSessionPane: View {
         .accessibilityLabel(look.spoken(isDetached: isDetached))
     }
 
-    /// Before tmux was read nothing is known to have ended.
-    private func look(current: ControlRoomTmuxChat?, now: Date) -> ControlRoomPaneLook {
+    /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17).
+    private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
-            slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot,
-            isRunning: current != nil || !controlRoom.hasReadTmux, now: now
+            slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
+            isCurrent: current != nil
         )
     }
 
-    /// The terminal took or left the keyboard: the grid's blue follows it, and a focus request for this pane is over.
+    /// The terminal took or left the keyboard: the grid's blue follows it while its client runs, and a focus request
+    /// for this pane is over.
     private func firstResponderChanged(_ hasKeyboard: Bool) {
-        if hasKeyboard {
+        if hasKeyboard, isAttached {
             grid.keyboardSlot = slot
-        } else if grid.keyboardSlot == slot {
+        } else if !hasKeyboard, grid.keyboardSlot == slot {
             grid.keyboardSlot = nil
         }
         if grid.focusRequest == slot {
             grid.focusHandled()
+        }
+    }
+
+    /// The client left: detached or ended, the pane gives up the keyboard's blue; nothing typed there reaches a chat.
+    private func clientEnded() {
+        isAttached = false
+        if grid.keyboardSlot == slot {
+            grid.keyboardSlot = nil
         }
     }
 
@@ -285,51 +302,52 @@ struct ControlRoomEmptyPane: View {
     }
 }
 
-/// A pane's header (2A, at 0's sizes): the slot's number on its repository's color, the repository in bold, "› title"
-/// cut first with the ⌄ that opens the picker, the account, the state in its color, and ⤢.
+/// A pane's header (2A, at 0's sizes): the slot's number on its repository's color, the repository in bold, "› title",
+/// the account, then on the trailing side the state in its color, ⤢, and 0G's ⌄, which opens the picker as the names
+/// do. The space between yields first, then the title, which hides with its "›" below its least width; the account and
+/// the state stay whole, and the project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`).
 struct ControlRoomPaneHeader: View {
     let look: ControlRoomPaneLook
     let isZoomed: Bool
     let onPick: () -> Void
     let onZoom: () -> Void
 
+    static let horizontalPadding: CGFloat = 9
+    static let zoomWidth: CGFloat = 14
+
     var body: some View {
-        HStack(spacing: 7) {
+        let pick = "Show another chat in pane \(look.number)"
+        ControlRoomPaneHeaderLayout {
             ControlRoomSlotSquare(number: look.number, color: look.project.isEmpty ? .gray : RepositoryColor.color(for: look.project))
-            if !look.project.isEmpty {
-                Button(action: onPick) {
-                    HStack(spacing: 7) {
-                        Text(verbatim: look.project)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(.primary)
-                            .layoutPriority(1)
-                        HStack(spacing: 4) {
-                            Text(verbatim: "› \(look.title)")
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                .truncationMode(.tail)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 8, weight: .semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .lineLimit(1)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help("Show another chat in pane \(look.number)")
-                Text(verbatim: look.account)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-            Spacer(minLength: 6)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
+            Text(verbatim: look.project)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .onTapGesture(perform: onPick)
+                .help(pick)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .project)
+            Text(verbatim: look.title.isEmpty ? "" : "› \(look.title)")
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                // Offered no room, it draws nothing.
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+                .onTapGesture(perform: onPick)
+                .help(pick)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .title)
+            Text(verbatim: look.account)
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
             Text(verbatim: look.state)
                 .font(.system(size: 10.5))
                 .foregroundStyle(look.stateTint.textStyle)
                 .lineLimit(1)
-                .fixedSize()
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             Button(action: onZoom) {
                 Label(
                     isZoomed ? ControlRoomText.unzoom : ControlRoomText.zoom,
@@ -338,11 +356,110 @@ struct ControlRoomPaneHeader: View {
                 .labelStyle(.iconOnly)
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(.secondary)
+                .frame(width: Self.zoomWidth)
             }
             .buttonStyle(.borderless)
             .help(isZoomed ? "Show all panes (⌥Z)" : "Zoom (⌥Z)")
+            .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            if !look.project.isEmpty {
+                // 0G: 12 pt in the primary color, at the header's trailing end.
+                Button(action: onPick) {
+                    Text(verbatim: ControlRoomText.pickerChevron)
+                        .font(.system(size: 12))
+                        .foregroundStyle(.primary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(pick)
+                .accessibilityLabel(pick)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            }
         }
         .modifier(ControlRoomPaneHeaderBar())
+    }
+}
+
+/// Where a header's part goes (`ControlRoomPaneHeaderLayout`).
+nonisolated enum ControlRoomHeaderPart: Sendable {
+    /// From the leading edge, never cut.
+    case leading
+    /// The repository: cut last.
+    case project
+    /// "› title": cut first, hidden below `ControlRoomPaneHeaderLayout.minimumTitle`.
+    case title
+    /// On the trailing edge, never cut.
+    case trailing
+}
+
+private nonisolated struct ControlRoomHeaderPartKey: LayoutValueKey {
+    static let defaultValue = ControlRoomHeaderPart.leading
+}
+
+/// How wide a header's project and "› title" are drawn; a title of 0 is hidden.
+nonisolated struct ControlRoomHeaderWidths: Equatable, Sendable {
+    let project: CGFloat
+    let title: CGFloat
+}
+
+/// Lays out a pane's header (artboards 0, 2A: names `nowrap`, only the title shrinks): the leading parts in order from
+/// the leading edge, the trailing ones from the trailing edge, `spacing` apart, the space left between them.
+struct ControlRoomPaneHeaderLayout: Layout {
+    var spacing: CGFloat = 7
+    /// A title narrower than this is not shown: "› W…" says nothing.
+    static let minimumTitle: CGFloat = 40
+
+    /// `fixed`: every part but the project and the title, with the spacing between them and the project. The space
+    /// between the sides goes first, then the title, then, only when it alone does not fit, the project.
+    static func widths(available: CGFloat, fixed: CGFloat, project: CGFloat, title: CGFloat, spacing: CGFloat) -> ControlRoomHeaderWidths {
+        let room = max(0, available - fixed)
+        guard project < room else { return ControlRoomHeaderWidths(project: room, title: 0) }
+        let left = room - project - spacing
+        guard title > 0, left >= minimumTitle else { return ControlRoomHeaderWidths(project: project, title: 0) }
+        return ControlRoomHeaderWidths(project: project, title: min(title, left))
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let shown = sizes.filter { $0.width > 0.5 }
+        let ideal = shown.map(\.width).reduce(0, +) + spacing * CGFloat(max(0, shown.count - 1))
+        return CGSize(width: proposal.width ?? ideal, height: sizes.map(\.height).max() ?? 0)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
+        let parts = subviews.map { $0[ControlRoomHeaderPartKey.self] }
+        func ideal(_ part: ControlRoomHeaderPart) -> CGFloat {
+            parts.firstIndex(of: part).map { sizes[$0].width } ?? 0
+        }
+        let others = subviews.indices.filter { parts[$0] != .project && parts[$0] != .title && sizes[$0].width > 0.5 }
+        let count = others.count + (ideal(.project) > 0.5 ? 1 : 0)
+        let fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
+        let fit = Self.widths(available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
+        var widths = sizes.map(\.width)
+        for index in subviews.indices {
+            switch parts[index] {
+            case .project: widths[index] = fit.project
+            case .title: widths[index] = fit.title
+            case .leading, .trailing: break
+            }
+        }
+        var leading = bounds.minX
+        for index in subviews.indices where parts[index] != .trailing {
+            guard widths[index] > 0.5 else {
+                subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .zero)
+                continue
+            }
+            subviews[index].place(at: CGPoint(x: leading, y: bounds.midY), anchor: .leading,
+                                  proposal: ProposedViewSize(width: widths[index], height: sizes[index].height))
+            leading += widths[index] + spacing
+        }
+        var trailing = bounds.maxX
+        for index in subviews.indices.reversed() where parts[index] == .trailing {
+            guard widths[index] > 0.5 else { continue }
+            subviews[index].place(at: CGPoint(x: trailing, y: bounds.midY), anchor: .trailing,
+                                  proposal: ProposedViewSize(width: widths[index], height: sizes[index].height))
+            trailing -= widths[index] + spacing
+        }
     }
 }
 
@@ -351,7 +468,7 @@ private struct ControlRoomPaneHeaderBar: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(minHeight: 18)
-            .padding(.horizontal, 9)
+            .padding(.horizontal, ControlRoomPaneHeader.horizontalPadding)
             .padding(.vertical, 6)
             .background(Color(nsColor: ControlRoomPaneMetrics.header))
             .overlay(alignment: .bottom) {
