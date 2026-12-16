@@ -322,7 +322,8 @@ Mark each run with the date, build commit, and macOS version. Record only scenar
 | CR4 | ✅ Pass | `320643a`: started from Spotlight, the window opened (`launch kind: unknown`). |
 | CR8 | ✅ Pass (questions) | `3e1818d`: an `AskUserQuestion` with two questions: options as capsules, a description in a bubble above its capsule on hover; answered, the chosen options orange with a check and `Choose any` gone. A command waiting was not checked again. |
 | CR9 | ✅ Pass | `3e1818d`: an expanded turn's steps line up under its row with their kind's symbol, without time or counts. |
-| CR16 | ❌ Fail, fixed | `320643a`: a prompt sent while the agent worked stayed a bare "You": Claude Code writes it only when it reaches the agent, after the running call ends, and the reader had given up by then. Fixed in `1eddec6`; to check again. |
+| CR16 | ❌ Fail, fixed | `320643a`: a prompt sent while the agent worked stayed a bare "You": Claude Code writes it only when it reaches the agent, after the running call ends, and the reader had given up by then. Fixed in `1eddec6`. |
+| CR16 (again) | ✅ Pass | `3e1818d`: the prompt sent mid-turn showed its text 5–7 seconds after it was sent: once the running call ended and the chat's next event came. |
 
 ### 2026-12-15 and 2026-12-16 — builds of `11c09ae` and `d57102d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
 
