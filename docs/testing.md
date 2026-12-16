@@ -323,8 +323,8 @@ Mark each run with the date, build commit, and macOS version. Record only scenar
 | CR18 (steps) | ✅ Pass | A turn's steps open and close smoothly. |
 | CR18 (`↓ N new`) | ✅ Pass | The scroll down is smooth and nothing rises in over it; slowed from 0.3 s to 0.45 s at the user's wish in `c2e2106`. |
 | CR16 (again) | ✅ Pass | `ed1a681`: the prompt sent mid-turn showed about a second after the running call ended. |
-| CR18 (Show less) | ⚠️ Changed | `c2e2106`: Show more opened well; Show less at the feed's bottom showed blank for a few frames, then rows over one another (filmed offscreen): the rows coming into view above were made only as the height went. Since `5958aa9` the words close at once, Show more where Show less was clicked; to check again. |
-| CR18 (`↓ N new`, again) | ❌ Fail, fixed | `c2e2106`: the scroll down showed the newest message alone before the rest: the following ran after the layout pass and lagged behind the lazy stack. Back in the pass in `5958aa9`; to check again. |
+| CR18 (Show less) | ⚠️ Changed | `c2e2106`: Show more opened well; Show less at the feed's bottom showed blank for a few frames, then rows over one another (filmed offscreen): the rows coming into view above were made only as the height went. Since `5958aa9` the words close at once, Show more where Show less was clicked: ✅ the user, on `5958aa9`. |
+| CR18 (`↓ N new`, again) | ❌ Fail, fixed | `c2e2106`: the scroll down showed the newest message alone before the rest: the following ran after the layout pass and lagged behind the lazy stack. Back in the pass in `5958aa9`: ✅ the user, on `5958aa9`. |
 
 ### 2026-12-16 — builds of `320643a` and `3e1818d`, macOS 27.0.1, MacBook Pro — the user at the Mac, Control Room
 
