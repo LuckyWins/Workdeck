@@ -60,6 +60,20 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    @Test func aPlacementPinsItsPaneOnly() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle])
+        controller.place("a", in: 0)
+        #expect(controller.grid.pinned == [0])
+        controller.place("b", in: 2)
+        controller.place("c", in: 1)
+        controller.place("c", in: 2)   // swaps c and b: slot 1 now holds b
+        #expect(controller.grid.session(in: 1) == "b" && controller.grid.session(in: 2) == "c")
+        #expect(controller.grid.pinned == [0, 1, 2])
+        #expect(stored().pinned == [0, 1, 2])
+        #expect(stored().session(in: 1) == "b" && stored().session(in: 2) == "c")
+        room.isOpen = false
+    }
+
     @Test func countsAreOnScreenTotalAndWaitingOffScreen() async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .waiting, "c": .idle])
         controller.place("a", in: 0)

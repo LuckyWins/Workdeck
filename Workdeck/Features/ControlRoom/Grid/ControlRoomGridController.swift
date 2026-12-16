@@ -185,6 +185,8 @@ final class ControlRoomGridController {
         let before = grid
         let from = grid.slot(of: session)
         grid.place(session, in: slot)
+        // A hand placement (pick, drop, Open) pins its pane; a swap leaves the other pane's pin as it was.
+        if !session.isEmpty { grid.setPinned(true, slot) }
         placedThisOpening.insert(session)
         guard grid != before else { return }
         // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
