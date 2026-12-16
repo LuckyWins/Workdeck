@@ -60,7 +60,7 @@ Requires Xcode 27. Signing, `make` targets and the project's layout: [Building f
 
 ## Credits
 
-The notch is drawn with [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit) (MIT). Several ideas, from the step ticker to the weekly recap and the demo mode, were inspired by [Coucou](https://github.com/Louis-CFM/coucou), an open notch companion for AI coding agents.
+The notch is drawn with [DynamicNotchKit](https://github.com/MrKai77/DynamicNotchKit) (MIT). Several ideas, from the step ticker to the weekly recap and the demo mode, were inspired by [Coucou](https://github.com/Louis-CFM/coucou), an open notch companion for AI coding agents. Control Room's terminals are drawn with [SwiftTerm](https://github.com/migueldeicaza/SwiftTerm) (MIT).
 
 ## License
 

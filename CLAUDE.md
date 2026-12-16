@@ -9,8 +9,8 @@ Workdeck is a macOS menu bar toolbox for developers. Each tool is one row in the
 ## Build and Test
 
 - Shortcuts: `make build` (Release into `./build`), `make test`, `make install` (copies to `/Applications`), `make clean`, `make screenshots` (renders the README and landing page images from demo data into `docs/media/screenshots/`, then compresses the notch animations losslessly with `oxipng`: `brew install oxipng`), `make release-prep VERSION=x.y.z` (on `develop`: moves `CHANGELOG.md`'s Unreleased under the version, bumps `MARKETING_VERSION` and the build number, commits; then `docs/releasing.md`). Release scripts: `scripts/release/`, tests `python3 -I scripts/release/test_release.py` and `python3 -I scripts/release/test_install.py` (the install script).
-- Build: `xcodebuild -scheme Workdeck -destination 'platform=macOS' build`
-- Test: `xcodebuild -scheme Workdeck -destination 'platform=macOS' test 2>&1 | grep -E "error:|recorded an issue|Test run with|\*\* TEST"` (`-quiet` hides Swift Testing output)
+- Build: `xcodebuild -skipPackagePluginValidation -scheme Workdeck -destination 'platform=macOS' build`
+- Test: `xcodebuild -skipPackagePluginValidation -scheme Workdeck -destination 'platform=macOS' test 2>&1 | grep -E "error:|recorded an issue|Test run with|\*\* TEST"` (`-quiet` hides Swift Testing output)
 - Single suite: add `-only-testing:WorkdeckTests/<SuiteName>` after `test`; a single test needs its parentheses (`-only-testing:WorkdeckTests/<Suite>/<test>()`), and "Test run with 0 tests" means the filter matched nothing.
 - Tests use Swift Testing and are hosted in `Workdeck.app`. Test `UserDefaults` come from `makeTestDefaults()` (a suite in a temporary folder; a named suite would leave a plist in `~/Library/Preferences`, and `TestDefaultsTests` refuses one). `AppDelegate` skips its startup helper refresh when `XCTestConfigurationFilePath` is set, so tests never talk to the real privileged helper.
 - Helper logs: `/usr/bin/log stream --predicate 'subsystem == "com.appcreators.workdeck.helper"'`.
@@ -52,7 +52,7 @@ Workdeck is a macOS menu bar toolbox for developers. Each tool is one row in the
 - SwiftUI with native controls, system fonts, colors, and SF Symbols; follow the Apple Human Interface Guidelines; keep the UI minimal.
 - English only: UI strings, code comments, documentation, commit messages.
 - Finishing a feature or a user-visible fix adds a line for colleagues under `## Unreleased` in `CHANGELOG.md` (`### New`, `### Improved` or `### Fixed`; what changed for them, short, no internals), in the same commit. The app bundles the file for its Release Notes window.
-- No third-party dependencies without discussing it first. Agreed exceptions: DynamicNotchKit (MIT, SPM, "Up to Next Minor" from 1.1.0) for the notch UI, Sparkle (MIT, SPM, "Up to Next Minor" from 2.10.1) for in-app updates, and the `oxipng` command-line tool (MIT, Homebrew, development only) that `make screenshots` runs on the notch animations.
+- No third-party dependencies without discussing it first. Agreed exceptions: DynamicNotchKit (MIT, SPM, "Up to Next Minor" from 1.1.0) for the notch UI, Sparkle (MIT, SPM, "Up to Next Minor" from 2.10.1) for in-app updates, SwiftTerm (MIT, SPM, "Up to Next Minor" from 1.99.6) for Control Room's terminal panes (its build tool plugin needs `-skipPackagePluginValidation` on every `xcodebuild`), and the `oxipng` command-line tool (MIT, Homebrew, development only) that `make screenshots` runs on the notch animations.
 - A change to how the notch, the popover, Statistics, Chats or the quick notes panel look ends with `make screenshots` and the updated images in the same commit; `docs/media/screenshots/` holds generated files only. `notch-expanded.png` changes slightly on every run (the session spinner follows the real clock): commit it only when the notch really looks different.
 - Wrap system services (IOKit, `SMAppService`, XPC) behind protocols so controllers can be tested with fakes.
 

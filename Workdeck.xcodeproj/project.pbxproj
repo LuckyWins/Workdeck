@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		000000000000000131000001 /* DynamicNotchKit in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000500000001 /* DynamicNotchKit */; };
 		000000000000000131000002 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000510000001 /* Sparkle */; };
+		000000000000000131000003 /* SwiftTerm in Frameworks */ = {isa = PBXBuildFile; productRef = 000000000000000520000001 /* SwiftTerm */; };
 		000000000000000150000001 /* WorkdeckHelper in Embed Helper */ = {isa = PBXBuildFile; fileRef = 000000000000000000000121 /* WorkdeckHelper */; };
 		000000000000000160000001 /* com.appcreators.workdeck.helper.plist in Embed Launch Daemon */ = {isa = PBXBuildFile; fileRef = 000000000000000000000130 /* com.appcreators.workdeck.helper.plist */; };
 		000000000000000180000001 /* workdeck-statusline in Embed Status Line */ = {isa = PBXBuildFile; fileRef = 000000000000000000000123 /* workdeck-statusline */; };
@@ -175,6 +176,7 @@
 			files = (
 				000000000000000131000001 /* DynamicNotchKit in Frameworks */,
 				000000000000000131000002 /* Sparkle in Frameworks */,
+				000000000000000131000003 /* SwiftTerm in Frameworks */,
 			);
 		};
 		000000000000000230000000 /* Frameworks */ = {
@@ -281,6 +283,7 @@
 			packageProductDependencies = (
 				000000000000000500000001 /* DynamicNotchKit */,
 				000000000000000510000001 /* Sparkle */,
+				000000000000000520000001 /* SwiftTerm */,
 			);
 			productName = Workdeck;
 			productReference = 000000000000000000000120 /* Workdeck.app */;
@@ -427,6 +430,7 @@
 			packageReferences = (
 				000000000000000500000000 /* XCRemoteSwiftPackageReference "DynamicNotchKit" */,
 				000000000000000510000000 /* XCRemoteSwiftPackageReference "Sparkle" */,
+				000000000000000520000000 /* XCRemoteSwiftPackageReference "SwiftTerm" */,
 			);
 			preferredProjectObjectVersion = 90;
 			productRefGroup = 000000000000000000000020 /* Products */;
@@ -941,6 +945,14 @@
 				minimumVersion = 2.10.1;
 			};
 		};
+		000000000000000520000000 /* XCRemoteSwiftPackageReference "SwiftTerm" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/migueldeicaza/SwiftTerm";
+			requirement = {
+				kind = upToNextMinorVersion;
+				minimumVersion = 1.99.6;
+			};
+		};
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -953,6 +965,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 000000000000000510000000 /* XCRemoteSwiftPackageReference "Sparkle" */;
 			productName = Sparkle;
+		};
+		000000000000000520000001 /* SwiftTerm */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 000000000000000520000000 /* XCRemoteSwiftPackageReference "SwiftTerm" */;
+			productName = SwiftTerm;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

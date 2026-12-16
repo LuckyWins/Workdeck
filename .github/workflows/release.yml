@@ -77,7 +77,7 @@ jobs:
       - name: Build and sign
         run: |
           set -euo pipefail
-          xcodebuild archive \
+          xcodebuild archive -skipPackagePluginValidation \
             -scheme Workdeck \
             -configuration Release \
             -destination 'generic/platform=macOS' \

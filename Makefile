@@ -11,12 +11,12 @@ INSTALLED_BIN := $(INSTALL_DIR)/Workdeck.app/Contents/MacOS/Workdeck
 
 ## build: Release build into ./build (signed with the project's development team)
 build:
-	set -o pipefail; xcodebuild -scheme $(SCHEME) -destination 'generic/platform=macOS' -configuration Release \
+	set -o pipefail; xcodebuild -skipPackagePluginValidation -scheme $(SCHEME) -destination 'generic/platform=macOS' -configuration Release \
 		-derivedDataPath $(BUILD_DIR) build 2>&1 | grep -E "error:|warning:|\*\* BUILD" | grep -v appintents
 
 ## test: run the unit test suite
 test:
-	set -o pipefail; xcodebuild -scheme $(SCHEME) -destination '$(DESTINATION)' test 2>&1 \
+	set -o pipefail; xcodebuild -skipPackagePluginValidation -scheme $(SCHEME) -destination '$(DESTINATION)' test 2>&1 \
 		| grep -E "error:|recorded an issue|Test run with|\*\* TEST"
 
 ## install: build, quit the installed Workdeck, copy it to /Applications, and launch it
@@ -53,7 +53,7 @@ release-prep:
 screenshots:
 	@command -v oxipng >/dev/null || { echo "error: make screenshots needs oxipng to compress the notch animations: brew install oxipng"; exit 1; }
 	@mkdir -p $(BUILD_DIR)
-	@set -o pipefail; TEST_RUNNER_WORKDECK_SCREENSHOTS=1 TEST_RUNNER_TZ=Europe/Berlin xcodebuild -scheme $(SCHEME) \
+	@set -o pipefail; TEST_RUNNER_WORKDECK_SCREENSHOTS=1 TEST_RUNNER_TZ=Europe/Berlin xcodebuild -skipPackagePluginValidation -scheme $(SCHEME) \
 		-destination '$(DESTINATION)' test -only-testing:WorkdeckTests/ScreenshotTests 2>&1 \
 		| tee $(BUILD_DIR)/screenshots.log | grep -E "error:|recorded an issue|Test run with|\*\* TEST|^Wrote "
 	@n=$$(grep -c '^Wrote .*docs/media/screenshots/[a-z-]*\.png' $(BUILD_DIR)/screenshots.log); \
