@@ -318,7 +318,7 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR24 | History and selection | Scroll the wheel over a pane with history; drag across text and press ⌘C. | The wheel scrolls the chat's history; the drag selects in the pane and ⌘C copies it. |
 | CR25 | `/clear` and a killed session | Run `/clear` in a pane; then kill its tmux session. | `/clear`: no dimming, no "ended"; the killed session leaves the last screen, not a blank pane. |
 | CR26 | Layouts and rail | Switch 2×2, 1 + 2 and 3×2; narrow the window below about 1130 pt, then widen it. | Each layout shows; the list goes to its rail below about 1130 pt and comes back when widened. |
-| CR27 | Restart | Arrange chats in panes, quit and start Workdeck. | The layout and which chat sits in which pane are kept. |
+| CR27 | Restart | Arrange chats in panes, quit and start Workdeck. | The layout and the pinned panes' chats are kept; automatic panes fill again. |
 | CR28 | Same chat in a Terminal tab | Open a chat that is in a pane also in a Terminal tab. | tmux's `window-size latest`: the other shows cut until typed in. |
 | CR29 | Open, notch and new chats | With the window open use Open, click the chat in the notch and start a new chat in Workdeck's tmux (Chats window, a quick note's ⌘↩); then with the window closed. | Open: each goes into the grid; closed: they open in Terminal as before. |
 | CR30 | Closing the window | Arrange chats in panes, close the window and run `tmux -L workdeck list-clients`; then `tmux -L workdeck list-sessions`; open the window again. | No pane's client is listed and the chats' sessions still run; on reopening, the panes attach again. |
