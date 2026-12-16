@@ -100,6 +100,10 @@ struct ControlRoomGridViewsTests {
             CGRect(x: 0, y: 0, width: 400, height: 300), CGRect(x: 408, y: 0, width: 400, height: 300),
             CGRect(x: 0, y: 308, width: 400, height: 300), CGRect(x: 408, y: 308, width: 400, height: 300),
         ])
+        // 2×1: two full-height columns.
+        #expect(frames(.twoByOne) == [
+            CGRect(x: 0, y: 0, width: 400, height: 608), CGRect(x: 408, y: 0, width: 400, height: 608),
+        ])
         // 1 + 2: pane 1 tall on the left, 2 and 3 stacked on the right.
         #expect(frames(.oneAndTwo) == [
             CGRect(x: 0, y: 0, width: 400, height: 608), CGRect(x: 408, y: 0, width: 400, height: 300),
@@ -608,7 +612,7 @@ struct ControlRoomGridViewsTests {
     /// The list (0): a chat on screen carries its pane's number at the end of its row; no row is dimmed for being off
     /// screen (spec §7: 0 wins over 2A).
     @Test func theListShowsSlotNumbersOnly() throws {
-        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", nil, nil, nil, "s4"])
+        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", nil, nil, nil, "s4"], pinned: [0, 4])
         func chat(_ id: String, tmux: String?, status: SessionStatus? = .working) -> ControlRoomChat {
             ControlRoomChat(
                 chat: FeedChat(sessionID: id, agent: .claudeCode, project: "api-server", account: nil),
@@ -673,7 +677,7 @@ struct ControlRoomGridViewsTests {
     /// Only the terminal a slot shows now (its session, the pane's latest attach) reports for the slot; a drag tints a
     /// pane when its string would be placed, or, when its string is promised for the drop, when it is a row's.
     @Test func onlyTheSlotsTerminalReportsAndOnlyARowsDragTints() {
-        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["y", "x"])
+        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["y", "x"], pinned: [0, 1])
         #expect(ControlRoomSessionPane.reportCounts(session: "y", attempt: 1, slot: 0, grid: grid, currentAttempt: 1))
         // A terminal replaced by another chat, or one from before the pane attached again.
         #expect(!ControlRoomSessionPane.reportCounts(session: "x", attempt: 1, slot: 0, grid: grid, currentAttempt: 1))

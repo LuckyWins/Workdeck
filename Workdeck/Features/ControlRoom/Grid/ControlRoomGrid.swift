@@ -2,22 +2,25 @@ import Foundation
 
 /// How Control Room's panes are arranged (control room part 2 spec §4).
 nonisolated enum ControlRoomGridLayout: String, CaseIterable, Sendable {
-    case twoByTwo = "2x2"
+    case twoByOne = "2x1"
     case oneAndTwo = "1+2"
+    case twoByTwo = "2x2"
     case threeByTwo = "3x2"
 
     var slotCount: Int {
         switch self {
-        case .twoByTwo: 4
+        case .twoByOne: 2
         case .oneAndTwo: 3
+        case .twoByTwo: 4
         case .threeByTwo: 6
         }
     }
 
     var label: String {
         switch self {
-        case .twoByTwo: "2×2"
+        case .twoByOne: "2×1"
         case .oneAndTwo: "1 + 2"
+        case .twoByTwo: "2×2"
         case .threeByTwo: "3×2"
         }
     }
@@ -30,10 +33,13 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
 
     var layout: ControlRoomGridLayout = .twoByTwo
     private(set) var slots: [String?]
+    /// Slots the user placed a chat in by hand; the others are filled automatically.
+    private(set) var pinned: Set<Int>
 
     /// Pads with empty slots or cuts to six; a name that is empty, or repeats an earlier one, leaves that slot itself empty.
-    init(layout: ControlRoomGridLayout = .twoByTwo, slots: [String?]? = nil) {
+    init(layout: ControlRoomGridLayout = .twoByTwo, slots: [String?]? = nil, pinned: Set<Int> = []) {
         self.layout = layout
+        self.pinned = pinned.filter { (0..<Self.slotLimit).contains($0) }
         var seen = Set<String>()
         let given = (slots ?? []).prefix(Self.slotLimit).map { name -> String? in
             guard let name, !name.isEmpty, seen.insert(name).inserted else { return nil }
@@ -70,13 +76,37 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
         slots[slot] = session
     }
 
+    func isPinned(_ slot: Int) -> Bool {
+        pinned.contains(slot)
+    }
+
+    mutating func setPinned(_ isPinned: Bool, _ slot: Int) {
+        guard slots.indices.contains(slot) else { return }
+        if isPinned { pinned.insert(slot) } else { pinned.remove(slot) }
+    }
+
+    /// The shown slots that are not pinned, in order.
+    var automaticSlots: [Int] {
+        visibleSlots.filter { !pinned.contains($0) }
+    }
+
+    /// Empties every unpinned slot past the layout's count.
+    mutating func forgetHiddenAutomatic() {
+        for slot in slots.indices where slot >= layout.slotCount && !pinned.contains(slot) {
+            slots[slot] = nil
+        }
+    }
+
     mutating func clear(_ slot: Int) {
         guard slots.indices.contains(slot) else { return }
         slots[slot] = nil
     }
 
-    /// Empties every slot, remembered ones too, whose session is not in `alive`.
+    /// Empties every slot, remembered ones too, whose session is not in `alive`, and unpins the slots it empties.
     mutating func keepOnly(_ alive: Set<String>) {
+        for (slot, name) in slots.enumerated() {
+            if let name, !alive.contains(name) { pinned.remove(slot) }
+        }
         slots = slots.map { name in name.flatMap { alive.contains($0) ? $0 : nil } }
     }
 }

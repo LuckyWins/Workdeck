@@ -13,6 +13,60 @@ struct ControlRoomGridTests {
         return grid
     }
 
+    @Test func twoByOneHasTwoSlotsAndComesFirst() {
+        #expect(ControlRoomGridLayout.twoByOne.slotCount == 2)
+        #expect(ControlRoomGridLayout.twoByOne.label == "2×1")
+        #expect(ControlRoomGridLayout.twoByOne.rawValue == "2x1")
+        #expect(ControlRoomGridLayout.allCases == [.twoByOne, .oneAndTwo, .twoByTwo, .threeByTwo])
+        #expect(ControlRoomGrid().layout == .twoByTwo)
+    }
+
+    @Test func pinsBelongToSlotsAndPlacingLeavesThemAlone() {
+        var grid = ControlRoomGrid(layout: .twoByTwo, slots: ["a", "b"], pinned: [0, 9])
+        #expect(grid.pinned == [0])
+        grid.place("b", in: 0)
+        #expect(grid.session(in: 0) == "b" && grid.session(in: 1) == "a")
+        #expect(grid.isPinned(0) && !grid.isPinned(1))
+        #expect(grid.automaticSlots == [1, 2, 3])
+    }
+
+    @Test func keepOnlyUnpinsTheSlotsItEmpties() {
+        var grid = ControlRoomGrid(layout: .twoByTwo, slots: ["a", "gone", nil], pinned: [0, 1, 2])
+        grid.keepOnly(["a"])
+        #expect(grid.session(in: 1) == nil)
+        #expect(grid.pinned == [0, 2])
+    }
+
+    @Test func aSmallerLayoutForgetsHiddenAutomaticPanesOnly() {
+        var grid = ControlRoomGrid(layout: .threeByTwo, slots: ["a", "b", "c", "d", "e", "f"], pinned: [4])
+        grid.layout = .twoByOne
+        grid.forgetHiddenAutomatic()
+        #expect(grid.slots == ["a", "b", nil, nil, "e", nil])
+    }
+
+    @Test func onlyPinnedPanesAreStored() {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        store.save(ControlRoomGrid(layout: .twoByOne, slots: ["a", "b", nil], pinned: [0, 2]))
+        #expect(defaults.stringArray(forKey: "controlRoom.grid.slots") == ["a", "", "", "", "", ""])
+        #expect(defaults.array(forKey: "controlRoom.grid.pinned") as? [Int] == [0, 2])
+        #expect(store.load() == ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0, 2]))
+    }
+
+    @Test func aGridSavedBeforePinsLoadsPinned() {
+        let defaults = makeTestDefaults()
+        defaults.set("2x2", forKey: "controlRoom.grid.layout")
+        defaults.set(["a", "", "b", "", "", ""], forKey: "controlRoom.grid.slots")
+        #expect(ControlRoomGridStore(defaults: defaults).load().pinned == [0, 2])
+    }
+
+    @Test func theChatPanelsStateIsKept() {
+        let store = ControlRoomGridStore(defaults: makeTestDefaults())
+        #expect(store.loadChatPanelHidden() == false)
+        store.saveChatPanelHidden(true)
+        #expect(store.loadChatPanelHidden())
+    }
+
     @Test func layoutsHaveTheirSlotsAndLabels() {
         #expect(ControlRoomGridLayout.twoByTwo.slotCount == 4)
         #expect(ControlRoomGridLayout.oneAndTwo.slotCount == 3)
@@ -101,6 +155,7 @@ struct ControlRoomGridTests {
         #expect(store.load() == ControlRoomGrid())
         var saved = grid(.oneAndTwo, ["a", "b"])
         saved.place("z", in: 5)
+        for slot in [0, 1, 5] { saved.setPinned(true, slot) }
         store.save(saved)
         #expect(ControlRoomGridStore(defaults: defaults).load() == saved)
     }

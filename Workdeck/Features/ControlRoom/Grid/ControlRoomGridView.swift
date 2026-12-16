@@ -293,7 +293,7 @@ struct ControlRoomPaneArrangement: Layout {
     /// Where `slot` sits in `bounds`, slots numbered in reading order.
     static func frame(of slot: Int, layout: ControlRoomGridLayout, in bounds: CGRect) -> CGRect {
         let columns = layout == .threeByTwo ? 3 : 2
-        let rows = 2
+        let rows = layout == .twoByOne ? 1 : 2
         let width = (bounds.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
         let height = (bounds.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
         func cell(column: Int, row: Int, rowSpan: Int = 1) -> CGRect {

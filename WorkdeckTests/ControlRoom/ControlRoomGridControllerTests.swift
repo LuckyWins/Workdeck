@@ -37,7 +37,7 @@ struct ControlRoomGridControllerTests {
     private func stored() -> ControlRoomGrid { ControlRoomGridStore(defaults: defaults).load() }
 
     @Test func goneSessionsLeaveEmptySlotsOnOpening() async {
-        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone", nil, nil])
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone", nil, nil], pinned: [0, 1])
         let (controller, room) = await make(chats: ["s1": .idle], grid: saved)
         #expect(room.hasReadTmux)
         #expect(controller.grid.session(in: 0) == "s1")
@@ -47,7 +47,7 @@ struct ControlRoomGridControllerTests {
     }
 
     @Test func aSessionPlacedDuringTheOpeningSurvivesTheFirstPrune() async {
-        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["old", nil, nil, nil])
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["old", nil, nil, nil], pinned: [0])
         let (controller, room) = await make(chats: ["s1": .idle], grid: saved, open: false)
         room.isOpen = true
         // Placed before the first tmux read lists it: its agent has not reported yet.
@@ -208,7 +208,7 @@ struct ControlRoomGridControllerTests {
 
     @Test func aGridIsNotPrunedWithoutATmuxRead() async {
         fixture.tmux.isAvailable = false
-        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["gone", nil, nil, nil])
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["gone", nil, nil, nil], pinned: [0])
         let (controller, room) = await make(grid: saved, open: false)
         room.isOpen = true
         #expect(controller.grid.session(in: 0) == "gone")
@@ -242,7 +242,7 @@ struct ControlRoomGridControllerTests {
     private func makeOverTmux(_ fake: FakeTmux, folder: URL) -> (ControlRoomGridController, ControlRoomController) {
         fake.panePIDs = ["s1": 100]
         fixture.lists.claude = [ClaudeSession(id: "a", cwd: "/p/Workdeck", status: .idle, since: fixedNow, pid: 100, lastEventAt: fixedNow)]
-        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone"]))
+        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone"], pinned: [0, 1]))
         let room = fixture.makeController(tmux: workdeckTmux(fake, folder: folder))
         let controller = ControlRoomGridController(controlRoom: room, store: ControlRoomGridStore(defaults: defaults), bringForward: {})
         room.onOpenChange = { controller.windowOpenChanged($0) }
@@ -332,7 +332,7 @@ struct ControlRoomGridControllerTests {
     }
 
     @Test func showTreatsAChatInAHiddenSlotAsOffScreen() async {
-        let saved = ControlRoomGrid(layout: .twoByTwo, slots: [nil, "a", "b", nil, "e", nil])
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: [nil, "a", "b", nil, "e", nil], pinned: [1, 2, 4])
         let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "e": .idle], grid: saved)
         #expect(controller.counts.onScreen == 2)
         #expect(controller.show(session: "e", isNew: false))
