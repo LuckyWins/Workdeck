@@ -109,7 +109,7 @@ extension EnvironmentValues {
     /// `nil` in the app.
     @Entry var controlRoomFrame: Date? = nil
     /// Tells the feed that the user opens or closes a row, so it holds still while the row's height moves.
-    @Entry var controlRoomHold = ControlRoomHold {}
+    @Entry var controlRoomHold = ControlRoomHold { _ in }
 }
 
 /// What the user's opening or closing calls before a row's height moves (Show more and Show less, a steps row): the
@@ -117,14 +117,17 @@ extension EnvironmentValues {
 /// stack answering each with another height, until AppKit ended the app (the user, 2026-12-16). Outside a feed,
 /// nothing.
 struct ControlRoomHold {
-    let action: () -> Void
+    /// Takes how far up the content above the row's end moves (`rising`).
+    let action: (CGFloat) -> Void
 
-    init(_ action: @escaping () -> Void) {
+    init(_ action: @escaping (CGFloat) -> Void) {
         self.action = action
     }
 
-    func callAsFunction() {
-        action()
+    /// The row is about to open or close; closing, its end is about to move `rising` points up, which the feed scrolls
+    /// along, so the row's end stays where it was clicked.
+    func callAsFunction(rising: CGFloat = 0) {
+        action(rising)
     }
 }
 

@@ -429,7 +429,7 @@ struct ControlRoomFeedView: View {
             .scrollTargetLayout()
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, 14)
-            .environment(\.controlRoomHold, ControlRoomHold { hold() })
+            .environment(\.controlRoomHold, ControlRoomHold { hold(rising: $0) })
         }
         // A long feed opens on its newest; a short one starts at the top, like a page.
         .defaultScrollAnchor(.top, for: .alignment)
@@ -449,14 +449,12 @@ struct ControlRoomFeedView: View {
             let scrolls = scroll.follow.take(new)
             publish(scroll)
             if scrolls {
-                let animation = scroll.showsNewestUntil.flatMap { Date() < $0 ? ControlRoomMotion(reduceMotion: reduceMotion).scroll : nil }
-                // After this layout pass rather than in it: a scroll here lays the feed out again at once, and while a
-                // row's height still moves (Show more opening long words) the lazy stack can answer with growth again,
-                // pass after pass, until AppKit ends the app (the user, 2026-12-16).
-                Task {
-                    withAnimation(animation) {
+                if let until = scroll.showsNewestUntil, Date() < until {
+                    withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
                         position.scrollTo(edge: .bottom)
                     }
+                } else {
+                    position.scrollTo(edge: .bottom)
                 }
             }
         }
@@ -500,8 +498,13 @@ struct ControlRoomFeedView: View {
     }
 
     /// A row's height is about to move (`ControlRoomHold`): no scroll until it is done, then the following as before.
-    private func hold() {
+    /// A row closing at once scrolls up by as much as its end rises, so Show more comes where Show less was clicked; on
+    /// the bottom the scroll view does the same by itself.
+    private func hold(rising: CGFloat) {
         let scroll = scrollStorage()
+        if rising > 0 {
+            position.scrollTo(y: max(0, scroll.follow.edges.offset - rising))
+        }
         scroll.follow.hold()
         scroll.holds += 1
         let hold = scroll.holds

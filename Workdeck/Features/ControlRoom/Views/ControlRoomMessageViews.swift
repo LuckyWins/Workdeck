@@ -64,9 +64,9 @@ struct ControlRoomWordsText: View {
 }
 
 /// The words with "Show more" when they are longer than the cut: an agent's words, a prompt in the blue bubble, or a
-/// waiting command. Opening and closing animate the height (the user, 2026-12-16: the block jumped): the whole text is
-/// laid out from the start of opening to the end of closing and drawn clipped to a height going between the two
-/// measures, so the cut's ellipsis comes back only once closed. Words longer than the measures take open at once.
+/// waiting command. Opening animates the height (the user, 2026-12-16: the block jumped): the whole text is laid out
+/// and drawn clipped to a height going from the cut's measure to the whole's. Words longer than the measures take open
+/// at once. Closing is at once, with the feed scrolled so Show more comes where Show less was.
 struct ControlRoomWords: View {
     enum Look {
         /// An agent's words: Markdown as plain text, a link to show more.
@@ -90,8 +90,10 @@ struct ControlRoomWords: View {
 
     /// Open, or opening.
     @State private var isExpanded = false
-    /// The whole text is laid out: from the start of opening to the end of closing.
+    /// The whole text is laid out: from the start of opening until closed.
     @State private var showsAll = false
+    /// How tall the text shows, kept where a change does not draw the words again: what closing takes away.
+    @State private var shown = ControlRoomWordsHeight()
     @State private var collapsedHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -113,6 +115,7 @@ struct ControlRoomWords: View {
             text(texts.shown, isExpanded: showsAll)
                 .frame(height: isCut && isMeasuredWhole ? (isExpanded ? fullHeight : collapsedHeight) : nil, alignment: .top)
                 .clipped()
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [shown] in shown.height = $0 }
                 .textSelection(.enabled)
                 // Both heights are measured hidden, so "Show less" stays while the words are open.
                 .background {
@@ -181,19 +184,18 @@ struct ControlRoomWords: View {
     }
 
     private func toggleExpansion() {
+        if isExpanded {
+            // At once: animated, the rows coming into view above were made only as the height went, and showed blank
+            // or over one another (the user, 2026-12-16).
+            hold(rising: max(0, shown.height - collapsedHeight))
+            isExpanded = false
+            showsAll = false
+            return
+        }
         hold()
         if reduceMotion {
-            isExpanded.toggle()
-            showsAll = isExpanded
-        } else if isExpanded {
-            withAnimation(Self.animation) {
-                isExpanded = false
-            } completion: {
-                // Not opened again meanwhile.
-                if !isExpanded {
-                    showsAll = false
-                }
-            }
+            isExpanded = true
+            showsAll = true
         } else {
             showsAll = true
             withAnimation(Self.animation) {
@@ -205,6 +207,11 @@ struct ControlRoomWords: View {
     private func measured(_ view: some View, _ action: @escaping (CGFloat) -> Void) -> some View {
         view.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { action($0) }
     }
+}
+
+/// Where `ControlRoomWords` keeps how tall its text shows: a reference, so a change draws nothing again.
+final class ControlRoomWordsHeight {
+    var height: CGFloat = 0
 }
 
 /// "You" on the user's side: the prompt that started the turn, white on blue as in Messages, cut like the agent's
