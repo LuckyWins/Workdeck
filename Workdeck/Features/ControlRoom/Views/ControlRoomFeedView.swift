@@ -293,9 +293,10 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
         self = ControlRoomScrollFollow()
     }
 
-    /// The user asked for the newest (`↓ N new`, spec §12.8): growth is followed again while the view scrolls down.
+    /// The user asked for the newest (`↓ N new`, spec §12.8): growth is followed again while the view scrolls down. A
+    /// hold stays: the row's height still moves, and following its growth then is what ended the app; the feed's own
+    /// scroll down runs anyway, and the hold's `release()` follows from where it lands.
     mutating func resume() {
-        isHeld = false
         isFollowing = true
         growthWaits = false
     }
@@ -360,13 +361,14 @@ struct ControlRoomFeedView: View {
 
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
-        // Every pass, also over a placeholder, so a feed that was empty knows what it showed first.
+        // Every pass, also over a placeholder, so a feed that was empty knows what it showed first. During a hold the
+        // feed is not known to follow: what arrives counts as new below until the hold's end says it does.
         let _ = arrivals.state.take(
             controller.items.map(\.id),
             feed: ControlRoomArrivals.Feed(
                 isOpen: controller.isOpen, isLoading: controller.isLoading, filter: controller.filter, shownDays: controller.shownDays
             ),
-            isFollowing: scroll?.follow.isFollowing ?? true,
+            isFollowing: scroll.map { $0.follow.isFollowing && !$0.follow.isHeld } ?? true,
             now: Date()
         )
         Group {
@@ -484,12 +486,12 @@ struct ControlRoomFeedView: View {
         }
     }
 
-    /// `↓ N new`: follow the bottom again and scroll down to it; the capsule fades out.
+    /// `↓ N new`: follow the bottom again and scroll down to it; the capsule fades out. A hold under way stays, and its
+    /// release still comes.
     private func showNewest() {
         arrivals.state.showNewest()
         let scroll = scrollStorage()
         scroll.follow.resume()
-        scroll.holds += 1
         scroll.showsNewestUntil = Date().addingTimeInterval(ControlRoomFeedScroll.showNewestDuration)
         publish(scroll)
         withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
@@ -499,11 +501,12 @@ struct ControlRoomFeedView: View {
 
     /// A row's height is about to move (`ControlRoomHold`): no scroll until it is done, then the following as before.
     /// A row closing at once scrolls up by as much as its end rises, so Show more comes where Show less was clicked; on
-    /// the bottom the scroll view does the same by itself.
+    /// the bottom the scroll view does the same by itself. Not clamped: under the header the content's top may be a
+    /// negative offset, and the scroll view clamps by itself.
     private func hold(rising: CGFloat) {
         let scroll = scrollStorage()
         if rising > 0 {
-            position.scrollTo(y: max(0, scroll.follow.edges.offset - rising))
+            position.scrollTo(y: scroll.follow.edges.offset - rising)
         }
         scroll.follow.hold()
         scroll.holds += 1
@@ -512,6 +515,10 @@ struct ControlRoomFeedView: View {
             try? await Task.sleep(for: ControlRoomFeedScroll.holdDuration)
             guard scroll.holds == hold else { return }
             scroll.follow.release()
+            // Following again, what arrived during the hold is not new below (`publish` says so only when it flips).
+            if scroll.follow.isFollowing {
+                arrivals.state.caughtUp()
+            }
             publish(scroll)
         }
     }

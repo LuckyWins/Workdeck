@@ -424,11 +424,23 @@ struct ControlRoomViewsTests {
         follow.release()
         #expect(!follow.isFollowing)
         #expect(!scrolls(view(at: 200, height: 1500)))
-        // A hold that `↓ N new` comes during ends with it.
+        // `↓ N new` during a hold leaves it: the row's height still moves, so no scroll follows until it ends.
         follow.hold()
         follow.resume()
+        #expect(follow.isHeld)
+        #expect(!scrolls(view(at: 200, height: 1600)))
+        // The feed's own scroll down landed on the bottom meanwhile, and the row grew on: still held.
+        #expect(!scrolls(view(at: 1000, height: 1700, bottom: true, end: false)))
+        // Done on the bottom: following again.
+        follow.release()
         #expect(follow.isFollowing && !follow.isHeld)
-        #expect(scrolls(view(at: 200, height: 1600)))
+        #expect(scrolls(view(at: 1000, height: 1800)))
+        // Done off the bottom (the scroll down had not reached it): not following, as after a scroll of the user's.
+        follow.hold()
+        follow.resume()
+        #expect(!scrolls(view(at: 600, height: 2000)))
+        follow.release()
+        #expect(!follow.isFollowing)
     }
 
     @Test func scrollFramesReachTheBodyOnlyAtTheTop() {
