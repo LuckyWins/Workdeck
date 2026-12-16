@@ -146,7 +146,8 @@ struct NotchPresenterTests {
         // Every alert expands with its text again, and its ring or dot flash still plays once the alert closes.
         var targetsWhileFlashing: [NotchTarget] = []
         let alerts: [LimitsAlert] = [.sessionFinished(project: "a", worked: 60), .threshold(window(.fiveHour, 81), threshold: 80), .reset([.sevenDay])]
-        let (presenter, _) = makePresenter()
+        // A flash long enough that a poll slowed by a loaded Mac still sees it.
+        let (presenter, _) = makePresenter(flashDuration: .milliseconds(400))
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.flash(alerts)
@@ -205,7 +206,8 @@ struct NotchPresenterTests {
     @Test(.timeLimit(.minutes(1)))
     func theNeedsYouBlinkPlaysOnTheCompactNotch() async {
         var targetsWhileFlashing: [NotchTarget] = []
-        let (presenter, _) = makePresenter()
+        // A flash long enough that a poll slowed by a loaded Mac still sees it.
+        let (presenter, _) = makePresenter(flashDuration: .milliseconds(400))
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.flash([.sessionNeedsYou(project: "vitastir")])

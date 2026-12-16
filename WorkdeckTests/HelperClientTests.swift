@@ -22,7 +22,9 @@ final class StubHelper: NSObject, Workdeck.HelperProtocol, NSXPCListenerDelegate
         listener.resume()
     }
 
-    @MainActor func makeClient(timeout: TimeInterval = 5, terminationTimeout: TimeInterval = 2) -> HelperClient {
+    /// The waits are long unless a test is about them: an answer ends them at once, and a run that loads the Mac had
+    /// replies take over 5 s.
+    @MainActor func makeClient(timeout: TimeInterval = 30, terminationTimeout: TimeInterval = 30) -> HelperClient {
         let endpoint = listener.endpoint
         return HelperClient(timeout: timeout, terminationTimeout: terminationTimeout) {
             NSXPCConnection(listenerEndpoint: endpoint)

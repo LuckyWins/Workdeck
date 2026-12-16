@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import Synchronization
 import Testing
 @testable import Workdeck
 
@@ -27,18 +28,49 @@ private nonisolated enum TestClient {
         var closedAt: ContinuousClock.Instant
     }
 
+    /// Set once the server's answer has begun to arrive.
+    final class Arriving: Sendable {
+        private let value = Mutex(false)
+
+        var hasBegun: Bool {
+            value.withLock { $0 }
+        }
+
+        func begin() {
+            value.withLock { $0 = true }
+        }
+
+        /// Whether the answer began to arrive within `limit`.
+        func wait(upTo limit: Duration = .seconds(10)) async -> Bool {
+            let deadline = ContinuousClock.now + limit
+            while !hasBegun, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            return hasBegun
+        }
+    }
+
     /// `endWriting` shuts the client's sending side after the request, as a client that sends no more would.
     static func exchange(_ socketURL: URL, _ request: String?, endWriting: Bool = false) async -> Outcome {
-        await Task.detached {
+        await onOwnThread {
             run(socketURL.path(percentEncoded: false), request.map { Data($0.utf8) }, endWriting: endWriting)
-        }.value
+        }
     }
 
     /// Sends `request`, then reads nothing: every 50 ms it writes one more space, which fails once the server has
     /// closed the connection. `connectedAt` is when the request was sent, `closedAt` when the server's close was
-    /// seen; `data` is what had arrived by then. Gives up after 12 s.
-    static func sendWithoutReading(_ socketURL: URL, _ request: String) async -> Outcome {
-        await Task.detached { stall(socketURL.path(percentEncoded: false), Data(request.utf8)) }.value
+    /// seen; `data` is what had arrived by then; `arriving` begins when the first byte of the answer is there. Gives up
+    /// after 12 s.
+    static func sendWithoutReading(_ socketURL: URL, _ request: String, arriving: Arriving = Arriving()) async -> Outcome {
+        await onOwnThread { stall(socketURL.path(percentEncoded: false), Data(request.utf8), arriving: arriving) }
+    }
+
+    /// Blocking socket work on a thread of its own: the cooperative pool has a thread per core, and in a full run
+    /// blocked ones held a client back past the test's waits, so a server was stopped before its client connected.
+    private static func onOwnThread<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            Thread { continuation.resume(returning: work()) }.start()
+        }
     }
 
     private static func run(_ path: String, _ request: Data?, endWriting: Bool) -> Outcome {
@@ -58,7 +90,7 @@ private nonisolated enum TestClient {
         return Outcome(connected: true, connectedAt: connectedAt, data: data, closed: closed, closedAt: .now)
     }
 
-    private static func stall(_ path: String, _ request: Data) -> Outcome {
+    private static func stall(_ path: String, _ request: Data, arriving: Arriving) -> Outcome {
         let descriptor = connected(to: path)
         defer { if descriptor >= 0 { close(descriptor) } }
         guard descriptor >= 0 else {
@@ -68,6 +100,10 @@ private nonisolated enum TestClient {
         let sentAt = ContinuousClock.now
         var closed = false
         while !closed, ContinuousClock.now - sentAt < .seconds(12) {
+            var first: UInt8 = 0
+            if !arriving.hasBegun, recv(descriptor, &first, 1, MSG_PEEK | MSG_DONTWAIT) > 0 {
+                arriving.begin()
+            }
             var space = UInt8(ascii: " ")
             if write(descriptor, &space, 1) < 0, errno == EPIPE || errno == ECONNRESET {
                 closed = true
@@ -309,8 +345,9 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux")) }
-        try await Task.sleep(for: .milliseconds(500))
+        let arriving = TestClient.Arriving()
+        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux"), arriving: arriving) }
+        #expect(await arriving.wait(), "the answer did not begin to arrive")
         let served = await TestClient.exchange(socketURL, line("lid-status"))
         let stuck = await stuckClient.value
 
@@ -334,8 +371,10 @@ struct AppLinkServerTests {
             verifier: FakePeerVerifier(trusted: true))
         try server.start()
 
-        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux")) }
-        try await Task.sleep(for: .milliseconds(500))
+        let arriving = TestClient.Arriving()
+        let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux"), arriving: arriving) }
+        // Stopped while the answer is being written, not before the client connected.
+        #expect(await arriving.wait(), "the answer did not begin to arrive")
         server.stop()
         let stuck = await stuckClient.value
 

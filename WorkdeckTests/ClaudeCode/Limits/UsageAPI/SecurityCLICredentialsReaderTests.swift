@@ -105,7 +105,9 @@ struct SystemProcessRunnerTests {
 
     @Test(.timeLimit(.minutes(1)))
     func readsOutputLargerThanThePipeBuffer() {
-        let result = SystemProcessRunner().run(URL(filePath: "/usr/bin/head"), arguments: ["-c", "200000", "/dev/zero"], timeout: 5)
+        // The run's own limit is generous, so a loaded Mac does not cut it off; the wait for the end of the output
+        // after exit stays the runner's 5 s at most.
+        let result = SystemProcessRunner().run(URL(filePath: "/usr/bin/head"), arguments: ["-c", "200000", "/dev/zero"], timeout: 30)
         #expect(!result.timedOut)
         #expect(result.exitCode == 0)
         #expect(result.stdout.count == 200_000)
