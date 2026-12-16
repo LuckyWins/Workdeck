@@ -323,9 +323,7 @@ struct ControlRoomEmptyPane: View {
             }
             .modifier(ControlRoomPaneHeaderBar())
             .onHover { isHovering = $0 }
-            .accessibilityAction(named: isPinned ? "" : ControlRoomText.pinLabel(isPinned: false, number: slot + 1)) {
-                if !isPinned { onTogglePin() }
-            }
+            .modifier(ControlRoomPinAction(number: slot + 1, isPinned: isPinned, action: onTogglePin))
             VStack(spacing: 10) {
                 switch content {
                 case .empty:
@@ -439,9 +437,7 @@ struct ControlRoomPaneHeader: View {
         }
         .modifier(ControlRoomPaneHeaderBar())
         .onHover { isHovering = $0 }
-        .accessibilityAction(named: isPinned ? "" : ControlRoomText.pinLabel(isPinned: false, number: look.number)) {
-            if !isPinned { onTogglePin() }
-        }
+        .modifier(ControlRoomPinAction(number: look.number, isPinned: isPinned, action: onTogglePin))
     }
 }
 
@@ -460,6 +456,12 @@ struct ControlRoomPinButton: View {
         isPinned || isHovering
     }
 
+    /// The VoiceOver action that pins an automatic pane (its pin is not in the header until hovered): its name, and
+    /// none for a pinned pane, whose visible button unpins.
+    static func voiceOverActionName(isPinned: Bool, number: Int) -> String? {
+        isPinned ? nil : ControlRoomText.pinLabel(isPinned: false, number: number)
+    }
+
     static func symbol(isPinned: Bool) -> String {
         isPinned ? "pin.fill" : "pin"
     }
@@ -475,6 +477,22 @@ struct ControlRoomPinButton: View {
         .buttonStyle(.borderless)
         .help(ControlRoomText.pinHelp(isPinned: isPinned))
         .accessibilityLabel(ControlRoomText.pinLabel(isPinned: isPinned, number: number))
+    }
+}
+
+/// Adds `ControlRoomPinButton.voiceOverActionName`'s action to an automatic pane's header only.
+private struct ControlRoomPinAction: ViewModifier {
+    let number: Int
+    let isPinned: Bool
+    let action: () -> Void
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if let name = ControlRoomPinButton.voiceOverActionName(isPinned: isPinned, number: number) {
+            content.accessibilityAction(named: name, action)
+        } else {
+            content
+        }
     }
 }
 

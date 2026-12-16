@@ -187,6 +187,8 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomPinButton.isInLayout(isPinned: true, isHovering: true))
         #expect(ControlRoomPinButton.isInLayout(isPinned: false, isHovering: true))
         #expect(!ControlRoomPinButton.isInLayout(isPinned: false, isHovering: false))
+        #expect(ControlRoomPinButton.voiceOverActionName(isPinned: false, number: 4) == "Pin pane 4")
+        #expect(ControlRoomPinButton.voiceOverActionName(isPinned: true, number: 4) == nil)
         #expect(ControlRoomPinButton.symbol(isPinned: true) == "pin.fill")
         #expect(ControlRoomPinButton.symbol(isPinned: false) == "pin")
     }
