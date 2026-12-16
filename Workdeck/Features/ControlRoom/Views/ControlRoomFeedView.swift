@@ -216,6 +216,8 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     /// The user's scroll under way has moved the view: within the bottom's slack it may be holding the view a few
     /// points above the end, so growth there waits too. Cleared when a scroll of theirs begins and when it ends.
     private(set) var userScrollMoved = false
+    /// A row's height moves (`hold()`): the view does not scroll until `release()`.
+    private(set) var isHeld = false
 
     /// The top edge is in view: what the feed's body reads to load earlier days. It changes only when the top comes
     /// into view or leaves it, never on a frame of a scroll in between.
@@ -231,6 +233,7 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     /// Takes the scroll view's new geometry; `true` when the view is to scroll to its bottom.
     mutating func take(_ new: ControlRoomScrollEdges) -> Bool {
         defer { edges = new }
+        guard !isHeld else { return false }
         if new.offset != edges.offset {
             // A scroll of the user's that is under way may be what moved the view.
             growthWaits = isUserScrolling
@@ -272,6 +275,19 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
         }
     }
 
+    /// A row's height is about to move: no scroll until it is done. The scroll view keeps a view resting on the bottom
+    /// there by itself meanwhile.
+    mutating func hold() {
+        isHeld = true
+    }
+
+    /// The row is done: the feed follows again when the view is on the bottom, as after a scroll of the user's.
+    mutating func release() {
+        guard isHeld else { return }
+        isHeld = false
+        isFollowing = edges.bottom
+    }
+
     /// The feed jumps to its bottom (another chat or filter): what was measured before is another feed's.
     mutating func jumpToBottom() {
         self = ControlRoomScrollFollow()
@@ -279,6 +295,7 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
 
     /// The user asked for the newest (`↓ N new`, spec §12.8): growth is followed again while the view scrolls down.
     mutating func resume() {
+        isHeld = false
         isFollowing = true
         growthWaits = false
     }
@@ -316,7 +333,11 @@ final class ControlRoomFeedScroll {
     var showsNewestUntil: Date?
 
     /// How long the scroll down from `↓ N new` is taken to run, with some slack.
-    static let showNewestDuration: TimeInterval = 0.6
+    static let showNewestDuration: TimeInterval = ControlRoomMotion.scrollDuration + 0.3
+    /// Counts the holds (`ControlRoomScrollFollow.hold()`), so only the latest one's end releases the feed.
+    var holds = 0
+    /// How long a hold lasts: a row's height moving, with some slack.
+    static let holdDuration: Duration = .seconds(ControlRoomMotion.changeDuration + 0.25)
 }
 
 /// The feed (spec §5): Everyone's messages or one chat's, oldest at the top. A long feed opens on the bottom; the feed
@@ -369,6 +390,7 @@ struct ControlRoomFeedView: View {
             let scroll = scrollStorage()
             scroll.follow.jumpToBottom()
             scroll.earlier = ControlRoomEarlierDays()
+            scroll.holds += 1
             publish(scroll)
             position.scrollTo(edge: .bottom)
         }
@@ -407,6 +429,7 @@ struct ControlRoomFeedView: View {
             .scrollTargetLayout()
             .padding(.horizontal, Self.horizontalPadding)
             .padding(.vertical, 14)
+            .environment(\.controlRoomHold, ControlRoomHold { hold() })
         }
         // A long feed opens on its newest; a short one starts at the top, like a page.
         .defaultScrollAnchor(.top, for: .alignment)
@@ -426,12 +449,14 @@ struct ControlRoomFeedView: View {
             let scrolls = scroll.follow.take(new)
             publish(scroll)
             if scrolls {
-                if let until = scroll.showsNewestUntil, Date() < until {
-                    withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
+                let animation = scroll.showsNewestUntil.flatMap { Date() < $0 ? ControlRoomMotion(reduceMotion: reduceMotion).scroll : nil }
+                // After this layout pass rather than in it: a scroll here lays the feed out again at once, and while a
+                // row's height still moves (Show more opening long words) the lazy stack can answer with growth again,
+                // pass after pass, until AppKit ends the app (the user, 2026-12-16).
+                Task {
+                    withAnimation(animation) {
                         position.scrollTo(edge: .bottom)
                     }
-                } else {
-                    position.scrollTo(edge: .bottom)
                 }
             }
         }
@@ -466,10 +491,25 @@ struct ControlRoomFeedView: View {
         arrivals.state.showNewest()
         let scroll = scrollStorage()
         scroll.follow.resume()
+        scroll.holds += 1
         scroll.showsNewestUntil = Date().addingTimeInterval(ControlRoomFeedScroll.showNewestDuration)
         publish(scroll)
         withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
             position.scrollTo(edge: .bottom)
+        }
+    }
+
+    /// A row's height is about to move (`ControlRoomHold`): no scroll until it is done, then the following as before.
+    private func hold() {
+        let scroll = scrollStorage()
+        scroll.follow.hold()
+        scroll.holds += 1
+        let hold = scroll.holds
+        Task {
+            try? await Task.sleep(for: ControlRoomFeedScroll.holdDuration)
+            guard scroll.holds == hold else { return }
+            scroll.follow.release()
+            publish(scroll)
         }
     }
 

@@ -95,8 +95,9 @@ struct ControlRoomWords: View {
     @State private var collapsedHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlRoomHold) private var hold
 
-    static let animation = Animation.easeInOut(duration: 0.25)
+    static let animation = Animation.easeInOut(duration: ControlRoomMotion.changeDuration)
 
     init(text: String, look: Look = .words) {
         plain = Self.shown(text, look: look)
@@ -180,6 +181,7 @@ struct ControlRoomWords: View {
     }
 
     private func toggleExpansion() {
+        hold()
         if reduceMotion {
             isExpanded.toggle()
             showsAll = isExpanded
@@ -569,6 +571,7 @@ struct ControlRoomStepsRow: View {
 
     @State private var isExpanded: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlRoomHold) private var hold
 
     /// Between the group's row and each listed step.
     static let rowSpacing: CGFloat = 4
@@ -583,6 +586,7 @@ struct ControlRoomStepsRow: View {
         if steps.count > 1 {
             VStack(alignment: .leading, spacing: Self.rowSpacing) {
                 Button {
+                    hold()
                     // The steps fade in as the row opens, as Show more opens words (the user, 2026-12-16).
                     withAnimation(reduceMotion ? nil : ControlRoomWords.animation) {
                         isExpanded.toggle()

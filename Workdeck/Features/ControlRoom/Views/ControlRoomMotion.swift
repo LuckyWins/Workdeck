@@ -24,6 +24,8 @@ nonisolated struct ControlRoomMotion: Equatable, Sendable {
     static let arrivalDuration: TimeInterval = 0.25
     /// A change in place: a count rolling, a tag cross-fading, capsules dimming, a row moving in the list.
     static let changeDuration: TimeInterval = 0.25
+    /// The scroll down to the newest: a little slower than a change (the user, 2026-12-16).
+    static let scrollDuration: TimeInterval = 0.45
     /// A new "needs you" border's glow settles over this.
     static let glowDuration: TimeInterval = 1.2
     /// A running step's symbol and the working dots pulse once per this, as the notch's working dot does.
@@ -64,7 +66,7 @@ nonisolated struct ControlRoomMotion: Equatable, Sendable {
 
     /// The scroll down to the newest after a click on `↓ N new`; `nil`: a jump.
     var scroll: Animation? {
-        reduceMotion ? nil : .smooth(duration: 0.3)
+        reduceMotion ? nil : .smooth(duration: Self.scrollDuration)
     }
 
     /// How the ring of a chat in `status` moves (`nil`: ended).
@@ -106,6 +108,24 @@ extension EnvironmentValues {
     /// Draws Control Room's clocked parts as they are at this instant instead of on a clock: for still frames of them.
     /// `nil` in the app.
     @Entry var controlRoomFrame: Date? = nil
+    /// Tells the feed that the user opens or closes a row, so it holds still while the row's height moves.
+    @Entry var controlRoomHold = ControlRoomHold {}
+}
+
+/// What the user's opening or closing calls before a row's height moves (Show more and Show less, a steps row): the
+/// feed does not scroll while it moves. A scroll to the bottom then could lay the feed out again and again, the lazy
+/// stack answering each with another height, until AppKit ended the app (the user, 2026-12-16). Outside a feed,
+/// nothing.
+struct ControlRoomHold {
+    let action: () -> Void
+
+    init(_ action: @escaping () -> Void) {
+        self.action = action
+    }
+
+    func callAsFunction() {
+        action()
+    }
 }
 
 /// Draws `content` on each frame while `runs` (a `TimelineView`, which lives only in the window's views, so nothing

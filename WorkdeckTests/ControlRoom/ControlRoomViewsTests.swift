@@ -392,6 +392,45 @@ struct ControlRoomViewsTests {
         #expect(follow.isFollowing)
     }
 
+    /// Show more on long words at the bottom crashed the app (the user, 2026-12-16): a scroll to the bottom while the
+    /// words' height moved, the lazy stack answering each with another height.
+    @Test func aRowMovingHoldsTheFeedStill() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        follow.hold()
+        // The words grow and the lazy stack's heights come and go: no scroll after any of them.
+        #expect(!scrolls(view(at: 200, height: 900, bottom: true, end: false)))
+        #expect(!scrolls(view(at: 200, height: 800, bottom: true)))
+        #expect(!scrolls(view(at: 300, height: 1400, bottom: true, end: false)))
+        // Done, the view still on the bottom (the scroll view kept it there): following again.
+        _ = follow.take(view(at: 600, height: 1400, bottom: true))
+        follow.release()
+        #expect(follow.isFollowing)
+        #expect(scrolls(view(at: 600, height: 1500)))
+    }
+
+    @Test func aRowThatLeftTheBottomBelowStopsTheFollowing() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        follow.hold()
+        // The words opened down from where they were read: the bottom is below the view now, as if scrolled up.
+        #expect(!scrolls(view(at: 200, height: 1400)))
+        follow.release()
+        #expect(!follow.isFollowing)
+        #expect(!scrolls(view(at: 200, height: 1500)))
+        // A hold that `↓ N new` comes during ends with it.
+        follow.hold()
+        follow.resume()
+        #expect(follow.isFollowing && !follow.isHeld)
+        #expect(scrolls(view(at: 200, height: 1600)))
+    }
+
     @Test func scrollFramesReachTheBodyOnlyAtTheTop() {
         var follow = ControlRoomScrollFollow()
         _ = follow.take(view(at: 1200, height: 2000, bottom: true))
