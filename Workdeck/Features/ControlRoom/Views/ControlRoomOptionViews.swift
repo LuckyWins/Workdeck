@@ -72,16 +72,17 @@ struct ControlRoomOptionCapsule: View {
         .foregroundStyle(foreground)
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
+        // Circular ends: a continuous capsule's border, inset by half its width, parts from its fill at the ends.
         .background {
             if option.isChosen {
-                Capsule()
+                Capsule(style: .circular)
                     .fill(Color.orange.opacity(0.18))
-                Capsule()
+                Capsule(style: .circular)
                     .strokeBorder(Color.orange.opacity(0.5), lineWidth: 1)
             } else {
-                Capsule()
+                Capsule(style: .circular)
                     .fill(.quaternary.opacity(answered ? 0.4 : 0.7))
-                Capsule()
+                Capsule(style: .circular)
                     .strokeBorder(Color.primary.opacity(answered ? 0.08 : 0.16), lineWidth: 1)
             }
         }
@@ -114,9 +115,9 @@ struct ControlRoomAnswerCapsule: View {
         .padding(.horizontal, 9)
         .padding(.vertical, 3)
         .background {
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .circular)
                 .fill(Color.orange.opacity(0.18))
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .circular)
                 .strokeBorder(Color.orange.opacity(0.5), lineWidth: 1)
         }
     }
