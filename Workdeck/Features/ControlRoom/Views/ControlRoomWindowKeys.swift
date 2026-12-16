@@ -91,16 +91,20 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         }
 
         /// The monitor's handler: `nil` when `event` is one of the window's shortcuts in this view's window and was
-        /// taken, else `event`, which goes on to the first responder.
+        /// taken, else `event`, which goes on to the first responder. A held shortcut acts once: its auto-repeats are
+        /// taken without acting (no zoom toggling over and over, no Meta for the agent).
         func take(_ event: NSEvent) -> NSEvent? {
             guard event.type == .keyDown, let window, event.window === window,
                   let key = ControlRoomWindowKey.matching(
                       keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                       modifiers: event.modifierFlags
                   ),
-                  let onKey, onKey(key)
+                  let onKey
             else { return event }
-            return nil
+            if event.isARepeat {
+                return nil
+            }
+            return onKey(key) ? nil : event
         }
 
         private func startMonitoring() {

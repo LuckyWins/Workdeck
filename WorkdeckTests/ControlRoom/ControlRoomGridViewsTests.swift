@@ -1176,6 +1176,51 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// A held ⌥Z, ⌥N or ⌥1 acts once: its auto-repeats are taken without acting, and none reaches the pane as Meta.
+    @Test func aHeldWindowKeyActsOnce() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        // Both wait for you, so ⌥N has somewhere to go each time.
+        for index in fixture.lists.claude.indices where fixture.lists.claude[index].id == "review" {
+            fixture.lists.claude[index].status = .waiting
+        }
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.echoingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            let migrate = try #require(Self.terminal(in: window, slot: 1, grid: grid))
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            for terminal in [review, migrate] {
+                await Self.expectSoon("a pane's client did not start") { Self.screen(of: terminal).contains("ready") }
+            }
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            #expect(grid.zoomedSlot == 0)
+            for _ in 0..<3 {
+                Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), isARepeat: true, in: window)
+                #expect(grid.zoomedSlot == 0, "a held ⌥Z toggled the zoom")
+            }
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            #expect(grid.zoomedSlot == nil)
+            Self.press("n", characters: "", modifiers: .option, keyCode: UInt16(kVK_ANSI_N), in: window)
+            await Self.expectSoon { grid.keyboardSlot == 1 && grid.focusRequest == nil }
+            Self.press("n", characters: "", modifiers: .option, keyCode: UInt16(kVK_ANSI_N), isARepeat: true, in: window)
+            #expect(grid.focusRequest == nil, "a held ⌥N went on to the next pane")
+            Self.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), isARepeat: true, in: window)
+            #expect(grid.focusRequest == nil, "a held ⌥1 moved the keyboard")
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(grid.keyboardSlot == 1)
+            for terminal in [review, migrate] {
+                #expect(!Self.screen(of: terminal).contains("<"), "a held window key reached a pane")
+            }
+        }
+    }
+
     /// An ⌥ key that is not the window's still reaches the pane with the keyboard, as Meta (ESC first).
     @Test func otherOptionKeysReachThePaneAsMeta() async throws {
         let fixture = ControlRoomFixture()
@@ -1625,14 +1670,16 @@ struct ControlRoomGridViewsTests {
     /// A key as AppKit hands it on: the app's local key monitors first (each window's `ControlRoomWindowKeys` while it
     /// monitors, as AppKit calls them before dispatching the event); then a key with ⌘ or ⌃ is offered to the window's
     /// key equivalents; any other (⌥ alone, plain keys) goes straight to the first responder. `characters` is what the
-    /// key types with its modifiers on a US layout (⌥1 types "¡", ⌥N is a dead key and types nothing).
+    /// key types with its modifiers on a US layout (⌥1 types "¡", ⌥N is a dead key and types nothing). `isARepeat`: the
+    /// key is held, and this is its auto-repeat.
     static func press(
-        _ key: String, characters: String, modifiers: NSEvent.ModifierFlags, keyCode: UInt16, in window: NSWindow
+        _ key: String, characters: String, modifiers: NSEvent.ModifierFlags, keyCode: UInt16, isARepeat: Bool = false,
+        in window: NSWindow
     ) {
         guard let event = NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: ProcessInfo.processInfo.systemUptime,
             windowNumber: window.windowNumber, context: nil, characters: characters, charactersIgnoringModifiers: key,
-            isARepeat: false, keyCode: keyCode
+            isARepeat: isARepeat, keyCode: keyCode
         ) else { return }
         guard let passed = localKeyMonitors(event) else { return }
         if !modifiers.isDisjoint(with: [.command, .control]), window.performKeyEquivalent(with: passed) {
