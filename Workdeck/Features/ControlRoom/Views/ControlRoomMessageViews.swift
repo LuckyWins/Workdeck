@@ -9,7 +9,8 @@ extension SessionStatus {
     }
 }
 
-/// A chat's avatar: the agent's mark in a tinted circle, ringed in the notch's status color while the chat is live.
+/// A chat's avatar: the agent's mark in a tinted circle, ringed in the notch's status color while the chat is live; the
+/// ring of a chat at work has an arc running around it, a waiting chat's breathes (`ControlRoomRing`, spec §12.8).
 struct ControlRoomAvatar: View {
     let agent: AgentKind
     /// `nil` once the chat ended: no ring.
@@ -29,8 +30,7 @@ struct ControlRoomAvatar: View {
         .padding(Self.ringInset)
         .overlay {
             if let status {
-                Circle()
-                    .strokeBorder(status.ringColor, lineWidth: max(1.5, size / 13))
+                ControlRoomRing(status: status, lineWidth: max(1.5, size / 13))
             }
         }
         .accessibilityElement(children: .ignore)
@@ -207,6 +207,12 @@ struct ControlRoomMessage: View {
     let showsChat: Bool
     /// Steps groups start expanded (for a look).
     var expandsSteps = false
+    /// The row arrived live and is rising in: a "needs you" glows once (spec §12.8).
+    var isArriving = false
+    /// The row is the steps of a turn that still runs: its latest step's symbol pulses.
+    var isRunning = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// Between a header line or a caption and its bubble.
     static let captionSpacing: CGFloat = 4
@@ -230,11 +236,17 @@ struct ControlRoomMessage: View {
             case let .you(chat, at):
                 you(chat, at: at)
             case let .steps(_, steps, _, _):
-                ControlRoomStepsRow(steps: steps, isExpanded: expandsSteps)
+                ControlRoomStepsRow(steps: steps, isExpanded: expandsSteps, isRunning: isRunning)
             case let .needsYou(chat, request, key, _, answered):
+                let motion = ControlRoomMotion(reduceMotion: reduceMotion)
                 agent(ControlRoomMessageLine(place: place(chat), tag: .needs(answered: answered), time: clock(key.end))) {
-                    ControlRoomNeedsYou(request: request, words: controller.words(for: key), call: controller.call(for: key), answered: answered)
+                    ControlRoomNeedsYou(
+                        request: request, words: controller.words(for: key), call: controller.call(for: key), answered: answered,
+                        glows: isArriving && !answered && motion.glow != nil
+                    )
                 }
+                // Answered: the tag cross-fades to "answered", the tint goes and the capsules dim.
+                .animation(motion.change, value: answered)
             case let .system(chat, line, at):
                 ControlRoomEventRowView(row: .system(line, at: at, place: chat.flatMap(place), calendar: .current))
             case let .day(day):
@@ -354,6 +366,7 @@ struct ControlRoomMessageHeader: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(tag.tint.style)
                     .fixedSize()
+                    .contentTransition(.opacity)
                 ControlRoomSeparator()
             }
             Text(verbatim: line.time)
@@ -424,13 +437,18 @@ struct ControlRoomEventTime: View {
 
 /// One event row (spec §12.7): the time, the symbol in its color, the text (in Everyone after the chat it belongs to)
 /// and the lines added and removed. A steps group's row has its disclosure chevron after the text; a step listed under
-/// it is set in a little.
+/// it is set in a little. While its turn runs the symbol pulses, and the count of steps and the lines roll as they
+/// change (spec §12.8).
 struct ControlRoomEventRowView: View {
     let row: ControlRoomEventRow
     /// A steps group's disclosure: whether it is open; `nil` for a row that does not expand.
     var isExpanded: Bool?
     /// A step listed under its group.
     var isNested = false
+    /// The running turn's latest step: its symbol pulses softly.
+    var pulses = false
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     static let timeWidth: CGFloat = 36
     static let symbolWidth: CGFloat = 16
@@ -442,12 +460,15 @@ struct ControlRoomEventRowView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
             ControlRoomEventTime(time: row.time)
-            Image(systemName: row.symbol)
-                .foregroundStyle(row.tint.style)
-                // Lower than the text's line, so a tall symbol leaves the row as tall as its text.
-                .frame(width: Self.symbolWidth, height: Self.symbolHeight)
-                .padding(.leading, isNested ? Self.nestedInset : 0)
-                .accessibilityHidden(true)
+            ControlRoomClock(runs: pulses && motion.moves) { date in
+                Image(systemName: row.symbol)
+                    .foregroundStyle(row.tint.style)
+                    .opacity(ControlRoomMotion.pulse(at: date))
+            }
+            // Lower than the text's line, so a tall symbol leaves the row as tall as its text.
+            .frame(width: Self.symbolWidth, height: Self.symbolHeight)
+            .padding(.leading, isNested ? Self.nestedInset : 0)
+            .accessibilityHidden(true)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let place = row.place {
                     Text(verbatim: place.project)
@@ -461,18 +482,27 @@ struct ControlRoomEventRowView: View {
                     }
                     ControlRoomSeparator()
                 }
-                Text(verbatim: row.text)
+                Text(verbatim: row.lead)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .layoutPriority(2)
+                    .contentTransition(.opacity)
+                if let count = row.stepCount {
+                    ControlRoomSeparator()
+                    Text(verbatim: ControlRoomText.steps(count))
+                        .contentTransition(.numericText(value: Double(count)))
+                        .fixedSize()
+                }
                 if let counts = row.counts {
                     ControlRoomSeparator()
                     // A count of zero stays gray: color marks only what changed.
                     Text(verbatim: counts.addedText)
                         .foregroundStyle(counts.added > 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                        .contentTransition(.numericText(value: Double(counts.added)))
                         .fixedSize()
                     Text(verbatim: counts.removedText)
                         .foregroundStyle(counts.removed > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .contentTransition(.numericText(value: Double(counts.removed)))
                         .fixedSize()
                 }
                 if let isExpanded {
@@ -487,7 +517,12 @@ struct ControlRoomEventRowView: View {
         .font(.callout)
         .monospacedDigit()
         .foregroundStyle(.secondary)
+        .animation(motion.change, value: row)
         .accessibilityElement(children: .combine)
+    }
+
+    private var motion: ControlRoomMotion {
+        ControlRoomMotion(reduceMotion: reduceMotion)
     }
 }
 
@@ -495,14 +530,17 @@ struct ControlRoomEventRowView: View {
 /// symbol (spec §12.3, §12.7). A single step is its own row, with nothing to expand.
 struct ControlRoomStepsRow: View {
     let steps: [FeedStep]
+    /// The turn still runs: the latest step's symbol pulses (spec §12.8).
+    let isRunning: Bool
 
     @State private var isExpanded: Bool
 
     /// Between the group's row and each listed step.
     static let rowSpacing: CGFloat = 4
 
-    init(steps: [FeedStep], isExpanded: Bool = false) {
+    init(steps: [FeedStep], isExpanded: Bool = false, isRunning: Bool = false) {
         self.steps = steps
+        self.isRunning = isRunning
         _isExpanded = State(initialValue: isExpanded)
     }
 
@@ -512,7 +550,7 @@ struct ControlRoomStepsRow: View {
                 Button {
                     isExpanded.toggle()
                 } label: {
-                    ControlRoomEventRowView(row: .group(steps, calendar: .current), isExpanded: isExpanded)
+                    ControlRoomEventRowView(row: .group(steps, calendar: .current), isExpanded: isExpanded, pulses: isRunning)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -524,7 +562,7 @@ struct ControlRoomStepsRow: View {
                 }
             }
         } else if let step = steps.first {
-            ControlRoomEventRowView(row: .step(step, calendar: .current))
+            ControlRoomEventRowView(row: .step(step, calendar: .current), pulses: isRunning)
         }
     }
 }
@@ -577,8 +615,21 @@ struct ControlRoomNeedsYou: View {
     let call: PendingCall?
     let answered: Bool
 
+    /// The border's glow: 1 as a new request rises in, settling to 0 (spec §12.8).
+    @State private var glow: Double
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     /// Between a bubble and the capsules under it.
     static let capsuleSpacing: CGFloat = 5
+
+    /// `glows`: a request that just arrived, whose border brightens and settles once.
+    init(request: String, words: AgentWords?, call: PendingCall?, answered: Bool, glows: Bool = false) {
+        self.request = request
+        self.words = words
+        self.call = call
+        self.answered = answered
+        _glow = State(initialValue: glows ? 1 : 0)
+    }
 
     var body: some View {
         let lines = NeedsYouLine.lines(request: request, call: call)
@@ -592,7 +643,7 @@ struct ControlRoomNeedsYou: View {
                             self.line(line)
                         }
                     }
-                    .bubble(tint: tint)
+                    .bubble(tint: tint, glow: glow)
                 }
             } else {
                 ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
@@ -604,11 +655,17 @@ struct ControlRoomNeedsYou: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .textSelection(.enabled)
                     }
-                    .bubble(tint: tint)
+                    .bubble(tint: tint, glow: glow)
                     ControlRoomOptionCapsules(question: question, answered: answered)
                         // The next question's bubble stands a little apart from these capsules.
                         .padding(.bottom, index < questions.count - 1 ? 4 : 0)
                 }
+            }
+        }
+        .onAppear {
+            guard glow > 0 else { return }
+            withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).glow) {
+                glow = 0
             }
         }
     }
@@ -668,8 +725,9 @@ extension ControlRoomTint {
 
 extension View {
     /// A message bubble on the agent's side (spec §12.7): radius 14 with a 4 point corner at the bottom leading, 13 point
-    /// text on the system fill; orange-tinted with a thin orange border while it waits ("needs you").
-    func bubble(tint: Color? = nil) -> some View {
+    /// text on the system fill; orange-tinted with a thin orange border while it waits ("needs you"). `glow` (0 to 1)
+    /// brightens and widens the border with a soft halo, as a new request arrives (spec §12.8).
+    func bubble(tint: Color? = nil, glow: Double = 0) -> some View {
         let shape = UnevenRoundedRectangle(
             topLeadingRadius: ControlRoomMessage.bubbleRadius, bottomLeadingRadius: ControlRoomMessage.bubbleCorner,
             bottomTrailingRadius: ControlRoomMessage.bubbleRadius, topTrailingRadius: ControlRoomMessage.bubbleRadius
@@ -686,7 +744,8 @@ extension View {
             }
             .overlay {
                 if let tint {
-                    shape.strokeBorder(tint.opacity(0.5), lineWidth: 1)
+                    shape.strokeBorder(tint.opacity(0.5 + 0.5 * glow), lineWidth: 1 + glow)
+                        .shadow(color: tint.opacity(0.6 * glow), radius: 6 * glow)
                 }
             }
     }

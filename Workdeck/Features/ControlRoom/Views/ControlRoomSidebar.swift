@@ -47,12 +47,15 @@ nonisolated enum ControlRoomListMetrics {
 }
 
 /// The list (spec §4, §12.7): Everyone, the live chats under their repositories, and the chats that ended in the kept
-/// days. As a rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
+/// days; rows move to their new places with animation and the rings move with their chats' status (spec §12.8). As a
+/// rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
 /// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
 /// colors read badly.
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
     @Binding var state: ControlRoomWindowState
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let picked = Self.pick(for: controller.filter)
@@ -93,6 +96,8 @@ struct ControlRoomSidebar: View {
                 }
             }
             .listStyle(.sidebar)
+            // A chat that comes to need you, or sets to work, moves to its new place (spec §12.8).
+            .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: controller.live.map(\.id))
             // The list takes the keyboard as a selection would: ↑↓ move the pick, Return opens a live chat.
             .focusable()
             .focusEffectDisabled()

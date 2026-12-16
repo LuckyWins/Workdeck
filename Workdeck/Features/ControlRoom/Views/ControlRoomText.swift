@@ -153,6 +153,21 @@ nonisolated enum ControlRoomText {
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 
+    /// A steps group's count: "3 steps".
+    static func steps(_ count: Int) -> String {
+        "\(count) steps"
+    }
+
+    /// The capsule over the feed's bottom while messages came below a feed scrolled up (spec §12.8): "↓ 3 new".
+    static func newBelow(_ count: Int) -> String {
+        "↓ \(count) new"
+    }
+
+    /// The same for VoiceOver: "3 new messages below".
+    static func newBelowSpoken(_ count: Int) -> String {
+        count == 1 ? "1 new message below" : "\(count) new messages below"
+    }
+
     /// A chat's turn whose words were not read: "Finished in 45s", "Finished in 12m", "Finished in 1h 5m".
     static func finished(_ duration: TimeInterval) -> String {
         "Finished in \(shortDuration(duration))"

@@ -161,8 +161,16 @@ nonisolated struct ControlRoomEventRow: Hashable, Sendable, CustomStringConverti
     let tint: ControlRoomTint
     /// The chat, in Everyone; `nil` in the chat's own feed and for a limit.
     let place: ControlRoomPlace?
-    let text: String
+    /// The text before a steps group's count: its latest step; the whole text of any other row.
+    let lead: String
+    /// A steps group's number of steps, shown after the lead so it can roll as steps come (spec §12.8).
+    let stepCount: Int?
     let counts: ControlRoomCounts?
+
+    /// "Edit a.swift · 3 steps", "Interrupted".
+    var text: String {
+        stepCount.map { "\(lead) · \(ControlRoomText.steps($0))" } ?? lead
+    }
 
     /// The row as read: "Workdeck › Review screen polish · Interrupted", "Edit a.swift · 3 steps · +12 −3".
     var line: String {
@@ -174,14 +182,15 @@ nonisolated struct ControlRoomEventRow: Hashable, Sendable, CustomStringConverti
     static func group(_ steps: [FeedStep], calendar: Calendar) -> ControlRoomEventRow {
         guard steps.count > 1, let latest = steps.last else {
             return steps.first.map { step($0, calendar: calendar) }
-                ?? ControlRoomEventRow(time: "", symbol: FeedStepKind.other.symbol, tint: .secondary, place: nil, text: "", counts: nil)
+                ?? ControlRoomEventRow(time: "", symbol: FeedStepKind.other.symbol, tint: .secondary, place: nil, lead: "", stepCount: nil, counts: nil)
         }
         return ControlRoomEventRow(
             time: ControlRoomText.clock(latest.at, calendar: calendar),
             symbol: latest.kind.symbol,
             tint: latest.kind.tint,
             place: nil,
-            text: "\(latest.summary) · \(steps.count) steps",
+            lead: latest.summary,
+            stepCount: steps.count,
             counts: ControlRoomCounts.total(steps)
         )
     }
@@ -194,7 +203,8 @@ nonisolated struct ControlRoomEventRow: Hashable, Sendable, CustomStringConverti
             symbol: step.kind.symbol,
             tint: step.kind.tint,
             place: nil,
-            text: ControlRoomText.stepFiles(step).map { "\(step.summary) · \($0)" } ?? step.summary,
+            lead: ControlRoomText.stepFiles(step).map { "\(step.summary) · \($0)" } ?? step.summary,
+            stepCount: nil,
             counts: ControlRoomCounts.of(step)
         )
     }
@@ -207,13 +217,72 @@ nonisolated struct ControlRoomEventRow: Hashable, Sendable, CustomStringConverti
             symbol: line.symbol,
             tint: line.tint,
             place: place,
-            text: ControlRoomText.system(line),
+            lead: ControlRoomText.system(line),
+            stepCount: nil,
             counts: nil
         )
     }
 
     var description: String {
         "ControlRoomEventRow(\(symbol))"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
+    }
+}
+
+/// What the feed's bottom shows while chats work (spec §12.8): Everyone a line naming them, a chat's own feed the dots
+/// on the agent's side while it works; nothing under "Needs you", which lists the requests alone.
+nonisolated enum ControlRoomWorking: Equatable, Sendable {
+    case line(ControlRoomWorkingLine)
+    case dots
+
+    /// What the feed shows under `filter` with the live chats `live` (in the list's order).
+    static func shown(filter: FeedFilter, live: [ControlRoomChat]) -> ControlRoomWorking? {
+        guard !filter.needsYouOnly else { return nil }
+        if let id = filter.chat {
+            return live.contains { $0.id == id && $0.status == .working } ? .dots : nil
+        }
+        return ControlRoomWorkingLine(live.filter { $0.status == .working }).map(ControlRoomWorking.line)
+    }
+}
+
+/// The working line in Everyone (spec §12.8): `Workdeck › Review screen is working`, `A and B are working`, `A, B and
+/// 2 more are working`, the chats in the list's order. Titles are display-only: the description and the mirror leave
+/// the names out.
+nonisolated struct ControlRoomWorkingLine: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// The first two chats at work.
+    let named: [ControlRoomPlace]
+    /// How many more work.
+    let more: Int
+
+    /// `nil` when no chat works.
+    init?(_ working: [ControlRoomChat]) {
+        guard !working.isEmpty else { return nil }
+        named = working.prefix(2).map { ControlRoomPlace(project: $0.chat.project, title: $0.title) }
+        more = working.count - named.count
+    }
+
+    var text: String {
+        Self.sentence(named.map(\.text), more: more)
+    }
+
+    /// What VoiceOver reads: "Review screen in Workdeck is working".
+    var spoken: String {
+        Self.sentence(named.map(\.spoken), more: more)
+    }
+
+    private static func sentence(_ names: [String], more: Int) -> String {
+        switch (names.count, more) {
+        case (1, _): "\(names[0]) is working"
+        case (_, 0): "\(names.joined(separator: " and ")) are working"
+        default: "\(names.joined(separator: ", ")) and \(more) more are working"
+        }
+    }
+
+    var description: String {
+        "ControlRoomWorkingLine(\(named.count + more))"
     }
 
     var customMirror: Mirror {

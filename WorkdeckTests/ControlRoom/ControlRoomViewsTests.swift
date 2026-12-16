@@ -106,6 +106,9 @@ struct ControlRoomViewsTests {
         #expect(group.counts == ControlRoomCounts(added: 12, removed: 3))
         #expect(group.line == "Edit RateLimiter.swift · 3 steps · +12 \u{2212}3")
         #expect(group.place == nil)
+        // The count stands apart from the latest step's summary, so it can roll as steps come (spec §12.8).
+        #expect(group.lead == "Edit RateLimiter.swift" && group.stepCount == 3)
+        #expect(ControlRoomEventRow.step(steps[0], calendar: utc).stepCount == nil)
         // No step with counts: none shown.
         let commands = [step("Read Package.swift", .read), step("Run the tests", .command, minute: 3)]
         let plain = ControlRoomEventRow.group(commands, calendar: utc)
@@ -438,6 +441,27 @@ struct ControlRoomViewsTests {
         follow.userScrolling(false)
         #expect(follow.isFollowing)
         #expect(scrolls(view(at: 204, height: 820, bottom: true, end: false)))
+    }
+
+    @Test func aClickOnNewBelowFollowsTheBottomAgain() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 1200, height: 2000, bottom: true))
+        // The user wheels up and lets go there: growth leaves the view alone.
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 400, height: 2000)))
+        follow.userScrolling(false)
+        #expect(!follow.isFollowing)
+        #expect(!scrolls(view(at: 400, height: 2100)))
+        // `↓ N new`: following again, before the scroll down lands.
+        follow.resume()
+        #expect(follow.isFollowing && !follow.growthWaits)
+        // On the way down, words arrive: followed; the view lands on the bottom.
+        #expect(scrolls(view(at: 900, height: 2200)))
+        #expect(!scrolls(view(at: 1400, height: 2200, bottom: true)))
+        #expect(follow.isFollowing)
     }
 
     @Test func earlierDaysLoadOneDayPerReachOfTheTop() {
@@ -860,6 +884,214 @@ struct ControlRoomViewsTests {
         ])
     }
 
+    // MARK: Motion
+
+    private func shown(
+        _ filter: FeedFilter = FeedFilter(chat: nil, needsYouOnly: false), days: Int = 2, loading: Bool = false, open: Bool = true
+    ) -> ControlRoomArrivals.Feed {
+        ControlRoomArrivals.Feed(isOpen: open, isLoading: loading, filter: filter, shownDays: days)
+    }
+
+    @Test func onlyLiveArrivalsRiseIn() {
+        var arrivals = ControlRoomArrivals()
+        func at(_ seconds: TimeInterval) -> Date {
+            fixedNow.addingTimeInterval(seconds)
+        }
+        // The window opens: nothing shows, the kept days load, and what they hold is history.
+        arrivals.take([], feed: shown(open: false), isFollowing: true, now: at(0))
+        arrivals.take([], feed: shown(loading: true), isFollowing: true, now: at(0))
+        arrivals.take(["day", "you-1", "words-1"], feed: shown(), isFollowing: true, now: at(0))
+        #expect(arrivals.isNewFeed)
+        #expect(!arrivals.arrives("you-1", now: at(0)) && !arrivals.arrives("words-1", now: at(0)))
+        // A prompt comes in: it arrives, once.
+        arrivals.take(["day", "you-1", "words-1", "you-2"], feed: shown(), isFollowing: true, now: at(1))
+        #expect(!arrivals.isNewFeed)
+        #expect(arrivals.arrives("you-2", now: at(1)))
+        #expect(!arrivals.arrives("you-1", now: at(1)))
+        // The body runs again over the same items: nothing more arrives, and the prompt is still to rise.
+        arrivals.take(["day", "you-1", "words-1", "you-2"], feed: shown(), isFollowing: true, now: at(1.1))
+        #expect(arrivals.arrives("you-2", now: at(1.1)))
+        arrivals.played("you-2")
+        #expect(!arrivals.arrives("you-2", now: at(1.2)))
+        // Words whose row shows once they are read, a second or so later, still rise; a row that shows long after
+        // (scrolled to much later) does not.
+        let all = ["day", "you-1", "words-1", "you-2", "words-2"]
+        arrivals.take(all, feed: shown(), isFollowing: true, now: at(2))
+        #expect(arrivals.arrives("words-2", now: at(3.5)))
+        #expect(!arrivals.arrives("words-2", now: at(2 + ControlRoomArrivals.window)))
+
+        // Another chat, the "Needs you" filter, an earlier day: loaded, not arrived.
+        arrivals.take(["day", "steps-r", "you-r"], feed: shown(FeedFilter(chat: "review", needsYouOnly: false)), isFollowing: true, now: at(4))
+        #expect(arrivals.isNewFeed)
+        #expect(!arrivals.arrives("steps-r", now: at(4)) && !arrivals.arrives("you-r", now: at(4)))
+        arrivals.take(["needs-1"], feed: shown(FeedFilter(chat: nil, needsYouOnly: true)), isFollowing: true, now: at(4))
+        #expect(!arrivals.arrives("needs-1", now: at(4)))
+        arrivals.take(all, feed: shown(), isFollowing: true, now: at(5))
+        arrivals.take(["day-0", "you-0"] + all, feed: shown(days: 3), isFollowing: true, now: at(5))
+        #expect(!arrivals.arrives("day-0", now: at(5)) && !arrivals.arrives("you-0", now: at(5)))
+        // While the window is closed or the kept days load, nothing arrives.
+        arrivals.take(all, feed: shown(loading: true), isFollowing: true, now: at(6))
+        arrivals.take(all + ["you-3"], feed: shown(loading: true), isFollowing: true, now: at(6))
+        #expect(!arrivals.arrives("you-3", now: at(6)))
+        arrivals.take(all, feed: shown(open: false), isFollowing: true, now: at(6))
+        arrivals.take(all + ["you-3"], feed: shown(open: false), isFollowing: true, now: at(6))
+        #expect(!arrivals.arrives("you-3", now: at(6)))
+    }
+
+    @Test func newBelowCountsMessagesThatCameWhileScrolledUp() {
+        let chat = FeedChat(sessionID: "a", agent: .claudeCode, project: "Workdeck", account: nil)
+        func time(_ minute: TimeInterval) -> Date {
+            fixedNow.addingTimeInterval(minute * 60)
+        }
+        let you1 = ControlRoomFeedRow.item(.you(chat, at: time(0)))
+        let steps1 = ControlRoomFeedRow.item(.steps(chat, steps: [step("Read a.swift")], since: time(1), at: time(1)))
+        let words1 = ControlRoomFeedRow.words(chat, key: TurnKey(sessionID: "a", end: time(2)), finished: 120)
+        let you2 = ControlRoomFeedRow.item(.you(chat, at: time(3)))
+        let steps2 = ControlRoomFeedRow.item(.steps(chat, steps: [step("Read b.swift")], since: time(4), at: time(4)))
+        let needs = ControlRoomFeedRow.item(.needsYou(chat, request: "Bash · Run it", key: TurnKey(sessionID: "a", end: time(5)), call: nil, answered: false))
+        let compacting = ControlRoomFeedRow.item(.system(chat, .compacting, at: time(6)))
+        let wordsKey = TurnKey(sessionID: "a", end: time(7))
+        let words2 = ControlRoomFeedRow.words(chat, key: wordsKey, finished: 60)
+        let feed = shown(FeedFilter(chat: "a", needsYouOnly: false))
+        var arrivals = ControlRoomArrivals()
+        arrivals.take([you1, steps1, words1].map(\.id), feed: feed, isFollowing: true, now: fixedNow)
+        // A prompt while the feed follows its bottom: seen as it comes.
+        arrivals.take([you1, steps1, words1, you2].map(\.id), feed: feed, isFollowing: true, now: fixedNow)
+        // The user scrolled up: steps, a "needs you", a compaction, then a turn's words, not read yet.
+        let items = [you1, steps1, words1, you2, steps2, needs, compacting].map(\.id) + [FeedItem.words(chat, key: wordsKey).id]
+        arrivals.take(items, feed: feed, isFollowing: false, now: fixedNow)
+        let rows = [you1, steps1, words1, you2, steps2, needs, compacting]
+        // Messages only: the "needs you"; the words count once they are read and show.
+        #expect(arrivals.newBelow(rows) == 1)
+        #expect(arrivals.newBelow(rows + [words2]) == 2)
+        // Back at the bottom: nothing is new below.
+        arrivals.caughtUp()
+        #expect(arrivals.newBelow(rows + [words2]) == 0)
+        // What counts as a message.
+        #expect([you1, words1, needs].allSatisfy { $0.isMessage })
+        #expect(![steps1, compacting, ControlRoomFeedRow.item(.day(fixedNow))].contains { $0.isMessage })
+        // The capsule.
+        #expect(ControlRoomText.newBelow(3) == "↓ 3 new")
+        #expect(ControlRoomText.newBelowSpoken(1) == "1 new message below")
+        #expect(ControlRoomText.newBelowSpoken(3) == "3 new messages below")
+    }
+
+    @Test func theWorkingLineNamesTheChatsAtWork() {
+        func chat(_ id: String, _ project: String, title: String?, _ status: SessionStatus) -> ControlRoomChat {
+            ControlRoomChat(
+                chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil),
+                title: title, status: status, inTmux: false, lastActivity: fixedNow, preview: nil
+            )
+        }
+        let review = chat("review", "Workdeck", title: "Review screen", .working)
+        let migrate = chat("migrate", "api-server", title: "Migrate", .waiting)
+        let cx1 = chat("cx1", "Workdeck", title: nil, .working)
+        let hero = chat("hero", "website", title: "Hero variants", .working)
+        let docs = chat("docs", "website", title: "Docs", .working)
+        let everyone = FeedFilter(chat: nil, needsYouOnly: false)
+        func line(_ live: [ControlRoomChat]) -> ControlRoomWorkingLine? {
+            guard case let .line(line)? = ControlRoomWorking.shown(filter: everyone, live: live) else { return nil }
+            return line
+        }
+        // In the list's order: one, two, then "and N more".
+        #expect(line([review, migrate])?.text == "Workdeck › Review screen is working")
+        #expect(line([review, migrate, cx1])?.text == "Workdeck › Review screen and Workdeck are working")
+        #expect(line([review, cx1, migrate, hero])?.text == "Workdeck › Review screen, Workdeck and 1 more are working")
+        #expect(line([hero, review, cx1, docs])?.text == "website › Hero variants, Workdeck › Review screen and 2 more are working")
+        #expect(line([migrate]) == nil)
+        #expect(ControlRoomWorking.shown(filter: everyone, live: []) == nil)
+        // VoiceOver hears words, not arrows.
+        #expect(line([review, cx1])?.spoken == "Review screen in Workdeck and Workdeck are working")
+        // Titles are display-only.
+        let two = line([review, cx1])
+        #expect(two != nil)
+        #expect(!String(describing: two as Any).contains("Review"))
+        var dumped = ""
+        dump(two, to: &dumped)
+        #expect(!dumped.contains("Review"))
+        // A chat's own feed: the dots while it works, nothing once it waits, idles or ended.
+        #expect(ControlRoomWorking.shown(filter: FeedFilter(chat: "review", needsYouOnly: false), live: [review, migrate]) == .dots)
+        #expect(ControlRoomWorking.shown(filter: FeedFilter(chat: "migrate", needsYouOnly: false), live: [review, migrate]) == nil)
+        #expect(ControlRoomWorking.shown(filter: FeedFilter(chat: "settings", needsYouOnly: false), live: [review, migrate]) == nil)
+        // "Needs you" lists the requests alone.
+        #expect(ControlRoomWorking.shown(filter: FeedFilter(chat: nil, needsYouOnly: true), live: [review]) == nil)
+        #expect(ControlRoomWorking.shown(filter: FeedFilter(chat: "review", needsYouOnly: true), live: [review]) == nil)
+    }
+
+    @Test func theRunningTurnsLatestStepPulses() {
+        let a = FeedChat(sessionID: "a", agent: .claudeCode, project: "Workdeck", account: nil)
+        let b = FeedChat(sessionID: "b", agent: .codex, project: "api-server", account: nil)
+        func time(_ minute: TimeInterval) -> Date {
+            fixedNow.addingTimeInterval(minute * 60)
+        }
+        let earlier = ControlRoomFeedRow.item(.steps(a, steps: [step("Read z.swift")], since: time(-10), at: time(-10)))
+        let aSteps = ControlRoomFeedRow.item(.steps(a, steps: [step("Read a.swift")], since: time(1), at: time(1)))
+        let bSteps = ControlRoomFeedRow.item(.steps(b, steps: [step("Run the tests", .command)], since: time(2), at: time(2)))
+        let bNeeds = ControlRoomFeedRow.item(.needsYou(b, request: "Bash · Run the tests", key: TurnKey(sessionID: "b", end: time(3)), call: nil, answered: false))
+        let rows = [ControlRoomFeedRow.item(.day(fixedNow)), earlier, .item(.you(a, at: time(0))), aSteps, bSteps, bNeeds]
+        // a works and its newest row is its steps: those pulse, not an earlier turn's; b's newest row asks for you.
+        #expect(ControlRoomFeedRow.runningSteps(rows, working: ["a", "b"]) == [aSteps.id])
+        // Once a stops working, nothing pulses.
+        #expect(ControlRoomFeedRow.runningSteps(rows, working: ["b"]).isEmpty)
+        // Its turn's words came after the steps: nothing pulses.
+        let words = ControlRoomFeedRow.words(a, key: TurnKey(sessionID: "a", end: time(4)), finished: 240)
+        #expect(ControlRoomFeedRow.runningSteps(rows + [words], working: ["a"]).isEmpty)
+    }
+
+    @Test func motionLeavesTheLayoutAlone() {
+        // A row rising in is offset and faded, never resized: the feed's height, which the following of its bottom
+        // reads, is the same as when it is in place.
+        let bubble = Text(verbatim: "Done: the composer no longer flashes twice.").bubble().frame(width: 400)
+        #expect(ControlRoomHosting.size(of: bubble.modifier(ControlRoomArrival(isArriving: true))) == ControlRoomHosting.size(of: bubble))
+        // A pulsing step is as tall as a still one.
+        let row = ControlRoomEventRow.group([step("Read a.swift", .read), step("Edit a.swift", .edit, added: 3, removed: 1, minute: 1)], calendar: utc)
+        #expect(ControlRoomHosting.height(of: ControlRoomEventRowView(row: row, pulses: true).frame(width: 600))
+            == ControlRoomHosting.height(of: ControlRoomEventRowView(row: row).frame(width: 600)))
+    }
+
+    @Test func reduceMotionStillsEverything() {
+        let moving = ControlRoomMotion(reduceMotion: false)
+        #expect(moving.moves)
+        #expect(moving.arrival != nil && moving.change != nil && moving.glow != nil && moving.scroll != nil)
+        #expect(moving.rise > 0)
+        #expect(moving.ring(for: .working) == .arc)
+        #expect(moving.ring(for: .waiting) == .breathing)
+        #expect(moving.ring(for: .idle) == .still && moving.ring(for: .compacting) == .still)
+        #expect(moving.ring(for: nil) == .none)
+        // Reduce Motion: nothing moves, changes appear at once, and the rings stay whole and still.
+        let still = ControlRoomMotion(reduceMotion: true)
+        #expect(!still.moves)
+        #expect(still.arrival == nil && still.change == nil && still.glow == nil && still.scroll == nil)
+        #expect(still.rise == 0)
+        for status in [SessionStatus.working, .waiting, .idle, .compacting] {
+            #expect(still.ring(for: status) == .still, "\(status)")
+        }
+        #expect(still.ring(for: nil) == .none)
+    }
+
+    @Test func pulsesDotsAndArcsRunOnTheClock() {
+        // Without a clock (still): whole and even.
+        #expect(ControlRoomMotion.pulse(at: nil) == 1)
+        #expect(ControlRoomMotion.breath(at: nil) == 1)
+        #expect(Set((0..<3).map { ControlRoomMotion.dot($0, at: nil) }).count == 1)
+        // On the clock: within their ranges, back where they started after a period, the dots one after another.
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        func over(_ period: TimeInterval, _ value: (Date) -> Double) -> [Double] {
+            stride(from: 0.0, to: period, by: period / 40).map { value(start.addingTimeInterval($0)) }
+        }
+        let pulses = over(ControlRoomMotion.pulsePeriod) { ControlRoomMotion.pulse(at: $0) }
+        #expect(pulses.allSatisfy { (0.3...1).contains($0) } && pulses.max()! - pulses.min()! > 0.5)
+        #expect(abs(ControlRoomMotion.pulse(at: start) - ControlRoomMotion.pulse(at: start.addingTimeInterval(ControlRoomMotion.pulsePeriod))) < 0.001)
+        let breaths = over(ControlRoomMotion.breathPeriod) { ControlRoomMotion.breath(at: $0) }
+        #expect(breaths.allSatisfy { (0.25...1).contains($0) } && breaths.max()! - breaths.min()! > 0.5)
+        #expect(Set((0..<3).map { ControlRoomMotion.dot($0, at: start) }).count == 3)
+        // The arc goes round once per turn of the notch's spinner.
+        #expect(ControlRoomMotion.arcPeriod == TerminalSpinner.frameInterval * Double(TerminalSpinner.frames.count))
+        #expect(ControlRoomMotion.arcAngle(at: start) == 0)
+        #expect(abs(ControlRoomMotion.arcAngle(at: start.addingTimeInterval(ControlRoomMotion.arcPeriod / 4)) - 90) < 0.001)
+        #expect(abs(ControlRoomMotion.arcAngle(at: start.addingTimeInterval(-ControlRoomMotion.arcPeriod / 4)) - 270) < 0.001)
+    }
+
     // MARK: The list's look
 
     @Test func repositoryColorsAreStableAndNotStatusColors() {
@@ -1276,11 +1508,27 @@ struct ControlRoomViewsTests {
                     try await ControlRoomHosting.render(shown, size: CGSize(width: 720, height: page + 40), dark: dark, to: folder.appending(path: "feed-\(name)-\(index + 1)-\(suffix).png"))
                 }
             }
+            // `↓ 3 new` over a feed scrolled up, as the feed draws it over its bottom edge.
+            controller.filter = FeedFilter(chat: "review", needsYouOnly: false)
+            await controller.settle()
+            let scrolledUp = ControlRoomFeedColumn(controller: controller, width: 720)
+                .frame(width: 720, height: 420, alignment: .top)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    ControlRoomNewBelowButton(count: 3) {}
+                        .padding(.bottom, 12)
+                }
+                .padding(.top, 40)
+            try await ControlRoomHosting.render(scrolledUp, size: CGSize(width: 720, height: 460), dark: dark, to: folder.appending(path: "new-below-\(suffix).png"))
             controller.isOpen = false
             // The waiting call's cards on their own: waiting and answered.
             let cards = ControlRoomCallCards()
             let cardsHeight = await ControlRoomHosting.fittingHeight(cards, width: 640, timeout: .seconds(1)) { _ in false }
             try await ControlRoomHosting.render(cards, size: CGSize(width: 640, height: cardsHeight), dark: dark, to: folder.appending(path: "cards-\(suffix).png"))
+            // What moves, as still frames (spec §12.8).
+            let frames = ControlRoomMotionFrames()
+            let framesHeight = await ControlRoomHosting.fittingHeight(frames, width: 640, timeout: .seconds(1)) { _ in false }
+            try await ControlRoomHosting.render(frames, size: CGSize(width: 640, height: framesHeight), dark: dark, to: folder.appending(path: "motion-\(suffix).png"))
             let emptyController = ControlRoomFixture().makeController()
             try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController), size: CGSize(width: 820, height: 520), dark: dark, to: folder.appending(path: "empty-\(suffix).png")) {
                 await emptyController.settle()
@@ -1294,7 +1542,7 @@ struct ControlRoomViewsTests {
 }
 
 /// The feed's rows for a look, as `ControlRoomFeedView` lays them out but without scrolling, every steps group
-/// expanded.
+/// expanded, with the chats at work at the bottom; its clocked parts drawn as at `ControlRoomMotionFrames.instant`.
 private struct ControlRoomFeedColumn: View {
     let controller: ControlRoomController
     let width: CGFloat
@@ -1303,15 +1551,76 @@ private struct ControlRoomFeedColumn: View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
         let showsChat = controller.filter.chat == nil
         let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat) { controller.words(for: $0) != nil }
+        let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter { $0.status == .working }.map(\.id)))
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                ControlRoomMessage(row: row, controller: controller, chats: chats, showsChat: showsChat, expandsSteps: true)
+                ControlRoomMessage(row: row, controller: controller, chats: chats, showsChat: showsChat, expandsSteps: true, isRunning: running.contains(row.id))
                     .padding(.top, ControlRoomFeedRow.spacing(after: index > 0 ? rows[index - 1] : nil, before: row))
+            }
+            if let working = ControlRoomWorking.shown(filter: controller.filter, live: controller.live) {
+                ControlRoomWorkingView(working: working)
+                    .padding(.top, ControlRoomFeedRow.messageSpacing)
             }
         }
         .padding(.horizontal, ControlRoomFeedView.horizontalPadding)
         .padding(.vertical, 14)
         .frame(width: width)
+        .environment(\.controlRoomFrame, ControlRoomMotionFrames.instant)
+    }
+}
+
+/// Still frames of what moves (spec §12.8), each as it is at `instant`: the working line with one and with three
+/// chats, a chat's dots, a running turn's steps with its symbol mid-pulse, rings (working mid-arc, waiting
+/// mid-breath, idle, ended) at the list's size and larger, a new "needs you" mid-glow beside a settled one, and
+/// `↓ 3 new`.
+private struct ControlRoomMotionFrames: View {
+    /// A moment when the pulse is dim, the arc a little past its half and the breath half way.
+    static let instant = Date(timeIntervalSinceReferenceDate: 0.45)
+
+    private func chat(_ id: String, _ project: String, _ title: String?, _ status: SessionStatus?) -> ControlRoomChat {
+        ControlRoomChat(
+            chat: FeedChat(sessionID: id, agent: id == "cx1" ? .codex : .claudeCode, project: project, account: nil),
+            title: title, status: status, inTmux: false, lastActivity: fixedNow, preview: nil
+        )
+    }
+
+    var body: some View {
+        let review = chat("review", "Workdeck", "Review screen polish", .working)
+        let others = [chat("cx1", "Workdeck", nil, .working), chat("hero", "website", "Hero variants", .working)]
+        let steps = [
+            FeedStep(summary: "Read ScreenParts.swift", kind: .read, files: [], added: nil, removed: nil, at: fixedNow),
+            FeedStep(summary: "Edit ScreenParts.swift", kind: .edit, files: ["ScreenParts.swift"], added: 8, removed: 1, at: fixedNow.addingTimeInterval(60)),
+        ]
+        VStack(alignment: .leading, spacing: 14) {
+            if let one = ControlRoomWorkingLine([review]), let three = ControlRoomWorkingLine([review] + others) {
+                ControlRoomWorkingView(working: .line(one))
+                ControlRoomWorkingView(working: .line(three))
+            }
+            ControlRoomWorkingView(working: .dots)
+            ControlRoomStepsRow(steps: steps, isRunning: true)
+            ControlRoomStepsRow(steps: steps, isExpanded: true, isRunning: true)
+            HStack(spacing: 14) {
+                ForEach([review, chat("migrate", "api-server", "Migrate", .waiting), chat("idle", "Workdeck", nil, .idle), chat("ended", "Workdeck", nil, nil)]) { row in
+                    ControlRoomAvatar(agent: row.chat.agent, status: row.status, size: ControlRoomChatRow.avatarSize)
+                }
+                ForEach([review, chat("migrate", "api-server", "Migrate", .waiting)]) { row in
+                    ControlRoomAvatar(agent: row.chat.agent, status: row.status, size: 56)
+                }
+            }
+            HStack(alignment: .top, spacing: 14) {
+                Text(verbatim: "May I run `npm run migrate` now?")
+                    .bubble(tint: .orange, glow: 0.7)
+                Text(verbatim: "May I run `npm run migrate` now?")
+                    .bubble(tint: .orange)
+            }
+            ControlRoomNewBelowButton(count: 3) {}
+                .frame(maxWidth: .infinity)
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 40)
+        .padding(.bottom, 20)
+        .frame(width: 640, alignment: .leading)
+        .environment(\.controlRoomFrame, Self.instant)
     }
 }
 
