@@ -130,6 +130,55 @@ final class WorkdeckTmuxControllerTests {
         #expect(!source.contains("/dev/ttys001"))
     }
 
+    @Test func withTheWindowOpenAttachShowsInControlRoom() async {
+        serverRuns(["abc"])
+        let launcher = FakeTerminalLauncher()
+        let workdeckTmux = controller(launcher: launcher)
+        var asked: [String] = []
+        workdeckTmux.showsInControlRoom = { name, isNew in asked.append("\(name) \(isNew)"); return true }
+        #expect(await workdeckTmux.attach(name: "abc"))
+        #expect(asked == ["abc false"])
+        #expect(launcher.commands.isEmpty)
+        #expect(scripts.sources.isEmpty)
+    }
+
+    @Test func withTheWindowClosedAttachOpensTerminal() async {
+        serverRuns(["abc"])
+        for hook: ((String, Bool) -> Bool)? in [nil, { _, _ in false }] {
+            let launcher = FakeTerminalLauncher()
+            let workdeckTmux = controller(launcher: launcher)
+            workdeckTmux.showsInControlRoom = hook
+            #expect(await workdeckTmux.attach(name: "abc"))
+            #expect(launcher.commands == [attachABC])
+        }
+    }
+
+    @Test func anInvalidNameIsRefusedBeforeControlRoomIsAsked() async {
+        serverRuns(["abc"])
+        let workdeckTmux = controller()
+        var asked = false
+        workdeckTmux.showsInControlRoom = { _, _ in asked = true; return true }
+        #expect(await workdeckTmux.attach(name: "a b;c") == false)
+        #expect(!asked)
+    }
+
+    @Test func aNewChatAsksControlRoomAsNew() async {
+        serverRuns()
+        newSessionsAreListed()
+        let launcher = FakeTerminalLauncher()
+        let workdeckTmux = controller(launcher: launcher)
+        var asked: [String] = []
+        workdeckTmux.showsInControlRoom = { name, isNew in asked.append("\(name) \(isNew)"); return true }
+        let name = await workdeckTmux.run("claude", baseName: "abc", in: URL(filePath: "/p"))
+        #expect(name == "abc")
+        #expect(asked == ["abc true"])
+        #expect(launcher.commands.isEmpty)
+        #expect(scripts.sources.isEmpty)
+        // Not killed.
+        #expect(!tmux.calls.contains { $0.contains("kill-session") })
+        #expect(tmux.sessions == ["abc"])
+    }
+
     @Test func anSSHClientOpensATerminalWindow() async {
         serverRuns(["abc"])
         tmux.clients = [TmuxClient(tty: "/dev/ttys009", sessionName: "abc")]

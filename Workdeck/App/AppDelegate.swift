@@ -337,6 +337,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             presence.windowOpenChanged(isOpen)
             controlRoomGrid.windowOpenChanged(isOpen)
         }
+        // Already made here, so the hook creates nothing; it is read at each call.
+        workdeckTmux.showsInControlRoom = { controlRoomGrid.show(session: $0, isNew: $1) }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }

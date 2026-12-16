@@ -38,6 +38,10 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored private let parentPID: @Sendable (Int32) -> Int32?
     @ObservationIgnored private let workspace: any WorkspaceOpening
     @ObservationIgnored private let socket: URL
+    /// Control Room's grid (terminals spec §7a): asked with a session's name, and whether the chat was just started, before
+    /// a Terminal window is opened. `true` means the grid showed it, so no Terminal tab or script follows. Read at each
+    /// call, so a window opened or closed between calls is honoured. Only a session's name reaches it.
+    @ObservationIgnored var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
     /// Counts refreshes, so an older one that ends late never replaces a newer list.
     @ObservationIgnored private var refreshes = 0
 
@@ -101,9 +105,19 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             WorkdeckLog.cli.notice("tmux attach: refused a session name")
             return false
         }
+        return await attachInTerminal(name: name, isNew: false)
+    }
+
+    /// `attach`'s work after the name check. With `isNew` (a chat `run` just started, which asked the grid as new
+    /// already) the grid is not asked again. The grid is asked only once the session is known to run.
+    private func attachInTerminal(name: String, isNew: Bool) async -> Bool {
         guard let ttys = await clientTTYs(of: name) else {
             WorkdeckLog.cli.notice("tmux attach: the session has ended")
             return false
+        }
+        if !isNew, showsInControlRoom?(name, false) == true {
+            WorkdeckLog.cli.notice("tmux attach: shown in Control Room")
+            return true
         }
         for tty in ttys {
             for bundleID in [TerminalTabScript.terminal, TerminalTabScript.iTerm] {
@@ -156,7 +170,12 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             return nil
         }
         let name = opened.name
-        guard await attach(name: name) else {
+        if showsInControlRoom?(name, true) == true {
+            // The script deletes itself when the pane's shell runs it; the session keeps running.
+            WorkdeckLog.cli.notice("tmux run: started a session shown in Control Room")
+            return name
+        }
+        guard await attachInTerminal(name: name, isNew: true) else {
             // Nothing may keep running that the caller was told did not start: a chat resumed there and again
             // elsewhere would have two writers.
             await end(name, panePID: opened.panePID, tmux: tmux)
