@@ -399,7 +399,7 @@ struct ControlRoomMessageHeader: View {
             if let place = line.place {
                 Text(verbatim: place.project)
                     .fontWeight(.semibold)
-                    .foregroundStyle(.primary)
+                    .foregroundStyle(RepositoryColor.textColor(for: place.project))
                     .lineLimit(1)
                     .layoutPriority(1)
                 if let title = place.title {
@@ -427,7 +427,8 @@ struct ControlRoomMessageHeader: View {
     }
 }
 
-/// The caption above a "You" bubble (spec §12.7): "you → " and, in Everyone, the chat in light blue, then the time.
+/// The caption above a "You" bubble (spec §12.7): "you → " and, in Everyone, the repository in its color and the chat in
+/// light blue, then the time.
 struct ControlRoomYouCaptionView: View {
     let caption: ControlRoomYouCaption
 
@@ -439,8 +440,8 @@ struct ControlRoomYouCaptionView: View {
                 .fixedSize()
             if let place = caption.place {
                 ControlRoomSeparator(mark: "→")
-                Text(verbatim: place.text)
-                    .foregroundStyle(chatColor)
+                // The repository in its color from the list, as over the agent's messages; the chat in blue.
+                Text("\(Text(verbatim: place.project).fontWeight(.semibold).foregroundStyle(RepositoryColor.textColor(for: place.project)))\(Text(verbatim: place.title.map { " › \($0)" } ?? "").foregroundStyle(chatColor))")
                     .lineLimit(1)
             }
             ControlRoomSeparator()

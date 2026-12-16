@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// A repository's color in the list and the feed's header (control room spec §12.7): one of a fixed palette of system
@@ -10,6 +11,15 @@ nonisolated enum RepositoryColor {
 
     static func color(for project: String) -> Color {
         palette[index(for: project)]
+    }
+
+    /// The same colors as small text, the repository's name in Everyone's lines (the user, 2026-12-16): as the list
+    /// draws them on a dark window, darkened on a light one so a name reads at 4.5:1 or better (`ControlRoomTextColor`).
+    static let textPalette: [NSColor] = [NSColor.systemIndigo, .systemBrown, .systemTeal, .systemGray, .systemPurple]
+        .map(ControlRoomTextColor.dynamic)
+
+    static func textColor(for project: String) -> Color {
+        Color(nsColor: textPalette[index(for: project)])
     }
 
     static func index(for project: String) -> Int {

@@ -85,6 +85,12 @@ struct ControlRoomViewsTests {
             #expect(abs(onDark.greenComponent - expected.greenComponent) < 0.001)
             #expect(abs(onDark.blueComponent - expected.blueComponent) < 0.001)
         }
+        // A repository's name in its list color reads on a light window too (the user, 2026-12-16).
+        #expect(RepositoryColor.textPalette.count == RepositoryColor.palette.count)
+        for color in RepositoryColor.textPalette {
+            let onLight = try contrastOnWhite(system(color, in: light))
+            #expect(onLight >= 4.5, "\(color) reads at \(onLight):1")
+        }
         #expect(ControlRoomTextColor.darkening(for: .aqua) == ControlRoomTextColor.lightDarkening)
         #expect(ControlRoomTextColor.darkening(for: .accessibilityHighContrastAqua) > ControlRoomTextColor.lightDarkening)
         #expect(ControlRoomTextColor.darkening(for: .darkAqua) == 0)
