@@ -45,6 +45,15 @@ struct ControlRoomGridControllerTests {
 
     private func stored() -> ControlRoomGrid { ControlRoomGridStore(defaults: defaults).load() }
 
+    @Test func theChatPanelHidesAndIsRemembered() async {
+        let (controller, room) = await make()
+        #expect(!controller.isChatPanelHidden)
+        controller.toggleChatPanel()
+        #expect(controller.isChatPanelHidden)
+        #expect(ControlRoomGridStore(defaults: defaults).loadChatPanelHidden())
+        room.isOpen = false
+    }
+
     @Test func goneSessionsLeaveEmptySlotsOnOpening() async {
         let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone", nil, nil], pinned: [0, 1])
         let (controller, room) = await make(chats: ["s1": .idle], grid: saved)

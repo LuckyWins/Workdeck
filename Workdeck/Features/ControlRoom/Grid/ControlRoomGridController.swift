@@ -27,6 +27,8 @@ final class ControlRoomGridController {
     private(set) var zoomedSlot: Int? {
         didSet { protectionChanged(from: oldValue, to: zoomedSlot) }
     }
+    /// The feed's column is hidden (⌥⌘0, the toolbar's button); remembered. Nothing to do with the fill.
+    private(set) var isChatPanelHidden: Bool
     /// The pane whose picker shows.
     var pickerSlot: Int? {
         didSet { protectionChanged(from: oldValue, to: pickerSlot) }
@@ -62,10 +64,17 @@ final class ControlRoomGridController {
         self.store = store
         self.bringForward = bringForward
         grid = store.load()
+        isChatPanelHidden = store.loadChatPanelHidden()
         // The controller tells each finished tmux refresh; the first one of an opening prunes. Each read and each change
         // of the chats in tmux (a chat came, went or changed its state) fills the automatic panes.
         controlRoom.onTmuxRead = { [weak self] in self?.tmuxWasRead() }
         controlRoom.onTmuxChatsChange = { [weak self] in self?.requestFill() }
+    }
+
+    /// ⌥⌘0 and the toolbar's panel button.
+    func toggleChatPanel() {
+        isChatPanelHidden.toggle()
+        store.saveChatPanelHidden(isChatPanelHidden)
     }
 
     func windowOpenChanged(_ isOpen: Bool) {

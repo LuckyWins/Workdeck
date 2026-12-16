@@ -1269,10 +1269,13 @@ struct ControlRoomViewsTests {
             return line
         }
         // In the list's order: one, two, then "and N more".
-        #expect(line([review, migrate])?.text == "Workdeck › Review screen is working")
-        #expect(line([review, migrate, cx1])?.text == "Workdeck › Review screen and Workdeck are working")
-        #expect(line([review, cx1, migrate, hero])?.text == "Workdeck › Review screen, Workdeck and 1 more are working")
-        #expect(line([hero, review, cx1, docs])?.text == "website › Hero variants, Workdeck › Review screen and 2 more are working")
+        #expect(line([review, migrate])?.text == "Review screen is working")
+        #expect(line([review, migrate, cx1])?.text == "Review screen and Workdeck are working")
+        #expect(line([review, cx1, migrate, hero])?.text == "Review screen, Workdeck and 1 more are working")
+        #expect(line([hero, review, cx1, docs])?.text == "Hero variants, Review screen and 2 more are working")
+        // The project stands in for a title only when the chat has none.
+        #expect(line([cx1])?.text == "Workdeck is working")
+        #expect(line([review])?.spoken == "Review screen in Workdeck is working")
         #expect(line([migrate]) == nil)
         #expect(ControlRoomWorking.shown(filter: everyone, live: []) == nil)
         // VoiceOver hears words, not arrows.

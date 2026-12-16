@@ -87,10 +87,10 @@ struct ControlRoomGridViewsTests {
     }
 
     @Test func theShortcutsLineFollowsTheLayout() {
-        #expect(ControlRoomText.shortcutsLine(for: .twoByTwo) == "⌥1–4 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list")
-        #expect(ControlRoomText.shortcutsLine(for: .threeByTwo) == "⌥1–6 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list")
-        #expect(ControlRoomText.shortcutsLine(for: .oneAndTwo) == "⌥1–3 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list")
-        #expect(ControlRoomText.shortcuts(for: .twoByTwo).map(\.keys) == ["⌥1–4", "⌥Z", "⌥N", "⌘0"])
+        #expect(ControlRoomText.shortcutsLine(for: .twoByTwo) == "⌥1–4 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list · ⌥⌘0 chat panel")
+        #expect(ControlRoomText.shortcutsLine(for: .threeByTwo) == "⌥1–6 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list · ⌥⌘0 chat panel")
+        #expect(ControlRoomText.shortcutsLine(for: .oneAndTwo) == "⌥1–3 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list · ⌥⌘0 chat panel")
+        #expect(ControlRoomText.shortcuts(for: .twoByTwo).map(\.keys) == ["⌥1–4", "⌥Z", "⌥N", "⌘0", "⌥⌘0"])
     }
 
     @Test func thePanesSitAsTheLayoutsDraw() {
@@ -801,6 +801,38 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon("the list is not a rail at 1100 pt") { abs(Self.sidebarWidth(in: window) - ControlRoomWindow.railWidth) < 1 }
             window.setContentSize(CGSize(width: 1400, height: 900))
             await Self.expectSoon { Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1 }
+        }
+    }
+
+    @Test func theRailWidthCountsTheChatPanelOnlyWhenShown() {
+        #expect(ControlRoomWindow.railBelow(chatPanelHidden: false) == 1130)
+        #expect(ControlRoomWindow.railBelow(chatPanelHidden: true) == ControlRoomWindow.railBelow - ControlRoomWindow.feedWidth)
+    }
+
+    @Test func theShortcutsLineNamesTheChatPanel() {
+        #expect(ControlRoomText.shortcutsLine(for: .twoByOne) == "⌥1–2 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list · ⌥⌘0 chat panel")
+    }
+
+    @Test func aHiddenChatPanelLeavesTheFeedOutAndKeepsTheListWideTo800() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        #expect(ControlRoomText.chatPanelButton(hidden: false) == "Hide the chat panel")
+        #expect(ControlRoomText.chatPanelHelp(hidden: true) == "Show the chat panel (⌥⌘0)")
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1100, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            #expect(Self.feedScrollView(in: window) != nil)
+            await Self.expectSoon("the list is not a rail at 1100 pt") { abs(Self.sidebarWidth(in: window) - ControlRoomWindow.railWidth) < 1 }
+            grid.toggleChatPanel()
+            await Self.expectSoon("the feed is still in the window") { Self.feedScrollView(in: window) == nil }
+            // 1100 pt is wide enough for the list once the panel is gone.
+            await Self.expectSoon("the list stayed a rail") { Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1 }
+            let labels = window.toolbar?.items.map(\.label) ?? []
+            #expect(labels.contains("Show the chat panel"), "toolbar: \(labels)")
+            grid.toggleChatPanel()
+            await Self.expectSoon { Self.feedScrollView(in: window) != nil }
         }
     }
 

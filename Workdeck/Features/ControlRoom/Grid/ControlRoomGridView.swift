@@ -265,7 +265,8 @@ private struct ControlRoomShortcutsLine: View {
         .lineLimit(1)
         .padding(.horizontal, 4)
         .padding(.bottom, 2)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // minWidth 0: the keys' fixed sizes must not set the grid's, and so the window's, minimum width.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         .clipped()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ControlRoomText.shortcutsLine(for: layout))

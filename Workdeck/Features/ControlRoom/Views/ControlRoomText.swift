@@ -83,6 +83,10 @@ nonisolated enum ControlRoomText {
         count > 0 ? "· +\(count) waiting off screen" : nil
     }
 
+    /// The toolbar button that hides the chat panel (part 2b spec §7), and its help with the keys.
+    static func chatPanelButton(hidden: Bool) -> String { hidden ? "Show the chat panel" : "Hide the chat panel" }
+    static func chatPanelHelp(hidden: Bool) -> String { chatPanelButton(hidden: hidden) + " (⌥⌘0)" }
+
     /// The window's shortcuts under the grid (2A), the panes' keys as many as the layout has.
     static func shortcuts(for layout: ControlRoomGridLayout) -> [ControlRoomShortcut] {
         [
@@ -90,10 +94,11 @@ nonisolated enum ControlRoomText {
             ControlRoomShortcut(keys: "⌥Z", action: "zoom"),
             ControlRoomShortcut(keys: "⌥N", action: "next that needs you"),
             ControlRoomShortcut(keys: "⌘0", action: "chat list"),
+            ControlRoomShortcut(keys: "⌥⌘0", action: "chat panel"),
         ]
     }
 
-    /// "⌥1–4 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list".
+    /// "⌥1–4 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list · ⌥⌘0 chat panel".
     static func shortcutsLine(for layout: ControlRoomGridLayout) -> String {
         shortcuts(for: layout).map(\.text).joined(separator: " · ")
     }

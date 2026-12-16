@@ -53,6 +53,11 @@ struct ControlRoomWindow: View {
     static let feedWidth: CGFloat = 368
     /// Narrower than this the list is a rail (terminals spec §3).
     static let railBelow: CGFloat = 1130
+
+    /// With the chat panel hidden the grid has its width, so the list keeps its room down to the same grid width.
+    static func railBelow(chatPanelHidden: Bool) -> CGFloat {
+        chatPanelHidden ? railBelow - feedWidth : railBelow
+    }
     /// The spec's minimum: about the rail (88), one pane of 480 pt and the feed (368), 936 pt. With the grid's padding
     /// and the dividers that pane is a little under 480 pt at this width.
     static let minWidth: CGFloat = 940
@@ -85,12 +90,14 @@ struct ControlRoomWindow: View {
         } detail: {
             HStack(spacing: 0) {
                 ControlRoomGridView(grid: grid, controlRoom: controller)
-                HStack(spacing: 0) {
-                    Divider()
-                    ControlRoomFeedView(controller: controller)
-                        .frame(width: Self.feedWidth)
+                if !grid.isChatPanelHidden {
+                    HStack(spacing: 0) {
+                        Divider()
+                        ControlRoomFeedView(controller: controller)
+                            .frame(width: Self.feedWidth)
+                    }
+                    .overlay { ControlRoomPickerScrim(grid: grid) }
                 }
-                .overlay { ControlRoomPickerScrim(grid: grid) }
             }
         }
         .toolbar {
@@ -107,12 +114,25 @@ struct ControlRoomWindow: View {
                     .toggleStyle(.button)
                     .help("Only the chats waiting for you")
             }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    grid.toggleChatPanel()
+                } label: {
+                    Label(ControlRoomText.chatPanelButton(hidden: grid.isChatPanelHidden), systemImage: "sidebar.right")
+                }
+                .help(ControlRoomText.chatPanelHelp(hidden: grid.isChatPanelHidden))
+            }
         }
         .background {
             ControlRoomWindowKeys(onKey: take)
             ControlRoomRailKey { state.toggleRail() }
+            ControlRoomPanelKey { grid.toggleChatPanel() }
         }
-        .onGeometryChange(for: Bool.self) { $0.size.width < Self.railBelow } action: { isNarrow in
+        // The transform is made again with the body, which reads the panel's state: a change of the width or of the
+        // panel re-evaluates it.
+        .onGeometryChange(for: Bool.self) { [hidden = grid.isChatPanelHidden] in
+            $0.size.width < Self.railBelow(chatPanelHidden: hidden)
+        } action: { isNarrow in
             state.widthChanged(isNarrow: isNarrow)
         }
         .frame(minWidth: Self.minWidth, minHeight: 420)
@@ -149,6 +169,21 @@ private struct ControlRoomRailKey: View {
     var body: some View {
         Button("Chat List", action: toggleRail)
             .keyboardShortcut("0", modifiers: .command)
+            .buttonStyle(.plain)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// ⌥⌘0, the chat panel's key (part 2b spec §7), as hidden as ⌘0's.
+private struct ControlRoomPanelKey: View {
+    let toggle: () -> Void
+
+    var body: some View {
+        Button("Chat Panel", action: toggle)
+            .keyboardShortcut("0", modifiers: [.command, .option])
             .buttonStyle(.plain)
             .frame(width: 0, height: 0)
             .opacity(0)

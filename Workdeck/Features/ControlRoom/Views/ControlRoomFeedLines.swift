@@ -262,7 +262,7 @@ nonisolated enum ControlRoomWorking: Equatable, Sendable {
     }
 }
 
-/// The working line in Everyone (spec §12.8): `Workdeck › Review screen is working`, `A and B are working`, `A, B and
+/// The working line in Everyone (spec §12.8, part 2b §8): `Review screen is working` (the project when a chat has no title), `A and B are working`, `A, B and
 /// 2 more are working`, the chats in the list's order. Titles are display-only: the description and the mirror leave
 /// the names out.
 nonisolated struct ControlRoomWorkingLine: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
@@ -279,7 +279,7 @@ nonisolated struct ControlRoomWorkingLine: Equatable, Sendable, CustomStringConv
     }
 
     var text: String {
-        Self.sentence(named.map(\.text), more: more)
+        Self.sentence(named.map { $0.title ?? $0.project }, more: more)
     }
 
     /// What VoiceOver reads: "Review screen in Workdeck is working".
