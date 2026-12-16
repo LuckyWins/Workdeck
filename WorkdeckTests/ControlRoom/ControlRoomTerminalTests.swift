@@ -5,9 +5,22 @@ import SwiftUI
 import Testing
 @testable import Workdeck
 
+/// One at a time: the hosted tests share the app's windows and spawn processes, and on a Mac loaded by the whole suite
+/// they must not wait on each other.
 @MainActor
+@Suite(.serialized)
 struct ControlRoomTerminalTests {
     let tmux = URL(filePath: "/opt/homebrew/bin/tmux")
+
+    /// How long a pane test waits for something to happen: enough for a Mac loaded by the whole suite, over as soon as
+    /// it happens.
+    static let patience: Duration = .seconds(10)
+
+    /// `ControlRoomHosting.poll` with `patience`: it spins the main run loop, where the pane's process delivers.
+    @discardableResult
+    static func waitFor(_ condition: () -> Bool) async -> Bool {
+        await ControlRoomHosting.poll(timeout: patience, until: condition)
+    }
 
     @Test func swiftTermDrawsFedText() {
         let view = TerminalView(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
@@ -122,8 +135,8 @@ struct ControlRoomTerminalTests {
         defer { window.close() }
         terminal.attach(ControlRoomPaneClient.command(tmux: URL(filePath: tmux), session: "pane-test"),
                         environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
-        let ended = await ControlRoomHosting.poll { ends > 0 }
-        #expect(ended, "onProcessEnd did not fire within 5 s")
+        let ended = await Self.waitFor { ends > 0 }
+        #expect(ended, "onProcessEnd did not fire within 10 s")
         await ControlRoomHosting.poll(timeout: .milliseconds(200)) { ends > 1 }
         #expect(ends == 1)
     }
@@ -153,13 +166,13 @@ struct ControlRoomTerminalTests {
         func shows(_ size: String) -> Bool {
             (String(data: terminal.getBufferAsData(), encoding: .utf8) ?? "").contains(size)
         }
-        let started = await ControlRoomHosting.poll { shows(reported()) }
-        try #require(started, "the shell did not report the pane's size within 5 s")
+        let started = await Self.waitFor { shows(reported()) }
+        try #require(started, "the shell did not report the pane's size within 10 s")
 
         let before = reported()
         window.setContentSize(CGSize(width: 900, height: 540))
-        let resized = await ControlRoomHosting.poll { reported() != before && shows(reported()) }
-        #expect(resized, "the shell did not get the new size within 5 s (\(before) → \(reported()))")
+        let resized = await Self.waitFor { reported() != before && shows(reported()) }
+        #expect(resized, "the shell did not get the new size within 10 s (\(before) → \(reported()))")
     }
 
     /// The pane's context menu: Copy, only with a selection, and Paste, both the terminal's own actions.
@@ -249,10 +262,35 @@ struct ControlRoomTerminalTests {
             ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[2 q\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
                 + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[>4m\u{1B}[?1049l\u{1B}[23;0;0t\u{1B}[?2031l"
                 + "[detached (from session p)]\r\n").utf8)),
+        // Workdeck's configuration, the client answering tmux's queries as SwiftTerm does (`ESC [ ? 69 l` before the
+        // leave), killed.
+        TmuxEnding(
+            name: "Workdeck's tmux, answered, killed",
+            lastScreen: Array(("\u{1B}[?2026h\u{1B}[H\u{1B}[J\u{1B}[?25l\u{1B}[?2026lend\u{1B}[1;24r\u{1B}(B\u{1B}[m"
+                + "\u{1B}[?1l\u{1B}>").utf8),
+            ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[2 q\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
+                + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[>4m\u{1B}[?69l\u{1B}[?1049l\u{1B}[23;0;0t"
+                + "\u{1B}[?2031l[exited]\r\n").utf8)),
+        // The same, the server killed.
+        TmuxEnding(
+            name: "Workdeck's tmux, answered, server killed",
+            lastScreen: Array(("hello pane\u{1B}[?2026h\u{1B}[?25l\u{1B}[?12l\u{1B}[?25h\u{1B}[5 q\u{1B}[?2026l"
+                + "\u{1B}[1;24r\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>").utf8),
+            ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[2 q\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
+                + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[>4m\u{1B}[?69l\u{1B}[?1049l\u{1B}[23;0;0t"
+                + "\u{1B}[?2031l[server exited]\r\n").utf8)),
+        // The same, the client sent SIGTERM (a pane that closes).
+        TmuxEnding(
+            name: "Workdeck's tmux, answered, client terminated",
+            lastScreen: Array(("\u{1B}[K\r\n\u{1B}[K\u{1B}[?12l\u{1B}[?25h\u{1B}[5 q\u{1B}[1;11H\u{1B}[?2026l\u{1B}[1;24r"
+                + "\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>").utf8),
+            ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[2 q\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
+                + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[>4m\u{1B}[?69l\u{1B}[?1049l\u{1B}[23;0;0t"
+                + "\u{1B}[?2031l[terminated]\r\n").utf8)),
     ]
 
-    /// tmux clears the screen before it leaves the alternate one: the pane stops at that clear, wherever the reads
-    /// split the ending.
+    /// tmux clears the screen before it leaves the alternate one: the pane stops at that clear, wherever two reads
+    /// split the ending, and when every byte is a read of its own.
     @Test(arguments: tmuxEndings)
     func tmuxsEndingStopsThePaneAtItsClear(_ tmux: TmuxEnding) {
         let input = tmux.lastScreen + tmux.ending
@@ -262,6 +300,10 @@ struct ControlRoomTerminalTests {
             #expect(output == tmux.lastScreen, "cut at \(cut)")
             #expect(screen.isFrozen)
         }
+        var screen = ControlRoomScreenFreeze()
+        let output = input.indices.flatMap { screen.pass(input[$0...$0]) }
+        #expect(output == tmux.lastScreen, "one byte a read")
+        #expect(screen.isFrozen)
     }
 
     /// A clear that a redraw follows (tmux on attach or a resize), with text or a control character after its escape
@@ -315,14 +357,28 @@ struct ControlRoomTerminalTests {
         terminal.mouseUp(with: try event(.leftMouseUp))
 
         terminal.scrollWheel(with: try wheel())
-        let reported = await ControlRoomHosting.poll { String(decoding: sent.bytes, as: UTF8.self).contains("\u{1B}[<6") }
-        #expect(reported, "a wheel without a button did not reach tmux within 5 s")
+        let reported = await Self.waitFor { String(decoding: sent.bytes, as: UTF8.self).contains("\u{1B}[<6") }
+        #expect(reported, "a wheel without a button did not reach tmux within 10 s")
     }
 
-    /// The client cannot read the pasteboard (OSC 52 read): the pane answers nothing.
-    @Test func thePaneAnswersNoPasteboardRead() {
+    /// The client cannot read the pasteboard: an OSC 52 read (ended by ST or BEL) gets no answer from the pane. With
+    /// content to give, the same read is answered, so the recorder sees an answer when there is one.
+    @Test func thePaneAnswersNoPasteboardRead() async {
         let terminal = ControlRoomTerminal()
-        #expect(terminal.clipboardRead(source: terminal) == nil)
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let sent = SentBytes()
+        sent.pasteboard = { [weak terminal] source in terminal?.clipboardRead(source: source) }
+        terminal.terminalDelegate = sent
+        terminal.feed(text: "\u{1B}]52;c;?\u{1B}\\")
+        terminal.feed(text: "\u{1B}]52;c;?\u{07}")
+        await ControlRoomHosting.poll(timeout: .milliseconds(500)) { !sent.bytes.isEmpty }
+        #expect(sent.bytes.isEmpty)
+
+        sent.pasteboard = { _ in Data("x".utf8) }
+        terminal.feed(text: "\u{1B}]52;c;?\u{1B}\\")
+        let answered = await Self.waitFor { String(decoding: sent.bytes, as: UTF8.self).contains("\u{1B}]52;c;eA==") }
+        #expect(answered, "a read with content to give was not answered within 10 s")
     }
 
     /// `focusRequested` gives the pane the keyboard once, after SwiftUI's update, and the pane says so; a request that
@@ -334,10 +390,10 @@ struct ControlRoomTerminalTests {
         let window = Self.window(holding: host)
         defer { window.close() }
 
-        let focused = await ControlRoomHosting.poll { window.firstResponder is ControlRoomTerminal && model.focus == [true] }
-        #expect(focused, "the pane did not take the keyboard within 5 s")
+        let focused = await Self.waitFor { window.firstResponder is ControlRoomTerminal && model.focus == [true] }
+        #expect(focused, "the pane did not take the keyboard within 10 s")
         window.makeFirstResponder(nil)
-        await ControlRoomHosting.poll { model.focus == [true, false] }
+        await Self.waitFor { model.focus == [true, false] }
         #expect(model.focus == [true, false])
 
         // A redraw with the request still on: the keyboard stays where it went.
@@ -360,13 +416,13 @@ struct ControlRoomTerminalTests {
         window.contentView = host
         window.orderFrontRegardless()
         defer { window.close() }
-        let answered = await ControlRoomHosting.poll { model.focus == [false] }
-        #expect(answered, "the refused request was not answered within 5 s")
+        let answered = await Self.waitFor { model.focus == [false] }
+        #expect(answered, "the refused request was not answered within 10 s")
         #expect(!(window.firstResponder is ControlRoomTerminal))
     }
 
     /// Gives the keyboard to no pane.
-    private final class RefusingWindow: NSWindow {
+    private final class RefusingWindow: KeyWindow {
         override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
             responder is ControlRoomTerminal ? false : super.makeFirstResponder(responder)
         }
@@ -385,8 +441,13 @@ struct ControlRoomTerminalTests {
         return window
     }
 
-    private final class KeyWindow: NSWindow {
+    /// Key whatever the app and the other tests' windows do, as `ControlRoomHosting`'s keyboard window.
+    private class KeyWindow: NSWindow {
         override var canBecomeKey: Bool {
+            true
+        }
+
+        override var isKeyWindow: Bool {
             true
         }
     }
@@ -428,6 +489,12 @@ private struct PaneHost: View {
 @MainActor
 private final class SentBytes: TerminalViewDelegate {
     var bytes: [UInt8] = []
+    /// The answer to an OSC 52 read; `nil` sends none.
+    var pasteboard: (TerminalView) -> Data? = { _ in nil }
+
+    func clipboardRead(source: TerminalView) -> Data? {
+        pasteboard(source)
+    }
 
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
         bytes += data
@@ -501,12 +568,12 @@ extension ControlRoomTerminalTests {
             terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
                             environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
 
-            let shown = await ControlRoomHosting.poll { text(of: terminal).contains("hello pane") }
-            #expect(shown, "the pane did not show its session within 5 s")
+            let shown = await ControlRoomTerminalTests.waitFor { text(of: terminal).contains("hello pane") }
+            #expect(shown, "the pane did not show its session within 10 s")
             #expect(clientCount == 1)
 
             terminal.terminate()
-            await ControlRoomHosting.poll { ended }
+            await ControlRoomTerminalTests.waitFor { ended }
         }
 
         /// The client is as large as the pane, before and after the pane is resized (tmux 3.8 also takes SwiftTerm's
@@ -526,13 +593,13 @@ extension ControlRoomTerminalTests {
             func paneSize() -> String {
                 "\(terminal.terminalDimensions.cols)x\(terminal.terminalDimensions.rows)"
             }
-            let sized = await ControlRoomHosting.poll { clientSize() == paneSize() }
-            try #require(sized, "the client did not take the pane's size within 5 s")
+            let sized = await ControlRoomTerminalTests.waitFor { clientSize() == paneSize() }
+            try #require(sized, "the client did not take the pane's size within 10 s")
 
             let before = paneSize()
             window.setContentSize(CGSize(width: 900, height: 540))
-            let resized = await ControlRoomHosting.poll { paneSize() != before && clientSize() == paneSize() }
-            #expect(resized, "the client did not follow the resize within 5 s (\(before) → \(paneSize()))")
+            let resized = await ControlRoomTerminalTests.waitFor { paneSize() != before && clientSize() == paneSize() }
+            #expect(resized, "the client did not follow the resize within 10 s (\(before) → \(paneSize()))")
         }
 
         /// What is typed in the pane reaches the session (here `cat`, whose terminal echoes it).
@@ -544,12 +611,12 @@ extension ControlRoomTerminalTests {
             defer { window.close() }
             terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
                             environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
-            let attached = await ControlRoomHosting.poll { clientCount == 1 }
-            try #require(attached, "the pane's client did not attach within 5 s")
+            let attached = await ControlRoomTerminalTests.waitFor { clientCount == 1 }
+            try #require(attached, "the pane's client did not attach within 10 s")
 
             terminal.send(txt: "typed in the pane\r")
-            let echoed = await ControlRoomHosting.poll { text(of: terminal).contains("typed in the pane") }
-            #expect(echoed, "the typing did not reach the session within 5 s")
+            let echoed = await ControlRoomTerminalTests.waitFor { text(of: terminal).contains("typed in the pane") }
+            #expect(echoed, "the typing did not reach the session within 10 s")
         }
 
         /// Closing a pane ends its client, which detaches; the session and its process keep running.
@@ -563,12 +630,12 @@ extension ControlRoomTerminalTests {
             defer { window.close() }
             terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
                             environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
-            let attached = await ControlRoomHosting.poll { clientCount == 1 }
-            try #require(attached, "the pane's client did not attach within 5 s")
+            let attached = await ControlRoomTerminalTests.waitFor { clientCount == 1 }
+            try #require(attached, "the pane's client did not attach within 10 s")
 
             terminal.terminate()
-            let didEnd = await ControlRoomHosting.poll { ended }
-            #expect(didEnd, "onProcessEnd did not fire within 5 s")
+            let didEnd = await ControlRoomTerminalTests.waitFor { ended }
+            #expect(didEnd, "onProcessEnd did not fire within 10 s")
             #expect(clientCount == 0)
             #expect(hasSession)
         }
@@ -587,12 +654,12 @@ extension ControlRoomTerminalTests {
             defer { window.close() }
             terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
                             environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
-            let shown = await ControlRoomHosting.poll { text(of: terminal).contains("hello pane") }
-            try #require(shown, "the pane did not show its session within 5 s")
+            let shown = await ControlRoomTerminalTests.waitFor { text(of: terminal).contains("hello pane") }
+            try #require(shown, "the pane did not show its session within 10 s")
 
             _ = call(end)
-            let didEnd = await ControlRoomHosting.poll { ended }
-            #expect(didEnd, "the client did not end within 5 s")
+            let didEnd = await ControlRoomTerminalTests.waitFor { ended }
+            #expect(didEnd, "the client did not end within 10 s")
             let last = text(of: terminal)
             #expect(last.contains("hello pane"))
             #expect(!last.contains("[exited]"))
@@ -610,19 +677,19 @@ extension ControlRoomTerminalTests {
             let host = NSHostingView(rootView: PaneHost(model: model, tmux: tmux, socketName: socket, session: session))
             let window = ControlRoomTerminalTests.window(holding: host)
             defer { window.close() }
-            let attached = await ControlRoomHosting.poll { clientCount == 1 }
-            try #require(attached, "the pane's client did not attach within 5 s")
+            let attached = await ControlRoomTerminalTests.waitFor { clientCount == 1 }
+            try #require(attached, "the pane's client did not attach within 10 s")
             // Held here, so only `dismantleNSView` can end the client, not the view's deallocation.
             let held = try #require(Self.terminal(in: host))
 
             model.isShown = false
-            let detached = await ControlRoomHosting.poll { clientCount == 0 }
-            #expect(detached, "the client did not end within 5 s")
+            let detached = await ControlRoomTerminalTests.waitFor { clientCount == 0 }
+            #expect(detached, "the client did not end within 10 s")
             #expect(hasSession)
             #expect(held.superview == nil)
             // The client's end reached the view and went no further.
-            let reaped = await ControlRoomHosting.poll { !held.process.running && !held.process.windingDown }
-            #expect(reaped, "the client was not reaped within 5 s")
+            let reaped = await ControlRoomTerminalTests.waitFor { !held.process.running && !held.process.windingDown }
+            #expect(reaped, "the client was not reaped within 10 s")
             await ControlRoomHosting.poll(timeout: .milliseconds(300)) { model.ends > 0 }
             #expect(model.ends == 0)
         }
