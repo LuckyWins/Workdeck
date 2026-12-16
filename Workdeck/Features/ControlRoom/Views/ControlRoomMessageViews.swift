@@ -422,29 +422,31 @@ struct ControlRoomSeparator: View {
     }
 }
 
-/// An event row's time: monospaced, in a column of its own, so the rows' symbols and texts line up.
+/// An event row's time: monospaced, in a column of its own, so the rows' symbols and texts line up. A row without a
+/// time (a step listed under its group) keeps the column empty.
 struct ControlRoomEventTime: View {
     let time: String
 
     static let font = Font.subheadline.monospaced()
 
     var body: some View {
-        Text(verbatim: time)
+        // An empty column still has a line of text, so the row keeps its baseline and its height.
+        Text(verbatim: time.isEmpty ? "00:00" : time)
             .font(Self.font)
+            .opacity(time.isEmpty ? 0 : 1)
+            .accessibilityHidden(time.isEmpty)
             .frame(width: ControlRoomEventRowView.timeWidth, alignment: .leading)
     }
 }
 
 /// One event row (spec §12.7): the time, the symbol in its color, the text (in Everyone after the chat it belongs to)
 /// and the lines added and removed. A steps group's row has its disclosure chevron after the text; a step listed under
-/// it is set in a little. While its turn runs the symbol pulses, and the count of steps and the lines roll as they
+/// it has its symbol in the same column, with no time and no counts. While its turn runs the symbol pulses, and the count of steps and the lines roll as they
 /// change (spec §12.8).
 struct ControlRoomEventRowView: View {
     let row: ControlRoomEventRow
     /// A steps group's disclosure: whether it is open; `nil` for a row that does not expand.
     var isExpanded: Bool?
-    /// A step listed under its group.
-    var isNested = false
     /// The running turn's latest step: its symbol pulses softly.
     var pulses = false
 
@@ -454,8 +456,6 @@ struct ControlRoomEventRowView: View {
     static let symbolWidth: CGFloat = 16
     static let symbolHeight: CGFloat = 12
     static let spacing: CGFloat = 8
-    /// How far a listed step's symbol and text sit in from its group's.
-    static let nestedInset: CGFloat = 14
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
@@ -467,7 +467,6 @@ struct ControlRoomEventRowView: View {
             }
             // Lower than the text's line, so a tall symbol leaves the row as tall as its text.
             .frame(width: Self.symbolWidth, height: Self.symbolHeight)
-            .padding(.leading, isNested ? Self.nestedInset : 0)
             .accessibilityHidden(true)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 if let place = row.place {
@@ -526,8 +525,8 @@ struct ControlRoomEventRowView: View {
     }
 }
 
-/// A turn's steps as one event row that a click expands into a row per step, each with its own time and kind's
-/// symbol (spec §12.3, §12.7). A single step is its own row, with nothing to expand.
+/// A turn's steps as one event row that a click expands into a row per step, each with its kind's symbol in the
+/// group's column and its summary (spec §12.3, §12.7). A single step is its own row, with nothing to expand.
 struct ControlRoomStepsRow: View {
     let steps: [FeedStep]
     /// The turn still runs: the latest step's symbol pulses (spec §12.8).
@@ -558,7 +557,7 @@ struct ControlRoomStepsRow: View {
                 .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
                 if isExpanded {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
-                        ControlRoomEventRowView(row: .step(step, calendar: .current), isNested: true)
+                        ControlRoomEventRowView(row: .listed(step))
                     }
                 }
             }

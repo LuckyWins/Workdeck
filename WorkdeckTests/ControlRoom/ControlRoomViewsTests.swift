@@ -176,6 +176,18 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomEventRow.step(step("Explore the limiter", .subagent), calendar: utc).symbol == "person.2")
     }
 
+    @Test func aListedStepShowsItsKindAndSummaryOnly() {
+        // Under its group a step has its kind's symbol and its summary: no time, no counts (the user, 2026-12-16).
+        let edit = ControlRoomEventRow.listed(step("Edit RateLimiter.swift", .edit, files: ["RateLimiter.swift"], added: 3, removed: 1, minute: 7))
+        #expect(edit.time.isEmpty && edit.counts == nil && edit.stepCount == nil && edit.place == nil)
+        #expect(edit.symbol == "pencil" && edit.tint == .blue)
+        #expect(edit.line == "Edit RateLimiter.swift")
+        // Files its summary does not name still follow it.
+        let patch = ControlRoomEventRow.listed(step("apply_patch", .edit, files: ["a.swift", "b.swift"], added: 5, removed: 0, minute: 8))
+        #expect(patch.line == "apply_patch · a.swift, b.swift")
+        #expect(ControlRoomEventRow.listed(step("Run the tests", .command, minute: 9)).symbol == "terminal")
+    }
+
     @Test func aStepsGroupTellsVoiceOverWhetherItIsOpen() {
         #expect(ControlRoomText.expansion(true) == "expanded")
         #expect(ControlRoomText.expansion(false) == "collapsed")
@@ -852,7 +864,9 @@ struct ControlRoomViewsTests {
         let systemLines: [FeedSystemLine] = [.compacting, .interrupted, .failed, .ended, .limit("5-hour limit at 80% · main"), .finished(duration: 60)]
         let rows = steps.map { ControlRoomEventRow.step($0, calendar: .current) }
             + systemLines.map { ControlRoomEventRow.system($0, at: fixedNow, place: nil, calendar: .current) }
-        let heights = Set(rows.map { ControlRoomHosting.height(of: ControlRoomEventRowView(row: $0).frame(width: 600)) })
+        let heights = Set((rows + steps.map(ControlRoomEventRow.listed)).map {
+            ControlRoomHosting.height(of: ControlRoomEventRowView(row: $0).frame(width: 600))
+        })
         #expect(heights.count == 1, "\(heights)")
 
         // Laid out, the expanded group takes one row per step under its own.
@@ -865,7 +879,7 @@ struct ControlRoomViewsTests {
         for count in 2...steps.count {
             // The group's own row shows the latest step's symbol, so it is measured collapsed with the same steps.
             let listed = steps.prefix(count).map {
-                ControlRoomHosting.height(of: ControlRoomEventRowView(row: .step($0, calendar: .current), isNested: true).frame(width: 600))
+                ControlRoomHosting.height(of: ControlRoomEventRowView(row: .listed($0)).frame(width: 600))
             }
             let expected = listed.reduce(0) { $0 + $1 + ControlRoomStepsRow.rowSpacing }
             #expect(abs(group(count) - group(count, expanded: false) - expected) <= 1, "steps: \(count)")

@@ -195,8 +195,8 @@ nonisolated struct ControlRoomEventRow: Hashable, Sendable, CustomStringConverti
         )
     }
 
-    /// One step, listed under its group or on its own: its own time and kind's symbol, its summary with the files the
-    /// summary does not name, and its counts.
+    /// A turn's only step, a row of its own: its time and kind's symbol, its summary with the files the summary does
+    /// not name, and its counts.
     static func step(_ step: FeedStep, calendar: Calendar) -> ControlRoomEventRow {
         ControlRoomEventRow(
             time: ControlRoomText.clock(step.at, calendar: calendar),
@@ -206,6 +206,20 @@ nonisolated struct ControlRoomEventRow: Hashable, Sendable, CustomStringConverti
             lead: ControlRoomText.stepFiles(step).map { "\(step.summary) · \($0)" } ?? step.summary,
             stepCount: nil,
             counts: ControlRoomCounts.of(step)
+        )
+    }
+
+    /// A step listed under its group: its kind's symbol and its summary with the files the summary does not name; no
+    /// time and no counts, which the group's row carries (the user, 2026-12-16).
+    static func listed(_ step: FeedStep) -> ControlRoomEventRow {
+        ControlRoomEventRow(
+            time: "",
+            symbol: step.kind.symbol,
+            tint: step.kind.tint,
+            place: nil,
+            lead: ControlRoomText.stepFiles(step).map { "\(step.summary) · \($0)" } ?? step.summary,
+            stepCount: nil,
+            counts: nil
         )
     }
 
