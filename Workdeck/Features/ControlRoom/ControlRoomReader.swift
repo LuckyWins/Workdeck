@@ -304,6 +304,7 @@ final class ControlRoomReader {
             let found = await source.prompts(for: chat, starts: starts, activeAt: activeAt)
             guard self.generation == generation else { return }
             for key in keys where askedPrompts.contains(key) && found.notYours.contains(key.at) {
+                freshPrompts.remove(key)
                 if notYours.insert(key).inserted { onRead?() }
             }
             let missing = hold(keys, into: \.prompts, isAsked: askedPrompts.contains, fresh: freshPrompts, isRetry: isRetry) {

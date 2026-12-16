@@ -183,7 +183,11 @@ nonisolated enum PromptReader {
         let time: Date
         /// `nil` for a line that is not the user's.
         let text: String?
+        var isNotYours: Bool { text == nil }
     }
+
+    /// How near a start a line that is not the user's must be stamped: such a turn's line is written as the turn starts.
+    static let notYoursReach: TimeInterval = 1
 
     private static func prompts(in url: URL, starts: [Date], maxBytes: Int,
                                 parse: (Data, AgentWordsReader.Formatters) -> (Date, String?, endsScan: Bool, notYours: Bool)?) -> ReadPrompts {
@@ -201,11 +205,17 @@ nonisolated enum PromptReader {
         var pairs: [(distance: TimeInterval, start: Int, candidate: Int)] = []
         for (startIndex, start) in starts.enumerated() {
             for (index, candidate) in candidates.enumerated()
-            where candidate.time >= start.addingTimeInterval(-earlyGrace) && candidate.time <= start.addingTimeInterval(AgentWordsReader.lateGrace) {
+            where candidate.isNotYours
+                ? abs(candidate.time.timeIntervalSince(start)) <= notYoursReach
+                : candidate.time >= start.addingTimeInterval(-earlyGrace) && candidate.time <= start.addingTimeInterval(AgentWordsReader.lateGrace) {
                 pairs.append((abs(candidate.time.timeIntervalSince(start)), startIndex, index))
             }
         }
-        pairs.sort { $0.distance < $1.distance }
+        // The user's own lines first: where both reach a start, its prompt wins; then the nearest.
+        pairs.sort {
+            let (first, second) = (candidates[$0.candidate].isNotYours, candidates[$1.candidate].isNotYours)
+            return first != second ? !first : $0.distance < $1.distance
+        }
         var usedStarts = Set<Int>(), usedCandidates = Set<Int>()
         var result = ReadPrompts()
         for pair in pairs where !usedStarts.contains(pair.start) && !usedCandidates.contains(pair.candidate) {

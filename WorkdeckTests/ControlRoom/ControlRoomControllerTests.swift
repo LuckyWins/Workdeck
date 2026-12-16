@@ -36,7 +36,7 @@ actor FakeWordsSource: AgentWordsSource {
     private var titles: [String: String] = [:]
     private var scriptedPrompts: [Date: (words: AgentWords, fromAttempt: Int)] = [:]
     private var promptAttempts: [Date: Int] = [:]
-    private var notYours: Set<Date> = []
+    private var notYours: [Date: Int] = [:]
     private var scriptedCalls: [String: [(call: PendingCall, fromAttempt: Int)]] = [:]
     private var callAttempts: [String: Int] = [:]
 
@@ -51,8 +51,8 @@ actor FakeWordsSource: AgentWordsSource {
     }
 
     /// The line of the turn started at `start` is not the user's.
-    func scriptNotYours(at start: Date) {
-        notYours.insert(start)
+    func scriptNotYours(at start: Date, fromAttempt: Int = 1) {
+        notYours[start] = fromAttempt
     }
 
     /// `call` is the answer for the call `id` from the `fromAttempt`-th read that asks for it on.
@@ -82,7 +82,7 @@ actor FakeWordsSource: AgentWordsSource {
         var result = ReadPrompts()
         for start in Set(starts) {
             promptAttempts[start, default: 0] += 1
-            if notYours.contains(start) {
+            if let from = notYours[start], promptAttempts[start, default: 0] >= from {
                 result.notYours.insert(start)
             } else if let answer = scriptedPrompts[start], promptAttempts[start, default: 0] >= answer.fromAttempt {
                 result.typed[start] = answer.words
@@ -892,6 +892,32 @@ struct ControlRoomControllerTests {
         // Found as not the user's on the first read: never read again, whatever the chat does next.
         #expect(await source.promptReads(asking: start) == reads)
         #expect(reads == 1)
+    }
+
+    @Test func anAwaitedPromptFoundNotYoursIsReadNoMore() async {
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let start = fixedNow.addingTimeInterval(3601)
+        await source.scriptNotYours(at: start, fromAttempt: 4)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        // Missing on its read and its retry: awaited.
+        #expect(!controller.isNotYours(promptKey("live", 3601)))
+        var found = 0
+        for step in 0..<(ControlRoomReader.awaitedReads + 2) {
+            let at = 3602 + TimeInterval(step)
+            clock.now = fixedNow.addingTimeInterval(at)
+            controller.receive([event(.preToolUse, at, session: "live") { $0.toolUseID = "s\(step)" }], from: .claudeCode)
+            await controller.settle()
+            if found == 0, controller.isNotYours(promptKey("live", 3601)) { found = await source.promptReads(asking: start) }
+        }
+        #expect(found > 0)
+        #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
+        // Once found it leaves the awaited ones: no read after it.
+        #expect(await source.promptReads(asking: start) == found)
     }
 
     @Test func closingStopsTheReadsOfAnAwaitedPrompt() async {

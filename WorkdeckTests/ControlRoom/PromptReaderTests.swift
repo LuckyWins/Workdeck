@@ -33,6 +33,20 @@ import Foundation
         #expect(read.typed == [at(40): AgentWords(text: "Fix the limiter"), at(60): AgentWords(text: "No origin here")])
     }
 
+    @Test func aNotificationNearAHumanStartDoesNotTakeItButAPeerLineDoes() throws {
+        // A prompt queued while the agent works: its own line is not written yet; a notification 5 s later is not its.
+        let waiting = try write([user(5, content: "<task-notification>done</task-notification>", extra: ["origin": ["kind": "task-notification"]])])
+        #expect(PromptReader.claudeRead(in: waiting, starts: [at(0)]) == ReadPrompts())
+        let peer = try write([user(0.3, content: "Back from the subagent", extra: ["origin": ["kind": "peer"]])])
+        #expect(PromptReader.claudeRead(in: peer, starts: [at(0)]).notYours == [at(0)])
+        // Both reach the start: the user's prompt wins.
+        let both = try write([
+            user(0.1, content: "Back from the subagent", extra: ["origin": ["kind": "peer"]]),
+            user(0.5, content: "Fix it", extra: ["origin": ["kind": "human"]]),
+        ])
+        #expect(PromptReader.claudeRead(in: both, starts: [at(0)]) == ReadPrompts(typed: [at(0): AgentWords(text: "Fix it")]))
+    }
+
     @Test func aQueuedPromptIsAPrompt() throws {
         let url = try write([queued(0, prompt: "Also run the linter")])
         #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]) == [at(0): AgentWords(text: "Also run the linter")])
