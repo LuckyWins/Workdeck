@@ -1,6 +1,6 @@
 # Workdeck — Control Room, Part 2: The Terminal Grid
 
-**Status:** Draft, 2026-12-16. `TODO.md` item 22. Branch `feature/control-room` (every Control Room part lands there; the
+**Status:** Implemented, 2026-12-16 (plan values: the list goes to its rail below a window width of 1130 pt; line spacing 1.5 through SwiftTerm's `lineSpacing`; `-skipPackagePluginValidation` on every `xcodebuild` for SwiftTerm's build tool plugin). `TODO.md` item 22. Branch `feature/control-room` (every Control Room part lands there; the
 merge into `develop` is the user's call).
 
 ## 1. Intent

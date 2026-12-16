@@ -5,7 +5,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 ## Unreleased
 
 ### New
-- Control Room: one window that lists every live chat with what you asked and what its agent did and said, including the question it waits on and how you answered it, and keeps the last 7 days.
+- Control Room: one window that lists every live chat with what you asked and what its agent did and said, including the question it waits on and how you answered it, and keeps the last 7 days. It also shows your chats' live terminals in a grid you can type into, 2×2, 1 + 2 or 3×2; drag a chat from the list or pick one for each pane.
 - The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off, changes Workdeck's settings, adds and removes accounts, sets a project's default account and installs updates. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
 - With Run Terminal chats in tmux on (Settings), chats and quick-note hand-offs Workdeck opens in Terminal keep running when the window closes; the notch and the Chats window attach to them. Without tmux they open a plain Terminal window as before.
 
