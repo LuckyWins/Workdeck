@@ -1,0 +1,99 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+@MainActor
+struct ControlRoomGridFillTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func grid(_ slots: [String?], pinned: Set<Int> = []) -> ControlRoomGrid {
+        ControlRoomGrid(layout: .twoByTwo, slots: slots, pinned: pinned)
+    }
+
+    private func chat(_ name: String, _ status: SessionStatus, at minutesAgo: Double, blank: Bool = false) -> ControlRoomTmuxChat {
+        let last = now.addingTimeInterval(-minutesAgo * 60)
+        return ControlRoomTmuxChat(
+            sessionName: name, chat: FeedChat(sessionID: "id-\(name)", agent: .claudeCode, project: "P", account: nil),
+            title: nil, status: status, since: last, lastActivity: last, isBlank: blank
+        )
+    }
+
+    @Test func emptyAutomaticPanesTakeWaitingChatsFirstThenTheNewest() {
+        let chats = ["old": chat("old", .idle, at: 30), "new": chat("new", .working, at: 1), "ask": chat("ask", .waiting, at: 50)]
+        let result = ControlRoomGridFill.filled(grid([nil, nil, nil, nil]), chats: chats, ended: [], keyboard: nil, zoomed: nil)
+        #expect(result.slots.prefix(4) == ["ask", "new", "old", nil])
+    }
+
+    @Test func pinnedPanesAreNeverTouched() {
+        let chats = ["a": chat("a", .waiting, at: 1)]
+        let result = ControlRoomGridFill.filled(grid([nil, "x"], pinned: [0, 1]), chats: chats, ended: ["x"], keyboard: nil, zoomed: nil)
+        #expect(result.session(in: 0) == nil && result.session(in: 1) == "x")
+        #expect(result.session(in: 2) == "a")
+    }
+
+    @Test func anEndedAutomaticPaneTakesTheNextChat() {
+        let chats = ["b": chat("b", .idle, at: 5)]
+        let result = ControlRoomGridFill.filled(grid(["a", "x", "y", "z"]), chats: chats, ended: ["a"], keyboard: nil, zoomed: nil)
+        #expect(result.session(in: 0) == "b")
+    }
+
+    @Test func aWaitingChatTakesTheIdlestAutomaticPane() {
+        let chats = ["p": chat("p", .idle, at: 10), "q": chat("q", .idle, at: 40), "r": chat("r", .working, at: 90),
+                     "s": chat("s", .idle, at: 60), "w": chat("w", .waiting, at: 1)]
+        // s is idler than q but has the keyboard; r is older but works.
+        let result = ControlRoomGridFill.filled(grid(["p", "q", "r", "s"]), chats: chats, ended: [], keyboard: 3, zoomed: nil)
+        #expect(result.slots.prefix(4) == ["p", "w", "r", "s"])
+    }
+
+    @Test func nothingGivesWayToAChatThatDoesNotWait() {
+        let chats = ["p": chat("p", .idle, at: 90), "n": chat("n", .working, at: 0)]
+        let start = grid(["p"], pinned: [1, 2, 3])
+        #expect(ControlRoomGridFill.filled(start, chats: chats, ended: [], keyboard: nil, zoomed: nil) == start)
+    }
+
+    @Test func theZoomedPaneAndAPaneWithoutAChatNeverGiveWay() {
+        let chats = ["p": chat("p", .idle, at: 90), "b": chat("b", .idle, at: 99, blank: true), "w": chat("w", .waiting, at: 1)]
+        // "gap" runs no chat (after /clear); p is zoomed; b is blank.
+        let start = grid(["p", "gap", "b"], pinned: [3])
+        let result = ControlRoomGridFill.filled(start, chats: chats, ended: [], keyboard: nil, zoomed: 0)
+        #expect(result == start)
+    }
+
+    @Test func aChatRememberedInAHiddenPinnedSlotIsNotACandidate() {
+        let start = ControlRoomGrid(layout: .twoByOne, slots: [nil, nil, nil, nil, "h"], pinned: [4])
+        let result = ControlRoomGridFill.filled(start, chats: ["h": chat("h", .waiting, at: 1)], ended: [], keyboard: nil, zoomed: nil)
+        #expect(result.session(in: 0) == nil)
+    }
+
+    @Test func fillTwiceChangesNothing() {
+        let chats = ["a": chat("a", .idle, at: 9), "b": chat("b", .working, at: 2), "c": chat("c", .waiting, at: 4)]
+        let once = ControlRoomGridFill.filled(grid([nil, nil]), chats: chats, ended: [], keyboard: nil, zoomed: nil)
+        #expect(ControlRoomGridFill.filled(once, chats: chats, ended: [], keyboard: nil, zoomed: nil) == once)
+    }
+
+    @Test func aNewerWorkingChatDoesNotReplaceAShownOne() {
+        let chats = ["a": chat("a", .idle, at: 90), "b": chat("b", .working, at: 0)]
+        let start = grid(["a"], pinned: [1, 2, 3])
+        #expect(ControlRoomGridFill.filled(start, chats: chats, ended: [], keyboard: nil, zoomed: nil) == start)
+    }
+
+    @Test func openTakesEmptyThenEndedThenIdlestThenOldestWorking() {
+        let chats = ["i1": chat("i1", .idle, at: 5), "i2": chat("i2", .idle, at: 50), "w1": chat("w1", .working, at: 70), "w2": chat("w2", .working, at: 9)]
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["i1", nil]), chats: chats, ended: [], keyboard: nil) == 1)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["i1", "e", "i2", "w1"]), chats: chats, ended: ["e"], keyboard: nil) == 1)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["i1", "w1", "i2", "w2"]), chats: chats, ended: [], keyboard: nil) == 2)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1", "i2", "i1"]), chats: chats, ended: [], keyboard: 2) == 3)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1"], pinned: [2, 3]), chats: chats, ended: [], keyboard: nil) == 1)
+    }
+
+    @Test func openNeverTakesAPaneThatNeedsYouThePinnedOrTheKeyboards() {
+        let chats = ["a": chat("a", .waiting, at: 1), "b": chat("b", .waiting, at: 2), "k": chat("k", .idle, at: 99)]
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", "b", "k", "x"], pinned: [3]), chats: chats, ended: [], keyboard: 2) == nil)
+    }
+
+    @Test func aNewChatTakesOnlyAnEmptyOrEndedAutomaticPane() {
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", nil], pinned: [1]), ended: []) == 2)
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "e", "c", "d"], pinned: [0]), ended: ["a", "e"]) == 1)
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "b", "c", "d"]), ended: []) == nil)
+    }
+}
