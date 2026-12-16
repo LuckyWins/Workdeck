@@ -5,9 +5,9 @@ import Foundation
 /// zoomed one and one whose session runs no chat yet are never replaced, and protected panes are never filled either,
 /// empty or ended: the fill runs again when the protection lifts.
 nonisolated enum ControlRoomGridFill {
-    /// `grid` with its shown automatic panes filled: empty and ended ones (not protected, not zoomed) take the chats not in the grid (those that
-    /// wait on you first, then the newest), then each chat that still waits takes the idlest automatic pane that is not
-    /// protected.
+    /// `grid` with its shown automatic panes filled: empty and ended ones (not protected, not zoomed) take the chats
+    /// not in the grid (those that wait on you first, then the newest), then each chat that still waits takes the
+    /// idlest automatic pane that is not protected.
     static func filled(
         _ grid: ControlRoomGrid,
         chats: [String: ControlRoomTmuxChat],
