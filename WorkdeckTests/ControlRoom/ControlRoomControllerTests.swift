@@ -833,6 +833,91 @@ struct ControlRoomControllerTests {
         #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
     }
 
+    @Test func aPromptQueuedWhileASubagentWorksIsReadWhenTheMainAgentMoves() async {
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let queued = fixedNow.addingTimeInterval(3601)
+        // Written once the main agent's running call, the subagent's, ends: after every event of the subagent.
+        await source.scriptPrompt("Only the fast ones", at: queued, fromAttempt: 3)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: queued) == 2)
+        // The subagent's events share the chat's session ID: more of them than the reads allowed, and none reads.
+        for step in 0..<(ControlRoomReader.awaitedReads + 4) {
+            let at = 3602 + TimeInterval(step)
+            clock.now = fixedNow.addingTimeInterval(at)
+            let name: HookEventName = step.isMultiple(of: 2) ? .preToolUse : .postToolUse
+            controller.receive([event(name, at, session: "live") { $0.agentID = "explore"; $0.tool = "Read"; $0.toolUseID = "s\(step / 2)" }], from: .claudeCode)
+            await controller.settle()
+        }
+        #expect(await source.promptReads(asking: queued) == 2)
+        // The main agent's `Agent` call ends: read, and found.
+        clock.now = fixedNow.addingTimeInterval(3620)
+        controller.receive([event(.postToolUse, 3620, session: "live") { $0.tool = "Agent"; $0.toolUseID = "a" }], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.prompt(for: promptKey("live", 3601)) == AgentWords(text: "Only the fast ones"))
+        #expect(await source.promptReads(asking: queued) == 3)
+    }
+
+    @Test func closingStopsTheReadsOfAnAwaitedPrompt() async {
+        let held = HeldSleep()
+        held.release()
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let typed = fixedNow.addingTimeInterval(3601)
+        await source.scriptPrompt("Never written", at: typed, fromAttempt: 1000)
+        let controller = makeController { await held.sleep($0) }
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: typed) == 2)
+        // The main agent moves: read at once, and the follow-up waits its second.
+        held.isHolding = true
+        let before = held.asked.count
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.postToolUse, 3602, session: "live") { $0.tool = "Bash"; $0.toolUseID = "a" }], from: .claudeCode)
+        await held.untilAsked(before + 1)
+        #expect(await source.promptReads(asking: typed) == 3)
+
+        // Closed meanwhile: the follow-up reads nothing, nor does the chat's next event once the window opens again.
+        controller.isOpen = false
+        held.release()
+        await controller.settle()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.postToolUse, 3603, session: "live") { $0.tool = "Bash"; $0.toolUseID = "b" }], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: typed) == 3)
+    }
+
+    @Test func anAwaitedPromptPastTheKeptDaysIsReadNoMore() async {
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let typed = fixedNow.addingTimeInterval(3601)
+        await source.scriptPrompt("Never written", at: typed, fromAttempt: 1000)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: typed) == 2)
+
+        // A week on the chat still runs; its prompt is past the kept days and pruned.
+        let later = 3601 + 8 * 86_400.0
+        clock.now = fixedNow.addingTimeInterval(later)
+        dayChange.fire()
+        await controller.settle()
+        controller.receive([event(.postToolUse, later, session: "live") { $0.tool = "Bash"; $0.toolUseID = "a" }], from: .claudeCode)
+        await controller.settle()
+        #expect(await source.promptReads(asking: typed) == 2)
+        #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
+    }
+
     @Test func closingDropsPromptsAndCalls() async {
         write(waitingCall("live", at: 3590, id: "b"), to: claudeLive)
         lists.claude = [session("live", last: 3595, status: .waiting)]

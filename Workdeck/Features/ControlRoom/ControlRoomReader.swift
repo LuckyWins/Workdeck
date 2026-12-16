@@ -11,9 +11,9 @@ final class ControlRoomReader {
     /// A turn that just ended, a "needs you" or a prompt that just came, whose words, call or prompt were not found, is
     /// read once more after this: the agent may not have written them yet.
     static let retryDelay: Duration = .seconds(1)
-    /// How many times a prompt that just came and was not found, even on its retry, is read again as its chat's next
-    /// events come: Claude Code writes a prompt sent while the agent works only when it reaches the agent, after the
-    /// running call ends, though stamped when it was sent.
+    /// How many times a prompt that just came and was not found, even on its retry, is read again as its chat's main
+    /// agent's next events come: Claude Code writes a prompt sent while the agent works only when it reaches the agent,
+    /// after the running call ends, though stamped when it was sent.
     static let awaitedReads = 8
 
     private(set) var words: [TurnKey: AgentWords] = [:]
@@ -87,8 +87,9 @@ final class ControlRoomReader {
         freshPrompts.insert(key)
     }
 
-    /// New events of the chat `sessionID` came by the tap or the history load: its awaited prompts are read once more,
-    /// and again a second later, since the event that ends the running call may come just before the prompt's line.
+    /// New events of the chat `sessionID`'s main agent came by the tap or the history load (a subagent's do not count:
+    /// they come before the running call ends): its awaited prompts are read once more, and again a second later, since
+    /// the event that ends the running call may come just before the prompt's line.
     func noteMoved(_ sessionID: String) {
         let awaited = awaitedPrompts.filter { $0.key.sessionID == sessionID }
         guard let chat = awaited.first?.value.chat else { return }

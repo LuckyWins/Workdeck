@@ -300,7 +300,9 @@ final class ControlRoomController {
     // MARK: Events
 
     /// Holds the events not held yet, from the history or the tap; a `Stop`, "needs you" or prompt that just came is
-    /// marked fresh, and any other event that just came reads its chat's awaited prompts once more.
+    /// marked fresh, and any other event of a main agent that just came reads its chat's awaited prompts once more. A
+    /// subagent's events share its chat's session ID but never move it: a prompt sent while a subagent works is written
+    /// only once the main agent's running call ends, after all of them, and they would spend its reads before that.
     @discardableResult
     private func take(_ batch: [HookEvent], from agent: AgentKind) -> [HookEvent] {
         let now = clock()
@@ -315,7 +317,7 @@ final class ControlRoomController {
             }
             if event.name == .userPromptSubmit {
                 reader.noteFreshPrompt(PromptKey(sessionID: event.sessionID, at: event.time))
-            } else {
+            } else if event.agentID == nil {
                 moved.insert(event.sessionID)
             }
         }
