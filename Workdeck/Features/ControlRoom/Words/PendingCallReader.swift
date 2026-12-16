@@ -19,7 +19,8 @@ nonisolated enum PendingCallReader {
         TranscriptTail.scan(transcript, maxBytes: maxBytes) { line in
             let candidates = remaining.filter { TranscriptTail.hasString(line, key: "id", value: $0) }
             if candidates.isEmpty {
-                // Only a question's result holds answers: other results (a command's output) are never decoded.
+                // Only a question's result holds answers. Another result is decoded only when its line holds the bytes
+                // `"answers"` (a command's output may), and is then left unused: `answered` changes only questions.
                 if line.range(of: Data(#""answers""#.utf8)) != nil,
                    let id = remaining.first(where: { results[$0] == nil && TranscriptTail.hasString(line, key: "tool_use_id", value: $0) }),
                    let root = try? JSONSerialization.jsonObject(with: line) as? [String: Any],

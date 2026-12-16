@@ -23,7 +23,7 @@ Decided with the user (2026-12-09):
 - **Install:** `workdeck` ships inside `Workdeck.app` and updates with it; `install.sh` always links it into `~/.local/bin`; Settings → General shows the link and installs it for `make install` users (§4).
 - **Codex** appears as in the notch: its live sessions and its limits; chats are Claude Code's only (the app has no Codex chat list either).
 - Every section of this spec carries a mockup of how it looks.
-- **Look, chosen from mockups (2026-12-10):** Home as in §5.1 (variant A), Chats grouped by project as in §5.3 (A), every question (account picker, warnings, confirmations) as a numbered box like Claude Code's permission prompts (§5.4, B), Limits one block per account (§5.7, A); and more color than the first mockups: limits colored by level, one color per account everywhere it appears, colored statuses and tags, keys bright in the hint lines (§8). The mockups: https://claude.ai/artifact/Cis8Sg8TFckJJQ9gCR1K3K (row "Выбранные варианты: больше цвета").
+- **Look, chosen from mockups (2026-12-10):** Home as in §5.1 (variant A), Chats grouped by project as in §5.3 (A), every question (account picker, warnings, confirmations) as a numbered box like Claude Code's permission prompts (§5.4, B), Limits one block per account (§5.7, A); and more color than the first mockups: limits colored by level, one color per account everywhere it appears, colored statuses and tags, keys bright in the hint lines (§8). The mockups: https://claude.ai/artifact/Cis8Sg8TFckJJQ9gCR1K3K (row "Chosen variants: more color").
 
 ## 2. Goals, Non-Goals, Anti-Goals
 
