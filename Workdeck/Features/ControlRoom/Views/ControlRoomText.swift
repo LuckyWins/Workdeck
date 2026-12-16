@@ -79,6 +79,54 @@ nonisolated enum ControlRoomText {
         return chat.chat.project
     }
 
+    /// The time since a row's last activity (spec §12.7): "now" under a minute, "4m", "2h" the same day, "yest." the
+    /// day before, then a short date, "Oct 3".
+    static func relativeTime(_ date: Date, now: Date, calendar: Calendar, locale: Locale = .autoupdatingCurrent) -> String {
+        switch RelativeAge(date, now: now, calendar: calendar) {
+        case .now: "now"
+        case let .minutes(minutes): "\(minutes)m"
+        case let .hours(hours): "\(hours)h"
+        case .yesterday: "yest."
+        case .earlier: date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.abbreviated).day())
+        }
+    }
+
+    /// The same for VoiceOver: "now", "4 minutes ago", "2 hours ago", "yesterday", "October 3".
+    static func relativeTimeSpoken(_ date: Date, now: Date, calendar: Calendar, locale: Locale = .autoupdatingCurrent) -> String {
+        switch RelativeAge(date, now: now, calendar: calendar) {
+        case .now: "now"
+        case let .minutes(minutes): minutes == 1 ? "1 minute ago" : "\(minutes) minutes ago"
+        case let .hours(hours): hours == 1 ? "1 hour ago" : "\(hours) hours ago"
+        case .yesterday: "yesterday"
+        case .earlier: date.formatted(Date.FormatStyle(locale: locale, calendar: calendar, timeZone: calendar.timeZone).month(.wide).day())
+        }
+    }
+
+    private enum RelativeAge {
+        case now, minutes(Int), hours(Int), yesterday, earlier
+
+        init(_ date: Date, now: Date, calendar: Calendar) {
+            let seconds = now.timeIntervalSince(date)
+            if seconds < 60 {
+                self = .now
+            } else if seconds < 3600 {
+                self = .minutes(Int(seconds / 60))
+            } else if calendar.isDate(date, inSameDayAs: now) {
+                self = .hours(Int(seconds / 3600))
+            } else if let yesterday = calendar.date(byAdding: .day, value: -1, to: calendar.startOfDay(for: now)),
+                      calendar.isDate(date, inSameDayAs: yesterday) {
+                self = .yesterday
+            } else {
+                self = .earlier
+            }
+        }
+    }
+
+    /// `text` on one line: every run of spaces and line breaks becomes one space.
+    static func oneLine(_ text: String) -> String {
+        text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
     /// Everyone's subtitle: "3 chats · 1 waiting"; `nil` when no chat runs (the list says so).
     static func everyoneSummary(live: Int, waiting: Int) -> String? {
         guard live > 0 else { return nil }
@@ -175,6 +223,40 @@ nonisolated enum ControlRoomText {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         guard let parsed = try? AttributedString(markdown: line, options: options) else { return line }
         return String(parsed.characters)
+    }
+}
+
+/// What a chat's row says (spec §12.7): its title, bold while it waits; under it what it asks, in orange, while it
+/// waits, else the last words' preview in gray (what it is doing when none was read); and its help tag, the title with
+/// the agent and the account, which the row leaves out. Display-only: the description and the mirror leave the text
+/// out.
+nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    let title: String
+    let line: String
+    /// The title in bold and the line in orange.
+    let isWaiting: Bool
+    let help: String
+
+    /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `preview`: its last words on one line.
+    init(_ chat: ControlRoomChat, waitingLine: String?, preview: String?) {
+        title = ControlRoomText.rowTitle(chat)
+        isWaiting = chat.status == .waiting
+        if isWaiting {
+            line = waitingLine ?? SessionsText.statusText(.waiting)
+        } else if let preview, !preview.isEmpty {
+            line = preview
+        } else {
+            line = chat.status.map(SessionsText.statusText) ?? ControlRoomText.ended
+        }
+        help = [title, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
+    }
+
+    var description: String {
+        "ControlRoomRowText"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
     }
 }
 

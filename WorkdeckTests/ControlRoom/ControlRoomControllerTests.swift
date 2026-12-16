@@ -997,6 +997,118 @@ struct ControlRoomControllerTests {
         #expect(await source.titleCalls == ["live"])
     }
 
+    /// A prompt `seconds` after `fixedNow`, an `AskUserQuestion` call `id` a second later and Claude Code's permission
+    /// prompt for it a second after that.
+    private func question(_ session: String, at seconds: TimeInterval, id: String, project: String) -> [HookEvent] {
+        [
+            event(.userPromptSubmit, seconds, session: session, project: project),
+            event(.preToolUse, seconds + 1, session: session, project: project) { $0.tool = "AskUserQuestion"; $0.action = "AskUserQuestion"; $0.toolUseID = id },
+            event(.notification, seconds + 2, session: session, project: project) { $0.notificationType = "permission_prompt"; $0.action = "AskUserQuestion" },
+        ]
+    }
+
+    private func asked(_ text: String) -> PendingCall {
+        .questions([
+            AskedQuestion(header: "Pick", question: text, options: [AskedOption(label: "Yes", detail: nil)], allowsSeveral: false),
+            AskedQuestion(header: "Then", question: "And after that?", options: [], allowsSeveral: false),
+        ])
+    }
+
+    @Test func theWaitingLineIsTheChatsOwnNewestRequest() async {
+        lists.claude = [
+            session("a", project: "api-server", last: 3503, status: .waiting),
+            session("b", project: "landing", last: 3553, status: .waiting),
+            session("c", project: "Workdeck", last: 3565, status: .waiting),
+            session("idle", project: "Workdeck", last: 3000),
+        ]
+        await source.scriptCall(asked("Which database?"), id: "a-ask")
+        await source.scriptCall(asked("Keep variant A\nor B?"), id: "b-ask")
+        await source.scriptCall(.command("npm run migrate"), id: "c-run")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        // Only chat a's feed shows: b's and c's rows still say what they ask.
+        controller.filter.chat = "a"
+        // a answered an earlier request before it asked its question.
+        controller.receive([
+            event(.preToolUse, 3400, session: "a", project: "api-server") { $0.tool = "Bash"; $0.action = "Bash · Build"; $0.toolUseID = "a-old" },
+            event(.notification, 3401, session: "a", project: "api-server") { $0.notificationType = "permission_prompt"; $0.action = "Bash · Build" },
+            event(.postToolUse, 3402, session: "a", project: "api-server") { $0.toolUseID = "a-old" },
+        ] + question("a", at: 3500, id: "a-ask", project: "api-server"), from: .claudeCode)
+        controller.receive(question("b", at: 3550, id: "b-ask", project: "landing"), from: .claudeCode)
+        controller.receive([
+            event(.userPromptSubmit, 3560, session: "c"),
+            event(.preToolUse, 3561, session: "c") { $0.tool = "Bash"; $0.action = "Bash · Run npm run migrate"; $0.toolUseID = "c-run" },
+            event(.permissionRequest, 3565, session: "c"),
+        ], from: .claudeCode)
+        // The idle chat's request was left unanswered when it went idle: it no longer waits.
+        controller.receive(question("idle", at: 2990, id: "idle-ask", project: "Workdeck"), from: .claudeCode)
+        await controller.settle()
+
+        // Each chat's own newest request: a question's first question on one line, else the request's summary.
+        #expect(controller.waitingLine(for: "a") == "Which database?")
+        #expect(controller.waitingLine(for: "b") == "Keep variant A or B?")
+        #expect(controller.waitingLine(for: "c") == "Bash · Run npm run migrate")
+        #expect(controller.waitingLine(for: "idle") == nil)
+        #expect(controller.waitingLine(for: "gone") == nil)
+        // The calls of the chats the feed does not show were read, one read per chat.
+        #expect(await source.callReads(asking: "b-ask") == 1)
+        #expect(await source.callReads(asking: "c-run") == 1)
+        #expect(await source.callReads(asking: "idle-ask") == 0)
+
+        // Answered: the chat no longer asks, whatever the store still says.
+        controller.receive([event(.postToolUse, 3570, session: "c") { $0.toolUseID = "c-run" }], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.waitingLine(for: "c") == nil)
+        #expect(controller.waitingLine(for: "a") == "Which database?")
+
+        // A request whose call was not read gives its summary.
+        lists.claude.append(session("d", project: "docs", last: 3585, status: .waiting))
+        controller.receive([
+            event(.userPromptSubmit, 3580, session: "d", project: "docs"),
+            event(.notification, 3585, session: "d", project: "docs") { $0.notificationType = "permission_prompt"; $0.action = "Bash · Deploy the docs" },
+        ], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.waitingLine(for: "d") == "Bash · Deploy the docs")
+    }
+
+    @Test func everyoneLineNamesTheNewestWaitingChat() async {
+        write(turn("done", at: 3000), to: claudeLive)
+        await source.script("Done: the **limiter** tests pass.\n\nNext I would add a guest limit.", at: fixedNow.addingTimeInterval(3002))
+        lists.claude = [session("done", project: "Workdeck", last: 3002)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        // No chat waits: the newest words' preview.
+        #expect(controller.everyoneLine == "Done: the limiter tests pass. Next I would add a guest limit.")
+
+        await source.scriptCall(asked("Which database?"), id: "a-ask")
+        await source.scriptCall(asked("Keep variant A or B?"), id: "b-ask")
+        lists.claude = [
+            session("done", project: "Workdeck", last: 3002),
+            session("a", project: "api-server", last: 3502, status: .waiting),
+            session("b", project: "landing", last: 3552, status: .waiting),
+        ]
+        controller.receive(question("a", at: 3500, id: "a-ask", project: "api-server"), from: .claudeCode)
+        controller.receive(question("b", at: 3550, id: "b-ask", project: "landing"), from: .claudeCode)
+        await controller.settle()
+        #expect(controller.everyoneLine == "landing: Keep variant A or B?")
+
+        // b moves on: a is the newest chat that waits.
+        lists.claude[2] = session("b", project: "landing", last: 3560, status: .working)
+        controller.receive([event(.postToolUse, 3560, session: "b", project: "landing") { $0.toolUseID = "b-ask" }], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.everyoneLine == "api-server: Which database?")
+    }
+
+    @Test func everyoneLineIsNilWithNothingToSay() async {
+        lists.claude = [session("quiet", last: 2)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.everyoneLine == nil)
+    }
+
     @Test func aRowLeavesItsTitleOutOfItsDescriptions() {
         let row = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil), title: "Secret plan", status: .idle, inTmux: false, lastActivity: fixedNow, preview: nil)
         #expect(!String(describing: row).contains("Secret"))

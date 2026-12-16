@@ -860,6 +860,159 @@ struct ControlRoomViewsTests {
         ])
     }
 
+    // MARK: The list's look
+
+    @Test func repositoryColorsAreStableAndNotStatusColors() {
+        // FNV-1a over UTF-8 as published, never `hashValue`: the same name gives the same color on every launch.
+        #expect(RepositoryColor.hash("") == 0xcbf2_9ce4_8422_2325)
+        #expect(RepositoryColor.hash("a") == 0xaf63_dc4c_8601_ec8c)
+        #expect(RepositoryColor.hash("foobar") == 0x8594_4171_f739_67e8)
+        #expect(RepositoryColor.hash("проект") == 0x5b0d_0f64_91ac_3b95)
+        // As the design drew them: Workdeck purple, api-server teal.
+        #expect(RepositoryColor.color(for: "Workdeck") == .purple)
+        #expect(RepositoryColor.color(for: "api-server") == .teal)
+        #expect(RepositoryColor.color(for: "website") == .brown)
+        for name in ["Workdeck", "api-server", "website", "проект", ""] {
+            #expect(RepositoryColor.color(for: name) == RepositoryColor.palette[RepositoryColor.index(for: name)])
+        }
+        // A fixed palette of distinct system colors, none of them a status color.
+        let palette = RepositoryColor.palette
+        #expect(palette.count >= 5)
+        #expect(Set(palette).count == palette.count)
+        let statuses: [SessionStatus] = [.working, .waiting, .idle, .compacting]
+        // Pink draws as red beside the red badge.
+        let taken: [Color] = [.blue, .orange, .green, .red, .cyan, .pink] + statuses.flatMap { [$0.notchColor, $0.ringColor] }
+        for color in taken {
+            #expect(!palette.contains(color), "\(color)")
+        }
+    }
+
+    @Test func relativeTimeLabels() {
+        let locale = Locale(identifier: "en_US")
+        func label(_ secondsAgo: TimeInterval) -> String {
+            ControlRoomText.relativeTime(fixedNow.addingTimeInterval(-secondsAgo), now: fixedNow, calendar: utc, locale: locale)
+        }
+        func spoken(_ secondsAgo: TimeInterval) -> String {
+            ControlRoomText.relativeTimeSpoken(fixedNow.addingTimeInterval(-secondsAgo), now: fixedNow, calendar: utc, locale: locale)
+        }
+        #expect(label(0) == "now")
+        #expect(label(59) == "now")
+        // A clock a little ahead.
+        #expect(label(-30) == "now")
+        #expect(label(60) == "1m")
+        #expect(label(4 * 60 + 59) == "4m")
+        #expect(label(59 * 60 + 59) == "59m")
+        #expect(label(2 * 3600) == "2h")
+        // fixedNow is 12:00: midnight is still today, a second before it yesterday.
+        #expect(label(12 * 3600) == "12h")
+        #expect(label(12 * 3600 + 1) == "yest.")
+        #expect(label(36 * 3600) == "yest.")
+        #expect(label(36 * 3600 + 1) == "Oct 3")
+        // VoiceOver reads words, not "4m".
+        #expect(spoken(30) == "now")
+        #expect(spoken(60) == "1 minute ago")
+        #expect(spoken(4 * 60) == "4 minutes ago")
+        #expect(spoken(3600) == "1 hour ago")
+        #expect(spoken(2 * 3600) == "2 hours ago")
+        #expect(spoken(20 * 3600) == "yesterday")
+        #expect(spoken(40 * 3600) == "October 3")
+    }
+
+    @Test func aChatRowNamesItsAccountOnlyInItsHelpTag() {
+        func chat(_ status: SessionStatus?, account: String? = "work", agent: AgentKind = .claudeCode) -> ControlRoomChat {
+            ControlRoomChat(
+                chat: FeedChat(sessionID: "s1", agent: agent, project: "api-server", account: account),
+                title: "Add last_seen and migrate", status: status, inTmux: false, lastActivity: fixedNow, preview: nil
+            )
+        }
+        // Waiting: bold, what it asks in orange.
+        let waiting = ControlRoomRowText(chat(.waiting), waitingLine: "May I run npm run migrate?", preview: "The model is ready.")
+        #expect(waiting.title == "Add last_seen and migrate")
+        #expect(waiting.line == "May I run npm run migrate?")
+        #expect(waiting.isWaiting)
+        #expect(waiting.help == "Add last_seen and migrate · Claude Code · work")
+        // Waiting with nothing read yet: it still says so in orange.
+        let unread = ControlRoomRowText(chat(.waiting), waitingLine: nil, preview: "The model is ready.")
+        #expect(unread.line == SessionsText.statusText(.waiting) && unread.isWaiting)
+        // Otherwise the last words' preview in gray, else what it is doing, else that it ended.
+        let working = ControlRoomRowText(chat(.working), waitingLine: "stale", preview: "The model is ready.")
+        #expect(working.line == "The model is ready." && !working.isWaiting)
+        #expect(ControlRoomRowText(chat(.idle), waitingLine: nil, preview: "").line == "idle")
+        #expect(ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).line == ControlRoomText.ended)
+        // The main account adds nothing.
+        #expect(ControlRoomRowText(chat(.idle, account: nil, agent: .codex), waitingLine: nil, preview: nil).help == "Add last_seen and migrate · Codex")
+        // The account leaves the row's text; titles and words stay out of its descriptions.
+        for text in [waiting, unread, working] {
+            #expect(!text.title.contains("work") && !text.line.contains("work"))
+            #expect(!String(describing: text).contains("migrate"))
+            var dumped = ""
+            dump(text, to: &dumped)
+            #expect(!dumped.contains("migrate") && !dumped.contains("ready"))
+        }
+    }
+
+    @Test func aChatRowHasItsStripeOnItsLeadingEdge() throws {
+        let chat = ControlRoomChat(
+            chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "api-server", account: "work"),
+            title: "Add last_seen and migrate", status: .waiting, inTmux: true, lastActivity: fixedNow, preview: nil
+        )
+        let text = ControlRoomRowText(chat, waitingLine: "May I run npm run migrate?", preview: nil)
+        let margin: CGFloat = 10
+        let width: CGFloat = 280
+        let stripe = margin + ControlRoomListMetrics.chatRowIndent
+        for picked in [false, true] {
+            let row = ControlRoomChatRow(chat: chat, text: text, isRail: false, now: { fixedNow }, onOpen: nil)
+                .modifier(ControlRoomPickedRow(pick: .chat("s1"), picked: picked ? .chat("s1") : .everyone, highlight: .chat(indent: ControlRoomListMetrics.chatRowIndent), combinesChildren: true, onPick: {}, onOpen: nil))
+                .padding(margin)
+            let pixels = try #require(ControlRoomPixels(row, width: width))
+            let middle = pixels.size.height / 2
+            // Indented, then the stripe in the repository's color.
+            #expect(pixels.alpha(at: CGPoint(x: stripe - 2, y: middle)) < 0.02, "picked: \(picked)")
+            #expect(pixels.matches(RepositoryColor.color(for: "api-server"), at: CGPoint(x: stripe + 1, y: middle)), "picked: \(picked)")
+            // The gray pick starts at the stripe: square on the leading side, round on the trailing one.
+            let between = pixels.alpha(at: CGPoint(x: stripe + 4, y: middle))
+            #expect(picked ? between > 0.03 : between < 0.02, "picked: \(picked)")
+            if picked {
+                #expect(pixels.alpha(at: CGPoint(x: stripe + 3, y: margin + 0.5)) > 0.03)
+                #expect(pixels.alpha(at: CGPoint(x: width - margin + ControlRoomListMetrics.highlightReach - 0.5, y: margin + 0.5)) < 0.02)
+            }
+        }
+    }
+
+    @Test func theEveryoneRowHasItsTileLineAndBadge() throws {
+        let line = "api-server: May I run npm run migrate?"
+        let width: CGFloat = 280
+        func everyone(line: String?, waiting: Int) throws -> ControlRoomPixels {
+            try #require(ControlRoomPixels(ControlRoomEveryoneRow(line: line, waiting: waiting, isRail: false).padding(10), width: width))
+        }
+        let full = try everyone(line: line, waiting: 2)
+        let bare = try everyone(line: nil, waiting: 0)
+        // The # tile in blue on the leading edge.
+        #expect(full.matches(.blue, at: CGPoint(x: 12, y: full.size.height / 2)))
+        // The line under the name.
+        #expect(full.size.height > bare.size.height)
+        // The waiting count as a red badge on the trailing side; none when nothing waits.
+        #expect(full.contains(.red, inX: (width - 50)...(width - 10)))
+        #expect(!bare.contains(.red, inX: (width - 50)...(width - 10)))
+        #expect(ControlRoomEveryoneRow.spoken(line: line, waiting: 2) == "Everyone, api-server: May I run npm run migrate?, 2 waiting")
+        #expect(ControlRoomEveryoneRow.spoken(line: nil, waiting: 0) == "Everyone")
+    }
+
+    @Test func aRepositoryHeaderHasItsTileNameAndCount() throws {
+        let width: CGFloat = 280
+        let header = try #require(ControlRoomPixels(ControlRoomRepositoryHeader(project: "api-server", count: 2).padding(10), width: width))
+        let middle = header.size.height / 2
+        // Its tile in its color, its name beside it, its count on the trailing side, nothing between.
+        #expect(header.matches(RepositoryColor.color(for: "api-server"), at: CGPoint(x: 11, y: middle)))
+        #expect(header.hasInk(inX: 36...60))
+        #expect(!header.hasInk(inX: 140...240))
+        let countEnd = width - 10 - ControlRoomRepositoryHeader.trailingInset
+        #expect(header.hasInk(inX: (countEnd - 8)...countEnd))
+        #expect(!header.hasInk(inX: (countEnd + 1)...(width - 10)))
+        #expect(ControlRoomRepositoryHeader.spoken(project: "api-server", count: 2) == "api-server, 2 chats")
+        #expect(ControlRoomRepositoryHeader.spoken(project: "landing", count: 1) == "landing, 1 chat")
+    }
+
     @Test func liveChatsGroupByProjectInOrder() {
         func chat(_ id: String, _ project: String) -> ControlRoomChat {
             ControlRoomChat(chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil), title: nil, status: .idle, inTmux: false, lastActivity: fixedNow, preview: nil)
@@ -936,11 +1089,18 @@ struct ControlRoomViewsTests {
         // The click area reaches over the list's insets; the row still lays out as its content.
         let chat = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "api-server", account: "work"),
                                    title: "Fix the limiter", status: .working, inTmux: true, lastActivity: fixedNow, preview: nil)
+        let text = ControlRoomRowText(chat, waitingLine: nil, preview: "Done")
         for isRail in [false, true] {
-            let content = ControlRoomChatRow(chat: chat, preview: "Done", isRail: isRail, onOpen: {})
-            let row = content.modifier(ControlRoomPickedRow(pick: .chat("s1"), picked: .chat("s1"), combinesChildren: !isRail, onPick: {}, onOpen: {}))
-            #expect(ControlRoomHosting.size(of: row) == ControlRoomHosting.size(of: content), "rail: \(isRail)")
+            let content = ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: { fixedNow }, onOpen: {})
+            // The indent is the row's own: the highlight starts at the stripe after it.
+            let indent = isRail ? 0 : ControlRoomListMetrics.chatRowIndent
+            let row = content.modifier(ControlRoomPickedRow(pick: .chat("s1"), picked: .chat("s1"), highlight: .chat(indent: indent), combinesChildren: !isRail, onPick: {}, onOpen: {}))
+            let size = ControlRoomHosting.size(of: content)
+            #expect(ControlRoomHosting.size(of: row) == CGSize(width: size.width + indent, height: size.height), "rail: \(isRail)")
         }
+        let everyone = ControlRoomEveryoneRow(line: "api-server: Bash · Run npm run migrate", waiting: 1, isRail: false)
+        let picked = everyone.modifier(ControlRoomPickedRow(pick: .everyone, picked: .everyone, combinesChildren: false, onPick: {}, onOpen: nil))
+        #expect(ControlRoomHosting.size(of: picked) == ControlRoomHosting.size(of: everyone))
         #expect(ControlRoomPickedRow.clickReach > 0)
     }
 
@@ -1051,6 +1211,7 @@ struct ControlRoomViewsTests {
             let suffix = dark ? "dark" : "light"
             let fixture = ControlRoomFixture()
             await fixture.fill()
+            await fixture.addWebsite()
             let controller = fixture.makeController()
             // A limit alert for Everyone, as the notch noted it.
             let window5h = UsageWindow(kind: .fiveHour, usedPercent: 82, resetsAt: fixture.now.addingTimeInterval(2 * 3600))
@@ -1089,6 +1250,14 @@ struct ControlRoomViewsTests {
                 .frame(width: ControlRoomWindow.railWidth, height: 560)
                 .tint(.red)
             try await ControlRoomHosting.render(railPicked, size: CGSize(width: ControlRoomWindow.railWidth, height: 560), dark: dark, to: folder.appending(path: "sidebar-rail-picked-\(suffix).png"))
+            // A working chat picked, then an ended one: the dimmed row on the gray pick.
+            for (name, chat) in [("working", "review"), ("ended", "settings")] {
+                controller.filter = FeedFilter(chat: chat, needsYouOnly: false)
+                await controller.settle()
+                let list = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)))
+                    .frame(width: 280, height: 560)
+                try await ControlRoomHosting.render(list, size: CGSize(width: 280, height: 560), dark: dark, to: folder.appending(path: "sidebar-picked-\(name)-\(suffix).png"))
+            }
             // The whole feed at the window's feed width, every steps line expanded: Everyone and two chats.
             for (name, chat) in [("everyone", nil), ("review", "review"), ("migrate", "migrate")] as [(String, String?)] {
                 controller.filter = FeedFilter(chat: chat, needsYouOnly: false)
@@ -1386,6 +1555,27 @@ final class ControlRoomFixture {
         tmux.names = ["review": "review"]
     }
 
+    /// A third repository for a look at the list: website · Hero variants for the launch, Claude Code, waiting on a
+    /// question since 8 minutes ago. After `fill()`.
+    func addWebsite() async {
+        var events = [event(.userPromptSubmit, 15, "hero", "website")]
+        await prompt("Make two hero variants for the launch and ask me which one to keep.", at: 15)
+        events += edit(12, "hero", "website", file: "hero.tsx", added: 24, removed: 9)
+        events += [event(.preToolUse, 8.1, "hero", "website") { $0.tool = "AskUserQuestion"; $0.action = "AskUserQuestion"; $0.toolUseID = "hero-ask" }]
+        events += [event(.notification, 8, "hero", "website") { $0.notificationType = "permission_prompt"; $0.action = "AskUserQuestion" }]
+        await source.scriptCall(.questions([
+            AskedQuestion(header: "Hero", question: "Keep hero variant A (big headline) or B (product shot)?", options: [
+                AskedOption(label: "A", detail: "The big headline."),
+                AskedOption(label: "B", detail: "The product shot."),
+            ], allowsSeveral: false),
+        ]), id: "hero-ask")
+        await source.setTitle("Hero variants for the launch", for: "hero")
+        for event in events {
+            writeSessionEvent(event, to: claudeLive)
+        }
+        lists.claude.append(session("hero", project: "website", status: .waiting, minutesAgo: 8))
+    }
+
     private func session(_ id: String, project: String, status: SessionStatus, minutesAgo: TimeInterval, instance: String? = nil, agent: AgentKind = .claudeCode) -> ClaudeSession {
         let time = now.addingTimeInterval(-minutesAgo * 60)
         var session = ClaudeSession(id: id, cwd: "/p/\(project)", status: status, since: time, lastEventAt: time)
@@ -1641,4 +1831,96 @@ enum ControlRoomHosting {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 
+}
+
+/// A view drawn offscreen by SwiftUI's renderer at twice its size and read back as sRGB pixels, for checks of where a
+/// color sits. Points are the view's own.
+@MainActor
+struct ControlRoomPixels {
+    static let scale: CGFloat = 2
+
+    /// The view's size in points.
+    let size: CGSize
+    private let pixelWidth: Int
+    private let pixelHeight: Int
+    private let bytes: [UInt8]
+    private let dark: Bool
+
+    init?(_ view: some View, width: CGFloat, dark: Bool = false) {
+        let renderer = ImageRenderer(content: view.frame(width: width).environment(\.colorScheme, dark ? .dark : .light))
+        renderer.scale = Self.scale
+        guard let image = renderer.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let pixelWidth = image.width
+        let pixelHeight = image.height
+        var bytes = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: pixelWidth, height: pixelHeight, bitsPerComponent: 8, bytesPerRow: pixelWidth * 4,
+                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: pixelWidth, height: pixelHeight))
+            return true
+        }
+        guard drawn else { return nil }
+        self.bytes = bytes
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.dark = dark
+        size = CGSize(width: CGFloat(pixelWidth) / Self.scale, height: CGFloat(pixelHeight) / Self.scale)
+    }
+
+    /// The pixel under `point`, unpremultiplied; clear outside the view.
+    func color(at point: CGPoint) -> (red: Double, green: Double, blue: Double, alpha: Double) {
+        let x = Int(point.x * Self.scale)
+        let y = Int(point.y * Self.scale)
+        guard x >= 0, y >= 0, x < pixelWidth, y < pixelHeight else { return (0, 0, 0, 0) }
+        let index = (y * pixelWidth + x) * 4
+        let alpha = Double(bytes[index + 3]) / 255
+        guard alpha > 0 else { return (0, 0, 0, 0) }
+        return (Double(bytes[index]) / 255 / alpha, Double(bytes[index + 1]) / 255 / alpha, Double(bytes[index + 2]) / 255 / alpha, alpha)
+    }
+
+    func alpha(at point: CGPoint) -> Double {
+        color(at: point).alpha
+    }
+
+    /// Whether the pixel under `point` is `color` as the view's appearance resolves it, opaque.
+    func matches(_ color: Color, at point: CGPoint, tolerance: Double = 0.06) -> Bool {
+        let expected = Self.components(color, dark: dark)
+        let found = self.color(at: point)
+        return found.alpha > 0.9
+            && abs(found.red - expected.red) <= tolerance
+            && abs(found.green - expected.green) <= tolerance
+            && abs(found.blue - expected.blue) <= tolerance
+    }
+
+    /// Whether `color` is drawn anywhere in the columns `xs`.
+    func contains(_ color: Color, inX xs: ClosedRange<CGFloat>) -> Bool {
+        columns(xs).contains { x in
+            stride(from: 0, to: size.height, by: 0.5).contains { matches(color, at: CGPoint(x: x, y: $0)) }
+        }
+    }
+
+    /// Whether anything is drawn in the columns `xs`: text, a shape.
+    func hasInk(inX xs: ClosedRange<CGFloat>) -> Bool {
+        columns(xs).contains { x in
+            stride(from: 0, to: size.height, by: 0.5).contains { alpha(at: CGPoint(x: x, y: $0)) > 0.2 }
+        }
+    }
+
+    private func columns(_ xs: ClosedRange<CGFloat>) -> [CGFloat] {
+        Array(stride(from: xs.lowerBound, through: xs.upperBound, by: 0.5))
+    }
+
+    /// `color` in sRGB as an appearance resolves it.
+    private static func components(_ color: Color, dark: Bool) -> (red: Double, green: Double, blue: Double) {
+        var environment = EnvironmentValues()
+        environment.colorScheme = dark ? .dark : .light
+        let resolved = color.resolve(in: environment).cgColor
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let converted = resolved.converted(to: space, intent: .defaultIntent, options: nil),
+              let parts = converted.components, parts.count >= 3
+        else { return (-1, -1, -1) }
+        return (Double(parts[0]), Double(parts[1]), Double(parts[2]))
+    }
 }

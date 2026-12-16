@@ -13,6 +13,8 @@ nonisolated struct HeldEvents {
         var newestStop: Date?
         /// The newest `Stop` or "needs you": the turn whose words preview the chat.
         var newestWords: Date?
+        /// The newest "needs you": a chat without one never asks anything in its row.
+        var newestNeedsYou: Date?
     }
 
     private(set) var events: [String: [HookEvent]] = [:]
@@ -83,6 +85,9 @@ nonisolated struct HeldEvents {
         }
         if ControlRoomHistory.hasWords(event) {
             summary.newestWords = max(summary.newestWords ?? event.time, event.time)
+        }
+        if ControlRoomHistory.isNeedsYou(event) {
+            summary.newestNeedsYou = max(summary.newestNeedsYou ?? event.time, event.time)
         }
         return summary
     }

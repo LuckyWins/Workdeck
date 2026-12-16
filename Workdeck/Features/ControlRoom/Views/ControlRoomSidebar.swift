@@ -28,9 +28,28 @@ nonisolated struct ControlRoomGroup: Identifiable, Equatable, Sendable {
     }
 }
 
-/// The list (spec §4): Everyone, the live chats by project, and the chats that ended in the kept days. As a rail it
-/// shows the avatars only. The pick is drawn by the list itself, a neutral gray whatever the accent (spec §12.2): a
-/// `List` selection would draw the accent, on which the rings, marks and the account's purple read badly.
+/// The list's shapes (spec §12.7, the design's artboard 0).
+nonisolated enum ControlRoomListMetrics {
+    /// How far a picked row's gray reaches past its content, over the list's row insets, where the system draws a
+    /// selection.
+    static let highlightReach: CGFloat = 6
+    /// A chat's stripe sits this far in from Everyone's highlight.
+    static let chatIndent: CGFloat = 14
+    /// The same from the content's edge, which is `highlightReach` in from the highlight's.
+    static var chatRowIndent: CGFloat {
+        chatIndent - highlightReach
+    }
+    static let stripeWidth: CGFloat = 2
+    /// Between the stripe and the avatar.
+    static let chatPadding: CGFloat = 7
+    static let everyoneRadius: CGFloat = 11
+    static let chatRadius: CGFloat = 9
+}
+
+/// The list (spec §4, §12.7): Everyone, the live chats under their repositories, and the chats that ended in the kept
+/// days. As a rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
+/// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
+/// colors read badly.
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
     @Binding var state: ControlRoomWindowState
@@ -39,8 +58,7 @@ struct ControlRoomSidebar: View {
         let picked = Self.pick(for: controller.filter)
         ScrollViewReader { proxy in
             List {
-                everyone
-                    .modifier(ControlRoomPickedRow(pick: .everyone, picked: picked, combinesChildren: !state.isRail, onPick: { pick(.everyone) }, onOpen: nil))
+                everyone(picked: picked)
                 if let line = Self.emptyLine(live: controller.live, isRail: state.isRail) {
                     Text(line)
                         .foregroundStyle(.secondary)
@@ -52,7 +70,7 @@ struct ControlRoomSidebar: View {
                         }
                     } header: {
                         if !state.isRail {
-                            Text(verbatim: group.project)
+                            ControlRoomRepositoryHeader(project: group.project, count: group.chats.count)
                         }
                     }
                 }
@@ -131,42 +149,49 @@ struct ControlRoomSidebar: View {
         controller.live.contains { $0.id == id }
     }
 
-    @ViewBuilder
-    private var everyone: some View {
-        if state.isRail {
-            ControlRoomEveryoneAvatar()
-                .frame(maxWidth: .infinity)
-                .help(ControlRoomText.everyone)
-                .accessibilityElement()
-                .accessibilityLabel(ControlRoomText.everyone)
-        } else {
-            let waiting = controller.live.filter { $0.status == .waiting }.count
-            HStack(spacing: 8) {
-                ControlRoomEveryoneAvatar()
-                Text(ControlRoomText.everyone)
-                    .fontWeight(.medium)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .badge(waiting)
-        }
+    private func everyone(picked: ControlRoomPick) -> some View {
+        let waiting = controller.live.filter { $0.status == .waiting }.count
+        return ControlRoomEveryoneRow(line: state.isRail ? nil : controller.everyoneLine, waiting: waiting, isRail: state.isRail)
+            .modifier(ControlRoomPickedRow(pick: .everyone, picked: picked, combinesChildren: false, onPick: { pick(.everyone) }, onOpen: nil))
     }
 
     private func row(_ chat: ControlRoomChat, picked: ControlRoomPick) -> some View {
         let preview = chat.preview.flatMap(controller.words(for:)).map { ControlRoomText.previewLine($0.text) }
+        let text = ControlRoomRowText(chat, waitingLine: controller.waitingLine(for: chat.id), preview: preview)
         let open: (() -> Void)? = chat.status != nil ? { controller.open(chat.id) } : nil
         let rowPick = ControlRoomPick.chat(chat.id)
-        return ControlRoomChatRow(chat: chat, preview: preview, isRail: state.isRail, onOpen: open)
-            .modifier(ControlRoomPickedRow(pick: rowPick, picked: picked, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open))
+        let highlight = ControlRoomPickedRow.Highlight.chat(indent: state.isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
+        return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: open)
+            .modifier(ControlRoomPickedRow(
+                pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open
+            ))
     }
 }
 
 /// A row the list picks itself (spec §12.2): the gray highlight and VoiceOver's selected state when picked, a click
 /// anywhere on the row picks, and on a live chat a double-click and the context menu's Open bring its terminal forward.
 struct ControlRoomPickedRow: ViewModifier {
+    /// The gray's shape (spec §12.7).
+    enum Highlight: Equatable {
+        /// Everyone and the rail's Everyone: rounded, past the content on both sides.
+        case rounded
+        /// A chat, `indent` in from the list's content: from its stripe, square on that side, to past the content on
+        /// the trailing side, rounded there.
+        case chat(indent: CGFloat)
+
+        var indent: CGFloat {
+            switch self {
+            case .rounded: 0
+            case let .chat(indent): indent
+            }
+        }
+    }
+
     let pick: ControlRoomPick
     let picked: ControlRoomPick
-    /// A full row's parts are one element for VoiceOver, which carries the selected state and the actions; a rail
-    /// row's avatar is one already.
+    var highlight: Highlight = .rounded
+    /// A chat row's parts are one element for VoiceOver, which carries the selected state and the actions; Everyone
+    /// and a rail row's avatar are one already.
     let combinesChildren: Bool
     let onPick: () -> Void
     /// `nil` for Everyone and an ended chat.
@@ -192,6 +217,12 @@ struct ControlRoomPickedRow: ViewModifier {
 
     func body(content: Content) -> some View {
         element(content)
+            .background {
+                if isPicked {
+                    ControlRoomPickedHighlight(highlight: highlight)
+                }
+            }
+            .padding(.leading, highlight.indent)
             // The click area covers the row's insets; the layout stays the content's own.
             .padding(Self.clickReach)
             .contentShape(Rectangle())
@@ -204,7 +235,6 @@ struct ControlRoomPickedRow: ViewModifier {
                 }
             }
             .padding(-Self.clickReach)
-            .listRowBackground(isPicked ? ControlRoomPickedHighlight() : nil)
             .accessibilityAddTraits(traits)
             .accessibilityAction { onPick() }
             .accessibilityActions {
@@ -226,57 +256,185 @@ struct ControlRoomPickedRow: ViewModifier {
     }
 }
 
-/// The picked row's background: a translucent system gray over the sidebar, the same with every accent.
+/// The picked row's background: a translucent system gray, the same with every accent, reaching over the list's
+/// insets as a selection does.
 private struct ControlRoomPickedHighlight: View {
+    let highlight: ControlRoomPickedRow.Highlight
+
     var body: some View {
-        RoundedRectangle(cornerRadius: 6, style: .continuous)
+        switch highlight {
+        case .rounded:
+            RoundedRectangle(cornerRadius: ControlRoomListMetrics.everyoneRadius, style: .continuous)
+                .fill(.quaternary)
+                .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
+        case .chat:
+            UnevenRoundedRectangle(
+                bottomTrailingRadius: ControlRoomListMetrics.chatRadius, topTrailingRadius: ControlRoomListMetrics.chatRadius, style: .continuous
+            )
             .fill(.quaternary)
-            .padding(.horizontal, 10)
+            .padding(.trailing, -ControlRoomListMetrics.highlightReach)
+        }
     }
 }
 
-/// One chat in the list: avatar, title, account and the last words; Open on hover while it runs.
+/// Everyone (spec §12.7): the blue `#` tile, the name, under it what the newest waiting chat asks (else the newest
+/// words), and the number of chats waiting as a red badge. The rail shows the tile with the badge on its corner.
+struct ControlRoomEveryoneRow: View {
+    /// `ControlRoomController.everyoneLine`; `nil` for none.
+    let line: String?
+    let waiting: Int
+    let isRail: Bool
+
+    static let tileSize: CGFloat = 30
+
+    /// What VoiceOver reads: "Everyone, api-server: May I run npm run migrate?, 2 waiting".
+    static func spoken(line: String?, waiting: Int) -> String {
+        [ControlRoomText.everyone, line, waiting > 0 ? "\(waiting) waiting" : nil].compactMap(\.self).joined(separator: ", ")
+    }
+
+    var body: some View {
+        Group {
+            if isRail {
+                ControlRoomTile(kind: .everyone, size: Self.tileSize)
+                    .overlay(alignment: .topTrailing) {
+                        if waiting > 0 {
+                            // On the tile's corner, as the design's rail draws it.
+                            ControlRoomCountBadge(count: waiting)
+                                .offset(x: 7, y: -5)
+                        }
+                    }
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity)
+                    .help(ControlRoomText.everyone)
+            } else {
+                HStack(spacing: 10) {
+                    ControlRoomTile(kind: .everyone, size: Self.tileSize)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(ControlRoomText.everyone)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        if let line {
+                            Text(verbatim: line)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 4)
+                    if waiting > 0 {
+                        ControlRoomCountBadge(count: waiting)
+                    }
+                }
+                .padding(.vertical, 5)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(line: line, waiting: waiting))
+    }
+}
+
+/// A count on red, white and bold: the chats waiting.
+struct ControlRoomCountBadge: View {
+    let count: Int
+
+    var body: some View {
+        Text(verbatim: "\(count)")
+            .font(.system(size: 10, weight: .bold))
+            .monospacedDigit()
+            .foregroundStyle(.white)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(.red))
+            .accessibilityHidden(true)
+    }
+}
+
+/// A repository over its chats (spec §12.7): its tile in its color with its initial, the name in bold, the number of
+/// its chats.
+struct ControlRoomRepositoryHeader: View {
+    let project: String
+    let count: Int
+
+    static let tileSize: CGFloat = 18
+    /// How much further a section header reaches than a row's content, on the trailing side.
+    static let trailingInset: CGFloat = 12
+
+    /// What VoiceOver reads: "api-server, 2 chats".
+    static func spoken(project: String, count: Int) -> String {
+        "\(project), \(count == 1 ? "1 chat" : "\(count) chats")"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ControlRoomTile(kind: .repository(project), size: Self.tileSize)
+            Text(verbatim: project)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            Text(verbatim: "\(count)")
+                .font(.system(size: 11))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        // A section header reaches further than a row: the count ends where the rows' times do.
+        .padding(.trailing, Self.trailingInset)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Self.spoken(project: project, count: count))
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// One chat in the list (spec §12.7): the stripe in its repository's color, the avatar with its status ring, the title
+/// (bold while it waits) over what it asks in orange or its last words in gray, and the time since its last activity;
+/// Open on hover while it runs. Ended, it is dimmed. The account is in the help tag only.
 struct ControlRoomChatRow: View {
     let chat: ControlRoomChat
-    let preview: String?
+    let text: ControlRoomRowText
     let isRail: Bool
+    /// What the time counts from: the controller's clock.
+    let now: () -> Date
     /// `nil` for an ended chat.
     let onOpen: (() -> Void)?
+
+    static let avatarSize: CGFloat = 24
 
     @State private var isHovered = false
 
     var body: some View {
-        let title = ControlRoomText.rowTitle(chat)
+        let isEnded = chat.status == nil
         if isRail {
-            ControlRoomAvatar(agent: chat.chat.agent, status: chat.status)
-                .opacity(chat.status == nil ? 0.6 : 1)
+            ControlRoomAvatar(agent: chat.chat.agent, status: chat.status, size: Self.avatarSize)
+                .padding(.vertical, 4)
                 .frame(maxWidth: .infinity)
-                .help(title)
+                .overlay(alignment: .leading) { stripe }
+                .opacity(isEnded ? 0.55 : 1)
+                .help(text.title)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Self.railLabel(title: title, agent: chat.chat.agent, status: chat.status))
+                .accessibilityLabel(Self.railLabel(title: text.title, agent: chat.chat.agent, status: chat.status))
         } else {
             HStack(spacing: 8) {
-                ControlRoomAvatar(agent: chat.chat.agent, status: chat.status)
-                    .opacity(chat.status == nil ? 0.6 : 1)
+                ControlRoomAvatar(agent: chat.chat.agent, status: chat.status, size: Self.avatarSize)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 4) {
-                        Text(verbatim: title)
-                            .fontWeight(chat.status == .waiting ? .semibold : .regular)
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(verbatim: text.title)
+                            .font(.system(size: 12.5, weight: text.isWaiting ? .bold : .regular))
                             .lineLimit(1)
                         if chat.inTmux {
                             Image(systemName: "terminal")
-                                .font(.caption2)
+                                .font(.system(size: 9))
                                 .foregroundStyle(.secondary)
                                 .help(ControlRoomText.inTmux)
                                 .accessibilityLabel(ControlRoomText.inTmux)
                         }
+                        Spacer(minLength: 4)
+                        ControlRoomRelativeTime(date: chat.lastActivity, now: now)
                     }
-                    Text(detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text(verbatim: text.line)
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(text.isWaiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
-                Spacer(minLength: 0)
                 if isHovered, let onOpen {
                     Button {
                         if Self.isFirstClick(NSApp.currentEvent) {
@@ -292,10 +450,22 @@ struct ControlRoomChatRow: View {
                     .accessibilityHidden(true)
                 }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, 5)
+            .padding(.leading, ControlRoomListMetrics.stripeWidth + ControlRoomListMetrics.chatPadding)
+            .overlay(alignment: .leading) { stripe }
+            .opacity(isEnded ? 0.55 : 1)
+            .help(text.help)
             .contentShape(Rectangle())
             .onHover { isHovered = $0 }
         }
+    }
+
+    /// The repository's color on the row's leading edge.
+    private var stripe: some View {
+        Rectangle()
+            .fill(RepositoryColor.color(for: chat.chat.project))
+            .frame(width: ControlRoomListMetrics.stripeWidth)
+            .accessibilityHidden(true)
     }
 
     /// Whether the button's click is a first one: a double-click on Open opens once. A press that is not a click (the
@@ -309,21 +479,23 @@ struct ControlRoomChatRow: View {
     static func railLabel(title: String, agent: AgentKind, status: SessionStatus?) -> String {
         "\(title), \(agent.name), \(status.map(SessionsText.statusText) ?? ControlRoomText.ended.lowercased())"
     }
+}
 
-    /// The account in the notch's purple, then the last words, else what the chat is doing.
-    private var detail: AttributedString {
-        var text = AttributedString()
-        if let account = chat.chat.account {
-            var name = AttributedString(account)
-            name.foregroundColor = .purple
-            text += name
-            text += AttributedString(" · ")
+/// The time since a row's last activity, "4m", counted again each minute while the list shows.
+struct ControlRoomRelativeTime: View {
+    let date: Date
+    let now: () -> Date
+
+    var body: some View {
+        TimelineView(.everyMinute) { _ in
+            let now = now()
+            Text(verbatim: ControlRoomText.relativeTime(date, now: now, calendar: .current))
+                .font(.system(size: 10.5))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .fixedSize()
+                .accessibilityLabel(ControlRoomText.relativeTimeSpoken(date, now: now, calendar: .current))
         }
-        if let preview, !preview.isEmpty {
-            text += AttributedString(preview)
-        } else {
-            text += AttributedString(chat.status.map(SessionsText.statusText) ?? ControlRoomText.ended)
-        }
-        return text
     }
 }

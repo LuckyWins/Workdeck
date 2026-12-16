@@ -33,10 +33,13 @@ final class ControlRoomController {
         didSet {
             guard filter != oldValue, isOpen, pendingTaps == nil else { return }
             rebuildItems()
-            reader.request(rows: live + ended, items: items, held: held, chats: chats)
+            requestReads()
         }
     }
     private(set) var items: [FeedItem] = []
+    /// Each live chat's newest "needs you" that nothing answered yet, whatever the feed shows: what its row says it
+    /// asks (spec §12.7).
+    private(set) var waitingRequests: [String: ControlRoomWaitingRequest] = [:]
     /// Days the feed shows, today included.
     private(set) var shownDays = initialDays
     /// The start of today: the view names `.day` items relative to it. Moves at midnight.
@@ -73,6 +76,9 @@ final class ControlRoomController {
     /// The live set changed since the last prune: a chat that was live with nothing held may go.
     @ObservationIgnored private var liveChangedSincePrune = false
     @ObservationIgnored private var isObservingSessions = false
+    /// Each live chat's waiting request as last worked out, with the summary and count of the events it came from: a
+    /// chat whose events did not change is not walked again.
+    @ObservationIgnored private var waitingMemo: [String: (summary: HeldEvents.Summary, count: Int, request: ControlRoomWaitingRequest?)] = [:]
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -132,6 +138,38 @@ final class ControlRoomController {
         reader.calls[key]
     }
 
+    /// What a waiting chat asks, on one line (spec §12.7): the first question of its newest unanswered "needs you"
+    /// once its call is read, else that request's summary; `nil` while the chat does not wait. Display-only.
+    func waitingLine(for sessionID: String) -> String? {
+        guard live.contains(where: { $0.id == sessionID && $0.status == .waiting }), let waiting = waitingRequests[sessionID] else { return nil }
+        if case let .questions(questions)? = reader.calls[waiting.key],
+           let question = questions.lazy.map({ ControlRoomText.oneLine($0.question) }).first(where: { !$0.isEmpty }) {
+            return question
+        }
+        let request = ControlRoomText.oneLine(waiting.request)
+        return request.isEmpty ? nil : request
+    }
+
+    /// Everyone's line in the list (spec §12.7): the newest waiting chat's `project: <what it asks>`, else the newest
+    /// words' preview, else `nil`. Display-only.
+    var everyoneLine: String? {
+        let asking = live.compactMap { chat -> (at: Date, id: String, line: String)? in
+            guard let waiting = waitingRequests[chat.id], let line = waitingLine(for: chat.id) else { return nil }
+            return (waiting.key.end, chat.id, "\(chat.chat.project): \(line)")
+        }
+        if let newest = asking.max(by: { ($0.at, $1.id) < ($1.at, $0.id) }) {
+            return newest.line
+        }
+        let newestWords = (live + ended).compactMap(\.preview).max { ($0.end, $1.sessionID) < ($1.end, $0.sessionID) }
+        let preview = newestWords.flatMap(words(for:)).map { ControlRoomText.previewLine($0.text) }
+        return preview?.isEmpty == false ? preview : nil
+    }
+
+    /// The controller's now: what the list's times count from.
+    func now() -> Date {
+        clock()
+    }
+
     /// Brings the chat's terminal forward as a click on it in the notch does.
     func open(_ sessionID: String) {
         if claudeSessions().contains(where: { $0.id == sessionID }) {
@@ -146,7 +184,7 @@ final class ControlRoomController {
         shownDays += 1
         guard pendingTaps == nil else { return }
         rebuildItems()
-        reader.request(rows: live + ended, items: items, held: held, chats: chats)
+        requestReads()
     }
 
     // MARK: Inputs
@@ -248,6 +286,8 @@ final class ControlRoomController {
         items = []
         live = []
         ended = []
+        waitingRequests = [:]
+        waitingMemo = [:]
         shownDays = Self.initialDays
         itemsAreStale = true
     }
@@ -362,7 +402,15 @@ final class ControlRoomController {
             rebuildItems()
         }
         rebuildRows()
-        reader.request(rows: live + ended, items: items, held: held, chats: chats)
+        requestReads()
+    }
+
+    /// Asks the reader for what the window shows: the rows' titles and previews, the feed's words, prompts and calls,
+    /// and the call each waiting chat waits on, which its row shows even when the feed does not (one read per chat, as
+    /// the feed's calls are read).
+    private func requestReads() {
+        let waiting = live.filter { $0.status == .waiting }.compactMap { waitingRequests[$0.id]?.item }
+        reader.request(rows: live + ended, items: items + waiting, held: held, chats: chats)
     }
 
     /// Both stores' sessions, blank ones included (live, but not listed); a change refreshes once.
@@ -429,10 +477,32 @@ final class ControlRoomController {
         if shownItems != items {
             items = shownItems
         }
+        rebuildWaitingRequests(now: now)
         // A range that reached back to the newest message shows more days; earlier days continue from there.
         if !filter.needsYouOnly, case let .day(first)? = shownItems.first,
            let days = calendar.dateComponents([.day], from: first, to: startOfToday).day, days + 1 > shownDays {
             shownDays = min(days + 1, Self.maxDays)
+        }
+    }
+
+    /// Works out each live chat's waiting request again where its events changed; chats that never asked are skipped.
+    private func rebuildWaitingRequests(now: Date) {
+        var requests: [String: ControlRoomWaitingRequest] = [:]
+        var memo: [String: (summary: HeldEvents.Summary, count: Int, request: ControlRoomWaitingRequest?)] = [:]
+        for id in liveIDs {
+            guard let summary = held.summaries[id], summary.newestNeedsYou != nil, let chat = chats[id], let events = held.events[id] else { continue }
+            let request: ControlRoomWaitingRequest?
+            if let known = waitingMemo[id], known.summary == summary, known.count == events.count {
+                request = known.request
+            } else {
+                request = ControlRoomWaitingRequest.newest(in: events, of: chat, now: now, calendar: calendar)
+            }
+            memo[id] = (summary, events.count, request)
+            requests[id] = request
+        }
+        waitingMemo = memo
+        if requests != waitingRequests {
+            waitingRequests = requests
         }
     }
 
@@ -468,5 +538,39 @@ final class ControlRoomController {
         }
         tasks[id] = task
         return task
+    }
+}
+
+/// A live chat's newest "needs you" that nothing answered yet, as the feed builds it (spec §12.7): what its row says it
+/// asks. The request is the hook's summary; the call is read by the reader as the feed's are.
+nonisolated struct ControlRoomWaitingRequest: Equatable, Sendable {
+    let chat: FeedChat
+    let request: String
+    let key: TurnKey
+    /// The waiting call's ID; `nil` when no call is sure (a subagent's prompt) or none was made.
+    let call: String?
+
+    /// As the feed's item, for the reader.
+    var item: FeedItem {
+        .needsYou(chat, request: request, key: key, call: call, answered: false)
+    }
+
+    /// The newest unanswered request in a live chat's `events`; `nil` when every request was answered or none was made.
+    static func newest(in events: [HookEvent], of chat: FeedChat, now: Date, calendar: Calendar) -> ControlRoomWaitingRequest? {
+        let items = FeedBuilder.items(
+            events: [chat.sessionID: events],
+            chats: [chat.sessionID: chat],
+            live: [chat.sessionID],
+            limits: [],
+            filter: FeedFilter(chat: chat.sessionID, needsYouOnly: true),
+            now: now,
+            calendar: calendar
+        )
+        for item in items.reversed() {
+            if case let .needsYou(chat, request, key, call, false) = item {
+                return ControlRoomWaitingRequest(chat: chat, request: request, key: key, call: call)
+            }
+        }
+        return nil
     }
 }

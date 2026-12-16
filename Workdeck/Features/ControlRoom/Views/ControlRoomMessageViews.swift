@@ -38,24 +38,6 @@ struct ControlRoomAvatar: View {
     }
 }
 
-/// Everyone's avatar in the list and the feed's header.
-struct ControlRoomEveryoneAvatar: View {
-    var size: CGFloat = 26
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .fill(.quaternary)
-            Image(systemName: "person.2.fill")
-                .font(.system(size: size * 0.4))
-                .foregroundStyle(.secondary)
-        }
-        .frame(width: size, height: size)
-        .padding(3)
-        .accessibilityHidden(true)
-    }
-}
-
 /// An agent's words, already plain text (`ControlRoomText.plain`), cut at `ControlRoomText.collapsedLines` unless
 /// expanded; a command in a monospaced font.
 struct ControlRoomWordsText: View {
@@ -558,26 +540,21 @@ struct ControlRoomTile: View {
     var size: CGFloat = 24
 
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous)
+        RoundedRectangle(cornerRadius: size * 0.29, style: .continuous)
             .fill(fill)
             .frame(width: size, height: size)
             .overlay {
                 Text(verbatim: mark)
-                    .font(.system(size: size * 0.5, weight: .bold, design: .rounded))
+                    .font(.system(size: max(10, size * 0.5), weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
             }
             .accessibilityHidden(true)
     }
 
-    /// A repository's color: the one place the list's repository colors come in; a neutral gray until then.
-    static func color(forRepository project: String) -> Color {
-        Color(nsColor: .systemGray)
-    }
-
     private var fill: Color {
         switch kind {
         case .everyone: .blue
-        case let .repository(project): Self.color(forRepository: project)
+        case let .repository(project): RepositoryColor.color(for: project)
         }
     }
 
