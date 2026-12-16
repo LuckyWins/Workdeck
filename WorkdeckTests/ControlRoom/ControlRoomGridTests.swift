@@ -114,4 +114,25 @@ struct ControlRoomGridTests {
         defaults.set(["a", "", "", "", "", ""], forKey: "controlRoom.grid.slots")
         #expect(ControlRoomGridStore(defaults: defaults).load() == ControlRoomGrid())
     }
+
+    @Test func duplicateStoredNamesKeepTheFirst() {
+        let defaults = makeTestDefaults()
+        defaults.set("2x2", forKey: "controlRoom.grid.layout")
+        defaults.set(["a", "a", "", "b", "", "a"], forKey: "controlRoom.grid.slots")
+        #expect(ControlRoomGridStore(defaults: defaults).load().slots == ["a", nil, nil, "b", nil, nil])
+    }
+
+    @Test func aWrongSlotCountIsPaddedOrCut() {
+        #expect(ControlRoomGrid(slots: ["a"]).slots == ["a", nil, nil, nil, nil, nil])
+        let long = (0..<8).map { Optional("s\($0)") }
+        #expect(ControlRoomGrid(slots: long).slots == Array(long.prefix(6)))
+    }
+
+    @Test func anEmptyNameIsNotPlaced() {
+        var grid = grid(.twoByTwo, ["a"])
+        let before = grid
+        grid.place("", in: 0)
+        grid.place("", in: 1)
+        #expect(grid == before)
+    }
 }

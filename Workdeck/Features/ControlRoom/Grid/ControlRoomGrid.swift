@@ -31,10 +31,15 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
     var layout: ControlRoomGridLayout = .twoByTwo
     private(set) var slots: [String?]
 
+    /// Pads with empty slots or cuts to six; a name that repeats or is empty leaves its later slot empty.
     init(layout: ControlRoomGridLayout = .twoByTwo, slots: [String?]? = nil) {
         self.layout = layout
-        self.slots = slots ?? Array(repeating: nil, count: Self.slotLimit)
-        precondition(self.slots.count == Self.slotLimit, "a grid has \(Self.slotLimit) slots")
+        var seen = Set<String>()
+        let given = (slots ?? []).prefix(Self.slotLimit).map { name -> String? in
+            guard let name, !name.isEmpty, seen.insert(name).inserted else { return nil }
+            return name
+        }
+        self.slots = given + Array(repeating: nil, count: Self.slotLimit - given.count)
     }
 
     var visibleSlots: Range<Int> { 0..<layout.slotCount }
@@ -58,7 +63,7 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
     /// Puts `session` in `slot`. A chat already in the grid, on screen or remembered, swaps places with whatever
     /// the slot held; a new one replaces it.
     mutating func place(_ session: String, in slot: Int) {
-        guard slots.indices.contains(slot) else { return }
+        guard slots.indices.contains(slot), !session.isEmpty else { return }
         if let old = slots.firstIndex(of: session) {
             slots[old] = slots[slot]
         }
