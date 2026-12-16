@@ -314,13 +314,14 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR20 | Drag from the list | Drag a chat from the list onto an empty pane, then onto an occupied one; drag a chat that is not in Workdeck's tmux. | The empty pane shows it; the occupied pane swaps; a chat outside Workdeck's tmux cannot go in. |
 | CR21 | Typing in a pane | Click a pane and type letters, Return, Esc, arrows, Tab and Control keys; run something with colors; resize the window; ⌘C and ⌘V, and a right click for Copy and Paste. | The click gives the pane the keyboard (blue border); every key works; colors show; resizing refits the terminal; copy and paste work. |
 | CR22 | Keys on a Russian layout too | On a Russian layout press ⌥1–4 (⌥1–6 in 3×2), ⌥Z, ⌥N and ⌘0; then ⌥X in a pane. | ⌥1–4 give a pane the keyboard, ⌥Z zooms, ⌥N goes to the next pane that needs you (and opens the picker when only an off-screen chat does), ⌘0 toggles the list; ⌥X still reaches the agent. |
-| CR23 | List does not take the keyboard | Click a list row, then use ↑↓ and Return. | Only the feed changes; no pane takes the keyboard. |
+| CR23 | List and the keyboard | Click a list row, then use ↑↓; then press Return on a chat in Workdeck's tmux. | A click and ↑↓ change only the feed and never give a pane the keyboard; Return opens the chat like Open: it goes into the grid and its pane takes the keyboard. |
 | CR24 | History and selection | Scroll the wheel over a pane with history; drag across text and press ⌘C. | The wheel scrolls the chat's history; the drag selects in the pane and ⌘C copies it. |
 | CR25 | `/clear` and a killed session | Run `/clear` in a pane; then kill its tmux session. | `/clear`: no dimming, no "ended"; the killed session leaves the last screen, not a blank pane. |
 | CR26 | Layouts and rail | Switch 2×2, 1 + 2 and 3×2; narrow the window below about 1130 pt, then widen it. | Each layout shows; the list goes to its rail below about 1130 pt and comes back when widened. |
 | CR27 | Restart | Arrange chats in panes, quit and start Workdeck. | The layout and which chat sits in which pane are kept. |
 | CR28 | Same chat in a Terminal tab | Open a chat that is in a pane also in a Terminal tab. | tmux's `window-size latest`: the other shows cut until typed in. |
 | CR29 | Open, notch and new chats | With the window open use Open, click the chat in the notch and start a new chat in Workdeck's tmux (Chats window, a quick note's ⌘↩); then with the window closed. | Open: each goes into the grid; closed: they open in Terminal as before. |
+| CR30 | Closing the window | Arrange chats in panes, close the window and run `tmux -L workdeck list-clients`; then `tmux -L workdeck list-sessions`; open the window again. | No pane's client is listed and the chats' sessions still run; on reopening, the panes attach again. |
 
 ## Results
 
