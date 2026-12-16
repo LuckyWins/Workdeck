@@ -62,7 +62,7 @@ struct ControlRoomGridFillTests {
     @Test func aChatRememberedInAHiddenPinnedSlotIsNotACandidate() {
         let start = ControlRoomGrid(layout: .twoByOne, slots: [nil, nil, nil, nil, "h"], pinned: [4])
         let result = ControlRoomGridFill.filled(start, chats: ["h": chat("h", .waiting, at: 1)], ended: [], keyboard: nil, zoomed: nil)
-        #expect(result.session(in: 0) == nil)
+        #expect(result == start)
     }
 
     @Test func fillTwiceChangesNothing() {
@@ -95,5 +95,35 @@ struct ControlRoomGridFillTests {
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", nil], pinned: [1]), ended: []) == 2)
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "e", "c", "d"], pinned: [0]), ended: ["a", "e"]) == 1)
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "b", "c", "d"]), ended: []) == nil)
+    }
+
+    @Test func aZoomedEmptyOrEndedPaneIsNotFilled() {
+        let chats = ["a": chat("a", .idle, at: 5)]
+        let empty = ControlRoomGridFill.filled(grid([nil, nil]), chats: chats, ended: [], keyboard: nil, zoomed: 0)
+        #expect(empty.session(in: 0) == nil && empty.session(in: 1) == "a")
+        let ended = ControlRoomGridFill.filled(grid(["e", nil]), chats: chats, ended: ["e"], keyboard: nil, zoomed: 0)
+        #expect(ended.session(in: 0) == "e" && ended.session(in: 1) == "a")
+    }
+
+    @Test func twoWaitingChatsOneIdlePaneTheNewestTakesItAndNothingMoreChanges() {
+        let chats = ["p": chat("p", .idle, at: 9), "w1": chat("w1", .waiting, at: 1), "w2": chat("w2", .waiting, at: 2)]
+        let start = grid(["p"], pinned: [1, 2, 3])
+        let once = ControlRoomGridFill.filled(start, chats: chats, ended: [], keyboard: nil, zoomed: nil)
+        #expect(once.session(in: 0) == "w1" && !once.slots.contains("w2"))
+        #expect(ControlRoomGridFill.filled(once, chats: chats, ended: [], keyboard: nil, zoomed: nil) == once)
+    }
+
+    @Test func tiesFillByNameAndGiveWayInSlotOrder() {
+        let tied = ["a": chat("a", .idle, at: 5), "b": chat("b", .idle, at: 5)]
+        let filled = ControlRoomGridFill.filled(grid([nil, nil], pinned: [2, 3]), chats: tied, ended: [], keyboard: nil, zoomed: nil)
+        #expect(filled.session(in: 0) == "a" && filled.session(in: 1) == "b")
+        let chats = ["p": chat("p", .idle, at: 10), "q": chat("q", .idle, at: 10), "w": chat("w", .waiting, at: 1)]
+        let result = ControlRoomGridFill.filled(grid(["p", "q"], pinned: [2, 3]), chats: chats, ended: [], keyboard: nil, zoomed: nil)
+        #expect(result.session(in: 0) == "w" && result.session(in: 1) == "q")
+    }
+
+    @Test func openSkipsAnEndedPaneThatHoldsTheKeyboard() {
+        let chats = ["j": chat("j", .idle, at: 50)]
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["e", "f", "j"], pinned: [3]), chats: chats, ended: ["e", "f"], keyboard: 0) == 1)
     }
 }
