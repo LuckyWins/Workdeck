@@ -317,6 +317,7 @@ struct ControlRoomEveryoneRow: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(ControlRoomText.everyone)
                             .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.primary)
                             .lineLimit(1)
                         if let line {
                             Text(verbatim: line)
@@ -391,8 +392,8 @@ struct ControlRoomRepositoryHeader: View {
 }
 
 /// One chat in the list (spec §12.7): the stripe in its repository's color, the avatar with its status ring, the title
-/// (bold while it waits) over what it asks in orange or its last words in gray, and the time since its last activity;
-/// Open on hover while it runs. Ended, it is dimmed. The account is in the help tag only.
+/// (bold while it waits, gray while idle) over what it asks in orange or its last words in gray, and the time since its
+/// last activity; Open on hover while it runs. Ended, it is dimmed. The account is in the help tag only.
 struct ControlRoomChatRow: View {
     let chat: ControlRoomChat
     let text: ControlRoomRowText
@@ -424,6 +425,7 @@ struct ControlRoomChatRow: View {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(verbatim: text.title)
                             .font(.system(size: 12.5, weight: text.isWaiting ? .bold : .regular))
+                            .foregroundStyle(text.isQuiet ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                             .lineLimit(1)
                         if chat.inTmux {
                             Image(systemName: "terminal")
@@ -437,7 +439,7 @@ struct ControlRoomChatRow: View {
                     }
                     Text(verbatim: text.line)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(text.isWaiting ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(text.isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
                 if isHovered, let onOpen {

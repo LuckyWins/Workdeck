@@ -364,7 +364,7 @@ struct ControlRoomMessageHeader: View {
             if let tag = line.tag {
                 Text(verbatim: tag.text)
                     .fontWeight(.semibold)
-                    .foregroundStyle(tag.tint.style)
+                    .foregroundStyle(tag.tint.textStyle)
                     .fixedSize()
                     .contentTransition(.opacity)
                 ControlRoomSeparator()
@@ -497,11 +497,11 @@ struct ControlRoomEventRowView: View {
                     ControlRoomSeparator()
                     // A count of zero stays gray: color marks only what changed.
                     Text(verbatim: counts.addedText)
-                        .foregroundStyle(counts.added > 0 ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(counts.added > 0 ? ControlRoomTint.green.textStyle : AnyShapeStyle(.secondary))
                         .contentTransition(.numericText(value: Double(counts.added)))
                         .fixedSize()
                     Text(verbatim: counts.removedText)
-                        .foregroundStyle(counts.removed > 0 ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(counts.removed > 0 ? ControlRoomTint.red.textStyle : AnyShapeStyle(.secondary))
                         .contentTransition(.numericText(value: Double(counts.removed)))
                         .fixedSize()
                 }
@@ -710,7 +710,7 @@ struct ControlRoomNeedsYou: View {
 }
 
 extension ControlRoomTint {
-    /// The system's color for the tint; compacting's is the notch's.
+    /// The system's color for the tint, for a symbol; compacting's is the notch's.
     var style: AnyShapeStyle {
         switch self {
         case .secondary: AnyShapeStyle(.secondary)
@@ -720,6 +720,71 @@ extension ControlRoomTint {
         case .blue: AnyShapeStyle(.blue)
         case .cyan: AnyShapeStyle(SessionStatus.compacting.ringColor)
         }
+    }
+
+    /// The tint for text (a tag, the list's waiting line, line counts): darker than `style` on a light window, where
+    /// the system's green and orange read at about 2:1 (`ControlRoomTextColor`).
+    var textStyle: AnyShapeStyle {
+        switch self {
+        case .secondary: AnyShapeStyle(.secondary)
+        case .green: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.green))
+        case .orange: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.orange))
+        case .red: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.red))
+        case .blue: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.blue))
+        // No text is drawn in it.
+        case .cyan: style
+        }
+    }
+}
+
+/// A status color as small text (spec §12.7): the system's color on a dark window, where it reads well; on a light one
+/// darkened toward black so it reads at 4.5:1 or better on the window's white (the system's green and orange give
+/// about 2:1 there), and further with Increase Contrast.
+nonisolated enum ControlRoomTextColor {
+    /// How far toward black text goes on a light window: green and orange read at about 5.5:1 on white, 4.8:1 on a
+    /// light gray.
+    static let lightDarkening: CGFloat = 0.4
+    /// The same with Increase Contrast: about 8.5:1 on white.
+    static let increasedContrastDarkening: CGFloat = 0.55
+
+    static let green = dynamic(.systemGreen)
+    static let orange = dynamic(.systemOrange)
+    static let red = dynamic(.systemRed)
+    static let blue = dynamic(.systemBlue)
+
+    /// `base` as text, following the appearance it is drawn in.
+    static func dynamic(_ base: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            resolved(base, in: appearance)
+        }
+    }
+
+    /// `base` as text drawn in `appearance`. With Increase Contrast on, the window's appearance matches the
+    /// high-contrast names best.
+    static func resolved(_ base: NSColor, in appearance: NSAppearance) -> NSColor {
+        var color = base
+        appearance.performAsCurrentDrawingAppearance {
+            color = base.usingColorSpace(.sRGB) ?? base
+        }
+        let name = appearance.bestMatch(from: [.aqua, .darkAqua, .accessibilityHighContrastAqua, .accessibilityHighContrastDarkAqua])
+        return darkened(color, by: darkening(for: name))
+    }
+
+    /// How far toward black text goes in the appearance named `name`: not at all on a dark window.
+    static func darkening(for name: NSAppearance.Name?) -> CGFloat {
+        switch name {
+        case .darkAqua?, .accessibilityHighContrastDarkAqua?: 0
+        case .accessibilityHighContrastAqua?: increasedContrastDarkening
+        default: lightDarkening
+        }
+    }
+
+    /// `color` blended toward black by `fraction`, in sRGB (`blended(withFraction:of:)` blends in Generic RGB, which
+    /// darkens less).
+    static func darkened(_ color: NSColor, by fraction: CGFloat) -> NSColor {
+        guard fraction > 0, let srgb = color.usingColorSpace(.sRGB) else { return color }
+        let kept = 1 - fraction
+        return NSColor(srgbRed: srgb.redComponent * kept, green: srgb.greenComponent * kept, blue: srgb.blueComponent * kept, alpha: srgb.alphaComponent)
     }
 }
 

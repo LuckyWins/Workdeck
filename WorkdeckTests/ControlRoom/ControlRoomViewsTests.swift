@@ -52,6 +52,51 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomTag.needs(answered: true) == .answered)
     }
 
+    @Test func coloredTextReadsOnALightWindow() throws {
+        func linear(_ component: CGFloat) -> CGFloat {
+            component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4)
+        }
+        func luminance(_ color: NSColor) throws -> CGFloat {
+            let srgb = try #require(color.usingColorSpace(.sRGB))
+            return 0.2126 * linear(srgb.redComponent) + 0.7152 * linear(srgb.greenComponent) + 0.0722 * linear(srgb.blueComponent)
+        }
+        /// Against the light window's white.
+        func contrastOnWhite(_ color: NSColor) throws -> CGFloat {
+            1.05 / (try luminance(color) + 0.05)
+        }
+        func system(_ color: NSColor, in appearance: NSAppearance) throws -> NSColor {
+            var resolved: NSColor?
+            appearance.performAsCurrentDrawingAppearance { resolved = color.usingColorSpace(.sRGB) }
+            return try #require(resolved)
+        }
+        let light = try #require(NSAppearance(named: .aqua))
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        for base in [NSColor.systemGreen, .systemOrange, .systemRed, .systemBlue] {
+            // The system's green and orange read at about 2:1 on white: as text they are darkened to 4.5:1 or better,
+            // further with Increase Contrast (whose appearance cannot be made by name: its darkening is checked).
+            let onLight = try contrastOnWhite(ControlRoomTextColor.resolved(base, in: light))
+            #expect(onLight >= 4.5, "\(base) reads at \(onLight):1")
+            let increased = ControlRoomTextColor.darkened(try system(base, in: light), by: ControlRoomTextColor.darkening(for: .accessibilityHighContrastAqua))
+            #expect(try contrastOnWhite(increased) >= 7)
+            // On a dark window, as the system draws it.
+            let onDark = try #require(ControlRoomTextColor.resolved(base, in: dark).usingColorSpace(.sRGB))
+            let expected = try system(base, in: dark)
+            #expect(abs(onDark.redComponent - expected.redComponent) < 0.001)
+            #expect(abs(onDark.greenComponent - expected.greenComponent) < 0.001)
+            #expect(abs(onDark.blueComponent - expected.blueComponent) < 0.001)
+        }
+        #expect(ControlRoomTextColor.darkening(for: .aqua) == ControlRoomTextColor.lightDarkening)
+        #expect(ControlRoomTextColor.darkening(for: .accessibilityHighContrastAqua) > ControlRoomTextColor.lightDarkening)
+        #expect(ControlRoomTextColor.darkening(for: .darkAqua) == 0)
+        #expect(ControlRoomTextColor.darkening(for: .accessibilityHighContrastDarkAqua) == 0)
+        #expect(try contrastOnWhite(system(.systemGreen, in: light)) < 3)
+        // The colors the views draw follow the appearance they are drawn in.
+        let drawnOnLight = try system(ControlRoomTextColor.orange, in: light)
+        let drawnOnDark = try system(ControlRoomTextColor.orange, in: dark)
+        #expect(try abs(luminance(drawnOnLight) - luminance(ControlRoomTextColor.resolved(.systemOrange, in: light))) < 0.001)
+        #expect(try abs(luminance(drawnOnDark) - luminance(system(.systemOrange, in: dark))) < 0.001)
+    }
+
     @Test func messageLinesNameTheChatOnlyInEveryone() {
         // Everyone: project › title · tag · time; a chat: tag · time.
         #expect(ControlRoomMessageLine(place: review, tag: .finished(50 * 60), time: "15:39").text
@@ -1182,6 +1227,12 @@ struct ControlRoomViewsTests {
         // Otherwise the last words' preview in gray, else what it is doing, else that it ended.
         let working = ControlRoomRowText(chat(.working), waitingLine: "stale", preview: "The model is ready.")
         #expect(working.line == "The model is ready." && !working.isWaiting)
+        // The title is gray only while idle (artboard 0); a live chat's is primary, an ended one's too (dimmed with
+        // its row).
+        #expect(ControlRoomRowText(chat(.idle), waitingLine: nil, preview: nil).isQuiet)
+        #expect(![waiting, unread, working].contains { $0.isQuiet })
+        #expect(!ControlRoomRowText(chat(.compacting), waitingLine: nil, preview: nil).isQuiet)
+        #expect(!ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).isQuiet)
         #expect(ControlRoomRowText(chat(.idle), waitingLine: nil, preview: "").line == "idle")
         #expect(ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).line == ControlRoomText.ended)
         // The main account adds nothing.

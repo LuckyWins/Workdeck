@@ -241,21 +241,25 @@ nonisolated enum ControlRoomText {
     }
 }
 
-/// What a chat's row says (spec §12.7): its title, bold while it waits; under it what it asks, in orange, while it
-/// waits, else the last words' preview in gray (what it is doing when none was read); and its help tag, the title with
-/// the agent and the account, which the row leaves out. Display-only: the description and the mirror leave the text
-/// out.
+/// What a chat's row says (spec §12.7): its title, bold while it waits and gray while idle; under it what it asks, in
+/// orange, while it waits, else the last words' preview in gray (what it is doing when none was read); and its help
+/// tag, the title with the agent and the account, which the row leaves out. Display-only: the description and the
+/// mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
     /// The title in bold and the line in orange.
     let isWaiting: Bool
+    /// The title in gray: the chat is idle, as artboard 0 draws a chat that neither works nor waits. Any other live
+    /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
+    let isQuiet: Bool
     let help: String
 
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `preview`: its last words on one line.
     init(_ chat: ControlRoomChat, waitingLine: String?, preview: String?) {
         title = ControlRoomText.rowTitle(chat)
         isWaiting = chat.status == .waiting
+        isQuiet = chat.status == .idle
         if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
         } else if let preview, !preview.isEmpty {
