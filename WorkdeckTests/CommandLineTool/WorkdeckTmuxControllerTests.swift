@@ -106,13 +106,31 @@ final class WorkdeckTmuxControllerTests {
         tmux.sessions = ["abc"]
         let asked = Mutex<[Int32]>([])
         let workdeckTmux = controller(parentPID: { pid in asked.withLock { $0.append(pid) }; return 1 })
-        await workdeckTmux.refresh()
+        // No socket: no server runs for sure, so the panes are known to be none.
+        #expect(await workdeckTmux.refresh())
         #expect(workdeckTmux.panes.isEmpty)
         // No pane can match, so no process is looked up.
         #expect(workdeckTmux.sessionName(for: session(pid: 300)) == nil)
         #expect(asked.withLock { $0 }.isEmpty)
         #expect(await workdeckTmux.attach(name: "abc") == false)
         #expect(tmux.calls.isEmpty)
+    }
+
+    /// A listing tmux does not answer in time, or answers with an error, says nothing of the sessions: the last list
+    /// stays.
+    @Test func aFailedListingKeepsTheLastPanes() async {
+        serverRuns(["abc"])
+        tmux.panePIDs = ["abc": 100]
+        let workdeckTmux = controller()
+        #expect(await workdeckTmux.refresh())
+        #expect(workdeckTmux.panes.map(\.name) == ["abc"])
+        tmux.listingTimesOut = true
+        #expect(await workdeckTmux.refresh() == false)
+        #expect(workdeckTmux.panes.map(\.name) == ["abc"], "a timed-out listing emptied the panes")
+        tmux.listingTimesOut = false
+        tmux.sessions = nil
+        #expect(await workdeckTmux.refresh() == false)
+        #expect(workdeckTmux.panes.map(\.name) == ["abc"], "a failed listing emptied the panes")
     }
 
     @Test func anAttachedTerminalTabComesForward() async {
@@ -326,7 +344,8 @@ final class WorkdeckTmuxControllerTests {
         let workdeckTmux = controller(installed: false, launcher: launcher, starts: starts)
         #expect(workdeckTmux.isAvailable == false)
         #expect(controller().isAvailable)
-        await workdeckTmux.refresh()
+        // Without tmux no session runs in it: the panes are known to be none.
+        #expect(await workdeckTmux.refresh())
         #expect(workdeckTmux.panes.isEmpty)
         #expect(workdeckTmux.sessionName(for: session(pid: 100)) == nil)
         #expect(await workdeckTmux.attach(name: "abc") == false)

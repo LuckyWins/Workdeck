@@ -18,6 +18,7 @@ final class FakeTmux: @unchecked Sendable {
     private var storedMorePanes: [String: [Int32]] = [:]
     private var storedClients: [TmuxClient] = []
     private var storedFails = false
+    private var storedListingTimesOut = false
     private var recorded: [[String]] = []
     private var storedOnCall: (@Sendable ([String]) -> Void)?
 
@@ -117,6 +118,12 @@ final class FakeTmux: @unchecked Sendable {
         }
     }
 
+    /// In memory only: `list-panes` gets no answer, as when tmux does not end in time (`call` gives `nil`).
+    var listingTimesOut: Bool {
+        get { lock.withLock { storedListingTimesOut } }
+        set { lock.withLock { storedListingTimesOut = newValue } }
+    }
+
     /// Called with each in-memory call's arguments before it is answered, to look at the disk as tmux would.
     var onCall: (@Sendable ([String]) -> Void)? {
         get { lock.withLock { storedOnCall } }
@@ -153,6 +160,7 @@ final class FakeTmux: @unchecked Sendable {
         guard isClient, tmuxArguments.count > 4 else { return TmuxCallResult(status: 127, output: "") }
         switch tmuxArguments[4] {
         case "list-panes":
+            if listingTimesOut { return nil }
             guard let output = listOutput else { return TmuxCallResult(status: 1, output: "") }
             return TmuxCallResult(status: 0, output: output)
         case "list-clients":

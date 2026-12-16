@@ -1298,6 +1298,29 @@ struct ControlRoomControllerTests {
         #expect(controller.tmuxChats["s1"] != nil)
     }
 
+    /// A tmux listing that failed is no read: `hasReadTmux` stays `false` and nothing is told; the next refresh asks
+    /// again.
+    @Test func aFailedTmuxListingIsNoRead() async {
+        write(turn("a", at: 0), to: claudeLive)
+        lists.claude = [session("a")]
+        tmux.names = ["a": "s1"]
+        tmux.refreshSucceeds = false
+        let controller = makeController()
+        var reads = 0
+        controller.onTmuxRead = { reads += 1 }
+        controller.isOpen = true
+        await controller.settle()
+        #expect(!controller.hasReadTmux)
+        #expect(reads == 0)
+        let asked = tmux.refreshes
+        tmux.refreshSucceeds = true
+        controller.receive([event(.preToolUse, 5, session: "a")], from: .claudeCode)
+        await controller.settle()
+        #expect(tmux.refreshes == asked + 1)
+        #expect(controller.hasReadTmux)
+        #expect(reads == 1)
+    }
+
     @Test func hasReadTmuxTurnsTrueAfterTheFirstRefreshAndFalseOnClose() async {
         let controller = makeController()
         #expect(!controller.hasReadTmux)

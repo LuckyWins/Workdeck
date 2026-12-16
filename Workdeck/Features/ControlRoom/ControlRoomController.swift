@@ -44,7 +44,8 @@ final class ControlRoomController {
     private(set) var waitingRequests: [String: ControlRoomWaitingRequest] = [:]
     /// The chat that runs in each of Workdeck's tmux sessions now, by session name; blank chats included.
     private(set) var tmuxChats: [String: ControlRoomTmuxChat] = [:]
-    /// A tmux refresh has finished since the window opened; stays `false` without tmux.
+    /// A tmux refresh has listed the sessions (or found no server) since the window opened; stays `false` without tmux
+    /// and while listings fail.
     private(set) var hasReadTmux = false
     /// Days the feed shows, today included.
     private(set) var shownDays = initialDays
@@ -485,8 +486,14 @@ final class ControlRoomController {
         let showing = showing
         track { [weak self] in
             guard let self else { return }
-            await tmux.refresh()
+            let isKnown = await tmux.refresh()
             guard self.showing == showing else { return }
+            guard isKnown else {
+                // A listing that failed says nothing of the sessions: the grid is left as it is, and the next refresh
+                // asks again.
+                tmuxIsRequested = false
+                return
+            }
             hasReadTmux = true
             rebuildRows()
             onTmuxRead?()

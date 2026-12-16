@@ -2150,8 +2150,8 @@ final class ControlRoomFixture {
         return grid
     }
 
-    /// `activate` hears which chats Open brings forward, of either agent.
-    func makeController(activate: @escaping (String) -> Void = { _ in }) -> ControlRoomController {
+    /// `activate` hears which chats Open brings forward, of either agent. `tmux` replaces the fixture's fake.
+    func makeController(activate: @escaping (String) -> Void = { _ in }, tmux: (any WorkdeckTmuxing)? = nil) -> ControlRoomController {
         let lists = lists
         let now = now
         return ControlRoomController(
@@ -2162,7 +2162,7 @@ final class ControlRoomFixture {
                 .codex: [codexLive, ClaudeSessionStore.archiveDirectory(for: codexLive)],
             ],
             words: source,
-            tmux: tmux,
+            tmux: tmux ?? self.tmux,
             activateClaude: activate,
             activateCodex: activate,
             clock: { now },

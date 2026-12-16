@@ -26,9 +26,14 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     /// Set to hold `refresh`, after it is counted, until the test resumes it.
     var refreshGate: (() async -> Void)?
 
-    func refresh() async {
+    /// What `refresh` answers: `false` as when tmux's listing failed.
+    var refreshSucceeds = true
+
+    @discardableResult
+    func refresh() async -> Bool {
         refreshes += 1
         await refreshGate?()
+        return refreshSucceeds
     }
 
     func sessionName(for session: ClaudeSession) -> String? { names[session.id] }

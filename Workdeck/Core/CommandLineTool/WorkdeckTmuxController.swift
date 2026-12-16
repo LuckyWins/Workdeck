@@ -7,8 +7,11 @@ import OSLog
 protocol WorkdeckTmuxing: AnyObject {
     /// tmux is installed.
     var isAvailable: Bool { get }
-    /// Lists the panes again, off the main actor.
-    func refresh() async
+    /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, or no server
+    /// runs (no socket) or tmux is not installed. After a listing tmux did not answer in time or answered with an
+    /// error the last list stays, and it is `false`.
+    @discardableResult
+    func refresh() async -> Bool
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
     func sessionName(for session: ClaudeSession) -> String?
     /// Brings forward a Terminal or iTerm2 tab attached to the session, else opens a Terminal window attaching to it.
@@ -25,7 +28,8 @@ protocol WorkdeckTmuxing: AnyObject {
 @MainActor
 @Observable
 final class WorkdeckTmuxController: WorkdeckTmuxing {
-    /// Every pane listed by the last `refresh()`; empty without tmux or a server.
+    /// Every pane listed by the newest `refresh()` that listed them; empty without tmux or a server. A listing that
+    /// failed leaves it as it was.
     private(set) var panes: [TmuxSession] = []
 
     @ObservationIgnored private let tmux: () -> URL?
@@ -44,6 +48,8 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
     /// Counts refreshes, so an older one that ends late never replaces a newer list.
     @ObservationIgnored private var refreshes = 0
+    /// The refresh whose list `panes` holds.
+    @ObservationIgnored private var storedRefresh = 0
 
     /// `tmux` finds the binary when called (`installedTmux()`); `workdeck` is the bundled command a Terminal window
     /// attaches with; `scriptFolder` holds the scripts `run` writes. `socket` is the server's socket: without it no
@@ -86,12 +92,17 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     /// Looks for the binary on every read, so it is not observed: a view reads it again when it appears.
     var isAvailable: Bool { tmux() != nil }
 
-    func refresh() async {
+    @discardableResult
+    func refresh() async -> Bool {
         refreshes += 1
         let generation = refreshes
-        let listed = await listPanes() ?? []
-        guard generation == refreshes else { return }
-        panes = listed
+        guard let listed = await listPanes() else { return false }
+        // A list stored meanwhile by a newer refresh is at least as new as this one.
+        if generation > storedRefresh {
+            storedRefresh = generation
+            panes = listed
+        }
+        return true
     }
 
     func sessionName(for session: ClaudeSession) -> String? {
@@ -202,13 +213,14 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
     }
 
-    /// The panes listed now, off the main actor; `nil` without tmux or a server.
+    /// The panes listed now, off the main actor: none without tmux or a server (no socket); `nil` when the listing
+    /// failed (tmux did not end in time, or answered with an error).
     private func listPanes() async -> [TmuxSession]? {
-        guard let tmux = tmux() else { return nil }
+        guard let tmux = tmux() else { return [] }
         let call = self.call
         let socket = self.socket
         return await Self.offThePool {
-            guard FileManager.default.fileExists(atPath: socket.path) else { return nil }
+            guard FileManager.default.fileExists(atPath: socket.path) else { return [] }
             return TmuxSessions.panes(tmux: tmux, call: call)
         }
     }

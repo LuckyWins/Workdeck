@@ -219,6 +219,77 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// The app's tmux controller over `FakeTmux` (never a real tmux), its socket in `folder`: the server runs while the
+    /// socket file is there.
+    private func workdeckTmux(_ fake: FakeTmux, folder: URL) -> WorkdeckTmuxController {
+        WorkdeckTmuxController(
+            tmux: { fake.binary },
+            starter: TmuxServerStarter(supportDirectory: folder.appending(path: "Support"), runner: NoServerStart(),
+                                       environment: [:], isExecutable: { _ in false }),
+            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
+            launcher: FakeTerminalLauncher(),
+            scripts: FakeScriptRunner(),
+            scriptFolder: folder.appending(path: "Scripts"),
+            call: fake.call,
+            parentPID: { _ in nil },
+            workspace: FakeWorkspace(),
+            socket: folder.appending(path: "socket")
+        )
+    }
+
+    /// The grid over a real `ControlRoomController` and the app's tmux controller over `fake`; chat `a` runs in the
+    /// session `s1` (its pane's process), and the saved grid holds `s1` and `gone`.
+    private func makeOverTmux(_ fake: FakeTmux, folder: URL) -> (ControlRoomGridController, ControlRoomController) {
+        fake.panePIDs = ["s1": 100]
+        fixture.lists.claude = [ClaudeSession(id: "a", cwd: "/p/Workdeck", status: .idle, since: fixedNow, pid: 100, lastEventAt: fixedNow)]
+        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone"]))
+        let room = fixture.makeController(tmux: workdeckTmux(fake, folder: folder))
+        let controller = ControlRoomGridController(controlRoom: room, store: ControlRoomGridStore(defaults: defaults), bringForward: {})
+        room.onOpenChange = { controller.windowOpenChanged($0) }
+        return (controller, room)
+    }
+
+    /// A tmux listing that fails (tmux does not answer in time) is no read: the saved grid stays as it is; the next
+    /// refresh asks again, and a listing that succeeds prunes.
+    @Test func aFailedTmuxListingLeavesTheGridAlone() async throws {
+        let folder = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fake = try FakeTmux()
+        FileManager.default.createFile(atPath: folder.appending(path: "socket").path, contents: Data())
+        fake.sessions = ["s1"]
+        fake.listingTimesOut = true
+        let (controller, room) = makeOverTmux(fake, folder: folder)
+        room.isOpen = true
+        await room.settle()
+        #expect(!room.hasReadTmux)
+        #expect(controller.grid.session(in: 0) == "s1")
+        #expect(controller.grid.session(in: 1) == "gone")
+        #expect(stored().session(in: 0) == "s1" && stored().session(in: 1) == "gone")
+
+        fake.listingTimesOut = false
+        room.receive([HookEvent(time: fixture.now, name: .stop, sessionID: "a")], from: .claudeCode)
+        await room.settle()
+        #expect(room.hasReadTmux)
+        #expect(controller.grid.session(in: 0) == "s1")
+        #expect(controller.grid.session(in: 1) == nil)
+        room.isOpen = false
+    }
+
+    /// With no server (no socket) tmux runs no session for sure: that is a read, and it prunes.
+    @Test func noTmuxServerIsAReadThatPrunes() async throws {
+        let folder = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fake = try FakeTmux()
+        let (controller, room) = makeOverTmux(fake, folder: folder)
+        room.isOpen = true
+        await room.settle()
+        #expect(room.hasReadTmux)
+        #expect(controller.grid.onScreen.isEmpty)
+        #expect(stored().onScreen.isEmpty)
+        #expect(fake.calls.isEmpty)
+        room.isOpen = false
+    }
+
     @Test func nextNeedingYouKeepsTheFocusOnTheOnlyWaitingPane() async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .waiting])
         controller.place("a", in: 0)
@@ -262,5 +333,12 @@ struct ControlRoomGridControllerTests {
         #expect(controller.zoomedSlot == 2)
         #expect(controller.focusRequest == 2)
         room.isOpen = false
+    }
+}
+
+/// Starts no tmux server: the grid's tests only read.
+private struct NoServerStart: ProgramRunning {
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        nil
     }
 }
