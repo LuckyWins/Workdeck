@@ -183,10 +183,12 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomText.pinHelp(isPinned: false) == "Pin: keep this chat here")
         #expect(ControlRoomText.pinLabel(isPinned: true, number: 3) == "Unpin pane 3")
         #expect(ControlRoomText.pinLabel(isPinned: false, number: 3) == "Pin pane 3")
-        #expect(ControlRoomPinButton.opacity(isPinned: true, isHovering: false) == 1)
-        #expect(ControlRoomPinButton.opacity(isPinned: false, isHovering: false) == 0)
-        #expect(ControlRoomPinButton.opacity(isPinned: false, isHovering: true) == 1)
-        #expect(ControlRoomPaneHeader.pinWidth > 0)
+        #expect(ControlRoomPinButton.isInLayout(isPinned: true, isHovering: false))
+        #expect(ControlRoomPinButton.isInLayout(isPinned: true, isHovering: true))
+        #expect(ControlRoomPinButton.isInLayout(isPinned: false, isHovering: true))
+        #expect(!ControlRoomPinButton.isInLayout(isPinned: false, isHovering: false))
+        #expect(ControlRoomPinButton.symbol(isPinned: true) == "pin.fill")
+        #expect(ControlRoomPinButton.symbol(isPinned: false) == "pin")
     }
 
     /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
@@ -207,11 +209,12 @@ struct ControlRoomGridViewsTests {
         func measured(_ text: String, size: CGFloat, weight: NSFont.Weight = .regular) -> CGFloat {
             ceil(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight)]).size().width)
         }
-        func fit(list: CGFloat, project: String, account: String, state: String) -> (fit: ControlRoomHeaderWidths, project: CGFloat, room: CGFloat) {
+        func fit(list: CGFloat, project: String, account: String, state: String, pin: Bool = false) -> (fit: ControlRoomHeaderWidths, project: CGFloat, room: CGFloat) {
             let grid = CGRect(x: 0, y: 0, width: 1400 - list - 1 - ControlRoomWindow.feedWidth - 16, height: 800)
             let pane = ControlRoomPaneArrangement.frame(of: 0, layout: .threeByTwo, in: grid).width
             let fixed = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
-                + ControlRoomPaneHeader.pinWidth + ControlRoomPaneHeader.zoomWidth + measured(ControlRoomText.pickerChevron, size: 12) + 6 * 7
+                + ControlRoomPaneHeader.zoomWidth + measured(ControlRoomText.pickerChevron, size: 12) + 5 * 7
+                + (pin ? ControlRoomPaneHeader.pinWidth + 7 : 0)
             let available = pane - 2 * ControlRoomPaneHeader.horizontalPadding
             let width = measured(project, size: 12, weight: .bold)
             let fit = ControlRoomPaneHeaderLayout.widths(
@@ -219,8 +222,19 @@ struct ControlRoomGridViewsTests {
             )
             return (fit, width, available - fixed)
         }
-        let short = fit(list: 270, project: "api", account: "work", state: "needs you")
+        let short = fit(list: 270, project: "api-server", account: "work", state: "needs you")
+        // An automatic pane's hidden pin takes no room: the project stays whole, as before the pin.
         #expect(short.fit == ControlRoomHeaderWidths(project: short.project, title: 0))
+        // With the pin in the header (pinned, or hovered) only the title gives way, and the project is cut after it.
+        let pinned = fit(list: 270, project: "api-server", account: "work", state: "needs you", pin: true)
+        #expect(pinned.fit.title == 0)
+        #expect(pinned.fit.project == min(pinned.project, max(0, pinned.room)))
+        for available in stride(from: CGFloat(150), through: 700, by: 5) {
+            let fitted = ControlRoomPaneHeaderLayout.widths(
+                available: available, fixed: 200 + ControlRoomPaneHeader.pinWidth + 7, project: 70, title: 150, spacing: 7
+            )
+            if fitted.project < 70 { #expect(fitted.title == 0) }
+        }
         let long = fit(list: 270, project: "Workdeck", account: "main", state: "working 22 min")
         #expect(long.room < long.project)
         #expect(long.fit == ControlRoomHeaderWidths(project: long.room, title: 0))
@@ -1392,6 +1406,30 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon("a click on the feed did not close the picker") { grid.pickerSlot == nil }
             await Self.expectSoon("a click outside did not give the list the keyboard") { window.firstResponder === list }
             #expect(await listMoves(down: false), "↑ does not move the list's pick after a click outside")
+        }
+    }
+
+    /// A pinned pane's pin sits between the state and ⤢; a click on it unpins the pane.
+    @Test func clickingAPinnedPanesPinUnpinsIt() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        #expect(grid.isPinned(0))
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            let chevron = ceil(NSAttributedString(
+                string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
+            ).size().width)
+            let pin = chevron + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
+            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: pin, in: window)), in: window)
+            await Self.expectSoon("the pin did not unpin the pane") { !grid.isPinned(0) }
+            #expect(grid.isPinned(1))
         }
     }
 

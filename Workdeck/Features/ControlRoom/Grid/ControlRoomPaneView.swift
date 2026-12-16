@@ -317,10 +317,15 @@ struct ControlRoomEmptyPane: View {
             HStack(spacing: 7) {
                 ControlRoomSlotSquare(number: slot + 1, color: .gray)
                 Spacer(minLength: 0)
-                ControlRoomPinButton(number: slot + 1, isPinned: isPinned, isHovering: isHovering, action: onTogglePin)
+                if ControlRoomPinButton.isInLayout(isPinned: isPinned, isHovering: isHovering) {
+                    ControlRoomPinButton(number: slot + 1, isPinned: isPinned, action: onTogglePin)
+                }
             }
             .modifier(ControlRoomPaneHeaderBar())
             .onHover { isHovering = $0 }
+            .accessibilityAction(named: isPinned ? "" : ControlRoomText.pinLabel(isPinned: false, number: slot + 1)) {
+                if !isPinned { onTogglePin() }
+            }
             VStack(spacing: 10) {
                 switch content {
                 case .empty:
@@ -401,8 +406,10 @@ struct ControlRoomPaneHeader: View {
                 .foregroundStyle(look.stateTint.textStyle)
                 .lineLimit(1)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
-            ControlRoomPinButton(number: look.number, isPinned: isPinned, isHovering: isHovering, action: onTogglePin)
-                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            if ControlRoomPinButton.isInLayout(isPinned: isPinned, isHovering: isHovering) {
+                ControlRoomPinButton(number: look.number, isPinned: isPinned, action: onTogglePin)
+                    .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            }
             Button(action: onZoom) {
                 Label(
                     isZoomed ? ControlRoomText.unzoom : ControlRoomText.zoom,
@@ -432,35 +439,40 @@ struct ControlRoomPaneHeader: View {
         }
         .modifier(ControlRoomPaneHeaderBar())
         .onHover { isHovering = $0 }
+        .accessibilityAction(named: isPinned ? "" : ControlRoomText.pinLabel(isPinned: false, number: look.number)) {
+            if !isPinned { onTogglePin() }
+        }
     }
 }
 
-/// A pane's pin (part 2b spec §3, artboard 0I): filled and primary while pinned, always shown; an outline in
-/// secondary while automatic, shown only while the pointer is over the pane's header. Its width is fixed, so showing
-/// it moves nothing.
+/// A pane's pin (part 2b spec §3, artboard 0I): filled and primary while pinned, always there; an outline in
+/// secondary while automatic, and then only while the pointer is over the pane's header. Hidden, it is not in the
+/// header's layout at all (no room, no focus, no hit); VoiceOver pins through the header's action instead.
 struct ControlRoomPinButton: View {
     static let width: CGFloat = 14
 
     let number: Int
     let isPinned: Bool
-    let isHovering: Bool
     let action: () -> Void
 
-    /// 1 for a pinned pane, else 1 only over the header.
-    static func opacity(isPinned: Bool, isHovering: Bool) -> Double {
-        isPinned || isHovering ? 1 : 0
+    /// Whether the pin is part of the header: a pinned pane's always, an automatic one's over the header only.
+    static func isInLayout(isPinned: Bool, isHovering: Bool) -> Bool {
+        isPinned || isHovering
+    }
+
+    static func symbol(isPinned: Bool) -> String {
+        isPinned ? "pin.fill" : "pin"
     }
 
     var body: some View {
         Button(action: action) {
-            Image(systemName: isPinned ? "pin.fill" : "pin")
+            Image(systemName: Self.symbol(isPinned: isPinned))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(isPinned ? .primary : .secondary)
                 .frame(width: Self.width)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
-        .opacity(Self.opacity(isPinned: isPinned, isHovering: isHovering))
         .help(ControlRoomText.pinHelp(isPinned: isPinned))
         .accessibilityLabel(ControlRoomText.pinLabel(isPinned: isPinned, number: number))
     }
