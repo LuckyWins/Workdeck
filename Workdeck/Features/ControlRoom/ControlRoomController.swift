@@ -37,8 +37,8 @@ final class ControlRoomController {
         }
     }
     private(set) var items: [FeedItem] = []
-    /// Each live chat's newest "needs you" that nothing answered yet, whatever the feed shows: what its row says it
-    /// asks (spec §12.7).
+    /// Each waiting live chat's newest "needs you" that nothing answered yet, whatever the feed shows: what its row says
+    /// it asks (spec §12.7).
     private(set) var waitingRequests: [String: ControlRoomWaitingRequest] = [:]
     /// Days the feed shows, today included.
     private(set) var shownDays = initialDays
@@ -401,6 +401,7 @@ final class ControlRoomController {
         if itemsAreStale {
             rebuildItems()
         }
+        rebuildWaitingRequests(now: now)
         rebuildRows()
         requestReads()
     }
@@ -477,7 +478,6 @@ final class ControlRoomController {
         if shownItems != items {
             items = shownItems
         }
-        rebuildWaitingRequests(now: now)
         // A range that reached back to the newest message shows more days; earlier days continue from there.
         if !filter.needsYouOnly, case let .day(first)? = shownItems.first,
            let days = calendar.dateComponents([.day], from: first, to: startOfToday).day, days + 1 > shownDays {
@@ -485,11 +485,14 @@ final class ControlRoomController {
         }
     }
 
-    /// Works out each live chat's waiting request again where its events changed; chats that never asked are skipped.
+    /// Works out the waiting request of each live chat that waits, again where its events changed: a chat at work or
+    /// idle shows none, and one that never asked is skipped. Runs on each refresh, as a chat comes to wait without an
+    /// event of its own (its store's status moved); unchanged chats cost a comparison.
     private func rebuildWaitingRequests(now: Date) {
         var requests: [String: ControlRoomWaitingRequest] = [:]
         var memo: [String: (summary: HeldEvents.Summary, count: Int, request: ControlRoomWaitingRequest?)] = [:]
-        for id in liveIDs {
+        for session in liveSessions where session.status == .waiting {
+            let id = session.id
             guard let summary = held.summaries[id], summary.newestNeedsYou != nil, let chat = chats[id], let events = held.events[id] else { continue }
             let request: ControlRoomWaitingRequest?
             if let known = waitingMemo[id], known.summary == summary, known.count == events.count {

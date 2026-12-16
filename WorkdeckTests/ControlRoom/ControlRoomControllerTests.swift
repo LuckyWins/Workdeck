@@ -1072,6 +1072,28 @@ struct ControlRoomControllerTests {
         #expect(controller.waitingLine(for: "d") == "Bash · Deploy the docs")
     }
 
+    @Test func onlyAChatThatWaitsHasAWaitingRequest() async {
+        await source.scriptCall(asked("Which database?"), id: "a-ask")
+        lists.claude = [session("a", project: "api-server", last: 3502, status: .working)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        // It asked, but its store says it works: nothing is worked out for it.
+        controller.receive(question("a", at: 3500, id: "a-ask", project: "api-server"), from: .claudeCode)
+        await controller.settle()
+        #expect(controller.waitingRequests.isEmpty)
+        #expect(controller.waitingLine(for: "a") == nil)
+        // The store moves it to waiting without an event of its own: the next refresh works its request out.
+        lists.claude = [session("a", project: "api-server", last: 3502, status: .waiting)]
+        await controller.settle()
+        #expect(Array(controller.waitingRequests.keys) == ["a"])
+        #expect(controller.waitingLine(for: "a") == "Which database?")
+        // Back at work: none again.
+        lists.claude = [session("a", project: "api-server", last: 3510, status: .working)]
+        await controller.settle()
+        #expect(controller.waitingRequests.isEmpty)
+    }
+
     @Test func everyoneLineNamesTheNewestWaitingChat() async {
         write(turn("done", at: 3000), to: claudeLive)
         await source.script("Done: the **limiter** tests pass.\n\nNext I would add a guest limit.", at: fixedNow.addingTimeInterval(3002))
