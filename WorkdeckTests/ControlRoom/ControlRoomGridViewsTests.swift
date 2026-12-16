@@ -891,6 +891,73 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// R25: Open or a click in the notch on a chat whose pane is detached attaches it again, as the overlay's click
+    /// does, and gives it the keyboard.
+    @Test func openingADetachedPaneAttachesItAgain() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let terminal = try #require(Self.terminals(in: window).first)
+            terminal.terminate()
+            await Self.expectSoon("the pane did not detach") { !Self.reaches(terminal, in: window) }
+            #expect(grid.show(session: "review", isNew: false))
+            await Self.expectSoon("Open did not attach the pane again") { Self.terminals(in: window).first.map { $0 !== terminal } ?? false }
+            let attached = try #require(Self.terminals(in: window).first)
+            await Self.expectSoon("the attached pane has no keyboard") { grid.keyboardSlot == 0 && window.firstResponder === attached }
+            #expect(attached.process.running)
+            #expect(Self.reaches(attached, in: window))
+        }
+    }
+
+    /// R25: with no empty pane, a new chat or Open takes the first pane whose chat ended (its client ended and tmux runs
+    /// no chat in its session) before the fallbacks (listed only, the picker).
+    @Test func withNoEmptyPaneAChatTakesTheFirstEndedPane() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        await fixture.addWebsite()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        for (slot, name) in ["review", "migrate", "cx1", "hero"].enumerated() {
+            grid.place(name, in: slot)
+        }
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 4 }
+            await room.settle()
+            /// The chat in `slot` ends: its session leaves tmux and its client ends.
+            @MainActor func end(_ name: String, slot: Int) async throws {
+                let terminal = try #require(Self.terminal(in: window, slot: slot, grid: grid))
+                fixture.lists.claude.removeAll { $0.id == name }
+                fixture.lists.codex.removeAll { $0.id == name }
+                fixture.tmux.names[name] = nil
+                room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: name)], from: .claudeCode)
+                await room.settle()
+                await Self.expectSoon { room.tmuxChats[name] == nil }
+                terminal.terminate()
+                await Self.expectSoon("pane \(slot + 1) did not end") { Self.dimming(of: terminal, in: window) < 0.5 }
+            }
+            try await end("hero", slot: 3)
+            try await end("cx1", slot: 2)
+            // A new chat: the first ended pane, pane 3.
+            #expect(grid.show(session: "fresh", isNew: true))
+            #expect(grid.grid.session(in: 2) == "fresh")
+            #expect(grid.focusRequest == 2 || grid.keyboardSlot == 2)
+            // Open: the next ended pane, pane 4, not the picker.
+            #expect(grid.show(session: "opened", isNew: false))
+            #expect(grid.grid.session(in: 3) == "opened")
+            #expect(grid.pickerSlot == nil)
+            // None ended now: a new chat is only listed.
+            let arranged = grid.grid
+            #expect(grid.show(session: "another", isNew: true))
+            #expect(grid.grid == arranged)
+        }
+    }
+
     /// A restored slot whose session tmux may no longer run starts no client before the opening's first tmux read (its
     /// pane shows only its header), and that read empties it; a restored chat tmux runs starts at once.
     @Test func aGoneSessionStartsNoClientBeforeTheFirstRead() async throws {

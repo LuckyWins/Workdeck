@@ -6,7 +6,15 @@ import Observation
 /// `ControlRoomController`; it holds session names only, never a chat's text.
 @MainActor @Observable
 final class ControlRoomGridController {
-    private(set) var grid: ControlRoomGrid
+    private(set) var grid: ControlRoomGrid {
+        didSet { forgetPanesOffScreen() }
+    }
+    /// Sessions whose pane's client ended (detached, tmux gone, its session ended) or did not start, since the pane
+    /// last attached; told by the panes. A pane that leaves the screen, or the window's closing, forgets it.
+    private(set) var endedClients: Set<String> = []
+    /// How many times each session's pane attached again this opening: a new number gives the pane a new terminal,
+    /// which attaches.
+    private(set) var attaches: [String: Int] = [:]
     /// The pane that is first responder; set by the panes.
     var keyboardSlot: Int?
     /// A pane to make first responder; the pane clears it with `focusHandled()`.
@@ -45,6 +53,8 @@ final class ControlRoomGridController {
     }
 
     func windowOpenChanged(_ isOpen: Bool) {
+        endedClients = []
+        attaches = [:]
         if isOpen {
             grid = store.load()
             hasPruned = false
@@ -211,6 +221,37 @@ final class ControlRoomGridController {
         focusRequest = nil
     }
 
+    // MARK: Clients
+
+    /// A pane's client ended (detached, tmux gone, its session ended) or did not start: the pane shows "Detached" or
+    /// "ended" and gives up the keyboard's blue; nothing typed there reaches a chat.
+    func clientEnded(_ session: String) {
+        endedClients.insert(session)
+        if let slot = grid.slot(of: session), keyboardSlot == slot {
+            keyboardSlot = nil
+        }
+    }
+
+    /// A new terminal for `session`'s pane, which attaches, with the keyboard: a click on "Detached", or Open and the
+    /// notch on a detached pane (R25).
+    func attachAgain(_ session: String) {
+        guard let slot = grid.slot(of: session) else { return }
+        endedClients.remove(session)
+        attaches[session, default: 0] += 1
+        focus(slot)
+    }
+
+    /// The pane's chat ended (spec §5, R17): its client ended, and tmux, read this opening, runs no chat in its
+    /// session. Before tmux was read nothing is known to be gone.
+    func isEnded(_ session: String) -> Bool {
+        endedClients.contains(session) && controlRoom.hasReadTmux && controlRoom.tmuxChats[session] == nil
+    }
+
+    /// The pane's client left while its session may still run: "Detached — click to attach again".
+    func isDetached(_ session: String) -> Bool {
+        endedClients.contains(session) && !isEnded(session)
+    }
+
     /// Zooms the pane with the keyboard (or the first), or leaves the zoom.
     func toggleZoom() {
         if zoomedSlot != nil {
@@ -271,15 +312,19 @@ final class ControlRoomGridController {
 
     // MARK: Opening a chat (spec §7a)
 
-    /// A chat opened from elsewhere in the app while the window is open: focused when on screen, else put in the first
-    /// empty pane, else (the grid full) offered in the picker of the keyboard's pane. A new chat with a full grid is
-    /// only listed in the sidebar. `false` while the window is closed; `bringForward` runs on every `true` but the
-    /// listed-only one.
+    /// A chat opened from elsewhere in the app while the window is open: focused when on screen (a detached pane
+    /// attaches again first, R25), else put in the first empty pane, else in the first pane whose chat ended (R25),
+    /// else (the grid full) offered in the picker of the keyboard's pane. A new chat with a full grid is only listed in
+    /// the sidebar. `false` while the window is closed; `bringForward` runs on every `true` but the listed-only one.
     func show(session: String, isNew: Bool) -> Bool {
         guard controlRoom.isOpen else { return false }
         if let slot = grid.slot(of: session) {
-            focus(slot)
-        } else if let slot = grid.firstEmptySlot {
+            if isDetached(session) {
+                attachAgain(session)
+            } else {
+                focus(slot)
+            }
+        } else if let slot = grid.firstEmptySlot ?? firstEndedSlot {
             place(session, in: slot)
             focus(slot)
         } else if isNew {
@@ -293,6 +338,22 @@ final class ControlRoomGridController {
     }
 
     // MARK: Private
+
+    /// The first pane on screen whose chat ended (R25).
+    private var firstEndedSlot: Int? {
+        grid.visibleSlots.first { grid.session(in: $0).map(isEnded) ?? false }
+    }
+
+    /// A pane that leaves the screen takes its terminal along: shown again, it starts afresh.
+    private func forgetPanesOffScreen() {
+        let shown = Set(grid.onScreen)
+        if !endedClients.isSubset(of: shown) {
+            endedClients.formIntersection(shown)
+        }
+        if attaches.keys.contains(where: { !shown.contains($0) }) {
+            attaches = attaches.filter { shown.contains($0.key) }
+        }
+    }
 
     private func tmuxWasRead() {
         guard controlRoom.isOpen, controlRoom.hasReadTmux, !hasPruned else { return }

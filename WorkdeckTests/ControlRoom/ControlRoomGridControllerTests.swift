@@ -323,6 +323,54 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// R25: Open on a chat whose pane is detached attaches it again (a new terminal) and focuses it.
+    @Test func showAttachesADetachedPaneAgain() async {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.place("a", in: 0)
+        controller.clientEnded("a")
+        #expect(controller.isDetached("a") && !controller.isEnded("a"))
+        #expect(controller.show(session: "a", isNew: false))
+        #expect(controller.attaches["a"] == 1)
+        #expect(!controller.isDetached("a"))
+        #expect(controller.focusRequest == 0)
+        #expect(forwarded.count == 1)
+        // A live pane is only focused.
+        #expect(controller.show(session: "a", isNew: false))
+        #expect(controller.attaches["a"] == 1)
+        room.isOpen = false
+    }
+
+    /// R25: with no empty pane a chat takes the first pane whose chat ended; a detached pane, whose chat may still run,
+    /// is not taken. A pane that leaves the screen, or the window's closing, forgets its client.
+    @Test func showTakesTheFirstEndedPaneWhenNoneIsEmpty() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle])
+        for (slot, name) in ["a", "b", "c", "d"].enumerated() { controller.place(name, in: slot) }
+        controller.clientEnded("c")
+        controller.clientEnded("d")
+        let before = controller.grid
+        #expect(controller.show(session: "e", isNew: true))
+        #expect(controller.grid == before, "a detached pane was taken")
+        // d's chat leaves tmux: its pane has ended.
+        fixture.lists.claude.removeAll { $0.id == "d" }
+        fixture.tmux.names["d"] = nil
+        room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "d")], from: .claudeCode)
+        await room.settle()
+        #expect(controller.isEnded("d"))
+        #expect(controller.show(session: "e", isNew: true))
+        #expect(controller.grid.session(in: 3) == "e")
+        #expect(controller.focusRequest == 3)
+        #expect(controller.endedClients == ["c"])
+        // None ended now: Open falls back to the picker.
+        #expect(controller.show(session: "f", isNew: false))
+        #expect(controller.pickerSlot != nil && controller.pickerPreselect == "f")
+        controller.closePicker()
+        controller.clear(2)
+        #expect(controller.endedClients.isEmpty)
+        controller.clientEnded("a")
+        room.isOpen = false
+        #expect(controller.endedClients.isEmpty)
+    }
+
     @Test func showMovesTheZoomToAChatOnScreen() async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
         controller.place("a", in: 0)

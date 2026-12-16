@@ -164,10 +164,6 @@ struct ControlRoomSessionPane: View {
     let tmux: URL
     let socketName: String
 
-    /// Counts the attaches: a new value gives the terminal a new identity, and a new terminal attaches.
-    @State private var attempt = 0
-    /// The client runs; `false` once it ended (detached, tmux gone, the session ended) or did not start.
-    @State private var isAttached = true
     /// The chat the session ran last, for the header once the session ended. In memory while the pane shows.
     @State private var lastChat: ControlRoomTmuxChat?
     /// A list row is dragged over the pane.
@@ -175,9 +171,8 @@ struct ControlRoomSessionPane: View {
 
     var body: some View {
         let current = controlRoom.tmuxChats[session]
-        // Before tmux was read nothing is known to be gone.
-        let isEnded = !isAttached && current == nil && controlRoom.hasReadTmux
-        let isDetached = !isAttached && !isEnded
+        let isEnded = grid.isEnded(session)
+        let isDetached = grid.isDetached(session)
         let look = look(current: current, isEnded: isEnded, now: controlRoom.now())
         VStack(spacing: 0) {
             TimelineView(.everyMinute) { _ in
@@ -203,9 +198,11 @@ struct ControlRoomSessionPane: View {
         .accessibilityLabel(look.spoken(isDetached: isDetached))
     }
 
-    /// The chat's terminal, with the overlay of a detached or ended pane.
+    /// The chat's terminal, with the overlay of a detached or ended pane. Each attach again (`attaches`) gives the
+    /// terminal a new identity, and a new terminal attaches.
     private func terminal(isEnded: Bool, isDetached: Bool) -> some View {
-        ZStack {
+        let attempt = grid.attaches[session, default: 0]
+        return ZStack {
             ControlRoomTerminalView(
                 session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
                 isHidden: grid.zoomedSlot.map { $0 != slot } ?? false,
@@ -216,7 +213,7 @@ struct ControlRoomSessionPane: View {
             .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
             .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
             .opacity(isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
-            .allowsHitTesting(isAttached)
+            .allowsHitTesting(!grid.endedClients.contains(session))
             if isDetached {
                 Button(action: attachAgain) {
                     Text(ControlRoomText.paneDetached)
@@ -250,8 +247,9 @@ struct ControlRoomSessionPane: View {
     /// slot shows now counts (`reportCounts`). A report that it left may come after a newer focus request (the picker's
     /// field took the keyboard, then gave it back): it ends none.
     private func firstResponderChanged(_ hasKeyboard: Bool, session: String, attempt: Int) {
-        guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: self.attempt) else { return }
-        if hasKeyboard, isAttached {
+        let currentAttempt = grid.attaches[self.session, default: 0]
+        guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: currentAttempt) else { return }
+        if hasKeyboard, !grid.endedClients.contains(session) {
             grid.keyboardSlot = slot
         } else if !hasKeyboard, grid.keyboardSlot == slot {
             grid.keyboardSlot = nil
@@ -275,17 +273,12 @@ struct ControlRoomSessionPane: View {
 
     /// The client left: detached or ended, the pane gives up the keyboard's blue; nothing typed there reaches a chat.
     private func clientEnded() {
-        isAttached = false
-        if grid.keyboardSlot == slot {
-            grid.keyboardSlot = nil
-        }
+        grid.clientEnded(session)
     }
 
     /// A new terminal for the same session, with the keyboard: the click was in the pane.
     private func attachAgain() {
-        isAttached = true
-        attempt += 1
-        grid.focus(slot)
+        grid.attachAgain(session)
     }
 }
 
