@@ -443,18 +443,18 @@ struct ControlRoomViewsTests {
         #expect(!scrolls(view(at: 200, height: 1500)))
         // `↓ N new` during a hold leaves it: the row's height still moves, so no scroll follows until it ends.
         follow.hold()
-        follow.resume()
+        follow.showNewest()
         #expect(follow.isHeld)
         #expect(!scrolls(view(at: 200, height: 1600)))
-        // The feed's own scroll down landed on the bottom meanwhile, and the row grew on: still held.
+        // The jump landed on the bottom meanwhile, and the row grew on: still held.
         #expect(!scrolls(view(at: 1000, height: 1700, bottom: true, end: false)))
         // Done on the bottom: following again.
         follow.release()
         #expect(follow.isFollowing && !follow.isHeld)
         #expect(scrolls(view(at: 1000, height: 1800)))
-        // Done off the bottom (the scroll down had not reached it): not following, as after a scroll of the user's.
+        // Done off the bottom (more came than the view holds): not following, as after a scroll of the user's.
         follow.hold()
-        follow.resume()
+        follow.showNewest()
         #expect(!scrolls(view(at: 600, height: 2000)))
         follow.release()
         #expect(!follow.isFollowing)
@@ -624,13 +624,29 @@ struct ControlRoomViewsTests {
         follow.userScrolling(false)
         #expect(!follow.isFollowing)
         #expect(!scrolls(view(at: 400, height: 2100)))
-        // `↓ N new`: following again, before the scroll down lands.
-        follow.resume()
-        #expect(follow.isFollowing && !follow.growthWaits)
-        // On the way down, words arrive: followed; the view lands on the bottom.
-        #expect(scrolls(view(at: 900, height: 2200)))
-        #expect(!scrolls(view(at: 1400, height: 2200, bottom: true)))
+        // `↓ N new`: the feed jumps to the first new message; following waits for where it lands.
+        follow.showNewest()
+        #expect(!follow.isFollowing && !follow.growthWaits)
+        // What came fits in the view: the jump lands on the bottom, and the feed follows it again.
+        #expect(!scrolls(view(at: 1500, height: 2100, bottom: true)))
         #expect(follow.isFollowing)
+        #expect(scrolls(view(at: 1500, height: 2200)))
+    }
+
+    @Test func aClickOnNewBelowWithMoreThanTheViewHoldsStaysOnTheFirst() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 1200, height: 2000, bottom: true))
+        follow.userScrolling(true)
+        _ = follow.take(view(at: 200, height: 2000))
+        follow.userScrolling(false)
+        // Many came: the jump lands on the first of them, above the bottom, and the next growth leaves the view there.
+        follow.showNewest()
+        #expect(!scrolls(view(at: 2400, height: 4000)))
+        #expect(!follow.isFollowing)
+        #expect(!scrolls(view(at: 2400, height: 4100)))
     }
 
     @Test func earlierDaysLoadOneDayPerReachOfTheTop() {
@@ -1180,6 +1196,8 @@ struct ControlRoomViewsTests {
         let rows = [you1, steps1, words1, you2, steps2, needs, compacting]
         // Messages only: the "needs you"; the words count once they are read and show.
         #expect(arrivals.newBelow(rows) == 1)
+        // `↓ N new` goes to the first of them: the "needs you", not the steps before it.
+        #expect(arrivals.firstNew(in: rows) == needs.id)
         #expect(arrivals.newBelow(rows + [words2]) == 2)
         // Still scrolled up, an earlier day loads: what it brings is history, and the two still count.
         let earlier = [ControlRoomFeedRow.item(.day(time(-1440))), .item(.you(chat, at: time(-1430)))]
@@ -1203,9 +1221,11 @@ struct ControlRoomViewsTests {
         arrivals.take((earlier2 + earlier).map(\.id) + items + [you4.id, you3.id], feed: evenMoreDays, isFollowing: false, now: fixedNow.addingTimeInterval(2))
         #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 4)
         // A click on the capsule: what came is simply there, none of it rises in, nothing is new below.
+        #expect(arrivals.firstNew(in: earlier2 + earlier + rows + [words2, you4, you3]) == needs.id)
         var clicked = arrivals
         clicked.showNewest()
         #expect(clicked.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 0)
+        #expect(clicked.firstNew(in: earlier2 + earlier + rows + [words2, you4, you3]) == nil)
         #expect(arrivals.arrives(you3.id, now: fixedNow.addingTimeInterval(2)))
         #expect(!clicked.arrives(you3.id, now: fixedNow.addingTimeInterval(2)))
         // Back at the bottom: nothing is new below.
@@ -1296,7 +1316,7 @@ struct ControlRoomViewsTests {
     @Test func reduceMotionStillsEverything() {
         let moving = ControlRoomMotion(reduceMotion: false)
         #expect(moving.moves)
-        #expect(moving.arrival != nil && moving.change != nil && moving.glow != nil && moving.scroll != nil)
+        #expect(moving.arrival != nil && moving.change != nil && moving.glow != nil)
         #expect(moving.rise > 0)
         #expect(moving.ring(for: .working) == .arc)
         #expect(moving.ring(for: .waiting) == .breathing)
@@ -1305,7 +1325,7 @@ struct ControlRoomViewsTests {
         // Reduce Motion: nothing moves, changes appear at once, and the rings stay whole and still.
         let still = ControlRoomMotion(reduceMotion: true)
         #expect(!still.moves)
-        #expect(still.arrival == nil && still.change == nil && still.glow == nil && still.scroll == nil)
+        #expect(still.arrival == nil && still.change == nil && still.glow == nil)
         #expect(still.rise == 0)
         for status in [SessionStatus.working, .waiting, .idle, .compacting] {
             #expect(still.ring(for: status) == .still, "\(status)")

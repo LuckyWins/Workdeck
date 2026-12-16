@@ -24,8 +24,6 @@ nonisolated struct ControlRoomMotion: Equatable, Sendable {
     static let arrivalDuration: TimeInterval = 0.25
     /// A change in place: a count rolling, a tag cross-fading, capsules dimming, a row moving in the list.
     static let changeDuration: TimeInterval = 0.25
-    /// The scroll down to the newest: a little slower than a change (the user, 2026-12-16).
-    static let scrollDuration: TimeInterval = 0.45
     /// A new "needs you" border's glow settles over this.
     static let glowDuration: TimeInterval = 1.2
     /// A running step's symbol and the working dots pulse once per this, as the notch's working dot does.
@@ -64,10 +62,6 @@ nonisolated struct ControlRoomMotion: Equatable, Sendable {
         reduceMotion ? nil : .easeOut(duration: Self.glowDuration).delay(0.1)
     }
 
-    /// The scroll down to the newest after a click on `↓ N new`; `nil`: a jump.
-    var scroll: Animation? {
-        reduceMotion ? nil : .smooth(duration: Self.scrollDuration)
-    }
 
     /// How the ring of a chat in `status` moves (`nil`: ended).
     func ring(for status: SessionStatus?) -> ControlRoomRingMotion {
@@ -306,7 +300,7 @@ struct ControlRoomWorkingView: View {
 }
 
 /// `↓ N new` above the feed's bottom edge while it is scrolled up and messages came below (spec §12.8); a click
-/// scrolls to the newest. Blue with white text, like the bubbles of what you sent, with a soft shadow, so it shows at
+/// shows the first of them. Blue with white text, like the bubbles of what you sent, with a soft shadow, so it shows at
 /// once over any message under it (the user, 2026-12-16: the gray chip was easy to miss).
 struct ControlRoomNewBelowButton: View {
     let count: Int

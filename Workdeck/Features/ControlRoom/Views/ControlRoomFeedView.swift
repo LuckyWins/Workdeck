@@ -161,11 +161,17 @@ nonisolated struct ControlRoomArrivals: Equatable, Sendable {
         unseen = []
     }
 
-    /// The feed scrolls down to its newest (`↓ N new`): what came while it was scrolled up is simply there, so no row
-    /// rises in over the scroll (the user, 2026-12-16: old and new messages showed in one place).
+    /// The feed jumps to its newest (`↓ N new`): what came while it was scrolled up is simply there, so no row rises in
+    /// as it shows (the user, 2026-12-16: old and new messages showed in one place).
     mutating func showNewest() {
         arrived = [:]
         unseen = []
+    }
+
+    /// The first message among `rows` that came while the feed did not follow its bottom: where `↓ N new` goes.
+    func firstNew(in rows: [ControlRoomFeedRow]) -> String? {
+        guard !unseen.isEmpty else { return nil }
+        return rows.first { $0.isMessage && unseen.contains($0.id) }?.id
     }
 
     /// The messages among `rows` that came while the feed did not follow its bottom.
@@ -293,11 +299,11 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
         self = ControlRoomScrollFollow()
     }
 
-    /// The user asked for the newest (`↓ N new`, spec §12.8): growth is followed again while the view scrolls down. A
-    /// hold stays: the row's height still moves, and following its growth then is what ended the app; the feed's own
-    /// scroll down runs anyway, and the hold's `release()` follows from where it lands.
-    mutating func resume() {
-        isFollowing = true
+    /// The user asked for the newest (`↓ N new`, spec §12.8): the feed jumps to the first new message. Following
+    /// starts again where the jump lands on the bottom (`take`), as when the user scrolls there; a jump that lands above
+    /// it, with more new messages than the view holds, leaves the view where they begin. A hold stays: a row's height
+    /// still moves, and following its growth then is what ended the app.
+    mutating func showNewest() {
         growthWaits = false
     }
 }
@@ -329,12 +335,6 @@ nonisolated struct ControlRoomEarlierDays: Equatable, Sendable {
 final class ControlRoomFeedScroll {
     var follow = ControlRoomScrollFollow()
     var earlier = ControlRoomEarlierDays()
-    /// Until when the scroll down from `↓ N new` runs: the lazy stack makes the rows it passes, the content grows, and
-    /// the following goes on down with the same animation rather than jumping there.
-    var showsNewestUntil: Date?
-
-    /// How long the scroll down from `↓ N new` is taken to run, with some slack.
-    static let showNewestDuration: TimeInterval = ControlRoomMotion.scrollDuration + 0.3
     /// Counts the holds (`ControlRoomScrollFollow.hold()`), so only the latest one's end releases the feed.
     var holds = 0
     /// How long a hold lasts: a row's height moving, with some slack.
@@ -457,13 +457,7 @@ struct ControlRoomFeedView: View {
             let scrolls = scroll.follow.take(new)
             publish(scroll)
             if scrolls {
-                if let until = scroll.showsNewestUntil, Date() < until {
-                    withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
-                        position.scrollTo(edge: .bottom)
-                    }
-                } else {
-                    position.scrollTo(edge: .bottom)
-                }
+                position.scrollTo(edge: .bottom)
             }
         }
         // The header's height over the scroll view's top, for the options' hints; copied only when it changes.
@@ -486,7 +480,7 @@ struct ControlRoomFeedView: View {
             ZStack {
                 if newBelow > 0 {
                     ControlRoomNewBelowButton(count: newBelow) {
-                        showNewest()
+                        showNewest(from: arrivals.state.firstNew(in: rows))
                     }
                     .transition(.opacity)
                 }
@@ -496,15 +490,18 @@ struct ControlRoomFeedView: View {
         }
     }
 
-    /// `↓ N new`: follow the bottom again and scroll down to it; the capsule fades out. A hold under way stays, and its
-    /// release still comes.
-    private func showNewest() {
+    /// `↓ N new`: the feed shows the first new message at its top at once, or its bottom when what came fits there; the
+    /// capsule fades out. Not a scroll: over the rows the lazy feed has not made, it aimed at a height estimated too
+    /// tall, overshot the end and came back, the newest message showing alone first (the user, 2026-12-16). A row's
+    /// place is known once it is made, so the jump lands where it should. A hold under way stays.
+    private func showNewest(from first: String?) {
         arrivals.state.showNewest()
         let scroll = scrollStorage()
-        scroll.follow.resume()
-        scroll.showsNewestUntil = Date().addingTimeInterval(ControlRoomFeedScroll.showNewestDuration)
+        scroll.follow.showNewest()
         publish(scroll)
-        withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).scroll) {
+        if let first {
+            position.scrollTo(id: first, anchor: .top)
+        } else {
             position.scrollTo(edge: .bottom)
         }
     }
