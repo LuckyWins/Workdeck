@@ -5,12 +5,11 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 ## Unreleased
 
 ### New
-- Control Room: one window that lists every live chat with what you asked and what its agent did and said, including the question it waits on and how you answered it, and keeps the last 7 days. It also shows your chats' live terminals in a grid you can type into, 2×2, 1 + 2 or 3×2; drag a chat from the list or pick one for each pane.
+- Control Room: one window that lists every live chat with what you asked and what its agent did and said, including the question it waits on and how you answered it, and keeps the last 7 days. It also shows your chats' live terminals in a grid you can type into, 2×1, 1 + 2, 2×2 or 3×2. The grid fills itself with your live chats, chats that need you take a pane that is idle, and the panes you pin or set yourself stay as they are; the chat panel on the right can be hidden (toolbar button or ⌥⌘0) to give the terminals its width.
 - The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off, changes Workdeck's settings, adds and removes accounts, sets a project's default account and installs updates. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
 - With Run Terminal chats in tmux on (Settings), chats and quick-note hand-offs Workdeck opens in Terminal keep running when the window closes; the notch and the Chats window attach to them. Without tmux they open a plain Terminal window as before.
 
 ### Improved
-- Control Room: a button in the toolbar (or ⌥⌘0) hides the chat panel so the terminals take its width, and its working line names chats by title without the project.
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.
 - The notch stays empty while no Claude Code or Codex session is open, whatever your limits. The new default "With sessions" replaces "When active"; choose "Always" in Settings → Notch to keep the limit ring on screen.
 - The expanded notch opens on the tab you last clicked. On Notes, hovering shows your open notes without taking the keyboard from your app; click in the panel to type.

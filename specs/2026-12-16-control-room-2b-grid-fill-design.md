@@ -1,6 +1,6 @@
 # Workdeck — Control Room, Part 2b: The Grid Fills Itself
 
-**Status:** Design, 2026-12-16. `TODO.md` item 22. Branch `feature/control-room` (every Control Room part lands there;
+**Status:** Implemented, 2026-12-17 (plan values: the list goes to its rail on its own, with the chat panel hidden, only below 762 pt (1130 minus the panel's 368), which is under the window's minimum, so effectively only by ⌘0; the shortcuts line gains `⌥⌘0 chat panel` and drops trailing entries whole at narrow widths; the pin of an automatic pane takes no room until hovered). `TODO.md` item 22. Branch `feature/control-room` (every Control Room part lands there;
 the merge into `develop` is the user's call). Builds on part 2, `specs/2026-12-16-control-room-2-terminals-design.md`,
 and changes its §4, §6, §7 and §7a where this document says so.
 
