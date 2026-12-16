@@ -679,6 +679,44 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// Clearing the zoomed pane leaves the zoom, and the fill takes the pane at once when a chat waits for one.
+    @Test func clearingTheZoomedPaneLeavesTheZoomAndItFillsAgain() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["p"], pinned: [0])
+        let (controller, room) = await make(chats: ["p": .idle, "a": .idle, "w": .working], grid: saved)
+        #expect(controller.grid.session(in: 1) == "a")
+        controller.toggleZoom(of: 1)
+        controller.focusHandled()
+        fixture.lists.claude = fixture.lists.claude.map { $0.id == "w" ? session("w", status: .waiting) : $0 }
+        await room.settle()
+        #expect(controller.grid.session(in: 1) == "a" && controller.counts.waitingOffScreen == 1)   // zoomed: kept
+        controller.clear(1)
+        #expect(controller.zoomedSlot == nil)
+        #expect(controller.grid.session(in: 1) == "w" && !controller.grid.isPinned(1))
+        room.isOpen = false
+    }
+
+    /// A focus under the zoom moves the zoom to the focused pane: the pane it left is no longer protected, and while the
+    /// zoom hides it, an idle chat there gives way to one that waits.
+    @Test func aZoomThatMovesLetsThePaneItLeftGiveWay() async {
+        let (controller, room) = await make(
+            chats: ["a": .idle, "b": .working, "w": .working], grid: ControlRoomGrid(layout: .twoByOne)
+        )
+        #expect(controller.grid.onScreen == ["a", "b"])
+        // The list has the keyboard; pane 1 is zoomed.
+        controller.toggleZoom(of: 0)
+        controller.focusHandled()
+        #expect(controller.zoomedSlot == 0 && controller.keyboardSlot == nil)
+        fixture.lists.claude = fixture.lists.claude.map { $0.id == "w" ? session("w", status: .waiting) : $0 }
+        await room.settle()
+        #expect(controller.grid.session(in: 0) == "a")       // zoomed: it does not give way; b works
+        controller.focus(1)
+        #expect(controller.zoomedSlot == 1 && controller.focusRequest == 1)
+        #expect(controller.grid.session(in: 0) == "w")       // a, idle and no longer zoomed, gave way
+        #expect(controller.grid.session(in: 1) == "b")
+        #expect(controller.grid.pinned.isEmpty)
+        room.isOpen = false
+    }
+
     /// An automatic pane whose chat ended (its client ended and its session is gone) takes the next chat; one that had
     /// the keyboard gives it up first (part 2b spec §10).
     @Test func anEndedAutomaticPaneFillsAgain() async {
