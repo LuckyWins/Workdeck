@@ -106,6 +106,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         composer: notch
     )
 
+    /// Control Room's terminal grid (terminals spec §4): which tmux session each pane shows. One for the app's life.
+    private(set) lazy var controlRoomGrid = ControlRoomGridController(
+        controlRoom: controlRoom,
+        store: ControlRoomGridStore(),
+        bringForward: {
+            WindowOpener.shared.open(ControlRoomWindow.id)
+            NSApp.activate()
+        }
+    )
+
     /// Control Room: every live chat and what its agent did and said (control room spec). One for the app's life; it
     /// reads only while its window is open.
     private(set) lazy var controlRoom: ControlRoomController = {
@@ -322,7 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         claudeCode.setInstances(instances.instances)
         // Before the stores' first read: the interrupts they add are in no file.
         let controlRoom = self.controlRoom
-        controlRoom.onOpenChange = { [unowned self] in presence.windowOpenChanged($0) }
+        let controlRoomGrid = self.controlRoomGrid
+        controlRoom.onOpenChange = { [unowned self] isOpen in
+            presence.windowOpenChanged(isOpen)
+            controlRoomGrid.windowOpenChanged(isOpen)
+        }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }

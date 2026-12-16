@@ -26,6 +26,8 @@ final class ControlRoomController {
         }
     }
     @ObservationIgnored var onOpenChange: ((Bool) -> Void)?
+    /// Called each time a tmux refresh has been read and `tmuxChats` is current (the first one sets `hasReadTmux`).
+    @ObservationIgnored var onTmuxRead: (() -> Void)?
 
     private(set) var live: [ControlRoomChat] = []
     private(set) var ended: [ControlRoomChat] = []
@@ -478,6 +480,7 @@ final class ControlRoomController {
             guard self.showing == showing else { return }
             hasReadTmux = true
             rebuildRows()
+            onTmuxRead?()
         }
     }
 

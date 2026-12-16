@@ -31,7 +31,7 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
     var layout: ControlRoomGridLayout = .twoByTwo
     private(set) var slots: [String?]
 
-    /// Pads with empty slots or cuts to six; a name that repeats or is empty leaves its later slot empty.
+    /// Pads with empty slots or cuts to six; a name that is empty, or repeats an earlier one, leaves that slot itself empty.
     init(layout: ControlRoomGridLayout = .twoByTwo, slots: [String?]? = nil) {
         self.layout = layout
         var seen = Set<String>()

@@ -1,0 +1,194 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+@MainActor
+struct ControlRoomGridControllerTests {
+    private let fixture = ControlRoomFixture()
+    private let defaults = makeTestDefaults()
+    private let forwarded = Counter()
+
+    @MainActor final class Counter { var count = 0 }
+
+    private func session(_ id: String, status: SessionStatus = .idle) -> ClaudeSession {
+        ClaudeSession(id: id, cwd: "/p/Workdeck", status: status, since: fixedNow, lastEventAt: fixedNow)
+    }
+
+    /// Chats `names` run in tmux sessions of the same names; the window is open and tmux has been read.
+    private func make(
+        chats: [String: SessionStatus] = [:], grid: ControlRoomGrid? = nil, open: Bool = true
+    ) async -> (ControlRoomGridController, ControlRoomController) {
+        fixture.lists.claude = chats.keys.sorted().map { session($0, status: chats[$0] ?? .idle) }
+        fixture.tmux.names = Dictionary(uniqueKeysWithValues: chats.keys.map { ($0, $0) })
+        if let grid { ControlRoomGridStore(defaults: defaults).save(grid) }
+        let room = fixture.makeController()
+        let counter = forwarded
+        let controller = ControlRoomGridController(
+            controlRoom: room, store: ControlRoomGridStore(defaults: defaults), bringForward: { counter.count += 1 }
+        )
+        room.onOpenChange = { controller.windowOpenChanged($0) }
+        if open {
+            room.isOpen = true
+            await room.settle()
+        }
+        return (controller, room)
+    }
+
+    private func stored() -> ControlRoomGrid { ControlRoomGridStore(defaults: defaults).load() }
+
+    @Test func goneSessionsLeaveEmptySlotsOnOpening() async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone", nil, nil])
+        let (controller, room) = await make(chats: ["s1": .idle], grid: saved)
+        #expect(room.hasReadTmux)
+        #expect(controller.grid.session(in: 0) == "s1")
+        #expect(controller.grid.session(in: 1) == nil)
+        #expect(stored().session(in: 1) == nil)
+        room.isOpen = false
+    }
+
+    @Test func countsAreOnScreenTotalAndWaitingOffScreen() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .waiting, "c": .idle])
+        controller.place("a", in: 0)
+        let counts = controller.counts
+        #expect((counts.onScreen, counts.total, counts.waitingOffScreen) == (1, 3, 1))
+        room.isOpen = false
+    }
+
+    @Test func nextNeedingYouGoesToTheNextWaitingPaneAfterTheKeyboard() async {
+        let (controller, room) = await make(chats: ["a": .waiting, "b": .idle, "c": .waiting, "d": .waiting])
+        for (slot, name) in ["a", "b", "c", "d"].enumerated() { controller.place(name, in: slot) }
+        controller.keyboardSlot = 0
+        controller.nextNeedingYou()
+        #expect(controller.focusRequest == 2)
+        controller.keyboardSlot = 2
+        controller.nextNeedingYou()
+        #expect(controller.focusRequest == 3)
+        controller.keyboardSlot = 3
+        controller.nextNeedingYou()
+        #expect(controller.focusRequest == 0)
+        controller.keyboardSlot = nil
+        controller.nextNeedingYou()
+        #expect(controller.focusRequest == 0)
+        room.isOpen = false
+    }
+
+    @Test func nextNeedingYouOpensThePickerWhenOnlyAnOffScreenChatWaits() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .waiting])
+        controller.place("a", in: 0)
+        controller.keyboardSlot = 1
+        controller.nextNeedingYou()
+        #expect(controller.pickerSlot == 1)
+        controller.closePicker()
+        controller.keyboardSlot = nil
+        controller.nextNeedingYou()
+        #expect(controller.pickerSlot == 0)
+        room.isOpen = false
+    }
+
+    @Test func nextNeedingYouDoesNothingWhenNothingWaits() async {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.place("a", in: 0)
+        controller.nextNeedingYou()
+        #expect(controller.focusRequest == nil)
+        #expect(controller.pickerSlot == nil)
+        room.isOpen = false
+    }
+
+    @Test func showFocusesAChatOnScreen() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
+        controller.place("a", in: 0)
+        controller.place("b", in: 2)
+        #expect(controller.show(session: "b", isNew: false))
+        #expect(controller.focusRequest == 2)
+        #expect(forwarded.count == 1)
+        controller.focusHandled()
+        #expect(controller.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    @Test func showPlacesAChatInTheFirstEmptyPane() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
+        controller.place("a", in: 0)
+        #expect(controller.show(session: "b", isNew: true))
+        #expect(controller.grid.session(in: 1) == "b")
+        #expect(controller.focusRequest == 1)
+        #expect(stored().session(in: 1) == "b")
+        #expect(forwarded.count == 1)
+        room.isOpen = false
+    }
+
+    @Test func showOpensThePickerWhenTheGridIsFull() async {
+        let names = ["a", "b", "c", "d", "e"]
+        let (controller, room) = await make(chats: Dictionary(uniqueKeysWithValues: names.map { ($0, SessionStatus.idle) }))
+        for (slot, name) in names.prefix(4).enumerated() { controller.place(name, in: slot) }
+        controller.keyboardSlot = 3
+        #expect(controller.show(session: "e", isNew: false))
+        #expect(controller.pickerSlot == 3)
+        #expect(controller.pickerPreselect == "e")
+        #expect(forwarded.count == 1)
+        controller.closePicker()
+        #expect(controller.pickerPreselect == nil)
+        room.isOpen = false
+    }
+
+    @Test func aNewChatWithAFullGridIsOnlyListed() async {
+        let names = ["a", "b", "c", "d", "e"]
+        let (controller, room) = await make(chats: Dictionary(uniqueKeysWithValues: names.map { ($0, SessionStatus.idle) }))
+        for (slot, name) in names.prefix(4).enumerated() { controller.place(name, in: slot) }
+        let before = controller.grid
+        #expect(controller.show(session: "e", isNew: true))
+        #expect(controller.grid == before)
+        #expect(controller.pickerSlot == nil)
+        #expect(forwarded.count == 0)
+        room.isOpen = false
+    }
+
+    @Test func showWithTheWindowClosedReturnsFalse() async {
+        let (controller, _) = await make(chats: ["a": .idle], open: false)
+        #expect(!controller.show(session: "a", isNew: false))
+        #expect(controller.grid.onScreen.isEmpty)
+        #expect(forwarded.count == 0)
+    }
+
+    @Test func closingTheWindowDropsKeyboardZoomAndPicker() async {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.place("a", in: 0)
+        controller.keyboardSlot = 0
+        controller.toggleZoom()
+        controller.openPicker(for: 1)
+        room.isOpen = false
+        #expect(controller.keyboardSlot == nil)
+        #expect(controller.zoomedSlot == nil)
+        #expect(controller.pickerSlot == nil)
+        #expect(controller.grid.session(in: 0) == "a")
+    }
+
+    @Test func zoomTogglesTheKeyboardPane() async {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.toggleZoom()
+        #expect(controller.zoomedSlot == 0)
+        controller.toggleZoom()
+        #expect(controller.zoomedSlot == nil)
+        controller.keyboardSlot = 2
+        controller.toggleZoom()
+        #expect(controller.zoomedSlot == 2)
+        controller.setLayout(.threeByTwo)
+        #expect(controller.zoomedSlot == nil)
+        controller.keyboardSlot = 1
+        controller.toggleZoom()
+        controller.clear(1)
+        #expect(controller.zoomedSlot == nil)
+        room.isOpen = false
+    }
+
+    @Test func everyChangeIsSaved() async {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.setLayout(.oneAndTwo)
+        #expect(stored().layout == .oneAndTwo)
+        controller.place("a", in: 2)
+        #expect(stored().session(in: 2) == "a")
+        controller.clear(2)
+        #expect(stored().session(in: 2) == nil)
+        room.isOpen = false
+    }
+}
