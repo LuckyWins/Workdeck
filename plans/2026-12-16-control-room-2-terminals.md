@@ -22,7 +22,7 @@
 - New Swift files need no `project.pbxproj` edit (synchronized groups); only Task 1 edits it, for the package.
 - Copy (exact strings): "Terminals"; "N of M on screen"; "· +K waiting off screen"; layout labels "2×2", "1 + 2", "3×2"; shortcuts line "⌥1–4 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list" (with "⌥1–6" in 3×2); "Empty", "Show a chat…"; "ended"; "Detached — click to attach again"; "new chat"; picker "Show in pane N", "now: repository › title", "Find a chat", sections "WAITING FOR YOU, NOT ON SCREEN", "NOT ON SCREEN", "ON SCREEN · SWAPS PLACES", "Leave pane N empty", "↑↓ ⏎ · esc".
 - Sizes (artboard 0, spec §3, §5): the feed column 368 pt; the window's default size 1400 × 900; a pane's minimum width 480 pt; the list goes to its rail below a window width of 1130 pt *(spec's my call, value set here)*; pane terminal font `NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)`; borders 2 pt blue (keyboard), 2 pt orange (needs you), 1 pt separator otherwise.
-- Test cadence: run the suites a task touches; the full suite only at Task 10.
+- Test cadence: run the suites a task touches; the full suite only at Task 10. Task 0 is a part 1 fix that goes first; after it, install the app (`make install`) so the user can check it while part 2 is built.
 
 ## Review Focus
 
@@ -33,6 +33,42 @@
 5. **The window closed.** Open, the notch and new tmux chats behave exactly as before (Terminal). Test: Task 9, `withTheWindowClosedAttachOpensTerminal`.
 
 ---
+
+### Task 0: No "You" for a turn the user did not start (part 1 fix, before part 2)
+
+The user (2026-12-16, a screenshot): Control Room showed two bare "You" bubbles where they had written nothing. Claude Code starts a turn for a subagent's hand-back (`origin.kind == "peer"`) and a background task's notification (`origin.kind == "task-notification"`): the hook reports `UserPromptSubmit`, `PromptReader` rightly finds no prompt of the user's (`typedOrigin` is `"human"`), and the feed shows "You" with nothing (checked on this session's transcript, keys only).
+
+**Files:**
+- Modify: `Workdeck/Features/ControlRoom/Words/PromptReader.swift`, `Words/TranscriptWordsSource.swift` (`AgentWordsSource.prompts`), `ControlRoomReader.swift` (prompts, awaited prompts), `ControlRoomController.swift`, `Views/ControlRoomFeedView.swift` (`ControlRoomFeedRow.rows`)
+- Modify: the test fakes of `AgentWordsSource` (`FakeWordsSource`)
+- Test: `WorkdeckTests/ControlRoom/PromptReaderTests.swift`, `ControlRoomControllerTests.swift`, `ControlRoomViewsTests.swift`
+
+**Interfaces:**
+- Produces:
+
+```swift
+/// What a turn's start reads as: the user's prompt, or a turn the user did not start.
+nonisolated struct ReadPrompts: Equatable, Sendable {
+    var typed: [Date: AgentWords] = [:]
+    var notYours: Set<Date> = []     // a line at the start with an `origin.kind` other than "human"
+}
+// AgentWordsSource:
+func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> ReadPrompts
+// ControlRoomController:
+func isNotYours(_ key: PromptKey) -> Bool
+// ControlRoomFeedRow:
+static func rows(_ items: [FeedItem], everyone: Bool, hasWords: (TurnKey) -> Bool, isNotYours: (PromptKey) -> Bool) -> [ControlRoomFeedRow]
+```
+
+- [ ] **Step 1: Write failing tests:**
+  - `PromptReaderTests.aPeerOrNotificationTurnIsNotYours`: transcript lines with `origin.kind` `"peer"` and `"task-notification"` at two starts → `notYours` holds both, `typed` neither; a `"human"` line and a line without `origin` stay `typed`; a `queued_command` attachment with a non-human origin is `notYours`.
+  - `ControlRoomControllerTests.aTurnYouDidNotStartIsNotAwaited`: a start read as not yours is never read again (the awaited budget is not spent) and `isNotYours` is true.
+  - `ControlRoomViewsTests.aTurnYouDidNotStartShowsNoYou`: `rows` drops that `.you` item and keeps the turn's steps and words.
+  - Only the kind is read: the tests assert that `notYours` carries dates, never text.
+- [ ] **Step 2: Run** `… -only-testing:WorkdeckTests/PromptReaderTests -only-testing:WorkdeckTests/ControlRoomControllerTests -only-testing:WorkdeckTests/ControlRoomViewsTests …` — expected: compile failure.
+- [ ] **Step 3: Implement.** The line matched to a start is read as today; a non-human `origin.kind` (on the line, or on a `queued_command` attachment) records the start in `notYours` instead of being skipped as missing. A line without `origin` is still judged by its text. Codex has no such kind: unchanged. Update part 1's spec §12.5 with one sentence (turns from a subagent's hand-back or a task notification show no "You") and `CLAUDE.md`'s `PromptReader` description.
+- [ ] **Step 4: Run** — expected: pass.
+- [ ] **Step 5: Commit** `fix(app): show no you for a turn the user did not start`.
 
 ### Task 1: SwiftTerm in the project
 
