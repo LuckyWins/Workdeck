@@ -1298,8 +1298,8 @@ struct ControlRoomControllerTests {
         #expect(controller.tmuxChats["s1"] != nil)
     }
 
-    /// A tmux listing that failed is no read: `hasReadTmux` stays `false` and nothing is told; the next refresh asks
-    /// again.
+    /// A tmux listing that failed is no read: `hasReadTmux` stays `false` and nothing is told. tmux is asked again at
+    /// the first refresh `tmuxRetryInterval` later, not at every refresh before it (a server that keeps failing).
     @Test func aFailedTmuxListingIsNoRead() async {
         write(turn("a", at: 0), to: claudeLive)
         lists.claude = [session("a")]
@@ -1313,8 +1313,12 @@ struct ControlRoomControllerTests {
         #expect(!controller.hasReadTmux)
         #expect(reads == 0)
         let asked = tmux.refreshes
-        tmux.refreshSucceeds = true
         controller.receive([event(.preToolUse, 5, session: "a")], from: .claudeCode)
+        await controller.settle()
+        #expect(tmux.refreshes == asked, "tmux was asked again at once")
+        tmux.refreshSucceeds = true
+        clock.now = clock.now.addingTimeInterval(ControlRoomController.tmuxRetryInterval)
+        controller.receive([event(.preToolUse, 6, session: "a")], from: .claudeCode)
         await controller.settle()
         #expect(tmux.refreshes == asked + 1)
         #expect(controller.hasReadTmux)

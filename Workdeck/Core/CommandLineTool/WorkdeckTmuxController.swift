@@ -7,9 +7,9 @@ import OSLog
 protocol WorkdeckTmuxing: AnyObject {
     /// tmux is installed.
     var isAvailable: Bool { get }
-    /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, or no server
-    /// runs (no socket) or tmux is not installed. After a listing tmux did not answer in time or answered with an
-    /// error the last list stays, and it is `false`.
+    /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, the server
+    /// runs no session, no server runs (no socket) or tmux is not installed. After a listing tmux did not answer in time
+    /// or answered with another error the last list stays, and it is `false`.
     @discardableResult
     func refresh() async -> Bool
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
@@ -213,15 +213,23 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
     }
 
-    /// The panes listed now, off the main actor: none without tmux or a server (no socket); `nil` when the listing
-    /// failed (tmux did not end in time, or answered with an error).
+    /// The panes listed now, off the main actor: none without tmux or a server (no socket), or on an idle server;
+    /// `nil` when the listing failed (tmux did not end in time, or answered with an error that is not an idle server's).
     private func listPanes() async -> [TmuxSession]? {
         guard let tmux = tmux() else { return [] }
         let call = self.call
         let socket = self.socket
         return await Self.offThePool {
             guard FileManager.default.fileExists(atPath: socket.path) else { return [] }
-            return TmuxSessions.panes(tmux: tmux, call: call)
+            guard let listed = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)) else { return nil }
+            if listed.status == 0 {
+                return WorkdeckTmux.sessions(fromList: listed.output)
+            }
+            // A server with no session (`exit-empty off` keeps it after the last chat) answers `list-panes -a` with an
+            // error; `list-sessions` then succeeds with nothing.
+            guard let sessions = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)), sessions.status == 0,
+                  sessions.output.allSatisfy(\.isWhitespace) else { return nil }
+            return []
         }
     }
 

@@ -6,8 +6,10 @@ import Foundation
 /// folder doing the same through real child processes (`call` is `TmuxSessions.runProcess`), for the few tests of that
 /// path. Either way it records each call's arguments and answers `list-panes` with a line per pane of `sessions`: the
 /// first pane's process from `panePIDs` (none when absent), then a line for each of `morePanes` (exit 1, as with no
-/// server, while `sessions` is `nil`), `list-clients` with a line per client of `clients` (exit 1 likewise), and
-/// `new-session` with success unless `failsNewSession`.
+/// server, while `sessions` is `nil`, and as tmux 3.8a's "no current target" from an idle server while it is empty),
+/// `list-sessions` with a line per session (exit 1 while `sessions` is `nil`, nothing on an idle server),
+/// `list-clients` with a line per client of `clients` (exit 1 while `sessions` is `nil`), and `new-session` with
+/// success unless `failsNewSession`.
 final class FakeTmux: @unchecked Sendable {
     let binary: URL
     /// The script's folder, removed with the fake.
@@ -161,8 +163,11 @@ final class FakeTmux: @unchecked Sendable {
         switch tmuxArguments[4] {
         case "list-panes":
             if listingTimesOut { return nil }
-            guard let output = listOutput else { return TmuxCallResult(status: 1, output: "") }
+            guard let output = listOutput, !output.isEmpty else { return TmuxCallResult(status: 1, output: "") }
             return TmuxCallResult(status: 0, output: output)
+        case "list-sessions":
+            guard let names = sessions else { return TmuxCallResult(status: 1, output: "") }
+            return TmuxCallResult(status: 0, output: names.map { $0 + "\n" }.joined())
         case "list-clients":
             guard let output = clientsOutput else { return TmuxCallResult(status: 1, output: "") }
             return TmuxCallResult(status: 0, output: output)
@@ -182,8 +187,16 @@ final class FakeTmux: @unchecked Sendable {
         printf '\\036' >> "$folder/calls"
         case "$5" in
         list-panes)
-            [ -f "$folder/sessions" ] || exit 1
+            [ -s "$folder/sessions" ] || exit 1
             while IFS= read -r name; do printf '%s\\n' "$name"; done < "$folder/sessions" ;;
+        list-sessions)
+            [ -f "$folder/sessions" ] || exit 1
+            last=
+            while IFS= read -r line; do
+                name=${line%%\t*}
+                [ "$name" = "$last" ] || printf '%s\\n' "$name"
+                last=$name
+            done < "$folder/sessions" ;;
         list-clients)
             [ -f "$folder/clients" ] || exit 1
             while IFS= read -r client; do printf '%s\\n' "$client"; done < "$folder/clients" ;;

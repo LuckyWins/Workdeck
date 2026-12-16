@@ -133,6 +133,25 @@ final class WorkdeckTmuxControllerTests {
         #expect(workdeckTmux.panes.map(\.name) == ["abc"], "a failed listing emptied the panes")
     }
 
+    /// An idle server (no session, which `exit-empty off` lets it be) answers `list-panes -a` with an error and
+    /// `list-sessions` with nothing: no panes, and the listing counts. The panes listed before, whose processes are gone,
+    /// go with it.
+    @Test func anIdleServerListsNoPanes() async {
+        serverRuns(["abc"])
+        tmux.panePIDs = ["abc": 100]
+        let workdeckTmux = controller()
+        #expect(await workdeckTmux.refresh())
+        tmux.sessions = []
+        #expect(await workdeckTmux.refresh(), "an idle server's listing did not count")
+        #expect(workdeckTmux.panes.isEmpty)
+        #expect(tmux.commands.suffix(2) == ["list-panes", "list-sessions"])
+        // A listing that times out is not asked again with `list-sessions`.
+        tmux.listingTimesOut = true
+        let calls = tmux.commands.count
+        #expect(await workdeckTmux.refresh() == false)
+        #expect(tmux.commands.dropFirst(calls) == ["list-panes"])
+    }
+
     @Test func anAttachedTerminalTabComesForward() async {
         serverRuns(["abc", "other"])
         tmux.clients = [TmuxClient(tty: "/dev/ttys001", sessionName: "other"),

@@ -16,6 +16,10 @@ final class ControlRoomController {
     static let freshTurnEnd: TimeInterval = 30
     /// Hook events come in bursts (a file per call); the feed is built again at most this often.
     static let refreshInterval: TimeInterval = 0.25
+    /// After a tmux listing that failed, tmux is asked again no sooner than this, unless the live chats change: a
+    /// server that keeps failing (an older tmux still running after an upgrade, a stale socket) is not asked on every
+    /// refresh.
+    static let tmuxRetryInterval: TimeInterval = 10
 
     /// Set by the window as it appears and disappears.
     var isOpen = false {
@@ -77,6 +81,8 @@ final class ControlRoomController {
     @ObservationIgnored private var currentSessionList: [ClaudeSession] = []
     /// A tmux refresh was started since the window opened.
     @ObservationIgnored private var tmuxIsRequested = false
+    /// After a listing that failed, when tmux may be asked again (`tmuxRetryInterval`).
+    @ObservationIgnored private var tmuxRetryAt: Date?
     @ObservationIgnored private var liveIDs: Set<String> = []
     /// Tapped while the history loads, taken after it; `nil` otherwise.
     @ObservationIgnored private var pendingTaps: [(AgentKind, [HookEvent])]?
@@ -322,6 +328,7 @@ final class ControlRoomController {
         tmuxChats = [:]
         hasReadTmux = false
         tmuxIsRequested = false
+        tmuxRetryAt = nil
         currentSessionList = []
         waitingMemo = [:]
         shownDays = Self.initialDays
@@ -443,7 +450,7 @@ final class ControlRoomController {
             liveChangedSincePrune = true
             itemsAreStale = true
         }
-        if liveChanged || !tmuxIsRequested {
+        if liveChanged || (!tmuxIsRequested && tmuxRetryAt.map { now >= $0 } ?? true) {
             tmuxIsRequested = true
             refreshTmux()
         }
@@ -489,11 +496,13 @@ final class ControlRoomController {
             let isKnown = await tmux.refresh()
             guard self.showing == showing else { return }
             guard isKnown else {
-                // A listing that failed says nothing of the sessions: the grid is left as it is, and the next refresh
-                // asks again.
+                // A listing that failed says nothing of the sessions: the grid is left as it is, and tmux is asked
+                // again at a refresh after `tmuxRetryInterval`.
                 tmuxIsRequested = false
+                tmuxRetryAt = clock().addingTimeInterval(Self.tmuxRetryInterval)
                 return
             }
+            tmuxRetryAt = nil
             hasReadTmux = true
             rebuildRows()
             onTmuxRead?()

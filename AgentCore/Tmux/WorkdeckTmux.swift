@@ -93,6 +93,11 @@ nonisolated enum WorkdeckTmux {
     /// can split a chat's pane, and the chat must still be found in whichever pane it runs.
     static let listPanes = ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]
 
+    /// The sessions' names, one a line. Only to tell an idle server from a failed listing: tmux answers `listPanes` with
+    /// an error ("no current target") while it runs no session, which `exit-empty off` lets it do; `list-sessions`
+    /// then succeeds with nothing.
+    static let listSessions = ["list-sessions", "-F", "#{session_name}"]
+
     /// `listPanes`' lines, one `TmuxSession` per pane, so a session with several panes comes several times; a line
     /// whose PID does not read keeps its name, so the name still counts as taken.
     static func sessions(fromList output: String) -> [TmuxSession] {

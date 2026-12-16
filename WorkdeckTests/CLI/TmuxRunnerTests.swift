@@ -325,14 +325,15 @@ final class TmuxRunnerTests {
     }
 
     /// Through real child processes: the sessions with their panes' processes, or `nil` without a server or a binary
-    /// that runs.
+    /// that runs. An idle server (tmux 3.8a answers `list-panes -a` with "no current target") lists `nil` too: the
+    /// command finds no session there either way.
     @Test func sessionsAreTheServersOrNilWithoutOne() throws {
         let rig = try Rig(script: true)
         rig.tmux.sessions = nil
         #expect(rig.runner().sessions() == nil)
         #expect(TmuxSessions.panes(tmux: rig.tmux.binary) == nil)
         rig.tmux.sessions = []
-        #expect(rig.runner().sessions() == [])
+        #expect(rig.runner().sessions() == nil)
         rig.tmux.sessions = ["c1", "4f1e2d"]
         rig.tmux.panePIDs = ["c1": 4242]
         rig.tmux.morePanes = ["c1": [4343]]

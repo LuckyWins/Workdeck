@@ -249,8 +249,8 @@ struct ControlRoomGridControllerTests {
         return (controller, room)
     }
 
-    /// A tmux listing that fails (tmux does not answer in time) is no read: the saved grid stays as it is; the next
-    /// refresh asks again, and a listing that succeeds prunes.
+    /// A tmux listing that fails (tmux does not answer in time) is no read: the saved grid stays as it is; tmux is
+    /// asked again, and a listing that succeeds prunes.
     @Test func aFailedTmuxListingLeavesTheGridAlone() async throws {
         let folder = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -266,12 +266,32 @@ struct ControlRoomGridControllerTests {
         #expect(controller.grid.session(in: 1) == "gone")
         #expect(stored().session(in: 0) == "s1" && stored().session(in: 1) == "gone")
 
+        // A chat that starts reads tmux again at once.
         fake.listingTimesOut = false
-        room.receive([HookEvent(time: fixture.now, name: .stop, sessionID: "a")], from: .claudeCode)
+        fixture.lists.claude.append(ClaudeSession(id: "b", cwd: "/p/Workdeck", status: .idle, since: fixedNow, lastEventAt: fixedNow))
+        room.receive([HookEvent(time: fixture.now, name: .sessionStart, sessionID: "b")], from: .claudeCode)
         await room.settle()
         #expect(room.hasReadTmux)
         #expect(controller.grid.session(in: 0) == "s1")
         #expect(controller.grid.session(in: 1) == nil)
+        room.isOpen = false
+    }
+
+    /// An idle server (running, with no session, as `exit-empty off` keeps it after its last chat) is a read: the
+    /// restored sessions go, and the empty panes point at the setting.
+    @Test func anIdleTmuxServerIsAReadThatPrunes() async throws {
+        let folder = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fake = try FakeTmux()
+        FileManager.default.createFile(atPath: folder.appending(path: "socket").path, contents: Data())
+        fake.sessions = []
+        let (controller, room) = makeOverTmux(fake, folder: folder)
+        room.isOpen = true
+        await room.settle()
+        #expect(room.hasReadTmux)
+        #expect(controller.grid.onScreen.isEmpty)
+        #expect(stored().onScreen.isEmpty)
+        #expect(ControlRoomEmptyPane.content(hasReadTmux: room.hasReadTmux, tmuxChats: room.tmuxChats.count) == .startInTmux)
         room.isOpen = false
     }
 
