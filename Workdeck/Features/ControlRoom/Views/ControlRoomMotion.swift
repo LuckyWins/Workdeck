@@ -268,8 +268,8 @@ struct ControlRoomWorkingView: View {
 }
 
 /// `↓ N new` above the feed's bottom edge while it is scrolled up and messages came below (spec §12.8); a click
-/// scrolls to the newest. A quiet chip: the window's background with a hairline and a soft shadow, so it reads over any
-/// message under it.
+/// scrolls to the newest. Blue with white text, like the bubbles of what you sent, with a soft shadow, so it shows at
+/// once over any message under it (the user, 2026-12-16: the gray chip was easy to miss).
 struct ControlRoomNewBelowButton: View {
     let count: Int
     let action: () -> Void
@@ -279,20 +279,13 @@ struct ControlRoomNewBelowButton: View {
             Text(verbatim: ControlRoomText.newBelow(count))
                 .font(.callout.weight(.semibold))
                 .monospacedDigit()
-                .foregroundStyle(.primary)
+                .foregroundStyle(.white)
                 .contentTransition(.numericText(value: Double(count)))
                 .padding(.horizontal, 12)
                 .padding(.vertical, 5)
-                .background {
-                    Capsule()
-                        .fill(.background)
-                    Capsule()
-                        .fill(.quinary)
-                    Capsule()
-                        .strokeBorder(.separator, lineWidth: 1)
-                }
+                .background(Capsule().fill(Color.blue))
                 .compositingGroup()
-                .shadow(color: .black.opacity(0.16), radius: 6, y: 2)
+                .shadow(color: .black.opacity(0.22), radius: 6, y: 2)
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
