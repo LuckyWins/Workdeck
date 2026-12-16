@@ -22,15 +22,19 @@ nonisolated enum ControlRoomPaneClient {
 }
 
 /// A client's output up to its ending (control room terminals spec §5). A tmux client that ends (detached, its session
-/// ended, the server gone) clears the screen (`ESC [ H ESC [ 2 J`), resets its modes (`ESC [ ? … h` or `l`), leaves the
-/// alternate screen (`ESC [ ? 1049 l`) and prints `[exited]` or `[detached …]`. A pane keeps the chat's last screen
-/// instead: from such a clear on (or from a leave that comes without one), nothing is drawn. A clear followed by
-/// anything else (a redraw) is drawn as usual. Bytes that could still turn out to be an ending wait for the next read.
+/// ended, the server gone) clears the screen (`ESC [ H ESC [ 2 J`), resets what it set (modes `ESC [ ? … l`, the cursor
+/// shape `ESC [ 2 SP q`, with extended keys `ESC [ > 4 m`), leaves the alternate screen (`ESC [ ? 1049 l`) and prints
+/// `[exited]` or `[detached …]`. A pane keeps the chat's last screen instead: from a clear that only escape sequences
+/// follow up to a leave (or from a leave that comes without one), nothing is drawn. A clear followed by text or a
+/// control character (a redraw) is drawn as usual. Bytes that could still turn out to be an ending wait for the next
+/// read, at most `holdLimit` of them.
 nonisolated struct ControlRoomScreenFreeze {
     /// `ESC [ ? 1049 l` (tmux's `rmcup`), `ESC [ ? 1047 l` and `ESC [ ? 47 l`.
     static let leaveSequences: [[UInt8]] = ["\u{1B}[?1049l", "\u{1B}[?1047l", "\u{1B}[?47l"].map { Array($0.utf8) }
     /// `clear` of `xterm-256color`, the panes' `TERM`.
     static let clear = Array("\u{1B}[H\u{1B}[2J".utf8)
+    /// tmux's ending is under 200 bytes; a longer run after a clear is drawn without waiting.
+    static let holdLimit = 4096
 
     private(set) var isFrozen = false
     /// The end of the last read that could still be an ending.
@@ -47,10 +51,10 @@ nonisolated struct ControlRoomScreenFreeze {
             case .complete:
                 isFrozen = true
                 return Array(input[..<escape])
-            case .incomplete:
+            case .incomplete where input.endIndex - escape <= Self.holdLimit:
                 held = Array(input[escape...])
                 return Array(input[..<escape])
-            case .mismatch:
+            case .incomplete, .mismatch:
                 index = escape + 1
             }
         }
@@ -61,12 +65,12 @@ nonisolated struct ControlRoomScreenFreeze {
         case complete, incomplete, mismatch
     }
 
-    private enum Mode {
+    private enum Escape {
         case found(length: Int), incomplete, absent
     }
 
-    /// Whether `bytes` begin with an ending: a clear, mode resets and a leave, or a leave alone. `incomplete` when they
-    /// stop before it can be told.
+    /// Whether `bytes` begin with an ending: a clear, escape sequences only and a leave, or a leave alone.
+    /// `incomplete` when they stop before it can be told.
     private static func ending(in bytes: ArraySlice<UInt8>) -> Match {
         var rest = bytes
         switch prefix(clear, of: rest) {
@@ -81,9 +85,10 @@ nonisolated struct ControlRoomScreenFreeze {
         while true {
             let leaving = leave(at: rest)
             guard leaving == .mismatch else { return leaving }
-            switch mode(at: rest) {
+            switch escape(at: rest) {
             case .found(let length): rest = rest.dropFirst(length)
             case .incomplete: return .incomplete
+            // Text or a control character: the clear was a redraw's.
             case .absent: return .mismatch
             }
         }
@@ -101,24 +106,44 @@ nonisolated struct ControlRoomScreenFreeze {
         return bytes.count < sequence.count && sequence.starts(with: bytes) ? .incomplete : .mismatch
     }
 
-    /// A private mode set or reset (`ESC [ ? 12 ; 25 h`) at the start of `bytes`.
-    private static func mode(at bytes: ArraySlice<UInt8>) -> Mode {
-        let introducer = Array("\u{1B}[?".utf8)
-        switch prefix(introducer, of: bytes) {
-        case .complete: break
-        case .incomplete: return .incomplete
-        case .mismatch: return .absent
+    /// One complete escape sequence at the start of `bytes`: a CSI (`ESC [`, parameters with any private marker,
+    /// intermediates such as the space of `ESC [ 2 SP q`, a final byte), a string (`ESC ]`, `ESC P`, `ESC X`, `ESC ^`,
+    /// `ESC _`, ended by BEL or `ESC \`), or ESC with intermediates and a final byte (`ESC ( B`, `ESC >`).
+    private static func escape(at bytes: ArraySlice<UInt8>) -> Escape {
+        let start = bytes.startIndex
+        guard start < bytes.endIndex, bytes[start] == 0x1B else { return .absent }
+        var index = start + 1
+        guard index < bytes.endIndex else { return .incomplete }
+        let kind = bytes[index]
+        index += 1
+        func ended(at last: Int) -> Escape {
+            .found(length: last + 1 - start)
         }
-        var length = introducer.count
-        for byte in bytes.dropFirst(introducer.count) {
-            length += 1
-            switch byte {
-            case UInt8(ascii: "0")...UInt8(ascii: "9"), UInt8(ascii: ";"): continue
-            case UInt8(ascii: "h"), UInt8(ascii: "l"): return length > introducer.count + 1 ? .found(length: length) : .absent
-            default: return .absent
+        switch kind {
+        case UInt8(ascii: "["):
+            while index < bytes.endIndex, (0x30...0x3F).contains(bytes[index]) { index += 1 }
+            while index < bytes.endIndex, (0x20...0x2F).contains(bytes[index]) { index += 1 }
+            guard index < bytes.endIndex else { return .incomplete }
+            return (0x40...0x7E).contains(bytes[index]) ? ended(at: index) : .absent
+        case UInt8(ascii: "]"), UInt8(ascii: "P"), UInt8(ascii: "X"), UInt8(ascii: "^"), UInt8(ascii: "_"):
+            while index < bytes.endIndex {
+                if bytes[index] == 0x07 { return ended(at: index) }
+                if bytes[index] == 0x1B {
+                    guard index + 1 < bytes.endIndex else { return .incomplete }
+                    return bytes[index + 1] == UInt8(ascii: "\\") ? ended(at: index + 1) : .absent
+                }
+                index += 1
             }
+            return .incomplete
+        case 0x20...0x2F:
+            while index < bytes.endIndex, (0x20...0x2F).contains(bytes[index]) { index += 1 }
+            guard index < bytes.endIndex else { return .incomplete }
+            return (0x30...0x7E).contains(bytes[index]) ? ended(at: index) : .absent
+        case 0x30...0x7E:
+            return ended(at: start + 1)
+        default:
+            return .absent
         }
-        return .incomplete
     }
 }
 
@@ -182,6 +207,11 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         lineSpacing = Self.lineHeight / (CTFontGetAscent(line) + CTFontGetDescent(line) + CTFontGetLeading(line))
         // The agents' key bindings (spec §8); the window's own shortcuts are taken before the terminal sees them.
         optionAsMetaKey = true
+        // On the alternate screen with mouse reporting off (a button held), SwiftTerm's Alternate Scroll Mode, on by
+        // default, would turn the wheel into ↑↓ keys for the agent, which scroll its prompt history. Off: the wheel goes
+        // to tmux as a mouse report, or nowhere. tmux 3.8 sends neither `ESC [ ? 1007 h` nor a full reset, which would
+        // turn it back on.
+        feed(text: "\u{1B}[?1007l")
         apply(dark: true)
     }
 

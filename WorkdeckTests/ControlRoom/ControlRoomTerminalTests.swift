@@ -218,33 +218,111 @@ struct ControlRoomTerminalTests {
         }
     }
 
-    /// How tmux 3.8a ends a client, as captured from one: its last screen's bytes, then resets that change nothing
-    /// on screen, then the clear, mode resets, the leave, the title restore and `[exited]`.
-    private static let lastScreen = Array("hello pane\u{1B}[1;24r\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>".utf8)
-    private static let tmuxEnding = Array(("\u{1B}[H\u{1B}[2J\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
-        + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[?1049l\u{1B}[23;0;0t\u{1B}[?2031l[exited]\r\n").utf8)
+    /// How tmux 3.8a ends a client, captured from real clients: the last screen's bytes (some resets that change
+    /// nothing on screen at their end), then the ending from the clear on.
+    nonisolated struct TmuxEnding: Sendable, CustomTestStringConvertible {
+        let name: String
+        let lastScreen: [UInt8]
+        let ending: [UInt8]
+        var testDescription: String { name }
+    }
+
+    nonisolated static let tmuxEndings = [
+        // `-f /dev/null`, `kill-session`.
+        TmuxEnding(
+            name: "plain",
+            lastScreen: Array("hello pane\u{1B}[1;24r\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>".utf8),
+            ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l\u{1B}[?1006l"
+                + "\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[?1049l\u{1B}[23;0;0t\u{1B}[?2031l[exited]\r\n").utf8)),
+        // Workdeck's configuration (extended keys: `ESC [ > 4 m` before the leave), `kill-session`.
+        TmuxEnding(
+            name: "Workdeck's tmux, killed",
+            lastScreen: Array(("hello pane\u{1B}[K\r\n\u{1B}[K\u{1B}[?12l\u{1B}[?25h\u{1B}[1;11H\u{1B}[?25l\u{1B}[?12l"
+                + "\u{1B}[?25h\u{1B}[1;24r\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>").utf8),
+            ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l\u{1B}[?1006l"
+                + "\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[>4m\u{1B}[?1049l\u{1B}[23;0;0t\u{1B}[?2031l[exited]\r\n").utf8)),
+        // Workdeck's configuration with a session that set a cursor shape (`ESC [ 2 SP q` after the clear), detached.
+        TmuxEnding(
+            name: "Workdeck's tmux, detached, cursor shape",
+            lastScreen: Array(("hello pane\u{1B}[K\u{1B}[?12l\u{1B}[?25h\u{1B}[5 q\u{1B}[1;11H\u{1B}[?25l\u{1B}[?12l"
+                + "\u{1B}[?25h\u{1B}[5 q\u{1B}[1;24r\u{1B}(B\u{1B}[m\u{1B}[?1l\u{1B}>").utf8),
+            ending: Array(("\u{1B}[H\u{1B}[2J\u{1B}[2 q\u{1B}[?12l\u{1B}[?25h\u{1B}[?1000l\u{1B}[?1002l\u{1B}[?1003l"
+                + "\u{1B}[?1006l\u{1B}[?1005l\u{1B}[?2004l\u{1B}[?1004l\u{1B}[>4m\u{1B}[?1049l\u{1B}[23;0;0t\u{1B}[?2031l"
+                + "[detached (from session p)]\r\n").utf8)),
+    ]
 
     /// tmux clears the screen before it leaves the alternate one: the pane stops at that clear, wherever the reads
     /// split the ending.
-    @Test func tmuxsEndingStopsThePaneAtItsClear() {
-        let input = Self.lastScreen + Self.tmuxEnding
+    @Test(arguments: tmuxEndings)
+    func tmuxsEndingStopsThePaneAtItsClear(_ tmux: TmuxEnding) {
+        let input = tmux.lastScreen + tmux.ending
         for cut in 0...input.count {
             var screen = ControlRoomScreenFreeze()
             let output = screen.pass(input[..<cut]) + screen.pass(input[cut...])
-            #expect(output == Self.lastScreen, "cut at \(cut)")
+            #expect(output == tmux.lastScreen, "cut at \(cut)")
             #expect(screen.isFrozen)
         }
     }
 
-    /// A clear that a redraw follows (tmux on attach or a resize) is drawn, wherever the reads split it.
+    /// A clear that a redraw follows (tmux on attach or a resize), with text or a control character after its escape
+    /// sequences, is drawn, wherever the reads split it.
     @Test func aRedrawsClearIsDrawn() {
-        let input = Array("one\u{1B}[H\u{1B}[2J\u{1B}[?25lredrawn\u{1B}[H\u{1B}[2J\u{1B}[?1049htwo".utf8)
+        let input = Array(("one\u{1B}[H\u{1B}[2J\u{1B}[?25lredrawn\u{1B}[H\u{1B}[2J\u{1B}[?1049htwo"
+            + "\u{1B}[H\u{1B}[2J\u{1B}[2 q\u{1B}]10;?\u{1B}\\\u{1B}[>4m\r\nthree").utf8)
         for cut in 0...input.count {
             var screen = ControlRoomScreenFreeze()
             let output = screen.pass(input[..<cut]) + screen.pass(input[cut...])
             #expect(output == input, "cut at \(cut)")
             #expect(!screen.isFrozen)
         }
+    }
+
+    /// A clear followed by an escape sequence that never ends is drawn once it is longer than an ending can be.
+    @Test func anEndlessSequenceAfterAClearIsDrawn() {
+        let input = Array("a".utf8) + ControlRoomScreenFreeze.clear + Array("\u{1B}]0;".utf8)
+            + Array(repeating: UInt8(ascii: "x"), count: ControlRoomScreenFreeze.holdLimit)
+        var screen = ControlRoomScreenFreeze()
+        #expect(screen.pass(input[...]) == input)
+        #expect(!screen.isFrozen)
+    }
+
+    /// With a button held, a wheel over tmux's alternate screen (its mouse on) sends nothing to the client: SwiftTerm's
+    /// Alternate Scroll Mode would turn it into ↑↓ keys for the agent. Without a button it goes to tmux, as a report.
+    @Test func aWheelWhileAButtonIsHeldSendsNothing() async throws {
+        let terminal = ControlRoomTerminal()
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let sent = SentBytes()
+        terminal.terminalDelegate = sent
+        terminal.feed(text: "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1006h")
+
+        func event(_ type: NSEvent.EventType) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: 20, y: 100), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        func wheel() throws -> NSEvent {
+            let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3,
+                                              wheel2: 0, wheel3: 0))
+            return try #require(NSEvent(cgEvent: scroll))
+        }
+        terminal.mouseDown(with: try event(.leftMouseDown))
+        terminal.scrollWheel(with: try wheel())
+        await ControlRoomHosting.poll(timeout: .milliseconds(300)) { !sent.bytes.isEmpty }
+        #expect(sent.bytes.isEmpty)
+        terminal.mouseUp(with: try event(.leftMouseUp))
+
+        terminal.scrollWheel(with: try wheel())
+        let reported = await ControlRoomHosting.poll { String(decoding: sent.bytes, as: UTF8.self).contains("\u{1B}[<6") }
+        #expect(reported, "a wheel without a button did not reach tmux within 5 s")
+    }
+
+    /// The client cannot read the pasteboard (OSC 52 read): the pane answers nothing.
+    @Test func thePaneAnswersNoPasteboardRead() {
+        let terminal = ControlRoomTerminal()
+        #expect(terminal.clipboardRead(source: terminal) == nil)
     }
 
     /// `focusRequested` gives the pane the keyboard once, after SwiftUI's update, and the pane says so; a request that
@@ -346,26 +424,47 @@ private struct PaneHost: View {
     }
 }
 
+/// What a terminal sends to its client, in place of the pane's own delegate.
+@MainActor
+private final class SentBytes: TerminalViewDelegate {
+    var bytes: [UInt8] = []
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        bytes += data
+    }
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func scrolled(source: TerminalView, position: Double) {}
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
 extension ControlRoomTerminalTests {
-    /// With a real tmux on a server of the test's own (`-f /dev/null`, never Workdeck's `workdeck` socket), killed at the
-    /// end of each test. Skipped without tmux.
+    /// With a real tmux on a server of the test's own, with Workdeck's configuration (`WorkdeckTmux.configuration`
+    /// written to a temporary file) but never Workdeck's `workdeck` socket, killed at the end of each test. Skipped
+    /// without tmux.
     @MainActor
     @Suite(.serialized, .enabled(if: WorkdeckTmuxController.installedTmux() != nil))
     struct RealTmux {
         let tmux = WorkdeckTmuxController.installedTmux() ?? URL(filePath: "/opt/homebrew/bin/tmux")
         let socket = "workdeck-test-" + String(format: "%08x", UInt32.random(in: .min ... .max))
         let session = "pane-test"
+        /// Holds the server's configuration; removed with the server.
+        let folder = makeTemporaryDirectory()
 
         /// A tmux call on the test's server; `-N` so it never starts one.
         private func call(_ command: [String]) -> TmuxCallResult? {
             TmuxSessions.runProcess(WorkdeckTmux.clientArguments(tmux, command, socketName: socket))
         }
 
-        /// Starts the test's server with a session running `command`.
+        /// Starts the test's server, with Workdeck's configuration, and a session running `command`.
         private func startSession(running command: String = "printf 'hello pane'; sleep 30") throws {
             #expect(socket != WorkdeckTmux.socketName)
-            let start = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path, "-u", "-L", socket, "-f", "/dev/null",
-                         "new-session", "-d", "-s", session, "-x", "80", "-y", "24", command]
+            let configuration = folder.appending(path: "tmux.conf")
+            try WorkdeckTmux.configuration.write(to: configuration, atomically: true, encoding: .utf8)
+            let start = ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path, "-u", "-L", socket,
+                         "-f", configuration.path, "new-session", "-d", "-s", session, "-x", "80", "-y", "24", command]
             let result = try #require(TmuxSessions.runProcess(start))
             try #require(result.status == 0, "the test's tmux session did not start")
         }
@@ -374,6 +473,7 @@ extension ControlRoomTerminalTests {
         /// it is under `/tmp`).
         private func killServer() {
             _ = call(["kill-server"])
+            try? FileManager.default.removeItem(at: folder)
             guard socket.hasPrefix("workdeck-test-") else { return }
             try? FileManager.default.removeItem(atPath: "/tmp/tmux-\(getuid())/\(socket)")
         }
@@ -473,12 +573,13 @@ extension ControlRoomTerminalTests {
             #expect(hasSession)
         }
 
-        /// A client that ends (its session killed) or is detached keeps the chat's last screen: tmux's leaving the
-        /// alternate screen, and its `[exited]` or `[detached …]` line after it, are not drawn.
+        /// A client that ends (its session killed) or is detached keeps the chat's last screen: tmux's ending (with
+        /// Workdeck's configuration and a cursor shape the session set) and its `[exited]` or `[detached …]` line are
+        /// not drawn.
         @Test(arguments: [["kill-session", "-t", "=pane-test"], ["detach-client", "-s", "=pane-test"]])
         func anEndedClientLeavesTheLastScreen(end: [String]) async throws {
             defer { killServer() }
-            try startSession()
+            try startSession(running: "printf '\\033[5 q'; printf 'hello pane'; sleep 30")
             let terminal = ControlRoomTerminal()
             var ended = false
             terminal.onProcessEnd = { ended = true }
