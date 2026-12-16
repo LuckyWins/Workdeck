@@ -319,8 +319,8 @@ nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, Cus
     }
 }
 
-/// A question of a "needs you" message: its text in the bubble, its options as capsules under it (each beside its
-/// description when any has one), and "Choose any" while it waits when it takes several. Answered, the options the
+/// A question of a "needs you" message: its text in the bubble, its options as capsules under it (each with its
+/// description as a hint on hover), and "Choose any" while it waits when it takes several. Answered, the options the
 /// user chose stand out, with what they typed and their note. Display only, as `NeedsYouLine`.
 nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let text: String
@@ -343,11 +343,6 @@ nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertibl
         note = question.answer?.note
     }
 
-    /// The options sit in a list, each beside its description, when any has one; else as capsules in a row.
-    var listsDetails: Bool {
-        options.contains { $0.shownDetail != nil }
-    }
-
     var description: String {
         "NeedsYouQuestion(\(options.count) options)"
     }
@@ -357,12 +352,12 @@ nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertibl
     }
 }
 
-/// An option as a capsule under its question, numbered from 1 as the terminal numbers them, with its description
-/// beside it, which VoiceOver reads with it. Display only, as `NeedsYouLine`.
+/// An option as a capsule under its question, numbered from 1 as the terminal numbers them; its description is a hint
+/// on hover and part of what VoiceOver reads for it. Display only, as `NeedsYouLine`.
 nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let number: Int
     let label: String
-    /// The option's description, shown beside the capsule and read with its label.
+    /// The option's description, shown as the capsule's hint and read with its label.
     let detail: String?
     /// The user chose it.
     var isChosen = false

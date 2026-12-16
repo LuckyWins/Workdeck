@@ -639,6 +639,19 @@ struct ControlRoomViewsTests {
         #expect(cut == seven)
     }
 
+    @Test func anOptionsHintShowsOverItsCapsule() {
+        let option = NeedsYouOption(number: 1, label: "Postgres", detail: "The production database.")
+        // Shown, the hint lays nothing out: the capsule is as large as without it.
+        let plain = ControlRoomHosting.size(of: ControlRoomOptionCapsule(option: option, answered: false))
+        let hinted = ControlRoomHosting.size(of: ControlRoomOptionCapsule(option: option, answered: false, showsHint: true))
+        #expect(plain == hinted)
+        // As wide as its text, up to its widest; a longer text wraps there.
+        let short = ControlRoomHosting.size(of: ControlRoomOptionHint(text: "The production database."))
+        let long = ControlRoomHosting.size(of: ControlRoomOptionHint(text: String(repeating: "The production database, shared by every service. ", count: 4)))
+        #expect(short.width > 60 && short.width < ControlRoomOptionHint.maxWidth)
+        #expect(long.width <= ControlRoomOptionHint.maxWidth + 1 && long.height > 2 * short.height)
+    }
+
     @Test func anAnsweredQuestionShowsWhatWasChosen() throws {
         var question = AskedQuestion(header: nil, question: "Which checks should run?", options: [
             AskedOption(label: "Lint", detail: "SwiftLint on the changed files."),
@@ -686,18 +699,14 @@ struct ControlRoomViewsTests {
         // Each question is a short paragraph of its own text: its header is left out.
         #expect(first.text == "Which database should the migration target?")
         #expect(second.text == "Which checks should run after it?")
-        // Its options are capsules, "1 · label", each beside its description when any has one, which VoiceOver reads
-        // with it: a label, which the message's combined element keeps (a hint would be lost there).
+        // Its options are capsules, "1 · label"; a description is the capsule's hint on hover and part of what VoiceOver
+        // reads for it: a label, which the message's combined element keeps (an accessibility hint would be lost there).
         #expect(first.options.map(\.capsule) == ["1 · Postgres", "2 · SQLite"])
         #expect(second.options.map(\.capsule) == ["1 · Lint", "2 · Tests"])
         #expect(first.options.map(\.shownDetail) == ["The production database.", nil])
         #expect(second.options.map(\.shownDetail) == ["SwiftLint on the changed files.", nil])
-        #expect(first.listsDetails && second.listsDetails)
-        #expect(!NeedsYouQuestion(AskedQuestion(header: nil, question: "Go?", options: [
-            AskedOption(label: "Yes", detail: nil), AskedOption(label: "No", detail: " "),
-        ], allowsSeveral: false)).listsDetails)
         #expect(first.options.map(\.spoken) == ["Option 1, Postgres, The production database.", "Option 2, SQLite"])
-        // A blank description, Tests' here, reads as none: nothing beside the capsule, nothing more for VoiceOver.
+        // A blank description, Tests' here, reads as none: no hint, nothing more for VoiceOver.
         #expect(second.options.map(\.spoken) == ["Option 1, Lint, SwiftLint on the changed files.", "Option 2, Tests"])
         // "Choose any" follows the capsules of a question that takes several, and no other.
         #expect(first.caption == nil)
@@ -723,28 +732,14 @@ struct ControlRoomViewsTests {
         }
         #expect(height(.questions([database])) > height(nil))
         #expect(height(.questions([database, checks])) > height(.questions([database])))
-        // Without descriptions the capsules share a row: a third short option adds no line. With one, each option
-        // has a line beside its description, and a long description wraps there rather than widening the message.
+        // A header and the descriptions add no line; nor does a third short option, which joins the capsules' row.
         let bare = AskedQuestion(header: nil, question: database.question, options: database.options.map { AskedOption(label: $0.label, detail: nil) }, allowsSeveral: false)
         let third = AskedQuestion(header: nil, question: database.question, options: bare.options + [AskedOption(label: "MySQL", detail: nil)], allowsSeveral: false)
+        #expect(height(.questions([database])) == height(.questions([bare])))
         #expect(height(.questions([third])) == height(.questions([bare])))
+        // Compact: one bubble line and one row of capsules, as in 1F, about four lines of text in all.
         let line = ControlRoomHosting.height(of: Text(verbatim: "Line"))
-        #expect(height(.questions([database])) > height(.questions([bare])) + line / 2)
-        let long = AskedQuestion(header: nil, question: database.question, options: [
-            AskedOption(label: "Postgres", detail: String(repeating: "The production database, shared by every service. ", count: 6)),
-            AskedOption(label: "SQLite", detail: nil),
-        ], allowsSeveral: false)
-        #expect(height(.questions([long])) > height(.questions([database])) + 2 * line)
-        // Three options, one short description: each option one line, the longest label too.
-        let checksOnly = AskedQuestion(header: nil, question: "Which checks?", options: [
-            AskedOption(label: "Lint", detail: nil), AskedOption(label: "Tests", detail: "The whole suite."),
-            AskedOption(label: "Screenshots", detail: nil),
-        ], allowsSeveral: false)
-        let oneLine = ControlRoomHosting.height(of: ControlRoomOptionCapsule(option: NeedsYouOption(number: 3, label: "Screenshots", detail: nil), answered: false))
-        let rows = ControlRoomHosting.height(of: ControlRoomOptionCapsules(question: NeedsYouQuestion(checksOnly), answered: false).frame(width: 500))
-        #expect(abs(rows - (3 * oneLine + 2 * 5)) <= 1, "\(rows) for rows of \(oneLine)")
-        // Compact without descriptions: one bubble line and one row of capsules, as in 1F, about four lines in all.
-        #expect(height(.questions([bare])) < 4 * line + 16, "the message is \(height(.questions([bare]))) tall")
+        #expect(height(.questions([database])) < 4 * line + 16, "the message is \(height(.questions([database]))) tall")
         // The agent's words lead the question in its bubble.
         #expect(height(.questions([database]), words: AgentWords(text: "Two things before I start:")) > height(.questions([database])))
     }
@@ -1817,6 +1812,17 @@ private struct ControlRoomCallCards: View {
             }
             message(answered: false) {
                 ControlRoomNeedsYou(request: "WebFetch · docs.example.com", words: nil, call: nil, answered: false)
+            }
+            // The pointer on an option: its hint over the question.
+            if case let .questions(asked) = questions {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(verbatim: asked[0].question)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 14).fill(Color.orange.opacity(0.12)))
+                    ControlRoomOptionCapsules(question: NeedsYouQuestion(asked[0]), answered: false, hinted: 1)
+                }
+                .padding(.top, 30)
             }
         }
         .frame(maxWidth: ControlRoomSideLayout.maxWidth, alignment: .leading)
