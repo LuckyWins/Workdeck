@@ -371,6 +371,23 @@ struct ControlRoomGridControllerTests {
         #expect(controller.endedClients.isEmpty)
     }
 
+    /// A layout that hides the pane a focus request waits for ends the request: no pane is left to take it later.
+    @Test func aLayoutThatHidesARequestedPaneDropsTheRequest() async {
+        let (controller, room) = await make(chats: ["a": .idle, "e": .idle])
+        controller.setLayout(.threeByTwo)
+        controller.place("a", in: 0)
+        controller.place("e", in: 4)
+        controller.focus(4)
+        #expect(controller.focusRequest == 4)
+        controller.setLayout(.twoByTwo)
+        #expect(controller.focusRequest == nil)
+        // A request for a pane the layout keeps stays.
+        controller.focus(0)
+        controller.setLayout(.oneAndTwo)
+        #expect(controller.focusRequest == 0)
+        room.isOpen = false
+    }
+
     @Test func showMovesTheZoomToAChatOnScreen() async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
         controller.place("a", in: 0)

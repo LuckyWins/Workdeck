@@ -173,6 +173,8 @@ final class ControlRoomGridController {
         grid.layout = layout
         zoomedSlot = nil
         if let slot = keyboardSlot, !grid.visibleSlots.contains(slot) { keyboardSlot = nil }
+        // No pane is left to take a request for a pane the layout hides.
+        if let slot = focusRequest, !grid.visibleSlots.contains(slot) { focusRequest = nil }
         // A picker whose pane the layout hides is done, as with Esc.
         if let slot = pickerSlot, !grid.visibleSlots.contains(slot) { finishPicker() }
         save()
