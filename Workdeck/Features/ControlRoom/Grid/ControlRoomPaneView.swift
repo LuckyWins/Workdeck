@@ -121,6 +121,12 @@ nonisolated enum ControlRoomPaneMetrics {
     /// An ended pane's last screen.
     static let endedOpacity: CGFloat = 0.45
     static let slotSquare: CGFloat = 16
+    /// The header's content and the space above and under it: 30 pt in all (0's 32 with its border).
+    static let headerContent: CGFloat = 18
+    static let headerVertical: CGFloat = 6
+    static var headerHeight: CGFloat {
+        headerContent + 2 * headerVertical
+    }
 
     /// The pane's body: the terminal's own background, so the space around it is part of the screen.
     static let body = NSColor(name: nil) { appearance in
@@ -157,6 +163,8 @@ struct ControlRoomSessionPane: View {
     @State private var isAttached = true
     /// The chat the session ran last, for the header once the session ended. In memory while the pane shows.
     @State private var lastChat: ControlRoomTmuxChat?
+    /// A list row is dragged over the pane.
+    @State private var isDropTarget = false
 
     var body: some View {
         let current = controlRoom.tmuxChats[session]
@@ -202,6 +210,7 @@ struct ControlRoomSessionPane: View {
             }
         }
         .modifier(ControlRoomPaneFrame(border: look.border))
+        .modifier(ControlRoomPaneDrop(isTargeted: $isDropTarget) { grid.drop($0, in: slot) })
         .onChange(of: current, initial: true) { _, chat in
             if let chat {
                 lastChat = chat
@@ -211,11 +220,12 @@ struct ControlRoomSessionPane: View {
         .accessibilityLabel(look.spoken(isDetached: isDetached))
     }
 
-    /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17).
+    /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17). While the pane's
+    /// picker is open the keyboard is in it, and the pane has the keyboard's blue (0G).
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
-            slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
-            isCurrent: current != nil
+            slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot || grid.pickerSlot == slot,
+            isRunning: !isEnded, now: now, isCurrent: current != nil
         )
     }
 
@@ -259,8 +269,14 @@ struct ControlRoomEmptyPane: View {
     let content: Content
     /// A focus request for this slot: there is nothing to take the keyboard, so it ends here.
     let isFocusRequested: Bool
+    /// Its picker is open: the pane has the keyboard's blue (0G).
+    var isPicking = false
     let onShow: () -> Void
     let onFocusRequest: () -> Void
+    /// A list row dropped on it: whether it was placed.
+    var onDrop: ([String]) -> Bool = { _ in false }
+
+    @State private var isDropTarget = false
 
     /// What an empty pane says: where to start a chat once tmux was read and runs none.
     static func content(hasReadTmux: Bool, tmuxChats: Int) -> Content {
@@ -291,7 +307,8 @@ struct ControlRoomEmptyPane: View {
             .padding(16)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .modifier(ControlRoomPaneFrame(border: .plain))
+        .modifier(ControlRoomPaneFrame(border: isPicking ? .keyboard : .plain))
+        .modifier(ControlRoomPaneDrop(isTargeted: $isDropTarget, onDrop: onDrop))
         .onChange(of: isFocusRequested, initial: true) { _, requested in
             if requested {
                 onFocusRequest()
@@ -467,9 +484,9 @@ struct ControlRoomPaneHeaderLayout: Layout {
 private struct ControlRoomPaneHeaderBar: ViewModifier {
     func body(content: Content) -> some View {
         content
-            .frame(minHeight: 18)
+            .frame(minHeight: ControlRoomPaneMetrics.headerContent)
             .padding(.horizontal, ControlRoomPaneHeader.horizontalPadding)
-            .padding(.vertical, 6)
+            .padding(.vertical, ControlRoomPaneMetrics.headerVertical)
             .background(Color(nsColor: ControlRoomPaneMetrics.header))
             .overlay(alignment: .bottom) {
                 Rectangle()
@@ -494,6 +511,29 @@ struct ControlRoomSlotSquare: View {
                     .foregroundStyle(.white)
             }
             .accessibilityHidden(true)
+    }
+}
+
+/// A pane takes a list row dropped on it (spec §7): its tmux session's name, which `onDrop` places or refuses. While a
+/// row is over it the pane is tinted.
+private struct ControlRoomPaneDrop: ViewModifier {
+    @Binding var isTargeted: Bool
+    let onDrop: ([String]) -> Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if isTargeted {
+                    RoundedRectangle(cornerRadius: ControlRoomPaneMetrics.cornerRadius, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.12))
+                        .allowsHitTesting(false)
+                }
+            }
+            .dropDestination(for: String.self) { items, _ in
+                onDrop(items)
+            } isTargeted: { targeted in
+                isTargeted = targeted
+            }
     }
 }
 

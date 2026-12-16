@@ -1768,6 +1768,28 @@ struct ControlRoomViewsTests {
                 grid.toggleZoom()
             }
             try await window("narrow", FeedFilter(chat: nil, needsYouOnly: false), size: CGSize(width: 1100, height: 760))
+            // The pane picker (0G) open on pane 3, as a title's ⌄ opens it: hero waits and review works off screen,
+            // api-server's chat and Codex's are on screen. Then a search.
+            for slot in 0..<4 {
+                grid.clear(slot)
+            }
+            grid.place("cx1", in: 0)
+            grid.place("migrate", in: 2)
+            for (name, query) in [("picker", nil), ("picker-search", "work")] as [(String, String?)] {
+                try await window(name, FeedFilter(chat: nil, needsYouOnly: false)) {
+                    grid.openPicker(for: 2)
+                    await ControlRoomHosting.poll { ControlRoomHosting.pickerField()?.currentEditor() != nil }
+                    if let query {
+                        ControlRoomHosting.pickerField()?.currentEditor()?.insertText(query)
+                    }
+                }
+            }
+            for slot in 0..<4 {
+                grid.clear(slot)
+            }
+            grid.place("review", in: 0)
+            grid.place("migrate", in: 1)
+            grid.place("cx1", in: 2)
             // Review's chat ends while it shows, and its client with it: its pane keeps the last screen, dimmed, "ended".
             try await window("ended", FeedFilter(chat: nil, needsYouOnly: false), panes: endingPanes) {
                 fixture.lists.claude.removeAll { $0.id == "review" }
@@ -1775,11 +1797,12 @@ struct ControlRoomViewsTests {
                 controller.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "review")], from: .claudeCode)
                 await controller.settle()
             }
-            // The list alone: drawn in the window, the sidebar's glass leaves it blank.
+            // The list alone: drawn in the window, the sidebar's glass leaves it blank. The chats on screen carry their
+            // panes' numbers.
             controller.filter = FeedFilter(chat: nil, needsYouOnly: false)
             controller.isOpen = true
             await controller.settle()
-            let sidebar = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)))
+            let sidebar = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)), grid: grid)
                 .frame(width: 280, height: 560)
             try await ControlRoomHosting.render(sidebar, size: CGSize(width: 280, height: 560), dark: dark, to: folder.appending(path: "sidebar-\(suffix).png"))
             let rail = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(isRail: true)))
@@ -1788,7 +1811,7 @@ struct ControlRoomViewsTests {
             // A waiting chat picked under a red accent: the pick's gray and the row's colors do not follow the accent.
             controller.filter = FeedFilter(chat: "migrate", needsYouOnly: false)
             await controller.settle()
-            let picked = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)))
+            let picked = ControlRoomSidebar(controller: controller, state: .constant(ControlRoomWindowState(showsEnded: true)), grid: grid)
                 .frame(width: 280, height: 560)
                 .tint(.red)
             try await ControlRoomHosting.render(picked, size: CGSize(width: 280, height: 560), dark: dark, to: folder.appending(path: "sidebar-picked-\(suffix).png"))
@@ -2312,6 +2335,11 @@ final class ControlRoomFixture {
 /// Hosts a view in a titled window far off every screen.
 @MainActor
 enum ControlRoomHosting {
+    /// The pane picker's search field in any window, while a picker shows.
+    static func pickerField() -> ControlRoomPickerSearchField.Field? {
+        NSApp.windows.lazy.compactMap(\.contentView).compactMap { ControlRoomGridViewsTests.views(ControlRoomPickerSearchField.Field.self, in: $0).first }.first
+    }
+
     nonisolated static var renderFolder: URL? {
         guard let path = ProcessInfo.processInfo.environment["WORKDECK_CONTROL_ROOM_RENDER"], !path.isEmpty else { return nil }
         return URL(filePath: path, directoryHint: .isDirectory)

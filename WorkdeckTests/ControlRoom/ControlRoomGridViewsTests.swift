@@ -264,6 +264,253 @@ struct ControlRoomGridViewsTests {
         #expect(terminal.responds(to: #selector(NSText.paste(_:))))
     }
 
+    // MARK: Placing chats (spec §7, 0G)
+
+    @Test func thePickersCopyIsExact() {
+        #expect(ControlRoomText.pickerTitle(number: 3) == "Show in pane 3")
+        #expect(ControlRoomText.pickerNow(project: "landing", title: "Hero variants") == "now: landing › Hero variants")
+        #expect(ControlRoomText.pickerFind == "Find a chat")
+        #expect(ControlRoomText.pickerLeaveEmpty(number: 3) == "Leave pane 3 empty")
+        #expect(ControlRoomText.pickerKeys == "↑↓ ⏎ · esc")
+        // "now:" names the chat the pane shows, "new chat" while it has no title, and nothing for an empty pane or a
+        // session that runs no chat.
+        let chats = [
+            "s1": tmuxChat("s1", project: "landing", title: "Hero variants"),
+            "s2": tmuxChat("s2", title: nil),
+            "s3": tmuxChat("s3", title: "Old", isBlank: true),
+        ]
+        #expect(ControlRoomPanePickerView.nowLine(session: "s1", chats: chats) == "now: landing › Hero variants")
+        #expect(ControlRoomPanePickerView.nowLine(session: "s2", chats: chats) == "now: Workdeck › new chat")
+        #expect(ControlRoomPanePickerView.nowLine(session: "s3", chats: chats) == "now: Workdeck › new chat")
+        #expect(ControlRoomPanePickerView.nowLine(session: nil, chats: chats) == nil)
+        #expect(ControlRoomPanePickerView.nowLine(session: "gone", chats: chats) == nil)
+    }
+
+    private func pickerRow(_ id: String, slot: Int? = nil) -> ControlRoomPickerRow {
+        ControlRoomPickerRow(id: id, project: "Workdeck", title: "A title", state: .working, slot: slot)
+    }
+
+    @Test func thePickersKeysWalkItsRowsThenLeaveEmpty() {
+        let list = ControlRoomPickerList(sections: [
+            (.waitingOffScreen, [pickerRow("a")]), (.offScreen, [pickerRow("b"), pickerRow("c")]), (.onScreen, [pickerRow("d", slot: 0)]),
+        ], preselect: nil)
+        // The captions are not lines: ↑↓ walk the chats, then "Leave pane N empty".
+        #expect(list.items == [.chat("a"), .chat("b"), .chat("c"), .chat("d"), .leaveEmpty])
+        #expect(list.initial == .chat("a"))
+        #expect(list.step(from: .chat("a"), by: 1) == .chat("b"))
+        #expect(list.step(from: .chat("c"), by: 1) == .chat("d"))
+        #expect(list.step(from: .chat("d"), by: 1) == .leaveEmpty)
+        // Held at both ends.
+        #expect(list.step(from: .leaveEmpty, by: 1) == .leaveEmpty)
+        #expect(list.step(from: .chat("a"), by: -1) == .chat("a"))
+        // What ↑↓ picked stays while it is listed; a line that went (a search, a chat that ended) gives the first.
+        #expect(list.resolve(.chat("c")) == .chat("c"))
+        #expect(list.resolve(.chat("gone")) == .chat("a"))
+        #expect(list.resolve(nil) == .chat("a"))
+
+        // No chat to show: nothing is picked until ↑↓, so Return alone never empties the pane.
+        let empty = ControlRoomPickerList(sections: [], preselect: "a")
+        #expect(empty.items == [.leaveEmpty])
+        #expect(empty.initial == nil)
+        #expect(empty.step(from: nil, by: 1) == .leaveEmpty)
+        #expect(empty.step(from: nil, by: -1) == .leaveEmpty)
+    }
+
+    /// Spec §7a: the chat opened with a full grid comes first, under its own caption, and is picked.
+    @Test func aPreselectedChatComesFirstAndPicked() {
+        let sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])] = [
+            (.waitingOffScreen, [pickerRow("a")]), (.offScreen, [pickerRow("b"), pickerRow("c")]), (.onScreen, [pickerRow("d", slot: 0)]),
+        ]
+        let moved = ControlRoomPicker.preselecting(sections, "c")
+        #expect(moved.map(\.0) == [.offScreen, .waitingOffScreen, .onScreen])
+        #expect(moved.map { $0.1.map(\.id) } == [["c", "b"], ["a"], ["d"]])
+        #expect(ControlRoomPickerList(sections: moved, preselect: "c").initial == .chat("c"))
+        // Not listed (a search left it out), or none: the order and the first line as they were.
+        #expect(ControlRoomPicker.preselecting(sections, "x").map { $0.1.map(\.id) } == [["a"], ["b", "c"], ["d"]])
+        #expect(ControlRoomPicker.preselecting(sections, nil).map { $0.1.map(\.id) } == [["a"], ["b", "c"], ["d"]])
+        #expect(ControlRoomPickerList(sections: sections, preselect: "x").initial == .chat("a"))
+    }
+
+    /// 0G: the picker hangs 420 pt wide under the pane's header, its arrow over the repository's name, inside the grid.
+    @Test func thePickerHangsUnderItsPanesHeader() {
+        let bounds = CGRect(x: 0, y: 0, width: 745, height: 770)
+        let left = ControlRoomPaneArrangement.frame(of: 2, layout: .twoByTwo, in: bounds)
+        let placed = ControlRoomPickerPlacement(pane: left, bounds: bounds)
+        #expect(placed.width == 420)
+        #expect(placed.x == left.minX + 14)
+        #expect(placed.y == left.minY + ControlRoomPaneMetrics.headerHeight + 10)
+        #expect(placed.arrowX == 47)
+        #expect(placed.maxHeight == bounds.maxY - placed.y - 8)
+        // A pane on the right: the picker stays inside the grid, its arrow still over the name.
+        let right = ControlRoomPaneArrangement.frame(of: 1, layout: .twoByTwo, in: bounds)
+        let shifted = ControlRoomPickerPlacement(pane: right, bounds: bounds)
+        #expect(shifted.x == bounds.maxX - 420)
+        #expect(shifted.x + shifted.arrowX == right.minX + 61)
+        // A grid narrower than the picker: as wide as the grid.
+        let narrow = ControlRoomPickerPlacement(pane: CGRect(x: 0, y: 0, width: 300, height: 300), bounds: CGRect(x: 0, y: 0, width: 300, height: 610))
+        #expect(narrow.width == 300 && narrow.x == 0)
+    }
+
+    @Test func thePickerPreselectsAndPlaces() async throws {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["s1": .idle, "s2": .idle, "s3": .idle, "s4": .waiting, "s5": .idle, "s6": .idle])
+        for (slot, name) in ["s1", "s2", "s5", "s6"].enumerated() {
+            grid.place(name, in: slot)
+        }
+        grid.keyboardSlot = 1
+        // Opened with the grid full (spec §7a): the picker of the keyboard's pane, the chat first and picked, though
+        // s4 waits off screen.
+        #expect(grid.show(session: "s3", isNew: false))
+        #expect(grid.pickerSlot == 1)
+        // The picker's field takes the keyboard.
+        grid.keyboardSlot = nil
+        let sections = ControlRoomPicker.sections(chats: room.tmuxChats, grid: grid.grid, query: "", call: { _ in nil }, now: fixedNow)
+        let list = ControlRoomPickerList(sections: ControlRoomPicker.preselecting(sections, grid.pickerPreselect), preselect: grid.pickerPreselect)
+        #expect(list.items.first == .chat("s3"))
+        let picked = try #require(list.initial)
+        #expect(picked == .chat("s3"))
+        // Return: the chat goes into the picker's pane, the picker closes, and the keyboard goes back where it was.
+        grid.choose(picked)
+        #expect(grid.grid.session(in: 1) == "s3")
+        #expect(grid.pickerSlot == nil && grid.pickerPreselect == nil)
+        #expect(grid.focusRequest == 1)
+        room.isOpen = false
+    }
+
+    @Test func leavingAPaneEmptyClearsIt() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle])
+        grid.place("a", in: 0)
+        grid.place("b", in: 1)
+        grid.keyboardSlot = 0
+        grid.openPicker(for: 1)
+        grid.keyboardSlot = nil
+        grid.choose(.leaveEmpty)
+        #expect(grid.grid.session(in: 1) == nil)
+        #expect(grid.grid.session(in: 0) == "a")
+        #expect(ControlRoomGridStore(defaults: defaults).load().session(in: 1) == nil)
+        #expect(grid.pickerSlot == nil)
+        // The keyboard is back in pane 1; the emptied pane did not get it.
+        #expect(grid.focusRequest == 0)
+        room.isOpen = false
+    }
+
+    /// Placing never hands a pane the keyboard (spec §8): it goes back where it was, with its terminal when a swap
+    /// moved that; Esc and a click outside do the same; a window shortcut that moves it closes the picker.
+    @Test func thePickerGivesTheKeyboardBack() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle])
+        grid.place("a", in: 0)
+        grid.place("b", in: 1)
+        grid.place("c", in: 2)
+        // An on-screen chat swaps; the keyboard goes with its terminal.
+        grid.keyboardSlot = 0
+        grid.openPicker(for: 2)
+        grid.keyboardSlot = nil
+        grid.choose(.chat("a"))
+        #expect(grid.grid.session(in: 2) == "a" && grid.grid.session(in: 0) == "c")
+        #expect(grid.focusRequest == 2)
+        grid.focusHandled()
+        grid.keyboardSlot = 2
+        // Esc or a click outside: nothing changes, the keyboard comes back.
+        grid.openPicker(for: 1)
+        grid.keyboardSlot = nil
+        grid.finishPicker()
+        #expect(grid.pickerSlot == nil && grid.focusRequest == 2)
+        grid.focusHandled()
+        // No pane had the keyboard: none gets it.
+        grid.openPicker(for: 1)
+        grid.choose(.chat("d"))
+        #expect(grid.grid.session(in: 1) == "d")
+        #expect(grid.focusRequest == nil)
+        // The picker moving to another pane keeps the pane to go back to.
+        grid.keyboardSlot = 0
+        grid.openPicker(for: 1)
+        grid.keyboardSlot = nil
+        grid.openPicker(for: 3)
+        grid.finishPicker()
+        #expect(grid.focusRequest == 0)
+        grid.focusHandled()
+        // A window shortcut that moves the keyboard closes the picker.
+        grid.openPicker(for: 1)
+        grid.focus(2)
+        #expect(grid.pickerSlot == nil && grid.focusRequest == 2)
+        // A chat that left tmux meanwhile is not placed.
+        grid.openPicker(for: 3)
+        grid.choose(.chat("gone"))
+        #expect(grid.grid.session(in: 3) == nil && grid.pickerSlot == nil)
+        room.isOpen = false
+    }
+
+    /// A drop takes only a session in Workdeck's tmux the window knows, through `place`: one on screen swaps.
+    @Test func aDropOfASessionOnScreenSwaps() async {
+        let fixture = ControlRoomFixture()
+        let (room, grid) = await make(fixture, chats: ["a": .idle, "b": .idle, "c": .idle])
+        grid.place("a", in: 0)
+        grid.place("b", in: 1)
+        grid.keyboardSlot = 0
+        #expect(grid.drop(["a"], in: 1))
+        #expect(grid.grid.session(in: 0) == "b" && grid.grid.session(in: 1) == "a")
+        // The keyboard goes with its terminal; a drop hands no pane the keyboard.
+        #expect(grid.keyboardSlot == 1)
+        #expect(grid.focusRequest == nil)
+        // From off screen: into the pane.
+        #expect(grid.drop(["c"], in: 2))
+        #expect(grid.grid.session(in: 2) == "c")
+        // Anything else changes nothing: text from another app, several items, none, a slot the layout hides.
+        let before = grid.grid
+        #expect(!grid.drop(["Review screen polish"], in: 3))
+        #expect(!grid.drop(["a", "b"], in: 3))
+        #expect(!grid.drop([], in: 3))
+        #expect(!grid.drop(["c"], in: 5))
+        #expect(grid.grid == before)
+        room.isOpen = false
+    }
+
+    /// The list (0): a chat on screen carries its pane's number at the end of its row; no row is dimmed for being off
+    /// screen (spec §7: 0 wins over 2A).
+    @Test func theListShowsSlotNumbersOnly() throws {
+        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", nil, nil, nil, "s4"])
+        func chat(_ id: String, tmux: String?, status: SessionStatus? = .working) -> ControlRoomChat {
+            ControlRoomChat(
+                chat: FeedChat(sessionID: id, agent: .claudeCode, project: "api-server", account: nil),
+                title: "Fix the limiter", status: status, tmuxSession: tmux, lastActivity: fixedNow, preview: nil
+            )
+        }
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid) == 0)
+        // In tmux but off screen, not in tmux, remembered in a slot the layout hides, ended.
+        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid) == nil)
+
+        // Drawn: the number on the repository's color at the row's end; off screen the row keeps its colors.
+        let width: CGFloat = 280
+        let color = RepositoryColor.color(for: "api-server")
+        for slot in [0, nil] as [Int?] {
+            let shown = chat("c1", tmux: "s1")
+            let text = ControlRoomRowText(shown, waitingLine: nil, preview: "Done")
+            let row = ControlRoomChatRow(chat: shown, text: text, isRail: false, now: { fixedNow }, onOpen: nil, slot: slot)
+            let pixels = try #require(ControlRoomPixels(row, width: width))
+            let middle = pixels.size.height / 2
+            #expect(pixels.matches(color, at: CGPoint(x: width - 3, y: middle - 6)) == (slot != nil), "slot: \(String(describing: slot))")
+            #expect(pixels.matches(color, at: CGPoint(x: 1, y: middle)), "the row is dimmed, slot: \(String(describing: slot))")
+        }
+    }
+
+    /// Only a live chat in Workdeck's tmux drags, as its tmux session's name and nothing else (no title, no project).
+    @Test func onlyTmuxChatsDrag() {
+        func chat(tmux: String?, status: SessionStatus?) -> ControlRoomChat {
+            ControlRoomChat(
+                chat: FeedChat(sessionID: "c1", agent: .claudeCode, project: "api-server", account: nil),
+                title: "Fix the limiter", status: status, tmuxSession: tmux, lastActivity: fixedNow, preview: nil
+            )
+        }
+        #expect(ControlRoomSidebar.dragPayload(for: chat(tmux: "c1-2", status: .working)) == "c1-2")
+        #expect(ControlRoomSidebar.dragPayload(for: chat(tmux: nil, status: .working)) == nil)
+        #expect(ControlRoomSidebar.dragPayload(for: chat(tmux: "c1", status: nil)) == nil)
+    }
+
     // MARK: Hosted
 
     @Test func aChatThatMovesToAnotherPaneKeepsItsTerminal() async throws {
@@ -537,7 +784,103 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// The picker (0G) in the window: it takes the keyboard from the pane that had it; typing finds a chat, ↑↓ walk the
+    /// rows past the captions, Return places, Esc and a click outside close it, a window shortcut still works. No key
+    /// reaches a pane while it is open, and after it the keyboard is back in its pane, with its terminal after a swap.
+    @Test func thePickerTakesTheKeysAndGivesThemBack() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        await fixture.addWebsite()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.setLayout(.oneAndTwo)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        grid.place("cx1", in: 2)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.echoingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 3 }
+            await room.settle()
+            let second = try #require(Self.terminal(in: window, slot: 1, grid: grid))
+            Self.click(second, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 1 }
+            for terminal in Self.terminals(in: window) {
+                await Self.expectSoon("a pane's client did not start") { Self.screen(of: terminal).contains("ready") }
+            }
+
+            // A title's ⌄: pane 1's picker takes the keyboard.
+            grid.openPicker(for: 0)
+            await Self.expectSoon("the picker's field did not take the keyboard") { Self.pickerHasKeyboard(in: window) }
+            await Self.expectSoon { grid.keyboardSlot == nil }
+            // Typing finds a chat; Return puts it in pane 1.
+            for (key, code) in [("h", kVK_ANSI_H), ("e", kVK_ANSI_E), ("r", kVK_ANSI_R), ("o", kVK_ANSI_O)] {
+                Self.press(key, characters: key, modifiers: [], keyCode: UInt16(code), in: window)
+            }
+            await Self.expectSoon("typing did not reach the field") { Self.pickerField(in: window)?.stringValue == "hero" }
+            Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+            await Self.expectSoon("Return did not place the chat") { grid.grid.session(in: 0) == "hero" }
+            #expect(grid.pickerSlot == nil)
+            await Self.expectSoon("the keyboard did not go back to pane 2") { grid.keyboardSlot == 1 }
+            #expect(window.firstResponder === second)
+
+            // ↓ goes past the captions from review (off screen) to migrate (on screen, newest); Return swaps it into
+            // pane 3, and the keyboard goes with migrate's terminal.
+            grid.openPicker(for: 2)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.press(String(UnicodeScalar(NSDownArrowFunctionKey)!), characters: String(UnicodeScalar(NSDownArrowFunctionKey)!),
+                       modifiers: [.numericPad, .function], keyCode: UInt16(kVK_DownArrow), in: window)
+            Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+            await Self.expectSoon("↓ and Return did not swap migrate into pane 3") { grid.grid.session(in: 2) == "migrate" }
+            #expect(grid.grid.session(in: 1) == "cx1")
+            await Self.expectSoon("the keyboard did not follow migrate's terminal") { grid.keyboardSlot == 2 }
+            #expect(window.firstResponder === second)
+
+            // Esc: nothing changes; the keyboard comes back.
+            let arranged = grid.grid
+            grid.openPicker(for: 0)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.press("\u{1b}", characters: "\u{1b}", modifiers: [], keyCode: UInt16(kVK_Escape), in: window)
+            await Self.expectSoon("Esc did not close the picker") { grid.pickerSlot == nil }
+            await Self.expectSoon { grid.keyboardSlot == 2 }
+            #expect(grid.grid == arranged)
+
+            // A click outside it, over a pane: the picker closes and the click stops there.
+            grid.openPicker(for: 0)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            let hero = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            #expect(!Self.reaches(hero, in: window), "a click reaches a pane while the picker is open")
+            Self.click(hero, in: window)
+            await Self.expectSoon("a click outside did not close the picker") { grid.pickerSlot == nil }
+            await Self.expectSoon { grid.keyboardSlot == 2 }
+
+            // ⌥1 still is the window's: the picker closes and pane 1 takes the keyboard.
+            grid.openPicker(for: 1)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+            await Self.expectSoon("⌥1 did not close the picker") { grid.pickerSlot == nil }
+            await Self.expectSoon("⌥1 did not focus pane 1") { grid.keyboardSlot == 0 }
+            #expect(grid.grid == arranged)
+
+            // No key reached a pane: each client still shows nothing but "ready".
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            for terminal in Self.terminals(in: window) {
+                #expect(!Self.screen(of: terminal).contains("<"), "a key reached a pane while the picker was open")
+            }
+        }
+    }
+
     // MARK: Helpers
+
+    /// The picker's search field, while the picker shows.
+    static func pickerField(in window: NSWindow) -> NSTextField? {
+        window.contentView.flatMap { views(ControlRoomPickerSearchField.Field.self, in: $0).first }
+    }
+
+    /// Whether the picker's field is the first responder: its field editor is.
+    static func pickerHasKeyboard(in window: NSWindow) -> Bool {
+        guard let field = pickerField(in: window), let editor = field.currentEditor() else { return false }
+        return window.firstResponder === editor
+    }
 
     /// Lets layout and tasks run until `condition` holds, at most 5 s, and expects it to.
     static func expectSoon(

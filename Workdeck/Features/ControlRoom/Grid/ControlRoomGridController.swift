@@ -16,6 +16,9 @@ final class ControlRoomGridController {
     var pickerSlot: Int?
     /// A chat the picker opens on, when `show` found no free pane for it.
     private(set) var pickerPreselect: String?
+    /// The pane that had the keyboard when the picker opened: the picker's field takes the keyboard while it shows, and
+    /// gives it back when it is done (spec §8: placing a chat never moves the keyboard).
+    @ObservationIgnored private var keyboardBeforePicker: Int?
 
     @ObservationIgnored private let controlRoom: ControlRoomController
     @ObservationIgnored private let store: ControlRoomGridStore
@@ -46,8 +49,11 @@ final class ControlRoomGridController {
 
     // MARK: Picker
 
-    /// "Show a chat…", the title's ⌄.
+    /// "Show a chat…", the title's ⌄. Moving an open picker to another pane keeps the pane to give the keyboard back to.
     func openPicker(for slot: Int) {
+        if pickerSlot == nil {
+            keyboardBeforePicker = keyboardSlot
+        }
         pickerPreselect = nil
         pickerSlot = slot
     }
@@ -55,6 +61,41 @@ final class ControlRoomGridController {
     func closePicker() {
         pickerSlot = nil
         pickerPreselect = nil
+        keyboardBeforePicker = nil
+    }
+
+    /// The picker is done (a pick, "Leave pane N empty", Esc, a click outside it): it closes, and the pane that had the
+    /// keyboard before it opened takes it back.
+    func finishPicker() {
+        let back = keyboardBeforePicker
+        closePicker()
+        if let back {
+            focus(back)
+        }
+    }
+
+    /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places), or
+    /// "Leave pane N empty" empties it. A chat that left Workdeck's tmux meanwhile is not placed.
+    func choose(_ item: ControlRoomPickerItem) {
+        guard let slot = pickerSlot else { return }
+        switch item {
+        case let .chat(name):
+            if controlRoom.tmuxChats[name] != nil {
+                place(name, in: slot)
+            }
+        case .leaveEmpty:
+            clear(slot)
+        }
+        finishPicker()
+    }
+
+    /// A list row dropped on a pane (spec §7): only a tmux session the window knows is placed, swapping with its pane
+    /// when on screen; anything else (text dragged from another app) changes nothing. The keyboard stays where it was.
+    func drop(_ items: [String], in slot: Int) -> Bool {
+        guard items.count == 1, let name = items.first, controlRoom.tmuxChats[name] != nil,
+              grid.visibleSlots.contains(slot) else { return false }
+        place(name, in: slot)
+        return true
     }
 
     // MARK: Grid
@@ -74,15 +115,21 @@ final class ControlRoomGridController {
         grid.place(session, in: slot)
         guard grid != before else { return }
         // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
-        // moves the blue border along.
-        if let from, let keyboard = keyboardSlot {
-            if keyboard == from {
-                keyboardSlot = slot
-            } else if keyboard == slot {
-                keyboardSlot = from
-            }
+        // moves the blue border along, and the pane an open picker gives the keyboard back to.
+        if let from {
+            keyboardSlot = Self.carried(keyboardSlot, from: from, to: slot)
+            keyboardBeforePicker = Self.carried(keyboardBeforePicker, from: from, to: slot)
         }
         save()
+    }
+
+    /// Where a pane is after the panes `from` and `to` swapped their sessions.
+    private static func carried(_ pane: Int?, from: Int, to: Int) -> Int? {
+        switch pane {
+        case from?: to
+        case to?: from
+        default: pane
+        }
     }
 
     func clear(_ slot: Int) {
@@ -91,8 +138,10 @@ final class ControlRoomGridController {
         save()
     }
 
+    /// Gives `slot` the keyboard. An open picker closes: it has the keyboard, which goes to the pane instead.
     func focus(_ slot: Int) {
         guard grid.visibleSlots.contains(slot) else { return }
+        closePicker()
         // A zoomed grid shows one pane: the zoom follows the focus.
         if zoomedSlot != nil { zoomedSlot = slot }
         focusRequest = slot
@@ -107,8 +156,13 @@ final class ControlRoomGridController {
         if zoomedSlot != nil {
             zoomedSlot = nil
         } else {
-            zoomedSlot = keyboardSlot.flatMap { grid.visibleSlots.contains($0) ? $0 : nil } ?? 0
+            zoomedSlot = keyboardPane.flatMap { grid.visibleSlots.contains($0) ? $0 : nil } ?? 0
         }
+    }
+
+    /// The pane the window's keys act on: the one with the keyboard, or, while the picker has it, the picker's.
+    private var keyboardPane: Int? {
+        keyboardSlot ?? pickerSlot
     }
 
     /// A pane's ⤢: zooms that pane, or leaves the zoom. The pane also takes the keyboard, so typing never goes to a
@@ -135,7 +189,7 @@ final class ControlRoomGridController {
             return
         }
         if counts.waitingOffScreen > 0 {
-            openPicker(for: keyboardSlot ?? 0)
+            openPicker(for: keyboardPane ?? 0)
         }
     }
 
@@ -163,7 +217,7 @@ final class ControlRoomGridController {
         } else if isNew {
             return true
         } else {
-            openPicker(for: keyboardSlot ?? 0)
+            openPicker(for: keyboardPane ?? 0)
             pickerPreselect = session
         }
         bringForward()

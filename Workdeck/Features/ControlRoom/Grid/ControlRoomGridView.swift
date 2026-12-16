@@ -73,6 +73,31 @@ struct ControlRoomGridView: View {
                     .accessibilityHidden(isHidden)
             }
         }
+        .overlay {
+            if let slot = grid.pickerSlot {
+                picker(for: slot, layout: shown.layout, zoomed: zoomed)
+            }
+        }
+    }
+
+    /// The pane picker (0G) over the panes, under its pane's header; a click anywhere else on the grid closes it and
+    /// reaches no pane.
+    private func picker(for slot: Int, layout: ControlRoomGridLayout, zoomed: Int?) -> some View {
+        GeometryReader { proxy in
+            let bounds = CGRect(origin: .zero, size: proxy.size)
+            // A zoomed pane fills the grid; a pane the zoom hides has its picker there too.
+            let pane = zoomed != nil ? bounds : ControlRoomPaneArrangement.frame(of: slot, layout: layout, in: bounds)
+            let placement = ControlRoomPickerPlacement(pane: pane, bounds: bounds)
+            ZStack(alignment: .topLeading) {
+                ControlRoomPickerDismissal(grid: grid)
+                ControlRoomPanePickerView(grid: grid, controlRoom: controlRoom, slot: slot, arrowX: placement.arrowX)
+                    .frame(width: placement.width)
+                    .frame(maxHeight: placement.maxHeight, alignment: .top)
+                    .padding(.leading, placement.x)
+                    .padding(.top, placement.y)
+            }
+            .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+        }
     }
 
     @ViewBuilder
@@ -87,8 +112,10 @@ struct ControlRoomGridView: View {
                 slot: item.slot,
                 content: ControlRoomEmptyPane.content(hasReadTmux: controlRoom.hasReadTmux, tmuxChats: controlRoom.tmuxChats.count),
                 isFocusRequested: grid.focusRequest == item.slot,
+                isPicking: grid.pickerSlot == item.slot,
                 onShow: { grid.openPicker(for: item.slot) },
-                onFocusRequest: { grid.focusHandled() }
+                onFocusRequest: { grid.focusHandled() },
+                onDrop: { grid.drop($0, in: item.slot) }
             )
         }
     }

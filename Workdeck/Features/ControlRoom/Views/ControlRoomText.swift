@@ -9,6 +9,10 @@ nonisolated enum ControlRoomText {
     static let pickerOffScreen = "NOT ON SCREEN"
     static let pickerOnScreen = "ON SCREEN · SWAPS PLACES"
     static let pickerNewChat = "new chat"
+    /// The pane picker's search field (0G); it matches the repository and the title.
+    static let pickerFind = "Find a chat"
+    /// At the picker's foot, trailing: its keys.
+    static let pickerKeys = "↑↓ ⏎ · esc"
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"
@@ -43,6 +47,21 @@ nonisolated enum ControlRoomText {
     /// After a pane header's names, opening the picker (0G).
     static let pickerChevron = "⌄"
     static let unzoom = "Show All Panes"
+
+    /// The pane picker's title (0G): "Show in pane 3".
+    static func pickerTitle(number: Int) -> String {
+        "Show in pane \(number)"
+    }
+
+    /// After the picker's title, the chat the pane shows now: "now: landing › Hero variants".
+    static func pickerNow(project: String, title: String) -> String {
+        "now: \(project) › \(title)"
+    }
+
+    /// The picker's last line: "Leave pane 3 empty".
+    static func pickerLeaveEmpty(number: Int) -> String {
+        "Leave pane \(number) empty"
+    }
 
     /// The grid's header: "2 of 5 on screen".
     static func onScreen(_ count: Int, of total: Int) -> String {

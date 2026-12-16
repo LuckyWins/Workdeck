@@ -50,10 +50,13 @@ nonisolated enum ControlRoomListMetrics {
 /// days; rows move to their new places with animation and the rings move with their chats' status (spec §12.8). As a
 /// rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
 /// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
-/// colors read badly.
+/// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux drags onto a pane (terminals
+/// spec §7).
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
     @Binding var state: ControlRoomWindowState
+    /// The terminal grid, for the panes' numbers; `nil` draws none.
+    var grid: ControlRoomGridController?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -117,6 +120,18 @@ struct ControlRoomSidebar: View {
         live.isEmpty && !isRail ? ControlRoomText.noAgents : nil
     }
 
+    /// The pane a row shows in (0): a live chat whose tmux session is in a slot the layout shows.
+    static func slot(of chat: ControlRoomChat, in grid: ControlRoomGrid) -> Int? {
+        guard chat.status != nil, let session = chat.tmuxSession else { return nil }
+        return grid.slot(of: session)
+    }
+
+    /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux as its tmux session's name only,
+    /// never its title or project; any other chat does not drag.
+    static func dragPayload(for chat: ControlRoomChat) -> String? {
+        chat.status != nil ? chat.tmuxSession : nil
+    }
+
     /// The list's pick is the feed's filter: Everyone for none.
     static func pick(for filter: FeedFilter) -> ControlRoomPick {
         filter.chat.map(ControlRoomPick.chat) ?? .everyone
@@ -166,10 +181,25 @@ struct ControlRoomSidebar: View {
         let open: (() -> Void)? = chat.status != nil ? { controller.open(chat.id) } : nil
         let rowPick = ControlRoomPick.chat(chat.id)
         let highlight = ControlRoomPickedRow.Highlight.chat(indent: state.isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
-        return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: open)
+        let slot = grid.flatMap { Self.slot(of: chat, in: $0.grid) }
+        return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: open, slot: slot)
             .modifier(ControlRoomPickedRow(
                 pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open
             ))
+            .modifier(ControlRoomChatDrag(session: Self.dragPayload(for: chat)))
+    }
+}
+
+/// A row that drags onto a pane as its tmux session's name; a row without one does not drag.
+private struct ControlRoomChatDrag: ViewModifier {
+    let session: String?
+
+    func body(content: Content) -> some View {
+        if let session {
+            content.draggable(session)
+        } else {
+            content
+        }
     }
 }
 
@@ -393,7 +423,9 @@ struct ControlRoomRepositoryHeader: View {
 
 /// One chat in the list (spec §12.7): the stripe in its repository's color, the avatar with its status ring, the title
 /// (bold while it waits, gray while idle) over what it asks in orange or its last words in gray, and the time since its
-/// last activity; Open on hover while it runs. Ended, it is dimmed. The account is in the help tag only.
+/// last activity; Open on hover while it runs; at the end its pane's number while on screen, in the room every row
+/// keeps for it (0, terminals spec §7). Ended, it is dimmed; off screen, it is not. The account is in the help tag
+/// only.
 struct ControlRoomChatRow: View {
     let chat: ControlRoomChat
     let text: ControlRoomRowText
@@ -402,6 +434,8 @@ struct ControlRoomChatRow: View {
     let now: () -> Date
     /// `nil` for an ended chat.
     let onOpen: (() -> Void)?
+    /// The pane it shows in, counted from 0; the rail leaves it out.
+    var slot: Int?
 
     static let avatarSize: CGFloat = 24
 
@@ -455,6 +489,13 @@ struct ControlRoomChatRow: View {
                     .help("Bring its terminal forward")
                     // The row's own Open action stands for it.
                     .accessibilityHidden(true)
+                }
+                if let slot {
+                    ControlRoomSlotBadge(slot: slot, color: RepositoryColor.color(for: chat.chat.project))
+                } else {
+                    Color.clear
+                        .frame(width: ControlRoomPaneMetrics.slotSquare, height: ControlRoomPaneMetrics.slotSquare)
+                        .accessibilityHidden(true)
                 }
             }
             .padding(.vertical, 5)
