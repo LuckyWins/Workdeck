@@ -23,13 +23,12 @@ import Foundation
               stored.count == ControlRoomGrid.slotLimit
         else { return ControlRoomGrid() }
         let slots = stored.map { $0.isEmpty ? nil : $0 }
-        // A grid saved before pins existed has every stored chat pinned.
-        let pinned: Set<Int>
-        if defaults.object(forKey: Keys.pinned) == nil {
-            pinned = Set(slots.indices.filter { slots[$0] != nil })
-        } else {
-            pinned = Set(defaults.array(forKey: Keys.pinned) as? [Int] ?? [])
+        // A grid saved before pins existed has every stored chat pinned (after the grid dropped repeated names).
+        guard defaults.object(forKey: Keys.pinned) != nil else {
+            let grid = ControlRoomGrid(layout: layout, slots: slots)
+            return ControlRoomGrid(layout: layout, slots: grid.slots, pinned: Set(grid.slots.indices.filter { grid.slots[$0] != nil }))
         }
+        let pinned = Set(defaults.array(forKey: Keys.pinned) as? [Int] ?? [])
         return ControlRoomGrid(layout: layout, slots: slots, pinned: pinned)
     }
 

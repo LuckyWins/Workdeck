@@ -60,6 +60,15 @@ struct ControlRoomGridTests {
         #expect(ControlRoomGridStore(defaults: defaults).load().pinned == [0, 2])
     }
 
+    @Test func aGridSavedBeforePinsLeavesADuplicatesPaneEmptyAndUnpinned() {
+        let defaults = makeTestDefaults()
+        defaults.set("2x2", forKey: "controlRoom.grid.layout")
+        defaults.set(["a", "a", "", "b", "", ""], forKey: "controlRoom.grid.slots")
+        let grid = ControlRoomGridStore(defaults: defaults).load()
+        #expect(grid.slots == ["a", nil, nil, "b", nil, nil])
+        #expect(grid.pinned == [0, 3])
+    }
+
     @Test func theChatPanelsStateIsKept() {
         let store = ControlRoomGridStore(defaults: makeTestDefaults())
         #expect(store.loadChatPanelHidden() == false)
