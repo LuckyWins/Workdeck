@@ -1079,6 +1079,36 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// R20 under the zoom: ⌥3 to an empty pane moves the zoom there, and the terminal it now hides lets go of the
+    /// keyboard: no pane has it, and typing reaches no chat.
+    @Test func aZoomMovedToAnEmptyPaneLeavesNoPaneTheKeyboard() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        fixture.tmux.names = ["review": "review", "migrate": "migrate"]
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        grid.place("migrate", in: 1)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.echoingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            await Self.expectSoon("the echoing client did not start") { Self.screen(of: review).contains("ready") }
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            await Self.expectSoon { grid.zoomedSlot == 0 }
+            Self.press("3", characters: "£", modifiers: .option, keyCode: UInt16(kVK_ANSI_3), in: window)
+            await Self.expectSoon { grid.zoomedSlot == 2 }
+            await Self.expectSoon("the hidden terminal kept the keyboard") { window.firstResponder !== review }
+            await Self.expectSoon { grid.keyboardSlot == nil }
+            #expect(!(window.firstResponder is ControlRoomTerminal))
+            Self.press("x", characters: "x", modifiers: [], keyCode: UInt16(kVK_ANSI_X), in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(!Self.screen(of: review).contains("<78>"), "typing reached a pane the zoom hides")
+        }
+    }
+
     /// An ⌥ key that is not the window's still reaches the pane with the keyboard, as Meta (ESC first).
     @Test func otherOptionKeysReachThePaneAsMeta() async throws {
         let fixture = ControlRoomFixture()

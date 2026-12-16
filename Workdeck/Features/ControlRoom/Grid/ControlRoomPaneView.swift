@@ -208,6 +208,7 @@ struct ControlRoomSessionPane: View {
         ZStack {
             ControlRoomTerminalView(
                 session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
+                isHidden: grid.zoomedSlot.map { $0 != slot } ?? false,
                 onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
                 onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
             )

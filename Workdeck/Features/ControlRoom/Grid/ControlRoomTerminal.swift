@@ -265,6 +265,15 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         focusWhenInWindow()
     }
 
+    /// Lets go of the keyboard, after the current update, when it still has it: the zoom hides the pane (R20), and no
+    /// pane takes the keyboard instead when the zoomed one has no terminal.
+    func resignKeyboardSoon() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let window = self.window, window.firstResponder === self else { return }
+            window.makeFirstResponder(nil)
+        }
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         // A release that never came (a modal session mid-drag) leaves no button held.
@@ -516,6 +525,8 @@ struct ControlRoomTerminalView: NSViewRepresentable {
     var socketName = WorkdeckTmux.socketName
     /// Makes it the first responder once each time it turns on.
     let focusRequested: Bool
+    /// The zoom hides the pane: typing never goes there (R20), so the terminal lets go of the keyboard.
+    var isHidden = false
     let onFirstResponder: (Bool) -> Void
     let onProcessEnd: () -> Void
     /// A focus request is over (`ControlRoomTerminal.onFocusRequestEnded`).
@@ -545,6 +556,9 @@ struct ControlRoomTerminalView: NSViewRepresentable {
             terminal.requestFocus()
         }
         context.coordinator.focusRequested = focusRequested
+        if isHidden {
+            terminal.resignKeyboardSoon()
+        }
     }
 
     /// The pane is gone (the window closed, the pane emptied or shows another session): its client ends, and that end
