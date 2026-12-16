@@ -1185,6 +1185,72 @@ struct ControlRoomControllerTests {
         #expect(tmux.refreshes >= 1)
     }
 
+    // MARK: Chats by tmux session
+
+    @Test func tmuxChatsAreKeyedBySessionName() async {
+        lists.claude = [session("a", last: 10), session("b", last: 20)]
+        tmux.names = ["a": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(Set(controller.tmuxChats.keys) == ["s1"])
+        #expect(controller.tmuxChats["s1"]?.chat.sessionID == "a")
+        #expect(controller.tmuxChats["s1"]?.isBlank == false)
+        #expect(controller.live.first { $0.id == "a" }?.tmuxSession == "s1")
+    }
+
+    @Test func aPaneFollowsItsSessionAcrossAClear() async {
+        lists.claude = [session("b", last: 30, blank: true)]
+        tmux.names = ["a": "s1", "b": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.tmuxChats["s1"]?.chat.sessionID == "b")
+        #expect(controller.tmuxChats["s1"]?.isBlank == true)
+        #expect(controller.tmuxChats["s1"]?.title == nil)
+        #expect(controller.live.isEmpty)
+    }
+
+    @Test func aSessionThatLeavesTmuxLeavesTheMap() async {
+        lists.claude = [session("a")]
+        tmux.names = ["a": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.tmuxChats.count == 1)
+
+        tmux.names = [:]
+        lists.claude = [session("a"), session("c")]
+        controller.isOpen = false
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.tmuxChats.isEmpty)
+    }
+
+    @Test func theNewestChatOfASessionWins() async {
+        lists.codex = [session("old", agent: .codex, last: 10), session("new", agent: .codex, last: 20)]
+        tmux.names = ["old": "s1", "new": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.tmuxChats["s1"]?.chat.sessionID == "new")
+        #expect(controller.tmuxChats["s1"]?.lastActivity == fixedNow.addingTimeInterval(20))
+    }
+
+    @Test func hasReadTmuxTurnsTrueAfterTheFirstRefreshAndFalseOnClose() async {
+        let controller = makeController()
+        #expect(!controller.hasReadTmux)
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.hasReadTmux)
+        controller.isOpen = false
+        #expect(!controller.hasReadTmux)
+        #expect(controller.tmuxChats.isEmpty)
+    }
+
     @Test func endedChatsComeFromTheArchive() async {
         write(turn("live", at: 0), to: claudeLive)
         write(turn("e1", at: -2 * 86_400), to: claudeArchive)
@@ -1404,7 +1470,7 @@ struct ControlRoomControllerTests {
     }
 
     @Test func aRowLeavesItsTitleOutOfItsDescriptions() {
-        let row = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil), title: "Secret plan", status: .idle, inTmux: false, lastActivity: fixedNow, preview: nil)
+        let row = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil), title: "Secret plan", status: .idle, tmuxSession: nil, lastActivity: fixedNow, preview: nil)
         #expect(!String(describing: row).contains("Secret"))
         #expect(!String(reflecting: row).contains("Secret"))
         #expect(!Mirror(reflecting: row).children.contains { "\($0.value)".contains("Secret") })

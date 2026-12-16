@@ -8,12 +8,14 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     var title: String?
     /// The notch's state while live; `nil` once ended.
     var status: SessionStatus?
-    /// Runs in Workdeck's tmux (by pane process).
-    var inTmux: Bool
+    /// The name of the Workdeck tmux session it runs in (by pane process); `nil` when it does not.
+    var tmuxSession: String?
     var lastActivity: Date
     var preview: TurnKey?
 
     var id: String { chat.sessionID }
+
+    var inTmux: Bool { tmuxSession != nil }
 
     var description: String { "ControlRoomChat(\(chat.sessionID), \(chat.agent.rawValue))" }
 
@@ -21,7 +23,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         Mirror(self, children: [
             "chat": chat,
             "status": status as Any,
-            "inTmux": inTmux,
+            "tmuxSession": tmuxSession as Any,
             "lastActivity": lastActivity,
             "preview": preview as Any,
         ], displayStyle: .struct)
@@ -33,14 +35,14 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         chats: [String: FeedChat],
         titles: [String: String],
         previews: [String: TurnKey],
-        inTmux: (ClaudeSession) -> Bool
+        tmuxSession: (ClaudeSession) -> String?
     ) -> [ControlRoomChat] {
         grouped(sessions.map { session in
             ControlRoomChat(
                 chat: chats[session.id] ?? ControlRoomHistory.chat(session),
                 title: titles[session.id],
                 status: session.status,
-                inTmux: inTmux(session),
+                tmuxSession: tmuxSession(session),
                 lastActivity: session.lastEventAt,
                 preview: previews[session.id]
             )
@@ -58,7 +60,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     ) -> [ControlRoomChat] {
         byEnd(summaries.compactMap { id, summary in
             guard !live.contains(id), summary.hasActivity, summary.last >= since, let chat = chats[id] else { return nil }
-            return ControlRoomChat(chat: chat, title: titles[id], status: nil, inTmux: false, lastActivity: summary.last, preview: previews[id])
+            return ControlRoomChat(chat: chat, title: titles[id], status: nil, tmuxSession: nil, lastActivity: summary.last, preview: previews[id])
         })
     }
 

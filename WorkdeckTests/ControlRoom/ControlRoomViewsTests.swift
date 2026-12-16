@@ -17,7 +17,7 @@ struct ControlRoomViewsTests {
             chat: FeedChat(sessionID: "s1", agent: .codex, project: project, account: nil),
             title: title,
             status: .idle,
-            inTmux: false,
+            tmuxSession: nil,
             lastActivity: fixedNow,
             preview: nil
         )
@@ -1255,7 +1255,7 @@ struct ControlRoomViewsTests {
         func chat(_ id: String, _ project: String, title: String?, _ status: SessionStatus) -> ControlRoomChat {
             ControlRoomChat(
                 chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil),
-                title: title, status: status, inTmux: false, lastActivity: fixedNow, preview: nil
+                title: title, status: status, tmuxSession: nil, lastActivity: fixedNow, preview: nil
             )
         }
         let review = chat("review", "Workdeck", title: "Review screen", .working)
@@ -1429,7 +1429,7 @@ struct ControlRoomViewsTests {
         func chat(_ status: SessionStatus?, account: String? = "work", agent: AgentKind = .claudeCode) -> ControlRoomChat {
             ControlRoomChat(
                 chat: FeedChat(sessionID: "s1", agent: agent, project: "api-server", account: account),
-                title: "Add last_seen and migrate", status: status, inTmux: false, lastActivity: fixedNow, preview: nil
+                title: "Add last_seen and migrate", status: status, tmuxSession: nil, lastActivity: fixedNow, preview: nil
             )
         }
         // Waiting: bold, what it asks in orange.
@@ -1467,7 +1467,7 @@ struct ControlRoomViewsTests {
     @Test func aChatRowHasItsStripeOnItsLeadingEdge() throws {
         let chat = ControlRoomChat(
             chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "api-server", account: "work"),
-            title: "Add last_seen and migrate", status: .waiting, inTmux: true, lastActivity: fixedNow, preview: nil
+            title: "Add last_seen and migrate", status: .waiting, tmuxSession: "s1", lastActivity: fixedNow, preview: nil
         )
         let text = ControlRoomRowText(chat, waitingLine: "May I run npm run migrate?", preview: nil)
         let margin: CGFloat = 10
@@ -1528,7 +1528,7 @@ struct ControlRoomViewsTests {
 
     @Test func liveChatsGroupByProjectInOrder() {
         func chat(_ id: String, _ project: String) -> ControlRoomChat {
-            ControlRoomChat(chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil), title: nil, status: .idle, inTmux: false, lastActivity: fixedNow, preview: nil)
+            ControlRoomChat(chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil), title: nil, status: .idle, tmuxSession: nil, lastActivity: fixedNow, preview: nil)
         }
         let groups = ControlRoomGroup.groups([chat("1", "Workdeck"), chat("2", "Workdeck"), chat("3", "api-server")])
         #expect(groups.map(\.project) == ["Workdeck", "api-server"])
@@ -1541,7 +1541,7 @@ struct ControlRoomViewsTests {
         func chat(_ id: String, _ project: String, ended: Bool = false) -> ControlRoomChat {
             ControlRoomChat(
                 chat: FeedChat(sessionID: id, agent: .claudeCode, project: project, account: nil), title: nil,
-                status: ended ? nil : .working, inTmux: false, lastActivity: fixedNow, preview: nil
+                status: ended ? nil : .working, tmuxSession: nil, lastActivity: fixedNow, preview: nil
             )
         }
         let live = [chat("1", "Workdeck"), chat("2", "Workdeck"), chat("3", "api-server")]
@@ -1601,7 +1601,7 @@ struct ControlRoomViewsTests {
     @Test func theRowsClickAreaLeavesItsLayoutAlone() {
         // The click area reaches over the list's insets; the row still lays out as its content.
         let chat = ControlRoomChat(chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "api-server", account: "work"),
-                                   title: "Fix the limiter", status: .working, inTmux: true, lastActivity: fixedNow, preview: nil)
+                                   title: "Fix the limiter", status: .working, tmuxSession: "s1", lastActivity: fixedNow, preview: nil)
         let text = ControlRoomRowText(chat, waitingLine: nil, preview: "Done")
         for isRail in [false, true] {
             let content = ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: { fixedNow }, onOpen: {})
@@ -1861,7 +1861,7 @@ private struct ControlRoomMotionFrames: View {
     private func chat(_ id: String, _ project: String, _ title: String?, _ status: SessionStatus?) -> ControlRoomChat {
         ControlRoomChat(
             chat: FeedChat(sessionID: id, agent: id == "cx1" ? .codex : .claudeCode, project: project, account: nil),
-            title: title, status: status, inTmux: false, lastActivity: fixedNow, preview: nil
+            title: title, status: status, tmuxSession: nil, lastActivity: fixedNow, preview: nil
         )
     }
 

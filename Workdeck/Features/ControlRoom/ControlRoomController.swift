@@ -40,6 +40,10 @@ final class ControlRoomController {
     /// Each waiting live chat's newest "needs you" that nothing answered yet, whatever the feed shows: what its row says
     /// it asks (spec §12.7).
     private(set) var waitingRequests: [String: ControlRoomWaitingRequest] = [:]
+    /// The chat that runs in each of Workdeck's tmux sessions now, by session name; blank chats included.
+    private(set) var tmuxChats: [String: ControlRoomTmuxChat] = [:]
+    /// A tmux refresh has finished since the window opened (or there is no tmux to read).
+    private(set) var hasReadTmux = false
     /// Days the feed shows, today included.
     private(set) var shownDays = initialDays
     /// The start of today: the view names `.day` items relative to it. Moves at midnight.
@@ -66,6 +70,10 @@ final class ControlRoomController {
     @ObservationIgnored private var held = HeldEvents()
     @ObservationIgnored private var chats: [String: FeedChat] = [:]
     @ObservationIgnored private var liveSessions: [ClaudeSession] = []
+    /// Both stores' sessions as the last refresh read them, blank ones included.
+    @ObservationIgnored private var currentSessionList: [ClaudeSession] = []
+    /// A tmux refresh was started since the window opened.
+    @ObservationIgnored private var tmuxIsRequested = false
     @ObservationIgnored private var liveIDs: Set<String> = []
     /// Tapped while the history loads, taken after it; `nil` otherwise.
     @ObservationIgnored private var pendingTaps: [(AgentKind, [HookEvent])]?
@@ -142,6 +150,12 @@ final class ControlRoomController {
     /// only the hook's summary.
     func call(for key: TurnKey) -> PendingCall? {
         reader.calls[key]
+    }
+
+    /// The call a chat's "needs you" waits on, once read; `nil` when it does not wait, or for a tool that shows only the
+    /// hook's summary.
+    func waitingCall(for sessionID: String) -> PendingCall? {
+        waitingRequests[sessionID].flatMap { reader.calls[$0.key] }
     }
 
     /// What a waiting chat asks, on one line (spec §12.7): the first question of its newest unanswered "needs you"
@@ -293,6 +307,10 @@ final class ControlRoomController {
         live = []
         ended = []
         waitingRequests = [:]
+        tmuxChats = [:]
+        hasReadTmux = false
+        tmuxIsRequested = false
+        currentSessionList = []
         waitingMemo = [:]
         shownDays = Self.initialDays
         itemsAreStale = true
@@ -397,6 +415,7 @@ final class ControlRoomController {
         let now = clock()
         lastRefreshAt = now
         let sessions = currentSessions()
+        currentSessionList = sessions
         for session in sessions {
             let chat = ControlRoomHistory.chat(session)
             if chats[session.id] != chat {
@@ -406,10 +425,14 @@ final class ControlRoomController {
         }
         liveSessions = sessions.filter { !$0.isBlank }
         let ids = Set(sessions.map(\.id))
-        if ids != liveIDs {
+        let liveChanged = ids != liveIDs
+        if liveChanged {
             liveIDs = ids
             liveChangedSincePrune = true
             itemsAreStale = true
+        }
+        if liveChanged || !tmuxIsRequested {
+            tmuxIsRequested = true
             refreshTmux()
         }
         prune(now: now)
@@ -447,12 +470,16 @@ final class ControlRoomController {
     }
 
     private func refreshTmux() {
-        guard tmux.isAvailable else { return }
+        guard tmux.isAvailable else {
+            hasReadTmux = true
+            return
+        }
         let showing = showing
         track { [weak self] in
             guard let self else { return }
             await tmux.refresh()
             guard self.showing == showing else { return }
+            hasReadTmux = true
             rebuildRows()
         }
     }
@@ -528,7 +555,13 @@ final class ControlRoomController {
         let titles = reader.titles
         let previews = ControlRoomChat.previews(reader.words.keys)
         let liveRows = ControlRoomChat.live(liveSessions, chats: chats, titles: titles, previews: previews) { [tmux] in
-            tmux.sessionName(for: $0) != nil
+            tmux.sessionName(for: $0)
+        }
+        let tmuxRows = ControlRoomTmuxChat.bySession(currentSessionList, titles: titles) { [tmux] in
+            tmux.sessionName(for: $0)
+        }
+        if tmuxRows != tmuxChats {
+            tmuxChats = tmuxRows
         }
         let endedRows = ControlRoomChat.ended(
             held.summaries,
