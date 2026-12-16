@@ -44,8 +44,8 @@ nonisolated enum WorkdeckTmux {
         [tmux.path, "-u", "-L", socketName, "-f", configuration.path, "start-server"]
     }
 
-    /// A call from the command: refuses to start a server and drops the variables that name another one. `socketName`
-    /// is Workdeck's server's; only tests name a server of their own.
+    /// A tmux call from the command or the app (its listings, a Control Room pane's client): refuses to start a server
+    /// and drops the variables that name another one. `socketName` is Workdeck's server's; only tests name their own.
     static func clientArguments(_ tmux: URL, _ command: [String], socketName: String = WorkdeckTmux.socketName) -> [String] {
         ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path, "-N", "-u", "-L", socketName] + command
     }

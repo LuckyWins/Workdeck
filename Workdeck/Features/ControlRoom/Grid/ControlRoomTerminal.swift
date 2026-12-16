@@ -21,8 +21,9 @@ nonisolated enum ControlRoomPaneClient {
     }
 }
 
-/// One pane's terminal: SwiftTerm's `LocalProcessTerminalView` with the pane's font and colors, Option as Meta, and a
-/// drag that selects in the pane (mouse reporting off from `mouseDown` to `mouseUp`) while the wheel still goes to tmux.
+/// One pane's terminal: SwiftTerm's `LocalProcessTerminalView` with the pane's font and colors, Option as Meta, and
+/// clicks and drags that stay in the pane (mouse reporting off while any button is held) while the wheel still goes to
+/// tmux.
 /// What it shows lives in SwiftTerm's buffer only while the view does: never logged, stored or copied elsewhere.
 final class ControlRoomTerminal: LocalProcessTerminalView {
     /// SF Mono 11.5 pt, as artboard 0 draws a pane.
@@ -32,9 +33,10 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
     static let darkBackground = NSColor(srgbRed: 0x12 / 255, green: 0x12 / 255, blue: 0x14 / 255, alpha: 1)
     static let darkText = NSColor(srgbRed: 0xC7 / 255, green: 0xC7 / 255, blue: 0xCC / 255, alpha: 1)
 
-    /// Whether the pane is the first responder, called later on the main queue when that changes (and once more for a
-    /// focus request it was already done for): AppKit also changes the first responder during SwiftUI's updates (a
-    /// pane leaving its window), and the callback writes the grid's state.
+    /// Whether the pane is the first responder, called later on the main queue when that changes, and once at the end
+    /// of every focus request (`true` when the pane already had the keyboard, `false` when the window refused it):
+    /// AppKit also changes the first responder during SwiftUI's updates (a pane leaving its window), and the callback
+    /// writes the grid's state.
     var onFirstResponder: ((Bool) -> Void)?
     /// The client ended (detached, tmux gone, the session ended) or did not start.
     var onProcessEnd: (() -> Void)?
@@ -50,6 +52,8 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
     private var focusPending = false
     private var reportedFocus = false
     private var appliedDark: Bool?
+    /// The mouse buttons held down in the pane (`button(of:)`): tmux hears none while any is.
+    private var heldButtons: Set<Int> = []
 
     init() {
         super.init(frame: .zero)
@@ -107,6 +111,11 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
+        // A release that never came (a modal session mid-drag) leaves no button held.
+        heldButtons = []
+        if !allowMouseReporting {
+            allowMouseReporting = true
+        }
         focusWhenInWindow()
         startWhenSized()
     }
@@ -127,18 +136,39 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
         }
     }
 
-    // A drag is the pane's own selection, copied with ⌘C (spec §8): tmux hears no press, drag or release of the left
-    // button. The wheel still goes to tmux, which scrolls the chat's history: SwiftTerm reads `allowMouseReporting` on
-    // every event, and it is back on at the release.
+    // Clicks and drags are the pane's own (spec §8): a drag selects, copied with ⌘C, and a right or middle click never
+    // reaches tmux, whose pane menu could kill or respawn the chat's pane. tmux hears no press, drag or release while a
+    // button is held. The wheel still goes to tmux, which scrolls the chat's history: SwiftTerm reads
+    // `allowMouseReporting` on every event, and it is back on once every button is up.
 
     override func mouseDown(with event: NSEvent) {
-        allowMouseReporting = false
+        press(event)
         super.mouseDown(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
-        allowMouseReporting = true
+        release(event)
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        press(event)
+        super.rightMouseDown(with: event)
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        super.rightMouseUp(with: event)
+        release(event)
+    }
+
+    override func otherMouseDown(with event: NSEvent) {
+        press(event)
+        super.otherMouseDown(with: event)
+    }
+
+    override func otherMouseUp(with event: NSEvent) {
+        super.otherMouseUp(with: event)
+        release(event)
     }
 
     override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
@@ -150,6 +180,27 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
     override func processFailedToStart(_ source: LocalProcess, error: LocalProcessError) {
         super.processFailedToStart(source, error: error)
         onProcessEnd?()
+    }
+
+    private func press(_ event: NSEvent) {
+        heldButtons.insert(Self.button(of: event))
+        allowMouseReporting = false
+    }
+
+    private func release(_ event: NSEvent) {
+        heldButtons.remove(Self.button(of: event))
+        if heldButtons.isEmpty {
+            allowMouseReporting = true
+        }
+    }
+
+    /// 0 left, 1 right, 2 and up the others, by the event's type, so a press and its release always match.
+    private static func button(of event: NSEvent) -> Int {
+        switch event.type {
+        case .leftMouseDown, .leftMouseUp: 0
+        case .rightMouseDown, .rightMouseUp: 1
+        default: max(2, event.buttonNumber)
+        }
     }
 
     private func report(focus: Bool) {
@@ -166,8 +217,9 @@ final class ControlRoomTerminal: LocalProcessTerminalView {
             self.focusPending = false
             if window.firstResponder === self {
                 self.report(focus: true)
-            } else {
-                window.makeFirstResponder(self)
+            } else if !window.makeFirstResponder(self) {
+                // Refused: whoever asked still learns the request is over.
+                self.report(focus: false)
             }
         }
     }

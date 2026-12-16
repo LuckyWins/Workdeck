@@ -41,9 +41,8 @@ struct ControlRoomTerminalTests {
     @Test func aPaneDrawsAsTheArtboard() throws {
         let terminal = ControlRoomTerminal()
         #expect(terminal.font == NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular))
-        let font = terminal.font as CTFont
-        let natural = CTFontGetAscent(font) + CTFontGetDescent(font) + CTFontGetLeading(font)
-        #expect(abs(terminal.lineSpacing * natural - 17.25) < 0.01)
+        // A row is the artboard's 17.25 pt line, rounded up to a whole point.
+        #expect(terminal.getOptimalFrameSize().height / CGFloat(terminal.terminalDimensions.rows) == 18)
         #expect(terminal.optionAsMetaKey)
 
         func rgb(_ color: NSColor) throws -> [Int] {
@@ -58,26 +57,76 @@ struct ControlRoomTerminalTests {
         #expect(try rgb(terminal.nativeForegroundColor) == [0, 0, 0])
     }
 
-    /// A drag selects in the pane: mouse reporting is off from the press to the release and back on after it, so the
-    /// wheel (which SwiftTerm checks against the flag on every event) still goes to tmux.
-    @Test func aDragSelectsInThePaneWhileTheWheelStaysWithTmux() throws {
+    /// Clicks and drags stay in the pane: mouse reporting is off while any button is held and back on once every one is
+    /// up, so a drag selects, a right or middle click never opens tmux's pane menu, and the wheel (which SwiftTerm checks
+    /// against the flag on every event) still goes to tmux.
+    @Test func clicksAndDragsStayInThePaneWhileTheWheelStaysWithTmux() throws {
         let terminal = ControlRoomTerminal()
         let window = Self.window(holding: terminal)
         defer { window.close() }
         #expect(terminal.allowMouseReporting)
 
-        func event(_ type: NSEvent.EventType, at point: CGPoint) throws -> NSEvent {
+        func event(_ type: NSEvent.EventType, x: CGFloat = 20) throws -> NSEvent {
             try #require(NSEvent.mouseEvent(
-                with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+                with: type, location: CGPoint(x: x, y: 100), modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
             ))
         }
-        terminal.mouseDown(with: try event(.leftMouseDown, at: CGPoint(x: 20, y: 100)))
+        // A left drag.
+        terminal.mouseDown(with: try event(.leftMouseDown))
         #expect(!terminal.allowMouseReporting)
-        terminal.mouseDragged(with: try event(.leftMouseDragged, at: CGPoint(x: 120, y: 100)))
+        terminal.mouseDragged(with: try event(.leftMouseDragged, x: 120))
         #expect(!terminal.allowMouseReporting)
-        terminal.mouseUp(with: try event(.leftMouseUp, at: CGPoint(x: 120, y: 100)))
+        terminal.mouseUp(with: try event(.leftMouseUp, x: 120))
         #expect(terminal.allowMouseReporting)
+        // A right click, and a middle one.
+        terminal.rightMouseDown(with: try event(.rightMouseDown))
+        #expect(!terminal.allowMouseReporting)
+        terminal.rightMouseUp(with: try event(.rightMouseUp))
+        #expect(terminal.allowMouseReporting)
+        terminal.otherMouseDown(with: try event(.otherMouseDown))
+        #expect(!terminal.allowMouseReporting)
+        terminal.otherMouseUp(with: try event(.otherMouseUp))
+        #expect(terminal.allowMouseReporting)
+        // A right click during a left drag leaves the drag in the pane.
+        terminal.mouseDown(with: try event(.leftMouseDown))
+        terminal.rightMouseDown(with: try event(.rightMouseDown))
+        terminal.rightMouseUp(with: try event(.rightMouseUp))
+        #expect(!terminal.allowMouseReporting)
+        terminal.mouseUp(with: try event(.leftMouseUp))
+        #expect(terminal.allowMouseReporting)
+        // A release that never comes (a modal session mid-drag): moving to another window starts over.
+        terminal.mouseDown(with: try event(.leftMouseDown))
+        #expect(!terminal.allowMouseReporting)
+        window.contentView = nil
+        #expect(terminal.allowMouseReporting)
+    }
+
+    /// A client that ends by itself, or never runs, is reported once: `/usr/bin/true` as tmux exits at once, a missing
+    /// tmux makes `env` exit with 127 (SwiftTerm reports a failed `exec` as an end), and a failed fork comes through
+    /// `processFailedToStart`.
+    @Test(arguments: ["/usr/bin/true", "/nonexistent/workdeck-test/tmux"])
+    func aClientThatEndsSaysSo(tmux: String) async {
+        let terminal = ControlRoomTerminal()
+        var ends = 0
+        terminal.onProcessEnd = { ends += 1 }
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        terminal.attach(ControlRoomPaneClient.command(tmux: URL(filePath: tmux), session: "pane-test"),
+                        environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+        let ended = await ControlRoomHosting.poll { ends > 0 }
+        #expect(ended, "onProcessEnd did not fire within 5 s")
+        await ControlRoomHosting.poll(timeout: .milliseconds(200)) { ends > 1 }
+        #expect(ends == 1)
+    }
+
+    @Test func aClientThatFailsToStartSaysSo() {
+        let terminal = ControlRoomTerminal()
+        var ends = 0
+        terminal.onProcessEnd = { ends += 1 }
+        terminal.processFailedToStart(terminal.process, error: .forkFailed(EAGAIN))
+        #expect(ends == 1)
     }
 
     /// `focusRequested` gives the pane the keyboard once, after SwiftUI's update, and the pane says so; a request that
@@ -100,6 +149,31 @@ struct ControlRoomTerminalTests {
         await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
         #expect(!(window.firstResponder is ControlRoomTerminal))
         #expect(model.focus == [true, false])
+    }
+
+    /// A request the window refuses still ends, with `false`, so whoever asked is not left waiting.
+    @Test func aRefusedFocusRequestStillEnds() async {
+        let model = PaneModel()
+        model.focusRequested = true
+        let host = NSHostingView(rootView: PaneHost(model: model, tmux: URL(filePath: "/usr/bin/true"), socketName: "workdeck"))
+        let window = RefusingWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: 640, height: 360), styleMask: [.titled],
+            backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        let answered = await ControlRoomHosting.poll { model.focus == [false] }
+        #expect(answered, "the refused request was not answered within 5 s")
+        #expect(!(window.firstResponder is ControlRoomTerminal))
+    }
+
+    /// Gives the keyboard to no pane.
+    private final class RefusingWindow: NSWindow {
+        override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+            responder is ControlRoomTerminal ? false : super.makeFirstResponder(responder)
+        }
     }
 
     /// An offscreen window that can take the keyboard, with `view` as its content.
@@ -125,7 +199,7 @@ struct ControlRoomTerminalTests {
 /// What the hosted pane shows and what it said.
 @MainActor
 @Observable
-final class PaneModel {
+private final class PaneModel {
     var isShown = true
     var focusRequested = false
     /// Changes nothing the pane shows: a new value only redraws it.
@@ -135,7 +209,7 @@ final class PaneModel {
 }
 
 /// A pane's terminal in SwiftUI, there while `model.isShown`.
-struct PaneHost: View {
+private struct PaneHost: View {
     let model: PaneModel
     let tmux: URL
     let socketName: String
