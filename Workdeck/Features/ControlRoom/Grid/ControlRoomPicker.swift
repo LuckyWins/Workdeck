@@ -83,7 +83,7 @@ nonisolated enum ControlRoomPicker {
             let row = ControlRoomPickerRow(
                 id: name,
                 project: chat.chat.project,
-                title: chat.title ?? ControlRoomText.pickerNewChat,
+                title: chat.isBlank ? ControlRoomText.pickerNewChat : (chat.title ?? ControlRoomText.pickerNewChat),
                 state: state(of: chat, call: call, now: now),
                 slot: grid.slot(of: name)
             )

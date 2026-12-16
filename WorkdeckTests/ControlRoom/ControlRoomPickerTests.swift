@@ -13,13 +13,13 @@ struct ControlRoomPickerTests {
 
     private func chat(
         _ name: String, project: String = "Workdeck", title: String? = "A title", status: SessionStatus = .idle,
-        since: TimeInterval = -60, active: TimeInterval = -60
+        since: TimeInterval = -60, active: TimeInterval = -60, blank: Bool? = nil
     ) -> ControlRoomTmuxChat {
         ControlRoomTmuxChat(
             sessionName: name,
             chat: FeedChat(sessionID: "id-\(name)", agent: .claudeCode, project: project, account: nil),
             title: title, status: status, since: now.addingTimeInterval(since),
-            lastActivity: now.addingTimeInterval(active), isBlank: title == nil
+            lastActivity: now.addingTimeInterval(active), isBlank: blank ?? (title == nil)
         )
     }
 
@@ -107,6 +107,19 @@ struct ControlRoomPickerTests {
 
     @Test func aBlankChatIsANewChat() {
         #expect(sections([chat("a", title: nil)]).first?.1.first?.title == "new chat")
+    }
+
+    @Test func aBlankChatWithATitleIsStillANewChat() {
+        #expect(sections([chat("a", title: "Leftover", blank: true)]).first?.1.first?.title == "new chat")
+    }
+
+    @Test func theBoundariesOfFinishedAndIdle() {
+        #expect(text(chat("x", active: 0)) == "✓ finished")
+        #expect(text(chat("x", active: -600)) == "✓ finished")
+        #expect(text(chat("x", active: -601)) == "idle 10 min")
+        #expect(text(chat("x", active: -59 * 60)) == "idle 59 min")
+        #expect(text(chat("x", active: -60 * 60)) == "idle 1 h")
+        #expect(text(chat("x", active: -24 * 3600)) == "idle 1 d")
     }
 
     @Test func rowsSortByLastActivityNewestFirst() {
