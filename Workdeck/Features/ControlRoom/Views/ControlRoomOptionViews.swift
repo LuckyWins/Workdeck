@@ -23,6 +23,8 @@ struct ControlRoomOptionCapsules: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            // A hint below a capsule goes over what was typed and the note.
+            .modifier(ControlRoomRaisedForHint())
             if let typed = question.typed {
                 ControlRoomAnswerCapsule(symbol: "pencil", text: typed)
             }
@@ -35,14 +37,16 @@ struct ControlRoomOptionCapsules: View {
 
 /// "1 · Postgres" in a capsule, read by VoiceOver with its description; chosen, orange with a check. While the pointer
 /// rests on it, its description shows at once in a small bubble above it (the user, 2026-12-16: a help tag comes too
-/// late to be seen). Above, not below: a waiting question is mostly the feed's last message, and the feed's bottom edge
-/// would cut a bubble under it, while what lies above was drawn before and stays under the bubble.
+/// late to be seen). Above: a waiting question is mostly the feed's last message, and the feed's bottom edge would cut
+/// a bubble under it, while what lies above was drawn before and stays under the bubble. Below only where the feed's
+/// header would cover it above, and moved left where the feed's trailing edge would cut it (`ControlRoomHintPlacement`).
 struct ControlRoomOptionCapsule: View {
     let option: NeedsYouOption
     let answered: Bool
 
     @State private var isHovering: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlRoomFeedTopInset) private var feedTopInset
 
     init(option: NeedsYouOption, answered: Bool, showsHint: Bool = false) {
         self.option = option
@@ -79,20 +83,26 @@ struct ControlRoomOptionCapsule: View {
         }
         .overlay(alignment: .topLeading) {
             if isHovering, let detail = option.shownDetail {
-                // A point on the capsule's top edge, and the hint standing on it.
-                Color.clear
-                    .frame(width: 0, height: 0)
-                    .overlay(alignment: .bottomLeading) {
-                        ControlRoomOptionHint(text: detail)
-                            .padding(.bottom, 6)
-                    }
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                // Laid out on the capsule's top leading corner, the hint is moved where it shows as it is drawn: an
+                // offset, which lays nothing out again, and follows the feed's scrolling without a state.
+                GeometryReader { capsule in
+                    let capsuleHeight = capsule.size.height
+                    let topInset = feedTopInset
+                    ControlRoomOptionHint(text: detail)
+                        .visualEffect { content, hint in
+                            content.offset(ControlRoomHintPlacement.offset(
+                                hint: hint.size, scrollView: hint.bounds(of: .scrollView), capsuleHeight: capsuleHeight, topInset: topInset
+                            ))
+                        }
+                }
+                .transition(.opacity)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
             }
         }
         // Over the capsules after it in its row and the rows below it.
         .zIndex(isHovering ? 1 : 0)
+        .preference(key: ControlRoomHintShows.self, value: isHovering && option.shownDetail != nil)
         .onHover { hovering in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) {
                 isHovering = hovering
@@ -106,6 +116,54 @@ struct ControlRoomOptionCapsule: View {
         if option.isChosen { return ControlRoomTint.orange.textStyle }
         return answered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
+}
+
+/// Where an option's hint shows (spec §12.4), as an offset from its capsule's top leading corner, where it is laid out:
+/// above the capsule, or below it when the feed's header would cover it above; shifted left so it ends `margin` inside
+/// the scroll view's trailing edge, though never past its leading edge less `margin`. Outside a scroll view, above as
+/// laid out; outside the feed (no `topInset`), never below. Pure.
+nonisolated enum ControlRoomHintPlacement {
+    /// Between the hint and its capsule.
+    static let gap: CGFloat = 6
+    /// Between the hint and the scroll view's edges.
+    static let margin: CGFloat = 8
+
+    /// `hint`: its size; `scrollView`: the scroll view's visible bounds in the hint's own coordinates, as laid out;
+    /// `topInset`: how far the feed's header covers the scroll view's top.
+    static func offset(hint: CGSize, scrollView: CGRect?, capsuleHeight: CGFloat, topInset: CGFloat?) -> CGSize {
+        let above = -(hint.height + gap)
+        guard let scrollView else { return CGSize(width: 0, height: above) }
+        let x = max(min(0, scrollView.maxX - margin - hint.width), scrollView.minX + margin)
+        guard let topInset, above < scrollView.minY + topInset else { return CGSize(width: x, height: above) }
+        return CGSize(width: x, height: capsuleHeight + gap)
+    }
+}
+
+/// An option's hint shows in the view: what it is drawn in goes over what follows it, so a hint below its capsule is
+/// not drawn under the next message or capsules.
+nonisolated struct ControlRoomHintShows: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
+/// Draws the view over its siblings after it while an option's hint in it shows (`ControlRoomHintShows`).
+struct ControlRoomRaisedForHint: ViewModifier {
+    @State private var isRaised = false
+
+    func body(content: Content) -> some View {
+        content
+            .onPreferenceChange(ControlRoomHintShows.self) { isRaised = $0 }
+            .zIndex(isRaised ? 1 : 0)
+    }
+}
+
+extension EnvironmentValues {
+    /// How far the feed's header covers its scroll view's top (the scroll view's top content inset), set by the feed:
+    /// an option's hint that would lie under it shows below its capsule. `nil` outside the feed.
+    @Entry var controlRoomFeedTopInset: CGFloat? = nil
 }
 
 /// An option's description as a hint: a small bubble no wider than `maxWidth`, as wide as its text otherwise, whatever

@@ -710,6 +710,8 @@ struct ControlRoomNeedsYou: View {
                     ControlRoomOptionCapsules(question: question, answered: answered)
                         // The next question's bubble stands a little apart from these capsules.
                         .padding(.bottom, index < questions.count - 1 ? 4 : 0)
+                        // A hint below a capsule goes over the next question.
+                        .modifier(ControlRoomRaisedForHint())
                 }
             }
         }

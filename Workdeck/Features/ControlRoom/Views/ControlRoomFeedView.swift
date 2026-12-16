@@ -356,6 +356,8 @@ struct ControlRoomFeedView: View {
     @State private var fits = false
     /// The feed does not follow its bottom (the user scrolled up): copied from the following when it changes.
     @State private var isAway = false
+    /// The header's height over the scroll view's top (its top content inset).
+    @State private var topInset: CGFloat = 0
     @State private var arrivals = ControlRoomFeedArrivals()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -420,6 +422,8 @@ struct ControlRoomFeedView: View {
                         arrivals.state.played(row.id)
                     })
                         .padding(.top, ControlRoomFeedRow.spacing(after: index > 0 ? rows[index - 1] : nil, before: row))
+                        // An option's hint below its capsule goes over the rows after it.
+                        .modifier(ControlRoomRaisedForHint())
                 }
                 if let working {
                     // Shown with the feed it is simply there; once a chat sets to work it rises in.
@@ -433,6 +437,7 @@ struct ControlRoomFeedView: View {
             .padding(.vertical, 14)
             // The same feed's hold each pass, so the rows that read it do not run again on every refresh.
             .environment(\.controlRoomHold, ControlRoomHold(owner: ObjectIdentifier(arrivals)) { hold(rising: $0) })
+            .environment(\.controlRoomFeedTopInset, topInset)
         }
         // A long feed opens on its newest; a short one starts at the top, like a page.
         .defaultScrollAnchor(.top, for: .alignment)
@@ -460,6 +465,10 @@ struct ControlRoomFeedView: View {
                     position.scrollTo(edge: .bottom)
                 }
             }
+        }
+        // The header's height over the scroll view's top, for the options' hints; copied only when it changes.
+        .onScrollGeometryChange(for: CGFloat.self) { $0.contentInsets.top } action: { _, top in
+            topInset = top
         }
         .onScrollPhaseChange { _, phase in
             let scroll = scrollStorage()

@@ -443,6 +443,31 @@ struct ControlRoomViewsTests {
         #expect(!follow.isFollowing)
     }
 
+    @Test func anOptionsHintStaysInsideTheFeed() {
+        let hint = CGSize(width: 200, height: 40)
+        /// The scroll view's visible bounds in the hint's coordinates, for a capsule at `x`, `y` in a view `width` wide.
+        func scrollView(capsuleAt x: CGFloat, _ y: CGFloat, width: CGFloat = 600, height: CGFloat = 500) -> CGRect {
+            CGRect(x: -x, y: -y, width: width, height: height)
+        }
+        func offset(_ bounds: CGRect?, topInset: CGFloat? = 50) -> CGSize {
+            ControlRoomHintPlacement.offset(hint: hint, scrollView: bounds, capsuleHeight: 22, topInset: topInset)
+        }
+        let above = -(hint.height + ControlRoomHintPlacement.gap)
+        let below = 22 + ControlRoomHintPlacement.gap
+        // Room on every side: above the capsule, from its leading edge.
+        #expect(offset(scrollView(capsuleAt: 100, 300)) == CGSize(width: 0, height: above))
+        // Near the trailing edge: moved left, to end 8 points inside it.
+        #expect(offset(scrollView(capsuleAt: 500, 300)) == CGSize(width: 600 - 8 - 200 - 500, height: above))
+        // A view narrower than the hint: from 8 points inside the leading edge, whatever the trailing edge cuts.
+        #expect(offset(scrollView(capsuleAt: 30, 300, width: 150)) == CGSize(width: 8 - 30, height: above))
+        // Above, it would lie under the header: below the capsule.
+        #expect(offset(scrollView(capsuleAt: 100, 80)) == CGSize(width: 0, height: below))
+        #expect(offset(scrollView(capsuleAt: 100, 50 + 40 + 6)) == CGSize(width: 0, height: above))
+        // Outside the feed it stays above; outside a scroll view as laid out.
+        #expect(offset(scrollView(capsuleAt: 100, 10), topInset: nil) == CGSize(width: 0, height: above))
+        #expect(offset(nil) == CGSize(width: 0, height: above))
+    }
+
     @Test func theSameFeedsHoldIsEqual() {
         let feed = ControlRoomFeedArrivals()
         let other = ControlRoomFeedArrivals()
