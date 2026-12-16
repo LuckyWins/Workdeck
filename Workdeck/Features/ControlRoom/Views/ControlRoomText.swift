@@ -158,6 +158,11 @@ nonisolated enum ControlRoomText {
         "\(count) steps"
     }
 
+    /// What VoiceOver reads as a steps group's state: "expanded" or "collapsed".
+    static func expansion(_ isExpanded: Bool) -> String {
+        isExpanded ? "expanded" : "collapsed"
+    }
+
     /// The capsule over the feed's bottom while messages came below a feed scrolled up (spec §12.8): "↓ 3 new".
     static func newBelow(_ count: Int) -> String {
         "↓ \(count) new"
@@ -337,11 +342,11 @@ nonisolated struct NeedsYouQuestion: Equatable, Sendable, CustomStringConvertibl
 }
 
 /// An option as a capsule under its question, numbered from 1 as the terminal numbers them. Its description is the
-/// capsule's help tag, not a line. Display only, as `NeedsYouLine`.
+/// capsule's help tag, not a line, and part of what VoiceOver reads for it. Display only, as `NeedsYouLine`.
 nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let number: Int
     let label: String
-    /// The option's description, shown as the capsule's help tag and read as its hint.
+    /// The option's description, shown as the capsule's help tag and read with its label.
     let detail: String?
 
     /// "1 · Postgres".
@@ -349,9 +354,10 @@ nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible,
         "\(number) · \(label)"
     }
 
-    /// What VoiceOver reads: "Option 1, Postgres".
+    /// What VoiceOver reads, the description included: "Option 1, Postgres, The production database". A label, not a
+    /// hint, so it stays when the message reads as one element.
     var spoken: String {
-        "Option \(number), \(label)"
+        ["Option \(number)", label, help].compactMap(\.self).joined(separator: ", ")
     }
 
     /// The help tag: the description, `nil` when there is none.

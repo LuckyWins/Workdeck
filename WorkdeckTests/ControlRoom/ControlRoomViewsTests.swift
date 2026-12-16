@@ -176,6 +176,11 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomEventRow.step(step("Explore the limiter", .subagent), calendar: utc).symbol == "person.2")
     }
 
+    @Test func aStepsGroupTellsVoiceOverWhetherItIsOpen() {
+        #expect(ControlRoomText.expansion(true) == "expanded")
+        #expect(ControlRoomText.expansion(false) == "collapsed")
+    }
+
     @Test func systemLinesAreEventRows() {
         func row(_ line: FeedSystemLine, place: ControlRoomPlace? = nil) -> ControlRoomEventRow {
             ControlRoomEventRow.system(line, at: fixedNow.addingTimeInterval(-60), place: place, calendar: utc)
@@ -640,12 +645,15 @@ struct ControlRoomViewsTests {
         // Each question is a short paragraph of its own text: its header is left out.
         #expect(first.text == "Which database should the migration target?")
         #expect(second.text == "Which checks should run after it?")
-        // Its options are capsules, "1 · label"; a description is only the capsule's help tag and VoiceOver hint.
+        // Its options are capsules, "1 · label"; a description is only the capsule's help tag and part of what
+        // VoiceOver reads for it: a label, which the message's combined element keeps (a hint would be lost there).
         #expect(first.options.map(\.capsule) == ["1 · Postgres", "2 · SQLite"])
         #expect(second.options.map(\.capsule) == ["1 · Lint", "2 · Tests"])
         #expect(first.options.map(\.help) == ["The production database.", nil])
         #expect(second.options.map(\.help) == ["SwiftLint on the changed files.", nil])
-        #expect(first.options.map(\.spoken) == ["Option 1, Postgres", "Option 2, SQLite"])
+        #expect(first.options.map(\.spoken) == ["Option 1, Postgres, The production database.", "Option 2, SQLite"])
+        // A blank description reads as none.
+        #expect(second.options.map(\.spoken) == ["Option 1, Lint, SwiftLint on the changed files.", "Option 2, Tests"])
         // "Choose any" follows the capsules of a question that takes several, and no other.
         #expect(first.caption == nil)
         #expect(second.caption == "Choose any")

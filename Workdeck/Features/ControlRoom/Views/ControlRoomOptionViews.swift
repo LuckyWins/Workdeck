@@ -21,7 +21,8 @@ struct ControlRoomOptionCapsules: View {
     }
 }
 
-/// "1 · Postgres" in a capsule; the option's description is its help tag and its VoiceOver hint.
+/// "1 · Postgres" in a capsule; the option's description is its help tag and part of its VoiceOver label, which the
+/// message's combined element keeps.
 struct ControlRoomOptionCapsule: View {
     let option: NeedsYouOption
     let answered: Bool
@@ -46,12 +47,11 @@ struct ControlRoomOptionCapsule: View {
 }
 
 private extension View {
-    /// The help tag and VoiceOver hint, when there is a text for them.
+    /// The help tag, when there is a text for it.
     @ViewBuilder
     func helpTag(_ text: String?) -> some View {
         if let text {
             help(text)
-                .accessibilityHint(text)
         } else {
             self
         }

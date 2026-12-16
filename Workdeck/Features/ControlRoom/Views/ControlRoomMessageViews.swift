@@ -554,6 +554,7 @@ struct ControlRoomStepsRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(ControlRoomText.expansion(isExpanded))
                 .accessibilityHint(isExpanded ? "Hides the steps" : "Shows the steps")
                 if isExpanded {
                     ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
