@@ -17,9 +17,9 @@ struct WorkdeckApp: App {
         }
 
         Window(ControlRoomText.title, id: ControlRoomWindow.id) {
-            ControlRoomWindow(controller: appDelegate.controlRoom)
+            ControlRoomWindow(controller: appDelegate.controlRoom, grid: appDelegate.controlRoomGrid)
         }
-        .defaultSize(width: 1000, height: 680)
+        .defaultSize(width: 1400, height: 900)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
 

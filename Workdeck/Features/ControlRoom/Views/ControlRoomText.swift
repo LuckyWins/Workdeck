@@ -30,6 +30,49 @@ nonisolated enum ControlRoomText {
     /// A terminal pane's context menu, with the system's own titles.
     static let copy = "Copy"
     static let paste = "Paste"
+    /// The terminal grid (part 2 spec §4, §5, §11).
+    static let terminals = "Terminals"
+    static let paneEmpty = "Empty"
+    static let showAChat = "Show a chat…"
+    /// In a pane's header, where its chat's state was, once its session ended.
+    static let paneEnded = "ended"
+    static let paneDetached = "Detached — click to attach again"
+    /// An empty pane's text while no chat runs in Workdeck's tmux.
+    static let startInTmux = "Start chats in Workdeck's tmux: Settings → Run Terminal chats in tmux"
+    static let zoom = "Zoom"
+    static let unzoom = "Show All Panes"
+
+    /// The grid's header: "2 of 5 on screen".
+    static func onScreen(_ count: Int, of total: Int) -> String {
+        "\(count) of \(total) on screen"
+    }
+
+    /// After the header's count, in orange, when chats off screen wait for you: "· +1 waiting off screen".
+    static func waitingOffScreen(_ count: Int) -> String? {
+        count > 0 ? "· +\(count) waiting off screen" : nil
+    }
+
+    /// The window's shortcuts under the grid (2A), the panes' keys as many as the layout has.
+    static func shortcuts(for layout: ControlRoomGridLayout) -> [ControlRoomShortcut] {
+        [
+            ControlRoomShortcut(keys: "⌥1–\(layout.slotCount)", action: "focus a pane"),
+            ControlRoomShortcut(keys: "⌥Z", action: "zoom"),
+            ControlRoomShortcut(keys: "⌥N", action: "next that needs you"),
+            ControlRoomShortcut(keys: "⌘0", action: "chat list"),
+        ]
+    }
+
+    /// "⌥1–4 focus a pane · ⌥Z zoom · ⌥N next that needs you · ⌘0 chat list".
+    static func shortcutsLine(for layout: ControlRoomGridLayout) -> String {
+        shortcuts(for: layout).map(\.text).joined(separator: " · ")
+    }
+
+    /// A working pane's state with how long (2A): "working" in its first minute, then "working 22 min", "working 2 h".
+    static func paneWorking(since: Date, now: Date) -> String {
+        let minutes = Int(max(0, now.timeIntervalSince(since)) / 60)
+        if minutes < 1 { return "working" }
+        return minutes < 60 ? "working \(minutes) min" : "working \(minutes / 60) h"
+    }
 
     /// Lines of an agent's words shown before "Show more".
     static let collapsedLines = 6
@@ -393,5 +436,16 @@ nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible,
 
     var customMirror: Mirror {
         Mirror(self, children: [])
+    }
+}
+
+/// One of the window's shortcuts under the grid: its keys, drawn monospaced, and what they do.
+nonisolated struct ControlRoomShortcut: Equatable, Sendable {
+    let keys: String
+    let action: String
+
+    /// "⌥Z zoom".
+    var text: String {
+        "\(keys) \(action)"
     }
 }

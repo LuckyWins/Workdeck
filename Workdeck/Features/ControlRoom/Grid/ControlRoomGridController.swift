@@ -70,8 +70,18 @@ final class ControlRoomGridController {
 
     func place(_ session: String, in slot: Int) {
         let before = grid
+        let from = grid.slot(of: session)
         grid.place(session, in: slot)
         guard grid != before else { return }
+        // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
+        // moves the blue border along.
+        if let from, let keyboard = keyboardSlot {
+            if keyboard == from {
+                keyboardSlot = slot
+            } else if keyboard == slot {
+                keyboardSlot = from
+            }
+        }
         save()
     }
 
@@ -101,6 +111,14 @@ final class ControlRoomGridController {
         }
     }
 
+    /// A pane's ⤢: zooms that pane, or leaves the zoom. The pane also takes the keyboard, so typing never goes to a
+    /// pane the zoom hides.
+    func toggleZoom(of slot: Int) {
+        guard grid.visibleSlots.contains(slot) else { return }
+        focus(slot)
+        zoomedSlot = zoomedSlot == nil ? slot : nil
+    }
+
     // MARK: Needs you
 
     /// ⌥N (spec §8): the next pane after the keyboard's that waits for you, wrapping. With none on screen but a chat
@@ -108,7 +126,8 @@ final class ControlRoomGridController {
     func nextNeedingYou() {
         let count = grid.layout.slotCount
         let start = keyboardSlot ?? -1
-        // The last offset wraps to the keyboard's own pane: when it is the only one waiting, it keeps the focus.
+        // The last offset wraps to where the walk started: the keyboard's own pane, which keeps the focus when it is the
+        // only one waiting, or the last slot when no pane has the keyboard.
         for offset in 1...count {
             let slot = ((start + offset) % count + count) % count
             guard let name = grid.session(in: slot), controlRoom.tmuxChats[name]?.status == .waiting else { continue }

@@ -278,6 +278,12 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         startWhenSized()
     }
 
+    /// Out of the key view loop, so neither a window that opens nor Tab hands a pane the keyboard: keys reach a pane
+    /// only after a click in it or a focus request (terminals spec §8), which make it first responder directly.
+    override var canBecomeKeyView: Bool {
+        false
+    }
+
     /// SwiftTerm sets it on becoming and resigning first responder and on moving to or from a window.
     override var hasFocus: Bool {
         get { super.hasFocus }

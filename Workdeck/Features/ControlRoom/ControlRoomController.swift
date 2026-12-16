@@ -187,6 +187,11 @@ final class ControlRoomController {
         return preview?.isEmpty == false ? preview : nil
     }
 
+    /// tmux is installed: the grid shows panes only then (terminals spec §10). Looked up on every read, so not observed.
+    var tmuxIsAvailable: Bool {
+        tmux.isAvailable
+    }
+
     /// The controller's now: what the list's times count from.
     func now() -> Date {
         clock()

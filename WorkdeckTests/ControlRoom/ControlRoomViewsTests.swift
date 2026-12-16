@@ -1667,7 +1667,7 @@ struct ControlRoomViewsTests {
         let empty = ControlRoomFixture()
         let emptyController = empty.makeController()
         var checkedEmpty = false
-        let emptyImage = try await ControlRoomHosting.draw(ControlRoomWindow(controller: emptyController), until: { emptyController.isOpen }) {
+        let emptyImage = try await ControlRoomHosting.draw(ControlRoomWindow(controller: emptyController, grid: empty.makeGrid(for: emptyController)), until: { emptyController.isOpen }) {
             // The window opened the controller's showing itself.
             #expect(emptyController.isOpen, "the window did not open the controller within 5 s")
             await emptyController.settle()
@@ -1682,7 +1682,7 @@ struct ControlRoomViewsTests {
         await full.fill()
         let controller = full.makeController()
         var checkedFull = false
-        let image = try await ControlRoomHosting.draw(ControlRoomWindow(controller: controller), until: { controller.isOpen }) {
+        let image = try await ControlRoomHosting.draw(ControlRoomWindow(controller: controller, grid: full.makeGrid(for: controller)), until: { controller.isOpen }) {
             #expect(controller.isOpen, "the window did not open the controller within 5 s")
             await controller.settle()
             #expect(controller.live.map(\.id) == ["review", "cx1", "migrate"])
@@ -1719,22 +1719,37 @@ struct ControlRoomViewsTests {
     func renderTheWindowForALook() async throws {
         let folder = try #require(ControlRoomHosting.renderFolder)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let size = CGSize(width: 1000, height: 680)
+        let size = CGSize(width: 1400, height: 900)
+        let panes = try ControlRoomPaneScreens.client()
         for dark in [false, true] {
             let suffix = dark ? "dark" : "light"
             let fixture = ControlRoomFixture()
             await fixture.fill()
             await fixture.addWebsite()
+            // Every live chat runs in Workdeck's tmux; Codex's client ends at once (detached), hero waits off screen.
+            fixture.tmux.names = ["review": "review", "migrate": "migrate", "cx1": "cx1", "hero": "hero"]
             let controller = fixture.makeController()
+            let grid = fixture.makeGrid(for: controller)
+            grid.place("review", in: 0)
+            grid.place("migrate", in: 1)
+            grid.place("cx1", in: 2)
             // A limit alert for Everyone, as the notch noted it.
             let window5h = UsageWindow(kind: .fiveHour, usedPercent: 82, resetsAt: fixture.now.addingTimeInterval(2 * 3600))
             controller.noteAlert(.threshold(window5h, threshold: 80), at: fixture.now.addingTimeInterval(-11 * 60))
             // The window opens the controller as it appears and closes it with the window.
-            func window(_ name: String, _ filter: FeedFilter, _ state: ControlRoomWindowState = ControlRoomWindowState()) async throws {
+            func window(
+                _ name: String, _ filter: FeedFilter, _ state: ControlRoomWindowState = ControlRoomWindowState(),
+                size: CGSize = size, update: () async -> Void = {}
+            ) async throws {
                 controller.filter = filter
-                let view = ControlRoomWindow(controller: controller, initialState: state)
+                let view = ControlRoomWindow(controller: controller, grid: grid, initialState: state)
+                    .environment(\.controlRoomPaneTmux, panes)
                 try await ControlRoomHosting.render(view, size: size, dark: dark, to: folder.appending(path: "\(name)-\(suffix).png")) {
                     await controller.settle()
+                    // Pane 1 has the keyboard.
+                    grid.focus(0)
+                    await ControlRoomHosting.poll { grid.keyboardSlot == 0 }
+                    await update()
                 }
             }
             try await window("everyone", FeedFilter(chat: nil, needsYouOnly: false))
@@ -1742,6 +1757,23 @@ struct ControlRoomViewsTests {
             try await window("needs-you", FeedFilter(chat: nil, needsYouOnly: true))
             try await window("review", FeedFilter(chat: "review", needsYouOnly: false))
             try await window("rail", FeedFilter(chat: nil, needsYouOnly: false), ControlRoomWindowState(isRail: true))
+            // The grid's other layouts, a zoomed pane, and a window narrow enough for the rail.
+            grid.setLayout(.oneAndTwo)
+            try await window("grid-one-and-two", FeedFilter(chat: nil, needsYouOnly: false))
+            grid.setLayout(.threeByTwo)
+            try await window("grid-three-by-two", FeedFilter(chat: nil, needsYouOnly: false))
+            grid.setLayout(.twoByTwo)
+            try await window("zoomed", FeedFilter(chat: nil, needsYouOnly: false)) {
+                grid.toggleZoom()
+            }
+            try await window("narrow", FeedFilter(chat: nil, needsYouOnly: false), size: CGSize(width: 1100, height: 760))
+            // Review's chat ends while it shows: its pane keeps the last screen, dimmed, "ended".
+            try await window("ended", FeedFilter(chat: nil, needsYouOnly: false)) {
+                fixture.lists.claude.removeAll { $0.id == "review" }
+                fixture.tmux.names["review"] = nil
+                controller.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "review")], from: .claudeCode)
+                await controller.settle()
+            }
             // The list alone: drawn in the window, the sidebar's glass leaves it blank.
             controller.filter = FeedFilter(chat: nil, needsYouOnly: false)
             controller.isOpen = true
@@ -1810,15 +1842,77 @@ struct ControlRoomViewsTests {
             let frames = ControlRoomMotionFrames()
             let framesHeight = await ControlRoomHosting.fittingHeight(frames, width: 640, timeout: .seconds(1)) { _ in false }
             try await ControlRoomHosting.render(frames, size: CGSize(width: 640, height: framesHeight), dark: dark, to: folder.appending(path: "motion-\(suffix).png"))
-            let emptyController = ControlRoomFixture().makeController()
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController), size: CGSize(width: 820, height: 520), dark: dark, to: folder.appending(path: "empty-\(suffix).png")) {
+            let emptyFixture = ControlRoomFixture()
+            let emptyController = emptyFixture.makeController()
+            let emptyGrid = emptyFixture.makeGrid(for: emptyController)
+            try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController, grid: emptyGrid), size: size, dark: dark, to: folder.appending(path: "empty-\(suffix).png")) {
                 await emptyController.settle()
             }
             emptyController.filter.needsYouOnly = true
-            try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController), size: CGSize(width: 820, height: 520), dark: dark, to: folder.appending(path: "nothing-waiting-\(suffix).png")) {
+            try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController, grid: emptyGrid), size: size, dark: dark, to: folder.appending(path: "nothing-waiting-\(suffix).png")) {
+                await emptyController.settle()
+            }
+            // No tmux installed: the grid says what it needs.
+            emptyFixture.tmux.isAvailable = false
+            emptyController.filter.needsYouOnly = false
+            try await ControlRoomHosting.render(ControlRoomWindow(controller: emptyController, grid: emptyGrid), size: size, dark: dark, to: folder.appending(path: "no-tmux-\(suffix).png")) {
                 await emptyController.settle()
             }
         }
+    }
+}
+
+/// Made-up terminal screens for a look at the grid, with no tmux: a script in a temporary folder stands for tmux, prints
+/// a screen like the agent's for the session named last in its arguments and stays; Codex's `cx1` ends at once, so its
+/// pane shows "Detached" over the screen.
+enum ControlRoomPaneScreens {
+    static func client() throws -> ControlRoomPaneTmux {
+        let script = makeTemporaryDirectory().appending(path: "tmux")
+        let review = [
+            "\u{1B}[32m●\u{1B}[0m Update(ReviewScreen.swift)",
+            "  ⎿  Updated with 42 additions and 3 removals",
+            "",
+            "\u{1B}[32m●\u{1B}[0m Bash(Run targeted tests)",
+            "  ⎿  Test run with 61 tests in 4 suites passed",
+            "",
+            "\u{1B}[38;5;209m✻\u{1B}[0m Wiring the review into the settings screen… \u{1B}[2m(esc to interrupt)\u{1B}[0m",
+        ]
+        let migrate = [
+            "\u{1B}[38;5;214m╭───────────────────────────────────────╮",
+            "│\u{1B}[0m \u{1B}[1mBash command\u{1B}[0m                          \u{1B}[38;5;214m│",
+            "│\u{1B}[0m   npm run migrate                     \u{1B}[38;5;214m│",
+            "│\u{1B}[0m   \u{1B}[2mRun database migration\u{1B}[0m              \u{1B}[38;5;214m│",
+            "│\u{1B}[0m                                       \u{1B}[38;5;214m│",
+            "│\u{1B}[0m Do you want to proceed?               \u{1B}[38;5;214m│",
+            "│\u{1B}[0m \u{1B}[36m❯ 1. Yes\u{1B}[0m                              \u{1B}[38;5;214m│",
+            "│\u{1B}[0m   2. Yes, and don't ask again         \u{1B}[38;5;214m│",
+            "│\u{1B}[0m   3. No                               \u{1B}[38;5;214m│",
+            "╰───────────────────────────────────────╯\u{1B}[0m",
+        ]
+        let codex = [
+            "• Edited NotchComposer.swift (\u{1B}[32m+5\u{1B}[0m \u{1B}[31m−5\u{1B}[0m)",
+            "",
+            "• Done: the composer no longer flashes twice when both agents alert at once.",
+            "",
+            "› ",
+        ]
+        func screen(_ lines: [String]) -> String {
+            lines.joined(separator: "\r\n").replacingOccurrences(of: "'", with: "'\\''")
+        }
+        let text = """
+        #!/bin/sh
+        for last; do :; done
+        case "${last#=}" in
+        review) printf '%s' '\(screen(review))' ;;
+        migrate) printf '%s' '\(screen(migrate))' ;;
+        cx1) printf '%s' '\(screen(codex))'; exit 0 ;;
+        esac
+        exec /bin/sleep 60
+
+        """
+        try text.write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        return ControlRoomPaneTmux(binary: { script }, socketName: "workdeck-test-none")
     }
 }
 
@@ -2006,6 +2100,13 @@ final class ControlRoomFixture {
 
     init() {
         now = Calendar.current.date(bySettingHour: 16, minute: 20, second: 0, of: fixedNow) ?? fixedNow
+    }
+
+    /// A grid controller for `controller` over test defaults, told of the window's showing as the app's is.
+    func makeGrid(for controller: ControlRoomController, defaults: UserDefaults = makeTestDefaults()) -> ControlRoomGridController {
+        let grid = ControlRoomGridController(controlRoom: controller, store: ControlRoomGridStore(defaults: defaults), bringForward: {})
+        controller.onOpenChange = { grid.windowOpenChanged($0) }
+        return grid
     }
 
     /// `activate` hears which chats Open brings forward, of either agent.
@@ -2267,6 +2368,7 @@ enum ControlRoomHosting {
         frameView.cacheDisplay(in: frameView.bounds, to: rep)
         if forALook {
             drawGlassContent(of: frameView, into: rep, appearance: shown.window.appearance)
+            drawTerminalBackgrounds(of: frameView, into: rep)
         }
         return rep
     }
@@ -2393,6 +2495,27 @@ enum ControlRoomHosting {
                 rect.fill()
                 drawn.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
             }
+        }
+    }
+
+    /// A pane's terminal paints its background as its layer's color, which `cacheDisplay` leaves out: painted behind
+    /// what was drawn there, so the text and whatever lies over the terminal stay on top.
+    private static func drawTerminalBackgrounds(of frameView: NSView, into rep: NSBitmapImageRep) {
+        func terminals(_ view: NSView) -> [ControlRoomTerminal] {
+            (view as? ControlRoomTerminal).map { [$0] } ?? view.subviews.flatMap(terminals)
+        }
+        guard let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        for terminal in terminals(frameView) {
+            guard let color = terminal.layer?.backgroundColor.flatMap(NSColor.init(cgColor:)) else { continue }
+            var rect = frameView.convert(terminal.bounds, from: terminal)
+            if frameView.isFlipped {
+                rect.origin.y = frameView.bounds.height - rect.maxY
+            }
+            color.setFill()
+            rect.fill(using: .destinationOver)
         }
     }
 
