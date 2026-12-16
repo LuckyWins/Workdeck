@@ -1201,10 +1201,17 @@ struct ControlRoomControllerTests {
     }
 
     @Test func aPaneFollowsItsSessionAcrossAClear() async {
-        lists.claude = [session("b", last: 30, blank: true)]
-        tmux.names = ["a": "s1", "b": "s1"]
+        lists.claude = [session("a", last: 10)]
+        tmux.names = ["a": "s1"]
         let controller = makeController()
         controller.isOpen = true
+        await controller.settle()
+        #expect(controller.tmuxChats["s1"]?.chat.sessionID == "a")
+
+        // /clear: the chat ends and a blank one takes its place in the same tmux session.
+        lists.claude = [session("b", last: 30, blank: true)]
+        tmux.names = ["b": "s1"]
+        controller.receive([event(.sessionStart, 30, session: "b")], from: .claudeCode)
         await controller.settle()
 
         #expect(controller.tmuxChats["s1"]?.chat.sessionID == "b")
@@ -1238,6 +1245,32 @@ struct ControlRoomControllerTests {
 
         #expect(controller.tmuxChats["s1"]?.chat.sessionID == "new")
         #expect(controller.tmuxChats["s1"]?.lastActivity == fixedNow.addingTimeInterval(20))
+    }
+
+    @Test func aTieInTimeIsBrokenBySessionID() {
+        let sessions = [session("x", last: 5), session("y", last: 5)]
+        for order in [sessions, sessions.reversed()] {
+            let chats = ControlRoomTmuxChat.bySession(Array(order), titles: [:]) { _ in "s1" }
+            #expect(chats["s1"]?.chat.sessionID == "y")
+        }
+    }
+
+    @Test func waitingCallIsTheCallAWaitingChatAsks() async {
+        lists.claude = [session("a", last: 3503, status: .waiting), session("idle", last: 3000)]
+        await source.scriptCall(asked("Which database?"), id: "a-ask")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.receive(question("a", at: 3500, id: "a-ask", project: "Workdeck"), from: .claudeCode)
+        await controller.settle()
+
+        guard case let .questions(questions)? = controller.waitingCall(for: "a") else {
+            Issue.record("no call read for a")
+            return
+        }
+        #expect(questions.first?.question == "Which database?")
+        #expect(controller.waitingCall(for: "idle") == nil)
+        #expect(controller.waitingCall(for: "gone") == nil)
     }
 
     @Test func hasReadTmuxStaysFalseWithoutTmux() async {
