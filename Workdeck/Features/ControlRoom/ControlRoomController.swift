@@ -42,7 +42,7 @@ final class ControlRoomController {
     private(set) var waitingRequests: [String: ControlRoomWaitingRequest] = [:]
     /// The chat that runs in each of Workdeck's tmux sessions now, by session name; blank chats included.
     private(set) var tmuxChats: [String: ControlRoomTmuxChat] = [:]
-    /// A tmux refresh has finished since the window opened (or there is no tmux to read).
+    /// A tmux refresh has finished since the window opened; stays `false` without tmux.
     private(set) var hasReadTmux = false
     /// Days the feed shows, today included.
     private(set) var shownDays = initialDays
@@ -470,10 +470,7 @@ final class ControlRoomController {
     }
 
     private func refreshTmux() {
-        guard tmux.isAvailable else {
-            hasReadTmux = true
-            return
-        }
+        guard tmux.isAvailable else { return }
         let showing = showing
         track { [weak self] in
             guard let self else { return }

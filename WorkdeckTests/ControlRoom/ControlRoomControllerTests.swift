@@ -1240,6 +1240,15 @@ struct ControlRoomControllerTests {
         #expect(controller.tmuxChats["s1"]?.lastActivity == fixedNow.addingTimeInterval(20))
     }
 
+    @Test func hasReadTmuxStaysFalseWithoutTmux() async {
+        tmux.isAvailable = false
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(!controller.hasReadTmux)
+        #expect(tmux.refreshes == 0)
+    }
+
     @Test func hasReadTmuxTurnsTrueAfterTheFirstRefreshAndFalseOnClose() async {
         let controller = makeController()
         #expect(!controller.hasReadTmux)
