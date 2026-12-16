@@ -1100,7 +1100,7 @@ struct ControlRoomViewsTests {
             .system(chat, .finished(duration: 40), at: missing.end),
             .system(chat, .interrupted, at: missing.end.addingTimeInterval(60)),
         ]
-        let rows = ControlRoomFeedRow.rows(items, everyone: false) { $0 == read }
+        let rows = ControlRoomFeedRow.rows(items, everyone: false, hasWords: { $0 == read }, isNotYours: { _ in false })
         #expect(rows == [
             .item(.day(fixedNow)),
             .words(chat, key: read, finished: 90),
@@ -1110,11 +1110,22 @@ struct ControlRoomViewsTests {
             .item(.system(chat, .interrupted, at: missing.end.addingTimeInterval(60))),
         ])
         // Everyone shows messages and the limit, interrupted and failed rows: a finished line no words took is left out.
-        #expect(ControlRoomFeedRow.rows(items, everyone: true) { $0 == read } == [
+        #expect(ControlRoomFeedRow.rows(items, everyone: true, hasWords: { $0 == read }, isNotYours: { _ in false }) == [
             .item(.day(fixedNow)),
             .words(chat, key: read, finished: 90),
             .item(.system(chat, .interrupted, at: missing.end.addingTimeInterval(60))),
         ])
+    }
+
+    @Test func aTurnYouDidNotStartShowsNoYou() {
+        let chat = FeedChat(sessionID: "a", agent: .claudeCode, project: "app", account: nil)
+        let key = TurnKey(sessionID: "a", end: fixedNow.addingTimeInterval(60))
+        let theirs = fixedNow.addingTimeInterval(5)
+        let items: [FeedItem] = [.you(chat, at: theirs), .words(chat, key: key), .system(chat, .finished(duration: 55), at: key.end)]
+        let rows = ControlRoomFeedRow.rows(items, everyone: false, hasWords: { $0 == key },
+                                           isNotYours: { $0 == PromptKey(sessionID: "a", at: theirs) })
+        #expect(rows == [.words(chat, key: key, finished: 55)])
+        #expect(ControlRoomFeedRow.rows(items, everyone: false, hasWords: { $0 == key }, isNotYours: { _ in false }).first == .item(.you(chat, at: theirs)))
     }
 
     // MARK: Motion
@@ -1820,7 +1831,7 @@ private struct ControlRoomFeedColumn: View {
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
         let showsChat = controller.filter.chat == nil
-        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat) { controller.words(for: $0) != nil }
+        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil }, isNotYours: controller.isNotYours)
         let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter { $0.status == .working }.map(\.id)))
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in

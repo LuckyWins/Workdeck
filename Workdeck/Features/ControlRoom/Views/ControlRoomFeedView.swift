@@ -15,11 +15,13 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     /// The feed's rows: words that were read take the finished line right after them (same chat) as their tag (spec
     /// §12.7); words not read leave their turn with its steps and system lines only (spec §6). Everyone shows messages
     /// and the limit, interrupted and failed rows, so a finished line no words took is left out there.
-    static func rows(_ items: [FeedItem], everyone: Bool, hasWords: (TurnKey) -> Bool) -> [ControlRoomFeedRow] {
+    static func rows(_ items: [FeedItem], everyone: Bool, hasWords: (TurnKey) -> Bool,
+                     isNotYours: (PromptKey) -> Bool) -> [ControlRoomFeedRow] {
         var rows: [ControlRoomFeedRow] = []
         var index = items.startIndex
         while index < items.endIndex {
             defer { index += 1 }
+            if case let .you(chat, at) = items[index], isNotYours(PromptKey(sessionID: chat.sessionID, at: at)) { continue }
             guard case let .words(chat, key) = items[index] else {
                 if everyone, case .system(_, .finished, _) = items[index] { continue }
                 rows.append(.item(items[index]))
@@ -402,7 +404,8 @@ struct ControlRoomFeedView: View {
 
     private func feed(chats: [String: ControlRoomChat]) -> some View {
         let showsChat = controller.filter.chat == nil
-        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat) { controller.words(for: $0) != nil }
+        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil },
+                                         isNotYours: controller.isNotYours)
         let working = ControlRoomWorking.shown(filter: controller.filter, live: controller.live)
         let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter { $0.status == .working }.map(\.id)))
         let arrivals = arrivals

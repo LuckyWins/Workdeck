@@ -36,6 +36,7 @@ actor FakeWordsSource: AgentWordsSource {
     private var titles: [String: String] = [:]
     private var scriptedPrompts: [Date: (words: AgentWords, fromAttempt: Int)] = [:]
     private var promptAttempts: [Date: Int] = [:]
+    private var notYours: Set<Date> = []
     private var scriptedCalls: [String: [(call: PendingCall, fromAttempt: Int)]] = [:]
     private var callAttempts: [String: Int] = [:]
 
@@ -47,6 +48,11 @@ actor FakeWordsSource: AgentWordsSource {
     /// `text` is the prompt of the turn started at `start` from the `fromAttempt`-th read that asks for it on.
     func scriptPrompt(_ text: String, at start: Date, fromAttempt: Int = 1) {
         scriptedPrompts[start] = (AgentWords(text: text), fromAttempt)
+    }
+
+    /// The line of the turn started at `start` is not the user's.
+    func scriptNotYours(at start: Date) {
+        notYours.insert(start)
     }
 
     /// `call` is the answer for the call `id` from the `fromAttempt`-th read that asks for it on.
@@ -70,14 +76,16 @@ actor FakeWordsSource: AgentWordsSource {
         callReads.filter { $0.contains(id) }.count
     }
 
-    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords] {
+    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> ReadPrompts {
         order.append("prompts")
         promptReads.append(PromptRead(sessionID: chat.sessionID, starts: starts.sorted()))
-        var result: [Date: AgentWords] = [:]
+        var result = ReadPrompts()
         for start in Set(starts) {
             promptAttempts[start, default: 0] += 1
-            if let answer = scriptedPrompts[start], promptAttempts[start, default: 0] >= answer.fromAttempt {
-                result[start] = answer.words
+            if notYours.contains(start) {
+                result.notYours.insert(start)
+            } else if let answer = scriptedPrompts[start], promptAttempts[start, default: 0] >= answer.fromAttempt {
+                result.typed[start] = answer.words
             }
         }
         return result
@@ -860,6 +868,30 @@ struct ControlRoomControllerTests {
         await controller.settle()
         #expect(controller.prompt(for: promptKey("live", 3601)) == AgentWords(text: "Only the fast ones"))
         #expect(await source.promptReads(asking: queued) == 3)
+    }
+
+    @Test func aTurnYouDidNotStartIsNotAwaited() async {
+        lists.claude = [session("live", last: 3601, status: .working)]
+        let start = fixedNow.addingTimeInterval(3601)
+        await source.scriptNotYours(at: start)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        clock.now = clock.now.addingTimeInterval(1)
+        controller.receive([event(.userPromptSubmit, 3601, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.isNotYours(promptKey("live", 3601)))
+        #expect(controller.prompt(for: promptKey("live", 3601)) == nil)
+        let reads = await source.promptReads(asking: start)
+        for step in 0..<(ControlRoomReader.awaitedReads + 2) {
+            let at = 3602 + TimeInterval(step)
+            clock.now = fixedNow.addingTimeInterval(at)
+            controller.receive([event(.preToolUse, at, session: "live") { $0.toolUseID = "s\(step)" }], from: .claudeCode)
+            await controller.settle()
+        }
+        // Found as not the user's on the first read: never read again, whatever the chat does next.
+        #expect(await source.promptReads(asking: start) == reads)
+        #expect(reads == 1)
     }
 
     @Test func closingStopsTheReadsOfAnAwaitedPrompt() async {

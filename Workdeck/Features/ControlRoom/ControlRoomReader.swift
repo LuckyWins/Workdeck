@@ -20,6 +20,9 @@ final class ControlRoomReader {
     private(set) var titles: [String: String] = [:]
     /// The prompt of each turn shown, by its `UserPromptSubmit`.
     private(set) var prompts: [PromptKey: AgentWords] = [:]
+    /// The turns shown whose line is not the user's (a subagent's hand-back, a task notification): no "You", never read
+    /// again.
+    private(set) var notYours: Set<PromptKey> = []
     /// The call each "needs you" shown waits on, by the item's key.
     private(set) var calls: [TurnKey: PendingCall] = [:]
     /// Something new was read.
@@ -215,6 +218,9 @@ final class ControlRoomReader {
         if freshPrompts.contains(where: { $0.at < cutoff }) {
             freshPrompts = freshPrompts.filter { $0.at >= cutoff }
         }
+        if notYours.contains(where: { $0.at < cutoff }) {
+            notYours = notYours.filter { $0.at >= cutoff }
+        }
         if awaitedPrompts.keys.contains(where: { $0.at < cutoff }) {
             awaitedPrompts = awaitedPrompts.filter { $0.key.at >= cutoff }
         }
@@ -231,6 +237,7 @@ final class ControlRoomReader {
         words = [:]
         titles = [:]
         prompts = [:]
+        notYours = []
         calls = [:]
         askedWords = []
         askedPrompts = []
@@ -296,19 +303,22 @@ final class ControlRoomReader {
             let activeAt = isRetry ? clock() : starts.max() ?? clock()
             let found = await source.prompts(for: chat, starts: starts, activeAt: activeAt)
             guard self.generation == generation else { return }
-            let missing = hold(keys, into: \.prompts, isAsked: askedPrompts.contains, fresh: freshPrompts, isRetry: isRetry) {
-                found[$0.at]
+            for key in keys where askedPrompts.contains(key) && found.notYours.contains(key.at) {
+                if notYours.insert(key).inserted { onRead?() }
             }
+            let missing = hold(keys, into: \.prompts, isAsked: askedPrompts.contains, fresh: freshPrompts, isRetry: isRetry) {
+                notYours.contains($0) ? nil : found.typed[$0.at]
+            }.filter { !notYours.contains($0) }
             if !missing.isEmpty {
                 retry(.prompts(chat, keys: missing, starts: starts, isRetry: true), generation: generation)
             }
-            let stillMissing = keys.filter { askedPrompts.contains($0) && prompts[$0] == nil }
+            let stillMissing = keys.filter { askedPrompts.contains($0) && prompts[$0] == nil && !notYours.contains($0) }
             if followsUp, !stillMissing.isEmpty {
                 retry(.prompts(chat, keys: stillMissing, starts: starts, isRetry: true), generation: generation)
             }
             if isRetry {
                 for key in keys where askedPrompts.contains(key) {
-                    if prompts[key] != nil {
+                    if prompts[key] != nil || notYours.contains(key) {
                         awaitedPrompts[key] = nil
                     } else if freshPrompts.remove(key) != nil {
                         // Not found on its retry: awaited from now on, so a later read never awaits it again.

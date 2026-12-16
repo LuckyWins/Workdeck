@@ -20,6 +20,19 @@ import Foundation
         return json(["type": "attachment", "attachment": attachment, "timestamp": stamp(seconds)])
     }
 
+    @Test func aPeerOrNotificationTurnIsNotYours() throws {
+        let url = try write([
+            user(0, content: "The subagent is done", extra: ["origin": ["kind": "peer", "from": "explore"]]),
+            user(20, content: "<task-notification>build finished</task-notification>", extra: ["origin": ["kind": "task-notification"]]),
+            user(40, content: "Fix the limiter", extra: ["origin": ["kind": "human"]]),
+            user(60, content: "No origin here"),
+            queued(80, prompt: "A queued line", kind: "peer"),
+        ])
+        let read = PromptReader.claudeRead(in: url, starts: [at(0), at(20), at(40), at(60), at(80)])
+        #expect(read.notYours == [at(0), at(20), at(80)])
+        #expect(read.typed == [at(40): AgentWords(text: "Fix the limiter"), at(60): AgentWords(text: "No origin here")])
+    }
+
     @Test func aQueuedPromptIsAPrompt() throws {
         let url = try write([queued(0, prompt: "Also run the linter")])
         #expect(PromptReader.claudePrompts(in: url, starts: [at(0)]) == [at(0): AgentWords(text: "Also run the linter")])

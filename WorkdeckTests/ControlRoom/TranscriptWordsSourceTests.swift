@@ -119,10 +119,10 @@ struct TranscriptWordsSourceTests {
         let start = fixedNow.addingTimeInterval(0.03)
         let work = chat("s1", account: "work")
 
-        #expect(await source.prompts(for: work, starts: [start], activeAt: start)[start] == AgentWords(text: "Run the tests"))
+        #expect(await source.prompts(for: work, starts: [start], activeAt: start).typed[start] == AgentWords(text: "Run the tests"))
         #expect(await source.calls(for: work, ids: ["toolu_1", "toolu_2"], activeAt: start) == ["toolu_1": .command("make test")])
         // Another account's folder has no such chat.
-        #expect(await source.prompts(for: chat("s1"), starts: [start], activeAt: start).isEmpty)
+        #expect(await source.prompts(for: chat("s1"), starts: [start], activeAt: start) == ReadPrompts())
         #expect(await source.calls(for: chat("s1"), ids: ["toolu_1"], activeAt: start).isEmpty)
     }
 
@@ -137,7 +137,7 @@ struct TranscriptWordsSourceTests {
         let start = fixedNow.addingTimeInterval(0.03)
         let codex = chat("cx1", agent: .codex)
 
-        #expect(await source.prompts(for: codex, starts: [start], activeAt: start)[start] == AgentWords(text: "Run the tests"))
+        #expect(await source.prompts(for: codex, starts: [start], activeAt: start).typed[start] == AgentWords(text: "Run the tests"))
         #expect(await source.calls(for: codex, ids: ["call_1"], activeAt: start) == ["call_1": .command("make test")])
     }
 

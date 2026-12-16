@@ -7,8 +7,9 @@ nonisolated protocol AgentWordsSource: Sendable {
     /// `activeAt` is when the chat was last known active: a transcript not found before then is looked for again.
     func words(for chat: FeedChat, turnEnds: [Date], activeAt: Date) async -> [Date: AgentWords]
     /// The prompt of each turn started (`UserPromptSubmit`) at one of `starts`, read off the main actor; a start
-    /// without one is left out. `activeAt` as for `words`.
-    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords]
+    /// without one is left out, and a start whose line is not the user's (a subagent's hand-back, a task notification)
+    /// is in `notYours`. `activeAt` as for `words`.
+    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> ReadPrompts
     /// The calls with these tool call IDs, as a "needs you" shows them, read in one go; an ID not in the transcript,
     /// or whose call shows only the hook's summary, is left out. `activeAt` as for `words`.
     func calls(for chat: FeedChat, ids: [String], activeAt: Date) async -> [String: PendingCall]
@@ -48,8 +49,8 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
         return await Self.read(file, agent: chat.agent, turnEnds: turnEnds)
     }
 
-    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> [Date: AgentWords] {
-        guard !starts.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return [:] }
+    func prompts(for chat: FeedChat, starts: [Date], activeAt: Date) async -> ReadPrompts {
+        guard !starts.isEmpty, let file = await finder.file(for: chat, activeAt: activeAt) else { return ReadPrompts() }
         return await Self.readPrompts(file, agent: chat.agent, starts: starts)
     }
 
@@ -72,10 +73,10 @@ nonisolated struct TranscriptWordsSource: AgentWordsSource {
     }
 
     @concurrent
-    private static func readPrompts(_ file: URL, agent: AgentKind, starts: [Date]) async -> [Date: AgentWords] {
+    private static func readPrompts(_ file: URL, agent: AgentKind, starts: [Date]) async -> ReadPrompts {
         switch agent {
-        case .claudeCode: PromptReader.claudePrompts(in: file, starts: starts)
-        case .codex: PromptReader.codexPrompts(in: file, starts: starts)
+        case .claudeCode: PromptReader.claudeRead(in: file, starts: starts)
+        case .codex: ReadPrompts(typed: PromptReader.codexPrompts(in: file, starts: starts))
         }
     }
 

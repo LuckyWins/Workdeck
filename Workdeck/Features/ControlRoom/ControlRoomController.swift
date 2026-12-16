@@ -132,6 +132,12 @@ final class ControlRoomController {
         reader.prompts[key]
     }
 
+    /// Whether the turn was started by something other than the user's typing (a subagent's hand-back, a task
+    /// notification): it shows no "You".
+    func isNotYours(_ key: PromptKey) -> Bool {
+        reader.notYours.contains(key)
+    }
+
     /// The call a "needs you" waits on, by the item's key; `nil` until read, when not found or for a tool that shows
     /// only the hook's summary.
     func call(for key: TurnKey) -> PendingCall? {
