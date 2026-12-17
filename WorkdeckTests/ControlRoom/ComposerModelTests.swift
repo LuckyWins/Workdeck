@@ -147,11 +147,28 @@ struct ComposerModelTests {
         #expect(model.edit("@all ", caret: 5, in: .everyone) == 0)
         #expect(model.text(in: .everyone) == "")
         #expect(model.addresses(in: .everyone) == [.all])
-        // Any case, after other words; once only.
-        var later = typed("Commit now ")
-        #expect(later.edit("Commit now @ALL ", caret: 16, in: .everyone) == 11)
-        #expect(later.text(in: .everyone) == "Commit now ")
-        #expect(later.addresses(in: .everyone) == [.all])
+        // Any case, after spaces or picked chips; once only.
+        var spaced = ComposerModel()
+        #expect(spaced.edit("  @ALL ", caret: 7, in: .everyone) == 2)
+        #expect(spaced.addresses(in: .everyone) == [.all])
+        var afterChip = typed("@Re")
+        _ = afterChip.pick(.chat("review"), in: .everyone, caret: 3, chats: chats)
+        #expect(afterChip.edit("@all ", caret: 5, in: .everyone) == 0)
+        #expect(afterChip.addresses(in: .everyone) == [.chat("review"), .all])
+        // After a word it stays text: "ping @all reviewers" to one picked chat is no message to every chat.
+        var later = typed("@Re")
+        _ = later.pick(.chat("review"), in: .everyone, caret: 3, chats: chats)
+        #expect(later.edit("ping @all ", caret: 10, in: .everyone) == 10)
+        later.edit("ping @all reviewers", caret: 19, in: .everyone)
+        #expect(later.text(in: .everyone) == "ping @all reviewers")
+        #expect(later.addresses(in: .everyone) == [.chat("review")])
+        #expect(later.submission(in: .everyone, chats: chats)
+                == .send("ping @all reviewers", to: ["review"], address: .chats(["review"])))
+        // The picker still makes it a chip there.
+        var picked = typed("ping @al")
+        #expect(picked.pick(.all, in: .everyone, caret: 8, chats: chats) == 5)
+        #expect(picked.addresses(in: .everyone) == [.all])
+        #expect(picked.text(in: .everyone) == "ping ")
         // In a chat's feed `@` is the agent's (Claude Code's file mentions): text, no picker.
         var chatModel = ComposerModel()
         #expect(chatModel.edit("@all ", caret: 5, in: .chat("review")) == 5)

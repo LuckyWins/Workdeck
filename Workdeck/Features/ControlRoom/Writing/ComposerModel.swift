@@ -169,8 +169,10 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     // MARK: Editing
 
     /// The field's text after the user changed it, with the caret where it is now; the caret to show. An `@all` the
-    /// user follows with a space in Everyone becomes its chip (unless Esc closed the picker on it), so writing it out
-    /// addresses as picking does: the caret then moves to where the `@` was.
+    /// user follows with a space at the start of Everyone's text (nothing but spaces before it; chips are not text)
+    /// becomes its chip (unless Esc closed the picker on it), so writing it out addresses as picking does: the caret then
+    /// moves to where the `@` was. Later in the text it stays text ("ping @all reviewers" to one chat is no message to
+    /// every chat); the picker still makes it a chip there.
     @discardableResult
     mutating func edit(_ text: String, caret: Int, in feed: ComposerFeed) -> Int {
         if var instead, instead.feed == feed {
@@ -498,12 +500,14 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         return Mention(start: start, end: end, query: string.substring(with: NSRange(start + 1..<caret)))
     }
 
-    /// Where the `@` is of an `@all` (any case) that is a word right before a space right before `caret`.
+    /// Where the `@` is of an `@all` (any case) that is a word right before a space right before `caret`, with nothing
+    /// but spaces before it.
     private static func allBeforeSpace(_ text: String, caret: Int) -> Int? {
         let string = text as NSString
         guard caret >= 5, caret <= string.length, string.character(at: caret - 1) == space,
               let mention = mention(in: text, caret: caret - 1), mention.end == caret - 1,
-              mention.query.lowercased() == "all" else { return nil }
+              mention.query.lowercased() == "all",
+              (0..<mention.start).allSatisfy({ isSpace(string.character(at: $0)) }) else { return nil }
         return mention.start
     }
 

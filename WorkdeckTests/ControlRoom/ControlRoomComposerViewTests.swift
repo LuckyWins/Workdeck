@@ -411,23 +411,29 @@ struct ControlRoomComposerViewTests {
             await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.accessibilityPlaceholderValue() == "Message @all, or @chat…" }
             let field = try #require(Self.field(in: window))
             window.makeFirstResponder(field)
-            // Typed a character at a time, as keys reach the field.
-            for character in ["x", " ", "@", "a", "l", "l"] {
+            // Typed a character at a time, as keys reach the field. After a word, `@all` and a space stay text.
+            for character in ["x", " ", "@", "a", "l", "l", " "] {
                 Self.type(character, into: field)
             }
-            #expect(field.string == "x @all" && room.composer.addresses(in: .everyone).isEmpty)
+            #expect(field.string == "x @all " && room.composer.addresses(in: .everyone).isEmpty)
+            // At the start (spaces before it only) the space after `@all` makes the chip: the field, the caret and the
+            // model agree.
+            field.setSelectedRange(NSRange(location: 0, length: (field.string as NSString).length))
+            for character in [" ", "@", "a", "l", "l"] {
+                Self.type(character, into: field)
+            }
+            #expect(field.string == " @all" && room.composer.addresses(in: .everyone).isEmpty)
             Self.type(" ", into: field)
-            // The space after `@all` makes the chip: the field, the caret and the model agree.
             #expect(room.composer.addresses(in: .everyone) == [.all])
-            #expect(field.string == "x " && room.composer.text(in: .everyone) == "x ")
-            #expect(field.selectedRange() == NSRange(location: 2, length: 0))
+            #expect(field.string == " " && room.composer.text(in: .everyone) == " ")
+            #expect(field.selectedRange() == NSRange(location: 1, length: 0))
             Self.type("y", into: field)
-            #expect(field.string == "x y" && room.composer.text(in: .everyone) == "x y")
-            #expect(field.selectedRange() == NSRange(location: 3, length: 0))
+            #expect(field.string == " y" && room.composer.text(in: .everyone) == " y")
+            #expect(field.selectedRange() == NSRange(location: 2, length: 0))
             #expect(room.composer.addresses(in: .everyone) == [.all])
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             // After the view updates too.
-            #expect(field.string == "x y" && field.selectedRange() == NSRange(location: 3, length: 0))
+            #expect(field.string == " y" && field.selectedRange() == NSRange(location: 2, length: 0))
         }
     }
 
