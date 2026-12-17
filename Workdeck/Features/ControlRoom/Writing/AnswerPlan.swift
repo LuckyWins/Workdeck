@@ -1,0 +1,150 @@
+import Foundation
+
+/// One question's options marked in the answer card (control room part 3 spec §5): per question, the digits as the
+/// menu shows them (1-based; "Type something else" is `options.count + 1`), and the text typed for "Type something
+/// else". The typed text stays out of the description.
+nonisolated struct AnswerMarks: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    var chosen: [[Int]] = []
+    var other: [Int: String] = [:]
+
+    /// A single-choice question keeps one mark, and a click on the marked option clears it; a several-choice one
+    /// marks and clears each option on its own.
+    mutating func toggle(question: Int, option: Int, allowsSeveral: Bool) {
+        guard question >= 0, question < 1000, option >= 1 else { return }
+        while chosen.count <= question { chosen.append([]) }
+        var marks = chosen[question]
+        if let index = marks.firstIndex(of: option) {
+            marks.remove(at: index)
+        } else if allowsSeveral {
+            marks.append(option)
+        } else {
+            marks = [option]
+        }
+        chosen[question] = marks
+    }
+
+    /// Every question has a mark, each mark is an option the question has, and each marked "Type something else"
+    /// has text that is not blank.
+    func isComplete(for questions: [AskedQuestion]) -> Bool {
+        guard !questions.isEmpty, chosen.count >= questions.count else { return false }
+        for (index, question) in questions.enumerated() {
+            let marks = chosen[index]
+            guard !marks.isEmpty, marks.allSatisfy({ (1...question.options.count + 1).contains($0) }) else { return false }
+            if marks.contains(question.options.count + 1),
+               other[index]?.contains(where: { !$0.isWhitespace }) != true { return false }
+        }
+        return true
+    }
+
+    var description: String { "AnswerMarks(\(chosen.count) questions, \(other.count) typed)" }
+    var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// The screen a step expects before its keys go out; each is checked against a fresh capture.
+nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    case question(index: Int, count: Int, asked: AskedQuestion)
+    case review(count: Int)
+    case permission(PermissionMenu)
+    case promptEmpty
+
+    func matches(_ screen: ChatScreen) -> Bool {
+        switch (self, screen) {
+        case (.question(let index, let count, let asked), .question(let menu)):
+            return menu.index == index && menu.count == count && menu.shows(asked)
+        case (.review(let count), .review(let review)):
+            return review.count == count && review.unanswered == 0
+        case (.permission(let expected), .permission(let menu)):
+            return expected == menu
+        case (.promptEmpty, .promptEmpty):
+            return true
+        default:
+            return false
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .question(let index, let count, _): "ScreenExpectation.question(\(index + 1) of \(count))"
+        case .review(let count): "ScreenExpectation.review(\(count))"
+        case .permission(let menu): "ScreenExpectation.permission(\(menu))"
+        case .promptEmpty: "ScreenExpectation.promptEmpty"
+        }
+    }
+
+    var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// One step of an answer: check the screen, press keys (tmux key names, digits as themselves), or paste text and
+/// press Enter (as `ChatTerminal.paste` does). Descriptions count; they never show the text.
+nonisolated enum ChatStep: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    case expect(ScreenExpectation)
+    case keys([String])
+    case paste(String)
+
+    var description: String {
+        switch self {
+        case .expect(let expectation): "ChatStep.expect(\(expectation))"
+        case .keys(let keys): "ChatStep.keys(\(keys.count))"
+        case .paste(let text): "ChatStep.paste(\(text.count) characters)"
+        }
+    }
+
+    var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+nonisolated enum PermissionChoice: Equatable, Sendable {
+    case yes, always, no
+}
+
+/// The keys that answer a menu, from the behavior verified on Claude Code 2.1.349 (Task 1's report): digits are
+/// absolute and a permission menu never gets arrows.
+nonisolated enum AnswerPlan {
+    /// `[]` when the marks are not complete.
+    static func question(_ questions: [AskedQuestion], marks: AnswerMarks) -> [ChatStep] {
+        guard marks.isComplete(for: questions) else { return [] }
+        var steps: [ChatStep] = []
+        for (index, asked) in questions.enumerated() {
+            steps.append(.expect(.question(index: index, count: questions.count, asked: asked)))
+            let otherNumber = asked.options.count + 1
+            let chosen = marks.chosen[index]
+            let text = marks.other[index] ?? ""
+            if asked.allowsSeveral {
+                let digits = chosen.filter { $0 != otherNumber }.sorted().map(String.init)
+                if !digits.isEmpty { steps.append(.keys(digits)) }
+                if chosen.contains(otherNumber) {
+                    // The paste's Enter moves to Submit (or Next); one more sends (or moves on).
+                    steps.append(.keys(Array(repeating: "Down", count: asked.options.count)))
+                    steps.append(.paste(text))
+                    steps.append(.keys(["Enter"]))
+                } else if questions.count == 1 {
+                    steps.append(.keys(Array(repeating: "Down", count: asked.options.count + 1) + ["Enter"]))
+                } else {
+                    steps.append(.keys(["Right"]))
+                }
+            } else if chosen.contains(otherNumber) {
+                steps.append(.keys([String(otherNumber)]))
+                steps.append(.paste(text))
+            } else if let pick = chosen.min() {
+                steps.append(.keys([String(pick)]))
+            }
+        }
+        if questions.count > 1 {
+            steps.append(.expect(.review(count: questions.count)))
+            steps.append(.keys(["1"]))
+        }
+        return steps
+    }
+
+    /// `[]` for "don't ask again" when the menu has none. `.no` presses No only: the words go to the empty box after.
+    static func permission(_ menu: PermissionMenu, choice: PermissionChoice) -> [ChatStep] {
+        let digit: Int
+        switch choice {
+        case .yes: digit = menu.yes
+        case .always:
+            guard let always = menu.always else { return [] }
+            digit = always
+        case .no: digit = menu.no
+        }
+        return [.expect(.permission(menu)), .keys([String(digit)])]
+    }
+}
