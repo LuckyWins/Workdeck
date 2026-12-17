@@ -164,13 +164,15 @@ struct ControlRoomComposer: View {
             onPick: { address, caret in
                 controller.composer.pick(address, in: feed, caret: caret, chats: controller.composerChats)
             },
+            onSubmit: { controller.submitComposer() },
             onFocus: { isFocused = $0 }
         )
     }
 
     private func sendButton(_ field: ComposerField) -> some View {
         Button {
-            controller.submitComposer()
+            // Through the field: a composition under way is confirmed first, as Return does.
+            handle.submit { controller.submitComposer() }
         } label: {
             Image(systemName: "arrow.up")
                 .font(.system(size: 11.5, weight: .bold))
@@ -263,13 +265,23 @@ nonisolated enum ControlRoomComposerKeyResult: Equatable, Sendable {
     case handled(caret: Int?)
 }
 
-/// Lets the picker's lines pick through the field, as Return does: the field's text and caret change together.
+/// Lets the picker's lines pick, and `↑` send, through the field, as Return does: the field's text and caret change
+/// together, and a composition under way is confirmed first.
 @MainActor
 final class ControlRoomComposerHandle {
     fileprivate weak var coordinator: ControlRoomComposerText.Coordinator?
 
     func pick(_ address: ComposerAddress) {
         coordinator?.pick(address)
+    }
+
+    /// `↑`; `withoutField` sends when no field is drawn.
+    func submit(withoutField: () -> Void) {
+        if let coordinator {
+            coordinator.submit()
+        } else {
+            withoutField()
+        }
     }
 }
 
@@ -498,6 +510,8 @@ struct ControlRoomComposerText: NSViewRepresentable {
     let onKey: (ControlRoomComposerKey, Int) -> ControlRoomComposerKeyResult
     /// A picker line was clicked: the caret to show, `nil` when nothing was picked.
     let onPick: (ComposerAddress, Int) -> Int?
+    /// `↑` was clicked: send what the field holds.
+    let onSubmit: () -> Void
     let onFocus: (Bool) -> Void
 
     /// The text view. Notes the modifiers of the key it handles, so ⇧Enter is told from Enter, and whether it is an
@@ -628,6 +642,17 @@ struct ControlRoomComposerText: NSViewRepresentable {
                 // Enter never types a line break, and Esc never opens completions.
                 return key == .send || key == .escape
             }
+        }
+
+        /// `↑` was clicked: a composition an input method left open is confirmed, as Return confirms it, and reported;
+        /// then the whole text is sent and the field shows what is left (nothing, or the draft put aside).
+        func submit() {
+            if let field, field.hasMarkedText() {
+                field.unmarkText()
+                reportEdit()
+            }
+            parent.onSubmit()
+            sync(caret: nil)
         }
 
         /// A line of the picker was clicked: picked as Return picks, and the keyboard back in the field.

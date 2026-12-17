@@ -80,6 +80,25 @@ struct ControlRoomComposerViewTests {
         )
     }
 
+    /// A click on `↑` of a one-line composer at the window's bottom, sent to the window as AppKit delivers it to an
+    /// inactive app's window: nothing else becomes first responder.
+    private static func clickSend(in window: NSWindow) {
+        guard let content = window.contentView else { return }
+        let fromBottom = ControlRoomComposerMetrics.outerBottom + ControlRoomComposerMetrics.innerVertical
+            + ControlRoomComposerMetrics.buttonSize.height / 2
+        let x = content.bounds.width - ControlRoomComposerMetrics.outerSides - ControlRoomComposerMetrics.innerTrailing
+            - ControlRoomComposerMetrics.buttonSize.width / 2
+        let point = CGPoint(x: x, y: content.isFlipped ? content.bounds.height - fromBottom : fromBottom)
+        let location = content.convert(point, to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+            ) else { continue }
+            window.sendEvent(event)
+        }
+    }
+
     private static func type(_ text: String, into field: NSTextView) {
         field.insertText(text, replacementRange: field.selectedRange())
     }
@@ -214,6 +233,30 @@ struct ControlRoomComposerViewTests {
             Self.type("Again", into: field)
             Self.press(kVK_Return, "\r", isARepeat: true, in: window)
             #expect(room.sentMessages.count == 1 && field.string == "Again")
+            await room.settle()
+        }
+    }
+
+    @Test func theSendButtonConfirmsACompositionAndSendsItWhole() async throws {
+        let room = await make([("review", .idle, true)])
+        room.filter.chat = "review"
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: 300)
+        let view = ControlRoomComposer(controller: room).frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.accessibilityPlaceholderValue() == "Message this chat…" }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type("ab", into: field)
+            field.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0), replacementRange: NSRange(location: NSNotFound, length: 0))
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(field.hasMarkedText())
+            // ↑ while an input method composes: confirmed first, then the whole text goes.
+            Self.clickSend(in: window)
+            await ControlRoomGridViewsTests.expectSoon("↑ sent nothing") { !room.sentMessages.isEmpty }
+            #expect(room.sentMessages.map(\.text) == ["ab日本"])
+            await ControlRoomGridViewsTests.expectSoon("the field was not cleared") { field.string.isEmpty }
+            #expect(!field.hasMarkedText())
+            #expect(room.composer.text(in: .chat("review")) == "")
             await room.settle()
         }
     }
