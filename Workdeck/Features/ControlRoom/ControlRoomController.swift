@@ -72,6 +72,7 @@ final class ControlRoomController {
     @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
     /// Writes messages and answers into the chats in Workdeck's tmux (part 3 spec §6).
     @ObservationIgnored let writer: ControlRoomWriter
+    @ObservationIgnored private let liveness: any ProcessLiveness
 
     // Kept while closed: limit alerts (in no file) and the interrupts the store adds (in no file either).
     @ObservationIgnored private var limits: [(Date, String)] = []
@@ -104,8 +105,9 @@ final class ControlRoomController {
     @ObservationIgnored private var showing = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    /// `historyDirectories`: each agent's live event folder and its archive. `dayChanges` calls its handler when the
-    /// calendar day changes.
+    /// `historyDirectories`: each agent's live event folder and its archive. `terminal`: Workdeck's tmux for the writer,
+    /// `nil` without tmux. `liveness` tells a chat's own process from a later one that took its PID. `dayChanges` calls its
+    /// handler when the calendar day changes.
     init(
         claudeSessions: @escaping () -> [ClaudeSession],
         codexSessions: @escaping () -> [ClaudeSession],
@@ -118,6 +120,7 @@ final class ControlRoomController {
         calendar: Calendar = .current,
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         terminal: @escaping () -> (any ChatTerminal)? = { nil },
+        liveness: any ProcessLiveness = SystemProcessLiveness(),
         dayChanges: (@escaping @MainActor @Sendable () -> Void) -> Void = { ControlRoomController.observeDayChanges($0) }
     ) {
         self.claudeSessions = claudeSessions
@@ -130,7 +133,8 @@ final class ControlRoomController {
         self.clock = clock
         self.calendar = calendar
         self.sleep = sleep
-        writer = ControlRoomWriter(terminal: terminal, sleep: sleep, now: clock)
+        writer = ControlRoomWriter(terminal: terminal, sleep: sleep)
+        self.liveness = liveness
         today = calendar.startOfDay(for: clock())
         reader.onRead = { [weak self] in self?.rebuildRows() }
         reader.heldEvents = { [weak self] in self?.held.events[$0] ?? [] }
@@ -212,11 +216,18 @@ final class ControlRoomController {
     }
 
     /// A live chat as the writer needs it (part 3 spec §6), read from the stores and tmux's last listing at each call,
-    /// whether the window is open or not; `nil` once it ended. A chat is in tmux when its tmux session shows it now, as
-    /// `tmuxChats` has it: a session's newest chat (Codex's app-server runs several), so an older one there is not.
+    /// whether the window is open or not; `nil` once it ended, and when its process is gone or another process took its
+    /// PID since (the store's own rule, `ClaudeSessionStore.isOwnProcess`; the store drops it at its next check). A chat
+    /// is in tmux when its tmux session shows it now, as `tmuxChats` has it: a session's newest chat (Codex's app-server
+    /// runs several), so an older one there is not.
     func writableChat(_ sessionID: String) -> WritableChat? {
         let sessions = claudeSessions() + codexSessions()
         guard let session = sessions.first(where: { $0.id == sessionID }) else { return nil }
+        if let pid = session.pid {
+            guard let started = liveness.startTime(of: pid), ClaudeSessionStore.isOwnProcess(startedAt: started, of: session) else {
+                return nil
+            }
+        }
         var isInTmux = false
         if tmux.isAvailable, let name = tmux.sessionName(for: session) {
             let shown = ControlRoomTmuxChat.bySession(sessions, titles: [:]) { [tmux] in tmux.sessionName(for: $0) }

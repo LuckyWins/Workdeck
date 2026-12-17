@@ -371,8 +371,13 @@ final class ClaudeSessionStore {
             return now.timeIntervalSince(session.lastEventAt) < Self.expiryWithoutPID
         }
         guard let started = liveness.startTime(of: pid) else { return false }
-        let reportedAt = session.pidSince ?? session.lastEventAt
-        return started <= reportedAt.addingTimeInterval(Self.startTimeTolerance)
+        return Self.isOwnProcess(startedAt: started, of: session)
+    }
+
+    /// Whether a process that started at `started` is the session's own, not a later one that took its PID: it started
+    /// no later than the PID was reported.
+    static func isOwnProcess(startedAt started: Date, of session: ClaudeSession) -> Bool {
+        started <= (session.pidSince ?? session.lastEventAt).addingTimeInterval(startTimeTolerance)
     }
 
     private func forget(_ id: String) {

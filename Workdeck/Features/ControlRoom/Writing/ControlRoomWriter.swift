@@ -66,7 +66,8 @@ final class ControlRoomWriter {
     var chat: (String) -> WritableChat?
     private let terminal: () -> (any ChatTerminal)?
     private let sleep: @Sendable (Duration) async -> Void
-    private let now: () -> Date
+    /// Seconds on a clock that only moves forward, for how long a check waits.
+    private let uptime: () -> TimeInterval
     private let log: (String) -> Void
     /// The newest write asked for: the next one starts once it ends.
     private var lastWrite: Task<Void, Never>?
@@ -76,13 +77,13 @@ final class ControlRoomWriter {
         chat: @escaping (String) -> WritableChat? = { _ in nil },
         terminal: @escaping () -> (any ChatTerminal)?,
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
-        now: @escaping () -> Date = { Date() },
+        uptime: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
         log: @escaping (String) -> Void = { WorkdeckLog.controlRoom.notice("\($0, privacy: .public)") }
     ) {
         self.chat = chat
         self.terminal = terminal
         self.sleep = sleep
-        self.now = now
+        self.uptime = uptime
         self.log = log
     }
 
@@ -90,38 +91,47 @@ final class ControlRoomWriter {
 
     /// Pastes `text` and presses Enter in each chat, in the order given (a session ID given twice gets it once), when
     /// its prompt box is empty; skips a chat that waits for you, is not in Workdeck's tmux or ended. Never retried.
-    func send(_ text: String, to sessionIDs: [String]) async -> SendResult {
+    /// `onEach` is called on the main actor as each chat is done, in that order, with its reason (`nil`: sent), so the
+    /// `Not sent:` line fills in as answers come (spec §6a); the result holds them all.
+    ///
+    /// A blank text (nothing but whitespace once control characters are removed; the composer never sends one) reaches
+    /// no chat and reads no screen: each chat is listed with the reason it is skipped for, else `couldNotBeReached`.
+    func send(
+        _ text: String, to sessionIDs: [String], onEach: @escaping @MainActor (String, NotSentReason?) -> Void = { _, _ in }
+    ) async -> SendResult {
         await oneAtATime { [self] in
-            let result = await deliver(text, to: sessionIDs)
+            let result = await deliver(text, to: sessionIDs, onEach: onEach)
             log(Self.logLine(result))
             return result
         }
     }
 
-    private func deliver(_ text: String, to sessionIDs: [String]) async -> SendResult {
+    private func deliver(
+        _ text: String, to sessionIDs: [String], onEach: @MainActor (String, NotSentReason?) -> Void
+    ) async -> SendResult {
         var seen: Set<String> = []
         let ids = sessionIDs.filter { seen.insert($0).inserted }
-        var result = SendResult()
-        // The composer never sends a blank message: nothing reaches a chat, and no screen is read.
-        guard ChatTerminalCommands.pasteable(text).contains(where: { !$0.isWhitespace }) else {
-            result.notSent = ids.map { ($0, .couldNotBeReached) }
-            return result
-        }
+        let hasText = Self.hasText(text)
         let terminal = terminal()
+        var result = SendResult()
         for id in ids {
-            if let reason = await deliver(text, to: id, terminal: terminal) {
+            let reason = await deliver(text, hasText: hasText, to: id, terminal: terminal)
+            if let reason {
                 result.notSent.append((id, reason))
             } else {
                 result.sent.append(id)
             }
+            onEach(id, reason)
         }
         return result
     }
 
-    /// `nil` once sent.
-    private func deliver(_ text: String, to id: String, terminal: (any ChatTerminal)?) async -> NotSentReason? {
-        if let reason = skipReason(id) { return reason }
-        guard let terminal, let chat = chat(id), let pid = chat.pid else { return .notInTmux }
+    /// `nil` once sent. The chat is read twice: before anything, and right before the paste.
+    private func deliver(_ text: String, hasText: Bool, to id: String, terminal: (any ChatTerminal)?) async -> NotSentReason? {
+        let chat = chat(id)
+        if let reason = Self.skipReason(chat, hasTerminal: terminal != nil) { return reason }
+        guard hasText else { return .couldNotBeReached }
+        guard let terminal, let chat, let pid = chat.pid else { return .notInTmux }
         guard let pane = await terminal.pane(forProcess: pid) else { return .couldNotBeReached }
         if let reason = await modeReason(pane, terminal) { return reason }
         guard let screen = await steadyScreen(pane, agent: chat.agent, terminal) else { return .couldNotBeReached }
@@ -130,9 +140,10 @@ final class ControlRoomWriter {
         case .promptWithDraft: return .somethingTyped
         default: return .busy
         }
-        // The chat may have ended, or come to wait, while its screen was read; the pane may have gone into copy mode.
-        if let reason = skipReason(id) { return reason }
+        // While the screen was read the pane may have gone into copy mode, and the chat may have ended or come to wait:
+        // the state is read last, so only the paste's own tmux calls come after it.
         if let reason = await modeReason(pane, terminal) { return reason }
+        if let reason = Self.skipReason(self.chat(id), hasTerminal: true) { return reason }
         switch await terminal.paste(text, pane: pane) {
         case .sent: return nil
         // Pasted but not submitted stays in the box: never pasted again. A text of control characters only is nothing.
@@ -140,12 +151,17 @@ final class ControlRoomWriter {
         }
     }
 
-    /// Why a chat is skipped as it stands: ended, waiting, or not in Workdeck's tmux.
-    private func skipReason(_ id: String) -> NotSentReason? {
-        guard let chat = chat(id) else { return .ended }
+    /// Why a chat is skipped as it stands: ended, waiting, or not in Workdeck's tmux (or no tmux at all).
+    private static func skipReason(_ chat: WritableChat?, hasTerminal: Bool) -> NotSentReason? {
+        guard let chat else { return .ended }
         if chat.isWaiting { return .waitingForYou }
-        guard chat.isInTmux, chat.pid != nil else { return .notInTmux }
+        guard chat.isInTmux, chat.pid != nil, hasTerminal else { return .notInTmux }
         return nil
+    }
+
+    /// Something but whitespace is left once control characters are removed.
+    private static func hasText(_ text: String) -> Bool {
+        ChatTerminalCommands.pasteable(text).contains { !$0.isWhitespace }
     }
 
     // MARK: Answers
@@ -153,10 +169,12 @@ final class ControlRoomWriter {
     /// Runs `steps` in a Claude Code chat in Workdeck's tmux: the first check must hold on the screen as it is, each
     /// check after keys or a paste waits up to `stepWait` for its screen. Stops at the first check that fails, a key or
     /// a paste that fails, copy mode or a pane not found, and answers `false`; nothing is written after a failed check.
-    /// Steps that do not start with a check are refused. The chat's waiting state is not asked: the screen decides
-    /// (the words after `No…` go to a chat the hooks may still say waits).
+    /// Steps that do not start with a check, and a paste of a blank text (as `send` has it), are refused before anything
+    /// is read or written; no steps is `false`. The chat's waiting state is not asked: the screen decides (the words
+    /// after `No…` go to a chat the hooks may still say waits).
     func answer(_ steps: [ChatStep], sessionID: String) async -> Bool {
-        await oneAtATime { [self] in
+        guard !steps.isEmpty else { return false }
+        return await oneAtATime { [self] in
             let stop = await run(steps, sessionID: sessionID)
             if let stop {
                 log("answer: stopped at step \(stop.step + 1) of \(steps.count): \(stop.reason.rawValue)")
@@ -170,6 +188,7 @@ final class ControlRoomWriter {
     /// Why an answer stopped, for the log.
     private enum AnswerStop: String {
         case unchecked = "no check first"
+        case blank = "blank text"
         case unreachable = "not a Claude Code chat in Workdeck's tmux"
         case noPane = "no pane"
         case screen
@@ -182,6 +201,9 @@ final class ControlRoomWriter {
     /// `nil` when every step ran.
     private func run(_ steps: [ChatStep], sessionID: String) async -> (step: Int, reason: AnswerStop)? {
         guard case .expect? = steps.first else { return (0, .unchecked) }
+        for (index, step) in steps.enumerated() {
+            if case .paste(let text) = step, !Self.hasText(text) { return (index, .blank) }
+        }
         guard let chat = chat(sessionID), chat.agent == .claudeCode, chat.isInTmux, let pid = chat.pid,
               let terminal = terminal() else { return (0, .unreachable) }
         guard let pane = await terminal.pane(forProcess: pid) else { return (0, .noPane) }
@@ -213,19 +235,27 @@ final class ControlRoomWriter {
     }
 
     /// Whether two captures `captureGap` apart read as the same screen and it is the one expected; after keys the
-    /// screen redraws, so captures go on, each against the one before, until `budget` is spent. At least two are made.
+    /// screen redraws, so captures go on, each against the one before, until `budget` is spent on the uptime clock or
+    /// as many captures were made as fit in it (`budget / captureGap + 1`), whichever comes first. At least two are made.
     private func waitFor(
         _ expectation: ScreenExpectation, pane: String, agent: AgentKind, _ terminal: any ChatTerminal, within budget: Duration
     ) async -> Bool {
-        let deadline = now().addingTimeInterval(Self.seconds(budget))
+        let deadline = uptime() + Self.seconds(budget)
+        let captures = Self.captures(within: budget)
         guard var previous = await screen(pane, agent: agent, terminal) else { return false }
-        while true {
+        for made in 2...captures {
             await sleep(Self.captureGap)
             guard let current = await screen(pane, agent: agent, terminal) else { return false }
             if current == previous, expectation.matches(current) { return true }
-            guard now() < deadline else { return false }
+            guard made < captures, uptime() < deadline else { return false }
             previous = current
         }
+        return false
+    }
+
+    /// The most captures a check makes within `budget`: two for a check of the screen as it is.
+    static func captures(within budget: Duration) -> Int {
+        max(2, Int(budget / captureGap) + 1)
     }
 
     // MARK: Permission menus

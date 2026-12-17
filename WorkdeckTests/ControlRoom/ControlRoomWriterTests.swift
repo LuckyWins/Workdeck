@@ -125,34 +125,42 @@ private enum Screens {
 
 /// The live chats the writer is told about, by session ID; a chat not listed has ended.
 @MainActor
-final class WriterChats {
+private final class WriterChats {
     var byID: [String: WritableChat] = [:]
 }
 
-/// The writer's clock: each sleep moves it on by what was asked.
+/// The writer's uptime clock: each sleep moves it by what was asked times `rate` (`0` stands still, below `0` goes back,
+/// as a wall clock set back would).
 @MainActor
-final class WriterClock {
-    var now = fixedNow
+private final class WriterClock {
+    var uptime: TimeInterval = 1000
+    var rate: Double = 1
     private(set) var slept: [Duration] = []
 
     func sleep(_ duration: Duration) {
         slept.append(duration)
         let parts = duration.components
-        now = now.addingTimeInterval(Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
+        uptime += rate * (Double(parts.seconds) + Double(parts.attoseconds) / 1e18)
     }
 }
 
 @MainActor
-final class WriterLog {
+private final class WriterLog {
     var lines: [String] = []
+}
+
+/// What `send` reported as each chat was done, with how many terminal calls were made by then.
+@MainActor
+private final class WriterReports {
+    var list: [(id: String, reason: NotSentReason?, callsSoFar: Int)] = []
 }
 
 @MainActor
 struct ControlRoomWriterTests {
-    let chats = WriterChats()
-    let clock = WriterClock()
-    let log = WriterLog()
-    let terminal = FakeChatTerminal()
+    private let chats = WriterChats()
+    private let clock = WriterClock()
+    private let log = WriterLog()
+    private let terminal = FakeChatTerminal()
 
     private func makeWriter(terminal: FakeChatTerminal?) -> ControlRoomWriter {
         let chats = chats
@@ -162,7 +170,7 @@ struct ControlRoomWriterTests {
             chat: { chats.byID[$0] },
             terminal: { terminal },
             sleep: { await clock.sleep($0) },
-            now: { clock.now },
+            uptime: { clock.uptime },
             log: { log.lines.append($0) }
         )
     }
@@ -292,9 +300,62 @@ struct ControlRoomWriterTests {
 
     @Test func aBlankMessageIsNotSent() async {
         place("a", pid: 63, screens: [Screens.empty])
+        place("waiting", pid: 67, waiting: true, screens: [Screens.empty])
 
-        #expect(await writer.send(" \n\u{1B}\t", to: ["a"]) == SendResult(sent: [], notSent: [("a", .couldNotBeReached)]))
+        // Each chat with the reason it is skipped for, else could not be reached; no screen is read.
+        #expect(await writer.send(" \n\u{1B}\t", to: ["a", "waiting", "gone"])
+                == SendResult(sent: [], notSent: [("a", .couldNotBeReached), ("waiting", .waitingForYou), ("gone", .ended)]))
         #expect(terminal.calls.isEmpty)
+    }
+
+    @Test func eachChatIsReportedAsItIsDone() async throws {
+        place("a", pid: 68, screens: [Screens.empty])
+        place("b", pid: 69, screens: [Screens.draft])
+        place("c", pid: 70, screens: [Screens.empty])
+        let reports = WriterReports()
+        let terminal = terminal
+
+        let result = await writer.send("Ship it", to: ["a", "gone", "b", "c", "a"]) { id, reason in
+            reports.list.append((id, reason, terminal.calls.count))
+        }
+        let reported = reports.list
+
+        try #require(reported.map(\.id) == ["a", "gone", "b", "c"])
+        #expect(reported.map(\.reason) == [nil, .ended, .somethingTyped, nil])
+        // Each report comes before the next chat is looked at.
+        let calls = terminal.calls
+        #expect(reported[0].callsSoFar == calls.lastIndex(of: .paste("Ship it", pane: "%68")).map { $0 + 1 })
+        #expect(reported[2].callsSoFar == calls.firstIndex(of: .pane(70)))
+        #expect(reported[3].callsSoFar == calls.count)
+        #expect(result == SendResult(sent: ["a", "c"], notSent: [("gone", .ended), ("b", .somethingTyped)]))
+    }
+
+    @Test func copyModeOrAnEndBetweenTheCheckAndThePasteSendsNothing() async {
+        // The pane goes into copy mode while its screen is read.
+        place("scrolled", pid: 120, screens: [Screens.empty])
+        terminal.queueModes([false, true], pane: "%120")
+        // The second capture fails.
+        place("unreadable", pid: 121, screens: [Screens.empty])
+        terminal.queue([Screens.empty, nil], pane: "%121")
+        #expect(await writer.send("Ship it", to: ["scrolled", "unreadable"])
+                == SendResult(sent: [], notSent: [("scrolled", .busy), ("unreadable", .couldNotBeReached)]))
+
+        // The chat ends while its screen is read.
+        place("ending", pid: 122, screens: [Screens.empty])
+        let chats = chats
+        let clock = clock
+        let ending = ControlRoomWriter(
+            chat: { chats.byID[$0] },
+            terminal: { [terminal] in terminal },
+            sleep: { duration in
+                await clock.sleep(duration)
+                await MainActor.run { chats.byID["ending"] = nil }
+            },
+            uptime: { clock.uptime },
+            log: { _ in }
+        )
+        #expect(await ending.send("Ship it", to: ["ending"]) == SendResult(sent: [], notSent: [("ending", .ended)]))
+        #expect(terminal.pastes.isEmpty)
     }
 
     @Test func aChatThatComesToWaitDuringTheCheckIsSkipped() async {
@@ -308,7 +369,7 @@ struct ControlRoomWriterTests {
                 await clock.sleep(duration)
                 await MainActor.run { chats.byID["a"]?.isWaiting = true }
             },
-            now: { clock.now },
+            uptime: { clock.uptime },
             log: { _ in }
         )
 
@@ -316,6 +377,10 @@ struct ControlRoomWriterTests {
         #expect(terminal.pastes.isEmpty)
     }
 
+    /// Without the one-at-a-time chain the answer would start at once: the main actor runs its jobs in the order they
+    /// were queued, so the second task's start (queued when it is made) runs before the first send resumes (queued by
+    /// `release()`), and its calls would land between the first send's capture and its paste. With the chain the
+    /// order below holds whatever the scheduling.
     @Test(.timeLimit(.minutes(1))) func writesGoOutOneAtATime() async {
         place("a", pid: 65, screens: [Screens.empty])
         place("b", pid: 66, screens: [Screens.empty])
@@ -326,7 +391,7 @@ struct ControlRoomWriterTests {
             chat: { chats.byID[$0] },
             terminal: { [terminal] in terminal },
             sleep: { await held.sleep($0) },
-            now: { clock.now },
+            uptime: { clock.uptime },
             log: { _ in }
         )
 
@@ -371,11 +436,11 @@ struct ControlRoomWriterTests {
 
         // The first question stays after its key: the second never shows.
         place("stuck", pid: 72, waiting: true, screens: [Screens.twoFirst])
-        let started = clock.now
+        let started = clock.uptime
         #expect(await !writer.answer(steps, sessionID: "stuck"))
         #expect(terminal.keyPresses == [["1"]])
         // It waited about three seconds for the second question, no more.
-        let waited = clock.now.timeIntervalSince(started)
+        let waited = clock.uptime - started
         #expect(waited >= 3 && waited < 3.5)
 
         // Another menu than the one expected: nothing is pressed at all.
@@ -412,6 +477,46 @@ struct ControlRoomWriterTests {
         place("unchecked", pid: 77, waiting: true, screens: [Screens.lunch])
         #expect(await !writer.answer([.keys(["1"])], sessionID: "unchecked"))
         #expect(terminal.calls(for: "%77").isEmpty)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aCheckMakesABoundedNumberOfCaptures() async {
+        var marks = AnswerMarks()
+        marks.toggle(question: 0, option: 1, allowsSeveral: false)
+        marks.toggle(question: 1, option: 1, allowsSeveral: true)
+        let steps = AnswerPlan.question([Screens.lunchAsked, Screens.toppingsAsked], marks: marks)
+        #expect(ControlRoomWriter.captures(within: .zero) == 2)
+        #expect(ControlRoomWriter.captures(within: ControlRoomWriter.stepWait) == 31)
+
+        // A clock that stands still, then one set back at each sleep: the second question never shows, and the check
+        // after the key stops after its 31 captures (2 for the first question before it).
+        for (index, rate) in [0.0, -1.0].enumerated() {
+            clock.rate = rate
+            let pane = 110 + Int32(index)
+            place("stuck-\(index)", pid: pane, waiting: true, screens: [Screens.twoFirst])
+            #expect(await !writer.answer(steps, sessionID: "stuck-\(index)"))
+            #expect(terminal.calls(for: "%\(pane)").filter { $0 == .capture("%\(pane)") }.count == 2 + 31)
+        }
+    }
+
+    @Test func anAnswerChecksCopyModeBeforeEachWrite() async {
+        // Copy mode starts after the first key: the paste never goes out.
+        place("scrolled", pid: 115, waiting: true, screens: [Screens.lunch])
+        terminal.queueModes([false, true], pane: "%115")
+        let steps: [ChatStep] = [.expect(.question(index: 0, count: 1, asked: Screens.lunchAsked)), .keys(["3"]),
+                                 .paste("Pasta instead")]
+        #expect(await !writer.answer(steps, sessionID: "scrolled"))
+        #expect(terminal.keyPresses == [["3"]])
+        #expect(terminal.pastes.isEmpty)
+    }
+
+    @Test func anAnswerWithABlankPasteOrNoStepsIsRefused() async {
+        place("asking", pid: 116, waiting: true, screens: [Screens.lunch])
+        let blank: [ChatStep] = [.expect(.question(index: 0, count: 1, asked: Screens.lunchAsked)), .keys(["3"]),
+                                 .paste(" \u{1B}\u{7F}\n ")]
+        #expect(await !writer.answer(blank, sessionID: "asking"))
+        #expect(await !writer.answer([], sessionID: "asking"))
+        #expect(terminal.calls.isEmpty)
+        #expect(log.lines == ["answer: stopped at step 3 of 3: blank text"])
     }
 
     @Test func quickAnswersAreForClaudeCodeChatsInTmux() async {

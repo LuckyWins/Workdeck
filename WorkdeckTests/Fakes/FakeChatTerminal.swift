@@ -28,6 +28,7 @@ final class FakeChatTerminal: ChatTerminal {
         var calls: [Call] = []
         var panes: [Int32: String] = [:]
         var modes: [String: Bool?] = [:]
+        var queuedModes: [String: [Bool?]] = [:]
         var screens: [String: [[String]]] = [:]
         var queued: [String: [Int: [[String]?]]] = [:]
         var writes: [String: Int] = [:]
@@ -48,6 +49,11 @@ final class FakeChatTerminal: ChatTerminal {
     /// `nil`: the mode cannot be told.
     func setMode(_ inMode: Bool?, pane: String) {
         state.withLock { $0.modes[pane] = .some(inMode) }
+    }
+
+    /// Answers to the pane's next mode checks, in order, before its set mode.
+    func queueModes(_ modes: [Bool?], pane: String) {
+        state.withLock { $0.queuedModes[pane, default: []] += modes }
     }
 
     /// Captures answered first once the pane has had `writes` writes, in order.
@@ -121,6 +127,11 @@ final class FakeChatTerminal: ChatTerminal {
     func isInMode(pane: String) async -> Bool? {
         state.withLock {
             $0.calls.append(.mode(pane))
+            if var waiting = $0.queuedModes[pane], !waiting.isEmpty {
+                let next = waiting.removeFirst()
+                $0.queuedModes[pane] = waiting
+                return next
+            }
             if let mode = $0.modes[pane] { return mode }
             return false
         }

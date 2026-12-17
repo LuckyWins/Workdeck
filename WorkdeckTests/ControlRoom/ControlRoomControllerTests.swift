@@ -204,7 +204,10 @@ struct ControlRoomControllerTests {
         return calendar
     }
 
-    private func makeController(sleep: @escaping @Sendable (Duration) async -> Void = { _ in }) -> ControlRoomController {
+    private func makeController(
+        sleep: @escaping @Sendable (Duration) async -> Void = { _ in },
+        liveness: any ProcessLiveness = FakeLiveness()
+    ) -> ControlRoomController {
         let lists = lists
         let activated = activated
         let clock = clock
@@ -220,6 +223,7 @@ struct ControlRoomControllerTests {
             clock: { clock.now },
             calendar: calendar,
             sleep: sleep,
+            liveness: liveness,
             dayChanges: { dayChange.handler = $0 }
         )
     }
@@ -1261,8 +1265,10 @@ struct ControlRoomControllerTests {
         lists.claude = [waiting, outside]
         lists.codex = [old, new]
         tmux.names = ["w": "s1", "old": "s2", "new": "s2"]
+        let liveness = FakeLiveness()
+        liveness.startTimes = [101: fixedNow.addingTimeInterval(-60), 102: fixedNow.addingTimeInterval(-60), 103: fixedNow]
         // Read at each call, whether the window is open or not.
-        let controller = makeController()
+        let controller = makeController(liveness: liveness)
 
         #expect(controller.writableChat("w") == WritableChat(agent: .claudeCode, pid: 101, isWaiting: true, isInTmux: true))
         #expect(controller.writableChat("o") == WritableChat(agent: .claudeCode, pid: 102, isWaiting: false, isInTmux: false))
@@ -1275,6 +1281,31 @@ struct ControlRoomControllerTests {
         #expect(controller.writableChat("w")?.isInTmux == false)
     }
 
+    @Test func aChatWhoseProcessIsGoneOrReusedIsNotWritable() {
+        var chat = session("a", last: 30)
+        chat.pid = 201
+        var reported = session("b", last: 30)
+        reported.pid = 202
+        reported.pidSince = fixedNow.addingTimeInterval(10)
+        var gone = session("c", last: 30)
+        gone.pid = 203
+        lists.claude = [chat, reported, gone]
+        tmux.names = ["a": "s1", "b": "s2", "c": "s3"]
+        let liveness = FakeLiveness()
+        // 201 started after the chat last reported it: another process took the PID. 202 started before its PID was
+        // first reported (within the store's tolerance); 203 runs no more.
+        liveness.startTimes = [201: fixedNow.addingTimeInterval(32), 202: fixedNow.addingTimeInterval(11)]
+        let controller = makeController(liveness: liveness)
+
+        #expect(controller.writableChat("a") == nil)
+        #expect(controller.writableChat("b")?.isInTmux == true)
+        #expect(controller.writableChat("c") == nil)
+
+        // A chat with no process known is live, and the writer finds it not in Workdeck's tmux.
+        lists.claude = [session("d")]
+        #expect(controller.writableChat("d") == WritableChat(agent: .claudeCode, pid: nil, isWaiting: false, isInTmux: false))
+    }
+
     @Test func theWriterAsksTheControllerForItsChats() async {
         var waiting = session("w", status: .waiting)
         waiting.pid = 101
@@ -1283,6 +1314,8 @@ struct ControlRoomControllerTests {
         lists.claude = [waiting, outside]
         tmux.names = ["w": "s1"]
         let terminal = FakeChatTerminal()
+        let liveness = FakeLiveness()
+        liveness.startTimes = [101: fixedNow, 102: fixedNow]
         let lists = lists
         let controller = ControlRoomController(
             claudeSessions: { lists.claude },
@@ -1293,6 +1326,7 @@ struct ControlRoomControllerTests {
             activateClaude: { _ in },
             activateCodex: { _ in },
             terminal: { terminal },
+            liveness: liveness,
             dayChanges: { _ in }
         )
 
