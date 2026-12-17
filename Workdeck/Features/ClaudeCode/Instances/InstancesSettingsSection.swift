@@ -65,6 +65,7 @@ struct InstancesSettingsSection: View {
         } message: { line in
             Text(InstanceText.aliasLeftBehind + "\n" + line)
         }
+        .onChange(of: controller.enabledInstances.map(\.name)) { powerError = nil }
         .task { await controller.refreshAccounts() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await controller.refreshAccounts() }
@@ -111,13 +112,13 @@ struct InstancesSettingsSection: View {
         return LabeledContent {
             HStack {
                 Toggle(state.switchLabel, isOn: Binding(
-                    get: { state.isOn },
+                    get: { controller.isOn(instance) },
                     set: { powerError = Self.setOn($0, for: instance, in: controller) }
                 ))
                 .labelsHidden()
                 .toggleStyle(.switch)
                 .disabled(!state.isSwitchEnabled)
-                .help(state.switchHelp ?? "")
+                .helpIfAny(state.switchHelp)
                 if !instance.isMain, controller.accounts[instance.name] == nil {
                     Button("Sign In…") { Task { await controller.signIn(instance) } }
                 }
@@ -137,14 +138,13 @@ struct InstancesSettingsSection: View {
                 Text("\(instance.displayPath(home: controller.home)) · \(instance.command)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Text(controller.accounts[instance.name].map { email in
+                    "Signed in as \(email)" + (controller.plans[instance.name].map { " · \($0)" } ?? "")
+                } ?? "Not signed in")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 if let off = state.offCaption {
                     Text(off)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(controller.accounts[instance.name].map { email in
-                        "Signed in as \(email)" + (controller.plans[instance.name].map { " · \($0)" } ?? "")
-                    } ?? "Not signed in")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -161,6 +161,14 @@ struct InstancesSettingsSection: View {
                 }
             }
         }
+    }
+}
+
+private extension View {
+    /// A tooltip only when there is text, so a control without help has none.
+    @ViewBuilder
+    func helpIfAny(_ text: String?) -> some View {
+        if let text { help(text) } else { self }
     }
 }
 

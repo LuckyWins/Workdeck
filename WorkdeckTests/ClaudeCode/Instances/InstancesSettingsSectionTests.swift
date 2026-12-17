@@ -7,7 +7,7 @@ struct InstancesSettingsSectionTests {
     let home = makeTemporaryDirectory()
     let defaults = makeTestDefaults()
 
-    private func makeController(extra: [String] = ["work"]) async throws -> ClaudeInstancesController {
+    private func makeController(extra: [String] = ["work"]) throws -> ClaudeInstancesController {
         let controller = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
@@ -23,8 +23,8 @@ struct InstancesSettingsSectionTests {
         try #require(controller.instances.first { $0.name == name })
     }
 
-    @Test func eachAccountHasASwitch() async throws {
-        let controller = try await makeController()
+    @Test func eachAccountHasASwitch() throws {
+        let controller = try makeController()
         for instance in controller.instances {
             let state = InstancesSettingsSection.rowState(for: instance, in: controller)
             #expect(state.switchLabel == "\(instance.name) on")
@@ -35,8 +35,8 @@ struct InstancesSettingsSectionTests {
         }
     }
 
-    @Test func anAccountOffSaysOff() async throws {
-        let controller = try await makeController()
+    @Test func anAccountOffSaysOff() throws {
+        let controller = try makeController()
         let work = try instance("work", in: controller)
         #expect(InstancesSettingsSection.setOn(false, for: work, in: controller) == nil)
         let state = InstancesSettingsSection.rowState(for: work, in: controller)
@@ -46,8 +46,8 @@ struct InstancesSettingsSectionTests {
         #expect(state.isSwitchEnabled)
     }
 
-    @Test func theLastAccountOnCannotBeSwitchedOff() async throws {
-        let controller = try await makeController()
+    @Test func theLastAccountOnCannotBeSwitchedOff() throws {
+        let controller = try makeController()
         let work = try instance("work", in: controller)
         let main = try instance("main", in: controller)
         _ = InstancesSettingsSection.setOn(false, for: work, in: controller)
@@ -56,11 +56,23 @@ struct InstancesSettingsSectionTests {
         #expect(state.switchHelp == "At least one account stays on.")
         #expect(InstancesSettingsSection.setOn(false, for: main, in: controller) == "At least one account stays on.")
         #expect(controller.isOn(main))
+        #expect(InstancesSettingsSection.rowState(for: main, in: controller).isOn)
     }
 
-    @Test func aSingleAccountIsTheLastOne() async throws {
-        let controller = try await makeController(extra: [])
+    @Test func aSingleAccountIsTheLastOne() throws {
+        let controller = try makeController(extra: [])
         let state = InstancesSettingsSection.rowState(for: controller.instances[0], in: controller)
         #expect(!state.isSwitchEnabled)
+    }
+
+    @Test func anOffAccountCanBeSwitchedBackOn() throws {
+        let controller = try makeController()
+        let work = try instance("work", in: controller)
+        _ = InstancesSettingsSection.setOn(false, for: work, in: controller)
+        #expect(InstancesSettingsSection.setOn(true, for: work, in: controller) == nil)
+        let state = InstancesSettingsSection.rowState(for: work, in: controller)
+        #expect(state.isOn)
+        #expect(state.offCaption == nil)
+        #expect(!state.isDimmed)
     }
 }
