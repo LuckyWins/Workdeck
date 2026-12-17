@@ -65,6 +65,9 @@ nonisolated protocol ChatTerminal: Sendable {
     func send(keys: [String], pane: String) async -> Bool
     /// The ID of the pane that runs the process `pid` or one of its first ancestors; `nil` when none does.
     func pane(forProcess pid: Int32) async -> String?
+    /// The panes of these processes, as `pane(forProcess:)` finds each, from one listing: a process in no pane is left
+    /// out; `nil` when the panes cannot be listed.
+    func panes(forProcesses pids: [Int32]) async -> [Int32: String]?
     /// Whether the pane is in a tmux mode (copy mode); `nil` when it cannot be told. The mode is never left.
     func isInMode(pane: String) async -> Bool?
 }
@@ -119,10 +122,18 @@ nonisolated struct TmuxChatTerminal: ChatTerminal {
     }
 
     func pane(forProcess pid: Int32) async -> String? {
+        await panes(forProcesses: [pid])?[pid]
+    }
+
+    func panes(forProcesses pids: [Int32]) async -> [Int32: String]? {
         guard let targets = await targets() else { return nil }
         // The pane IDs stand in for session names, so the ancestor walk is the one chats use.
         let panes = targets.map { TmuxSession(name: $0.paneID, panePID: $0.panePID) }
-        return WorkdeckTmux.sessionName(runningProcess: pid, parent: parentPID, in: panes)
+        var found: [Int32: String] = [:]
+        for pid in pids {
+            found[pid] = WorkdeckTmux.sessionName(runningProcess: pid, parent: parentPID, in: panes)
+        }
+        return found
     }
 
     func isInMode(pane: String) async -> Bool? {

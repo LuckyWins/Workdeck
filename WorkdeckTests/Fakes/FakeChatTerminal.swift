@@ -5,6 +5,7 @@ import Synchronization
 /// One call `FakeChatTerminal` was asked.
 enum FakeChatTerminalCall: Equatable, Sendable {
     case pane(Int32)
+    case panes([Int32])
     case mode(String)
     case capture(String)
     case paste(String, pane: String)
@@ -14,7 +15,7 @@ enum FakeChatTerminalCall: Equatable, Sendable {
 
     var pane: String? {
         switch self {
-        case .pane: nil
+        case .pane, .panes: nil
         case .mode(let pane), .capture(let pane), .paste(_, let pane), .enter(let pane), .keys(_, let pane): pane
         }
     }
@@ -40,6 +41,7 @@ final class FakeChatTerminal: ChatTerminal {
         var writes: [String: Int] = [:]
         var pasteOutcomes: [String: PasteOutcome] = [:]
         var failingKeys: Set<String> = []
+        var panesFail = false
     }
 
     private let state = Mutex(State())
@@ -51,6 +53,16 @@ final class FakeChatTerminal: ChatTerminal {
             $0.screens[pane] = screens
             $0.whilePasted[pane] = whilePasted
         }
+    }
+
+    /// Another process that runs in `pane` (a nested agent), with no screens of its own.
+    func addProcess(_ pid: Int32, pane: String) {
+        state.withLock { $0.panes[pid] = pane }
+    }
+
+    /// The panes cannot be listed for several processes at once.
+    func failPanes() {
+        state.withLock { $0.panesFail = true }
     }
 
     /// `nil`: the mode cannot be told.
@@ -144,6 +156,14 @@ final class FakeChatTerminal: ChatTerminal {
         state.withLock {
             $0.calls.append(.pane(pid))
             return $0.panes[pid]
+        }
+    }
+
+    func panes(forProcesses pids: [Int32]) async -> [Int32: String]? {
+        state.withLock { state in
+            state.calls.append(.panes(pids))
+            guard !state.panesFail else { return nil }
+            return state.panes.filter { pids.contains($0.key) }
         }
     }
 

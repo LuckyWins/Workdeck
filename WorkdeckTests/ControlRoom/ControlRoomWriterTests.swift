@@ -609,6 +609,39 @@ struct ControlRoomWriterTests {
         #expect(terminal.enters == ["%146"])
     }
 
+    // MARK: A pane shared with another chat
+
+    @Test func aChatWhosePaneRunsAnotherChatIsNotWrittenTo() async {
+        // A `claude -p` started from its parent's Bash tool: its process walks up to the parent's pane, whose empty
+        // working box would pass the screen check.
+        place("nested", pid: 150, screens: [Screens.empty, Screens.pasted])
+        chats.byID["nested"]?.otherProcesses = [151, 152]
+        terminal.addProcess(151, pane: "%150")
+        terminal.addProcess(152, pane: "%152")
+        #expect(await writer.send("Ship it", to: ["nested"]) == SendResult(sent: [], notSent: [("nested", .couldNotBeReached)]))
+        #expect(await !writer.answer([.expect(.promptEmpty), .paste("Go on", into: .promptBox)], sessionID: "nested"))
+        place("asking", pid: 153, waiting: true, screens: [Screens.bash])
+        chats.byID["asking"]?.otherProcesses = [154]
+        terminal.addProcess(154, pane: "%153")
+        #expect(await writer.readPermission(sessionID: "asking", tool: "Bash", command: "npm run build", fileName: nil) == nil)
+        #expect(await !writer.answer([.expect(.permission(PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2))),
+                                      .keys(["1"])], sessionID: "asking"))
+        // Refused before its screen is read.
+        #expect(!terminal.calls.contains { if case .capture = $0 { true } else { false } })
+        #expect(terminal.pastes.isEmpty && terminal.keyPresses.isEmpty)
+        #expect(log.lines.last == "answer: stopped at step 1 of 2: pane shared with another chat")
+
+        // Other chats in other panes, or in none: written to. Panes that cannot be listed: refused.
+        place("alone", pid: 155, screens: [Screens.empty, Screens.pasted])
+        chats.byID["alone"]?.otherProcesses = [152, 156]
+        #expect(await writer.send("Ship it", to: ["alone"]) == SendResult(sent: ["alone"], notSent: []))
+        terminal.failPanes()
+        place("unlisted", pid: 157, screens: [Screens.empty, Screens.pasted])
+        chats.byID["unlisted"]?.otherProcesses = [152]
+        #expect(await writer.send("Ship it", to: ["unlisted"]) == SendResult(sent: [], notSent: [("unlisted", .couldNotBeReached)]))
+        #expect(terminal.pastes == ["Ship it"])
+    }
+
     // MARK: Privacy
 
     @Test func logsCarryNoText() async {

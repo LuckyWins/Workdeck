@@ -223,7 +223,8 @@ final class ControlRoomController {
     /// whether the window is open or not; `nil` once it ended, and when its process is gone or another process took its
     /// PID since (the store's own rule, `ClaudeSessionStore.isOwnProcess`; the store drops it at its next check). A chat
     /// is in tmux when its tmux session shows it now, as `tmuxChats` has it: a session's newest chat (Codex's app-server
-    /// runs several), so an older one there is not.
+    /// runs several), so an older one there is not. The other chats' processes come with it, for the writer to refuse a
+    /// pane another chat runs in too (a nested `claude -p` or `codex exec`).
     func writableChat(_ sessionID: String) -> WritableChat? {
         let sessions = claudeSessions() + codexSessions()
         guard let session = sessions.first(where: { $0.id == sessionID }) else { return nil }
@@ -237,7 +238,10 @@ final class ControlRoomController {
             let shown = ControlRoomTmuxChat.bySession(sessions, titles: [:]) { [tmux] in tmux.sessionName(for: $0) }
             isInTmux = shown[name]?.chat.sessionID == sessionID
         }
-        return WritableChat(agent: session.agent, pid: session.pid, isWaiting: session.status == .waiting, isInTmux: isInTmux)
+        // Its own process may run other chats too (Codex): only another process in its pane is another chat there.
+        let others = Set(sessions.compactMap { $0.id == sessionID ? nil : $0.pid }).subtracting(session.pid.map { [$0] } ?? [])
+        return WritableChat(agent: session.agent, pid: session.pid, isWaiting: session.status == .waiting, isInTmux: isInTmux,
+                            otherProcesses: others.sorted())
     }
 
     /// Brings the chat's terminal forward as a click on it in the notch does.

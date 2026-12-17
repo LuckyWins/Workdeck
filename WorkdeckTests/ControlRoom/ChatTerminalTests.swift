@@ -252,5 +252,8 @@ struct ChatTerminalRealTmuxTests {
         let target = try #require(WorkdeckTmux.paneTargets(fromList: list.output).first)
         #expect(await tmux.terminal.pane(forProcess: target.panePID ?? 0) == pane)
         #expect(await tmux.terminal.pane(forProcess: 1) == nil)
+        // Several at once, from one listing; a process in no pane is left out.
+        let pid = try #require(target.panePID)
+        #expect(await tmux.terminal.panes(forProcesses: [pid, 1]) == [pid: pane])
     }
 }

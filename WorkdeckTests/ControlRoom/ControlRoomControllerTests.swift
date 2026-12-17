@@ -1272,10 +1272,15 @@ struct ControlRoomControllerTests {
         // Read at each call, whether the window is open or not.
         let controller = makeController(liveness: liveness)
 
-        #expect(controller.writableChat("w") == WritableChat(agent: .claudeCode, pid: 101, isWaiting: true, isInTmux: true))
-        #expect(controller.writableChat("o") == WritableChat(agent: .claudeCode, pid: 102, isWaiting: false, isInTmux: false))
-        // A tmux session shows its newest chat: an older one there cannot be written to.
-        #expect(controller.writableChat("new") == WritableChat(agent: .codex, pid: 103, isWaiting: false, isInTmux: true))
+        // With the other live chats' processes, for the writer's shared-pane check.
+        #expect(controller.writableChat("w")
+                == WritableChat(agent: .claudeCode, pid: 101, isWaiting: true, isInTmux: true, otherProcesses: [102, 103]))
+        #expect(controller.writableChat("o")
+                == WritableChat(agent: .claudeCode, pid: 102, isWaiting: false, isInTmux: false, otherProcesses: [101, 103]))
+        // A tmux session shows its newest chat: an older one there cannot be written to. Its own process, which runs
+        // the older chat too, is no other.
+        #expect(controller.writableChat("new")
+                == WritableChat(agent: .codex, pid: 103, isWaiting: false, isInTmux: true, otherProcesses: [101, 102]))
         #expect(controller.writableChat("old")?.isInTmux == false)
         #expect(controller.writableChat("gone") == nil)
 

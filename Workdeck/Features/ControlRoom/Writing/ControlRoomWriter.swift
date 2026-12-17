@@ -46,6 +46,10 @@ nonisolated struct WritableChat: Equatable, Sendable {
     var isWaiting: Bool
     /// It is the chat one of Workdeck's tmux sessions shows now.
     var isInTmux: Bool
+    /// The processes of the other live chats, of both agents (its own PID left out: Codex runs several chats in one
+    /// process). One that runs in this chat's pane is a nested agent (`claude -p`, `codex exec` started from its
+    /// terminal) or the chat that started it: the screen cannot tell which of them a write reaches.
+    var otherProcesses: [Int32] = []
 }
 
 /// Writes into the chats that run in Workdeck's tmux (control room part 3 spec §6, §6a): a message pasted into an empty
@@ -138,7 +142,9 @@ final class ControlRoomWriter {
         if let reason = Self.skipReason(chat, hasTerminal: terminal != nil) { return reason }
         guard hasText else { return .couldNotBeReached }
         guard let terminal, let chat, let pid = chat.pid else { return .notInTmux }
-        guard let pane = await terminal.pane(forProcess: pid) else { return .couldNotBeReached }
+        guard let pane = await terminal.pane(forProcess: pid), await !sharesPane(pane, chat, terminal) else {
+            return .couldNotBeReached
+        }
         if let reason = await modeReason(pane, terminal) { return reason }
         guard let screen = await steadyScreen(pane, agent: chat.agent, terminal) else { return .couldNotBeReached }
         switch screen {
@@ -209,6 +215,7 @@ final class ControlRoomWriter {
         case blank = "blank text"
         case unreachable = "not a Claude Code chat in Workdeck's tmux"
         case noPane = "no pane"
+        case sharedPane = "pane shared with another chat"
         case screen
         case copyMode = "copy mode"
         case unknownMode = "mode unknown"
@@ -228,6 +235,7 @@ final class ControlRoomWriter {
         guard let chat = chat(sessionID), chat.agent == .claudeCode, chat.isInTmux, let pid = chat.pid,
               let terminal = terminal() else { return (0, .unreachable) }
         guard let pane = await terminal.pane(forProcess: pid) else { return (0, .noPane) }
+        if await sharesPane(pane, chat, terminal) { return (0, .sharedPane) }
         var hasWritten = false
         for (index, step) in steps.enumerated() {
             switch step {
@@ -315,12 +323,22 @@ final class ControlRoomWriter {
     func readPermission(sessionID: String, tool: String, command: String?, fileName: String?) async -> PermissionMenu? {
         guard let chat = chat(sessionID), chat.agent == .claudeCode, chat.isInTmux, let pid = chat.pid,
               let terminal = terminal(), let pane = await terminal.pane(forProcess: pid),
+              await !sharesPane(pane, chat, terminal),
               case .permission(let menu)? = await steadyScreen(pane, agent: chat.agent, terminal),
               menu.shows(tool: tool, command: command, fileName: fileName) else { return nil }
         return menu
     }
 
     // MARK: Reading the screen
+
+    /// Whether another live chat's process runs in `pane` too (`WritableChat.otherProcesses`: a nested agent, or the
+    /// chat that started it), so the screen cannot tell which of them a write reaches; `true` when the panes cannot be
+    /// listed. Asked once the chat's pane is found, before its screen is read.
+    private func sharesPane(_ pane: String, _ chat: WritableChat, _ terminal: any ChatTerminal) async -> Bool {
+        guard !chat.otherProcesses.isEmpty else { return false }
+        guard let panes = await terminal.panes(forProcesses: chat.otherProcesses) else { return true }
+        return panes.values.contains(pane)
+    }
 
     /// The screen two captures `captureGap` apart agree on; `.unknown` when they differ, `nil` when one failed.
     private func steadyScreen(_ pane: String, agent: AgentKind, _ terminal: any ChatTerminal) async -> ChatScreen? {
