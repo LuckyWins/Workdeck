@@ -32,6 +32,34 @@ struct AgentRecapModelTests {
         RecapCalendar.date(ofKey: "2026-10-05", calendar: calendar)!
     }
 
+    private func accountsDay(_ accounts: [String: RecapAccountDay]) -> RecapDay {
+        RecapDay(date: "2026-10-07", projects: ["Workdeck": RecapProjectDay(seconds: 60)], accounts: accounts)
+    }
+
+    @Test func anAccountThatIsOffWithZerosIsLeftOut() {
+        let day = accountsDay(["main": RecapAccountDay(weeklyPeak: 40), "personal": RecapAccountDay(weeklyPeak: 0)])
+        let summary = WeeklyRecap.summary(days: [day], weekStart: lastWeek, calendar: calendar, hidingIdle: ["personal"])
+        #expect(summary.accounts.map(\.name) == ["main"])
+    }
+
+    @Test func anAccountThatIsOffWithDataStays() {
+        let day = accountsDay(["personal": RecapAccountDay(weeklyPeak: 12)])
+        let summary = WeeklyRecap.summary(days: [day], weekStart: lastWeek, calendar: calendar, hidingIdle: ["personal"])
+        #expect(summary.accounts.map(\.name) == ["personal"])
+        let hit = accountsDay(["personal": RecapAccountDay(hitWindows: [Date(timeIntervalSince1970: 1_000)], weeklyPeak: 0)])
+        #expect(WeeklyRecap.summary(days: [hit], weekStart: lastWeek, calendar: calendar, hidingIdle: ["personal"]).accounts.map(\.name) == ["personal"])
+    }
+
+    @Test func anAccountThatIsOnWithZerosStays() {
+        let day = accountsDay(["personal": RecapAccountDay(weeklyPeak: 0)])
+        #expect(WeeklyRecap.summary(days: [day], weekStart: lastWeek, calendar: calendar).accounts.map(\.name) == ["personal"])
+    }
+
+    @Test func aCodexAccountNamedLikeOneThatIsOffStays() {
+        let day = RecapDay(date: "2026-10-07", agents: [.codex: RecapAgentDay(accounts: ["personal": RecapAccountDay(weeklyPeak: 0, hasFiveHour: false)])])
+        #expect(WeeklyRecap.summary(days: [day], weekStart: lastWeek, calendar: calendar, hidingIdle: ["personal"]).accounts.count == 1)
+    }
+
     @Test func anOldDayReadsAsClaudeCodes() throws {
         let json = #"{"date":"2026-10-07","projects":{"Workdeck":{"seconds":3600,"sessionIDs":["a"],"files":["A.swift"],"added":10,"removed":2,"commands":3,"agents":1}},"longest":{"project":"Workdeck","seconds":3000},"accounts":{"main":{"hitWindows":[],"weeklyPeak":60}}}"#
         let day = try JSONDecoder().decode(RecapDay.self, from: Data(json.utf8))

@@ -317,7 +317,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         instances.onAdded = { [unowned self] in claudeCode.instanceAdded($0) }
         instances.onRemoving = { [unowned self] in claudeCode.instanceRemoving($0) }
         claudeCode.limits.isAccountOn = { [unowned self] name in instances.isOn(.extra(named: name ?? ClaudeInstance.mainName, home: instances.home)) }
-        instances.onPowerChanged = { [unowned self] _, _ in claudeCode.accountPowerChanged() }
+        recap.offAccounts = { [unowned self] in Set(instances.instances.filter { !instances.isOn($0) }.map(\.name)) }
+        instances.onPowerChanged = { [unowned self] _, _ in
+            claudeCode.accountPowerChanged()
+            recap.accountPowerChanged()
+        }
         claudeCode.onOpenChats = { [unowned self] sessionID in
             Task { await chats.focus(onChat: sessionID) }
             WindowOpener.shared.open(ChatsWindow.id)

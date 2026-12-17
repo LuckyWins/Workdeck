@@ -315,8 +315,9 @@ nonisolated struct WeeklyRecapSummary: Equatable, Sendable {
 nonisolated enum WeeklyRecap {
     static let topProjectCount = 3
 
-    /// One week across agents (`agent == nil`) or of one agent (Codex recap spec §3).
-    static func summary(days: [RecapDay], weekStart: Date, calendar: Calendar, agent: AgentKind? = nil) -> WeeklyRecapSummary {
+    /// One week across agents (`agent == nil`) or of one agent (Codex recap spec §3). A Claude Code account in
+    /// `offAccounts` shows only with a 5-hour hit or a weekly peak above 0 % in the week; nothing is deleted.
+    static func summary(days: [RecapDay], weekStart: Date, calendar: Calendar, agent: AgentKind? = nil, hidingIdle offAccounts: Set<String> = []) -> WeeklyRecapSummary {
         let weekDates = (0..<7).compactMap { calendar.date(byAdding: .day, value: $0, to: weekStart) }
         let weekKeys = weekDates.map { RecapCalendar.dayKey($0, calendar: calendar) }
         let week = days.filter { weekKeys.contains($0.date) }
@@ -380,6 +381,9 @@ nonisolated enum WeeklyRecap {
             .sorted { $0.seconds != $1.seconds ? $0.seconds > $1.seconds : $0.name < $1.name }
         // Claude Code's accounts first (main, then by name), then Codex's (Codex recap spec §3.1).
         summary.accounts = peaks.keys
+            .filter { key in
+                key.agent != .claudeCode || !offAccounts.contains(key.name) || !(hits[key]?.isEmpty ?? true) || (peaks[key] ?? 0) > 0
+            }
             .sorted { $0.order < $1.order }
             .map { key in
                 RecapAccountSummary(name: key.name, hits: hits[key]?.count ?? 0, weeklyPeak: peaks[key] ?? 0, agent: key.agent, hasFiveHour: fiveHour[key] ?? true)

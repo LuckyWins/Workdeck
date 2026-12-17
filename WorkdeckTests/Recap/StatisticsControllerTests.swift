@@ -28,6 +28,18 @@ struct StatisticsControllerTests {
         RecapDay(date: key, projects: ["Workdeck": RecapProjectDay(seconds: seconds, sessionIDs: ["s"])])
     }
 
+    @Test func anOpenWindowFollowsAnAccountBeingTurnedOff() {
+        let day = RecapDay(date: "2026-10-13", projects: ["Workdeck": RecapProjectDay(seconds: 60)], accounts: ["personal": RecapAccountDay(weeklyPeak: 0)])
+        let controller = makeController(days: [day])
+        #expect(controller.summary.accounts.map(\.name) == ["personal"])
+        controller.offAccounts = { ["personal"] }
+        controller.offAccountsChanged()
+        #expect(controller.summary.accounts.isEmpty)
+        controller.offAccounts = { [] }
+        controller.offAccountsChanged()
+        #expect(controller.summary.accounts.map(\.name) == ["personal"])
+    }
+
     @Test func opensOnTheCurrentWeekWithNothingToGoBackTo() {
         let controller = makeController()
         #expect(key(controller.weekStart) == "2026-10-12")

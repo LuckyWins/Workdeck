@@ -11,6 +11,8 @@ final class StatisticsController {
     @ObservationIgnored private var followsCurrentWeek = true
     /// How often the shown numbers changed; lets tests see that an unchanged update republishes nothing.
     @ObservationIgnored private(set) var publishCount = 0
+    /// The Claude Code accounts that are off: they show only with data in the week (accounts turned off spec §3).
+    @ObservationIgnored var offAccounts: () -> Set<String> = { [] }
     /// Whether the window is on screen; while it is closed, updates only keep the days.
     @ObservationIgnored var isVisible = false {
         didSet {
@@ -59,6 +61,12 @@ final class StatisticsController {
         set(\.isHooksConnected, hooksConnected)
         set(\.thresholds, thresholds)
         // `refresh()` runs on every hook event; a closed window catches up when it opens.
+        guard isVisible else { return }
+        rebuild()
+    }
+
+    /// An account was turned off or on: the open window shows the change at once.
+    func offAccountsChanged() {
         guard isVisible else { return }
         rebuild()
     }
@@ -116,7 +124,7 @@ final class StatisticsController {
             set(\.agent, nil)
             set(\.isHooksConnected, hooksConnected)
         }
-        set(\.summary, WeeklyRecap.summary(days: days, weekStart: weekStart, calendar: calendar, agent: agent))
+        set(\.summary, WeeklyRecap.summary(days: days, weekStart: weekStart, calendar: calendar, agent: agent, hidingIdle: offAccounts()))
         set(\.pace, WeeklyRecap.pace(days: days, weekStart: weekStart, now: now, calendar: calendar, agent: agent))
         set(\.activity, ActivityGrid.make(days: days, agent: agent, now: now, calendar: calendar))
     }

@@ -47,6 +47,16 @@ final class RecapController {
         statistics = StatisticsController(calendar: calendar, clock: clock)
     }
 
+    /// The Claude Code accounts that are off; the card, the Stats tab and Statistics leave out those with no data.
+    @ObservationIgnored var offAccounts: () -> Set<String> = { [] } {
+        didSet { statistics.offAccounts = offAccounts }
+    }
+
+    /// An account was turned off or on.
+    func accountPowerChanged() {
+        statistics.offAccountsChanged()
+    }
+
     /// After the agent tools started: they report from their first refresh on.
     func start() {
         if let store {
@@ -84,7 +94,7 @@ final class RecapController {
         }
         let key = RecapCalendar.dayKey(lastWeek, calendar: calendar)
         guard settings.dismissedWeek != key else { return }
-        let summary = WeeklyRecap.summary(days: recorder.days, weekStart: lastWeek, calendar: calendar)
+        let summary = WeeklyRecap.summary(days: recorder.days, weekStart: lastWeek, calendar: calendar, hidingIdle: offAccounts())
         guard summary.isWorthShowing else {
             settings.dismissedWeek = key
             return
@@ -165,7 +175,7 @@ final class RecapController {
         } else {
             return nil
         }
-        return WeeklyRecap.summary(days: days, weekStart: RecapCalendar.weekStart(of: clock(), calendar: calendar), calendar: calendar)
+        return WeeklyRecap.summary(days: days, weekStart: RecapCalendar.weekStart(of: clock(), calendar: calendar), calendar: calendar, hidingIdle: offAccounts())
     }
 
     private func write() {
