@@ -342,13 +342,17 @@ private nonisolated enum ClaudeScreen {
         // and the mode line last under the box (the status lines above it are the user's own), no vim mode.
         let status = lines[(bottom + 1)...]
         guard content.first?.0 != " ", let mode = status.last?.text, mode.hasPrefix("  "),
-              modeLines.contains(where: { mode.dropFirst(2).hasPrefix($0) }),
+              modeLines.contains(where: { stem in
+                  mode.dropFirst(2).hasPrefix(stem) && (mode.count == stem.count + 2 || mode.dropFirst(2 + stem.count).hasPrefix(" · "))
+              }),
               !status.contains(where: { line in vimModes.contains { line.text.contains($0) } }) else { return .unknown }
         return .promptEmpty
     }
 
-    /// The mode line's beginnings seen under the prompt box (more may follow: `· esc to interrupt`, `· ← for agents`).
-    private static let modeLines = ["⏸ manual mode on", "⏵⏵ auto mode on", "⏵⏵ accept edits on", "⏸ plan mode on"]
+    /// The mode lines Shift+Tab cycles through, as verified idle and working; a hint may follow after ` · `
+    /// (`esc to interrupt` while working, `← for agents`). Bypass permissions is not in the cycle and stays unknown.
+    private static let modeLines = ["⏸ manual mode on", "⏵⏵ accept edits on (shift+tab to cycle)",
+                                    "⏸ plan mode on (shift+tab to cycle)", "⏵⏵ auto mode on (shift+tab to cycle)"]
     /// Vim mode's markers (not seen while verifying; what a paste does there is not known).
     private static let vimModes = ["-- NORMAL --", "-- INSERT --", "-- VISUAL"]
 

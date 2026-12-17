@@ -51,12 +51,31 @@ import Foundation
         let working = claudePrompt(["❯" + nbsp], above: history + ["\u{1B}[38;5;174m· Pondering…\u{1B}[39m"],
                                    footer: ["  5h 12%", "  ⏸ manual mode on · esc to interrupt"])
         #expect(claude(working) == .promptEmpty)
-        // Every mode line seen; without a status line too.
-        for mode in ["  ⏵⏵ auto mode on (shift+tab to cycle)", "  ⏵⏵ accept edits on (shift+tab to cycle)",
-                     "  ⏸ plan mode on (shift+tab to cycle)", "  ⏸ manual mode on · ← for agents"] {
-            #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  5h 12%", mode])) == .promptEmpty)
-            #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode])) == .promptEmpty)
+    }
+
+    /// The four modes Shift+Tab cycles through, as their mode lines read idle, while working and at a session's start.
+    private let modes = [
+        "⏸ manual mode on",
+        "⏵⏵ accept edits on (shift+tab to cycle)",
+        "⏸ plan mode on (shift+tab to cycle)",
+        "  \u{1B}[38;5;220m⏵⏵ auto mode on \u{1B}[38;5;248m(shift+tab to cycle)\u{1B}[39m",
+    ]
+
+    @Test func everyModeLetsAnEmptyBoxBeEmpty() {
+        for mode in modes {
+            let line = mode.hasPrefix("  ") ? mode : "  \u{1B}[38;5;248m" + mode + "\u{1B}[39m"
+            for footer in [line, line + " \u{1B}[38;5;248m· esc to interrupt\u{1B}[39m", line + " · ← for agents"] {
+                #expect(claude(claudePrompt(["❯" + nbsp + dim("Try \"fix the flaky test\"")], footer: ["  5h 12%", footer])) == .promptEmpty)
+                #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  5h 12%", footer])) == .promptEmpty)
+                #expect(claude(claudePrompt(["❯" + nbsp], footer: [footer])) == .promptEmpty)
+                // A draft stays a draft in every mode.
+                #expect(claude(claudePrompt(["❯" + nbsp + "half a thought"], footer: ["  5h 12%", footer])) == .promptWithDraft)
+            }
         }
+        // A mode's words running on into something else, and a mode not in the cycle.
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on (shift+tab to cycle) for now"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode only"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on"])) == .unknown)
     }
 
     @Test func onlyTheVerifiedEmptyBoxIsEmpty() {
