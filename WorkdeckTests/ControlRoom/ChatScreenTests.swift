@@ -3,7 +3,8 @@ import Foundation
 @testable import Workdeck
 
 /// Made-up screens with the structure Claude Code 2.1.349 and Codex 0.162.1 draw (verified on scratch chats,
-/// 2026-12-17), as `tmux capture-pane -p -e` gives them: the text with its SGR attributes.
+/// 2026-12-17; Claude Code's again on 2.1.352, 2026-12-18), as `tmux capture-pane -p -e` gives them: the text with its
+/// SGR attributes.
 @Suite struct ChatScreenTests {
     // MARK: Pieces
 
@@ -425,6 +426,118 @@ import Foundation
         #expect(claude(plainHeader) == .unknown)
     }
 
+    // MARK: A named chat, a narrow pane
+
+    /// `menu` with a named chat's name in a rule under it (seen on Claude Code 2.1.352): `──── name ─`, as wide as the
+    /// menu's rule, at the very bottom; `blank` lines above it, which a menu shorter than the one before it leaves.
+    private func named(_ menu: [String], blank: Int = 0, width: Int = 60, label: String = " a chat ─") -> [String] {
+        Array(menu.dropLast(padding.count)) + Array(repeating: "", count: blank)
+            + ["\u{1B}[38;2;136;136;136m" + String(repeating: "─", count: width - label.count) + label + "\u{1B}[39m"]
+    }
+
+    @Test func aNamedChatsMenusAreRecognized() {
+        let lunch = question(header: single("Lunch"), lines: ["  Where should we eat today?"], options: lunchOptions)
+        #expect(claude(named(lunch)) == .question(QuestionMenu(question: "Where should we eat today?",
+                                                                options: ["Noodles", "Salad"], allowsSeveral: false,
+                                                                index: 0, count: 1)))
+        let several = question(header: single("Toppings"), lines: ["  Which toppings go on the pizza?"], options: toppings,
+                               submit: "Submit", footer: "↑/↓ to navigate · space to toggle · esc to cancel")
+        #expect(claude(named(several)) == .question(QuestionMenu(question: "Which toppings go on the pizza?",
+                                                                  options: ["Olives", "Basil", "Chili flakes"],
+                                                                  allowsSeveral: true, index: 0, count: 1)))
+        let second = question(header: twoSecond, lines: ["  Which toppings go on the pizza?"], options: toppings, submit: "Next",
+                              footer: "↑/↓ to navigate · ←/→ to switch · space to toggle · esc to cancel")
+        #expect(claude(named(second)) == .question(QuestionMenu(question: "Which toppings go on the pizza?",
+                                                                 options: ["Olives", "Basil", "Chili flakes"],
+                                                                 allowsSeveral: true, index: 1, count: 2)))
+        // The review keeps the height of the question before it: blank lines between its footer and the name.
+        #expect(claude(named(reviewLines, blank: 4)) == .review(QuestionReview(count: 2, unanswered: 0)))
+        let bash = permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?", options: [
+            " ❯ 1. Yes", "   2. Yes, and don’t ask again for: npm run build *", "   3. No"],
+                              footer: " tab to amend · esc to cancel")
+        #expect(numbers(claude(named(bash))) == PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 3))
+
+        // Only that shape, at the very bottom, as wide as the menu's rule, under the menu's footer.
+        #expect(claude(named(lunch, width: 50)) == .unknown)
+        #expect(claude(named(lunch, label: "a chat ─")) == .unknown)
+        #expect(claude(named(lunch, label: " a chat")) == .unknown)
+        #expect(claude(Array(lunch.dropLast(padding.count)) + [rule()]) == .unknown)
+        #expect(claude(named(lunch) + ["  7d 23%"]) == .unknown)
+        #expect(claude(named(lunch) + named(lunch).suffix(1)) == .unknown)
+        // A footer wrapped onto a second line ends in no footer.
+        let wrapped = Array(lunch.dropLast(padding.count + 1)) + ["  \u{1B}[38;5;248m↑/↓ to navigate · enter to select · esc",
+                                                                   "  to cancel\u{1B}[39m"]
+        #expect(claude(named(wrapped + padding)) == .unknown)
+        // A prompt box keeps its status lines last: a name rule under them is no box.
+        #expect(claude(named(claudePrompt(["❯" + nbsp]))) == .unknown)
+    }
+
+    /// The review after two questions, as `theSecondOfTwoQuestions` has it.
+    private var reviewLines: [String] {
+        history + ["\u{1B}[49m" + String(repeating: "─", count: 60), twoReview, "",
+                   "  " + bold("Pizza:     ") + "Noodles", "  " + bold("Toppings:  ") + "Olives, Basil", "",
+                   "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m1. \u{1B}[38;5;153mSubmit answers\u{1B}[39m",
+                   "\u{1B}[38;5;153m    \u{1B}[38;5;248m2. \u{1B}[39mCancel", "",
+                   "  \u{1B}[38;5;248m\(switching)\u{1B}[39m"] + padding
+    }
+
+    @Test func aNarrowPaneLeavesHintsOutOfTheFooter() {
+        // Claude Code 2.1.352 leaves a question's hints out from the front when its footer does not fit the pane: at 53
+        // columns `↑/↓ to navigate`, at 42 `←/→ to switch` too.
+        let lunch = QuestionMenu(question: "Where should we eat today?", options: ["Noodles", "Salad"], allowsSeveral: false,
+                                 index: 0, count: 1)
+        let firstOfTwo = QuestionMenu(question: "Where should we eat today?", options: ["Noodles", "Salad"],
+                                      allowsSeveral: false, index: 0, count: 2)
+        let secondOfTwo = QuestionMenu(question: "Which toppings go on the pizza?", options: ["Olives", "Basil", "Chili flakes"],
+                                       allowsSeveral: true, index: 1, count: 2)
+        func first(_ footer: String) -> [String] {
+            question(header: twoFirst, lines: ["  Where should we eat today?"], options: lunchOptions, footer: footer)
+        }
+        func second(_ footer: String) -> [String] {
+            question(header: twoSecond, lines: ["  Which toppings go on the pizza?"], options: toppings, submit: "Next", footer: footer)
+        }
+        func review(_ footer: String) -> [String] {
+            reviewLines.map { $0.contains(switching) ? "  \u{1B}[38;5;248m\(footer)\u{1B}[39m" : $0 }
+        }
+        #expect(claude(first("←/→ to switch · enter to select · esc to cancel")) == .question(firstOfTwo))
+        #expect(claude(first("enter to select · esc to cancel")) == .question(firstOfTwo))
+        #expect(claude(second("←/→ to switch · space to toggle · esc to cancel")) == .question(secondOfTwo))
+        #expect(claude(second("space to toggle · esc to cancel")) == .question(secondOfTwo))
+        #expect(claude(review("←/→ to switch · enter to select · esc to cancel")) == .review(QuestionReview(count: 2, unanswered: 0)))
+        #expect(claude(review("enter to select · esc to cancel")) == .review(QuestionReview(count: 2, unanswered: 0)))
+        let narrowSingle = question(header: single("Lunch"), lines: ["  Where should we eat today?"], options: lunchOptions,
+                                    footer: "enter to select · esc to cancel")
+        #expect(claude(narrowSingle) == .question(lunch))
+        // As the user's chat showed it: named, narrow, the question quoted.
+        let quoted = question(header: single("Lunch"), lines: ["  " + dim("│ ") + "Where should we eat", "  " + dim("│ ") + "today?"],
+                              options: lunchOptions, footer: "↑/↓ to navigate · enter to select · esc to cancel")
+        #expect(claude(named(quoted, width: 53)) == .unknown)
+        #expect(claude(named(quoted.map { $0.hasPrefix("\u{1B}[49m") ? "\u{1B}[49m" + String(repeating: "─", count: 53) : $0 },
+                             width: 53)) == .question(lunch))
+
+        // Only hints left out from the front, never the one that tells the menu's kind; nothing unknown.
+        #expect(claude(first("↑/↓ to navigate · enter to select · esc to cancel")) == .unknown)
+        #expect(claude(first("esc to cancel")) == .unknown)
+        #expect(claude(first("space to toggle · esc to cancel")) == .unknown)
+        #expect(claude(first("tab to add notes · enter to select · esc to cancel")) == .unknown)
+        #expect(claude(first("enter to select · enter to select · esc to cancel")) == .unknown)
+        #expect(claude(second("enter to select · esc to cancel")) == .unknown)
+        #expect(claude(review("space to toggle · esc to cancel")) == .unknown)
+        let switchingSingle = question(header: single("Lunch"), lines: ["  Where should we eat today?"], options: lunchOptions,
+                                       footer: "←/→ to switch · enter to select · esc to cancel")
+        #expect(claude(switchingSingle) == .unknown)
+        let toggling = question(header: single("Lunch"), lines: ["  Where should we eat today?"], options: lunchOptions,
+                                footer: "space to toggle · esc to cancel")
+        #expect(claude(toggling) == .unknown)
+        // A footer indented otherwise.
+        let indented = question(header: single("Lunch"), lines: ["  Where should we eat today?"], options: lunchOptions)
+        for footer in ["enter to select · esc to cancel", " enter to select · esc to cancel", "   enter to select · esc to cancel"] {
+            var screen = indented
+            screen[screen.count - padding.count - 1] = footer
+            #expect(claude(screen) == .unknown)
+        }
+    }
+
     // MARK: Unknown
 
     @Test func anUnknownMenuIsUnknown() {
@@ -709,5 +822,25 @@ import Foundation
                                         in: .otherField(index: 0, count: 1, asked: Screens.lunchAsked)) == nil)
         // The question with a prompt box left on the screen: caught while redrawn.
         #expect(other(Array(Screens.lunchOtherTyped.dropLast(3)) + ["❯" + Screens.nbsp]) == nil)
+    }
+
+    @Test func otherInANamedChatOnANarrowPane() {
+        // As Claude Code 2.1.352 draws it at 53 columns: the field's footer, its `↑/↓ to navigate` left out, wraps, and
+        // the chat's name follows in a rule. The footer is not read.
+        func narrow(_ screen: [String]) -> [String] {
+            Array(screen.dropLast(Screens.padding.count + 1))
+                + ["  \u{1B}[38;5;248menter to submit · ctrl+g to edit in VS Code · esc\u{1B}[39m",
+                   "\u{1B}[38;5;248m  to cancel\u{1B}[39m",
+                   "\u{1B}[38;2;136;136;136m" + String(repeating: "─", count: 51) + " a chat ─\u{1B}[39m"]
+        }
+        #expect(ChatScreen.recognize(narrow(Screens.lunchOtherTyped), agent: .claudeCode) == .unknown)
+        #expect(other(narrow(Screens.lunchOtherTyped)) == .unknown)
+        #expect(other(narrow(Screens.lunchOtherFocused)) == nil)
+        // The menu as it first showed, named: a known menu, no Enter into it.
+        let named = Array(Screens.lunch.dropLast(Screens.padding.count))
+            + ["\u{1B}[38;2;136;136;136m" + String(repeating: "─", count: 51) + " a chat ─\u{1B}[39m"]
+        #expect(ChatScreen.recognize(named, agent: .claudeCode) != .unknown)
+        #expect(other(named) == nil)
+        #expect(box(named) == nil)
     }
 }

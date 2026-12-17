@@ -7,8 +7,9 @@ import Foundation
 /// `recognize` reads the lines `tmux capture-pane -p -e` gives: the text with its SGR attributes, which tell a dimmed
 /// placeholder from typed text and mark the shown question's tab. Without them a placeholder reads as a draft and a
 /// question among several as unknown, so a plain capture fails closed. Verified on Claude Code 2.1.349 and Codex
-/// 0.162.1 (two scratch sessions, 2026-12-17). The screen's text is used for the check only: the descriptions and mirrors leave it out, and
-/// nothing here logs or keeps it.
+/// 0.162.1 (two scratch sessions, 2026-12-17), and Claude Code's box and menus again on 2.1.352 (scratch chats named and
+/// not, at 42, 53 and 120 columns, 2026-12-18). The screen's text is used for the check only: the descriptions and
+/// mirrors leave it out, and nothing here logs or keeps it.
 nonisolated enum ChatScreen: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// The prompt box with nothing typed in it (a dimmed placeholder or suggested message right after the marker counts
     /// as nothing), no menu open and the status lines seen while verifying under it; the agent may be working.
@@ -323,21 +324,37 @@ private nonisolated struct MenuOption {
 
 // MARK: - Claude Code
 
-/// Claude Code 2.1.349's screens. A menu replaces the prompt box at the bottom of the screen: a rule, the menu, its
-/// footer last. The prompt box sits between two rules across the pane, `❯` and a no-break space starting its first
-/// line (a sent message in the transcript has a plain space), the status lines under it.
+/// Claude Code 2.1.349's screens, as 2.1.352 still draws them. A menu replaces the prompt box at the bottom of the
+/// screen: a rule, the menu, its footer last (a named chat's name under it on 2.1.352, `withoutNameRule`). The prompt
+/// box sits between two rules across the pane, `❯` and a no-break space starting its first line (a sent message in the
+/// transcript has a plain space), the status lines under it.
 private nonisolated enum ClaudeScreen {
     /// The most lines under the prompt box: the status line, the mode line, a note.
     static let maxStatusLines = 8
 
-    static func recognize(_ lines: [ScreenLine]) -> ChatScreen {
+    static func recognize(_ screen: [ScreenLine]) -> ChatScreen {
+        let lines = withoutNameRule(screen)
         guard let footer = lines.last?.text else { return .unknown }
         let isMenu = footer.hasSuffix("esc to cancel")
         // A prompt box left on the screen beside a menu: caught while redrawn.
         if isMenu, lines.contains(where: isPromptLine) { return .unknown }
-        if isMenu, footer.hasPrefix("  ↑/↓ to navigate · ") { return question(lines) }
+        // A question's footer is indented by two, a permission's by one.
+        if isMenu, footer.hasPrefix("  "), footer.dropFirst(2).first != " " { return question(lines) }
         if isMenu, footer.hasPrefix(" "), footer.dropFirst().first != " " { return permission(lines) }
         return isMenu ? .unknown : prompt(lines)
+    }
+
+    /// The screen without the name of a named chat under a menu, as Claude Code 2.1.352 draws it: a rule with the name
+    /// in it (`──── name ─`, `ScreenLine.boxTopWidth`'s shape, not a plain rule) as wide as the menu's rule, at the very
+    /// bottom, right under the menu's footer or under the blank lines a menu shorter than the one before it leaves (the
+    /// review keeps the question's height). Any other screen is left as it is. The name is not kept.
+    static func withoutNameRule(_ lines: [ScreenLine]) -> [ScreenLine] {
+        guard let last = lines.last, last.ruleWidth == nil, let width = last.boxTopWidth else { return lines }
+        var rest = lines.dropLast()
+        while rest.last?.isBlank == true { rest.removeLast() }
+        guard rest.last?.text.hasSuffix("esc to cancel") == true,
+              rest.last(where: { $0.ruleWidth != nil })?.ruleWidth == width else { return lines }
+        return Array(rest)
     }
 
     private static func isPromptLine(_ line: ScreenLine) -> Bool { line.characters.starts(with: ["❯", "\u{A0}"]) }
@@ -474,22 +491,30 @@ private nonisolated enum ClaudeScreen {
     /// the numbered options with their descriptions under them, "Type something else" last, a several-choice question's
     /// `Submit` (`Next` among several) row, and the footer.
     private static func question(_ lines: [ScreenLine]) -> ChatScreen {
-        let footer = lines[lines.count - 1].text
-        let switches = footer.contains(" · ←/→ to switch · ")
+        let footer = lines[lines.count - 1].text.dropFirst(2).components(separatedBy: " · ")
         guard let rule = lines.lastIndex(where: { $0.ruleWidth != nil }), rule + 2 < lines.count else { return .unknown }
         let header = lines[rule + 1]
         let body = Array(lines[(rule + 2)..<(lines.count - 1)])
         let shown: Int
         let count: Int
-        if header.text.hasPrefix("  Ask · "), !switches {
+        if header.text.hasPrefix("  Ask · ") {
             (shown, count) = (0, 1)
-        } else if switches, let tabs = tabs(header) {
+        } else if let tabs = tabs(header) {
             (shown, count) = tabs
         } else {
             return .unknown
         }
         if shown == count { return review(body, count: count, footer: footer) }
         return question(body, index: shown, count: count, footer: footer)
+    }
+
+    /// Whether `footer`'s hints are a question's or the review's: `↑/↓ to navigate`, `←/→ to switch` among several
+    /// questions, `action` (`enter to select` or `space to toggle`) and `esc to cancel`, in that order. On a narrow
+    /// pane Claude Code 2.1.352 leaves hints out from the front (`↑/↓ to navigate` at 53 columns, `←/→ to switch` too at
+    /// 42); the action is never left out here, and any other hint makes the footer no question's.
+    private static func isQuestionFooter(_ footer: [String], count: Int, action: String) -> Bool {
+        let hints = ["↑/↓ to navigate"] + (count > 1 ? ["←/→ to switch"] : []) + [action, "esc to cancel"]
+        return footer.count >= 2 && hints.suffix(footer.count).elementsEqual(footer)
     }
 
     /// The tab bar of a message with several questions, `  Ask  First ✔   Second   Submit`, the shown tab drawn
@@ -517,7 +542,7 @@ private nonisolated enum ClaudeScreen {
         return (shown[0], tabs.count - 1)
     }
 
-    private static func question(_ body: [ScreenLine], index: Int, count: Int, footer: String) -> ChatScreen {
+    private static func question(_ body: [ScreenLine], index: Int, count: Int, footer: [String]) -> ChatScreen {
         var line = 0
         while line < body.count, body[line].isBlank { line += 1 }
         // The question: lines indented by two, a long one drawn as a quote (`│ `).
@@ -564,18 +589,17 @@ private nonisolated enum ClaudeScreen {
             }
         }
         guard labels.removeLast() == "Type something else" else { return .unknown }
-        if several {
-            guard submitRow == (count == 1 ? "Submit" : "Next"), footer.contains(" · space to toggle · ") else { return .unknown }
-        } else {
-            guard submitRow == nil, footer.contains(" · enter to select · ") else { return .unknown }
+        guard submitRow == (several ? (count == 1 ? "Submit" : "Next") : nil),
+              isQuestionFooter(footer, count: count, action: several ? "space to toggle" : "enter to select") else {
+            return .unknown
         }
         return .question(QuestionMenu(question: question.joined(separator: " "), options: labels, allowsSeveral: several,
                                       index: index, count: count))
     }
 
     /// The review: each question's header in bold with its answer, then `1. Submit answers` and `2. Cancel`.
-    private static func review(_ body: [ScreenLine], count: Int, footer: String) -> ChatScreen {
-        guard footer.contains(" · enter to select · ") else { return .unknown }
+    private static func review(_ body: [ScreenLine], count: Int, footer: [String]) -> ChatScreen {
+        guard isQuestionFooter(footer, count: count, action: "enter to select") else { return .unknown }
         var line = 0
         while line < body.count, body[line].isBlank { line += 1 }
         var answers = 0
