@@ -564,7 +564,8 @@ struct ControlRoomSubmitButton: View {
 
 /// The line under a question for "Other"'s words (C41): one line in a pill like the message field's, taking the
 /// keyboard as the click that marks "Other" opens it (`takesFocus`), never as it merely shows again; Return submits as
-/// Submit does.
+/// Submit does. An AppKit field whose editor changes nothing typed (`ControlRoomPlainLineField`): the words go to the
+/// agent as written, as the composer's field sends them.
 struct ControlRoomOtherLine: View {
     let text: String
     let isEnabled: Bool
@@ -573,34 +574,152 @@ struct ControlRoomOtherLine: View {
     let onChange: (String) -> Void
     let onSubmit: () -> Void
 
-    @FocusState private var isFocused: Bool
+    @State private var isFocused = false
 
     var body: some View {
-        TextField(ControlRoomText.otherPlaceholder, text: Binding(get: { text }, set: onChange))
-            .textFieldStyle(.plain)
-            .font(.body)
-            .lineLimit(1)
-            .focused($isFocused)
+        ControlRoomPlainLineField(
+            text: text, placeholder: ControlRoomText.otherPlaceholder, isEnabled: isEnabled, takesFocus: takesFocus,
+            onFocused: onFocused, onChange: onChange, onSubmit: onSubmit, onFocusChange: { isFocused = $0 }
+        )
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4)
+        .background(Capsule(style: .continuous).fill(Color(nsColor: ControlRoomComposerMetrics.fill)))
+        .overlay {
             // The pill's line turns blue instead of the system's ring around the bare field.
-            .focusEffectDisabled()
-            .onSubmit(onSubmit)
-            .disabled(!isEnabled)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 4)
-            .background(Capsule(style: .continuous).fill(Color(nsColor: ControlRoomComposerMetrics.fill)))
-            .overlay {
-                Capsule(style: .continuous)
-                    .strokeBorder(isFocused ? Color.blue : Color(nsColor: ControlRoomComposerMetrics.border), lineWidth: 1)
+            Capsule(style: .continuous)
+                .strokeBorder(isFocused ? Color.blue : Color(nsColor: ControlRoomComposerMetrics.border), lineWidth: 1)
+        }
+    }
+}
+
+/// A one-line AppKit text field, bare (no bezel, background or focus ring), whose field editor changes nothing typed:
+/// no smart quotes or dashes, text replacement, spelling correction, completion, links or data, as the composer's
+/// field (`ControlRoomComposer`). A SwiftUI `TextField` edits in a field editor of its own with the system's
+/// substitutions. It takes the keyboard when `takesFocus` turns on (or shows on), once in its window, then calls
+/// `onFocused`; Return calls `onSubmit`.
+struct ControlRoomPlainLineField: NSViewRepresentable {
+    let text: String
+    let placeholder: String
+    let isEnabled: Bool
+    let takesFocus: Bool
+    let onFocused: () -> Void
+    let onChange: (String) -> Void
+    let onSubmit: () -> Void
+    let onFocusChange: (Bool) -> Void
+
+    final class Field: NSTextField {
+        var onFocusChange: ((Bool) -> Void)?
+        /// Asked to take the keyboard before it was in a window.
+        var focusesInWindow: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            // The field editor is this field's now: before anything is typed in it.
+            if let editor = currentEditor() as? NSTextView {
+                ControlRoomPlainLineField.makePlain(editor)
             }
-            .accessibilityLabel(ControlRoomText.otherOption)
-            .onAppear(perform: focusIfAsked)
-            .onChange(of: takesFocus, focusIfAsked)
+            onFocusChange?(true)
+            return true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, let focus = focusesInWindow else { return }
+            focusesInWindow = nil
+            focus()
+        }
     }
 
-    private func focusIfAsked() {
-        guard takesFocus else { return }
-        isFocused = true
-        onFocused()
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var line: ControlRoomPlainLineField
+        /// `takesFocus` as last seen: the keyboard is taken as it turns on.
+        var tookFocus = false
+
+        init(_ line: ControlRoomPlainLineField) {
+            self.line = line
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            line.onChange(field.stringValue)
+        }
+
+        func controlTextDidEndEditing(_ notification: Notification) {
+            line.onFocusChange(false)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            line.onSubmit()
+            return true
+        }
+    }
+
+    static func makePlain(_ editor: NSTextView) {
+        editor.isAutomaticQuoteSubstitutionEnabled = false
+        editor.isAutomaticDashSubstitutionEnabled = false
+        editor.isAutomaticTextReplacementEnabled = false
+        editor.isAutomaticSpellingCorrectionEnabled = false
+        editor.isAutomaticTextCompletionEnabled = false
+        editor.isAutomaticLinkDetectionEnabled = false
+        editor.isAutomaticDataDetectionEnabled = false
+        editor.smartInsertDeleteEnabled = false
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> Field {
+        let field = Field()
+        field.delegate = context.coordinator
+        field.isBordered = false
+        field.isBezeled = false
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.isAutomaticTextCompletionEnabled = false
+        field.font = .preferredFont(forTextStyle: .body)
+        field.placeholderString = placeholder
+        field.lineBreakMode = .byTruncatingTail
+        field.cell?.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.setAccessibilityLabel(ControlRoomText.otherOption)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateNSView(_ field: Field, context: Context) {
+        context.coordinator.line = self
+        field.onFocusChange = onFocusChange
+        if field.stringValue != text {
+            field.stringValue = text
+        }
+        field.isEnabled = isEnabled
+        field.placeholderString = placeholder
+        let turnedOn = takesFocus && !context.coordinator.tookFocus
+        context.coordinator.tookFocus = takesFocus
+        guard turnedOn else { return }
+        let onFocused = onFocused
+        // Not while SwiftUI updates the view: `onFocused` changes what it shows.
+        let focus = { [weak field] in
+            DispatchQueue.main.async {
+                guard let field, let window = field.window else { return }
+                window.makeFirstResponder(field)
+                onFocused()
+            }
+        }
+        if field.window == nil {
+            field.focusesInWindow = focus
+        } else {
+            focus()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: Field, context: Context) -> CGSize? {
+        let height = field.intrinsicContentSize.height
+        return CGSize(width: proposal.width ?? field.intrinsicContentSize.width, height: height)
     }
 }
 

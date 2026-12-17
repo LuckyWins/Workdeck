@@ -97,6 +97,24 @@ struct ControlRoomQuickAnswerViewTests {
         }
     }
 
+    /// "Other"'s line alone, holding what it is given.
+    @Observable
+    final class OtherLineText {
+        var text = ""
+        var takesFocus = false
+        var focused = 0
+    }
+
+    private struct OtherLineHost: View {
+        let typed: OtherLineText
+
+        var body: some View {
+            ControlRoomOtherLine(text: typed.text, isEnabled: true, takesFocus: typed.takesFocus,
+                                 onFocused: { typed.focused += 1; typed.takesFocus = false },
+                                 onChange: { typed.text = $0 }, onSubmit: {})
+        }
+    }
+
     /// The submits a hand-made message asked for.
     private final class Submits {
         var count = 0
@@ -233,6 +251,43 @@ struct ControlRoomQuickAnswerViewTests {
             await ControlRoomGridViewsTests.expectSoon { !ControlRoomGridViewsTests.views(NSTextField.self, in: content).isEmpty }
             await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
             #expect(window.firstResponder === field, "the line took the keyboard as it showed again")
+        }
+    }
+
+    /// What "Other"'s line holds goes to the agent as written: no smart quotes or dashes, no text replacement or
+    /// spelling correction, as in the composer's field.
+    @Test func theOtherLineKeepsWhatIsTyped() async throws {
+        let typed = OtherLineText()
+        let view = VStack {
+            Spacer(minLength: 0)
+            OtherLineHost(typed: typed)
+                .padding(Self.padding)
+        }
+        .frame(width: Self.width, height: 120)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: Self.width, height: 120)) { window in
+            let content = try #require(window.contentView)
+            await ControlRoomGridViewsTests.expectSoon { !ControlRoomGridViewsTests.views(NSTextField.self, in: content).isEmpty }
+            // Asked to take the keyboard once it shows, as a click on Other asks.
+            typed.takesFocus = true
+            await ControlRoomGridViewsTests.expectSoon("the line did not take the keyboard") {
+                guard let editor = ControlRoomGridViewsTests.views(NSTextField.self, in: content).first?.currentEditor() else { return false }
+                return window.firstResponder === editor
+            }
+            #expect(typed.focused == 1)
+            let line = try #require(ControlRoomGridViewsTests.views(NSTextField.self, in: content).first)
+            let editor = try #require(line.currentEditor() as? NSTextView)
+            #expect(!editor.isAutomaticQuoteSubstitutionEnabled)
+            #expect(!editor.isAutomaticDashSubstitutionEnabled)
+            #expect(!editor.isAutomaticTextReplacementEnabled)
+            #expect(!editor.isAutomaticSpellingCorrectionEnabled)
+            // Typed a character at a time, as keys reach it.
+            let words = "say \"hi\" -- it's teh end "
+            for character in words {
+                editor.insertText(String(character), replacementRange: editor.selectedRange())
+            }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(editor.string == words)
+            #expect(typed.text == words)
         }
     }
 
