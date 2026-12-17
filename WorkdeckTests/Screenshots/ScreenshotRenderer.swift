@@ -457,7 +457,7 @@ private extension NSTableRowView {
 }
 
 /// A borderless window that can be key and reports itself key and main, so controls draw as active.
-private final class KeyWindow: NSWindow {
+private final class KeyWindow: OffscreenWindow {
     override var canBecomeKey: Bool {
         true
     }

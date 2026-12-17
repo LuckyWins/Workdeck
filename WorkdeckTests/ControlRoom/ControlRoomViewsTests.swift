@@ -2431,7 +2431,7 @@ enum ControlRoomHosting {
         _ view: some View, width: CGFloat = 300, timeout: Duration = .seconds(5), until isDone: (CGFloat) -> Bool = { _ in true }
     ) async -> CGFloat {
         let host = NSHostingView(rootView: view.frame(width: width).environment(\.controlRoomPaneTmux, .testEnding))
-        let window = NSWindow(
+        let window = OffscreenWindow(
             contentRect: CGRect(x: -20_000, y: -20_000, width: width, height: 400),
             styleMask: [.borderless], backing: .buffered, defer: false
         )
@@ -2514,7 +2514,7 @@ enum ControlRoomHosting {
     }
 
     /// A window that reports itself key, so the view's focus is live in a test host that is never the active app.
-    private final class KeyboardWindow: NSWindow {
+    private final class KeyboardWindow: OffscreenWindow {
         override var canBecomeKey: Bool {
             true
         }
@@ -2581,7 +2581,7 @@ enum ControlRoomHosting {
         host.sceneBridgingOptions = [.toolbars, .title]
         host.appearance = appearance
         host.sizingOptions = []
-        let window = NSWindow(
+        let window = OffscreenWindow(
             contentRect: CGRect(origin: CGPoint(x: -20_000, y: -20_000), size: size),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false
         )

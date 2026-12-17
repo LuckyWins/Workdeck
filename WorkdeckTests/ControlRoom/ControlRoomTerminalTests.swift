@@ -442,7 +442,7 @@ struct ControlRoomTerminalTests {
     }
 
     /// Key whatever the app and the other tests' windows do, as `ControlRoomHosting`'s keyboard window.
-    private class KeyWindow: NSWindow {
+    private class KeyWindow: OffscreenWindow {
         override var canBecomeKey: Bool {
             true
         }

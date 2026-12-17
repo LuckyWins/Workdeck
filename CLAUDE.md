@@ -12,7 +12,7 @@ Workdeck is a macOS menu bar toolbox for developers. Each tool is one row in the
 - Build: `xcodebuild -skipPackagePluginValidation -scheme Workdeck -destination 'platform=macOS' build`
 - Test: `xcodebuild -skipPackagePluginValidation -scheme Workdeck -destination 'platform=macOS' test 2>&1 | grep -E "error:|recorded an issue|Test run with|\*\* TEST"` (`-quiet` hides Swift Testing output)
 - Single suite: add `-only-testing:WorkdeckTests/<SuiteName>` after `test`; a single test needs its parentheses (`-only-testing:WorkdeckTests/<Suite>/<test>()`), and "Test run with 0 tests" means the filter matched nothing.
-- Tests use Swift Testing and are hosted in `Workdeck.app`. Test `UserDefaults` come from `makeTestDefaults()` (a suite in a temporary folder; a named suite would leave a plist in `~/Library/Preferences`, and `TestDefaultsTests` refuses one). `AppDelegate` skips its startup helper refresh when `XCTestConfigurationFilePath` is set, so tests never talk to the real privileged helper.
+- Tests use Swift Testing and are hosted in `Workdeck.app`. Test `UserDefaults` come from `makeTestDefaults()` (a suite in a temporary folder; a named suite would leave a plist in `~/Library/Preferences`, and `TestDefaultsTests` refuses one). `AppDelegate` skips its startup helper refresh when `XCTestConfigurationFilePath` is set, so tests never talk to the real privileged helper. A window a test orders in is an `OffscreenWindow` far off every screen (`WorkdeckTests/OffscreenWindow.swift`): AppKit moves a plain titled `NSWindow` onto a screen, over the user's windows.
 - Helper logs: `/usr/bin/log stream --predicate 'subsystem == "com.appcreators.workdeck.helper"'`.
 
 ## Architecture

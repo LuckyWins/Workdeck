@@ -1175,7 +1175,7 @@ struct ControlRoomGridViewsTests {
             let keys = try #require(monitoring.first)
             closed = keys
             // ⌥Z in another of the app's windows is not this window's.
-            let other = NSWindow(contentRect: CGRect(x: -20_000, y: -19_000, width: 200, height: 100), styleMask: [.titled],
+            let other = OffscreenWindow(contentRect: CGRect(x: -20_000, y: -19_000, width: 200, height: 100), styleMask: [.titled],
                                  backing: .buffered, defer: false)
             other.isReleasedWhenClosed = false
             other.orderFrontRegardless()
@@ -1708,7 +1708,7 @@ struct ControlRoomGridViewsTests {
     }
 
     /// Reports itself key, so focus and shortcuts are live in a test host that is never the active app.
-    private final class GridWindow: NSWindow {
+    private final class GridWindow: OffscreenWindow {
         override var canBecomeKey: Bool { true }
         override var isKeyWindow: Bool { true }
     }
