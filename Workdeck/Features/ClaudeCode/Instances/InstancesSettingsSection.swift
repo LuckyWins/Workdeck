@@ -8,11 +8,17 @@ struct InstancesSettingsSection: View {
     @State private var isAdding = false
     @State private var removing: ClaudeInstance?
     @State private var settingUpVSCode: ClaudeInstance?
+    @State private var powerError: String?
 
     var body: some View {
         Section {
             ForEach(controller.instances) { instance in
                 row(instance)
+            }
+            if let powerError {
+                Text(powerError)
+                    .font(.caption)
+                    .foregroundStyle(.red)
             }
             HStack {
                 Button("Add Instance…") { isAdding = true }
@@ -65,9 +71,53 @@ struct InstancesSettingsSection: View {
         }
     }
 
+    /// What a row shows about its account being on or off; the row's body reads it.
+    struct RowState: Equatable {
+        let switchLabel: String
+        let isOn: Bool
+        let isSwitchEnabled: Bool
+        let switchHelp: String?
+        /// Replaces the connection line while the account is off.
+        let offCaption: String?
+        let isDimmed: Bool
+    }
+
+    static func rowState(for instance: ClaudeInstance, in controller: ClaudeInstancesController) -> RowState {
+        let isOn = controller.isOn(instance)
+        let isLastOn = isOn && controller.enabledInstances.count <= 1
+        return RowState(
+            switchLabel: InstanceText.switchLabel(instance.name),
+            isOn: isOn,
+            isSwitchEnabled: !isLastOn,
+            switchHelp: isLastOn ? InstanceText.lastOnHelp : nil,
+            offCaption: isOn ? nil : InstanceText.offCaption,
+            isDimmed: !isOn
+        )
+    }
+
+    /// Turns an account on or off; returns the text to show when the controller refuses.
+    @discardableResult
+    static func setOn(_ on: Bool, for instance: ClaudeInstance, in controller: ClaudeInstancesController) -> String? {
+        do {
+            try controller.setOn(instance, on)
+            return nil
+        } catch {
+            return error.message
+        }
+    }
+
     private func row(_ instance: ClaudeInstance) -> some View {
-        LabeledContent {
+        let state = Self.rowState(for: instance, in: controller)
+        return LabeledContent {
             HStack {
+                Toggle(state.switchLabel, isOn: Binding(
+                    get: { state.isOn },
+                    set: { powerError = Self.setOn($0, for: instance, in: controller) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(!state.isSwitchEnabled)
+                .help(state.switchHelp ?? "")
                 if !instance.isMain, controller.accounts[instance.name] == nil {
                     Button("Sign In…") { Task { await controller.signIn(instance) } }
                 }
@@ -83,15 +133,22 @@ struct InstancesSettingsSection: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(instance.name)
+                    .foregroundStyle(state.isDimmed ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 Text("\(instance.displayPath(home: controller.home)) · \(instance.command)")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                Text(controller.accounts[instance.name].map { email in
-                    "Signed in as \(email)" + (controller.plans[instance.name].map { " · \($0)" } ?? "")
-                } ?? "Not signed in")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                if let summary = claudeCode.connectionSummary(for: instance) {
+                if let off = state.offCaption {
+                    Text(off)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(controller.accounts[instance.name].map { email in
+                        "Signed in as \(email)" + (controller.plans[instance.name].map { " · \($0)" } ?? "")
+                    } ?? "Not signed in")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if !state.isDimmed, let summary = claudeCode.connectionSummary(for: instance) {
                     Text(summary)
                         .font(.caption)
                         .foregroundStyle(summary.hasSuffix("✓") ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
