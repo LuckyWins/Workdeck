@@ -98,6 +98,7 @@ enum ScreenshotRenderer {
         defer { shown.window.orderOut(nil) }
         // The toolbar arrives a moment after the content; let both settle before drawing.
         spin(0.5)
+        keepContentSize(of: shown, size)
         removeGlass(of: shown)
         spin(0.4)
         return try capture(shown, size: size, name: name, dark: dark)
@@ -127,9 +128,20 @@ enum ScreenshotRenderer {
         }
         shown.window.makeKey()
         spin(0.1)
+        keepContentSize(of: shown, size)
         removeGlass(of: shown)
         spin(0.4)
         return shown
+    }
+
+    /// The content at `size` again once the toolbar has arrived, so the window is `size` plus its title bar and toolbar
+    /// in every run. Far off every screen AppKit does not grow a window whose toolbar comes late (one with an
+    /// inspector, such as Instances): it shrinks the content by the toolbar instead (measured: 660 pt of content became
+    /// 640 in a 692 pt frame, where a toolbar-only window gets a steady 712 pt).
+    private static func keepContentSize(of shown: (window: NSWindow, host: NSView, appearance: NSAppearance), _ size: CGSize) {
+        guard shown.host.frame.size != size else { return }
+        shown.window.setContentSize(size)
+        spin(0.3)
     }
 
     /// An inspector sits on a glass panel whose content adapts to what is behind it: drawn offscreen there is nothing
@@ -197,6 +209,7 @@ enum ScreenshotRenderer {
         let shown = openWindow(view, title: title, size: size, dark: dark)
         defer { shown.window.orderOut(nil) }
         spin(0.5)
+        keepContentSize(of: shown, size)
         removeGlass(of: shown)
         spin(0.4)
         let name = "snapshot of \(title)"
