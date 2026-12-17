@@ -52,23 +52,42 @@ struct TerminalHeader: View {
     var mark: AgentKind?
     /// The trailing text's tooltip, e.g. what Codex's "↺×2" means.
     var help: String?
+    /// A title too long for the line is cut in its middle while the rules and the trailing text keep their size (a
+    /// project's line in the sessions list); otherwise the title is never cut.
+    var cutsTitle = false
+
+    /// The least of the rule a cut title leaves.
+    static let minimumRule: CGFloat = 12
 
     var body: some View {
         HStack(spacing: 4) {
-            (Text("─ ") + (mark.map { $0.marked(title, size: 10) } ?? Text(title)))
-                .lineLimit(1)
-                .fixedSize()
+            if cutsTitle {
+                titleText
+                    .truncationMode(.middle)
+                    .layoutPriority(1)
+            } else {
+                titleText
+                    .fixedSize()
+            }
             Rectangle()
                 .fill(Terminal.faint)
                 .frame(height: 1)
+                .frame(minWidth: cutsTitle ? Self.minimumRule : nil)
             if let trailing {
                 Text(trailing)
                     .help(help ?? "")
+                    .fixedSize(horizontal: cutsTitle, vertical: false)
                 Text("─")
+                    .fixedSize(horizontal: cutsTitle, vertical: false)
             }
         }
         .font(Terminal.font(10))
         .foregroundStyle(Terminal.dim)
+    }
+
+    private var titleText: some View {
+        (Text("─ ") + (mark.map { $0.marked(title, size: 10) } ?? Text(title)))
+            .lineLimit(1)
     }
 }
 

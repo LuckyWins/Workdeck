@@ -122,9 +122,115 @@ struct SessionsNotchViewsTests {
         }
     }
 
-    private func list(_ row: SessionRow) -> SessionsList {
-        let state = SessionsViewState(rows: [row], totalCount: 1, now: row.since.addingTimeInterval(300))
+    // MARK: Nothing past the row's right edge (spec §7)
+
+    @Test func theTitleIsCutFirstThenTheAccountThenNothingElse() {
+        let fit = { (available: CGFloat) in
+            SessionRowLayout.widths(available: available, fixed: 100, title: 120, account: 50, action: 130, actionMinimum: 66)
+        }
+        // Room for everything.
+        #expect(fit(1000) == SessionRowWidths(title: 120, account: 50, action: 130))
+        // The rest of the action goes first, then the title is cut; the account stays whole.
+        #expect(fit(100 + 66 + 50 + 6 + 120) == SessionRowWidths(title: 120, account: 50, action: 66))
+        #expect(fit(100 + 66 + 50 + 6 + 60) == SessionRowWidths(title: 60, account: 50, action: 66))
+        // A title too cut to say anything is hidden; then the account is cut.
+        #expect(fit(100 + 66 + 50 + 6 + 10) == SessionRowWidths(title: 0, account: 50, action: 66 + 16))
+        #expect(fit(100 + 66 + 30) == SessionRowWidths(title: 0, account: 30, action: 66))
+        #expect(fit(100 + 66 + 10) == SessionRowWidths(title: 0, account: 0, action: 66 + 10))
+        // The action keeps its minimum whatever the room; a shorter action keeps all of it.
+        #expect(fit(50).action == 66)
+        #expect(SessionRowLayout.widths(available: 200, fixed: 100, title: 120, account: 0, action: 40, actionMinimum: 66)
+            == SessionRowWidths(title: 60, account: 0, action: 40))
+    }
+
+    private func working(title: String, account: String?, action: String, lines: LineCounts?) -> SessionRow {
+        var row = row(title: title)
+        row.account = account
+        row.action = action
+        row.actionLines = lines
+        return row
+    }
+
+    /// The rows the final review measured past the notch's edge.
+    private var crowdedRows: [(name: String, row: SessionRow)] {
+        let long = String(repeating: "Planet orbits drift ", count: 6)
+        return [
+            ("mid-length title, account, edit with counts",
+             working(title: "Add last_seen to users", account: "personal", action: "Edit MoonPhaseTests.swift", lines: LineCounts(added: 6, removed: 6))),
+            ("long title, account, long Bash action",
+             working(title: long, account: "personal", action: "Bash xcodebuild -scheme Workdeck -destination 'platform=macOS' test", lines: nil)),
+            ("long title, account, long edit with large counts",
+             working(title: long, account: "personal", action: "Edit SessionsNotchViewsTests.swift", lines: LineCounts(added: 120, removed: 45))),
+            ("no account, long action, large counts",
+             working(title: long, account: nil, action: "Edit SessionsNotchViewsTests.swift", lines: LineCounts(added: 120, removed: 45))),
+            ("short title, account, read",
+             working(title: "Fix moon phase tests", account: "personal", action: "Read MoonPhase.swift", lines: nil)),
+        ]
+    }
+
+    @Test(arguments: [false, true])
+    func aCrowdedRowDrawsNothingPastItsRightEdge(agentMarks: Bool) throws {
+        for (name, row) in crowdedRows {
+            let ink = try inkExtent(list(row, agentMarks: agentMarks))
+            #expect(ink.right <= 268.5, "\(name): ink reaches \(ink.right) pt of 268")
+            // The time is drawn at the right edge.
+            #expect(ink.right > 260, "\(name): ink ends at \(ink.right) pt")
+        }
+    }
+
+    @Test func theAccountStaysWholeBesideACutTitle() throws {
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let natural = ("personal" as NSString).size(withAttributes: [.font: font]).width
+        let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+        for (name, row) in crowdedRows where row.account != nil {
+            let ink = try inkExtent(list(row))
+            // "per…" would span about half of it.
+            #expect(ink.purple >= natural - advance, "\(name): the account spans \(ink.purple) pt of \(natural)")
+        }
+    }
+
+    @Test func aLongProjectNameIsCutAndItsCountKeepsItsPlace() throws {
+        var short = row(title: "Fix")
+        short.status = .idle
+        var long = short
+        long.projectName = "a-very-long-project-folder-name-for-the-notch"
+        #expect(long.projectName.count == 45)
+        let ink = try inkExtent(list(long))
+        #expect(ink.right <= 268.5, "ink reaches \(ink.right) pt of 268")
+        // The right end (the count, its rules and the least of the long rule a cut name leaves; under it the row's
+        // time) is drawn the same as under a short name.
+        let shortPixels = try pixels(list(short))
+        let longPixels = try pixels(list(long))
+        let font = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
+        let countAndRules = ("1─" as NSString).size(withAttributes: [.font: font]).width + 2 * 4 + TerminalHeader.minimumRule
+        let region = Int((countAndRules * shortPixels.scale).rounded(.down))
+        #expect(shortPixels.height == longPixels.height)
+        #expect(shortPixels.crop(rightmost: region) == longPixels.crop(rightmost: region))
+    }
+
+    private func list(_ row: SessionRow, agentMarks: Bool = false) -> SessionsList {
+        var state = SessionsViewState(rows: [row], totalCount: 1, now: row.since.addingTimeInterval(300))
+        state.showsAgentMarks = agentMarks
         return SessionsList(state: state, onActivate: { _ in })
+    }
+
+    /// Where `view`, laid out `row` points wide on a wider canvas, draws: its rightmost ink (past `row` it overflows)
+    /// and how wide its purple (the account tag) spans, in points.
+    private func inkExtent(_ view: some View, row: CGFloat = 268) throws -> (right: CGFloat, purple: CGFloat) {
+        let canvas: CGFloat = 420
+        let image = try pixels(view.frame(width: row, alignment: .leading).frame(width: canvas, alignment: .leading), points: canvas)
+        var right = 0
+        var purple: [Int] = []
+        for x in 0..<image.width {
+            for y in 0..<image.height {
+                let i = (y * image.width + x) * 4
+                let (r, g, b) = (Int(image.data[i]), Int(image.data[i + 1]), Int(image.data[i + 2]))
+                if max(r, g, b) > 30 { right = x + 1 }
+                if r > 120, b > 170, g < 130 { purple.append(x) }
+            }
+        }
+        let span = purple.isEmpty ? 0 : CGFloat(purple.max()! - purple.min()! + 1)
+        return (CGFloat(right) / image.scale, span / image.scale)
     }
 
     private struct Pixels {
@@ -192,8 +298,7 @@ struct SessionsNotchViewsTests {
         return try #require(last.cgImage)
     }
 
-    private func pixels(_ view: some View) throws -> Pixels {
-        let points: CGFloat = 268
+    private func pixels(_ view: some View, points: CGFloat = 268) throws -> Pixels {
         let image = try render(view, width: points)
         let width = image.width, height = image.height
         var data = [UInt8](repeating: 0, count: width * height * 4)

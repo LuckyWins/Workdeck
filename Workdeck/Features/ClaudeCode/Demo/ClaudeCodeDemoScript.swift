@@ -30,13 +30,13 @@ nonisolated enum ClaudeCodeDemoScript {
     static let expandedSeconds: TimeInterval = 6
     static let personal = "personal"
     static let orbitID = "demo-orbit-app"
-    static let apiID = "demo-orbit-moons"
+    static let moonsID = "demo-orbit-moons"
     static let orbitWorked: TimeInterval = 14 * 60
     /// The chats' made-up names, by session ID. The two Claude chats share orbit-app, so the notch's project grouping
     /// shows; the Codex chat has none (`new chat`).
     static let titles: [String: String] = [
         orbitID: "Fix orbit drawing glitches",
-        apiID: "Moon tests",
+        moonsID: "Fix moon phase tests",
     ]
 
     private static let orbitFinishesAt: TimeInterval = 42
@@ -58,7 +58,7 @@ nonisolated enum ClaudeCodeDemoScript {
         Step(action: "Edit OrbitViewTests.swift", lines: LineCounts(added: 24, removed: 0)),
     ]
 
-    private static let apiSteps = [
+    private static let moonsSteps = [
         Step(action: "Read Moon.swift"),
         Step(action: "Edit Moon.swift", lines: LineCounts(added: 18, removed: 4)),
         Step(action: "Run the tests"),
@@ -134,7 +134,7 @@ nonisolated enum ClaudeCodeDemoScript {
         )
         var sessions = [orbitSession(at: elapsed, demoStart: demoStart, now: now)]
         if elapsed >= 10 {
-            sessions.append(apiSession(at: elapsed, demoStart: demoStart, now: now))
+            sessions.append(moonsSession(at: elapsed, demoStart: demoStart, now: now))
         }
         let codex = ClaudeCodeDemoAccount(
             name: "codex",
@@ -158,7 +158,7 @@ nonisolated enum ClaudeCodeDemoScript {
         let window = UsageWindow(kind: .fiveHour, usedPercent: Double(threshold), resetsAt: demoStart.addingTimeInterval(fiveHourResetsIn))
         let timeline: [(at: TimeInterval, event: ClaudeCodeDemoEvent)] = [
             (0, .expand(expandedSeconds)),
-            (20, .alert(.sessionNeedsYou(project: "orbit-app", sessionID: apiID, title: titles[apiID]))),
+            (20, .alert(.sessionNeedsYou(project: "orbit-app", sessionID: moonsID, title: titles[moonsID], account: personal))),
             (30, .alert(.threshold(window, threshold: threshold))),
             (orbitFinishesAt, .alert(.sessionFinished(project: "orbit-app", worked: orbitWorked, sessionID: orbitID, title: titles[orbitID]))),
         ]
@@ -192,14 +192,14 @@ nonisolated enum ClaudeCodeDemoScript {
         return session
     }
 
-    private static func apiSession(at elapsed: TimeInterval, demoStart: Date, now: Date) -> ClaudeSession {
+    private static func moonsSession(at elapsed: TimeInterval, demoStart: Date, now: Date) -> ClaudeSession {
         let isWaiting = elapsed >= 20 && elapsed < 26
         // The steps pause while it waits for the permission.
         let working = elapsed < 20 ? elapsed - 10 : (isWaiting ? 10 : elapsed - 16)
         let last = Int(working / 3)
         let since: TimeInterval = elapsed < 20 ? 10 : (isWaiting ? 20 : 26)
         var session = ClaudeSession(
-            id: apiID,
+            id: moonsID,
             cwd: "/Users/demo/Projects/orbit-app",
             status: isWaiting ? .waiting : .working,
             since: demoStart.addingTimeInterval(since),
@@ -209,9 +209,9 @@ nonisolated enum ClaudeCodeDemoScript {
         session.termProgram = "Apple_Terminal"
         session.instance = personal
         session.workStartedAt = demoStart.addingTimeInterval(10)
-        session.steps = steps(apiSteps, upTo: last, every: 3, from: 10, demoStart: demoStart, idPrefix: "api")
-        session.action = isWaiting ? nil : apiSteps[last % apiSteps.count].action
-        session.turn = turn(apiSteps, upTo: last, startedAt: demoStart.addingTimeInterval(10))
+        session.steps = steps(moonsSteps, upTo: last, every: 3, from: 10, demoStart: demoStart, idPrefix: "moons")
+        session.action = isWaiting ? nil : moonsSteps[last % moonsSteps.count].action
+        session.turn = turn(moonsSteps, upTo: last, startedAt: demoStart.addingTimeInterval(10))
         return session
     }
 

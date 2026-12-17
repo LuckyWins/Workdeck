@@ -44,14 +44,14 @@ struct ClaudeCodeDemoScriptTests {
     }
 
     @Test func personalStartsAtTenWaitsAtTwentyAndWorksAgainAtTwentySix() {
-        #expect(session(ClaudeCodeDemoScript.apiID, at: 9.9) == nil)
-        let api = session(ClaudeCodeDemoScript.apiID, at: 10)
-        #expect(api?.instance == "personal")
-        #expect(api?.status == .working)
+        #expect(session(ClaudeCodeDemoScript.moonsID, at: 9.9) == nil)
+        let moons = session(ClaudeCodeDemoScript.moonsID, at: 10)
+        #expect(moons?.instance == "personal")
+        #expect(moons?.status == .working)
         #expect(frame(10).accounts[1].age == 5)
-        #expect(session(ClaudeCodeDemoScript.apiID, at: 20)?.status == .waiting)
-        #expect(session(ClaudeCodeDemoScript.apiID, at: 25.9)?.status == .waiting)
-        #expect(session(ClaudeCodeDemoScript.apiID, at: 26)?.status == .working)
+        #expect(session(ClaudeCodeDemoScript.moonsID, at: 20)?.status == .waiting)
+        #expect(session(ClaudeCodeDemoScript.moonsID, at: 25.9)?.status == .waiting)
+        #expect(session(ClaudeCodeDemoScript.moonsID, at: 26)?.status == .working)
     }
 
     @Test func orbitFinishesAtFortyTwo() {
@@ -91,7 +91,7 @@ struct ClaudeCodeDemoScriptTests {
             ClaudeCodeDemoScript.events(after: previous, upTo: elapsed, now: fixedNow, thresholds: thresholds)
         }
         #expect(events(nil, 0) == [.expand(6)])
-        #expect(events(19, 20) == [.alert(.sessionNeedsYou(project: "orbit-app", sessionID: ClaudeCodeDemoScript.apiID, title: "Moon tests"))])
+        #expect(events(19, 20) == [.alert(.sessionNeedsYou(project: "orbit-app", sessionID: ClaudeCodeDemoScript.moonsID, title: "Fix moon phase tests", account: "personal"))])
         #expect(events(20, 21).isEmpty)
         #expect(events(41.5, 42.5) == [.alert(.sessionFinished(project: "orbit-app", worked: 14 * 60, sessionID: ClaudeCodeDemoScript.orbitID, title: "Fix orbit drawing glitches"))])
         #expect(events(33, 33).isEmpty)

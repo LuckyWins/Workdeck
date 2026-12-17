@@ -68,7 +68,7 @@ struct ClaudeCodeDemoControllerTests {
         controller.demoTick(elapsed: 0, previous: nil)
         #expect(presenter.expansions == [.seconds(6)])
         controller.demoTick(elapsed: 20, previous: 19)
-        #expect(presenter.alerts == [.sessionNeedsYou(project: "orbit-app", sessionID: ClaudeCodeDemoScript.apiID, title: "Moon tests")])
+        #expect(presenter.alerts == [.sessionNeedsYou(project: "orbit-app", sessionID: ClaudeCodeDemoScript.moonsID, title: "Fix moon phase tests", account: "personal")])
         controller.demoDidStop()
         #expect(presenter.expansions.count == 1)
     }
