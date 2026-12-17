@@ -92,6 +92,11 @@ tmux read and every refresh of the chats' states:
 - **A new chat in Workdeck's tmux** (the Chats window, a quick note's hand-off): into the first empty automatic pane,
   else the first automatic pane whose chat ended; the pane stays automatic. With none it waits in the list, like any
   candidate. Part 2's R25 also took a pinned pane whose chat ended; it no longer does.
+- **Changed 2026-12-18** (found in real use: with every pane pinned a new chat showed nowhere): when no automatic pane
+  can take a chat, Open and a new chat take a shown pinned pane the user left empty or whose chat ended, which stays
+  pinned; never one showing a chat. With no pane at all the grid does not show the chat and it opens in Terminal as
+  with the window closed; the picker no longer opens for it and nothing only waits in the list. A pinned pane stored
+  empty counts as left empty only when `controlRoom.grid.keptEmpty` lists it.
 
 ## 7. Hiding the Chat Panel
 
@@ -129,7 +134,7 @@ the project: "Review screen in Workdeck is working".
 
 - **More chats than automatic panes, none needing you:** the extra ones wait in the list; nothing rotates.
 - **Several chats need you at once off screen:** each takes the next idle automatic pane, one per pane, in §4's order.
-- **Every pane pinned:** nothing fills; Open opens the picker as in part 2.
+- **Every pane pinned:** nothing fills; Open and a new chat take a pinned pane left empty or ended, else open in Terminal (§6, changed 2026-12-18).
 - **The chat with the keyboard ends in an automatic pane:** the pane gives up the keyboard (part 2) and then fills.
 - **Zoomed:** the zoomed pane never changes on its own; the hidden panes fill as usual.
 - **No tmux, or no chat in it:** as part 2 §11.

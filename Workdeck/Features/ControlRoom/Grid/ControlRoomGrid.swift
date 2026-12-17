@@ -33,18 +33,25 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
 
     var layout: ControlRoomGridLayout = .twoByTwo
     private(set) var slots: [String?]
-    /// Slots the user placed a chat in by hand; the others are filled automatically.
+    /// Slots the user placed a chat in by hand; the others are filled automatically. A pinned slot without a session is
+    /// one the user left empty ("Leave pane N empty", the pin of an empty pane): nothing else leaves a pinned slot empty.
     private(set) var pinned: Set<Int>
 
-    /// Pads with empty slots or cuts to six; a name that is empty, or repeats an earlier one, leaves that slot itself empty.
+    /// Pads with empty slots or cuts to six; a name that is empty leaves that slot empty, and one that repeats an earlier
+    /// one leaves it empty and unpinned.
     init(layout: ControlRoomGridLayout = .twoByTwo, slots: [String?]? = nil, pinned: Set<Int> = []) {
         self.layout = layout
-        self.pinned = pinned.filter { (0..<Self.slotLimit).contains($0) }
+        var kept = pinned.filter { (0..<Self.slotLimit).contains($0) }
         var seen = Set<String>()
-        let given = (slots ?? []).prefix(Self.slotLimit).map { name -> String? in
-            guard let name, !name.isEmpty, seen.insert(name).inserted else { return nil }
+        let given = (slots ?? []).prefix(Self.slotLimit).enumerated().map { slot, name -> String? in
+            guard let name, !name.isEmpty else { return nil }
+            guard seen.insert(name).inserted else {
+                kept.remove(slot)
+                return nil
+            }
             return name
         }
+        self.pinned = kept
         self.slots = given + Array(repeating: nil, count: Self.slotLimit - given.count)
     }
 
@@ -63,11 +70,13 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
     }
 
     /// Puts `session` in `slot`. A chat already in the grid, on screen or remembered, swaps places with whatever
-    /// the slot held; a new one replaces it.
+    /// the slot held; a new one replaces it. A slot the chat leaves empty is unpinned: its pin was the chat's, not a
+    /// pane left empty.
     mutating func place(_ session: String, in slot: Int) {
         guard slots.indices.contains(slot), !session.isEmpty else { return }
-        if let old = slots.firstIndex(of: session) {
+        if let old = slots.firstIndex(of: session), old != slot {
             slots[old] = slots[slot]
+            if slots[old] == nil { pinned.remove(old) }
         }
         slots[slot] = session
     }

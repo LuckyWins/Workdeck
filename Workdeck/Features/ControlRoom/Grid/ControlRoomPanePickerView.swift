@@ -8,20 +8,16 @@ nonisolated enum ControlRoomPickerItem: Hashable, Sendable {
     case leaveEmpty
 }
 
-/// The picker's lines in order, the captions left out, and the one it starts on (spec §7): the chat `show` opened it
-/// for when listed, else the first chat. With no chat listed nothing is picked, so Return alone never empties a pane.
+/// The picker's lines in order, the captions left out, and the one it starts on (spec §7): the first chat. With no chat
+/// listed nothing is picked, so Return alone never empties a pane.
 nonisolated struct ControlRoomPickerList: Equatable, Sendable {
     let items: [ControlRoomPickerItem]
     let initial: ControlRoomPickerItem?
 
-    init(sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])], preselect: String?) {
+    init(sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])]) {
         let chats = sections.flatMap { $0.1.map { ControlRoomPickerItem.chat($0.id) } }
         items = chats + [.leaveEmpty]
-        if let preselect, chats.contains(.chat(preselect)) {
-            initial = .chat(preselect)
-        } else {
-            initial = chats.first
-        }
+        initial = chats.first
     }
 
     /// The line ↑↓ picked while it is listed, else the one the picker starts on.
@@ -38,19 +34,6 @@ nonisolated struct ControlRoomPickerList: Equatable, Sendable {
             return offset >= 0 ? items.first : items.last
         }
         return items[min(max(index + offset, 0), items.count - 1)]
-    }
-}
-
-extension ControlRoomPicker {
-    /// The sections with the chat `name` first (spec §7a: a chat opened with the grid full comes first and picked):
-    /// its section moves to the top, under its own caption, and it to the top of it. Unlisted or `nil`: unchanged.
-    nonisolated static func preselecting(
-        _ sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])], _ name: String?
-    ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
-        guard let name, let index = sections.firstIndex(where: { $0.1.contains { $0.id == name } }) else { return sections }
-        var rest = sections
-        let (section, rows) = rest.remove(at: index)
-        return [(section, rows.filter { $0.id == name } + rows.filter { $0.id != name })] + rest
     }
 }
 
@@ -187,27 +170,24 @@ struct ControlRoomPanePickerView: View {
     }
 
     /// What the picker for `slot` lists (spec §7, 0G): the chats in Workdeck's tmux that match `query` in their sections,
-    /// the pane's own chat left out (picking it would change nothing), the chat `show` opened it for first.
+    /// the pane's own chat left out (picking it would change nothing).
     static func sections(
         grid: ControlRoomGridController, controlRoom: ControlRoomController, slot: Int, query: String, now: Date
     ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
         let all = ControlRoomPicker.sections(
             chats: controlRoom.tmuxChats, grid: grid.grid, query: query, call: { controlRoom.waitingCall(for: $0) }, now: now
         )
-        let others = all.compactMap { section, rows -> (ControlRoomPickerSection, [ControlRoomPickerRow])? in
+        return all.compactMap { section, rows -> (ControlRoomPickerSection, [ControlRoomPickerRow])? in
             let kept = rows.filter { $0.slot != slot }
             return kept.isEmpty ? nil : (section, kept)
         }
-        return ControlRoomPicker.preselecting(others, grid.pickerPreselect)
     }
 
     /// The lines ↑↓ walk in the picker for `slot`, and the one it starts on.
     static func list(
         grid: ControlRoomGridController, controlRoom: ControlRoomController, slot: Int, query: String, now: Date
     ) -> ControlRoomPickerList {
-        ControlRoomPickerList(
-            sections: sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now), preselect: grid.pickerPreselect
-        )
+        ControlRoomPickerList(sections: sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now))
     }
 
     private func sections(now: Date) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
@@ -215,9 +195,8 @@ struct ControlRoomPanePickerView: View {
     }
 
     private func content(now: Date) -> some View {
-        let preselect = grid.pickerPreselect
         let sections = sections(now: now)
-        let selected = ControlRoomPickerList(sections: sections, preselect: preselect).resolve(picked)
+        let selected = ControlRoomPickerList(sections: sections).resolve(picked)
         let number = slot + 1
         return VStack(alignment: .leading, spacing: ControlRoomPickerMetrics.spacing) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -299,7 +278,6 @@ struct ControlRoomPanePickerView: View {
             query = ""
             picked = nil
         }
-        .onChange(of: preselect) { picked = nil }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(ControlRoomText.pickerTitle(number: number))
     }

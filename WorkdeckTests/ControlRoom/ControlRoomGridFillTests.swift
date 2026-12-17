@@ -97,18 +97,46 @@ struct ControlRoomGridFillTests {
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1"], pinned: [2, 3]), chats: chats, ended: [], protected: []) == 1)
     }
 
-    @Test func openNeverTakesAPaneThatNeedsYouThePinnedOrTheKeyboards() {
+    @Test func openNeverTakesAPaneThatNeedsYouAPinnedChatOrTheKeyboards() {
         let chats = ["a": chat("a", .waiting, at: 1), "b": chat("b", .waiting, at: 2), "k": chat("k", .idle, at: 99)]
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", "b", "k", "x"], pinned: [3]), chats: chats, ended: [], protected: [2]) == nil)
-        // Two protected panes, empty and idle: Open takes neither.
-        #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k"], pinned: [3]), chats: chats, ended: [], protected: [1, 2]) == nil)
+        // Two protected panes, empty and idle: Open takes neither, and then the pane left empty.
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k"], pinned: [3]), chats: chats, ended: [], protected: [1, 2]) == 3)
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k"], pinned: [3]), chats: chats, ended: [], protected: [1]) == 2)
     }
 
-    @Test func aNewChatTakesOnlyAnEmptyOrEndedAutomaticPane() {
+    @Test func aNewChatTakesAnEmptyOrEndedAutomaticPane() {
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", nil], pinned: [1]), ended: []) == 2)
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "e", "c", "d"], pinned: [0]), ended: ["a", "e"]) == 1)
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "b", "c", "d"]), ended: []) == nil)
+    }
+
+    /// No automatic pane can take it (every pane pinned, or the automatic ones in use): Open takes a pinned pane that is
+    /// empty, then one whose chat ended, and it stays pinned; never a pinned pane showing a chat or one with no chat
+    /// yet, nor a protected one.
+    @Test func withNoAutomaticPaneOpenTakesAPinnedEmptyThenEndedPane() {
+        let chats = ["a": chat("a", .waiting, at: 1), "p": chat("p", .idle, at: 99)]
+        let all: Set<Int> = [0, 1, 2, 3]
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "e", nil, "a"], pinned: all), chats: chats, ended: ["e"], protected: []) == 2)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "e", "q", "a"], pinned: all), chats: chats, ended: ["e"], protected: []) == 1)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "q", "r", "a"], pinned: all), chats: chats, ended: [], protected: []) == nil)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "e", nil, "a"], pinned: all), chats: chats, ended: ["e"], protected: [1, 2]) == nil)
+        // An automatic pane comes first, even one whose chat is idle; a hidden pinned pane is never taken.
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", nil], pinned: [1, 2, 3]), chats: chats, ended: [], protected: []) == 0)
+        let twoByOne = ControlRoomGrid(layout: .twoByOne, slots: ["p", "a"], pinned: [0, 1, 2])
+        #expect(ControlRoomGridFill.paneForOpen(in: twoByOne, chats: chats, ended: [], protected: []) == nil)
+    }
+
+    /// The same for a new chat, whatever the pane's protection: a pinned empty pane, then a pinned ended one.
+    @Test func withNoAutomaticPaneANewChatTakesAPinnedEmptyThenEndedPane() {
+        let all: Set<Int> = [0, 1, 2, 3]
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "e", nil, "d"], pinned: all), ended: ["e"]) == 2)
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "e", "c", "d"], pinned: all), ended: ["e"]) == 1)
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "b", "c", "d"], pinned: all), ended: []) == nil)
+        #expect(ControlRoomGridFill.paneForNew(in: grid(["a", nil, "c", "d"], pinned: [1]), ended: []) == 1)
+        #expect(ControlRoomGridFill.paneForNew(in: grid([nil, nil, "c", "d"], pinned: [0]), ended: []) == 1)
+        let twoByOne = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1, 2])
+        #expect(ControlRoomGridFill.paneForNew(in: twoByOne, ended: []) == nil)
     }
 
     @Test func aZoomedEmptyOrEndedPaneIsNotFilled() {

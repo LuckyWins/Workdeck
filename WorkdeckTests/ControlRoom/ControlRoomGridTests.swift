@@ -191,4 +191,47 @@ struct ControlRoomGridTests {
         grid.place("", in: 1)
         #expect(grid == before)
     }
+
+    /// A chat moved from a pinned pane into an empty one leaves its old pane automatic: the pin was the chat's, and a
+    /// pinned empty pane is one the user left empty. A swap of two chats leaves both pins.
+    @Test func aMoveIntoAnEmptyPaneLeavesTheOldPaneAutomatic() {
+        var grid = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "b"], pinned: [0, 1, 2])
+        grid.place("a", in: 1)
+        #expect(grid.session(in: 0) == nil && !grid.isPinned(0))
+        #expect(grid.session(in: 1) == "a" && grid.isPinned(1))
+        grid.place("b", in: 1)
+        #expect(grid.session(in: 1) == "b" && grid.session(in: 2) == "a")
+        #expect(grid.isPinned(1) && grid.isPinned(2))
+    }
+
+    /// A repeated name leaves its pane empty and unpinned; a pane given no name and pinned is one left empty.
+    @Test func aRepeatedNameLeavesItsPaneEmptyAndUnpinned() {
+        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["a", "a", nil], pinned: [0, 1, 2])
+        #expect(grid.slots.prefix(3) == ["a", nil, nil])
+        #expect(grid.pinned == [0, 2])
+    }
+
+    /// The grid Control Room had on 2026-12-18: every pane pinned and stored empty by a Workdeck that did not tell a pane
+    /// left empty from one whose chat had gone. Those pins are dropped, so the panes fill again; a pinned chat keeps its
+    /// pin until tmux is read.
+    @Test func pinsAnOlderWorkdeckStoredEmptyLoadAutomatic() {
+        let defaults = makeTestDefaults()
+        defaults.set("2x1", forKey: "controlRoom.grid.layout")
+        defaults.set(["", "", "", "", "", ""], forKey: "controlRoom.grid.slots")
+        defaults.set([0, 1, 2], forKey: "controlRoom.grid.pinned")
+        let grid = ControlRoomGridStore(defaults: defaults).load()
+        #expect(grid.pinned.isEmpty)
+        #expect(grid.automaticSlots == [0, 1])
+        defaults.set(["a", "", "", "", "", ""], forKey: "controlRoom.grid.slots")
+        #expect(ControlRoomGridStore(defaults: defaults).load().pinned == [0])
+    }
+
+    /// "Leave pane N empty" is stored as such and comes back after a restart.
+    @Test func aPaneLeftEmptyStaysKeptEmpty() {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        store.save(ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "b"], pinned: [0, 1]))
+        #expect(defaults.array(forKey: "controlRoom.grid.keptEmpty") as? [Int] == [1])
+        #expect(store.load() == ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0, 1]))
+    }
 }

@@ -328,7 +328,7 @@ struct ControlRoomGridViewsTests {
     @Test func thePickersKeysWalkItsRowsThenLeaveEmpty() {
         let list = ControlRoomPickerList(sections: [
             (.waitingOffScreen, [pickerRow("a")]), (.offScreen, [pickerRow("b"), pickerRow("c")]), (.onScreen, [pickerRow("d", slot: 0)]),
-        ], preselect: nil)
+        ])
         // The captions are not lines: ↑↓ walk the chats, then "Leave pane N empty".
         #expect(list.items == [.chat("a"), .chat("b"), .chat("c"), .chat("d"), .leaveEmpty])
         #expect(list.initial == .chat("a"))
@@ -344,26 +344,11 @@ struct ControlRoomGridViewsTests {
         #expect(list.resolve(nil) == .chat("a"))
 
         // No chat to show: nothing is picked until ↑↓, so Return alone never empties the pane.
-        let empty = ControlRoomPickerList(sections: [], preselect: "a")
+        let empty = ControlRoomPickerList(sections: [])
         #expect(empty.items == [.leaveEmpty])
         #expect(empty.initial == nil)
         #expect(empty.step(from: nil, by: 1) == .leaveEmpty)
         #expect(empty.step(from: nil, by: -1) == .leaveEmpty)
-    }
-
-    /// Spec §7a: the chat opened with a full grid comes first, under its own caption, and is picked.
-    @Test func aPreselectedChatComesFirstAndPicked() {
-        let sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])] = [
-            (.waitingOffScreen, [pickerRow("a")]), (.offScreen, [pickerRow("b"), pickerRow("c")]), (.onScreen, [pickerRow("d", slot: 0)]),
-        ]
-        let moved = ControlRoomPicker.preselecting(sections, "c")
-        #expect(moved.map(\.0) == [.offScreen, .waitingOffScreen, .onScreen])
-        #expect(moved.map { $0.1.map(\.id) } == [["c", "b"], ["a"], ["d"]])
-        #expect(ControlRoomPickerList(sections: moved, preselect: "c").initial == .chat("c"))
-        // Not listed (a search left it out), or none: the order and the first line as they were.
-        #expect(ControlRoomPicker.preselecting(sections, "x").map { $0.1.map(\.id) } == [["a"], ["b", "c"], ["d"]])
-        #expect(ControlRoomPicker.preselecting(sections, nil).map { $0.1.map(\.id) } == [["a"], ["b", "c"], ["d"]])
-        #expect(ControlRoomPickerList(sections: sections, preselect: "x").initial == .chat("a"))
     }
 
     /// 0G: the picker hangs 420 pt wide under the pane's header, its arrow over the repository's name, inside the grid.
@@ -386,27 +371,24 @@ struct ControlRoomGridViewsTests {
         #expect(narrow.width == 300 && narrow.x == 0)
     }
 
-    @Test func thePickerPreselectsAndPlaces() async throws {
+    @Test func thePickerPlaces() async throws {
         let fixture = ControlRoomFixture()
         let (room, grid) = await make(fixture, chats: ["s1": .idle, "s2": .idle, "s3": .idle, "s4": .waiting, "s5": .idle, "s6": .idle])
         for (slot, name) in ["s1", "s2", "s5", "s6"].enumerated() {
             grid.place(name, in: slot)
         }
         grid.keyboardSlot = 1
-        // Opened with the grid full (spec §7a): the picker of the keyboard's pane, the chat first and picked, though
-        // s4 waits off screen.
-        #expect(grid.show(session: "s3", isNew: false))
-        #expect(grid.pickerSlot == 1)
-        // The picker's field takes the keyboard.
-        grid.keyboardSlot = nil
+        grid.openPicker(for: 1)
+        #expect(grid.pickerSlot == 1 && grid.keyboardSlot == nil)
+        // The chat that waits off screen comes first and is picked.
         let list = ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 1, query: "", now: fixedNow)
-        #expect(list.items.first == .chat("s3"))
+        #expect(list.items.first == .chat("s4"))
         let picked = try #require(list.initial)
-        #expect(picked == .chat("s3"))
+        #expect(picked == .chat("s4"))
         // Return: the chat goes into the picker's pane, the picker closes, and the keyboard goes back where it was.
         grid.choose(picked)
-        #expect(grid.grid.session(in: 1) == "s3")
-        #expect(grid.pickerSlot == nil && grid.pickerPreselect == nil)
+        #expect(grid.grid.session(in: 1) == "s4")
+        #expect(grid.pickerSlot == nil)
         #expect(grid.focusRequest == 1)
         room.isOpen = false
     }
@@ -1014,9 +996,10 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// R25, now for automatic panes only (part 2b spec §6): with no empty automatic pane, a new chat or Open takes the
+    /// R25, now for automatic panes first (part 2b spec §6): with no empty automatic pane, a new chat or Open takes the
     /// first automatic pane whose chat ended (its client ended and tmux runs no chat in its session) before the
-    /// fallbacks (listed only; for Open the idlest pane, then the picker). A new chat's pane stays automatic; Open pins.
+    /// fallbacks (for Open the idlest pane; then a pinned pane left empty or ended; else the grid does not show it). A
+    /// new chat's pane stays automatic; Open pins.
     @Test func withNoEmptyPaneAChatTakesTheFirstEndedPane() async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
@@ -1051,9 +1034,9 @@ struct ControlRoomGridViewsTests {
             #expect(grid.show(session: "opened", isNew: false))
             #expect(grid.grid.session(in: 3) == "opened" && grid.isPinned(3))
             #expect(grid.pickerSlot == nil)
-            // None ended now: a new chat is only listed.
+            // None ended now: the grid does not show a new chat, which opens in Terminal instead.
             let arranged = grid.grid
-            #expect(grid.show(session: "another", isNew: true))
+            #expect(!grid.show(session: "another", isNew: true))
             #expect(grid.grid == arranged)
         }
     }

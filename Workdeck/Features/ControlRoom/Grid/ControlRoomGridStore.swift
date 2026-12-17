@@ -1,11 +1,13 @@
 import Foundation
 
-/// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text).
+/// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text), the
+/// pinned slots, and among them the ones the user left empty.
 @MainActor final class ControlRoomGridStore {
     private enum Keys {
         static let layout = "controlRoom.grid.layout"
         static let slots = "controlRoom.grid.slots"
         static let pinned = "controlRoom.grid.pinned"
+        static let keptEmpty = "controlRoom.grid.keptEmpty"
         static let chatPanelHidden = "controlRoom.chatPanelHidden"
     }
 
@@ -28,7 +30,13 @@ import Foundation
             let grid = ControlRoomGrid(layout: layout, slots: slots)
             return ControlRoomGrid(layout: layout, slots: grid.slots, pinned: Set(grid.slots.indices.filter { grid.slots[$0] != nil }))
         }
-        let pinned = Set(defaults.array(forKey: Keys.pinned) as? [Int] ?? [])
+        // A pinned slot stored empty stays pinned only when the user left it empty (`keptEmpty`). Before that key, a
+        // pinned slot could be stored empty after its chat moved out of it, and such a grid kept every new chat out of
+        // its panes: those slots load automatic.
+        let keptEmpty = Set(defaults.array(forKey: Keys.keptEmpty) as? [Int] ?? [])
+        let pinned = Set(defaults.array(forKey: Keys.pinned) as? [Int] ?? []).filter { slot in
+            slots.indices.contains(slot) && (slots[slot] != nil || keptEmpty.contains(slot))
+        }
         return ControlRoomGrid(layout: layout, slots: slots, pinned: pinned)
     }
 
@@ -45,5 +53,6 @@ import Foundation
         // Only pinned panes are kept; automatic ones are filled again on the next launch.
         defaults.set(grid.slots.enumerated().map { grid.isPinned($0.offset) ? $0.element ?? "" : "" }, forKey: Keys.slots)
         defaults.set(grid.pinned.sorted(), forKey: Keys.pinned)
+        defaults.set(grid.pinned.filter { grid.session(in: $0) == nil }.sorted(), forKey: Keys.keptEmpty)
     }
 }

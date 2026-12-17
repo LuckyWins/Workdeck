@@ -33,8 +33,6 @@ final class ControlRoomGridController {
     var pickerSlot: Int? {
         didSet { protectionChanged(from: oldValue, to: pickerSlot) }
     }
-    /// A chat the picker opens on, when `show` found no free pane for it.
-    private(set) var pickerPreselect: String?
     /// Counts the picker's openings: each one is a new picker (its field, search and selection), even when it closes
     /// and opens again before the window is drawn.
     private(set) var pickerOpenings = 0
@@ -107,7 +105,6 @@ final class ControlRoomGridController {
                 keyboardSlot = nil
                 pickerOpenings += 1
             }
-            pickerPreselect = nil
             pickerSlot = slot
         }
     }
@@ -127,7 +124,6 @@ final class ControlRoomGridController {
     func closePicker() {
         step {
             pickerSlot = nil
-            pickerPreselect = nil
             keyboardBeforePicker = nil
             let keyboard = pickerKeyboard
             pickerKeyboard = nil
@@ -411,10 +407,10 @@ final class ControlRoomGridController {
     // MARK: Opening a chat (spec §7a, part 2b spec §6)
 
     /// A chat opened from elsewhere in the app while the window is open: focused when on screen (a detached pane
-    /// attaches again first, R25). Otherwise Open (the notch, Return) takes `ControlRoomGridFill.paneForOpen`, pins it
-    /// and focuses it, or, with no such pane, offers the chat in the picker of the keyboard's pane; a new chat takes
-    /// `paneForNew`, which stays automatic, and is only listed in the sidebar when there is none. `false` while the
-    /// window is closed; `bringForward` runs on every `true` but the listed-only one.
+    /// attaches again first, R25). Otherwise Open (the notch, Return) takes `ControlRoomGridFill.paneForOpen` and pins it,
+    /// and a new chat takes `paneForNew` and leaves its pin as it was (an automatic pane stays automatic); the pane is
+    /// focused. `true` only when the chat shows in a pane, and then `bringForward` runs; `false` while the window is
+    /// closed or when no pane can take it, so the caller opens it as with the window closed (a Terminal window).
     func show(session: String, isNew: Bool) -> Bool {
         guard controlRoom.isOpen else { return false }
         return step {
@@ -426,17 +422,15 @@ final class ControlRoomGridController {
                     focus(slot)
                 }
             } else if isNew {
-                guard let slot = ControlRoomGridFill.paneForNew(in: grid, ended: endedOnScreen) else { return true }
+                guard let slot = ControlRoomGridFill.paneForNew(in: grid, ended: endedOnScreen) else { return false }
                 place(session, in: slot, pins: false)
                 focus(slot)
-            } else if let slot = ControlRoomGridFill.paneForOpen(
-                in: grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, protected: protectedSlots
-            ) {
+            } else {
+                guard let slot = ControlRoomGridFill.paneForOpen(
+                    in: grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, protected: protectedSlots
+                ) else { return false }
                 place(session, in: slot)
                 focus(slot)
-            } else {
-                openPicker(for: keyboardPane ?? 0)
-                pickerPreselect = session
             }
             bringForward()
             return true
