@@ -65,9 +65,11 @@ struct ChatTerminalPasteTests {
 
     @Test func pasteableKeepsOnlyNewlineAndTab() {
         #expect(ChatTerminalCommands.pasteable("a\u{1B}[201~b") == "a[201~b")
-        #expect(ChatTerminalCommands.pasteable("a\u{07}b\rc\u{7F}d\u{85}e\u{9F}f") == "abcdef")
+        #expect(ChatTerminalCommands.pasteable("a\u{07}b\u{7F}d\u{85}e\u{9F}f") == "abdef")
+        #expect(ChatTerminalCommands.pasteable("a\r\nb\rc\n\rd") == "a\nb\nc\n\nd")
+        #expect(ChatTerminalCommands.pasteable("a\u{2028}b") == "a\u{2028}b")
         #expect(ChatTerminalCommands.pasteable("x\ny\tz é") == "x\ny\tz é")
-        #expect(ChatTerminalCommands.pasteable("\u{1B}\u{07}\r") == "")
+        #expect(ChatTerminalCommands.pasteable("\u{1B}\u{07}\u{7F}") == "")
     }
 
     @Test func eachOutcomeIsTold() async {
@@ -80,7 +82,7 @@ struct ChatTerminalPasteTests {
         #expect(await terminal(failing: "paste-buffer", calls).paste("hi", pane: "%1") == .failed)
         #expect(calls.all.contains { $0.contains("delete-buffer") })
         calls = Calls()
-        #expect(await terminal(failing: nil, calls).paste("\u{1B}\r", pane: "%1") == .empty)
+        #expect(await terminal(failing: nil, calls).paste("\u{1B}\u{7F}", pane: "%1") == .empty)
         #expect(calls.all.isEmpty)
     }
 }

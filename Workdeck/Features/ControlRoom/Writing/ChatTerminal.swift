@@ -8,12 +8,18 @@ nonisolated enum ChatTerminalCommands {
 
     static func isPaneID(_ pane: String) -> Bool { WorkdeckTmux.isPaneID(pane) }
 
-    /// `text` without control characters but newline and tab (C0 and DEL, C1): an ESC in it (`ESC[201~`) would end
+    /// `text` without control characters but newline and tab (C0 and DEL, C1; CR and CRLF become one newline): an ESC in it (`ESC[201~`) would end
     /// a bracketed paste early and the rest would arrive as keystrokes.
     static func pasteable(_ text: String) -> String {
-        String(String.UnicodeScalarView(text.unicodeScalars.filter { scalar in
-            scalar == "\n" || scalar == "\t" || !(scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value))
-        }))
+        var out = String.UnicodeScalarView()
+        var afterCR = false
+        for scalar in text.unicodeScalars {
+            defer { afterCR = scalar == "\r" }
+            if scalar == "\r" { out.append("\n"); continue }
+            if scalar == "\n" { if !afterCR { out.append(scalar) }; continue }
+            if scalar == "\t" || !(scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value)) { out.append(scalar) }
+        }
+        return String(out)
     }
 
     static func load(name: String) -> [String] { ["load-buffer", "-b", name, "-"] }
