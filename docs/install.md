@@ -119,6 +119,7 @@ More in [Closed-Lid Mode](closed-lid-mode.md#troubleshooting) and [Claude Code](
 2. In **System Settings → General → Login Items & Extensions**, turn off Workdeck.
 3. Delete `Workdeck.app`.
 4. Delete the `workdeck` command's link, which now points nowhere: `rm ~/.local/bin/workdeck`.
+5. Workdeck's tmux, with any chats still in it, runs until you log out. To end it now: `launchctl bootout gui/$UID/com.appcreators.workdeck.tmux`.
 
 ## Building from Source
 

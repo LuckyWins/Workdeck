@@ -284,6 +284,8 @@ Needs `make install` and the command linked. Remote Login on for the SSH cases (
 
 By the user at the Mac after `make install`, with a real `claude` login and tmux installed.
 
+That Workdeck's tmux server runs as a launchd job of its own is also checked in `make test` by `TmuxServerJobTests` (skipped without tmux): a real job with its own label and socket (`com.appcreators.workdeck.tmux-test-<random>`, `workdeck-test-<random>`, its file in a temporary folder), whose server's PID is the one `launchctl print` gives, whose parent is launchd and whose coalition is not the test host's; it boots out only that job, whatever the outcome. T8 checks the app itself.
+
 | # | Check | Steps | Expected |
 |---|---|---|---|
 | T1 | Setting on, continue a chat | Turn on Run Terminal chats in tmux (Settings → Claude Code · Sessions); continue a chat from the Chats window; close the Terminal window. | Terminal opens attached to a tmux chat; after closing, the chat keeps running and the notch and Live show it. |
@@ -293,6 +295,7 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | T5 | Quick note hand-off | A quick note to Claude Code with ⌘↩. | The agent runs in Workdeck's tmux inside a Terminal window. |
 | T6 | Two places | Attach to the same chat over `ssh localhost` and in Terminal at once. | Both attach to the one chat. |
 | T7 | Continue a chat open elsewhere | With the setting on, a chat open outside tmux (in Terminal or VS Code): Terminal, then Continue Anyway in the Chats window. | A Terminal window attaches to the new tmux session; it does not refuse with the chat's Live note. |
+| T8 | Chats outlive Workdeck | A Workdeck tmux started by an older build is ended first (`tmux -L workdeck kill-server`, only with the user's consent: it ends its chats). Start two chats in Workdeck's tmux, one in a Control Room pane; with Control Room in front (type in the pane), quit Workdeck with ⌘Q and start it again. Then, with Control Room in front again, end it from a terminal that is not in Workdeck's tmux with `pkill -x Workdeck`, start it, and once more with `pkill -9 -x Workdeck` (a crash). After each: `launchctl print gui/$UID/com.appcreators.workdeck.tmux` and `tmux -L workdeck ls`. | Both chats keep running every time, and Control Room shows them again when Workdeck starts. `launchctl print` shows the job `state = running` with the server's `pid` (the same as `tmux -L workdeck display -p '#{pid}'`), whose parent is launchd (`ps -o ppid= -p <pid>` is 1). `~/Library/LaunchAgents` has no Workdeck file. |
 
 ## Control Room Checklist
 

@@ -23,6 +23,8 @@ nonisolated enum WorkdeckTmux {
         "set -s exit-empty off",
         "set -s escape-time 10",
         "set -g set-titles off",
+        // launchd gives the server's job its label as `XPC_SERVICE_NAME`: the chats get none, as before the job.
+        "set-environment -gu XPC_SERVICE_NAME",
     ].joined(separator: "\n") + "\n"
 
     /// The Homebrew locations first, then each absolute folder of `path`.
@@ -39,9 +41,23 @@ nonisolated enum WorkdeckTmux {
         base.filter { $0.key != "TMUX" && $0.key != "TMUX_TMPDIR" }
     }
 
-    /// Starts the server (no `-N`): the app only.
-    static func startServerArguments(_ tmux: URL, configuration: URL) -> [String] {
+    /// Starts the server (no `-N`) as a daemon of its own: the app only, when it cannot run the server as a launchd job.
+    static func startServerArguments(_ tmux: URL, configuration: URL,
+                                     socketName: String = WorkdeckTmux.socketName) -> [String] {
         [tmux.path, "-u", "-L", socketName, "-f", configuration.path, "start-server"]
+    }
+
+    /// The server as the app's launchd job runs it: in the foreground (`-D`, tmux 3.2 and later), so launchd holds its
+    /// process, and with no command (`-D` takes none), so it starts with no session.
+    static func foregroundServerArguments(_ tmux: URL, configuration: URL,
+                                          socketName: String = WorkdeckTmux.socketName) -> [String] {
+        [tmux.path, "-D", "-u", "-L", socketName, "-f", configuration.path]
+    }
+
+    /// Ends with status 0 only on a tmux that knows `-D`: flags are read in order, so an older one stops at `-D` with
+    /// its usage and status 1, and a newer one prints its version at `-V`.
+    static func foregroundCheckArguments(_ tmux: URL) -> [String] {
+        [tmux.path, "-D", "-V"]
     }
 
     /// A tmux call from the command or the app (its listings, a Control Room pane's client): refuses to start a server

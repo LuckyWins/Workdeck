@@ -26,6 +26,19 @@ struct WorkdeckTmuxTests {
             [tmux.path, "-u", "-L", "workdeck", "-f", "/tmp/tmux.conf", "start-server"])
     }
 
+    /// The server as a launchd job: in the foreground (`-D`), with no command, so launchd holds its process.
+    @Test func foregroundServerArguments() {
+        let conf = URL(filePath: "/tmp/tmux.conf")
+        #expect(WorkdeckTmux.foregroundServerArguments(tmux, configuration: conf) ==
+            [tmux.path, "-D", "-u", "-L", "workdeck", "-f", "/tmp/tmux.conf"])
+        #expect(WorkdeckTmux.foregroundServerArguments(tmux, configuration: conf, socketName: "workdeck-test-1") ==
+            [tmux.path, "-D", "-u", "-L", "workdeck-test-1", "-f", "/tmp/tmux.conf"])
+        #expect(WorkdeckTmux.startServerArguments(tmux, configuration: conf, socketName: "workdeck-test-1") ==
+            [tmux.path, "-u", "-L", "workdeck-test-1", "-f", "/tmp/tmux.conf", "start-server"])
+        // `-D` before `-V`: a tmux older than 3.2 stops at the unknown `-D` with status 1, a newer one prints its version.
+        #expect(WorkdeckTmux.foregroundCheckArguments(tmux) == [tmux.path, "-D", "-V"])
+    }
+
     @Test func tmuxEnvironmentDropsTMUXAndTMUXTMPDIR() {
         let result = WorkdeckTmux.environment(["TMUX": "a", "TMUX_TMPDIR": "b", "LANG": "C", "HOME": "/h"])
         #expect(result == ["LANG": "C", "HOME": "/h"])
@@ -69,6 +82,8 @@ struct WorkdeckTmuxTests {
             "set -as terminal-features ',*:RGB'", "set -s extended-keys on",
             "set -as terminal-features ',*:extkeys'", "set -g window-size latest", "set -s exit-empty off",
             "set -s escape-time 10", "set -g set-titles off",
+            // launchd gives the server's job `XPC_SERVICE_NAME`: the chats get none, as before the job.
+            "set-environment -gu XPC_SERVICE_NAME",
         ]
         #expect(WorkdeckTmux.configuration == expected.joined(separator: "\n") + "\n")
     }

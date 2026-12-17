@@ -19,6 +19,115 @@ private final class RecordingRunner: ProgramRunning, @unchecked Sendable {
     }
 }
 
+/// tmux and launchd as the starter sees them: the server answers once a job's bootstrap or the old spawn started it,
+/// and a job booted out while it runs ends its server.
+private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
+    enum Call: Equatable {
+        case answers, foregroundCheck, print, bootout, bootstrap, startServer, other
+    }
+
+    private let lock = NSLock()
+    private var calls: [(arguments: [String], environment: [String: String])] = []
+    private var serverAnswers: Bool
+    private var loaded: Bool
+    private var jobRuns: Bool
+    private var answerChecks = 0
+    private var endedARunningJob = false
+    /// The answer check from which a server that is still coming up answers (1 is the first).
+    let answersFromCheck: Int?
+    /// `tmux -D -V`'s status: 1 for a tmux older than 3.2.
+    let foregroundStatus: Int32?
+    let bootstrapStatus: Int32?
+    /// A bootstrapped job whose server comes up (else it never answers).
+    let jobServes: Bool
+    let spawnStatus: Int32?
+
+    /// `launchctl print` does not end in time.
+    let printFails: Bool
+
+    init(serverRuns: Bool = false, jobRuns: Bool = false, answersFromCheck: Int? = nil, printFails: Bool = false,
+         foregroundStatus: Int32? = 0, bootstrapStatus: Int32? = 0, jobServes: Bool = true, spawnStatus: Int32? = 0) {
+        self.printFails = printFails
+        serverAnswers = serverRuns
+        loaded = jobRuns
+        self.jobRuns = jobRuns
+        self.answersFromCheck = answersFromCheck
+        self.foregroundStatus = foregroundStatus
+        self.bootstrapStatus = bootstrapStatus
+        self.jobServes = jobServes
+        self.spawnStatus = spawnStatus
+    }
+
+    var recorded: [(arguments: [String], environment: [String: String])] { lock.withLock { calls } }
+    /// A job was booted out while its server ran: its chats would have ended.
+    var endedARunningServer: Bool { lock.withLock { endedARunningJob } }
+    /// The calls without the repeated answer checks while the starter waits.
+    var sequence: [Call] {
+        recorded.map { Self.kind(of: $0.arguments) }.reduce(into: []) { result, call in
+            if call == .answers, result.last == .answers { return }
+            result.append(call)
+        }
+    }
+
+    static func kind(of arguments: [String]) -> Call {
+        if arguments.contains("list-sessions") { return .answers }
+        if arguments.suffix(2) == ["-D", "-V"] { return .foregroundCheck }
+        if arguments.first == "/bin/launchctl", arguments.count > 1 {
+            switch arguments[1] {
+            case "print": return .print
+            case "bootout": return .bootout
+            case "bootstrap": return .bootstrap
+            default: return .other
+            }
+        }
+        if arguments.last == "start-server" { return .startServer }
+        return .other
+    }
+
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        lock.withLock {
+            calls.append((arguments, environment))
+            switch Self.kind(of: arguments) {
+            case .answers:
+                answerChecks += 1
+                if let answersFromCheck, answerChecks >= answersFromCheck { serverAnswers = true }
+                return serverAnswers ? 0 : 1
+            case .foregroundCheck: return foregroundStatus
+            case .print: return 0
+            case .bootout:
+                guard loaded else { return 3 }
+                if jobRuns { endedARunningJob = true }
+                loaded = false
+                jobRuns = false
+                return 0
+            case .bootstrap:
+                guard bootstrapStatus == 0, !loaded else { return bootstrapStatus == 0 ? 5 : bootstrapStatus }
+                loaded = true
+                if jobServes {
+                    jobRuns = true
+                    serverAnswers = true
+                }
+                return 0
+            case .startServer:
+                if spawnStatus == 0 { serverAnswers = true }
+                return spawnStatus
+            case .other: return 0
+            }
+        }
+    }
+
+    /// `launchctl print`: 113 for a job launchd does not hold, its `pid = …` line while it runs.
+    func read(_ arguments: [String]) -> TmuxCallResult? {
+        lock.withLock {
+            calls.append((arguments, [:]))
+            if printFails { return nil }
+            guard loaded else { return TmuxCallResult(status: 113, output: "") }
+            let state = jobRuns ? "\tstate = running\n\tpid = 4242\n" : "\tstate = not running\n"
+            return TmuxCallResult(status: 0, output: "gui/501/x = {\n\tactive count = 1\n\(state)}\n")
+        }
+    }
+}
+
 /// A runner that takes a moment and notes how many runs overlap and whether one ran on the main thread.
 private final class SlowRunner: ProgramRunning, @unchecked Sendable {
     private let lock = NSLock()
@@ -41,6 +150,8 @@ private final class SlowRunner: ProgramRunning, @unchecked Sendable {
 }
 
 struct TmuxServerStarterTests {
+    private let tmux = URL(filePath: "/opt/homebrew/bin/tmux")
+
     private func makeSupport() -> URL {
         FileManager.default.temporaryDirectory
             .appending(path: "TmuxServerStarterTests-\(UUID().uuidString)")
@@ -51,43 +162,184 @@ struct TmuxServerStarterTests {
         try? FileManager.default.removeItem(at: support.deletingLastPathComponent())
     }
 
-    @Test func startWritesTheConfigurationAndStartsTheServer() throws {
+    private func starter(_ support: URL, _ launchd: FakeLaunchd, environment: [String: String] = ["PATH": "/usr/bin"],
+                         socketName: String = WorkdeckTmux.socketName,
+                         label: String = TmuxServerStarter.standardLabel) -> TmuxServerStarter {
+        TmuxServerStarter(supportDirectory: support, runner: launchd, environment: environment,
+                          isExecutable: { $0 == "/opt/homebrew/bin/tmux" }, socketName: socketName, label: label,
+                          answerTimeout: .milliseconds(300), call: { launchd.read($0) })
+    }
+
+    private func jobFile(_ support: URL) -> URL { support.appending(path: "tmux-server.plist") }
+
+    private func readJob(_ support: URL) throws -> [String: Any] {
+        let data = try Data(contentsOf: jobFile(support))
+        return try #require(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any])
+    }
+
+    @Test func theStandardJobIsWorkdecksOwn() {
+        #expect(TmuxServerStarter.standardLabel == "com.appcreators.workdeck.tmux")
+    }
+
+    /// Exactly the job's keys: a server in the foreground, started once now, never again by launchd, and never at login.
+    @Test func theJobsPropertyList() throws {
+        let job = TmuxServerJob(label: "com.appcreators.workdeck.tmux-test-1",
+                                arguments: ["/opt/homebrew/bin/tmux", "-D", "-u", "-L", "workdeck-test-1", "-f", "/s/tmux.conf"],
+                                environment: ["PATH": "/usr/bin", "LANG": "de_DE.UTF-8"])
+        let decoded = try #require(PropertyListSerialization.propertyList(from: try job.propertyList(), format: nil)
+            as? [String: Any])
+        #expect(Set(decoded.keys) == ["Label", "ProgramArguments", "EnvironmentVariables", "RunAtLoad", "KeepAlive",
+                                      "AbandonProcessGroup", "ProcessType", "StandardInPath", "StandardOutPath",
+                                      "StandardErrorPath"])
+        #expect(decoded["Label"] as? String == "com.appcreators.workdeck.tmux-test-1")
+        #expect(decoded["ProgramArguments"] as? [String]
+            == ["/opt/homebrew/bin/tmux", "-D", "-u", "-L", "workdeck-test-1", "-f", "/s/tmux.conf"])
+        #expect(decoded["EnvironmentVariables"] as? [String: String] == ["PATH": "/usr/bin", "LANG": "de_DE.UTF-8"])
+        #expect(decoded["RunAtLoad"] as? Bool == true)
+        #expect(decoded["KeepAlive"] as? Bool == false)
+        #expect(decoded["AbandonProcessGroup"] as? Bool == true)
+        #expect(decoded["ProcessType"] as? String == "Interactive")
+        for key in ["StandardInPath", "StandardOutPath", "StandardErrorPath"] {
+            #expect(decoded[key] as? String == "/dev/null")
+        }
+    }
+
+    /// Nothing answers: the configuration and the job are written, then the job is booted out and bootstrapped.
+    @Test func startRunsTheServerAsALaunchdJob() throws {
         let support = makeSupport()
         defer { cleanUp(support) }
-        let runner = RecordingRunner()
-        let starter = TmuxServerStarter(
-            supportDirectory: support, runner: runner, environment: ["PATH": "/usr/bin"],
-            isExecutable: { $0 == "/opt/homebrew/bin/tmux" })
-        #expect(starter.start() == nil)
+        let launchd = FakeLaunchd()
+        #expect(starter(support, launchd).start() == nil)
 
         let conf = support.appending(path: "tmux.conf")
         #expect(try String(contentsOf: conf, encoding: .utf8) == WorkdeckTmux.configuration)
-        let mode = try FileManager.default.attributesOfItem(atPath: conf.path)[.posixPermissions] as? Int
-        #expect(mode == 0o600)
-        #expect(runner.recorded.count == 1)
-        #expect(runner.recorded.first?.arguments
-            == WorkdeckTmux.startServerArguments(URL(filePath: "/opt/homebrew/bin/tmux"), configuration: conf))
+        for file in [conf, jobFile(support)] {
+            let mode = try FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int
+            #expect(mode == 0o600)
+        }
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .print, .bootout, .bootstrap, .answers])
+        let calls = launchd.recorded.map(\.arguments)
+        try #require(calls.count >= 5)
+        let service = "gui/\(getuid())"
+        #expect(calls[0] == WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions))
+        #expect(calls[1] == WorkdeckTmux.foregroundCheckArguments(tmux))
+        #expect(calls[2] == ["/bin/launchctl", "print", "\(service)/com.appcreators.workdeck.tmux"])
+        #expect(calls[3] == ["/bin/launchctl", "bootout", "\(service)/com.appcreators.workdeck.tmux"])
+        #expect(calls[4] == ["/bin/launchctl", "bootstrap", service, jobFile(support).path])
+        let job = try readJob(support)
+        #expect(job["Label"] as? String == "com.appcreators.workdeck.tmux")
+        #expect(job["ProgramArguments"] as? [String] == WorkdeckTmux.foregroundServerArguments(tmux, configuration: conf))
+        // Nothing in Library/LaunchAgents: the server never starts at login.
+        #expect(!jobFile(support).path.contains("LaunchAgents"))
     }
 
-    @Test func environmentForTheServer() {
+    /// A server that answers, however it was started, keeps running: no job is booted out or bootstrapped.
+    @Test func aServerThatAnswersIsLeftAlone() {
         let support = makeSupport()
         defer { cleanUp(support) }
-        let runner = RecordingRunner()
-        let base = ["TMUX": "x", "TMUX_TMPDIR": "/y", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8",
-                    "__CFBundleIdentifier": "com.appcreators.workdeck", "XPC_SERVICE_NAME": "z"]
-        _ = TmuxServerStarter(supportDirectory: support, runner: runner, environment: base,
-                              isExecutable: { _ in true }).start()
-        let kept = runner.recorded.first?.environment
-        #expect(kept?["TMUX"] == nil)
-        #expect(kept?["TMUX_TMPDIR"] == nil)
-        #expect(kept?["__CFBundleIdentifier"] == nil)
-        #expect(kept?["XPC_SERVICE_NAME"] == nil)
-        #expect(kept?["LANG"] == "de_DE.UTF-8")
+        let launchd = FakeLaunchd(serverRuns: true)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers])
+        #expect(!FileManager.default.fileExists(atPath: jobFile(support).path))
+    }
 
-        let missing = RecordingRunner()
-        _ = TmuxServerStarter(supportDirectory: support, runner: missing, environment: ["PATH": "/usr/bin"],
-                              isExecutable: { _ in true }).start()
-        #expect(missing.recorded.first?.environment["LANG"] == "en_US.UTF-8")
+    /// The job's environment is the server's: the app's without its launch context and tmux's own variables.
+    @Test func environmentForTheServer() throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd()
+        let base = ["TMUX": "x", "TMUX_TMPDIR": "/y", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8",
+                    "__CFBundleIdentifier": "com.appcreators.workdeck", "XPC_SERVICE_NAME": "z", "HOME": "/Users/me"]
+        _ = starter(support, launchd, environment: base).start()
+        let expected = ["PATH": "/usr/bin", "LANG": "de_DE.UTF-8", "HOME": "/Users/me"]
+        #expect(try readJob(support)["EnvironmentVariables"] as? [String: String] == expected)
+        for call in launchd.recorded where FakeLaunchd.kind(of: call.arguments) != .print {
+            #expect(call.environment == expected)
+        }
+
+        let missing = FakeLaunchd()
+        _ = starter(support, missing, environment: ["PATH": "/usr/bin"]).start()
+        #expect(try readJob(support)["EnvironmentVariables"] as? [String: String]
+            == ["PATH": "/usr/bin", "LANG": "en_US.UTF-8"])
+    }
+
+    /// The spawn of before when the job cannot run: the chats work, unprotected.
+    @Test func aFailedBootstrapFallsBackToTheSpawn() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(bootstrapStatus: 5)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .print, .bootout, .bootstrap, .startServer])
+        #expect(launchd.recorded.last?.arguments
+            == WorkdeckTmux.startServerArguments(tmux, configuration: support.appending(path: "tmux.conf")))
+    }
+
+    /// A tmux older than 3.2 has no `-D`: no job, the spawn of before.
+    @Test func aTmuxWithoutForegroundModeFallsBackToTheSpawn() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(foregroundStatus: 1)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .startServer])
+    }
+
+    /// A job whose server never answers is left as it is (the next start boots it out once it no longer runs), and the
+    /// server starts as before.
+    @Test func aJobThatNeverAnswersFallsBackToTheSpawn() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobServes: false)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .print, .bootout, .bootstrap, .answers, .startServer])
+    }
+
+    /// A job whose server runs but does not answer (a tmux upgraded under it, its socket file removed) is never booted
+    /// out: its chats keep running, and the server starts as before.
+    @Test func aRunningJobIsNeverBootedOut() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobRuns: true)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .print, .answers, .startServer])
+        #expect(!launchd.endedARunningServer)
+    }
+
+    /// A job launchd does not describe might run: it is left alone too.
+    @Test func aJobThatCannotBeReadIsNeverBootedOut() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobRuns: true, printFails: true)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .print, .answers, .startServer])
+        #expect(!launchd.endedARunningServer)
+    }
+
+    /// A job's server that is still coming up (started just before the app restarted) is waited for.
+    @Test func aRunningJobsServerIsWaitedFor() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobRuns: true, answersFromCheck: 3)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .foregroundCheck, .print, .answers])
+        #expect(!launchd.endedARunningServer)
+    }
+
+    /// Tests name a socket and a label of their own; every call uses them.
+    @Test func aPrivateSocketAndLabel() throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd()
+        let label = "com.appcreators.workdeck.tmux-test-7"
+        #expect(starter(support, launchd, socketName: "workdeck-test-7", label: label).start() == nil)
+        let calls = launchd.recorded.map(\.arguments)
+        try #require(calls.count >= 4)
+        #expect(calls[0] == WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions, socketName: "workdeck-test-7"))
+        #expect(calls[3] == ["/bin/launchctl", "bootout", "gui/\(getuid())/\(label)"])
+        #expect(calls.allSatisfy { !$0.contains("workdeck") })
+        let job = try readJob(support)
+        #expect(job["Label"] as? String == label)
+        #expect(job["ProgramArguments"] as? [String] == WorkdeckTmux.foregroundServerArguments(
+            tmux, configuration: support.appending(path: "tmux.conf"), socketName: "workdeck-test-7"))
     }
 
     @Test func withoutTmuxItSaysSo() {
@@ -108,6 +360,9 @@ struct TmuxServerStarterTests {
                                             environment: [:], isExecutable: { _ in true })
             #expect(starter.start() == "Couldn't start Workdeck's tmux.")
         }
+        // The job and the spawn both fail.
+        let launchd = FakeLaunchd(bootstrapStatus: 5, spawnStatus: 1)
+        #expect(starter(support, launchd).start() == "Couldn't start Workdeck's tmux.")
     }
 
     /// Off the main actor and the cooperative pool, one start at a time.
