@@ -82,9 +82,10 @@ struct ControlRoomComposer: View {
         let feed = controller.composerFeed
         let chats = controller.composerChats
         let model = controller.composer
-        let field = model.field(in: feed, chats: chats)
+        let field = controller.composerField(in: feed)
         let text = field.isEnabled ? model.text(in: feed) : ""
-        let picker = field.isEnabled ? model.picker(in: feed, caret: caret, chats: chats) : nil
+        // Only while the field has the keyboard: a click elsewhere (a pane, the list) closes it.
+        let picker = isFocused ? controller.composerPicker(in: feed, caret: caret) : nil
         let addresses = model.addresses(in: feed)
         pill(feed: feed, field: field, text: text, addresses: addresses, chats: chats)
             .padding(.top, ControlRoomComposerMetrics.outerTop)
@@ -156,10 +157,7 @@ struct ControlRoomComposer: View {
             placeholder: field.placeholder,
             focusTurn: controller.composer.focusTurn,
             handle: handle,
-            shownText: {
-                let chats = controller.composerChats
-                return controller.composer.field(in: feed, chats: chats).isEnabled ? controller.composer.text(in: feed) : ""
-            },
+            shownText: { controller.composerField(in: feed).isEnabled ? controller.composer.text(in: feed) : "" },
             onEdit: { text, caret in controller.composer.edit(text, caret: caret, in: feed) },
             onCaret: { caret = $0 },
             onKey: { key, caret in Self.handle(key, caret: caret, feed: feed, controller: controller) },
@@ -216,8 +214,7 @@ struct ControlRoomComposer: View {
         _ key: ControlRoomComposerKey, caret: Int, feed: ComposerFeed, controller: ControlRoomController
     ) -> ControlRoomComposerKeyResult {
         let chats = controller.composerChats
-        let isEnabled = controller.composer.field(in: feed, chats: chats).isEnabled
-        let picker = isEnabled ? controller.composer.picker(in: feed, caret: caret, chats: chats) : nil
+        let picker = controller.composerPicker(in: feed, caret: caret)
         switch key {
         case .up, .down:
             guard picker != nil else { return .ignored }
@@ -503,10 +500,12 @@ struct ControlRoomComposerText: NSViewRepresentable {
     let onPick: (ComposerAddress, Int) -> Int?
     let onFocus: (Bool) -> Void
 
-    /// The text view. Notes the modifiers of the key it handles, so ⇧Enter is told from Enter.
+    /// The text view. Notes the modifiers of the key it handles, so ⇧Enter is told from Enter, and whether it is an
+    /// auto-repeat, so a held Return acts once.
     final class Field: NSTextView {
         var onFocus: ((Bool) -> Void)?
         fileprivate private(set) var keyModifiers: NSEvent.ModifierFlags = []
+        fileprivate private(set) var keyIsRepeat = false
 
         /// The caret, or the selection's start.
         var caret: Int {
@@ -521,9 +520,10 @@ struct ControlRoomComposerText: NSViewRepresentable {
         }
 
         override func keyDown(with event: NSEvent) {
-            let previous = keyModifiers
+            let previous = (keyModifiers, keyIsRepeat)
             keyModifiers = event.modifierFlags
-            defer { keyModifiers = previous }
+            keyIsRepeat = event.isARepeat
+            defer { (keyModifiers, keyIsRepeat) = previous }
             super.keyDown(with: event)
         }
 
@@ -549,6 +549,11 @@ struct ControlRoomComposerText: NSViewRepresentable {
         var parent: ControlRoomComposerText
         var focusTurn: Int
         weak var field: Field?
+        /// The model's text as the field last had it: what an edit reported, or what was shown from the model. The field
+        /// is set from the model only when the model's text is another (another feed, a message sent, a chip took an
+        /// `@…`, the field turned off): an input method's composition (marked text, which no edit reports until it is
+        /// confirmed) is never part of the model's text, so a render while composing leaves it alone.
+        private(set) var modelText: String
         /// The field's text is being changed from here: its own notifications are not the user's.
         private var isApplying = false
         private let undo = UndoManager()
@@ -556,6 +561,7 @@ struct ControlRoomComposerText: NSViewRepresentable {
         init(_ parent: ControlRoomComposerText) {
             self.parent = parent
             focusTurn = parent.focusTurn
+            modelText = parent.text
         }
 
         func undoManager(for view: NSTextView) -> UndoManager? {
@@ -563,7 +569,16 @@ struct ControlRoomComposerText: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard !isApplying, let field else { return }
+            guard !isApplying else { return }
+            reportEdit()
+        }
+
+        /// Hands the composer the field's text when it is not what the model has; a rewrite the composer makes (a chip
+        /// for `@all `) shows at once.
+        private func reportEdit() {
+            // A composition is reported once confirmed: until then it is the input method's.
+            guard let field, !field.hasMarkedText(), field.string != modelText else { return }
+            modelText = field.string
             let caret = parent.onEdit(field.string, field.caret)
             sync(caret: caret)
         }
@@ -578,8 +593,18 @@ struct ControlRoomComposerText: NSViewRepresentable {
             let key: ControlRoomComposerKey
             switch selector {
             case #selector(NSResponder.insertNewline(_:)):
+                if field.hasMarkedText() {
+                    // Return confirms a composition an input method left open; it sends nothing.
+                    field.unmarkText()
+                    reportEdit()
+                    return true
+                }
                 if field.keyModifiers.contains(.shift) {
                     textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                // A held Return picks or sends once.
+                if field.keyIsRepeat {
                     return true
                 }
                 key = .send
@@ -631,8 +656,11 @@ struct ControlRoomComposerText: NSViewRepresentable {
                 }
                 isApplying = false
             }
+            modelText = text
             let length = (field.string as NSString).length
-            guard let at = caret.map({ min(max($0, 0), length) }) ?? (changed ? length : nil) else { return }
+            // Moving the selection would end a composition's clause.
+            guard !field.hasMarkedText(),
+                  let at = caret.map({ min(max($0, 0), length) }) ?? (changed ? length : nil) else { return }
             if field.selectedRange() != NSRange(location: at, length: 0) {
                 isApplying = true
                 field.setSelectedRange(NSRange(location: at, length: 0))
@@ -645,7 +673,13 @@ struct ControlRoomComposerText: NSViewRepresentable {
         /// as it is, with nothing to undo, the caret at the end.
         func show(_ text: String) {
             guard let field else { return }
+            modelText = text
             isApplying = true
+            // The text is another: a composition under way belonged to the one it replaces.
+            if field.hasMarkedText() {
+                field.inputContext?.discardMarkedText()
+                field.unmarkText()
+            }
             field.string = text
             let length = (text as NSString).length
             field.setSelectedRange(NSRange(location: length, length: 0))
@@ -720,7 +754,9 @@ struct ControlRoomComposerText: NSViewRepresentable {
         field.isSelectable = isEnabled
         field.setAccessibilityPlaceholderValue(placeholder)
         field.setAccessibilityEnabled(isEnabled)
-        if field.string != text {
+        // Against the model's text as the field last had it, never the field's own string: that holds an input
+        // method's composition, which the model has not seen.
+        if text != coordinator.modelText {
             coordinator.show(text)
         }
         if coordinator.focusTurn != focusTurn {
@@ -738,11 +774,12 @@ struct ControlRoomComposerText: NSViewRepresentable {
         return CGSize(width: width, height: Self.height(of: text, width: width))
     }
 
-    /// The height of `text` laid out as the field lays it out at `width`, one line to `maxLines`.
+    /// The height of `text` laid out as the field lays it out at `width`, one line to `maxLines`. Only `measured` is laid
+    /// out, so a long paste costs no more than five lines.
     static func height(of text: String, width: CGFloat) -> CGFloat {
-        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let storage = NSTextStorage(string: String(measured(text, width: width)), attributes: [.font: font])
         let layout = NSLayoutManager()
-        let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let container = NSTextContainer(size: NSSize(width: width, height: lineHeight * CGFloat(maxLines + 1)))
         container.lineFragmentPadding = 0
         layout.addTextContainer(container)
         storage.addLayoutManager(layout)
@@ -752,5 +789,25 @@ struct ControlRoomComposerText: NSViewRepresentable {
             used = max(used, layout.extraLineFragmentRect.maxY)
         }
         return ceil(min(max(used, lineHeight), lineHeight * CGFloat(maxLines)))
+    }
+
+    /// The start of `text` that decides its height at `width`: up to the line break that begins a sixth line, and no
+    /// more characters than six lines can hold (none of the font's glyphs is narrower than 2 pt). Read from the start
+    /// only as far as that, whatever the length.
+    static func measured(_ text: String, width: CGFloat) -> Substring {
+        let lines = maxLines + 1
+        let limit = lines * (Int(width / 2) + 1)
+        var breaks = 0
+        var index = text.startIndex
+        var count = 0
+        while index < text.endIndex, count < limit {
+            if text[index].isNewline {
+                breaks += 1
+                if breaks == lines { break }
+            }
+            index = text.index(after: index)
+            count += 1
+        }
+        return text[..<index]
     }
 }

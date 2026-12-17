@@ -71,8 +71,13 @@ struct ControlRoomComposerViewTests {
         return pixels.matches(.blue, at: CGPoint(x: ControlRoomWindow.feedWidth - 22, y: 25))
     }
 
-    private static func press(_ code: Int, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
-        ControlRoomGridViewsTests.press(characters, characters: characters, modifiers: modifiers, keyCode: UInt16(code), in: window)
+    /// `isARepeat`: the key is held, and this is its auto-repeat.
+    private static func press(
+        _ code: Int, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], isARepeat: Bool = false, in window: NSWindow
+    ) {
+        ControlRoomGridViewsTests.press(
+            characters, characters: characters, modifiers: modifiers, keyCode: UInt16(code), isARepeat: isARepeat, in: window
+        )
     }
 
     private static func type(_ text: String, into field: NSTextView) {
@@ -100,6 +105,16 @@ struct ControlRoomComposerViewTests {
         // A long line wraps into lines that count the same.
         room.composer.edit(String(repeating: "word ", count: 200), caret: 0, in: .chat("a"))
         #expect(await ControlRoomHosting.fittingHeight(ControlRoomComposer(controller: room), width: ControlRoomWindow.feedWidth) == heights[4])
+        // A large paste is measured as far as five lines go, not laid out whole on every key.
+        let width: CGFloat = 270
+        let words = String(repeating: "word ", count: 200_000)
+        let lines = String(repeating: "line\n", count: 200_000)
+        #expect(ControlRoomComposerText.measured(words, width: width).count <= 6 * (Int(width / 2) + 1))
+        #expect(ControlRoomComposerText.measured(lines, width: width) == String(repeating: "line\n", count: 5) + "line")
+        #expect(ControlRoomComposerText.measured("short\ntext", width: width) == "short\ntext")
+        let five = ControlRoomComposerText.height(of: "1\n2\n3\n4\n5", width: width)
+        #expect(ControlRoomComposerText.height(of: words, width: width) == five)
+        #expect(ControlRoomComposerText.height(of: lines, width: width) == five)
     }
 
     @Test func theFieldSaysWhyAChatCannotBeWrittenTo() async throws {
@@ -156,6 +171,15 @@ struct ControlRoomComposerViewTests {
             // Over the panel, not under the field.
             #expect(Self.changed(before, after, in: CGRect(x: 20, y: 10, width: 300, height: 40), scale: scale) < 0.05,
                     "the picker reaches the panel's top")
+            // Only while the field has the keyboard: a click elsewhere closes it, back in the field it shows again.
+            window.makeFirstResponder(nil)
+            await ControlRoomGridViewsTests.expectSoon("the picker stayed without the keyboard") {
+                ((try? Self.snapshot(window)).map { Self.changed(before, $0, in: above, scale: scale) } ?? 1) < 0.05
+            }
+            window.makeFirstResponder(field)
+            await ControlRoomGridViewsTests.expectSoon("the picker did not come back with the keyboard") {
+                ((try? Self.snapshot(window)).map { Self.changed(before, $0, in: above, scale: scale) } ?? 0) > 0.3
+            }
             // Esc closes it.
             Self.press(kVK_Escape, "\u{1B}", in: window)
             await ControlRoomGridViewsTests.expectSoon("the picker did not close") {
@@ -186,6 +210,45 @@ struct ControlRoomComposerViewTests {
             // Nothing to send: Enter types no line break either.
             Self.press(kVK_Return, "\r", in: window)
             #expect(field.string.isEmpty && room.sentMessages.count == 1)
+            // A held Return sends once: its repeats send nothing.
+            Self.type("Again", into: field)
+            Self.press(kVK_Return, "\r", isARepeat: true, in: window)
+            #expect(room.sentMessages.count == 1 && field.string == "Again")
+            await room.settle()
+        }
+    }
+
+    @Test func anInputMethodsCompositionSurvivesRendersAndReturnConfirmsIt() async throws {
+        let room = await make([("review", .idle, true), ("docs", .idle, true)])
+        room.filter.chat = "review"
+        let view = ControlRoomComposer(controller: room).frame(width: ControlRoomWindow.feedWidth, height: 300, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: ControlRoomWindow.feedWidth, height: 300)) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.accessibilityPlaceholderValue() == "Message this chat…" }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type("ab", into: field)
+            let none = NSRange(location: NSNotFound, length: 0)
+            // An input method composes: marked text the model has not seen, the caret moving in it.
+            field.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+            // The composer renders again: the caret moved, and the model changes elsewhere.
+            room.composer.edit("other", caret: 5, in: .chat("docs"))
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(field.hasMarkedText(), "a render ended the composition")
+            #expect(field.string == "abにほ")
+            #expect(room.composer.text(in: .chat("review")) == "ab")
+            // A conversion with its clause selected stays so too.
+            field.setMarkedText("日本", selectedRange: NSRange(location: 0, length: 2), replacementRange: none)
+            room.composer.edit("other two", caret: 9, in: .chat("docs"))
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(field.hasMarkedText() && field.selectedRange() == NSRange(location: 2, length: 2))
+            // Return while it composes confirms the composition and sends nothing.
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.sentMessages.isEmpty)
+            #expect(!field.hasMarkedText() && field.string == "ab日本")
+            #expect(room.composer.text(in: .chat("review")) == "ab日本")
+            // Then Return sends it.
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.sentMessages.map(\.text) == ["ab日本"])
             await room.settle()
         }
     }
@@ -198,6 +261,9 @@ struct ControlRoomComposerViewTests {
             let field = try #require(Self.field(in: window))
             window.makeFirstResponder(field)
             Self.type("@", into: field)
+            // A held Return's repeat picks nothing.
+            Self.press(kVK_Return, "\r", isARepeat: true, in: window)
+            #expect(room.composer.addresses(in: .everyone).isEmpty && field.string == "@")
             // ↓ from @all to the newest chat, Return picks it: a chip, and the @ leaves the text.
             Self.press(kVK_DownArrow, String(UnicodeScalar(NSDownArrowFunctionKey)!), in: window)
             Self.press(kVK_Return, "\r", in: window)

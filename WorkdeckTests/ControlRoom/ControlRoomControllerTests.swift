@@ -1916,4 +1916,75 @@ struct ControlRoomControllerTests {
         controller.isOpen = false
         #expect(controller.composer.insteadChat == nil)
     }
+
+    @Test func aChatsFieldWaitsUntilWhereTheChatsAreIsKnown() async {
+        lists.claude = [session("a", last: 10)]
+        tmux.names = ["a": "s1"]
+        // tmux's listing fails: Workdeck's tmux is not read.
+        tmux.refreshSucceeds = false
+        let controller = makeController()
+        controller.filter.chat = "a"
+        let cold = ComposerField(isEnabled: false, placeholder: "Message this chat…", canSend: false, help: nil)
+        controller.isOpen = true
+        // The kept days load: the live list is still empty, which would read as ended.
+        #expect(controller.isLoading)
+        #expect(controller.composerField(in: .chat("a")) == cold)
+        #expect(controller.composerField(in: .chat("gone")) == cold)
+        await controller.settle()
+        // Loaded, but tmux not read: nothing says the chat is outside Workdeck's tmux.
+        #expect(!controller.isLoading && !controller.hasReadTmux && controller.live.map(\.id) == ["a"])
+        #expect(controller.composerField(in: .chat("a")) == cold)
+        // Everyone takes typing, sends nothing and says nothing about tmux; the picker waits too.
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        #expect(controller.composerPicker(in: .everyone, caret: 1) == nil)
+        _ = controller.composer.pick(.all, in: .everyone, caret: 1, chats: controller.composerChats)
+        controller.composer.edit("Ship it", caret: 7, in: .everyone)
+        #expect(controller.composerField(in: .everyone) == ComposerField(
+            isEnabled: true, placeholder: "Message @all, or @chat…", canSend: false, help: nil
+        ))
+        controller.filter.chat = nil
+        controller.submitComposer()
+        #expect(controller.sentMessages.isEmpty)
+        #expect(controller.composer.text(in: .everyone) == "Ship it")
+    }
+
+    @Test func onceReadTheFieldSaysWhyAndAllWithoutTmuxChatsSaysSo() async {
+        lists.claude = [session("a", last: 10)]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.composerKnowsChats)
+        #expect(controller.composerField(in: .chat("a")).placeholder == "Not in Workdeck's tmux")
+        #expect(controller.composerField(in: .chat("gone")).placeholder == "This chat ended")
+        // No chat in Workdeck's tmux: @all is dimmed in the picker.
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        #expect(controller.composerPicker(in: .everyone, caret: 1)?.entries.first?.dimmed == .nobody)
+        // Without tmux installed, where the chats are is known once the days loaded.
+        tmux.isAvailable = false
+        lists.claude = [session("b", last: 10)]
+        let withoutTmux = makeController()
+        withoutTmux.isOpen = true
+        await withoutTmux.settle()
+        #expect(!withoutTmux.hasReadTmux && withoutTmux.composerKnowsChats)
+        #expect(withoutTmux.composerField(in: .chat("b")).placeholder == "Not in Workdeck's tmux")
+    }
+
+    @Test func allWithNoChatInWorkdecksTmuxSaysSo() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", last: 10)], terminal: terminal)
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        _ = controller.composer.pick(.all, in: .everyone, caret: 1, chats: controller.composerChats)
+        controller.composer.edit("Ship it", caret: 7, in: .everyone)
+        #expect(controller.composerField(in: .everyone).canSend)
+        // The chat leaves Workdeck's tmux, and another starts outside it (the live set changes: tmux is read again).
+        tmux.names = [:]
+        lists.claude += [session("b", last: 5)]
+        await controller.settle()
+        #expect(controller.tmuxChats.isEmpty)
+        #expect(controller.composerField(in: .everyone) == ComposerField(
+            isEnabled: true, placeholder: "Message @all, or @chat…", canSend: false, help: "No chats in Workdeck's tmux"
+        ))
+        controller.submitComposer()
+        #expect(controller.sentMessages.isEmpty)
+    }
 }

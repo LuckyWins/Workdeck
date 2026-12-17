@@ -286,11 +286,39 @@ final class ControlRoomController {
         }
     }
 
+    /// Where the chats are is known (C28): the kept days loaded since the window opened, and Workdeck's tmux was read
+    /// (or tmux is not installed). Before that the live list and `tmuxChats` are empty, which would read as every chat
+    /// ended or outside Workdeck's tmux.
+    var composerKnowsChats: Bool {
+        !isLoading && (hasReadTmux || !tmux.isAvailable)
+    }
+
+    /// The field in `feed` as the window draws it. Until `composerKnowsChats` (C28), a chat's field shows its usual
+    /// placeholder, off and with no help, and Everyone takes typing but sends nothing and says nothing about tmux.
+    func composerField(in feed: ComposerFeed) -> ComposerField {
+        let field = composer.field(in: feed, chats: composerChats)
+        guard !composerKnowsChats else { return field }
+        switch feed {
+        case .chat:
+            return ComposerField(isEnabled: false, placeholder: ControlRoomText.composerChat, canSend: false, help: nil)
+        case .everyone:
+            let help = field.help == ControlRoomText.composerNoChatsInTmux ? nil : field.help
+            return ComposerField(isEnabled: field.isEnabled, placeholder: field.placeholder, canSend: false, help: help)
+        }
+    }
+
+    /// The `@` picker for the mention at `caret` in `feed`, once where the chats are is known and while the field takes
+    /// typing; `nil` otherwise.
+    func composerPicker(in feed: ComposerFeed, caret: Int) -> ComposerPicker? {
+        guard composerKnowsChats, composerField(in: feed).isEnabled else { return nil }
+        return composer.picker(in: feed, caret: caret, chats: composerChats)
+    }
+
     /// Enter or `↑`: sends what the field holds in the feed shown, as the chats stand now, and clears that feed's draft
     /// (or ends the "instead" state, whose draft comes back). Nothing happens while `↑` is off.
     func submitComposer() {
         let feed = composerFeed
-        guard let submission = composer.submission(in: feed, chats: composerChats) else { return }
+        guard composerField(in: feed).canSend, let submission = composer.submission(in: feed, chats: composerChats) else { return }
         composer.sent(in: feed)
         switch submission {
         case let .send(text, ids, address):

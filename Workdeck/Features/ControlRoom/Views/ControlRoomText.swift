@@ -49,6 +49,8 @@ nonisolated enum ControlRoomText {
     static let composerInstead = "Tell Claude what to do instead…"
     static let composerNeedsAddress = "Write @all or @chat"
     static let composerCommands = "Commands go to one chat at a time"
+    /// `↑`'s help with `@all` while no chat runs in Workdeck's tmux (C29).
+    static let composerNoChatsInTmux = "No chats in Workdeck's tmux"
     static let composerPickerWaits = "waits for you, won't get it"
     static let composerPickerNotInTmux = "not in Workdeck's tmux"
     /// The field's and `↑`'s names for VoiceOver, and the picker's.
@@ -56,7 +58,8 @@ nonisolated enum ControlRoomText {
     static let send = "Send"
     static let composerPicker = "Chats"
 
-    /// `@all`'s note in the picker (0K): "4 chats in Workdeck's tmux".
+    /// `@all`'s note in the picker (0K): "4 chats in Workdeck's tmux", the chats it reaches now (waiting ones are
+    /// skipped).
     static func composerAllReach(_ count: Int) -> String {
         count == 1 ? "1 chat in Workdeck's tmux" : "\(count) chats in Workdeck's tmux"
     }

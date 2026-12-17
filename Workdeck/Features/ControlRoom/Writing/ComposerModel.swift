@@ -315,9 +315,12 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
                 help = nil
             } else if Self.isCommand(text(in: feed)), !Self.isOneChat(addresses) {
                 help = ControlRoomText.composerCommands
+            } else if Self.recipients(addresses, chats: chats).isEmpty {
+                // `@all` alone with no chat in Workdeck's tmux (C29).
+                help = ControlRoomText.composerNoChatsInTmux
             } else {
                 help = nil
-                canSend = !Self.recipients(addresses, chats: chats).isEmpty
+                canSend = true
             }
             return ComposerField(isEnabled: true, placeholder: ControlRoomText.composerEveryone, canSend: canSend, help: help)
         }
@@ -326,7 +329,8 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// What Enter sends now, `nil` when `↑` is off. The text loses the spaces and line breaks at its edges; the
     /// addresses are resolved as the chats stand: `@all` is every live chat in Workdeck's tmux, Claude Code's and
     /// Codex's, a waiting one too (the writer skips it and says so); the chats go in the picker's order, newest first,
-    /// and a picked chat that ended since goes last (the writer says it ended).
+    /// and a picked chat that ended since goes last (the writer says it ended). `.all(count:)` counts the chats the
+    /// message will be tried in: live, in Workdeck's tmux and not waiting.
     func submission(in feed: ComposerFeed, chats: [ComposerChat]) -> ComposerSubmission? {
         let field = field(in: feed, chats: chats)
         guard field.isEnabled, field.canSend else { return nil }
@@ -341,7 +345,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
             let addresses = addresses(in: feed)
             let ids = Self.recipients(addresses, chats: chats)
             let address: SentAddress = addresses.contains(.all)
-                ? .all(count: ids.count)
+                ? .all(count: Self.tried(ids, chats: chats))
                 : .chats(addresses.compactMap { if case let .chat(id) = $0 { id } else { nil } })
             return .send(text, to: ids, address: address)
         }
@@ -426,10 +430,21 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         return ids
     }
 
+    /// How many of `ids` a message will be tried in: live, in Workdeck's tmux and not waiting (a waiting one is skipped).
+    private static func tried(_ ids: [String], chats: [ComposerChat]) -> Int {
+        ids.count { id in chats.contains { $0.sessionID == id && isTried($0) } }
+    }
+
+    private static func isTried(_ chat: ComposerChat) -> Bool {
+        chat.isInTmux && chat.status != .waiting
+    }
+
+    /// `@all` with how many chats it reaches now (`isTried`); dimmed only while no live chat is in Workdeck's tmux.
     private static func allEntry(_ chats: [ComposerChat]) -> ComposerPickerEntry {
-        let count = chats.count(where: \.isInTmux)
+        let count = chats.count(where: isTried)
+        let nobody = !chats.contains(where: \.isInTmux)
         return ComposerPickerEntry(
-            address: .all, name: "all", project: nil, note: ControlRoomText.composerAllReach(count), dimmed: count == 0 ? .nobody : nil
+            address: .all, name: "all", project: nil, note: ControlRoomText.composerAllReach(count), dimmed: nobody ? .nobody : nil
         )
     }
 

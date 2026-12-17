@@ -43,7 +43,7 @@ struct ComposerModelTests {
         ])
         #expect(shown.entries.map(\.project) == [nil, "Workdeck", "api-server", "docs-site", "Workdeck", "landing"])
         #expect(shown.entries.map(\.note) == [
-            "4 chats in Workdeck's tmux", "Workdeck · idle", "api-server · waits for you, won't get it",
+            "3 chats in Workdeck's tmux", "Workdeck · idle", "api-server · waits for you, won't get it",
             "docs-site · not in Workdeck's tmux", "Workdeck · working", "landing · idle",
         ])
         #expect(shown.highlighted == .all)
@@ -93,9 +93,13 @@ struct ComposerModelTests {
         #expect(picker(model)?.highlighted == .chat("review"))
     }
 
-    @Test func allCountsTheChatsInWorkdecksTmux() throws {
+    @Test func allCountsTheChatsItReaches() throws {
         let one = [Self.chat("a", "A", project: "p", minutesAgo: 1), Self.chat("b", "B", project: "p", inTmux: false, minutesAgo: 2)]
         #expect(picker(typed("@"), chats: one)?.entries.first?.note == "1 chat in Workdeck's tmux")
+        // A waiting chat in Workdeck's tmux is not counted (it is skipped), but @all can be picked.
+        let waiting = try #require(picker(typed("@"), chats: [Self.chat("w", "W", project: "p", status: .waiting, minutesAgo: 1)]))
+        #expect(waiting.entries.first?.note == "0 chats in Workdeck's tmux")
+        #expect(waiting.entries.first?.isPickable == true)
         // None there: @all is dimmed and nothing is picked first.
         let none = try #require(picker(typed("@"), chats: [Self.chat("b", "B", project: "p", inTmux: false, minutesAgo: 2)]))
         #expect(none.entries.first?.note == "0 chats in Workdeck's tmux")
@@ -256,13 +260,14 @@ struct ComposerModelTests {
         model.edit("  Commit what you have before 21:00, please.\n", caret: 0, in: .everyone)
         // @all: every live chat in Workdeck's tmux now, newest first, the waiting one too (the writer says it was
         // skipped); a chat outside it is not addressed. The text without its edges' spaces.
+        // `.all(count:)` counts the chats it is tried in: live, in Workdeck's tmux, not waiting.
         #expect(model.submission(in: .everyone, chats: chats) == .send(
-            "Commit what you have before 21:00, please.", to: ["review", "migrate", "docs", "hero"], address: .all(count: 4)
+            "Commit what you have before 21:00, please.", to: ["review", "migrate", "docs", "hero"], address: .all(count: 3)
         ))
         // As the chats stand at sending: a chat that left tmux is no longer in @all.
         let moved = chats.map { $0.sessionID == "hero" ? Self.chat("hero", "new chat", project: "landing", inTmux: false, minutesAgo: 10) : $0 }
         #expect(model.submission(in: .everyone, chats: moved) == .send(
-            "Commit what you have before 21:00, please.", to: ["review", "migrate", "docs"], address: .all(count: 3)
+            "Commit what you have before 21:00, please.", to: ["review", "migrate", "docs"], address: .all(count: 2)
         ))
         // Picked chats in the picker's order; one that ended since stays addressed, last (the writer says ended).
         var picked = typed("@Re")
@@ -280,11 +285,14 @@ struct ComposerModelTests {
         var all = typed("@")
         _ = all.pick(.all, in: .everyone, caret: 1, chats: chats)
         all.edit("Ship it", caret: 7, in: .everyone)
-        #expect(all.field(in: .everyone, chats: outside).canSend == false)
+        // C29: `↑` is off and says why.
+        #expect(all.field(in: .everyone, chats: outside) == ComposerField(
+            isEnabled: true, placeholder: "Message @all, or @chat…", canSend: false, help: "No chats in Workdeck's tmux"
+        ))
         #expect(all.submission(in: .everyone, chats: outside) == nil)
         // A picked chat outside it is still addressed: the writer says it is not in Workdeck's tmux.
         #expect(model.submission(in: .everyone, chats: outside) == .send(
-            "Commit what you have before 21:00, please.", to: ["docs"], address: .all(count: 1)
+            "Commit what you have before 21:00, please.", to: ["docs"], address: .all(count: 0)
         ))
     }
 
