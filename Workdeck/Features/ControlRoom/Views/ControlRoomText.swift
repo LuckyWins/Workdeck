@@ -76,7 +76,7 @@ nonisolated enum ControlRoomText {
         "Remove " + composerChip(name)
     }
 
-    /// A picker line for VoiceOver: "@all, 4 chats in Workdeck's tmux", "Review screen polish, Workdeck · idle".
+    /// A picker line for VoiceOver: "@all, 3 chats · 1 waits for you", "Review screen polish, Workdeck · idle".
     static func composerEntrySpoken(_ entry: ComposerPickerEntry) -> String {
         "\(entry.address == .all ? composerChip(entry.name) : entry.name), \(entry.note)"
     }
