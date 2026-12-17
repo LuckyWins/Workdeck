@@ -295,8 +295,14 @@ final class ControlRoomController {
 
     /// The field in `feed` as the window draws it. Until `composerKnowsChats` (C28), a chat's field shows its usual
     /// placeholder, off and with no help, and Everyone takes typing but sends nothing and says nothing about tmux.
-    func composerField(in feed: ComposerFeed) -> ComposerField {
-        let field = composer.field(in: feed, chats: composerChats)
+    /// `composing`: what an input method composes in the field, not confirmed yet, which counts as typed (`↑` confirms
+    /// it before sending).
+    func composerField(in feed: ComposerFeed, composing: String = "") -> ComposerField {
+        var model = composer
+        if !composing.isEmpty {
+            model.edit(model.text(in: feed) + composing, caret: 0, in: feed)
+        }
+        let field = model.field(in: feed, chats: composerChats)
         guard !composerKnowsChats else { return field }
         switch feed {
         case .chat:

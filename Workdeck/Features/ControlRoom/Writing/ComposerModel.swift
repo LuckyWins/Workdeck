@@ -439,12 +439,16 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         chat.isInTmux && chat.status != .waiting
     }
 
-    /// `@all` with how many chats it reaches now (`isTried`); dimmed only while no live chat is in Workdeck's tmux.
+    /// `@all` with how many chats it is tried in now (`isTried`) and, apart, how many of those in Workdeck's tmux wait
+    /// for you (C33): they are addressed, and the writer lists them under `Not sent:`. Dimmed only while no live chat is
+    /// in Workdeck's tmux.
     private static func allEntry(_ chats: [ComposerChat]) -> ComposerPickerEntry {
-        let count = chats.count(where: isTried)
+        let tried = chats.count(where: isTried)
+        let waiting = chats.count { $0.isInTmux && $0.status == .waiting }
         let nobody = !chats.contains(where: \.isInTmux)
         return ComposerPickerEntry(
-            address: .all, name: "all", project: nil, note: ControlRoomText.composerAllReach(count), dimmed: nobody ? .nobody : nil
+            address: .all, name: "all", project: nil, note: ControlRoomText.composerAllReach(tried, waiting: waiting),
+            dimmed: nobody ? .nobody : nil
         )
     }
 

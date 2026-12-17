@@ -76,13 +76,15 @@ struct ControlRoomComposer: View {
 
     @State private var caret = 0
     @State private var isFocused = false
+    /// What an input method composes in the field, not confirmed yet: content for the placeholder, the height and `↑`.
+    @State private var composing = ""
     @State private var handle = ControlRoomComposerHandle()
 
     var body: some View {
         let feed = controller.composerFeed
         let chats = controller.composerChats
         let model = controller.composer
-        let field = controller.composerField(in: feed)
+        let field = controller.composerField(in: feed, composing: composing)
         let text = field.isEnabled ? model.text(in: feed) : ""
         // Only while the field has the keyboard: a click elsewhere (a pane, the list) closes it.
         let picker = isFocused ? controller.composerPicker(in: feed, caret: caret) : nil
@@ -120,7 +122,7 @@ struct ControlRoomComposer: View {
                 }
                 textView(feed: feed, field: field, text: text)
                     .overlay(alignment: .topLeading) {
-                        if text.isEmpty {
+                        if text.isEmpty && composing.isEmpty {
                             Text(verbatim: field.placeholder)
                                 .font(.system(size: ControlRoomComposerText.font.pointSize))
                                 .foregroundStyle(Color(nsColor: .placeholderTextColor))
@@ -152,7 +154,9 @@ struct ControlRoomComposer: View {
     private func textView(feed: ComposerFeed, field: ComposerField, text: String) -> some View {
         let controller = controller
         return ControlRoomComposerText(
+            feed: feed,
             text: text,
+            composing: composing,
             isEnabled: field.isEnabled,
             placeholder: field.placeholder,
             focusTurn: controller.composer.focusTurn,
@@ -165,6 +169,7 @@ struct ControlRoomComposer: View {
                 controller.composer.pick(address, in: feed, caret: caret, chats: controller.composerChats)
             },
             onSubmit: { controller.submitComposer() },
+            onComposing: { if composing != $0 { composing = $0 } },
             onFocus: { isFocused = $0 }
         )
     }
@@ -459,6 +464,8 @@ struct ControlRoomComposerPicker: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // A click leaves the keyboard in the field, so the picker (shown only while the field has it) stays to the
+        // release.
         .focusable(false)
         .disabled(!entry.isPickable)
         .accessibilityElement(children: .ignore)
@@ -495,8 +502,12 @@ struct ControlRoomComposerText: NSViewRepresentable {
     /// One line of `font` as the text view lays it out.
     static let lineHeight: CGFloat = NSLayoutManager().defaultLineHeight(for: font)
 
-    /// What the field shows.
+    /// The feed the field writes in: another one replaces the field's text whatever it holds.
+    let feed: ComposerFeed
+    /// What the field shows of the model's text.
     let text: String
+    /// What an input method composes in it (`onComposing`): part of what is measured.
+    let composing: String
     let isEnabled: Bool
     /// What VoiceOver reads for the empty field.
     let placeholder: String
@@ -512,12 +523,18 @@ struct ControlRoomComposerText: NSViewRepresentable {
     let onPick: (ComposerAddress, Int) -> Int?
     /// `↑` was clicked: send what the field holds.
     let onSubmit: () -> Void
+    /// The composition an input method has in the field changed: its text, `""` when none.
+    let onComposing: (String) -> Void
     let onFocus: (Bool) -> Void
 
     /// The text view. Notes the modifiers of the key it handles, so ⇧Enter is told from Enter, and whether it is an
     /// auto-repeat, so a held Return acts once.
     final class Field: NSTextView {
         var onFocus: ((Bool) -> Void)?
+        var onComposing: ((String) -> Void)?
+        /// A composition began, changed or ended (`setMarkedText`, `unmarkText`): set by the coordinator. A composition
+        /// cancelled after it replaced a selection takes text away with no text or selection change posted.
+        var onCompositionChange: (() -> Void)?
         fileprivate private(set) var keyModifiers: NSEvent.ModifierFlags = []
         fileprivate private(set) var keyIsRepeat = false
 
@@ -531,6 +548,22 @@ struct ControlRoomComposerText: NSViewRepresentable {
         /// makes it first responder directly.
         override var canBecomeKeyView: Bool {
             false
+        }
+
+        override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+            super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+            onCompositionChange?()
+        }
+
+        override func unmarkText() {
+            super.unmarkText()
+            onCompositionChange?()
+        }
+
+        /// Tells what is composed now, `""` when nothing is.
+        func reportComposing() {
+            let composed = hasMarkedText() ? (string as NSString).substring(with: markedRange()) : ""
+            onComposing?(composed)
         }
 
         override func keyDown(with event: NSEvent) {
@@ -562,6 +595,8 @@ struct ControlRoomComposerText: NSViewRepresentable {
     final class Coordinator: NSObject, NSTextViewDelegate {
         var parent: ControlRoomComposerText
         var focusTurn: Int
+        /// The feed whose text the field holds.
+        var feed: ComposerFeed
         weak var field: Field?
         /// The model's text as the field last had it: what an edit reported, or what was shown from the model. The field
         /// is set from the model only when the model's text is another (another feed, a message sent, a chip took an
@@ -575,6 +610,7 @@ struct ControlRoomComposerText: NSViewRepresentable {
         init(_ parent: ControlRoomComposerText) {
             self.parent = parent
             focusTurn = parent.focusTurn
+            feed = parent.feed
             modelText = parent.text
         }
 
@@ -585,6 +621,7 @@ struct ControlRoomComposerText: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isApplying else { return }
             reportEdit()
+            field?.reportComposing()
         }
 
         /// Hands the composer the field's text when it is not what the model has; a rewrite the composer makes (a chip
@@ -599,7 +636,16 @@ struct ControlRoomComposerText: NSViewRepresentable {
 
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !isApplying, let field else { return }
+            reportEdit()
             parent.onCaret(field.caret)
+        }
+
+        /// A composition began, changed or ended: what it composes goes to the view, and a text it left behind (one it
+        /// took away when cancelled, one it confirmed) to the model.
+        func compositionChanged() {
+            guard !isApplying, let field else { return }
+            reportEdit()
+            field.reportComposing()
         }
 
         func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
@@ -694,8 +740,9 @@ struct ControlRoomComposerText: NSViewRepresentable {
             parent.onCaret(at)
         }
 
-        /// The composer shows another text (another feed, the field turned off or on, a message sent with `↑`): set
-        /// as it is, with nothing to undo, the caret at the end.
+        /// The composer shows another text (another feed, the field turned off or on, a draft changed elsewhere): set as
+        /// it is, with nothing to undo, the caret at the end. A composition under way is dropped with the text it was in,
+        /// while the field's own notifications are ignored, so it reaches no draft. (`↑` and Return go through `sync`.)
         func show(_ text: String) {
             guard let field else { return }
             modelText = text
@@ -711,8 +758,9 @@ struct ControlRoomComposerText: NSViewRepresentable {
             isApplying = false
             undo.removeAllActions()
             let onCaret = parent.onCaret
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { [weak field] in
                 onCaret(length)
+                field?.reportComposing()
             }
         }
     }
@@ -763,6 +811,8 @@ struct ControlRoomComposerText: NSViewRepresentable {
         // After the text is set: setting it is no edit of the user's.
         field.delegate = context.coordinator
         field.onFocus = onFocus
+        field.onComposing = onComposing
+        field.onCompositionChange = { [weak coordinator = context.coordinator] in coordinator?.compositionChanged() }
         scroll.documentView = field
         context.coordinator.field = field
         handle.coordinator = context.coordinator
@@ -775,6 +825,14 @@ struct ControlRoomComposerText: NSViewRepresentable {
         handle.coordinator = coordinator
         guard let field = scroll.documentView as? Field else { return }
         field.onFocus = onFocus
+        field.onComposing = onComposing
+        // Another feed first, before the field turns off or on: turning it off confirms a composition, which would then
+        // land in the new feed's draft. Its text is shown even when it reads the same as this one's. A field turning off
+        // drops its composition the same way, rather than confirming it during this update.
+        if coordinator.feed != feed || (!isEnabled && field.hasMarkedText()) {
+            coordinator.feed = feed
+            coordinator.show(text)
+        }
         field.isEditable = isEnabled
         field.isSelectable = isEnabled
         field.setAccessibilityPlaceholderValue(placeholder)
@@ -793,10 +851,11 @@ struct ControlRoomComposerText: NSViewRepresentable {
         }
     }
 
-    /// As wide as offered; as tall as the text's lines at that width, one to `maxLines`.
+    /// As wide as offered; as tall as the field's lines at that width, a composition's included, one to `maxLines`.
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
         let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 200
-        return CGSize(width: width, height: Self.height(of: text, width: width))
+        let shown = composing.isEmpty ? text : (nsView.documentView as? NSTextView)?.string ?? text + composing
+        return CGSize(width: width, height: Self.height(of: shown, width: width))
     }
 
     /// The height of `text` laid out as the field lays it out at `width`, one line to `maxLines`. Only `measured` is laid
@@ -816,12 +875,16 @@ struct ControlRoomComposerText: NSViewRepresentable {
         return ceil(min(max(used, lineHeight), lineHeight * CGFloat(maxLines)))
     }
 
-    /// The start of `text` that decides its height at `width`: up to the line break that begins a sixth line, and no
-    /// more characters than six lines can hold (none of the font's glyphs is narrower than 2 pt). Read from the start
-    /// only as far as that, whatever the length.
+    /// At most this many characters are measured: more than six lines of the narrowest visible glyphs (a hair space is
+    /// about 1 pt) hold at any width the field has; characters with no width at all lay out on one line however many.
+    static let measuredLimit = 8192
+
+    /// The start of `text` that decides its height: up to the line break that begins a sixth line, and no more than
+    /// `measuredLimit` characters; the layout itself stops once six lines are full. Read from the start only as far as
+    /// that, whatever the length. `width` is the width it is laid out at.
     static func measured(_ text: String, width: CGFloat) -> Substring {
         let lines = maxLines + 1
-        let limit = lines * (Int(width / 2) + 1)
+        let limit = measuredLimit
         var breaks = 0
         var index = text.startIndex
         var count = 0

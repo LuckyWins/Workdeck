@@ -6,8 +6,10 @@ import Testing
 
 /// The composer as drawn (control room part 3 spec §3, artboards 0 and 0K), in windows far off every screen that report
 /// themselves key without the app being active: its states, its height, its keys, and the window's shortcuts while it
-/// has the keyboard.
+/// has the keyboard. One test at a time: they drive keys, clicks and input methods, and a press held in one window must
+/// not meet another test's click.
 @MainActor
+@Suite(.serialized)
 struct ControlRoomComposerViewTests {
     let fixture = ControlRoomFixture()
 
@@ -80,7 +82,48 @@ struct ControlRoomComposerViewTests {
         )
     }
 
-    /// A click on `↑` of a one-line composer at the window's bottom, sent to the window as AppKit delivers it to an
+    /// The share of pixels in `rect` (the content's points, top-left origin) whose color differs between `a` and `b`,
+    /// every pixel counted: for text, whose strokes a coarse sample misses.
+    static func inkChanged(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, in rect: CGRect, scale: CGFloat) -> Double {
+        var differing = 0
+        var total = 0
+        for y in Int(rect.minY * scale)..<Int(rect.maxY * scale) {
+            for x in Int(rect.minX * scale)..<Int(rect.maxX * scale) {
+                total += 1
+                guard let first = a.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                      let second = b.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                let delta = max(abs(first.redComponent - second.redComponent), abs(first.greenComponent - second.greenComponent),
+                                abs(first.blueComponent - second.blueComponent))
+                if delta > 0.1 { differing += 1 }
+            }
+        }
+        return total == 0 ? 0 : Double(differing) / Double(total)
+    }
+
+    /// A click at `point` (the content's points, top-left origin) as AppKit gives it to an active app's window: the view
+    /// under it becomes first responder when it accepts that, then the press, a pause in which the views update, and the
+    /// release.
+    static func realClick(at point: CGPoint, in window: NSWindow) async throws {
+        let content = try #require(window.contentView)
+        let frame = try #require(content.superview)
+        let local = CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
+        let location = content.convert(local, to: nil)
+        if let hit = frame.hitTest(frame.convert(location, from: nil)), hit.acceptsFirstResponder {
+            window.makeFirstResponder(hit)
+        }
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            let event = try #require(NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
+            ))
+            window.sendEvent(event)
+            if type == .leftMouseDown {
+                await ControlRoomHosting.poll(timeout: .milliseconds(150)) { false }
+            }
+        }
+    }
+
+    /// `↑` of a one-line composer at the window's bottom, sent to the window as AppKit delivers it to an
     /// inactive app's window: nothing else becomes first responder.
     private static func clickSend(in window: NSWindow) {
         guard let content = window.contentView else { return }
@@ -128,12 +171,17 @@ struct ControlRoomComposerViewTests {
         let width: CGFloat = 270
         let words = String(repeating: "word ", count: 200_000)
         let lines = String(repeating: "line\n", count: 200_000)
-        #expect(ControlRoomComposerText.measured(words, width: width).count <= 6 * (Int(width / 2) + 1))
+        #expect(ControlRoomComposerText.measured(words, width: width).count == ControlRoomComposerText.measuredLimit)
         #expect(ControlRoomComposerText.measured(lines, width: width) == String(repeating: "line\n", count: 5) + "line")
         #expect(ControlRoomComposerText.measured("short\ntext", width: width) == "short\ntext")
         let five = ControlRoomComposerText.height(of: "1\n2\n3\n4\n5", width: width)
         #expect(ControlRoomComposerText.height(of: words, width: width) == five)
         #expect(ControlRoomComposerText.height(of: lines, width: width) == five)
+        // No glyph width is assumed: narrow glyphs still fill five lines, and characters with no width stay on one,
+        // however many are pasted.
+        let one = ControlRoomComposerText.height(of: "1", width: width)
+        #expect(ControlRoomComposerText.height(of: String(repeating: "i.", count: 100_000), width: width) == five)
+        #expect(ControlRoomComposerText.height(of: String(repeating: "\u{200B}", count: 100_000), width: width) == one)
     }
 
     @Test func theFieldSaysWhyAChatCannotBeWrittenTo() async throws {
@@ -258,6 +306,125 @@ struct ControlRoomComposerViewTests {
             #expect(!field.hasMarkedText())
             #expect(room.composer.text(in: .chat("review")) == "")
             await room.settle()
+        }
+    }
+
+    @Test func aCancelledCompositionThatReplacedASelectionReachesTheModel() async throws {
+        let room = await make([("review", .idle, true)])
+        room.filter.chat = "review"
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: 300)
+        let view = ControlRoomComposer(controller: room).frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.accessibilityPlaceholderValue() == "Message this chat…" }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type("ab", into: field)
+            let none = NSRange(location: NSNotFound, length: 0)
+            // The composition replaces the selected "ab", then the input method cancels it: the field is empty, and no
+            // text change is posted.
+            field.setSelectedRange(NSRange(location: 0, length: 2))
+            field.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+            field.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
+            #expect(field.string == "" && !field.hasMarkedText())
+            #expect(room.composer.text(in: .chat("review")) == "", "the model kept the text the field no longer has")
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.sentMessages.isEmpty)
+        }
+    }
+
+    @Test func anotherFeedDropsACompositionWhateverItsDraftOrState() async throws {
+        let room = await make([("review", .idle, true), ("docs", .idle, true), ("waiting", .waiting, true)])
+        room.composer.edit("ab", caret: 2, in: .chat("review"))
+        room.composer.edit("ab", caret: 2, in: .chat("docs"))
+        room.filter.chat = "review"
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: 300)
+        let view = ControlRoomComposer(controller: room).frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.string == "ab" }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            let none = NSRange(location: NSNotFound, length: 0)
+            field.setSelectedRange(NSRange(location: 2, length: 0))
+            // A feed whose draft reads the same: the composition goes with the feed it was typed in.
+            field.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+            room.filter.chat = "docs"
+            await ControlRoomGridViewsTests.expectSoon("the composition stayed in another feed") { !field.hasMarkedText() }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(field.string == "ab")
+            #expect(room.composer.text(in: .chat("review")) == "ab")
+            #expect(room.composer.text(in: .chat("docs")) == "ab")
+            // A feed whose field is off: turning it off confirms nothing into its draft.
+            room.filter.chat = "review"
+            await ControlRoomGridViewsTests.expectSoon { field.isEditable && field.string == "ab" }
+            window.makeFirstResponder(field)
+            field.setSelectedRange(NSRange(location: 2, length: 0))
+            field.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+            room.filter.chat = "waiting"
+            await ControlRoomGridViewsTests.expectSoon { !field.isEditable }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(!field.hasMarkedText() && field.string == "")
+            #expect(room.composer.text(in: .chat("waiting")) == "")
+            #expect(room.composer.text(in: .chat("review")) == "ab")
+        }
+    }
+
+    @Test func aCompositionIsContentForThePlaceholderTheHeightAndTheSendButton() async throws {
+        let room = await make([("review", .idle, true)])
+        room.filter.chat = "review"
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: 300)
+        let view = ControlRoomComposer(controller: room).frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.accessibilityPlaceholderValue() == "Message this chat…" }
+            let field = try #require(Self.field(in: window))
+            let scroll = try #require(field.enclosingScrollView)
+            window.makeFirstResponder(field)
+            let scale = window.backingScaleFactor
+            let top = try Self.fieldTop(field, in: window)
+            let before = try Self.snapshot(window)
+            let oneLine = scroll.frame.height
+            // The placeholder hides: past the composed character, where "Message this chat…" was, nothing is drawn.
+            let none = NSRange(location: NSNotFound, length: 0)
+            field.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+            let band = CGRect(x: ControlRoomComposerMetrics.outerSides + ControlRoomComposerMetrics.innerLeading + 30, y: top + 2,
+                              width: 80, height: 12)
+            await ControlRoomGridViewsTests.expectSoon("the placeholder stayed under a composition") {
+                ((try? Self.snapshot(window)).map { Self.inkChanged(before, $0, in: band, scale: scale) } ?? 0) > 0.03
+            }
+            // A composition that wraps grows the field.
+            field.setMarkedText(String(repeating: "にほんご", count: 40), selectedRange: NSRange(location: 160, length: 0), replacementRange: none)
+            await ControlRoomGridViewsTests.expectSoon("the field did not grow with the composition") { scroll.frame.height > oneLine + 10 }
+            // `↑` takes a composition alone: confirmed, then sent.
+            field.setMarkedText("日本", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(room.composer.text(in: .chat("review")) == "")
+            Self.clickSend(in: window)
+            await ControlRoomGridViewsTests.expectSoon("↑ did not send a composition alone") { room.sentMessages.map(\.text) == ["日本"] }
+            await room.settle()
+        }
+    }
+
+    @Test func aClickOnAPickerLinePicksIt() async throws {
+        let room = await make([("review", .idle, true)])
+        let height: CGFloat = 400
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: height)
+        let view = ControlRoomComposer(controller: room).frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window) != nil }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type("@", into: field)
+            let picker = try #require(room.composerPicker(in: .everyone, caret: 1))
+            #expect(picker.entries.map(\.address) == [.all, .chat("review")])
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            // The picker stands on the composer's top edge, 17 pt over a one-line text; its first line is @all.
+            let composerTop = try Self.fieldTop(field, in: window) - ControlRoomComposerMetrics.outerTop
+                - ControlRoomComposerMetrics.innerVertical - (ControlRoomComposerMetrics.buttonSize.height - ControlRoomComposerText.lineHeight) / 2
+            let pickerTop = composerTop - ControlRoomComposerPicker.height(of: picker)
+            let first = CGPoint(x: size.width / 2, y: pickerTop + ControlRoomComposerMetrics.pickerPadding + ControlRoomComposerMetrics.pickerRowHeight / 2)
+            try await Self.realClick(at: first, in: window)
+            await ControlRoomGridViewsTests.expectSoon("a click on @all did not pick it") { room.composer.addresses(in: .everyone) == [.all] }
+            #expect(field.string == "")
+            #expect(window.firstResponder === field)
         }
     }
 

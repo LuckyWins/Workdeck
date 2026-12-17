@@ -58,10 +58,12 @@ nonisolated enum ControlRoomText {
     static let send = "Send"
     static let composerPicker = "Chats"
 
-    /// `@all`'s note in the picker (0K): "4 chats in Workdeck's tmux", the chats it reaches now (waiting ones are
-    /// skipped).
-    static func composerAllReach(_ count: Int) -> String {
-        count == 1 ? "1 chat in Workdeck's tmux" : "\(count) chats in Workdeck's tmux"
+    /// `@all`'s note in the picker (0K, C33): the chats it will be tried in, and apart those in Workdeck's tmux that
+    /// wait for you: "3 chats · 1 waits for you"; "3 chats" when none waits.
+    static func composerAllReach(_ count: Int, waiting: Int) -> String {
+        let chats = count == 1 ? "1 chat" : "\(count) chats"
+        guard waiting > 0 else { return chats }
+        return "\(chats) · \(waiting) \(waiting == 1 ? "waits" : "wait") for you"
     }
 
     /// A chip, "@all" or "@Review screen polish".

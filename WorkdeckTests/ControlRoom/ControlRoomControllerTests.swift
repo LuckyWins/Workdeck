@@ -1987,4 +1987,21 @@ struct ControlRoomControllerTests {
         controller.submitComposer()
         #expect(controller.sentMessages.isEmpty)
     }
+
+    @Test func allTakesAMessageWhenEveryChatInTmuxWaits() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("w", last: 10, status: .waiting)], terminal: terminal)
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        // C33: the chats it is tried in, and apart the waiting ones.
+        #expect(controller.composerPicker(in: .everyone, caret: 1)?.entries.first?.note == "0 chats · 1 waits for you")
+        _ = controller.composer.pick(.all, in: .everyone, caret: 1, chats: controller.composerChats)
+        controller.composer.edit("Ship it", caret: 7, in: .everyone)
+        #expect(controller.composerField(in: .everyone).canSend)
+        controller.submitComposer()
+        await controller.settle()
+        // The writer lists it under Not sent:.
+        #expect(controller.sentMessages.last?.to == .all(count: 0))
+        #expect(controller.sentMessages.last?.result == SendResult(sent: [], notSent: [("w", .waitingForYou)]))
+        #expect(terminal.pastes.isEmpty)
+    }
 }

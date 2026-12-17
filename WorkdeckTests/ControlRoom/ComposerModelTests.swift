@@ -43,7 +43,7 @@ struct ComposerModelTests {
         ])
         #expect(shown.entries.map(\.project) == [nil, "Workdeck", "api-server", "docs-site", "Workdeck", "landing"])
         #expect(shown.entries.map(\.note) == [
-            "3 chats in Workdeck's tmux", "Workdeck · idle", "api-server · waits for you, won't get it",
+            "3 chats · 1 waits for you", "Workdeck · idle", "api-server · waits for you, won't get it",
             "docs-site · not in Workdeck's tmux", "Workdeck · working", "landing · idle",
         ])
         #expect(shown.highlighted == .all)
@@ -93,16 +93,26 @@ struct ComposerModelTests {
         #expect(picker(model)?.highlighted == .chat("review"))
     }
 
-    @Test func allCountsTheChatsItReaches() throws {
+    @Test func allCountsTheChatsItIsTriedInAndTheWaitingOnesApart() throws {
         let one = [Self.chat("a", "A", project: "p", minutesAgo: 1), Self.chat("b", "B", project: "p", inTmux: false, minutesAgo: 2)]
-        #expect(picker(typed("@"), chats: one)?.entries.first?.note == "1 chat in Workdeck's tmux")
-        // A waiting chat in Workdeck's tmux is not counted (it is skipped), but @all can be picked.
-        let waiting = try #require(picker(typed("@"), chats: [Self.chat("w", "W", project: "p", status: .waiting, minutesAgo: 1)]))
-        #expect(waiting.entries.first?.note == "0 chats in Workdeck's tmux")
+        #expect(picker(typed("@"), chats: one)?.entries.first?.note == "1 chat")
+        // C33: waiting chats in Workdeck's tmux are counted apart (the writer lists them under Not sent:).
+        let mixed = one + [Self.chat("w", "W", project: "p", status: .waiting, minutesAgo: 3),
+                           Self.chat("x", "X", project: "p", status: .waiting, minutesAgo: 4)]
+        #expect(picker(typed("@"), chats: mixed)?.entries.first?.note == "1 chat · 2 wait for you")
+        // Every chat there waits: @all can still be picked, and `↑` stays on.
+        let waitingChats = [Self.chat("w", "W", project: "p", status: .waiting, minutesAgo: 1)]
+        let waiting = try #require(picker(typed("@"), chats: waitingChats))
+        #expect(waiting.entries.first?.note == "0 chats · 1 waits for you")
         #expect(waiting.entries.first?.isPickable == true)
+        var model = typed("@")
+        _ = model.pick(.all, in: .everyone, caret: 1, chats: waitingChats)
+        model.edit("Ship it", caret: 7, in: .everyone)
+        #expect(model.field(in: .everyone, chats: waitingChats).canSend)
+        #expect(model.submission(in: .everyone, chats: waitingChats) == .send("Ship it", to: ["w"], address: .all(count: 0)))
         // None there: @all is dimmed and nothing is picked first.
         let none = try #require(picker(typed("@"), chats: [Self.chat("b", "B", project: "p", inTmux: false, minutesAgo: 2)]))
-        #expect(none.entries.first?.note == "0 chats in Workdeck's tmux")
+        #expect(none.entries.first?.note == "0 chats")
         #expect(none.entries.first?.dimmed == .nobody)
         #expect(none.highlighted == nil)
     }
