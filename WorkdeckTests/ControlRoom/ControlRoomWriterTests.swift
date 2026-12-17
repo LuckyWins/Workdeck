@@ -72,7 +72,7 @@ struct ControlRoomWriterTests {
         chats.byID["outside"] = WritableChat(agent: .claudeCode, pid: 12, isWaiting: false, isInTmux: false)
         terminal.add(pid: 12, pane: "%12", screens: [Screens.empty])
         chats.byID["no-process"] = WritableChat(agent: .claudeCode, pid: nil, isWaiting: false, isInTmux: true)
-        place("open", pid: 13, screens: [Screens.empty])
+        place("open", pid: 13, screens: [Screens.empty, Screens.pasted])
 
         let result = await writer.send("Ship it", to: ["waiting", "gone", "outside", "no-process", "open"])
 
@@ -95,8 +95,8 @@ struct ControlRoomWriterTests {
         place("permission", pid: 22, screens: [Screens.bash])
         place("question", pid: 23, screens: [Screens.lunch])
         place("unknown", pid: 24, screens: [Screens.unknown])
-        place("empty", pid: 25, screens: [Screens.empty])
-        place("codex", pid: 26, agent: .codex, screens: [Screens.codexEmpty])
+        place("empty", pid: 25, screens: [Screens.empty, Screens.pasted])
+        place("codex", pid: 26, agent: .codex, screens: [Screens.codexEmpty, Screens.codexPasted])
         // A Codex screen read as Claude Code's, and the other way round, is no empty box.
         place("codex-as-claude", pid: 27, screens: [Screens.codexEmpty])
         place("claude-as-codex", pid: 28, agent: .codex, screens: [Screens.empty])
@@ -110,10 +110,13 @@ struct ControlRoomWriterTests {
         ]))
         #expect(terminal.calls.filter { if case .paste = $0 { true } else { false } }
                 == [.paste("Ship it", pane: "%25"), .paste("Ship it", pane: "%26")])
-        // Each screen was read twice, a moment apart, before anything was written.
-        #expect(terminal.calls(for: "%25").filter { $0 == .capture("%25") }.count == 2)
+        // Each screen was read twice, a moment apart, before anything was written, and twice again before Enter.
+        #expect(terminal.calls(for: "%25").prefix { if case .paste = $0 { false } else { true } }
+                    .filter { $0 == .capture("%25") }.count == 2)
+        #expect(terminal.calls(for: "%25").filter { $0 == .capture("%25") }.count == 4)
+        #expect(terminal.enters == ["%25", "%26"])
         #expect(clock.slept.allSatisfy { $0 == ControlRoomWriter.captureGap })
-        #expect(clock.slept.count == ids.count)
+        #expect(clock.slept.count == ids.count + 2)
     }
 
     @Test func aScreenCaughtChangingIsBusy() async {
@@ -136,16 +139,19 @@ struct ControlRoomWriterTests {
 
     @Test func aWorkingChatWhoseSpinnerMovesGetsTheMessage() async {
         // The two captures differ in the spinner above the box; both read as the empty box.
-        place("working", pid: 41, screens: [Screens.working("· Pondering…")])
+        place("working", pid: 41, screens: [Screens.working("· Pondering…"), Screens.workingPasted("· Pondering…")])
         terminal.queue([Screens.working("✢ Pondering…")], pane: "%41")
+        terminal.queue([Screens.workingPasted("✻ Pondering…")], pane: "%41", afterWrites: 1)
 
         #expect(await writer.send("Ship it", to: ["working"]) == SendResult(sent: ["working"], notSent: []))
+        #expect(terminal.enters == ["%41"])
     }
 
     @Test func aFailedPasteIsCouldNotBeReached() async {
         place("failed", pid: 51, screens: [Screens.empty])
         terminal.setPasteOutcome(.failed, pane: "%51")
-        place("half", pid: 52, screens: [Screens.empty])
+        // Enter fails once the check before it passed.
+        place("half", pid: 52, screens: [Screens.empty, Screens.pasted])
         terminal.setPasteOutcome(.pastedNotSubmitted, pane: "%52")
         place("nothing", pid: 53, screens: [Screens.empty])
         terminal.setPasteOutcome(.empty, pane: "%53")
@@ -154,7 +160,7 @@ struct ControlRoomWriterTests {
         place("modeless", pid: 55, screens: [Screens.empty])
         terminal.setMode(nil, pane: "%55")
         place("unreadable", pid: 56, screens: [])
-        place("fine", pid: 57, screens: [Screens.empty])
+        place("fine", pid: 57, screens: [Screens.empty, Screens.pasted])
 
         let ids = ["failed", "half", "nothing", "lost", "modeless", "unreadable", "fine"]
         let result = await writer.send("Ship it", to: ids)
@@ -169,8 +175,8 @@ struct ControlRoomWriterTests {
     }
 
     @Test func eachChatGetsTheMessageOnceInOrder() async {
-        place("b", pid: 61, screens: [Screens.empty])
-        place("a", pid: 62, screens: [Screens.empty])
+        place("b", pid: 61, screens: [Screens.empty, Screens.pasted])
+        place("a", pid: 62, screens: [Screens.empty, Screens.pasted])
 
         let result = await writer.send("Ship it", to: ["b", "a", "b"])
 
@@ -190,9 +196,9 @@ struct ControlRoomWriterTests {
     }
 
     @Test func eachChatIsReportedAsItIsDone() async throws {
-        place("a", pid: 68, screens: [Screens.empty])
+        place("a", pid: 68, screens: [Screens.empty, Screens.pasted])
         place("b", pid: 69, screens: [Screens.draft])
-        place("c", pid: 70, screens: [Screens.empty])
+        place("c", pid: 70, screens: [Screens.empty, Screens.pasted])
         let reports = WriterReports()
         let terminal = terminal
 
@@ -205,7 +211,7 @@ struct ControlRoomWriterTests {
         #expect(reported.map(\.reason) == [nil, .ended, .somethingTyped, nil])
         // Each report comes before the next chat is looked at.
         let calls = terminal.calls
-        #expect(reported[0].callsSoFar == calls.lastIndex(of: .paste("Ship it", pane: "%68")).map { $0 + 1 })
+        #expect(reported[0].callsSoFar == calls.lastIndex(of: .enter(pane: "%68")).map { $0 + 1 })
         #expect(reported[2].callsSoFar == calls.firstIndex(of: .pane(70)))
         #expect(reported[3].callsSoFar == calls.count)
         #expect(result == SendResult(sent: ["a", "c"], notSent: [("gone", .ended), ("b", .somethingTyped)]))
@@ -263,8 +269,8 @@ struct ControlRoomWriterTests {
     /// `release()`), and its calls would land between the first send's capture and its paste. With the chain the
     /// order below holds whatever the scheduling.
     @Test(.timeLimit(.minutes(1))) func writesGoOutOneAtATime() async {
-        place("a", pid: 65, screens: [Screens.empty])
-        place("b", pid: 66, screens: [Screens.empty])
+        place("a", pid: 65, screens: [Screens.empty, Screens.pasted])
+        place("b", pid: 66, screens: [Screens.empty, Screens.pasted])
         let held = HeldSleep()
         let chats = chats
         let clock = clock
@@ -278,7 +284,7 @@ struct ControlRoomWriterTests {
 
         let first = Task { await writer.send("one", to: ["a"]) }
         await held.untilAsked(1)
-        let second = Task { await writer.answer([.expect(.promptEmpty), .paste("two")], sessionID: "b") }
+        let second = Task { await writer.answer([.expect(.promptEmpty), .paste("two", into: .promptBox)], sessionID: "b") }
         held.release()
         #expect(await first.value == SendResult(sent: ["a"], notSent: []))
         #expect(await second.value)
@@ -336,7 +342,7 @@ struct ControlRoomWriterTests {
         place("keys", pid: 74, waiting: true, screens: [Screens.lunch, Screens.empty])
         terminal.failKeys(pane: "%74")
         let steps: [ChatStep] = [.expect(.question(index: 0, count: 1, asked: Screens.lunchAsked)), .keys(["3"]),
-                                 .expect(.promptEmpty), .paste("Pasta instead")]
+                                 .expect(.promptEmpty), .paste("Pasta instead", into: .promptBox)]
         #expect(await !writer.answer(steps, sessionID: "keys"))
         #expect(terminal.pastes.isEmpty)
 
@@ -346,11 +352,12 @@ struct ControlRoomWriterTests {
         #expect(await !writer.answer(steps, sessionID: "scrolled"))
         #expect(!terminal.calls(for: "%75").contains { if case .keys = $0 { true } else { false } })
 
-        // A paste that was not submitted ends the answer.
-        place("paste", pid: 76, waiting: true, screens: [Screens.lunch, Screens.lunch, Screens.empty])
+        // A paste whose Enter failed ends the answer.
+        place("paste", pid: 76, waiting: true, screens: [Screens.lunch, Screens.lunchOtherTyped])
         terminal.setPasteOutcome(.pastedNotSubmitted, pane: "%76")
         let other: [ChatStep] = [.expect(.question(index: 0, count: 1, asked: Screens.lunchAsked)), .keys(["3"]),
-                                 .paste("Pasta instead"), .keys(["Enter"])]
+                                 .paste("Pasta instead", into: .otherField(index: 0, count: 1, asked: Screens.lunchAsked)),
+                                 .keys(["Enter"])]
         #expect(await !writer.answer(other, sessionID: "paste"))
         #expect(terminal.calls(for: "%76").filter { if case .keys = $0 { true } else { false } }.count == 1)
 
@@ -384,7 +391,7 @@ struct ControlRoomWriterTests {
         place("scrolled", pid: 115, waiting: true, screens: [Screens.lunch])
         terminal.queueModes([false, true], pane: "%115")
         let steps: [ChatStep] = [.expect(.question(index: 0, count: 1, asked: Screens.lunchAsked)), .keys(["3"]),
-                                 .paste("Pasta instead")]
+                                 .paste("Pasta instead", into: .otherField(index: 0, count: 1, asked: Screens.lunchAsked))]
         #expect(await !writer.answer(steps, sessionID: "scrolled"))
         #expect(terminal.keyPresses == [["3"]])
         #expect(terminal.pastes.isEmpty)
@@ -393,7 +400,7 @@ struct ControlRoomWriterTests {
     @Test func anAnswerWithABlankPasteOrNoStepsIsRefused() async {
         place("asking", pid: 116, waiting: true, screens: [Screens.lunch])
         let blank: [ChatStep] = [.expect(.question(index: 0, count: 1, asked: Screens.lunchAsked)), .keys(["3"]),
-                                 .paste(" \u{1B}\u{7F}\n ")]
+                                 .paste(" \u{1B}\u{7F}\n ", into: .otherField(index: 0, count: 1, asked: Screens.lunchAsked))]
         #expect(await !writer.answer(blank, sessionID: "asking"))
         #expect(await !writer.answer([], sessionID: "asking"))
         #expect(terminal.calls.isEmpty)
@@ -410,7 +417,7 @@ struct ControlRoomWriterTests {
     }
 
     @Test func quickAnswersAreForClaudeCodeChatsInTmux() async {
-        let steps: [ChatStep] = [.expect(.promptEmpty), .paste("Go on")]
+        let steps: [ChatStep] = [.expect(.promptEmpty), .paste("Go on", into: .promptBox)]
         place("codex", pid: 81, agent: .codex, screens: [Screens.codexEmpty])
         chats.byID["outside"] = WritableChat(agent: .claudeCode, pid: 82, isWaiting: true, isInTmux: false)
         terminal.add(pid: 82, pane: "%82", screens: [Screens.empty])
@@ -422,7 +429,7 @@ struct ControlRoomWriterTests {
         #expect(await !makeWriter(terminal: nil).answer(steps, sessionID: "outside"))
 
         // The words after No… go to a chat the hook still says waits, once its box is empty.
-        place("after-no", pid: 83, waiting: true, screens: [Screens.empty])
+        place("after-no", pid: 83, waiting: true, screens: [Screens.empty, Screens.pasted])
         #expect(await writer.answer(steps, sessionID: "after-no"))
         #expect(terminal.pastes == ["Go on"])
     }
@@ -469,12 +476,146 @@ struct ControlRoomWriterTests {
         #expect(terminal.keyPresses.isEmpty)
     }
 
+    // MARK: The Enter after a paste (C47)
+
+    @Test func aMenuThatOpensAfterThePasteGetsNoEnter() async {
+        // A permission opens right after the paste: the text sits in it, and no Enter confirms its `1. Yes`.
+        place("permission", pid: 131, screens: [Screens.empty, Screens.bash])
+        let started = clock.uptime
+        #expect(await writer.send("Ship it", to: ["permission"])
+                == SendResult(sent: [], notSent: [("permission", .couldNotBeReached)]))
+        // It waited about the check's budget after the first check, no more.
+        let waited = clock.uptime - started
+        #expect(waited >= 2 && waited < 2.5)
+
+        // A question, a Codex menu, a box that never showed the paste.
+        place("question", pid: 132, screens: [Screens.empty, Screens.lunch])
+        place("codex", pid: 133, agent: .codex, screens: [Screens.codexEmpty, Screens.codexMenu])
+        place("unseen", pid: 134, screens: [Screens.empty])
+        #expect(await writer.send("Ship it", to: ["question", "codex", "unseen"]) == SendResult(sent: [], notSent: [
+            ("question", .couldNotBeReached), ("codex", .couldNotBeReached), ("unseen", .couldNotBeReached),
+        ]))
+        // Pasted once each, never again, and never submitted.
+        #expect(terminal.pastes == Array(repeating: "Ship it", count: 4))
+        #expect(terminal.enters.isEmpty)
+    }
+
+    @Test func aSteadyDraftGetsEnter() async {
+        place("a", pid: 135, screens: [Screens.empty, Screens.pasted])
+        place("codex", pid: 136, agent: .codex, screens: [Screens.codexEmpty, Screens.codexPasted])
+        // `!` turns Claude Code's box to bash mode, which reads as unknown: no menu, so Enter goes.
+        place("bash", pid: 137, screens: [Screens.empty, Screens.bashMode])
+
+        #expect(await writer.send("Ship it", to: ["a", "codex", "bash"])
+                == SendResult(sent: ["a", "codex", "bash"], notSent: []))
+        #expect(terminal.enters == ["%135", "%136", "%137"])
+        // After the paste: the mode, two captures that agree, then Enter.
+        #expect(Array(terminal.calls(for: "%135").suffix(5)) == [
+            .paste("Ship it", pane: "%135"), .mode("%135"), .capture("%135"), .capture("%135"), .enter(pane: "%135"),
+        ])
+    }
+
+    @Test func enterWaitsForTwoCapturesThatAgree() async {
+        // A permission flashes between two drafts: Enter waits for two drafts in a row.
+        place("flash", pid: 138, screens: [Screens.empty, Screens.pasted])
+        terminal.queue([Screens.pasted, Screens.bash], pane: "%138", afterWrites: 1)
+        #expect(await writer.send("Ship it", to: ["flash"]) == SendResult(sent: ["flash"], notSent: []))
+        #expect(terminal.calls(for: "%138").filter { $0 == .capture("%138") }.count == 2 + 4)
+        #expect(terminal.enters == ["%138"])
+    }
+
+    @Test func copyModeOrAWaitBeforeTheEnterLeavesTheTextInTheBox() async {
+        // Copy mode starts after the paste.
+        place("scrolled", pid: 139, screens: [Screens.empty, Screens.pasted])
+        terminal.queueModes([false, false, true], pane: "%139")
+        #expect(await writer.send("Ship it", to: ["scrolled"])
+                == SendResult(sent: [], notSent: [("scrolled", .couldNotBeReached)]))
+
+        // The hook says the chat needs you once the text is pasted.
+        place("asking", pid: 140, screens: [Screens.empty, Screens.pasted])
+        let chats = chats
+        let clock = clock
+        let sleeps = WriterLog()
+        let writer = ControlRoomWriter(
+            chat: { chats.byID[$0] },
+            terminal: { [terminal] in terminal },
+            sleep: { duration in
+                await clock.sleep(duration)
+                await MainActor.run {
+                    sleeps.lines.append("slept")
+                    // The first sleep is the check before the paste; the second comes after it.
+                    if sleeps.lines.count == 2 { chats.byID["asking"]?.isWaiting = true }
+                }
+            },
+            uptime: { clock.uptime },
+            log: { _ in }
+        )
+        #expect(await writer.send("Ship it", to: ["asking"]) == SendResult(sent: [], notSent: [("asking", .couldNotBeReached)]))
+        #expect(terminal.pastes == ["Ship it", "Ship it"])
+        #expect(terminal.enters.isEmpty)
+    }
+
+    @Test func theWordsAfterNoGetEnterOnlyInTheBox() async {
+        let steps: [ChatStep] = [.expect(.promptEmpty), .paste("Pasta instead", into: .promptBox)]
+        place("box", pid: 141, waiting: true, screens: [Screens.empty, Screens.pasted])
+        #expect(await writer.answer(steps, sessionID: "box"))
+        #expect(terminal.enters == ["%141"])
+
+        // A menu opened after the paste: no Enter, and the answer failed.
+        place("menu", pid: 142, waiting: true, screens: [Screens.empty, Screens.bash])
+        #expect(await !writer.answer(steps, sessionID: "menu"))
+        #expect(terminal.enters == ["%141"])
+        #expect(log.lines.last == "answer: stopped at step 2 of 2: not submitted")
+    }
+
+    @Test func otherGetsEnterOnlyInItsQuestion() async throws {
+        var marks = AnswerMarks()
+        marks.toggle(question: 0, option: 3, allowsSeveral: false)
+        marks.other[0] = "Somewhere sunny"
+        let steps = AnswerPlan.question([Screens.lunchAsked], marks: marks)
+        try #require(!steps.isEmpty)
+
+        // The digit focuses the field and the paste fills it: Enter sends.
+        place("typed", pid: 143, waiting: true,
+              screens: [Screens.lunch, Screens.lunchOtherTyped, Screens.lunchOtherTyped, Screens.empty])
+        #expect(await writer.answer(steps, sessionID: "typed"))
+        #expect(terminal.enters == ["%143"])
+
+        // The menu still shows as it first did (the digit did not take): Enter would pick Noodles.
+        place("untouched", pid: 144, waiting: true, screens: [Screens.lunch])
+        #expect(await !writer.answer(steps, sessionID: "untouched"))
+        // A permission took the screen after the paste.
+        place("permission", pid: 145, waiting: true, screens: [Screens.lunch, Screens.lunchOtherTyped, Screens.bash])
+        #expect(await !writer.answer(steps, sessionID: "permission"))
+        #expect(terminal.enters == ["%143"])
+        #expect(terminal.pastes == Array(repeating: "Somewhere sunny", count: 3))
+    }
+
+    @Test func otherInTheSecondOfTwoQuestions() async throws {
+        var marks = AnswerMarks()
+        marks.toggle(question: 0, option: 1, allowsSeveral: false)
+        marks.toggle(question: 1, option: 4, allowsSeveral: true)
+        marks.other[1] = "Extra cheese"
+        let steps = AnswerPlan.question([Screens.lunchAsked, Screens.toppingsAsked], marks: marks)
+        try #require(!steps.isEmpty)
+        // `1`, then Down to the field, the paste and its Enter (to Next), Enter (to the review), and `1`.
+        place("two", pid: 146, waiting: true, screens: [
+            Screens.twoFirst, Screens.twoSecond, Screens.twoSecondOtherTyped, Screens.twoSecondOtherTyped,
+            Screens.twoSecondOtherTyped, Screens.twoReview, Screens.empty,
+        ])
+
+        #expect(await writer.answer(steps, sessionID: "two"))
+        #expect(terminal.keyPresses == [["1"], ["Down", "Down", "Down"], ["Enter"], ["1"]])
+        #expect(terminal.enters == ["%146"])
+    }
+
     // MARK: Privacy
 
     @Test func logsCarryNoText() async {
-        place("chat-open", pid: 101, screens: [Screens.empty])
+        place("chat-open", pid: 101, screens: [Screens.empty, Screens.pasted])
         place("chat-typed", pid: 102, screens: [Screens.draft])
-        place("chat-waiting", pid: 103, waiting: true, screens: [Screens.lunch, Screens.lunch, Screens.empty])
+        place("chat-waiting", pid: 103, waiting: true,
+              screens: [Screens.lunch, Screens.lunchOtherTyped, Screens.lunchOtherTyped, Screens.empty])
         place("chat-asking", pid: 104, waiting: true, screens: [Screens.bash])
 
         let result = await writer.send("Secret plan: ship the garden", to: ["chat-open", "chat-typed", "chat-waiting", "chat-gone"])
@@ -482,7 +623,7 @@ struct ControlRoomWriterTests {
         marks.toggle(question: 0, option: 3, allowsSeveral: false)
         marks.other[0] = "Secret pasta"
         #expect(await writer.answer(AnswerPlan.question([Screens.lunchAsked], marks: marks), sessionID: "chat-waiting"))
-        #expect(await !writer.answer([.expect(.promptEmpty), .paste("Secret words")], sessionID: "chat-asking"))
+        #expect(await !writer.answer([.expect(.promptEmpty), .paste("Secret words", into: .promptBox)], sessionID: "chat-asking"))
         _ = await writer.readPermission(sessionID: "chat-asking", tool: "Bash", command: "npm run build", fileName: nil)
 
         #expect(log.lines == [

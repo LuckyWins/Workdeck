@@ -18,6 +18,11 @@ import Foundation
         .expect(.question(index: index, count: count, asked: q))
     }
 
+    /// A paste into the question's "Type something else", whose Enter waits until that question's menu still shows.
+    private func pasteOther(_ text: String, _ q: AskedQuestion, _ index: Int, _ count: Int) -> ChatStep {
+        .paste(text, into: .otherField(index: index, count: count, asked: q))
+    }
+
     // MARK: Marks
 
     @Test func marksToggleAndMove() {
@@ -60,7 +65,7 @@ import Foundation
     @Test func oneSingleChoiceOther() {
         let q = asked("a")
         var m = AnswerMarks(); m.toggle(question: 0, option: 4, allowsSeveral: false); m.other[0] = "text"
-        #expect(AnswerPlan.question([q], marks: m) == [expectQ(q, 0, 1), .keys(["4"]), .paste("text")])
+        #expect(AnswerPlan.question([q], marks: m) == [expectQ(q, 0, 1), .keys(["4"]), pasteOther("text", q, 0, 1)])
     }
 
     @Test func oneSeveralChoice() {
@@ -77,14 +82,14 @@ import Foundation
         m.toggle(question: 0, option: 2, allowsSeveral: true)
         m.toggle(question: 0, option: 3, allowsSeveral: true); m.other[0] = "more"
         #expect(AnswerPlan.question([q], marks: m) == [
-            expectQ(q, 0, 1), .keys(["2"]), .keys(["Down", "Down"]), .paste("more"), .keys(["Enter"])])
+            expectQ(q, 0, 1), .keys(["2"]), .keys(["Down", "Down"]), pasteOther("more", q, 0, 1), .keys(["Enter"])])
     }
 
     @Test func otherOnlyInSeveralChoice() {
         let q = asked("a", options: 2, several: true)
         var m = AnswerMarks(); m.toggle(question: 0, option: 3, allowsSeveral: true); m.other[0] = "x"
         #expect(AnswerPlan.question([q], marks: m) == [
-            expectQ(q, 0, 1), .keys(["Down", "Down"]), .paste("x"), .keys(["Enter"])])
+            expectQ(q, 0, 1), .keys(["Down", "Down"]), pasteOther("x", q, 0, 1), .keys(["Enter"])])
     }
 
     @Test func twoQuestions() {
@@ -104,7 +109,7 @@ import Foundation
         m.toggle(question: 0, option: 4, allowsSeveral: false); m.other[0] = "own"
         m.toggle(question: 1, option: 3, allowsSeveral: false)
         #expect(AnswerPlan.question([a, b], marks: m) == [
-            expectQ(a, 0, 2), .keys(["4"]), .paste("own"),
+            expectQ(a, 0, 2), .keys(["4"]), pasteOther("own", a, 0, 2),
             expectQ(b, 1, 2), .keys(["3"]),
             .expect(.review(count: 2)), .keys(["1"])])
     }
@@ -168,7 +173,8 @@ import Foundation
     @Test func descriptionsLeaveTextOut() {
         let q = asked("secretlabel")
         var m = AnswerMarks(); m.toggle(question: 0, option: 4, allowsSeveral: false); m.other[0] = "typedsecret"
-        let things: [Any] = [m, ChatStep.paste("typedsecret"), ChatStep.keys(["2"]),
+        let things: [Any] = [m, ChatStep.paste("typedsecret", into: .otherField(index: 0, count: 1, asked: q)),
+                             PasteField.otherField(index: 0, count: 1, asked: q), ChatStep.keys(["2"]),
                              ChatStep.expect(.question(index: 0, count: 1, asked: q)),
                              ScreenExpectation.question(index: 0, count: 1, asked: q), ScreenExpectation.promptEmpty]
         for thing in things {

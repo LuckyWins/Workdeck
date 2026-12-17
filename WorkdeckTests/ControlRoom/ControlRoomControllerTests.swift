@@ -1761,7 +1761,8 @@ struct ControlRoomControllerTests {
         return history + [rule, box, rule] + footer + ["", "", ""]
     }()
 
-    /// Chats `ids` with processes 101, 102… in Workdeck's tmux, the first one's pane showing an empty prompt box.
+    /// Chats `ids` with processes 101, 102… in Workdeck's tmux, their panes showing an empty prompt box (holding a
+    /// pasted text until its Enter).
     private func writableController(
         _ sessions: [ClaudeSession], terminal: FakeChatTerminal, sleep: @escaping @Sendable (Duration) async -> Void = { _ in }
     ) async -> ControlRoomController {
@@ -1771,7 +1772,7 @@ struct ControlRoomControllerTests {
             let pid = Int32(101 + index)
             chat.pid = pid
             liveness.startTimes[pid] = fixedNow.addingTimeInterval(-60)
-            terminal.add(pid: pid, pane: "%\(index)", screens: [Self.emptyPrompt])
+            terminal.add(pid: pid, pane: "%\(index)", screens: [Self.emptyPrompt], whilePasted: ChatScreenFixtures.pasted)
             placed.append(chat)
         }
         lists.claude = placed
@@ -2269,7 +2270,8 @@ struct ControlRoomControllerTests {
     @Test func otherNeedsText() async throws {
         let terminal = FakeChatTerminal()
         let (controller, item) = try await waiting(
-            on: "AskUserQuestion", call: .questions([Screens.lunchAsked]), screens: [Screens.lunch, Screens.empty], terminal: terminal
+            on: "AskUserQuestion", call: .questions([Screens.lunchAsked]),
+            screens: [Screens.lunch, Screens.lunchOtherTyped, Screens.lunchOtherTyped, Screens.empty], terminal: terminal
         )
         let offer = controller.quickAnswerOffer(for: item)
         // "Other" is the option after the question's own: 3 here. Marked, it needs words; its line is to take the
@@ -2296,6 +2298,8 @@ struct ControlRoomControllerTests {
         await controller.settle()
         #expect(terminal.keyPresses == [["3"]])
         #expect(terminal.pastes == ["Pasta, the place on the corner"])
+        // Enter went once the question still showed with its field typed in.
+        #expect(terminal.enters == ["%101"])
         // The words were typed under the question: the field is not handed over (C26).
         #expect(controller.composer.insteadChat == nil)
         // In memory only.

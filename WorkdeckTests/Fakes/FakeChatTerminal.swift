@@ -8,19 +8,23 @@ enum FakeChatTerminalCall: Equatable, Sendable {
     case mode(String)
     case capture(String)
     case paste(String, pane: String)
+    /// The Enter after a paste, pressed once its check before Enter passed.
+    case enter(pane: String)
     case keys([String], pane: String)
 
     var pane: String? {
         switch self {
         case .pane: nil
-        case .mode(let pane), .capture(let pane), .paste(_, let pane), .keys(_, let pane): pane
+        case .mode(let pane), .capture(let pane), .paste(_, let pane), .enter(let pane), .keys(_, let pane): pane
         }
     }
 }
 
 /// `ChatTerminal` answering from a script, recording every call (control room part 3). A pane shows `screens[pane][n]`
-/// after `n` writes to it (keys or a paste, whatever their outcome), the last one staying; captures queued for the
-/// pane's current write count answer first, in order, `nil` for a capture that fails.
+/// after `n` writes to it (keys, a paste, the Enter after a paste, whatever their outcome), the last one staying;
+/// captures queued for the pane's current write count answer first, in order, `nil` for a capture that fails. A paste
+/// asks its check before Enter once it counted as a write, and presses Enter (another write) only when it passes. A
+/// pane given a `whilePasted` screen shows it from a paste to its Enter instead of `screens` (the box holding the text).
 final class FakeChatTerminal: ChatTerminal {
     typealias Call = FakeChatTerminalCall
 
@@ -30,6 +34,8 @@ final class FakeChatTerminal: ChatTerminal {
         var modes: [String: Bool?] = [:]
         var queuedModes: [String: [Bool?]] = [:]
         var screens: [String: [[String]]] = [:]
+        var whilePasted: [String: [String]] = [:]
+        var holdsPaste: Set<String> = []
         var queued: [String: [Int: [[String]?]]] = [:]
         var writes: [String: Int] = [:]
         var pasteOutcomes: [String: PasteOutcome] = [:]
@@ -39,10 +45,11 @@ final class FakeChatTerminal: ChatTerminal {
     private let state = Mutex(State())
 
     /// The process `pid` runs in `pane`, which shows `screens` (see the type's note); not in copy mode.
-    func add(pid: Int32, pane: String, screens: [[String]]) {
+    func add(pid: Int32, pane: String, screens: [[String]], whilePasted: [String]? = nil) {
         state.withLock {
             $0.panes[pid] = pane
             $0.screens[pane] = screens
+            $0.whilePasted[pane] = whilePasted
         }
     }
 
@@ -96,17 +103,33 @@ final class FakeChatTerminal: ChatTerminal {
                 state.queued[pane]?[written] = waiting
                 return next
             }
+            if state.holdsPaste.contains(pane), let pasted = state.whilePasted[pane] { return pasted }
             guard let shown = state.screens[pane], !shown.isEmpty else { return nil }
             return shown[min(written, shown.count - 1)]
         }
     }
 
-    func paste(_ text: String, pane: String) async -> PasteOutcome {
-        state.withLock {
+    /// A set outcome of `.failed` or `.empty` answers without the check; `.pastedNotSubmitted` stands for an Enter
+    /// that failed once the check passed.
+    func paste(_ text: String, pane: String, submitIf: @Sendable () async -> Bool) async -> PasteOutcome {
+        let outcome = state.withLock {
             $0.calls.append(.paste(text, pane: pane))
             $0.writes[pane, default: 0] += 1
-            return $0.pasteOutcomes[pane] ?? .sent
+            return $0.pasteOutcomes[pane]
         }
+        if let outcome, outcome == .failed || outcome == .empty { return outcome }
+        _ = state.withLock { $0.holdsPaste.insert(pane) }
+        guard await submitIf() else { return .pastedNotSubmitted }
+        state.withLock {
+            $0.calls.append(.enter(pane: pane))
+            $0.writes[pane, default: 0] += 1
+            $0.holdsPaste.remove(pane)
+        }
+        return outcome ?? .sent
+    }
+
+    var enters: [String] {
+        calls.compactMap { if case .enter(let pane) = $0 { pane } else { nil } }
     }
 
     func send(keys: [String], pane: String) async -> Bool {

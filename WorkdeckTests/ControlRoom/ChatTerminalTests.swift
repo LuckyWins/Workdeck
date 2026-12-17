@@ -88,16 +88,35 @@ struct ChatTerminalPasteTests {
 
     @Test func eachOutcomeIsTold() async {
         var calls = Calls()
-        #expect(await terminal(failing: nil, calls).paste("hi", pane: "%1") == .sent)
+        #expect(await terminal(failing: nil, calls).paste("hi", pane: "%1", submitIf: { true }) == .sent)
         calls = Calls()
-        #expect(await terminal(failing: "send-keys", calls).paste("hi", pane: "%1") == .pastedNotSubmitted)
+        #expect(await terminal(failing: "send-keys", calls).paste("hi", pane: "%1", submitIf: { true }) == .pastedNotSubmitted)
         #expect(!calls.all.contains { $0.contains("delete-buffer") })
         calls = Calls()
-        #expect(await terminal(failing: "paste-buffer", calls).paste("hi", pane: "%1") == .failed)
+        #expect(await terminal(failing: "paste-buffer", calls).paste("hi", pane: "%1", submitIf: { true }) == .failed)
         #expect(calls.all.contains { $0.contains("delete-buffer") })
         calls = Calls()
-        #expect(await terminal(failing: nil, calls).paste("\u{1B}\u{7F}", pane: "%1") == .empty)
+        #expect(await terminal(failing: nil, calls).paste("\u{1B}\u{7F}", pane: "%1", submitIf: { true }) == .empty)
         #expect(calls.all.isEmpty)
+    }
+
+    /// The check before Enter is asked once the paste is in, and Enter goes out only when it passes (C47).
+    @Test func enterWaitsForTheCheckAfterThePaste() async {
+        let calls = Calls()
+        #expect(await terminal(failing: nil, calls).paste("hi", pane: "%1", submitIf: { calls.add(["check"]); return true }) == .sent)
+        #expect(calls.all.map { $0.first { ["load-buffer", "paste-buffer", "send-keys", "check"].contains($0) } }
+                == ["load-buffer", "paste-buffer", "check", "send-keys"])
+
+        let refused = Calls()
+        #expect(await terminal(failing: nil, refused).paste("hi", pane: "%1", submitIf: { false }) == .pastedNotSubmitted)
+        #expect(!refused.all.contains { $0.contains("send-keys") })
+        // The buffer went with the paste: nothing to delete.
+        #expect(!refused.all.contains { $0.contains("delete-buffer") })
+
+        // A paste that failed asks no check.
+        let failed = Calls()
+        #expect(await terminal(failing: "load-buffer", failed).paste("hi", pane: "%1", submitIf: { failed.add(["check"]); return true }) == .failed)
+        #expect(!failed.all.contains(["check"]))
     }
 }
 
@@ -155,10 +174,22 @@ struct ChatTerminalRealTmuxTests {
         let file = tmux.folder.appending(path: "in.txt")
         let pane = try tmux.start("stty raw -echo; touch '\(tmux.folder.appending(path: "ready").path)'; cat > '\(file.path)'")
         #expect(await tmux.waitForFile(tmux.folder.appending(path: "ready")))
-        #expect(await tmux.terminal.paste("hello there\nsecond line", pane: pane) == .sent)
+        #expect(await tmux.terminal.paste("hello there\nsecond line", pane: pane, submitIf: { true }) == .sent)
         let got = await tmux.recorded(file, containing: "second line")
         // tmux types a pasted line break as Return (CR), and the key after the paste is Return too.
         #expect(got == "hello there\rsecond line\r")
+    }
+
+    @Test func aRefusedCheckLeavesTheTextWithoutEnter() async throws {
+        let tmux = RealTmux()
+        defer { tmux.finish() }
+        let file = tmux.folder.appending(path: "in.txt")
+        let pane = try tmux.start("stty raw -echo; touch '\(tmux.folder.appending(path: "ready").path)'; cat > '\(file.path)'")
+        #expect(await tmux.waitForFile(tmux.folder.appending(path: "ready")))
+        #expect(await tmux.terminal.paste("stays in the box", pane: pane, submitIf: { false }) == .pastedNotSubmitted)
+        #expect(await tmux.terminal.send(keys: ["x"], pane: pane))
+        // The next key comes right after the text: no Return between them.
+        #expect(await tmux.recorded(file, containing: "boxx") == "stays in the boxx")
     }
 
     @Test func keysReachTheProgramInOrder() async throws {
@@ -193,10 +224,10 @@ struct ChatTerminalRealTmuxTests {
         let file = tmux.folder.appending(path: "in.txt")
         let pane = try tmux.start("stty raw -echo; touch '\(tmux.folder.appending(path: "ready").path)'; cat > '\(file.path)'")
         #expect(await tmux.waitForFile(tmux.folder.appending(path: "ready")))
-        #expect(await tmux.terminal.paste("gone soon", pane: pane) == .sent)
+        #expect(await tmux.terminal.paste("gone soon", pane: pane, submitIf: { true }) == .sent)
         #expect(tmux.call(["list-buffers"])?.output.isEmpty == true)
         // A failed paste leaves none either.
-        #expect(await tmux.terminal.paste("nowhere", pane: "%999") == .failed)
+        #expect(await tmux.terminal.paste("nowhere", pane: "%999", submitIf: { true }) == .failed)
         #expect(tmux.call(["list-buffers"])?.output.isEmpty == true)
     }
 
@@ -209,7 +240,7 @@ struct ChatTerminalRealTmuxTests {
         #expect(tmux.socket != WorkdeckTmux.socketName)
         let big = String(repeating: "a long pasted log line\n", count: 20_000)
         #expect(big.utf8.count > 400_000)
-        #expect(await tmux.terminal.paste(big, pane: "%1") == .failed)
+        #expect(await tmux.terminal.paste(big, pane: "%1", submitIf: { true }) == .failed)
         #expect(!FileManager.default.fileExists(atPath: "/tmp/tmux-\(getuid())/\(tmux.socket)"))
     }
 

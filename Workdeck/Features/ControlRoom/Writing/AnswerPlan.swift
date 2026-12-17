@@ -81,18 +81,38 @@ nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible
     var customMirror: Mirror { Mirror(self, children: []) }
 }
 
+/// Where a pasted text waits for its Enter. The paste presses no Enter by itself: Enter goes out only once two captures
+/// agree that the text sits there (C47), since a menu can open between the check before the paste and the paste.
+nonisolated enum PasteField: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// The prompt box (a message, the words after `No…`): no menu shows, and the box no longer reads as empty.
+    case promptBox
+    /// "Type something else" of this question: its menu still shows, no longer as it first showed (its field holds
+    /// the text, whose look was not verified, so it is not read).
+    case otherField(index: Int, count: Int, asked: AskedQuestion)
+
+    var description: String {
+        switch self {
+        case .promptBox: "PasteField.promptBox"
+        case .otherField(let index, let count, _): "PasteField.otherField(\(index + 1) of \(count))"
+        }
+    }
+
+    var customMirror: Mirror { Mirror(self, children: []) }
+}
+
 /// One step of an answer: check the screen, press keys (tmux key names, digits as themselves), or paste text and
-/// press Enter (as `ChatTerminal.paste` does). Descriptions count; they never show the text.
+/// press Enter once the screen shows it in its field (`ChatTerminal.paste`'s check before Enter). Descriptions count;
+/// they never show the text.
 nonisolated enum ChatStep: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     case expect(ScreenExpectation)
     case keys([String])
-    case paste(String)
+    case paste(String, into: PasteField)
 
     var description: String {
         switch self {
         case .expect(let expectation): "ChatStep.expect(\(expectation))"
         case .keys(let keys): "ChatStep.keys(\(keys.count))"
-        case .paste(let text): "ChatStep.paste(\(text.count) characters)"
+        case .paste(let text, let field): "ChatStep.paste(\(text.count) characters, \(field))"
         }
     }
 
@@ -116,13 +136,14 @@ nonisolated enum AnswerPlan {
             let otherNumber = asked.options.count + 1
             let chosen = marks.chosen[index]
             let text = marks.other[index] ?? ""
+            let other = PasteField.otherField(index: index, count: questions.count, asked: asked)
             if asked.allowsSeveral {
                 let digits = chosen.filter { $0 != otherNumber }.sorted().map(String.init)
                 if !digits.isEmpty { steps.append(.keys(digits)) }
                 if chosen.contains(otherNumber) {
                     // The paste's Enter moves to Submit (or Next); one more sends (or moves on).
                     steps.append(.keys(Array(repeating: "Down", count: asked.options.count)))
-                    steps.append(.paste(text))
+                    steps.append(.paste(text, into: other))
                     steps.append(.keys(["Enter"]))
                 } else if questions.count == 1 {
                     steps.append(.keys(Array(repeating: "Down", count: asked.options.count + 1) + ["Enter"]))
@@ -131,7 +152,7 @@ nonisolated enum AnswerPlan {
                 }
             } else if chosen.contains(otherNumber) {
                 steps.append(.keys([String(otherNumber)]))
-                steps.append(.paste(text))
+                steps.append(.paste(text, into: other))
             } else if let pick = chosen.first {
                 steps.append(.keys([String(pick)]))
             }

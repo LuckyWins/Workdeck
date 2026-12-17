@@ -46,7 +46,8 @@ nonisolated enum ChatTerminalCommands {
 nonisolated enum PasteOutcome: Equatable, Sendable {
     /// Pasted and Enter pressed.
     case sent
-    /// Pasted, but Enter failed: the text is in the chat's box. A caller must not retry, or the message is doubled.
+    /// Pasted, but Enter was not pressed (the check before it failed) or failed: the text is in the chat's box. A
+    /// caller must not retry, or the message is doubled.
     case pastedNotSubmitted
     /// Nothing reached the chat's box (no buffer is left behind).
     case failed
@@ -57,8 +58,9 @@ nonisolated enum PasteOutcome: Equatable, Sendable {
 nonisolated protocol ChatTerminal: Sendable {
     /// The pane's visible screen, one string a line; `nil` when it cannot be read.
     func capture(pane: String) async -> [String]?
-    /// Pastes `text` (control characters but newline and tab removed) and presses Enter; see `PasteOutcome`.
-    func paste(_ text: String, pane: String) async -> PasteOutcome
+    /// Pastes `text` (control characters but newline and tab removed), then presses Enter only when `submitIf`, asked
+    /// after the paste, answers `true` (C47: the screen shows the text where it should be); see `PasteOutcome`.
+    func paste(_ text: String, pane: String, submitIf: @Sendable () async -> Bool) async -> PasteOutcome
     /// Presses keys by name, in order.
     func send(keys: [String], pane: String) async -> Bool
     /// The ID of the pane that runs the process `pid` or one of its first ancestors; `nil` when none does.
@@ -96,7 +98,7 @@ nonisolated struct TmuxChatTerminal: ChatTerminal {
         return lines
     }
 
-    func paste(_ text: String, pane: String) async -> PasteOutcome {
+    func paste(_ text: String, pane: String, submitIf: @Sendable () async -> Bool) async -> PasteOutcome {
         guard ChatTerminalCommands.isPaneID(pane), let enter = ChatTerminalCommands.keys(["Enter"], pane: pane) else { return .failed }
         let clean = ChatTerminalCommands.pasteable(text)
         guard !clean.isEmpty else { return .empty }
@@ -106,6 +108,8 @@ nonisolated struct TmuxChatTerminal: ChatTerminal {
             _ = await call(ChatTerminalCommands.deleteBuffer(name: name))
             return .failed
         }
+        // The paste deleted its buffer: nothing is left behind whether Enter goes or not.
+        guard await submitIf() else { return .pastedNotSubmitted }
         return await call(enter)?.status == 0 ? .sent : .pastedNotSubmitted
     }
 

@@ -34,6 +34,15 @@ enum ChatScreenFixtures {
         claudeBox("❯" + nbsp, above: history + ["\u{1B}[38;5;174m\(spinner)\u{1B}[39m"],
                   footer: ["  5h 12%", "  ⏸ manual mode on · esc to interrupt"])
     }
+    /// The box holding a message just pasted (`Ship it`).
+    static let pasted = claudeBox("❯" + nbsp + "Ship it")
+    /// While the agent works, with a message just pasted.
+    static func workingPasted(_ spinner: String) -> [String] {
+        claudeBox("❯" + nbsp + "Ship it", above: history + ["\u{1B}[38;5;174m\(spinner)\u{1B}[39m"],
+                  footer: ["  5h 12%", "  ⏸ manual mode on · esc to interrupt"])
+    }
+    /// A pasted text that starts with `!`: Claude Code's bash mode, which the recognizers do not know.
+    static let bashMode = claudeBox("\u{1B}[38;5;211m!" + nbsp + "\u{1B}[39mls -la", footer: ["  5h 12%", "  ! for bash mode"])
     /// The box without its bottom rule.
     static let halfDrawn = history + [rule, "❯" + nbsp] + padding
     static let unknown = claudeBox("❯" + nbsp, footer: ["  5h 12%", "  -- NORMAL --"])
@@ -52,6 +61,19 @@ enum ChatScreenFixtures {
         "",
         "  \u{1B}[38;2;246;226;183mmodel-x high\u{1B}[39m · ~/code/garden",
         "\u{1B}[39m  \u{1B}[1m?\u{1B}[0m for shortcuts",
+    ] + padding
+    /// Codex's composer holding a message just pasted (`? for shortcuts` hides while a draft is typed).
+    static let codexPasted: [String] = Array(codexEmpty.prefix(9)) + [
+        "\u{1B}[1m›\u{1B}[0m Ship it",
+        "",
+        "  \u{1B}[38;2;246;226;183mmodel-x high\u{1B}[39m · ~/code/garden",
+    ] + padding
+    /// One of Codex's own selection menus where its composer was.
+    static let codexMenu: [String] = Array(codexEmpty.prefix(9)) + [
+        "\u{1B}[7m› 1. Update now\u{1B}[0m",
+        "  2. Skip",
+        "",
+        "  \u{1B}[2menter continue · esc skip\u{1B}[0m",
     ] + padding
 
     // MARK: Permission
@@ -133,6 +155,32 @@ enum ChatScreenFixtures {
                                       "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m1. \u{1B}[38;5;153mSubmit answers\u{1B}[39m",
                                       "\u{1B}[38;5;153m    \u{1B}[38;5;248m2. \u{1B}[39mCancel", "",
                                       "  \u{1B}[38;5;248m\(switching)\u{1B}[39m"] + padding
+
+    /// The lunch question after its `3`, "Type something else" highlighted and holding typed words. Made up: the
+    /// field's look was not verified, and the check before its Enter reads only the question's rule, header and text.
+    static let lunchOtherTyped = question(
+        header: "  " + bold("Ask ") + gray("· ") + "Lunch", lines: ["  Where should we eat today?"],
+        options: [
+            "\u{1B}[38;5;248m    1. \u{1B}[39mNoodles",
+            "       \u{1B}[38;5;248mQuick and warm.\u{1B}[39m",
+            "\u{1B}[38;5;248m    2. \u{1B}[39mSalad",
+            "       \u{1B}[38;5;248mLight and fresh, a little dull.\u{1B}[39m",
+            "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m3. \u{1B}[39mSomewhere sunny",
+        ],
+        footer: "↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel")
+    /// The second of two questions with its "Type something else" marked and holding typed words (made up, as above).
+    static let twoSecondOtherTyped = question(
+        header: "  \u{1B}[1mAsk  \u{1B}[0mPizza ✔  \u{1B}[1;7m Toppings \u{1B}[0m  Submit",
+        lines: ["  Which toppings go on the pizza?"],
+        options: [
+            "    \u{1B}[38;5;248m1. \u{1B}[39m[ ] Olives",
+            "           \u{1B}[38;5;248mSalty.\u{1B}[39m",
+            "    \u{1B}[38;5;248m2. \u{1B}[39m[ ] Basil",
+            "           \u{1B}[38;5;248mFragrant.\u{1B}[39m",
+            "\u{1B}[38;5;248m    3. \u{1B}[39m[ ] Chili flakes",
+            "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m4. \u{1B}[39m[✔] Extra cheese",
+        ],
+        submit: "Next", footer: "↑/↓ to navigate · ←/→ to switch · enter to confirm · esc to cancel")
 
     static let lunchAsked = AskedQuestion(header: "Lunch", question: "Where should we eat today?", options: [
         AskedOption(label: "Noodles", detail: "Quick and warm."),

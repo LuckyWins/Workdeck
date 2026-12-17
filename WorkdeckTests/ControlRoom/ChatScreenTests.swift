@@ -594,3 +594,77 @@ import Foundation
         #expect(!dumped.contains(secret))
     }
 }
+
+/// The check before a paste's Enter (C47): the pasted text waits where its Enter should go, and no menu opened.
+@Suite struct ChatScreenHoldingPasteTests {
+    private typealias Screens = ChatScreenFixtures
+
+    private func box(_ lines: [String], _ agent: AgentKind = .claudeCode) -> ChatScreen? {
+        ChatScreen.holdingPaste(lines, agent: agent, in: .promptBox)
+    }
+
+    private func other(_ lines: [String], index: Int = 0, count: Int = 1, asked: AskedQuestion = Screens.lunchAsked) -> ChatScreen? {
+        ChatScreen.holdingPaste(lines, agent: .claudeCode, in: .otherField(index: index, count: count, asked: asked))
+    }
+
+    @Test func aPastedMessageInTheBoxWaitsForItsEnter() {
+        #expect(box(Screens.pasted) == .promptWithDraft)
+        #expect(box(Screens.workingPasted("· Pondering…")) == .promptWithDraft)
+        #expect(box(Screens.codexPasted, .codex) == .promptWithDraft)
+        // Not the verified box, but no menu either: `!` turns the box to bash mode.
+        #expect(ChatScreen.recognize(Screens.bashMode, agent: .claudeCode) == .unknown)
+        #expect(box(Screens.bashMode) == .unknown)
+        // The words' own lines are not read for a menu's footer.
+        #expect(box(Screens.claudeBox("❯" + Screens.nbsp + "Run it, but ask me to confirm")) == .promptWithDraft)
+        #expect(box(Screens.claudeBox("❯" + Screens.nbsp + "Ship it", footer: ["  ⏸ manual mode on"])) == .promptWithDraft)
+    }
+
+    @Test func noEnterIntoAMenuOrABoxStillEmpty() {
+        // A box that still reads as empty has not shown the paste.
+        #expect(box(Screens.empty) == nil)
+        #expect(box(Screens.codexEmpty, .codex) == nil)
+        // The menus the recognizers know.
+        #expect(box(Screens.bash) == nil)
+        #expect(box(Screens.editNotes) == nil)
+        #expect(box(Screens.lunch) == nil)
+        #expect(box(Screens.twoReview) == nil)
+        // Menus they do not know: a note under a permission's footer, a footer that confirms, Codex's own menus.
+        let noted = Array(Screens.bash.dropLast(3)) + ["                                  ✔ Update installed"] + Screens.padding
+        #expect(ChatScreen.recognize(noted, agent: .claudeCode) == .unknown)
+        #expect(box(noted) == nil)
+        let confirming = Screens.history + [Screens.rule, "   Pick a model", " ❯ Haiku", "   Sonnet", "",
+                                            "  enter to confirm"] + Screens.padding
+        #expect(box(confirming) == nil)
+        #expect(box(Screens.codexMenu, .codex) == nil)
+        // A menu caught over the box, the survey above it, an empty capture, the other agent's screen.
+        #expect(box(Screens.history + [" ❯ 1. Yes", "   2. No", Screens.rule, "❯" + Screens.nbsp + "Ship it",
+                                       Screens.rule, "  ⏸ manual mode on"]) == nil)
+        #expect(box(Screens.claudeBox("❯" + Screens.nbsp + "Ship it",
+                                      above: Screens.history + ["  How is Claude doing this session? (optional)",
+                                                                "  1: Bad    2: Fine   3: Good   0: Dismiss"])) == nil)
+        #expect(box([]) == nil)
+        #expect(box(Screens.codexPasted) == nil)
+    }
+
+    @Test func otherWaitsForItsEnterInItsOwnQuestion() {
+        #expect(other(Screens.lunchOtherTyped) == .unknown)
+        #expect(other(Screens.twoSecondOtherTyped, index: 1, count: 2, asked: Screens.toppingsAsked) == .unknown)
+        // The menu as it first showed: the digit or the paste did not take, and Enter would pick option 1.
+        #expect(other(Screens.lunch) == nil)
+        #expect(other(Screens.twoSecond, index: 1, count: 2, asked: Screens.toppingsAsked) == nil)
+        // Another question, another tab, another count.
+        #expect(other(Screens.lunchOtherTyped, asked: Screens.toppingsAsked) == nil)
+        #expect(other(Screens.twoSecondOtherTyped, index: 0, count: 2, asked: Screens.toppingsAsked) == nil)
+        #expect(other(Screens.twoSecondOtherTyped, index: 1, count: 3, asked: Screens.toppingsAsked) == nil)
+        #expect(other(Screens.lunchOtherTyped, index: 0, count: 2) == nil)
+        // No question at all: a permission, the review, the prompt box, a Codex screen.
+        #expect(other(Screens.bash) == nil)
+        #expect(other(Screens.twoReview, index: 1, count: 2, asked: Screens.toppingsAsked) == nil)
+        #expect(other(Screens.pasted) == nil)
+        #expect(other(Screens.empty) == nil)
+        #expect(ChatScreen.holdingPaste(Screens.lunchOtherTyped, agent: .codex,
+                                        in: .otherField(index: 0, count: 1, asked: Screens.lunchAsked)) == nil)
+        // The question with a prompt box left on the screen: caught while redrawn.
+        #expect(other(Array(Screens.lunchOtherTyped.dropLast(3)) + ["❯" + Screens.nbsp]) == nil)
+    }
+}

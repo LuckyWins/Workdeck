@@ -51,8 +51,10 @@ nonisolated struct WritableChat: Equatable, Sendable {
 /// Writes into the chats that run in Workdeck's tmux (control room part 3 spec §6, §6a): a message pasted into an empty
 /// prompt box, and an answer's keys, each only once the chat's screen shows what the write expects; on any doubt
 /// nothing is written. A screen counts when two captures `captureGap` apart are recognized as the same screen (a
-/// single one can catch a redraw; a working chat's spinner moves between them, its prompt box does not). A pane in tmux's
-/// copy mode is busy and is left in it. One write runs at a time, a message going to its chats one after another;
+/// single one can catch a redraw; a working chat's spinner moves between them, its prompt box does not). A paste's
+/// Enter waits for its own check (C47): two such captures that show the text where it should be, no menu over it;
+/// else no Enter, and the text stays where it was pasted (never pasted again). A pane in tmux's copy mode is busy and
+/// is left in it. One write runs at a time, a message going to its chats one after another;
 /// tmux runs off the main actor (`TmuxChatTerminal`). The text and the screens live in memory for the call only: the
 /// log names the action with counts and reasons, never text, screen lines, titles, names or session IDs.
 @MainActor
@@ -61,6 +63,8 @@ final class ControlRoomWriter {
     static let captureGap: Duration = .milliseconds(100)
     /// How long a check after keys or a paste waits for the screen it expects (the screen redraws after a key).
     static let stepWait: Duration = .seconds(3)
+    /// How long the check before a paste's Enter waits for the screen to show the text where it should be.
+    static let enterWait: Duration = .seconds(2)
 
     /// The live chat with this session ID; `nil` once it ended. Set by the controller that owns the writer.
     var chat: (String) -> WritableChat?
@@ -90,7 +94,9 @@ final class ControlRoomWriter {
     // MARK: Messages
 
     /// Pastes `text` and presses Enter in each chat, in the order given (a session ID given twice gets it once), when
-    /// its prompt box is empty; skips a chat that waits for you, is not in Workdeck's tmux or ended. Never retried.
+    /// its prompt box is empty; skips a chat that waits for you, is not in Workdeck's tmux or ended. Enter goes once the
+    /// box shows the text with no menu (`PasteField.promptBox`) and the chat still may be written to; otherwise the
+    /// text stays in the box and the chat is `couldNotBeReached`. Never retried.
     /// `onEach` is called on the main actor as each chat is done, in that order, with its reason (`nil`: sent), so the
     /// `Not sent:` line fills in as answers come (spec §6a); the result holds them all.
     ///
@@ -126,7 +132,7 @@ final class ControlRoomWriter {
         return result
     }
 
-    /// `nil` once sent. The chat is read twice: before anything, and right before the paste.
+    /// `nil` once sent. The chat is read before anything, right before the paste, and once more before its Enter.
     private func deliver(_ text: String, hasText: Bool, to id: String, terminal: (any ChatTerminal)?) async -> NotSentReason? {
         let chat = chat(id)
         if let reason = Self.skipReason(chat, hasTerminal: terminal != nil) { return reason }
@@ -144,11 +150,22 @@ final class ControlRoomWriter {
         // the state is read last, so only the paste's own tmux calls come after it.
         if let reason = await modeReason(pane, terminal) { return reason }
         if let reason = Self.skipReason(self.chat(id), hasTerminal: true) { return reason }
-        switch await terminal.paste(text, pane: pane) {
+        let agent = chat.agent
+        let outcome = await terminal.paste(text, pane: pane) { [self] in
+            await readyForEnter(message: id, pane: pane, agent: agent, terminal)
+        }
+        switch outcome {
         case .sent: return nil
         // Pasted but not submitted stays in the box: never pasted again. A text of control characters only is nothing.
         case .pastedNotSubmitted, .failed, .empty: return .couldNotBeReached
         }
+    }
+
+    /// The check before a message's Enter: the box holds it with no menu, and the chat may still be written to (a hook
+    /// may have come since the paste: it ended or waits for you).
+    private func readyForEnter(message id: String, pane: String, agent: AgentKind, _ terminal: any ChatTerminal) async -> Bool {
+        guard await readyForEnter(.promptBox, pane: pane, agent: agent, terminal) else { return false }
+        return Self.skipReason(chat(id), hasTerminal: true) == nil
     }
 
     /// Why a chat is skipped as it stands: ended, waiting, or not in Workdeck's tmux (or no tmux at all).
@@ -167,8 +184,9 @@ final class ControlRoomWriter {
     // MARK: Answers
 
     /// Runs `steps` in a Claude Code chat in Workdeck's tmux: the first check must hold on the screen as it is, each
-    /// check after keys or a paste waits up to `stepWait` for its screen. Stops at the first check that fails, a key or
-    /// a paste that fails, copy mode or a pane not found, and answers `false`; nothing is written after a failed check.
+    /// check after keys or a paste waits up to `stepWait` for its screen, and a paste's Enter waits for its own check
+    /// (its `PasteField`). Stops at the first check that fails, a key or a paste that fails, a paste's Enter not
+    /// pressed, copy mode or a pane not found, and answers `false`; nothing is written after a failed check.
     /// Steps that do not start with a check of a named screen (`notPermission` is not one), and a paste of a blank text
     /// (as `send` has it), are refused before anything is read or written; no steps is `false`. The chat's waiting state is not asked: the screen decides (the words
     /// after `No…` go to a chat the hooks may still say waits).
@@ -196,6 +214,7 @@ final class ControlRoomWriter {
         case unknownMode = "mode unknown"
         case keys = "keys failed"
         case paste = "paste failed"
+        case unsubmitted = "not submitted"
     }
 
     /// `nil` when every step ran.
@@ -204,7 +223,7 @@ final class ControlRoomWriter {
         guard case .expect(let first)? = steps.first else { return (0, .unchecked) }
         if case .notPermission = first { return (0, .unchecked) }
         for (index, step) in steps.enumerated() {
-            if case .paste(let text) = step, !Self.hasText(text) { return (index, .blank) }
+            if case .paste(let text, _) = step, !Self.hasText(text) { return (index, .blank) }
         }
         guard let chat = chat(sessionID), chat.agent == .claudeCode, chat.isInTmux, let pid = chat.pid,
               let terminal = terminal() else { return (0, .unreachable) }
@@ -219,9 +238,17 @@ final class ControlRoomWriter {
                 if let reason = await modeStop(pane, terminal) { return (index, reason) }
                 guard await terminal.send(keys: keys, pane: pane) else { return (index, .keys) }
                 hasWritten = true
-            case .paste(let text):
+            case .paste(let text, let field):
                 if let reason = await modeStop(pane, terminal) { return (index, reason) }
-                guard await terminal.paste(text, pane: pane) == .sent else { return (index, .paste) }
+                let agent = chat.agent
+                let outcome = await terminal.paste(text, pane: pane) { [self] in
+                    await readyForEnter(field, pane: pane, agent: agent, terminal)
+                }
+                switch outcome {
+                case .sent: break
+                case .pastedNotSubmitted: return (index, .unsubmitted)
+                case .failed, .empty: return (index, .paste)
+                }
                 hasWritten = true
             }
         }
@@ -236,19 +263,39 @@ final class ControlRoomWriter {
         }
     }
 
-    /// Whether two captures `captureGap` apart read as the same screen and it is the one expected; after keys the
-    /// screen redraws, so captures go on, each against the one before, until `budget` is spent on the uptime clock or
-    /// as many captures were made as fit in it (`budget / captureGap + 1`), whichever comes first. At least two are made.
+    /// Whether two captures `captureGap` apart read as the same screen and it is the one expected.
     private func waitFor(
         _ expectation: ScreenExpectation, pane: String, agent: AgentKind, _ terminal: any ChatTerminal, within budget: Duration
     ) async -> Bool {
+        await waitFor(pane, terminal, within: budget) { lines in
+            let screen = ChatScreen.recognize(lines, agent: agent)
+            return expectation.matches(screen) ? screen : nil
+        }
+    }
+
+    /// The check before a paste's Enter (C47): the pane is in no mode, and within `enterWait` two captures agree that
+    /// the text waits in `field` (`ChatScreen.holdingPaste`).
+    private func readyForEnter(_ field: PasteField, pane: String, agent: AgentKind, _ terminal: any ChatTerminal) async -> Bool {
+        guard await modeReason(pane, terminal) == nil else { return false }
+        return await waitFor(pane, terminal, within: Self.enterWait) { ChatScreen.holdingPaste($0, agent: agent, in: field) }
+    }
+
+    /// Whether two captures `captureGap` apart are both accepted (`accepts` gives the screen, `nil` for one that is not)
+    /// as the same screen; the screen redraws after a write, so captures go on, each against the one before, until
+    /// `budget` is spent on the uptime clock or as many captures were made as fit in it (`budget / captureGap + 1`),
+    /// whichever comes first. At least two are made; a capture that fails ends the check.
+    private func waitFor(
+        _ pane: String, _ terminal: any ChatTerminal, within budget: Duration, accepts: ([String]) -> ChatScreen?
+    ) async -> Bool {
         let deadline = uptime() + Self.seconds(budget)
         let captures = Self.captures(within: budget)
-        guard var previous = await screen(pane, agent: agent, terminal) else { return false }
+        guard let first = await terminal.capture(pane: pane) else { return false }
+        var previous = accepts(first)
         for made in 2...captures {
             await sleep(Self.captureGap)
-            guard let current = await screen(pane, agent: agent, terminal) else { return false }
-            if current == previous, expectation.matches(current) { return true }
+            guard let lines = await terminal.capture(pane: pane) else { return false }
+            let current = accepts(lines)
+            if let current, current == previous { return true }
             guard made < captures, uptime() < deadline else { return false }
             previous = current
         }
@@ -299,8 +346,8 @@ final class ControlRoomWriter {
 
     // MARK: One at a time
 
-    /// Runs `work` once every write asked for before it has ended: a message's paste and its Enter, or an answer's
-    /// keys, are never interleaved with another write.
+    /// Runs `work` once every write asked for before it has ended: a message's paste, its check and its Enter, or an
+    /// answer's keys, are never interleaved with another write.
     private func oneAtATime<T: Sendable>(_ work: @escaping @MainActor () async -> T) async -> T {
         let previous = lastWrite
         let task = Task { @MainActor in

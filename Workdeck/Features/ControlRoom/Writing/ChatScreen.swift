@@ -25,7 +25,10 @@ nonisolated enum ChatScreen: Equatable, Sendable, CustomStringConvertible, Custo
     case unknown
 
     static func recognize(_ lines: [String], agent: AgentKind) -> ChatScreen {
-        let screen = ScreenLine.parse(lines)
+        recognize(parsed: ScreenLine.parse(lines), agent: agent)
+    }
+
+    fileprivate static func recognize(parsed screen: [ScreenLine], agent: AgentKind) -> ChatScreen {
         switch agent {
         case .claudeCode: return ClaudeScreen.recognize(screen)
         case .codex: return CodexScreen.recognize(screen)
@@ -360,7 +363,7 @@ private nonisolated enum ClaudeScreen {
 
     /// A menu's highlighted option (`❯` then a number, at any indent) or footer above the prompt box: its remains while
     /// the screen is redrawn. A sent message that starts with a number reads as one too, which only fails closed.
-    private static func looksLikeMenu(_ line: ScreenLine) -> Bool {
+    static func looksLikeMenu(_ line: ScreenLine) -> Bool {
         let text = line.text.drop { $0 == " " }
         if text.first == "❯", let gap = text.dropFirst().first, gap == " " || gap == "\u{A0}",
            let next = text.dropFirst().drop(while: { $0 == " " || $0 == "\u{A0}" }).first, next.isASCII, next.isNumber {
@@ -371,7 +374,7 @@ private nonisolated enum ClaudeScreen {
 
     /// The session survey above the prompt box (`1: Bad    2: Fine   3: Good   0: Dismiss`) takes the digits typed in
     /// an empty box. Its layout is from earlier versions; 2.1.349 did not show one while it was verified.
-    private static func hasSurvey(_ lines: ArraySlice<ScreenLine>) -> Bool {
+    static func hasSurvey(_ lines: ArraySlice<ScreenLine>) -> Bool {
         lines.suffix(6).contains { line in
             let characters = line.characters
             let choices = characters.indices.filter { index in
@@ -382,7 +385,40 @@ private nonisolated enum ClaudeScreen {
         }
     }
 
+    /// The prompt box's lines, between its two rules (the screen's last two, of the same width); `nil` without them.
+    /// Unlike `prompt`, any marker and any lines under it: a box in bash mode, a list Claude Code shows under it.
+    static func boxLines(_ lines: [ScreenLine]) -> Range<Int>? {
+        guard let bottom = lines.lastIndex(where: { $0.ruleWidth != nil }),
+              let top = lines[..<bottom].lastIndex(where: { $0.ruleWidth != nil }), bottom - top >= 2,
+              lines[top].ruleWidth == lines[bottom].ruleWidth else { return nil }
+        return (top + 1)..<bottom
+    }
+
     // MARK: Questions
+
+    /// Whether the screen shows `asked`'s menu as question `index` of `count`, however its options and footer look now
+    /// (after a digit or a paste, which were not verified): the last rule, the header right under it (`Ask · …` for one
+    /// question, the tab bar with this question's tab shown for several), then the question's text; no prompt box.
+    static func showsQuestion(_ lines: [ScreenLine], index: Int, count: Int, asked: AskedQuestion) -> Bool {
+        guard !lines.contains(where: isPromptLine), let rule = lines.lastIndex(where: { $0.ruleWidth != nil }),
+              rule + 2 < lines.count else { return false }
+        let header = lines[rule + 1]
+        if count == 1 {
+            guard index == 0, header.text.hasPrefix("  Ask · ") else { return false }
+        } else {
+            guard let tabs = tabs(header), tabs.shown == index, tabs.count == count else { return false }
+        }
+        var line = rule + 2
+        while line < lines.count, lines[line].isBlank { line += 1 }
+        var question: [String] = []
+        while line < lines.count, !lines[line].isBlank, MenuOption(lines[line], indent: 2) == nil {
+            guard lines[line].indent == 2 else { return false }
+            let text = lines[line].text.dropFirst(2)
+            question.append(String(text.hasPrefix("│ ") ? text.dropFirst(2) : text))
+            line += 1
+        }
+        return !question.isEmpty && sameText(question.joined(separator: " "), asked.question)
+    }
 
     /// `AskUserQuestion`: a rule, its header (`Ask · <name>` for one question, a tab bar for several), the question,
     /// the numbered options with their descriptions under them, "Type something else" last, a several-choice question's
@@ -623,14 +659,61 @@ private nonisolated enum CodexScreen {
         return .promptEmpty
     }
 
+    /// The composer's lines: its `›` row and a draft's lines under it; `nil` without one.
+    static func composerLines(_ lines: [ScreenLine]) -> Range<Int>? {
+        guard let composer = lines.lastIndex(where: { $0.indent == 0 && isMarkerRow($0) }) else { return nil }
+        var end = composer + 1
+        while end < lines.count, !lines[end].isBlank, lines[end].indent >= 2 { end += 1 }
+        return composer..<end
+    }
+
     /// `›` at the line's indent, alone or followed by a space.
-    private static func isMarkerRow(_ line: ScreenLine) -> Bool {
+    static func isMarkerRow(_ line: ScreenLine) -> Bool {
         let at = line.indent
         return at < line.characters.count && line.characters[at] == "›"
             && (at + 1 == line.characters.count || line.characters[at + 1] == " ")
     }
 
-    private static func isMenuFooter(_ line: ScreenLine) -> Bool {
+    static func isMenuFooter(_ line: ScreenLine) -> Bool {
         line.text.hasSuffix("to cancel") || line.text.hasSuffix("to confirm") || line.text.contains("enter continue")
+    }
+}
+
+// MARK: - Before a paste's Enter
+
+nonisolated extension ChatScreen {
+    /// The screen a capture taken after a paste shows, when the pasted text waits in `field` for its Enter (C47);
+    /// `nil` when Enter must not go out. A paste can land in a menu that opened after the check before it (a working
+    /// chat may ask at any moment), and Enter would then confirm the menu's highlighted choice.
+    ///
+    /// - `promptBox`: the box (two rules for Claude Code, the `›` composer for Codex) with no menu: not one the
+    ///   recognizers know, and no line outside the box that looks like one (a highlighted numbered option, a footer
+    ///   ending `to cancel` or `to confirm`, Codex's `enter continue`), no survey above it. The box's own lines hold the
+    ///   pasted words and are not read for that. Normally `promptWithDraft`; `unknown` passes too (a text starting with
+    ///   `!` turns Claude Code's box to bash mode); a box still read as empty has not shown the paste and does not.
+    /// - `otherField`: Claude Code's question still shows (`ClaudeScreen.showsQuestion`), no longer as it first showed
+    ///   (the menu as it first showed means the digit or the paste did not take: Enter would pick option 1).
+    static func holdingPaste(_ raw: [String], agent: AgentKind, in field: PasteField) -> ChatScreen? {
+        let lines = ScreenLine.parse(raw)
+        let screen = recognize(parsed: lines, agent: agent)
+        switch field {
+        case .promptBox:
+            switch screen {
+            case .promptWithDraft, .unknown: break
+            case .promptEmpty, .question, .review, .permission: return nil
+            }
+            let box = agent == .claudeCode ? ClaudeScreen.boxLines(lines) : CodexScreen.composerLines(lines)
+            guard let box else { return nil }
+            let outside = lines[..<box.lowerBound] + lines[box.upperBound...]
+            guard !outside.contains(where: { ClaudeScreen.looksLikeMenu($0) || CodexScreen.isMenuFooter($0) }) else {
+                return nil
+            }
+            if agent == .claudeCode, ClaudeScreen.hasSurvey(lines[..<(box.lowerBound - 1)]) { return nil }
+            return screen
+        case .otherField(let index, let count, let asked):
+            guard agent == .claudeCode, screen == .unknown,
+                  ClaudeScreen.showsQuestion(lines, index: index, count: count, asked: asked) else { return nil }
+            return screen
+        }
     }
 }

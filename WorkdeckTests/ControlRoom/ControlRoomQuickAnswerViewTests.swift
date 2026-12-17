@@ -175,7 +175,8 @@ struct ControlRoomQuickAnswerViewTests {
     @Test func markingOtherOpensItsLineWithTheKeyboard() async throws {
         let terminal = FakeChatTerminal()
         let (room, item) = try await make(
-            tool: "AskUserQuestion", call: .questions([Screens.lunchAsked]), screens: [Screens.lunch, Screens.empty], terminal: terminal
+            tool: "AskUserQuestion", call: .questions([Screens.lunchAsked]),
+            screens: [Screens.lunch, Screens.lunchOtherTyped, Screens.lunchOtherTyped, Screens.empty], terminal: terminal
         )
         let key = key
         let keys = Keys()
@@ -222,6 +223,7 @@ struct ControlRoomQuickAnswerViewTests {
             await ControlRoomGridViewsTests.expectSoon("Submit did not send") { terminal.pastes == ["Pasta"] }
             #expect(terminal.keyPresses == [["3"]])
             await room.settle()
+            #expect(terminal.enters == ["%101"])
 
             // Made again (a lazy feed scrolled back, the feed shown again), the line leaves the keyboard where it is.
             window.makeFirstResponder(field)

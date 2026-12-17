@@ -376,7 +376,7 @@ final class ControlRoomController {
         let showing = showing
         track { [weak self] in
             guard let self else { return }
-            let answered = await writer.answer([.expect(.promptEmpty), .paste(text)], sessionID: sessionID)
+            let answered = await writer.answer([.expect(.promptEmpty), .paste(text, into: .promptBox)], sessionID: sessionID)
             guard self.showing == showing else { return }
             updateSent(id) { message in
                 message.result = answered ? SendResult(sent: [sessionID]) : SendResult(notSent: [(sessionID, .couldNotBeReached)])
