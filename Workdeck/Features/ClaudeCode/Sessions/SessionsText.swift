@@ -61,6 +61,8 @@ nonisolated enum SessionsText {
         }
     }
 
+    static let newChat = "new chat"
+
     static func moreSessions(_ count: Int) -> String {
         "+\(count) more"
     }

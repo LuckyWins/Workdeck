@@ -443,11 +443,10 @@ struct LimitsExpandedView: View {
                 }
             }
             if !model.state.sessions.rows.isEmpty {
-                TerminalHeader(title: "sessions", trailing: "\(model.state.sessions.totalCount)")
-                    .padding(.top, model.state.showsLimits ? 4 : 0)
                 SessionsList(state: model.state.sessions, flash: model.flash) { id in
                     model.onActivateSession?(id)
                 }
+                .padding(.top, model.state.showsLimits ? 4 : 0)
             }
         }
     }

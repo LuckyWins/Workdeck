@@ -89,23 +89,27 @@ struct SessionsList: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: TerminalSpinner.frameInterval)) { context in
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(state.rows) { row in
-                    Button {
-                        onActivate(row.id)
-                    } label: {
-                        rowView(row, at: context.date)
-                    }
-                    .buttonStyle(.plain)
-                    .pointerStyle(.link)
-                    .onHover { hovering in
-                        if hovering {
-                            hoveredID = row.id
-                        } else if hoveredID == row.id {
-                            hoveredID = nil
+                ForEach(state.groups) { group in
+                    let header = Self.groupHeader(group)
+                    TerminalHeader(title: header.title, trailing: header.count)
+                    ForEach(group.rows) { row in
+                        Button {
+                            onActivate(row.id)
+                        } label: {
+                            rowView(row, at: context.date)
                         }
+                        .buttonStyle(.plain)
+                        .pointerStyle(.link)
+                        .onHover { hovering in
+                            if hovering {
+                                hoveredID = row.id
+                            } else if hoveredID == row.id {
+                                hoveredID = nil
+                            }
+                        }
+                        .help(Self.helpText(row))
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
-                    .help("Open \(row.projectName)")
-                    .transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if state.hiddenSessionCount > 0 {
                     Text(SessionsText.moreSessions(state.hiddenSessionCount))
@@ -119,6 +123,24 @@ struct SessionsList: View {
             .animation(.snappy, value: state.rows.map(\.isFocused))
             .animation(.snappy, value: state.rows.map { [$0.actionLines, $0.turn?.lines] + $0.steps.map(\.lines) + $0.agents.map(\.actionLines) })
         }
+    }
+
+    /// A project's line: its name and how many of the shown chats are in it.
+    static func groupHeader(_ group: SessionGroup) -> (title: String, count: String) {
+        (group.id, "\(group.rows.count)")
+    }
+
+    static func showsTitle(_ row: SessionRow) -> Bool {
+        row.title != nil
+    }
+
+    /// The title, or `new chat` before the chat has one.
+    static func chatName(_ row: SessionRow) -> String {
+        row.title ?? SessionsText.newChat
+    }
+
+    static func helpText(_ row: SessionRow) -> String {
+        "Open \(row.title ?? row.projectName)"
     }
 
     private func rowView(_ row: SessionRow, at date: Date) -> some View {
@@ -140,11 +162,12 @@ struct SessionsList: View {
                     blinks: flash?.dotBlinks == true,
                     radius: 4
                 )
-                Text(row.projectName)
-                    .fontWeight(.semibold)
+                Text(Self.chatName(row))
+                    .fontWeight(Self.showsTitle(row) ? .semibold : .regular)
+                    .foregroundStyle(Self.showsTitle(row) ? AnyShapeStyle(.foreground) : AnyShapeStyle(Terminal.dim))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    // The project tells sessions apart; the action may be cut first.
+                    // The title tells chats apart; the action may be cut first.
                     .layoutPriority(1)
                 if let account = row.account {
                     Text(account)

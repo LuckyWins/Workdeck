@@ -22,6 +22,43 @@ struct SessionsPresentationTests {
         #expect(state.rows.map(\.title) == ["Fix flash", nil])
     }
 
+    private func inProject(_ id: String, _ project: String, _ status: SessionStatus) -> ClaudeSession {
+        ClaudeSession(id: id, cwd: "/work/\(project)", status: status, since: fixedNow, agents: [], lastEventAt: fixedNow)
+    }
+
+    @Test func groupsFollowTheirFirstChat() {
+        let sessions = [inProject("a", "api-server", .waiting), inProject("b", "orbit-app", .working), inProject("c", "orbit-app", .idle)]
+        let state = SessionsPresentation.viewState(sessions: sessions, now: fixedNow)
+        #expect(state.groups.map(\.id) == ["api-server", "orbit-app"])
+        #expect(state.groups[1].rows.map(\.id) == ["b", "c"])
+    }
+
+    @Test func onlyTheShownChatsAreGrouped() {
+        let sessions = ["a", "b", "c", "d", "e"].map { inProject($0, "p\($0)", .working) }
+        let state = SessionsPresentation.viewState(sessions: sessions, now: fixedNow)
+        #expect(state.groups.flatMap(\.rows).count == 3)
+        #expect(state.hiddenSessionCount == 2)
+    }
+
+    @Test func twoProjectsWithOneNameShareAGroup() {
+        let a = ClaudeSession(id: "a", cwd: "/one/orbit-app", status: .working, since: fixedNow, agents: [], lastEventAt: fixedNow)
+        let b = ClaudeSession(id: "b", cwd: "/two/orbit-app", status: .working, since: fixedNow, agents: [], lastEventAt: fixedNow)
+        let state = SessionsPresentation.viewState(sessions: [a, b], now: fixedNow)
+        #expect(state.groups.count == 1)
+        #expect(state.groups[0].rows.count == 2)
+    }
+
+    @Test func aGroupKeepsTitlesOutOfItsDescriptionAndMirror() {
+        let state = SessionsPresentation.viewState(sessions: [inProject("a", "orbit-app", .working)], now: fixedNow, titles: ["a": "Secret plan"])
+        let group = state.groups[0]
+        #expect(group.rows[0].title == "Secret plan")
+        var dumped = ""
+        dump(group, to: &dumped)
+        for text in [String(describing: group), String(reflecting: group), "\(group)", dumped] {
+            #expect(!text.contains("Secret"))
+        }
+    }
+
     @Test func levelFollowsTheMostUrgentSession() {
         #expect(SessionsPresentation.viewState(sessions: [session("a", .idle)], now: fixedNow).level == .idle)
         #expect(SessionsPresentation.viewState(sessions: [session("a", .working), session("b", .idle)], now: fixedNow).level == .working)

@@ -105,6 +105,20 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable, CustomStringCo
     }
 }
 
+/// The shown chats of one project, under one project line in the expanded notch.
+/// Titles are display-only: the description and the mirror leave them out.
+nonisolated struct SessionGroup: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomReflectable {
+    /// The project's name.
+    var id: String
+    var rows: [SessionRow]
+
+    var description: String { "SessionGroup(\(id), \(rows.count) chats)" }
+
+    var customMirror: Mirror {
+        Mirror(self, children: ["id": id, "rows": rows.count], displayStyle: .struct)
+    }
+}
+
 /// Everything the notch needs to draw the sessions part.
 nonisolated struct SessionsViewState: Equatable, Sendable {
     var rows: [SessionRow] = []
@@ -121,6 +135,19 @@ nonisolated struct SessionsViewState: Equatable, Sendable {
     var showsAgentMarks = false
 
     static let none = SessionsViewState()
+
+    /// A group per project in the order of its first chat; the chats keep their order.
+    var groups: [SessionGroup] {
+        var result: [SessionGroup] = []
+        for row in rows {
+            if let index = result.firstIndex(where: { $0.id == row.projectName }) {
+                result[index].rows.append(row)
+            } else {
+                result.append(SessionGroup(id: row.projectName, rows: [row]))
+            }
+        }
+        return result
+    }
 }
 
 nonisolated enum SessionsPresentation {
