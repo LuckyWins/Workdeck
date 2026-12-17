@@ -186,6 +186,19 @@ struct ChatTerminalRealTmuxTests {
         #expect(tmux.call(["list-buffers"])?.output.isEmpty == true)
     }
 
+    /// tmux `-N` with no server ends without reading its standard input: a message larger than the pipe's buffer is
+    /// written into a pipe nobody reads, which would raise SIGPIPE and end the app (and this test run) without
+    /// `F_SETNOSIGPIPE`.
+    @Test func aMessageToNoServerFailsWithoutEndingTheApp() async {
+        let tmux = RealTmux()
+        defer { tmux.finish() }
+        #expect(tmux.socket != WorkdeckTmux.socketName)
+        let big = String(repeating: "a long pasted log line\n", count: 20_000)
+        #expect(big.utf8.count > 400_000)
+        #expect(await tmux.terminal.paste(big, pane: "%1") == .failed)
+        #expect(!FileManager.default.fileExists(atPath: "/tmp/tmux-\(getuid())/\(tmux.socket)"))
+    }
+
     @Test func aPaneIsFoundByItsProcess() async throws {
         let tmux = RealTmux()
         defer { tmux.finish() }

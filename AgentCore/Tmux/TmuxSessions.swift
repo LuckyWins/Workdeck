@@ -73,6 +73,9 @@ nonisolated enum TmuxSessions {
         }
         if let input, let inputPipe {
             let writer = inputPipe.fileHandleForWriting
+            // tmux can end without reading it all (`-N` with no server, a call ended at `callTimeout`): the write then
+            // fails instead of raising SIGPIPE, which would end the app.
+            _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
             DispatchQueue.global().async {
                 try? writer.write(contentsOf: input)
                 try? writer.close()
