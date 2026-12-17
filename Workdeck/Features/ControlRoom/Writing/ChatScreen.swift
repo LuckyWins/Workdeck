@@ -7,13 +7,13 @@ import Foundation
 /// `recognize` reads the lines `tmux capture-pane -p -e` gives: the text with its SGR attributes, which tell a dimmed
 /// placeholder from typed text and mark the shown question's tab. Without them a placeholder reads as a draft and a
 /// question among several as unknown, so a plain capture fails closed. Verified on Claude Code 2.1.349 and Codex
-/// 0.162.1 (2026-12-17). The screen's text is used for the check only: the descriptions and mirrors leave it out, and
+/// 0.162.1 (two scratch sessions, 2026-12-17). The screen's text is used for the check only: the descriptions and mirrors leave it out, and
 /// nothing here logs or keeps it.
 nonisolated enum ChatScreen: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
-    /// The prompt box with nothing typed in it (a dimmed placeholder or suggested message counts as nothing) and no menu
-    /// open; the agent may be working.
+    /// The prompt box with nothing typed in it (a dimmed placeholder or suggested message right after the marker counts
+    /// as nothing), no menu open and the status lines seen while verifying under it; the agent may be working.
     case promptEmpty
-    /// The prompt box with text typed in it.
+    /// The prompt box with text typed in it, a pasted text's or image's chip included.
     case promptWithDraft
     /// Claude Code's `AskUserQuestion` menu as a question first shows: nothing marked, nothing typed under "Type
     /// something else", the first option highlighted.
@@ -52,7 +52,8 @@ nonisolated enum ChatScreen: Equatable, Sendable, CustomStringConvertible, Custo
 nonisolated struct QuestionMenu: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// The question's text, its wrapped lines joined with spaces.
     var question: String
-    /// The options' labels in order, without "Type something else".
+    /// The options' labels in order, without "Type something else". A label wrapped onto more lines holds its first
+    /// line only (its rest cannot be told from a description), so `shows` fails for it.
     var options: [String]
     var allowsSeveral: Bool
     /// The question shown, 0-based, of the message's `count`.
@@ -62,12 +63,8 @@ nonisolated struct QuestionMenu: Equatable, Sendable, CustomStringConvertible, C
     /// Whether this is `asked`'s menu: the same kind, question and option labels. Whitespace is left out of the
     /// comparison, since the screen wraps the text where the transcript does not.
     func shows(_ asked: AskedQuestion) -> Bool {
-        allowsSeveral == asked.allowsSeveral && options.count == asked.options.count && Self.same(question, asked.question)
-            && zip(options, asked.options).allSatisfy { Self.same($0, $1.label) }
-    }
-
-    private static func same(_ shown: String, _ asked: String) -> Bool {
-        shown.filter { !$0.isWhitespace } == asked.filter { !$0.isWhitespace }
+        allowsSeveral == asked.allowsSeveral && options.count == asked.options.count && sameText(question, asked.question)
+            && zip(options, asked.options).allSatisfy { sameText($0, $1.label) }
     }
 
     var description: String {
@@ -92,13 +89,75 @@ nonisolated struct QuestionReview: Equatable, Sendable, CustomStringConvertible,
 nonisolated struct PermissionMenu: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     var yes: Int
     /// What the "don't ask again" choice would save, as the menu shows it: a command rule (`git push *`) or a folder.
+    /// `nil`, and `always` with it, when the menu has no such choice or its wrapped text cannot be read for sure.
     var alwaysRule: String?
     var always: Int?
     /// Rejects the call; Claude Code then waits at an empty prompt box for what to do instead.
     var no: Int
+    /// The menu's lines from its title (`Bash command`, `Edit file`, `Create file`…) to its `Do you want to …?`, as
+    /// the screen shows them, for `shows(tool:command:fileName:)`: in memory only, out of the description.
+    var shown: [String] = []
+
+    /// Whether this menu asks about the call the feed knows (its tool, and a command's text or an edited file's name),
+    /// failing closed on anything else. Verified: `Bash` is titled `Bash command`, asks `Do you want to proceed?` and
+    /// shows the command between two dashed rules (a long one as a quote, `│ `), compared without whitespace; `Edit`
+    /// is `Edit file` and `Write` (a new file) `Create file`, with the file's path under the title and its name in
+    /// `Do you want to make this edit to <name>?` / `Do you want to create <name>?`. Other tools are no match.
+    func shows(tool: String, command: String?, fileName: String?) -> Bool {
+        guard shown.count >= 3, let title = shown.first, let question = shown.last else { return false }
+        switch tool {
+        case "Bash":
+            guard title == "Bash command", question == "Do you want to proceed?", let command,
+                  !command.allSatisfy(\.isWhitespace) else { return false }
+            let dashed = shown.indices.filter { !shown[$0].isEmpty && shown[$0].allSatisfy { $0 == "╌" } }
+            guard dashed.count == 2, dashed[1] - dashed[0] >= 2 else { return false }
+            let lines = shown[(dashed[0] + 1)..<dashed[1]].map { $0.hasPrefix("│ ") ? String($0.dropFirst(2)) : $0 }
+            return sameText(lines.joined(separator: " "), command)
+        case "Edit", "Write":
+            guard let fileName, !fileName.isEmpty, !fileName.contains("/") else { return false }
+            let expected = tool == "Edit" ? ("Edit file", "Do you want to make this edit to \(fileName)?")
+                                          : ("Create file", "Do you want to create \(fileName)?")
+            return title == expected.0 && question == expected.1
+                && shown[1].split(separator: "/", omittingEmptySubsequences: false).last.map(String.init) == fileName
+        default:
+            return false
+        }
+    }
 
     var description: String { "PermissionMenu(yes \(yes), always \(always.map(String.init) ?? "none"), no \(no))" }
     var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// Whether two texts are the same, whitespace aside (the screen wraps text where the transcript does not).
+private nonisolated func sameText(_ shown: String, _ known: String) -> Bool {
+    shown.filter { !$0.isWhitespace } == known.filter { !$0.isWhitespace }
+}
+
+/// A pasted text or image held in a prompt box as a chip (`[Pasted text #1 +29 lines]`, `[Image #2]`, Codex's
+/// `[Pasted Content 2389 chars]`): typed content, whatever its color.
+private nonisolated func hasChip(_ text: String) -> Bool {
+    var rest = Substring(text)
+    while let open = rest.firstIndex(of: "[") {
+        let after = rest[rest.index(after: open)...]
+        guard let close = after.firstIndex(of: "]") else { return false }
+        let inside = after[..<close]
+        if inside.hasPrefix("Pasted") || inside.hasPrefix("Image") || inside.contains("#") { return true }
+        rest = after[after.index(after: close)...]
+    }
+    return false
+}
+
+/// The columns `text` takes in the terminal when every character's width is certain (ASCII, Latin, Greek, Cyrillic,
+/// general punctuation: one each); `nil` for anything else (wide East Asian characters, emoji, combining marks).
+private nonisolated func displayColumns<Text: StringProtocol>(_ text: Text) -> Int? {
+    var columns = 0
+    for character in text {
+        guard character.unicodeScalars.count == 1, let value = character.unicodeScalars.first?.value,
+              (0x20...0x7E).contains(value) || (0xA0...0x2FF).contains(value) || (0x370...0x52F).contains(value)
+                || (0x2010...0x205E).contains(value) else { return nil }
+        columns += 1
+    }
+    return columns
 }
 
 // MARK: - The captured lines
@@ -275,15 +334,33 @@ private nonisolated enum ClaudeScreen {
               box.dropFirst().allSatisfy({ $0.isBlank || $0.text.hasPrefix("  ") }) else { return .unknown }
         let above = lines[..<top]
         guard !above.contains(where: looksLikeMenu), !hasSurvey(above) else { return .unknown }
-        if box.count > 1 { return .promptWithDraft }
-        let typed = zip(first.characters, first.styles).dropFirst(2).filter { $0.0 != " " }
-        return typed.allSatisfy { $0.1.dim } ? .promptEmpty : .promptWithDraft
+        let content = Array(zip(first.characters, first.styles).dropFirst(2))
+        if box.count > 1 || hasChip(String(content.map { $0.0 })) || content.contains(where: { $0.0 != " " && !$0.1.dim }) {
+            return .promptWithDraft
+        }
+        // Nothing typed, as verified: nothing after the marker, or the dimmed placeholder or suggestion right after it;
+        // and the mode line last under the box (the status lines above it are the user's own), no vim mode.
+        let status = lines[(bottom + 1)...]
+        guard content.first?.0 != " ", let mode = status.last?.text, mode.hasPrefix("  "),
+              modeLines.contains(where: { mode.dropFirst(2).hasPrefix($0) }),
+              !status.contains(where: { line in vimModes.contains { line.text.contains($0) } }) else { return .unknown }
+        return .promptEmpty
     }
 
-    /// A menu's highlighted option or footer above the prompt box: its remains while the screen is redrawn.
+    /// The mode line's beginnings seen under the prompt box (more may follow: `· esc to interrupt`, `· ← for agents`).
+    private static let modeLines = ["⏸ manual mode on", "⏵⏵ auto mode on", "⏵⏵ accept edits on", "⏸ plan mode on"]
+    /// Vim mode's markers (not seen while verifying; what a paste does there is not known).
+    private static let vimModes = ["-- NORMAL --", "-- INSERT --", "-- VISUAL"]
+
+    /// A menu's highlighted option (`❯` then a number, at any indent) or footer above the prompt box: its remains while
+    /// the screen is redrawn. A sent message that starts with a number reads as one too, which only fails closed.
     private static func looksLikeMenu(_ line: ScreenLine) -> Bool {
-        if let option = MenuOption(line, indent: 1) ?? MenuOption(line, indent: 2), option.highlighted { return true }
-        return line.text.hasSuffix("esc to cancel")
+        let text = line.text.drop { $0 == " " }
+        if text.first == "❯", let gap = text.dropFirst().first, gap == " " || gap == "\u{A0}",
+           let next = text.dropFirst().drop(while: { $0 == " " || $0 == "\u{A0}" }).first, next.isASCII, next.isNumber {
+            return true
+        }
+        return text.hasSuffix("to cancel") || text.hasSuffix("to confirm")
     }
 
     /// The session survey above the prompt box (`1: Bad    2: Fine   3: Good   0: Dismiss`) takes the digits typed in
@@ -440,37 +517,52 @@ private nonisolated enum ClaudeScreen {
               let rule = lines[..<ask].lastIndex(where: { $0.ruleWidth != nil }), let width = lines[rule].ruleWidth,
               lines[rule + 1].indent == 1 else { return .unknown }
         var options: [MenuOption] = []
-        var pieces: [[(text: String, length: Int)]] = []
+        // Each choice's lines: the text and the columns before it (`   2. `, or the six of a wrapped line).
+        var pieces: [[(text: String, prefix: Int)]] = []
         var line = ask + 1
         while line < footer, !lines[line].isBlank {
             let row = lines[line]
             if let option = MenuOption(row, indent: 1) {
                 options.append(option)
-                pieces.append([(option.label, row.characters.count)])
+                pieces.append([(option.label, row.characters.count - option.label.count)])
             } else if !options.isEmpty, row.indent == 6 {
-                pieces[pieces.count - 1].append((String(row.text.dropFirst(6)), row.characters.count))
+                pieces[pieces.count - 1].append((String(row.text.dropFirst(6)), 6))
             } else {
                 return .unknown
             }
             line += 1
         }
         guard lines[line..<footer].allSatisfy(\.isBlank), options.count >= 2, MenuOption.inOrder(options) else { return .unknown }
-        let labels = pieces.map { joined($0, width: width) }
+        // Good enough to check how each choice begins; the rule is read with `readWrapped`.
+        let labels = pieces.map { $0.map(\.text).joined(separator: " ") }
         guard labels.first == "Yes", labels.last == "No", labels.dropFirst().dropLast().allSatisfy({ $0.hasPrefix("Yes, ") })
         else { return .unknown }
-        let rules = labels.indices.dropFirst().dropLast().compactMap { index in alwaysRule(labels[index]).map { (index + 1, $0) } }
-        // Two "don't ask again" choices: neither is offered.
-        let always = rules.count == 1 ? rules[0] : nil
-        return .permission(PermissionMenu(yes: 1, alwaysRule: always?.1, always: always?.0, no: labels.count))
+        let candidates = labels.indices.dropFirst().dropLast().filter { alwaysRule(labels[$0]) != nil }
+        // Two "don't ask again" choices, or one whose wrapped text is uncertain: no choice is offered.
+        let always = candidates.count == 1 ? candidates[0] : nil
+        let saved = always.flatMap { readWrapped(pieces[$0], width: width) }.flatMap(alwaysRule)
+        let shown = lines[(rule + 1)...ask].map { String($0.text.dropFirst($0.text.hasPrefix(" ") ? 1 : 0)) }
+        return .permission(PermissionMenu(yes: 1, alwaysRule: saved, always: saved == nil ? nil : always.map { $0 + 1 },
+                                          no: labels.count, shown: shown))
     }
 
-    /// A choice's lines as one text: a line that filled the menu's width (one column short of the pane's) was cut
-    /// mid-word, any other at a space.
-    private static func joined(_ pieces: [(text: String, length: Int)], width: Int) -> String {
-        var text = ""
-        for (index, piece) in pieces.enumerated() {
-            if index > 0, pieces[index - 1].length < width - 1 { text += " " }
-            text += piece.text
+    /// A choice's lines as one text, or `nil` when where a line broke cannot be told for sure. Claude Code wraps a
+    /// menu's text one column short of the pane and cuts a word only when it is longer than the text's width (the
+    /// pane less seven columns): a line ending short of that broke at a space; a full one broke at a space too when
+    /// the words on either side fit that width together; otherwise it is either, so `nil`.
+    private static func readWrapped(_ pieces: [(text: String, prefix: Int)], width: Int) -> String? {
+        let full = width - 1
+        let columns = full - 6
+        var text = pieces[0].text
+        for index in pieces.indices.dropFirst() {
+            let previous = pieces[index - 1]
+            guard let used = displayColumns(previous.text).map({ $0 + previous.prefix }) else { return nil }
+            let next = pieces[index].text
+            if used >= full {
+                guard let end = displayColumns(String(previous.text.reversed().prefix { $0 != " " })),
+                      let start = displayColumns(next.prefix { $0 != " " }), end + start <= columns else { return nil }
+            }
+            text += " " + next
         }
         return text
     }
@@ -494,26 +586,45 @@ private nonisolated enum ClaudeScreen {
 
 // MARK: - Codex
 
-/// Codex 0.162.1's composer: a blank line, `›` (bold, not dimmed: a sent message's `›` in the transcript is dimmed)
-/// with the text or a dimmed placeholder, a draft's wrapped lines indented by two, a blank line, then one or two status
-/// lines at the bottom. Codex draws its selection menus with `›` too (`› 1. Trust and continue`).
+/// Codex 0.162.1's composer: a blank line, `›` (bold; a sent message's `›` in the transcript is dimmed, a menu's
+/// highlighted row inverse) with the text or a dimmed placeholder, a draft's wrapped lines indented by two, a blank
+/// line, then one or two status lines at the bottom, the last `? for shortcuts` while the composer is empty (idle or
+/// working). Codex draws its selection menus with `›` too (`› 1. Trust and continue`, `enter continue · esc skip`).
 private nonisolated enum CodexScreen {
     static func recognize(_ lines: [ScreenLine]) -> ChatScreen {
-        guard let composer = lines.lastIndex(where: { $0.characters.first == "›" && ($0.characters.count == 1 || $0.characters[1] == " ") }),
-              composer > 0, lines[composer - 1].isBlank, !lines[composer].styles[0].dim else { return .unknown }
+        guard let composer = lines.lastIndex(where: { $0.indent == 0 && isMarkerRow($0) }), composer > 0,
+              lines[composer - 1].isBlank, !lines[composer].styles[0].dim, !lines[composer].styles[0].inverse,
+              // Another `›` row that is no sent message (a menu or a popup), or a menu's footer.
+              !lines[..<composer].contains(where: { isMarkerRow($0) && !$0.styles[$0.indent].dim }),
+              !lines.contains(where: isMenuFooter) else { return .unknown }
         var end = composer + 1
         while end < lines.count, !lines[end].isBlank, lines[end].indent >= 2 { end += 1 }
+        // One blank line, then the status lines together at the bottom.
         guard end < lines.count, lines[end].isBlank else { return .unknown }
         let status = lines[(end + 1)...]
-        let shown = status.filter { !$0.isBlank }
-        guard status.count <= 3, (1...2).contains(shown.count),
-              shown.allSatisfy({ $0.indent >= 2 && !$0.text.contains("›") }) else { return .unknown }
+        guard (1...2).contains(status.count), status.allSatisfy({ !$0.isBlank && $0.indent >= 2 && !$0.text.contains("›") })
+        else { return .unknown }
         let line = lines[composer]
-        let typed = Array(zip(line.characters, line.styles).dropFirst(2))
-        let text = String(typed.map { $0.0 })
+        let content = Array(zip(line.characters, line.styles).dropFirst(2))
+        let text = String(content.map { $0.0 })
         let number = text.prefix { $0.isASCII && $0.isNumber }
         if !number.isEmpty, text.dropFirst(number.count).hasPrefix(". ") { return .unknown }
-        if end > composer + 1 { return .promptWithDraft }
-        return typed.filter { $0.0 != " " }.allSatisfy { $0.1.dim } ? .promptEmpty : .promptWithDraft
+        if end > composer + 1 || hasChip(text) || content.contains(where: { $0.0 != " " && !$0.1.dim }) {
+            return .promptWithDraft
+        }
+        // Nothing typed, as verified: nothing after the marker or the dimmed placeholder right after it, and the hint.
+        guard content.first?.0 != " ", status.last?.text.hasPrefix("  ? for shortcuts") == true else { return .unknown }
+        return .promptEmpty
+    }
+
+    /// `›` at the line's indent, alone or followed by a space.
+    private static func isMarkerRow(_ line: ScreenLine) -> Bool {
+        let at = line.indent
+        return at < line.characters.count && line.characters[at] == "›"
+            && (at + 1 == line.characters.count || line.characters[at + 1] == " ")
+    }
+
+    private static func isMenuFooter(_ line: ScreenLine) -> Bool {
+        line.text.hasSuffix("to cancel") || line.text.hasSuffix("to confirm") || line.text.contains("enter continue")
     }
 }

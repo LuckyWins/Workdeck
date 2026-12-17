@@ -51,6 +51,46 @@ import Foundation
         let working = claudePrompt(["❯" + nbsp], above: history + ["\u{1B}[38;5;174m· Pondering…\u{1B}[39m"],
                                    footer: ["  5h 12%", "  ⏸ manual mode on · esc to interrupt"])
         #expect(claude(working) == .promptEmpty)
+        // Every mode line seen; without a status line too.
+        for mode in ["  ⏵⏵ auto mode on (shift+tab to cycle)", "  ⏵⏵ accept edits on (shift+tab to cycle)",
+                     "  ⏸ plan mode on (shift+tab to cycle)", "  ⏸ manual mode on · ← for agents"] {
+            #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  5h 12%", mode])) == .promptEmpty)
+            #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode])) == .promptEmpty)
+        }
+    }
+
+    @Test func onlyTheVerifiedEmptyBoxIsEmpty() {
+        // Dimmed text not right after the marker.
+        #expect(claude(claudePrompt(["❯" + nbsp + " " + dim("Try \"fix the flaky test\"")])) == .unknown)
+        // A mode line not seen while verifying, vim mode, or no mode line at all.
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  5h 12%", "  -- NORMAL --"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  -- INSERT --", "  ⏸ manual mode on"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  5h 12%", "  ⏵⏵ bypass permissions on"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  Press Ctrl-C again to exit"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: [])) == .unknown)
+        // A draft stays a draft whatever the lines under the box (a paste hint takes the mode line's place).
+        #expect(claude(claudePrompt(["❯" + nbsp + "half a thought"], footer: ["  5h 12%", "  paste again to expand"])) == .promptWithDraft)
+    }
+
+    @Test func aChipAloneIsADraft() {
+        // Claude Code draws a collapsed paste or an image as a chip, in the text's color; a dimmed one is typed too.
+        for chip in ["[Pasted text #1 +29 lines]", "[Image #2]"] {
+            #expect(claude(claudePrompt(["❯" + nbsp + chip], footer: ["  5h 12%", "  paste again to expand"])) == .promptWithDraft)
+            #expect(claude(claudePrompt(["❯" + nbsp + dim(chip)])) == .promptWithDraft)
+        }
+        // Codex draws its chips in cyan.
+        for chip in ["[Pasted Content 2389 chars]", "[Image #1]"] {
+            #expect(codex(codexScreen(composer: "\u{1B}[1m›\u{1B}[0m \u{1B}[38;5;6m\(chip)\u{1B}[39m", footer: codexDraftFooter)) == .promptWithDraft)
+            #expect(codex(codexScreen(composer: "\u{1B}[1m›\u{1B}[0m " + dim(chip))) == .promptWithDraft)
+        }
+    }
+
+    @Test func aMenusRemainsAboveTheBoxMakeItUnknown() {
+        // Highlighted options at any indent, `/model`'s two spaces after the number, footers.
+        for remains in ["  ❯ 5.  Haiku 5.5 ✔            Fastest", "❯ 1. Yes", "   ❯ 2. No", " ❯ 3. No", "❯" + nbsp + "4. Other",
+                        "  ↑/↓ to navigate · enter to save · esc to cancel", " enter to confirm"] {
+            #expect(claude(claudePrompt(["❯" + nbsp], above: history + [remains])) == .unknown)
+        }
     }
 
     @Test func aDraftIsNotEmpty() {
@@ -77,6 +117,18 @@ import Foundation
     private let bashDetail = [" \u{1B}[38;5;248mBuild the app\u{1B}[39m", "", "\u{1B}[38;5;239m" + String(repeating: "╌", count: 60),
                               " \u{1B}[39mnpm run build", "\u{1B}[38;5;239m" + String(repeating: "╌", count: 60)]
 
+    /// A recognized permission's numbers and rule, without the lines it keeps for `shows`.
+    private func numbers(_ screen: ChatScreen) -> PermissionMenu? {
+        guard case .permission(var menu) = screen else { return nil }
+        menu.shown = []
+        return menu
+    }
+
+    private func bashMenu(_ always: [String]) -> [String] {
+        permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?",
+                   options: [" ❯ 1. Yes"] + always + ["   3. Yes, and switch to auto mode · auto mode handles these prompts for you", "   4. No"])
+    }
+
     @Test func aBashPermissionShowsItsAlwaysRule() throws {
         let menu = permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?", options: [
             " \u{1B}[38;5;153m❯ \u{1B}[38;5;248m1. \u{1B}[38;5;153mYes\u{1B}[39m",
@@ -84,23 +136,42 @@ import Foundation
             "   \u{1B}[38;5;248m3. \u{1B}[39mYes, and switch to auto mode \u{1B}[38;5;248m· auto mode handles these prompts for you\u{1B}[39m",
             "\u{1B}[38;5;248m   4. \u{1B}[39mNo",
         ])
-        #expect(claude(menu) == .permission(PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 4)))
+        #expect(numbers(claude(menu)) == PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 4))
 
         // The highlight may be anywhere: a digit picks its option wherever it is.
         let onNo = permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?", options: [
             "   1. Yes", "   2. Yes, and don't ask again for: npm run build *", " ❯ 3. No",
         ], footer: " ctrl+x r to report unwanted prompt · esc to cancel")
-        #expect(claude(onNo) == .permission(PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 3)))
+        #expect(numbers(claude(onNo)) == PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 3))
 
-        // A folder access rule, its path cut where the menu's width ends (a column short of the pane's).
-        let first = "   2. Yes, and always allow access to /Users/someone/projec"
-        try #require(first.count == 59)
-        let access = permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?", options: [
-            " ❯ 1. Yes", first, "      ts/garden-planner from this project",
-            "   3. Yes, and switch to auto mode · auto mode handles these prompts for you", "   4. No",
-        ])
-        #expect(claude(access) == .permission(PermissionMenu(yes: 1, alwaysRule: "/Users/someone/projects/garden-planner",
-                                                             always: 2, no: 4)))
+        // A folder access rule on one line.
+        let access = bashMenu(["   2. Yes, and always allow access to /srv/garden from this project"])
+        #expect(numbers(claude(access)) == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, no: 4))
+    }
+
+    @Test func aWrappedRuleIsReadOnlyWhenTheWrapIsCertain() throws {
+        // The menu's text ends a column short of the pane (59 of 60) and spans 53 columns after `   2. `.
+        // A line ending short of that broke at a space.
+        let short = "   2. Yes, and always allow access to /srv/garden from"
+        try #require(short.count < 59)
+        #expect(numbers(claude(bashMenu([short, "      this project"])))
+                == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, no: 4))
+        // A full line whose last word and the next line's first fit the width together broke at a space too.
+        let full = "   2. Yes, and always allow access to /srv/garden from this"
+        try #require(full.count == 59)
+        #expect(numbers(claude(bashMenu([full, "      project"])))
+                == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, no: 4))
+        // A long path cut at the edge could be a cut word or two words: no rule, no choice offered.
+        let cut = "   2. Yes, and always allow access to /Users/someone/projec"
+        try #require(cut.count == 59)
+        let long = bashMenu([cut, "      ts/a-very-long-folder-name-for-the-garden-planner from", "      this project"])
+        #expect(numbers(claude(long)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
+        // Characters whose width is not certain (wide East Asian ones) on a wrapped line: no rule either.
+        let wide = bashMenu(["   2. Yes, and don’t ask again for: echo 花園の計画 and then", "      some more *"])
+        #expect(numbers(claude(wide)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
+        // On one line nothing is joined: the rule is read as it is.
+        let oneLine = bashMenu(["   2. Yes, and don’t ask again for: echo 花園 *"])
+        #expect(numbers(claude(oneLine)) == PermissionMenu(yes: 1, alwaysRule: "echo 花園 *", always: 2, no: 4))
     }
 
     @Test func anEditPermissionWithoutAlwaysHasNone() {
@@ -111,11 +182,65 @@ import Foundation
             "      common file commands) for this session (shift+tab)",
             "   3. No",
         ])
-        #expect(claude(edit) == .permission(PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 3)))
+        #expect(numbers(claude(edit)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 3))
 
         let create = permission(title: "Create file", detail: [" notes.md", "", dashes(), "  1 hello", dashes()],
                                 question: "Do you want to create notes.md?", options: [" ❯ 1. Yes", "   2. No"])
-        #expect(claude(create) == .permission(PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2)))
+        #expect(numbers(claude(create)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2))
+    }
+
+    @Test func aPermissionShowsItsCall() throws {
+        let bash = claude(bashMenu(["   2. Yes, and don’t ask again for: npm run build *"]))
+        guard case .permission(let menu) = bash else { Issue.record("not a permission: \(bash)"); return }
+        #expect(menu.shows(tool: "Bash", command: "npm run build", fileName: nil))
+        #expect(!menu.shows(tool: "Bash", command: "npm run test", fileName: nil))
+        #expect(!menu.shows(tool: "Bash", command: nil, fileName: nil))
+        #expect(!menu.shows(tool: "Edit", command: nil, fileName: "npm run build"))
+        #expect(!menu.shows(tool: "WebFetch", command: "npm run build", fileName: nil))
+
+        // A long command is drawn as a quote, wrapped.
+        let quoted = claude(permission(title: "Bash command", detail: [
+            " Make the folder", "", dashes(),
+            " " + dim("│ ") + "mkdir -p \"/Users/someone/garden/a-long-folder-na",
+            " " + dim("│ ") + "me/inside\" && pwd", dashes(),
+        ], question: "Do you want to proceed?", options: [" ❯ 1. Yes", "   2. No"]))
+        guard case .permission(let long) = quoted else { Issue.record("not a permission: \(quoted)"); return }
+        #expect(long.shows(tool: "Bash", command: "mkdir -p \"/Users/someone/garden/a-long-folder-name/inside\" && pwd", fileName: nil))
+        #expect(!long.shows(tool: "Bash", command: "mkdir -p \"/Users/someone/garden\" && pwd", fileName: nil))
+
+        // Two edits of different files never match each other's call; the path under the title ends in the name.
+        func edit(_ path: String, _ name: String) -> PermissionMenu? {
+            let screen = claude(permission(title: "Edit file", detail: [" " + gray(path), "", dashes(), "  3 -old", "  3 +new", dashes()],
+                                           question: "Do you want to make this edit to " + bold(name) + "?",
+                                           options: [" ❯ 1. Yes", "   2. No"]))
+            guard case .permission(let menu) = screen else { return nil }
+            return menu
+        }
+        let notes = try #require(edit("docs/notes.md", "notes.md"))
+        let readme = try #require(edit("README.md", "README.md"))
+        #expect(notes.shows(tool: "Edit", command: nil, fileName: "notes.md"))
+        #expect(!notes.shows(tool: "Edit", command: nil, fileName: "README.md"))
+        #expect(readme.shows(tool: "Edit", command: nil, fileName: "README.md"))
+        #expect(!readme.shows(tool: "Edit", command: nil, fileName: "notes.md"))
+        #expect(!notes.shows(tool: "Write", command: nil, fileName: "notes.md"))
+        #expect(!notes.shows(tool: "Edit", command: nil, fileName: nil))
+        #expect(!notes.shows(tool: "Bash", command: "notes.md", fileName: nil))
+        // A path whose name differs from the question's.
+        let mixed = try #require(edit("docs/other.md", "notes.md"))
+        #expect(!mixed.shows(tool: "Edit", command: nil, fileName: "notes.md"))
+        let asksAnother = try #require(edit("docs/notes.md", "other.md"))
+        #expect(!asksAnother.shows(tool: "Edit", command: nil, fileName: "notes.md"))
+
+        let create = claude(permission(title: "Create file", detail: [" sub/inner.txt", "", dashes(), "  1 hi", dashes()],
+                                       question: "Do you want to create " + bold("inner.txt") + "?",
+                                       options: [" ❯ 1. Yes", "   2. No"]))
+        guard case .permission(let created) = create else { Issue.record("not a permission: \(create)"); return }
+        #expect(created.shows(tool: "Write", command: nil, fileName: "inner.txt"))
+        #expect(!created.shows(tool: "Edit", command: nil, fileName: "inner.txt"))
+        #expect(!created.shows(tool: "Write", command: nil, fileName: "outer.txt"))
+
+        // A menu built without its screen lines matches nothing.
+        #expect(!PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2).shows(tool: "Bash", command: "ls", fileName: nil))
     }
 
     // MARK: Questions
@@ -169,6 +294,26 @@ import Foundation
         let fewer = AskedQuestion(header: "Lunch", question: asked.question, options: [AskedOption(label: "Noodles", detail: nil)],
                                   allowsSeveral: false)
         #expect(!menu.shows(fewer))
+    }
+
+    @Test func aWrappedLabelIsReadInPartAndShowsNothing() {
+        // The rest of a wrapped label sits where a description does: only its first line is read.
+        let screen = question(header: single("Lunch"), lines: ["  Where should we eat today?"], options: [
+            "  ❯ 1. The noodle bar on the corner that opens early and closes very",
+            "       late",
+            "       Quick and warm.",
+            "    2. Salad",
+            "    3. Type something else",
+        ])
+        let menu = QuestionMenu(question: "Where should we eat today?",
+                                options: ["The noodle bar on the corner that opens early and closes very", "Salad"],
+                                allowsSeveral: false, index: 0, count: 1)
+        #expect(claude(screen) == .question(menu))
+        let asked = AskedQuestion(header: "Lunch", question: "Where should we eat today?", options: [
+            AskedOption(label: "The noodle bar on the corner that opens early and closes very late", detail: "Quick and warm."),
+            AskedOption(label: "Salad", detail: nil),
+        ], allowsSeveral: false)
+        #expect(!menu.shows(asked))
     }
 
     private let toppings = [
@@ -368,12 +513,41 @@ import Foundation
         #expect(codex(hidden) == .unknown)
     }
 
+    /// While something is typed the hint gives way to the warnings.
+    private let codexDraftFooter = ["  model-x high · ~/code/garden", "    ⚠ 3 warnings · f2 to view"]
+
+    @Test func codexScreensThatAreNoEmptyComposer() {
+        let empty = "\u{1B}[1m›\u{1B}[0m " + dim("Explain this codebase")
+        // A draft whose first lines are empty: a blank line between the status lines.
+        #expect(codex(codexScreen(composer: "\u{1B}[1m›\u{1B}[0m", footer: ["  hello", "", "  model-x high · ~/code/garden"])) == .unknown)
+        #expect(codex(codexScreen(composer: "\u{1B}[1m›\u{1B}[0m",
+                                  footer: ["  hello", "", "  model-x high · ~/code/garden", "  ? for shortcuts"])) == .unknown)
+        #expect(codex(codexScreen(composer: "\u{1B}[1m›\u{1B}[0m", footer: ["  hello", "", "  ? for shortcuts"])) == .unknown)
+        // No `? for shortcuts` under an empty-looking composer.
+        #expect(codex(codexScreen(composer: empty, footer: codexDraftFooter)) == .unknown)
+        // Dimmed text not right after the marker.
+        #expect(codex(codexScreen(composer: "\u{1B}[1m›\u{1B}[0m  " + dim("Explain this codebase"))) == .unknown)
+        // A plain capture: the sent messages' `›` cannot be told from a menu's; alone, the placeholder reads as typed.
+        let plain = ["› Rename the helper", "", "• Renamed it.", "", "› Explain this codebase", "",
+                     "  model-x high · ~/code/garden", "  ? for shortcuts"]
+        #expect(codex(plain) == .unknown)
+        #expect(codex(["", "› Explain this codebase", "", "  model-x high · ~/code/garden", "  ? for shortcuts"]) == .promptWithDraft)
+        // A menu's highlighted row (inverse), or a `›` row that is no sent message above the composer, or a menu's footer.
+        #expect(codex(codexScreen(composer: "\u{1B}[1;7m›\u{1B}[0m " + dim("Yes, proceed"))) == .unknown)
+        let rowAbove = codexScreen(composer: empty, above: ["\u{1B}[1;2m› \u{1B}[0mRename the helper", "",
+                                                            "\u{1B}[1m›\u{1B}[0m Allow this command", ""])
+        #expect(codex(rowAbove) == .unknown)
+        let footerAbove = codexScreen(composer: empty, above: ["\u{1B}[1;2m› \u{1B}[0mRename the helper", "",
+                                                               "  enter to confirm · esc to cancel", ""])
+        #expect(codex(footerAbove) == .unknown)
+    }
+
     // MARK: Privacy
 
     @Test func descriptionsCarryNoScreenText() {
         let secret = "zebra-secret"
         let menu = QuestionMenu(question: secret, options: [secret, secret], allowsSeveral: true, index: 1, count: 2)
-        let permission = PermissionMenu(yes: 1, alwaysRule: secret, always: 2, no: 3)
+        let permission = PermissionMenu(yes: 1, alwaysRule: secret, always: 2, no: 3, shown: ["Bash command", secret, "Do you want to proceed?"])
         let review = QuestionReview(count: 2, unanswered: 0)
         let values: [Any] = [menu, permission, review, ChatScreen.question(menu), ChatScreen.permission(permission),
                              ChatScreen.review(review), ChatScreen.promptEmpty]
