@@ -169,8 +169,8 @@ final class ControlRoomWriter {
     /// Runs `steps` in a Claude Code chat in Workdeck's tmux: the first check must hold on the screen as it is, each
     /// check after keys or a paste waits up to `stepWait` for its screen. Stops at the first check that fails, a key or
     /// a paste that fails, copy mode or a pane not found, and answers `false`; nothing is written after a failed check.
-    /// Steps that do not start with a check, and a paste of a blank text (as `send` has it), are refused before anything
-    /// is read or written; no steps is `false`. The chat's waiting state is not asked: the screen decides (the words
+    /// Steps that do not start with a check of a named screen (`notPermission` is not one), and a paste of a blank text
+    /// (as `send` has it), are refused before anything is read or written; no steps is `false`. The chat's waiting state is not asked: the screen decides (the words
     /// after `No…` go to a chat the hooks may still say waits).
     func answer(_ steps: [ChatStep], sessionID: String) async -> Bool {
         guard !steps.isEmpty else { return false }
@@ -200,7 +200,9 @@ final class ControlRoomWriter {
 
     /// `nil` when every step ran.
     private func run(_ steps: [ChatStep], sessionID: String) async -> (step: Int, reason: AnswerStop)? {
-        guard case .expect? = steps.first else { return (0, .unchecked) }
+        // The first check must name the screen it expects: "anything but this menu" holds almost anywhere.
+        guard case .expect(let first)? = steps.first else { return (0, .unchecked) }
+        if case .notPermission = first { return (0, .unchecked) }
         for (index, step) in steps.enumerated() {
             if case .paste(let text) = step, !Self.hasText(text) { return (index, .blank) }
         }

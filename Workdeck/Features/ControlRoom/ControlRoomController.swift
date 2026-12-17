@@ -540,6 +540,8 @@ final class ControlRoomController {
                 // Claude Code writes nothing for it until the call ends, and nothing at all after No.
                 answeredPermissions[key] = AnsweredPermission(menu: menu, choice: choice)
                 quickAnswers[key] = nil
+                // Its screen lines are not kept while the call runs (spec §7); it is not read again.
+                permissionReads[key] = nil
                 // The field takes the words in the feed it was answered from, when that is still shown and is
                 // Everyone or the chat's own.
                 if choice == .no, composerFeed == feed, feed == .everyone || feed == .chat(key.sessionID) {

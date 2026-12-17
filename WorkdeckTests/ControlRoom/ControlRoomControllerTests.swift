@@ -2347,6 +2347,13 @@ struct ControlRoomControllerTests {
         #expect(controller.quickAnswerOffer(for: item) == .none)
         // It keeps the digits and the rule its capsules draw, not the menu's screen lines (spec §7).
         #expect(controller.answeredPermission(for: waitingKey)?.menu.shown.isEmpty == true)
+        // Nor is the menu read kept while the call runs, nor read again as the feed moves on.
+        #expect(controller.permissionReads[waitingKey] == nil)
+        let read = captures(terminal)
+        controller.receive([event(.subagentStop, 40, session: "w") { $0.agentID = "a1" }], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.items.contains(item))
+        #expect(controller.permissionReads[waitingKey] == nil && captures(terminal) == read)
         #expect(controller.answeredPermission(for: waitingKey)?.menu.alwaysRule == "npm run build *")
 
         // A menu without a "don't ask again" choice, as the screen shows it: no capsule 2, and Always cannot be marked.

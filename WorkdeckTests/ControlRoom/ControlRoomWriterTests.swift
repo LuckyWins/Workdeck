@@ -400,6 +400,15 @@ struct ControlRoomWriterTests {
         #expect(log.lines == ["answer: stopped at step 3 of 3: blank text"])
     }
 
+    @Test func anAnswerMustStartWithTheScreenItExpects() async {
+        // "Anything but this menu" holds on most screens: it can never be the check keys go out after.
+        place("anywhere", pid: 117, waiting: true, screens: [Screens.empty])
+        let menu = PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2)
+        #expect(await !writer.answer([.expect(.notPermission(menu)), .keys(["1"])], sessionID: "anywhere"))
+        #expect(terminal.calls.isEmpty)
+        #expect(log.lines == ["answer: stopped at step 1 of 2: no check first"])
+    }
+
     @Test func quickAnswersAreForClaudeCodeChatsInTmux() async {
         let steps: [ChatStep] = [.expect(.promptEmpty), .paste("Go on")]
         place("codex", pid: 81, agent: .codex, screens: [Screens.codexEmpty])
