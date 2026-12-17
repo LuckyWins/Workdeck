@@ -168,6 +168,10 @@ While Control Room is open, a chat in Workdeck's tmux opens in the grid instead 
   as in Terminal, copied with ⌘C: drags are not sent to tmux. If SwiftTerm cannot send the wheel while keeping drags, a
   plain drag goes to tmux (which copies on release into the clipboard, OSC 52) and ⌥-drag is the pane's own selection;
   the plan says which.
+- **A plain click (changed after implementation, user, 2026-12-17)** goes to tmux once it is over, when the chat asks
+  for the mouse, so an agent's menu (Claude Code's questions) takes clicks as in a terminal: the pane handles it first,
+  then SwiftTerm sends its press and release at the click's cell. A drag, a click that leaves a selection (a double
+  click's second click; its first is a plain click) and a click with ⌘, ⌥, ⇧ or ⌃ stay the pane's.
 - The pane takes the size it is drawn at; tmux's `window-size latest` gives the session the size of the client typed in
   last. A chat also open in a Terminal tab shows cut or with empty edges there until typed in again: accepted (the user:
   that is a rare case).

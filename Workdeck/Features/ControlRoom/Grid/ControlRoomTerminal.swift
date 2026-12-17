@@ -150,9 +150,9 @@ nonisolated struct ControlRoomScreenFreeze {
 /// One pane's terminal: a SwiftTerm `TerminalView` that runs the pane's tmux client in its own `LocalProcess` (the
 /// pattern SwiftTerm documents for a host that handles the bytes), with the pane's font and colors, Option as Meta, and
 /// clicks and drags that stay in the pane (mouse reporting off while any button is held) while the wheel still goes to
-/// tmux. The client's output is drawn up to its ending (`ControlRoomScreenFreeze`), so an ended or detached client
-/// leaves the chat's last screen. What it shows lives in SwiftTerm's buffer only while the view does: never logged,
-/// stored or copied elsewhere.
+/// tmux, and so does a plain click once it is over (`clickThrough`). The client's output is drawn up to its ending
+/// (`ControlRoomScreenFreeze`), so an ended or detached client leaves the chat's last screen. What it shows lives in
+/// SwiftTerm's buffer only while the view does: never logged, stored or copied elsewhere.
 final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// SF Mono 11.5 pt, as artboard 0 draws a pane.
     static let paneFont = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
@@ -195,6 +195,8 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     private var appliedDark: Bool?
     /// The mouse buttons held down in the pane (`button(of:)`): tmux hears none while any is.
     private var heldButtons: Set<Int> = []
+    /// The left press of the gesture under way, which goes on to tmux if the gesture ends as a plain click.
+    private var leftPress: NSEvent?
 
     init() {
         let events = ClientEvents()
@@ -278,6 +280,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         super.viewDidMoveToWindow()
         // A release that never came (a modal session mid-drag) leaves no button held.
         heldButtons = []
+        leftPress = nil
         if !allowMouseReporting {
             allowMouseReporting = true
         }
@@ -311,15 +314,20 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     // menu, and neither a right nor a middle click reaches tmux, whose pane menu could kill or respawn the chat's pane.
     // tmux hears no press, drag or release while a button is held. The wheel still goes to tmux, which scrolls the
     // chat's history: SwiftTerm reads `allowMouseReporting` on every event, and it is back on once every button is up.
+    // A plain left click goes on to tmux once it is over (`clickThrough`).
 
     override func mouseDown(with event: NSEvent) {
         press(event)
+        leftPress = event
         super.mouseDown(with: event)
     }
 
     override func mouseUp(with event: NSEvent) {
         super.mouseUp(with: event)
         release(event)
+        guard let press = leftPress else { return }
+        leftPress = nil
+        clickThrough(press: press, release: event)
     }
 
     /// Never SwiftTerm's, which would send the press to tmux: the pane's menu, whose tracking takes the release.
@@ -434,6 +442,22 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         if heldButtons.isEmpty {
             allowMouseReporting = true
         }
+    }
+
+    /// The modifiers that keep a click in the pane: ⌘ opens a link, ⌥ and ⇧ select, ⌃ is the menu's.
+    private static let paneClickModifiers: NSEvent.ModifierFlags = [.command, .option, .shift, .control]
+
+    /// A left click the pane kept, with no drag, no selection left and no modifier, goes on to tmux once every button
+    /// is up, when the chat asks for the mouse: an agent's menu (Claude Code's questions) takes clicks as it does in a
+    /// terminal. SwiftTerm sends it as it would have without the pane's own handling, a press and a release at the
+    /// click's cell; tmux hands them to the chat.
+    private func clickThrough(press: NSEvent, release: NSEvent) {
+        guard heldButtons.isEmpty, allowMouseReporting, !selectionActive,
+              press.modifierFlags.isDisjoint(with: Self.paneClickModifiers),
+              release.modifierFlags.isDisjoint(with: Self.paneClickModifiers),
+              currentMouseMode.sendButtonPress() else { return }
+        super.mouseDown(with: press)
+        super.mouseUp(with: release)
     }
 
     /// 0 left, 1 right, 2 and up the others, by the event's type, so a press and its release always match.

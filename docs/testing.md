@@ -329,6 +329,7 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR35 | The 2×1 layout | Switch to 2×1 and press ⌥1, ⌥2, ⌥3. | Two panes side by side use the full height; the switch lists 2×1 · 1 + 2 · 2×2 · 3×2; ⌥1–2 give a pane the keyboard and ⌥3 does nothing. |
 | CR36 | Hiding the chat panel | Click the toolbar's panel button, press ⌥⌘0 on a Russian layout, press ⌘0, then quit and start Workdeck. | The panel disappears entirely and the grid takes its width; ⌥⌘0 toggles it on any layout; the list goes to its rail only by ⌘0; the choice is kept after the restart. |
 | CR37 | The working line | With two chats working, one with a title and one without, read the line at the foot of the Everyone feed, then with VoiceOver. | The line names chats by title alone and the project for an untitled chat ("A and B are working"); VoiceOver still says "in <project>". |
+| CR38 | Clicking an agent's question | In a pane whose Claude Code chat asks a question (AskUserQuestion) or a permission, click an option; then, in another pane, drag over its text. | The click picks the option as in Terminal; the drag selects text in the pane (⌘C copies it) and picks nothing. |
 
 ## Results
 

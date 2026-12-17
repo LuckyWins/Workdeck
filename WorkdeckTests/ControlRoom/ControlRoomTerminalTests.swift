@@ -361,6 +361,59 @@ struct ControlRoomTerminalTests {
         #expect(reported, "a wheel without a button did not reach tmux within 10 s")
     }
 
+    /// A plain click reaches the chat when it asks for the mouse, as in a terminal: an agent's menu (Claude Code's
+    /// questions) takes clicks. The pane handles the click first and SwiftTerm then sends its press and release at the
+    /// click's cell. A drag stays the pane's selection, a click with a modifier stays the pane's, and a chat that does
+    /// not ask for the mouse gets nothing.
+    @Test func aPlainClickReachesTheChatADragDoesNot() async throws {
+        let terminal = ControlRoomTerminal()
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let sent = SentBytes()
+        terminal.terminalDelegate = sent
+        func text() -> String { String(decoding: sent.bytes, as: UTF8.self) }
+
+        func event(_ type: NSEvent.EventType, x: CGFloat = 20, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+            try #require(NSEvent.mouseEvent(
+                with: type, location: CGPoint(x: x, y: 100), modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                eventNumber: 0, clickCount: 1, pressure: 1
+            ))
+        }
+        func click(x: CGFloat = 20, modifiers: NSEvent.ModifierFlags = []) throws {
+            terminal.mouseDown(with: try event(.leftMouseDown, x: x, modifiers: modifiers))
+            terminal.mouseUp(with: try event(.leftMouseUp, x: x, modifiers: modifiers))
+        }
+        func expectNothingSent(_ comment: Comment) async {
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { !sent.bytes.isEmpty }
+            #expect(sent.bytes.isEmpty, comment)
+        }
+
+        try click()
+        await expectNothingSent("a click reached a chat that does not ask for the mouse")
+        // tmux asks for the mouse, SGR, as it does for Claude Code.
+        terminal.feed(text: "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1006h")
+        terminal.mouseDown(with: try event(.leftMouseDown, x: 20))
+        terminal.mouseDragged(with: try event(.leftMouseDragged, x: 120))
+        terminal.mouseUp(with: try event(.leftMouseUp, x: 120))
+        await expectNothingSent("a drag reached the chat")
+        #expect(terminal.selectionActive, "a drag did not select")
+        try click(modifiers: .command)
+        await expectNothingSent("a ⌘-click reached the chat")
+
+        try click(x: 120)
+        let reached = await Self.waitFor { text().hasSuffix("m") && text().contains("M") }
+        #expect(reached, "a plain click did not reach the chat within 10 s: \(text().debugDescription)")
+        // One press and its release, at the same cell.
+        let reports = text().split(separator: "\u{1B}").map { String($0) }
+        #expect(reports.count == 2, "\(reports)")
+        if reports.count == 2 {
+            #expect(reports[0].hasPrefix("[<0;") && reports[0].hasSuffix("M"), "\(reports)")
+            #expect(reports[1] == String(reports[0].dropLast()) + "m", "\(reports)")
+        }
+        #expect(terminal.allowMouseReporting)
+    }
+
     /// The client cannot read the pasteboard: an OSC 52 read (ended by ST or BEL) gets no answer from the pane. With
     /// content to give, the same read is answered, so the recorder sees an answer when there is one.
     @Test func thePaneAnswersNoPasteboardRead() async {
@@ -617,6 +670,46 @@ extension ControlRoomTerminalTests {
             terminal.send(txt: "typed in the pane\r")
             let echoed = await ControlRoomTerminalTests.waitFor { text(of: terminal).contains("typed in the pane") }
             #expect(echoed, "the typing did not reach the session within 10 s")
+        }
+
+        /// A click in the pane reaches a program that asks for the mouse, through tmux with Workdeck's configuration
+        /// (mouse on): its press and its release, as an agent's menu needs them.
+        @Test func aClickReachesAProgramThatAsksForTheMouse() async throws {
+            defer { killServer() }
+            let input = folder.appending(path: "input")
+            try startSession(running: "printf '\\033[?1000h\\033[?1006h'; stty raw -echo; cat > '\(input.path)'")
+            let terminal = ControlRoomTerminal()
+            let window = ControlRoomTerminalTests.window(holding: terminal)
+            defer { window.close() }
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+            func paneAsksForTheMouse() -> Bool {
+                call(["list-panes", "-t", "=" + session, "-F", "#{mouse_standard_flag}#{mouse_sgr_flag}"])?.output
+                    .trimmingCharacters(in: .whitespacesAndNewlines) == "11"
+            }
+            let ready = await ControlRoomTerminalTests.waitFor {
+                clientCount == 1 && paneAsksForTheMouse() && terminal.currentMouseMode != .off
+            }
+            try #require(ready, "the client did not attach with the mouse on within 10 s: clients \(String(describing: clientCount)), pane \(String(describing: call(["list-panes", "-t", "=" + session, "-F", "#{mouse_standard_flag}#{mouse_sgr_flag}"]).map { $0.output + " " + String($0.status) })), pane terminal \(terminal.currentMouseMode)")
+
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: CGPoint(x: 40, y: 200), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: 1
+                ))
+                if type == .leftMouseDown {
+                    terminal.mouseDown(with: event)
+                } else {
+                    terminal.mouseUp(with: event)
+                }
+            }
+            func received() -> String { (try? String(contentsOf: input, encoding: .utf8)) ?? "" }
+            let clicked = await ControlRoomTerminalTests.waitFor {
+                received().contains("\u{1B}[<0;") && received().hasSuffix("m")
+            }
+            #expect(clicked, "the program did not get the click within 10 s: \(received().debugDescription)")
+            #expect(received().contains("M\u{1B}[<0;"), "no press before the release: \(received().debugDescription)")
         }
 
         /// Closing a pane ends its client, which detaches; the session and its process keep running.
