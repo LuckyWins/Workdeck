@@ -2197,7 +2197,7 @@ struct ControlRoomControllerTests {
         #expect(!controller.quickAnswer(for: waitingKey).canSubmit(offer))
         controller.submitQuickAnswer(for: item)
         await controller.settle()
-        #expect(captures(terminal) == 0)
+        #expect(terminal.calls.isEmpty, "the writer was asked")
 
         // A click marks, another option takes the mark, a click on the marked one clears it; no click sends anything.
         controller.toggleQuickAnswer(.option(question: 0, number: 1), for: item)
@@ -2209,7 +2209,7 @@ struct ControlRoomControllerTests {
         controller.toggleQuickAnswer(.option(question: 0, number: 2), for: item)
         #expect(controller.quickAnswer(for: waitingKey).canSubmit(offer))
         await controller.settle()
-        #expect(captures(terminal) == 0)
+        #expect(terminal.calls.isEmpty)
 
         // Submit: the screen check, then the digit. Meanwhile the options are dimmed and take no click.
         controller.submitQuickAnswer(for: item)
@@ -2244,7 +2244,7 @@ struct ControlRoomControllerTests {
         #expect(!controller.quickAnswer(for: waitingKey).canSubmit(offer))
         controller.submitQuickAnswer(for: item)
         await controller.settle()
-        #expect(captures(terminal) == 0)
+        #expect(terminal.calls.isEmpty, "the writer was asked")
 
         // Marks gather on the question that takes several; one Submit answers both, in order.
         controller.toggleQuickAnswer(.option(question: 1, number: 1), for: item)
@@ -2272,9 +2272,21 @@ struct ControlRoomControllerTests {
             on: "AskUserQuestion", call: .questions([Screens.lunchAsked]), screens: [Screens.lunch, Screens.empty], terminal: terminal
         )
         let offer = controller.quickAnswerOffer(for: item)
-        // "Other" is the option after the question's own: 3 here. Marked, it needs words.
+        // "Other" is the option after the question's own: 3 here. Marked, it needs words; its line is to take the
+        // keyboard once, which the line says it did.
+        #expect(controller.otherLineFocus == nil)
+        controller.toggleQuickAnswer(.option(question: 0, number: 1), for: item)
+        #expect(controller.otherLineFocus == nil)
         controller.toggleQuickAnswer(.option(question: 0, number: 3), for: item)
         #expect(controller.quickAnswer(for: waitingKey).marks.chosen == [[3]])
+        #expect(controller.otherLineFocus == OtherLineFocus(key: waitingKey, question: 0))
+        controller.otherLineFocused()
+        #expect(controller.otherLineFocus == nil)
+        // Cleared, then marked again: asked once more.
+        controller.toggleQuickAnswer(.option(question: 0, number: 3), for: item)
+        #expect(controller.otherLineFocus == nil)
+        controller.toggleQuickAnswer(.option(question: 0, number: 3), for: item)
+        #expect(controller.otherLineFocus == OtherLineFocus(key: waitingKey, question: 0))
         #expect(!controller.quickAnswer(for: waitingKey).canSubmit(offer))
         controller.setOtherText("   ", question: 0, for: waitingKey)
         #expect(!controller.quickAnswer(for: waitingKey).canSubmit(offer))
@@ -2323,6 +2335,8 @@ struct ControlRoomControllerTests {
         controller.toggleQuickAnswer(.permission(.yes), for: item)
         controller.toggleQuickAnswer(.permission(.no), for: item)
         #expect(controller.quickAnswer(for: waitingKey).permission == .no)
+        // Its digit, then a steady screen without that menu (C42).
+        #expect(controller.quickAnswer(for: waitingKey).steps(for: offer) == [.expect(.permission(menu)), .keys(["4"]), .expect(.notPermission(menu))])
         // No… presses the menu's own digit; then the field takes what to do instead (C26).
         controller.submitQuickAnswer(for: item)
         await controller.settle()
@@ -2331,13 +2345,22 @@ struct ControlRoomControllerTests {
         // Answered from here: shown so at once, with nothing left to mark (0K panel 5).
         #expect(controller.answeredPermission(for: waitingKey) == AnsweredPermission(menu: menu, choice: .no))
         #expect(controller.quickAnswerOffer(for: item) == .none)
+        // It keeps the digits and the rule its capsules draw, not the menu's screen lines (spec §7).
+        #expect(controller.answeredPermission(for: waitingKey)?.menu.shown.isEmpty == true)
+        #expect(controller.answeredPermission(for: waitingKey)?.menu.alwaysRule == "npm run build *")
 
-        // Without a "don't ask again" choice: no capsule 2, and Always cannot be marked.
-        let plain = PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2)
+        // A menu without a "don't ask again" choice, as the screen shows it: no capsule 2, and Always cannot be marked.
+        let plainTerminal = FakeChatTerminal()
+        let (plainRoom, plainItem) = try await waiting(
+            "y", pid: 104, on: "Bash", call: .command("npm run build"), screens: [Screens.bashYesNo], terminal: plainTerminal
+        )
+        guard case let .permission(plain) = plainRoom.quickAnswerOffer(for: plainItem) else {
+            Issue.record("no menu without always")
+            return
+        }
         #expect(PermissionCapsule.capsules(plain).map(\.option.capsule) == ["1 · Yes", "2 · No…"])
-        var answer = QuickAnswer()
-        answer.toggle(.permission(.always), in: .permission(plain))
-        #expect(answer.permission == nil)
+        plainRoom.toggleQuickAnswer(.permission(.always), for: plainItem)
+        #expect(plainRoom.quickAnswer(for: key("y", 5)).permission == nil)
 
         // A screen that shows no menu for this call: read four times, a second apart, then no capsules and the link.
         let slept = HeldSleep()
@@ -2360,6 +2383,77 @@ struct ControlRoomControllerTests {
         // No call ID (a subagent's prompt): the link.
         guard case let .needsYou(chat, request, key, _, _) = fetchItem else { return }
         #expect(fetch.quickAnswerOffer(for: .needsYou(chat, request: request, key: key, call: nil, answered: false)) == .terminal)
+    }
+
+    @Test func aPermissionWhoseMenuStaysIsNotAnswered() async throws {
+        // The digit goes out but the same menu stays (C42): no answer, the line and the link, the mark kept.
+        let terminal = FakeChatTerminal()
+        let (controller, item) = try await waiting(on: "Bash", call: .command("npm run build"), screens: [Screens.bash], terminal: terminal)
+        controller.toggleQuickAnswer(.permission(.yes), for: item)
+        controller.submitQuickAnswer(for: item)
+        await controller.settle()
+        #expect(terminal.keyPresses == [["1"]])
+        #expect(controller.quickAnswer(for: waitingKey).failed && !controller.quickAnswer(for: waitingKey).isSending)
+        #expect(controller.quickAnswer(for: waitingKey).permission == .yes)
+        #expect(controller.answeredPermission(for: waitingKey) == nil)
+        guard case .permission = controller.quickAnswerOffer(for: item) else {
+            Issue.record("the menu is no longer offered")
+            return
+        }
+
+        // The menu leaves after the digit: answered.
+        let other = FakeChatTerminal()
+        let (left, leftItem) = try await waiting(
+            "l", pid: 102, on: "Bash", call: .command("npm run build"), screens: [Screens.bash, Screens.working("✶")], terminal: other
+        )
+        left.toggleQuickAnswer(.permission(.yes), for: leftItem)
+        left.submitQuickAnswer(for: leftItem)
+        await left.settle()
+        #expect(other.keyPresses == [["1"]])
+        #expect(left.answeredPermission(for: key("l", 5))?.choice == .yes)
+        #expect(!left.quickAnswer(for: key("l", 5)).failed)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func afterNoTheFieldTakesTheWordsOnlyInTheFeedItWasAnsweredFrom() async throws {
+        // Answered from Everyone, then another chat's feed is shown before the answer is done: the field stays as it is.
+        let held = HeldSleep()
+        held.isHolding = false
+        let terminal = FakeChatTerminal()
+        let (controller, item) = try await waiting(
+            on: "Bash", call: .command("npm run build"), screens: [Screens.bash, Screens.empty], terminal: terminal,
+            sleep: { await held.sleep($0) }
+        )
+        held.isHolding = true
+        let asked = held.asked.count
+        controller.toggleQuickAnswer(.permission(.no), for: item)
+        controller.submitQuickAnswer(for: item)
+        await held.untilAsked(asked + 1)
+        controller.filter = FeedFilter(chat: "elsewhere", needsYouOnly: false)
+        held.release()
+        await controller.settle()
+        #expect(terminal.keyPresses == [["4"]])
+        #expect(controller.answeredPermission(for: waitingKey)?.choice == .no)
+        #expect(controller.composer.insteadChat == nil)
+
+        // Answered from the chat's own feed, which still shows: the field there takes the words.
+        let other = FakeChatTerminal()
+        let (own, ownItem) = try await waiting(
+            "v", pid: 102, on: "Bash", call: .command("npm run build"), screens: [Screens.bash, Screens.empty], terminal: other
+        )
+        own.filter = FeedFilter(chat: "v", needsYouOnly: false)
+        own.toggleQuickAnswer(.permission(.no), for: ownItem)
+        own.submitQuickAnswer(for: ownItem)
+        await own.settle()
+        #expect(own.composer.insteadChat == "v")
+        #expect(own.composer.isInstead(in: .chat("v")))
+    }
+
+    @Test func aQuestionWhoseCallIsNeverFoundGetsTheLink() async throws {
+        // In Workdeck's tmux, a question whose transcript line is not found: nothing to mark, the link.
+        let terminal = FakeChatTerminal()
+        let (controller, item) = try await waiting(on: "AskUserQuestion", call: nil, screens: [Screens.lunch], terminal: terminal)
+        #expect(controller.quickAnswerOffer(for: item) == .terminal)
+        #expect(terminal.calls.isEmpty)
     }
 
     @Test func anEditsMenuIsMatchedByItsFilesName() async throws {
@@ -2473,6 +2567,11 @@ struct ControlRoomControllerTests {
         )
         #expect(permission.quickAnswerOffer(for: permissionItem) == .readOnly(isPermission: true))
         #expect(terminal.calls.isEmpty)
+        // Another tool's prompt outside tmux: no capsules (its menu is not one Workdeck knows).
+        let (plan, planItem) = try await waiting(
+            "x", pid: 106, on: "ExitPlanMode", call: nil, screens: [Screens.bash], inTmux: false, terminal: terminal
+        )
+        #expect(plan.quickAnswerOffer(for: planItem) == .none)
 
         // Codex: no capsules; in Workdeck's tmux the link, outside it nothing.
         let (codexIn, codexInItem) = try await waiting(

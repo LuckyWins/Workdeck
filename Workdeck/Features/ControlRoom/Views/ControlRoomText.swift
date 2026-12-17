@@ -66,6 +66,7 @@ nonisolated enum ControlRoomText {
     static let submit = "Submit"
     static let answerFailed = "Couldn't answer from here — answer in the terminal"
     static let answerInTerminal = "Answer in the terminal"
+    static let answerInTerminalHelp = "Show the chat in the grid"
     /// A question's last option, whose words are typed in a line under it (C41), and that line's placeholder.
     static let otherOption = "Other…"
     static let otherPlaceholder = "Type something else…"

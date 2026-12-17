@@ -438,6 +438,9 @@ final class ControlRoomController {
     private(set) var waitingTools: [TurnKey: String] = [:]
     /// Permissions answered from here: the message shows them answered at once (0K panel 5).
     private(set) var answeredPermissions: [TurnKey: AnsweredPermission] = [:]
+    /// The "Other" line a click just opened: it takes the keyboard once, as it shows, and never again as it re-appears
+    /// (a lazy feed makes it again on scrolling or on coming back to the feed).
+    private(set) var otherLineFocus: OtherLineFocus?
 
     /// What a needs-you message offers to answer it here (spec §5, C38–C40): nothing once it is answered (here or in
     /// the terminal) or while where the chats run is not known (C28); a Codex chat only the link, in Workdeck's tmux; a
@@ -451,13 +454,17 @@ final class ControlRoomController {
         guard chat.agent == .claudeCode else { return inTmux ? .terminal : .none }
         let questions: [AskedQuestion]? = if case let .questions(questions)? = reader.calls[key], !questions.isEmpty { questions } else { nil }
         guard inTmux else {
-            return .readOnly(isPermission: questions == nil && waitingTools[key] != Self.questionTool)
+            // Its options for reading only: a question's own, or the choices of a menu Workdeck knows; nothing else.
+            if questions != nil || waitingTools[key] == Self.questionTool { return .readOnly(isPermission: false) }
+            return waitingTools[key].map(Self.answerableTools.contains) == true ? .readOnly(isPermission: true) : .none
         }
         guard call != nil else { return .terminal }
         if let questions {
             // A digit is one key: a question with more options than nine digits reach is answered in the terminal.
             return questions.allSatisfy({ $0.options.count + 1 <= 9 }) ? .questions(questions) : .terminal
         }
+        // A call never found (a question's included): nothing to match or mark.
+        if reader.missedCalls.contains(key) { return .terminal }
         switch permissionReads[key] {
         case let .menu(menu)?: return .permission(menu)
         case .unknown?: return .terminal
@@ -476,13 +483,23 @@ final class ControlRoomController {
     }
 
     /// A click on a capsule of the message `item`: marks or clears (spec §5); nothing while its answer is on its way.
+    /// Marking "Other" asks for its line to take the keyboard (C41).
     func toggleQuickAnswer(_ mark: QuickAnswerMark, for item: FeedItem) {
         guard case let .needsYou(_, _, key, _, false) = item else { return }
+        let offer = quickAnswerOffer(for: item)
         var answer = quickAnswer(for: key)
-        answer.toggle(mark, in: quickAnswerOffer(for: item))
-        if answer != quickAnswer(for: key) {
-            quickAnswers[key] = answer
+        answer.toggle(mark, in: offer)
+        guard answer != quickAnswer(for: key) else { return }
+        quickAnswers[key] = answer
+        if case let .option(question, number) = mark, case let .questions(questions) = offer,
+           number == questions[question].options.count + 1, answer.marks.chosen[question].contains(number) {
+            otherLineFocus = OtherLineFocus(key: key, question: question)
         }
+    }
+
+    /// The "Other" line asked for took the keyboard.
+    func otherLineFocused() {
+        otherLineFocus = nil
     }
 
     /// What "Other" of the question at `question` holds in the message `key` names.
@@ -508,6 +525,7 @@ final class ControlRoomController {
         answer.failed = false
         quickAnswers[key] = answer
         let choice = answer.permission
+        let feed = composerFeed
         let showing = showing
         track { [weak self] in
             guard let self else { return }
@@ -522,7 +540,9 @@ final class ControlRoomController {
                 // Claude Code writes nothing for it until the call ends, and nothing at all after No.
                 answeredPermissions[key] = AnsweredPermission(menu: menu, choice: choice)
                 quickAnswers[key] = nil
-                if choice == .no {
+                // The field takes the words in the feed it was answered from, when that is still shown and is
+                // Everyone or the chat's own.
+                if choice == .no, composerFeed == feed, feed == .everyone || feed == .chat(key.sessionID) {
                     composeInstead(sessionID: key.sessionID)
                 }
                 return
@@ -608,6 +628,9 @@ final class ControlRoomController {
             }
             if waitingTools[key] != nil {
                 waitingTools[key] = nil
+            }
+            if otherLineFocus?.key == key {
+                otherLineFocus = nil
             }
         }
     }
@@ -730,6 +753,7 @@ final class ControlRoomController {
         permissionReads = [:]
         waitingTools = [:]
         answeredPermissions = [:]
+        otherLineFocus = nil
     }
 
     @concurrent

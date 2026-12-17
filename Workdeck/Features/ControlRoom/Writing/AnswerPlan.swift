@@ -47,6 +47,8 @@ nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible
     case question(index: Int, count: Int, asked: AskedQuestion)
     case review(count: Int)
     case permission(PermissionMenu)
+    /// Any screen but this permission menu: the menu left after its digit (C42).
+    case notPermission(PermissionMenu)
     case promptEmpty
 
     func matches(_ screen: ChatScreen) -> Bool {
@@ -59,6 +61,8 @@ nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible
             return expected == menu
         case (.promptEmpty, .promptEmpty):
             return true
+        case (.notPermission(let menu), _):
+            return screen != .permission(menu)
         default:
             return false
         }
@@ -69,6 +73,7 @@ nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible
         case .question(let index, let count, _): "ScreenExpectation.question(\(index + 1) of \(count))"
         case .review(let count): "ScreenExpectation.review(\(count))"
         case .permission(let menu): "ScreenExpectation.permission(\(menu))"
+        case .notPermission(let menu): "ScreenExpectation.notPermission(\(menu))"
         case .promptEmpty: "ScreenExpectation.promptEmpty"
         }
     }

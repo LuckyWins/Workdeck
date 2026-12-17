@@ -345,6 +345,9 @@ struct ControlRoomAnswering {
     var submit: () -> Void = {}
     /// `Answer in the terminal`: the chat in the grid with the keyboard on it, as Open does.
     var openTerminal: () -> Void = {}
+    /// The question whose "Other" line a click just opened: it takes the keyboard as it shows, then says so.
+    var otherFocus: Int?
+    var otherFocused: () -> Void = {}
 
     /// From the controller, for the feed's message `item`.
     init(_ controller: ControlRoomController, item: FeedItem, key: TurnKey) {
@@ -355,6 +358,8 @@ struct ControlRoomAnswering {
         setOther = { controller.setOtherText($1, question: $0, for: key) }
         submit = { controller.submitQuickAnswer(for: item) }
         openTerminal = { controller.open(key.sessionID) }
+        otherFocus = controller.otherLineFocus.flatMap { $0.key == key ? $0.question : nil }
+        otherFocused = { controller.otherLineFocused() }
     }
 
     init(
@@ -440,7 +445,10 @@ struct ControlRoomQuestionAnswer: View {
             if showsOther {
                 HStack(alignment: .center, spacing: 6) {
                     // Return submits as the button does; the controller sends only complete marks.
-                    ControlRoomOtherLine(text: marks.other[index] ?? "", isEnabled: isEnabled) {
+                    ControlRoomOtherLine(
+                        text: marks.other[index] ?? "", isEnabled: isEnabled, takesFocus: answering.otherFocus == index,
+                        onFocused: answering.otherFocused
+                    ) {
                         answering.setOther(index, $0)
                     } onSubmit: {
                         answering.submit()
@@ -555,10 +563,13 @@ struct ControlRoomSubmitButton: View {
 }
 
 /// The line under a question for "Other"'s words (C41): one line in a pill like the message field's, taking the
-/// keyboard as it shows; Return submits as Submit does.
+/// keyboard as the click that marks "Other" opens it (`takesFocus`), never as it merely shows again; Return submits as
+/// Submit does.
 struct ControlRoomOtherLine: View {
     let text: String
     let isEnabled: Bool
+    let takesFocus: Bool
+    let onFocused: () -> Void
     let onChange: (String) -> Void
     let onSubmit: () -> Void
 
@@ -582,9 +593,14 @@ struct ControlRoomOtherLine: View {
                     .strokeBorder(isFocused ? Color.blue : Color(nsColor: ControlRoomComposerMetrics.border), lineWidth: 1)
             }
             .accessibilityLabel(ControlRoomText.otherOption)
-            .onAppear {
-                isFocused = true
-            }
+            .onAppear(perform: focusIfAsked)
+            .onChange(of: takesFocus, focusIfAsked)
+    }
+
+    private func focusIfAsked() {
+        guard takesFocus else { return }
+        isFocused = true
+        onFocused()
     }
 }
 
@@ -603,7 +619,7 @@ struct ControlRoomTerminalLink: View {
         .pointerStyle(.link)
         .focusable(false)
         .font(.subheadline)
-        .help("Show the chat in the grid")
+        .help(ControlRoomText.answerInTerminalHelp)
     }
 }
 

@@ -1,5 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
+import Observation
 import SwiftUI
 import Testing
 @testable import Workdeck
@@ -60,12 +61,12 @@ struct ControlRoomQuickAnswerViewTests {
     private static let padding: CGFloat = 12
     private static let width: CGFloat = 600
 
-    /// The message over the field, as the chat panel shows them, the message on the field's top edge; the window's keys
-    /// answering into `keys`.
-    private func panel(_ room: ControlRoomController, _ item: FeedItem, keys: Keys = Keys()) -> some View {
+    /// The message over the field, as the chat panel shows them, the message on the field's top edge while `shown`
+    /// says so; the window's keys answering into `keys`.
+    private func panel(_ room: ControlRoomController, _ item: FeedItem, keys: Keys = Keys(), shown: Shown = Shown()) -> some View {
         VStack(spacing: 0) {
             Spacer(minLength: 0)
-            ControlRoomMessage(row: .item(item), controller: room, chats: [:], showsChat: true)
+            ShownMessage(room: room, item: item, shown: shown)
                 .padding(Self.padding)
             ControlRoomComposer(controller: room)
         }
@@ -75,6 +76,30 @@ struct ControlRoomQuickAnswerViewTests {
 
     private final class Keys {
         var taken: [ControlRoomWindowKey] = []
+    }
+
+    /// Whether the message shows: as a lazy feed makes a row again on scrolling back or on coming back to its feed.
+    @Observable
+    final class Shown {
+        var isShown = true
+    }
+
+    /// The message while `shown` says so.
+    private struct ShownMessage: View {
+        let room: ControlRoomController
+        let item: FeedItem
+        let shown: Shown
+
+        var body: some View {
+            if shown.isShown {
+                ControlRoomMessage(row: .item(item), controller: room, chats: [:], showsChat: true)
+            }
+        }
+    }
+
+    /// The submits a hand-made message asked for.
+    private final class Submits {
+        var count = 0
     }
 
     private var size: CGSize {
@@ -154,7 +179,8 @@ struct ControlRoomQuickAnswerViewTests {
         )
         let key = key
         let keys = Keys()
-        try await ControlRoomGridViewsTests.show(panel(room, item, keys: keys), size: size) { window in
+        let shown = Shown()
+        try await ControlRoomGridViewsTests.show(panel(room, item, keys: keys, shown: shown), size: size) { window in
             await ControlRoomGridViewsTests.expectSoon { ControlRoomComposerViewTests.field(in: window) != nil }
             let field = try #require(ControlRoomComposerViewTests.field(in: window))
             let content = try #require(window.contentView)
@@ -196,6 +222,15 @@ struct ControlRoomQuickAnswerViewTests {
             await ControlRoomGridViewsTests.expectSoon("Submit did not send") { terminal.pastes == ["Pasta"] }
             #expect(terminal.keyPresses == [["3"]])
             await room.settle()
+
+            // Made again (a lazy feed scrolled back, the feed shown again), the line leaves the keyboard where it is.
+            window.makeFirstResponder(field)
+            shown.isShown = false
+            await ControlRoomGridViewsTests.expectSoon { ControlRoomGridViewsTests.views(NSTextField.self, in: content).isEmpty }
+            shown.isShown = true
+            await ControlRoomGridViewsTests.expectSoon { !ControlRoomGridViewsTests.views(NSTextField.self, in: content).isEmpty }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(window.firstResponder === field, "the line took the keyboard as it showed again")
         }
     }
 
@@ -239,6 +274,33 @@ struct ControlRoomQuickAnswerViewTests {
         #expect(room.quickAnswerOffer(for: item) == .terminal)
         ControlRoomAnswering(room, item: item, key: key).openTerminal()
         #expect(ids.ids == ["w"])
+    }
+
+    @Test func submitTakesNoClickUntilTheMarksAreComplete() async throws {
+        let menu = PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2)
+        var marked = QuickAnswer()
+        marked.permission = .yes
+        for (state, expected) in [(QuickAnswer(), 0), (marked, 1)] {
+            let submits = Submits()
+            let answering = ControlRoomAnswering(offer: .permission(menu), state: state, submit: { submits.count += 1 })
+            let view = VStack(alignment: .leading, spacing: 0) {
+                Spacer(minLength: 0)
+                ControlRoomPermissionAnswer(menu: menu, answering: answering)
+                    .padding(Self.padding)
+            }
+            .frame(width: Self.width, height: 200, alignment: .bottomLeading)
+            try await ControlRoomGridViewsTests.show(view, size: CGSize(width: Self.width, height: 200)) { window in
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                let content = try #require(window.contentView)
+                let submit = ControlRoomHosting.size(of: ControlRoomSubmitButton(isEnabled: false) {})
+                let capsule = ControlRoomHosting.size(of: ControlRoomOptionCapsule(option: PermissionCapsule.capsules(menu)[0].option, answered: false))
+                let height = max(submit.height, capsule.height)
+                let point = CGPoint(x: Self.width - Self.padding - submit.width / 2, y: content.bounds.height - Self.padding - height / 2)
+                try await ControlRoomComposerViewTests.realClick(at: point, in: window)
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { submits.count > 0 }
+                #expect(submits.count == expected, "marked: \(state.permission != nil)")
+            }
+        }
     }
 
     // MARK: Look

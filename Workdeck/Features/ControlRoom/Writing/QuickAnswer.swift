@@ -7,8 +7,8 @@ nonisolated enum QuickAnswerOffer: Equatable, Sendable, CustomStringConvertible,
     /// know yet where its chats are (C28).
     case none
     /// A Claude Code chat outside Workdeck's tmux: its options shown for reading only, with help `Not in Workdeck's
-    /// tmux` and no link (0K panel 6). `isPermission`: a permission prompt, whose menu cannot be read there; else a
-    /// question, whose options are its own.
+    /// tmux` and no link (0K panel 6). `isPermission`: the prompt of a tool whose menu Workdeck knows (Bash, Edit,
+    /// Write), which cannot be read there; else a question, whose options are its own. Other tools' prompts get none.
     case readOnly(isPermission: Bool)
     /// A permission menu being read (C39), or a question whose call is not read yet: nothing more for now.
     case reading
@@ -77,12 +77,18 @@ nonisolated struct QuickAnswer: Equatable, Sendable, CustomStringConvertible, Cu
     }
 
     /// Submit's steps: `[]` while the marks are not complete (every question marked, each marked "Other" with text) or
-    /// for an offer with nothing to mark.
+    /// for an offer with nothing to mark. A permission's digit is followed by a check that its menu left the screen
+    /// (C42): a digit that changed nothing is no answer.
     func steps(for offer: QuickAnswerOffer) -> [ChatStep] {
         switch offer {
-        case let .questions(questions): AnswerPlan.question(questions, marks: marks)
-        case let .permission(menu): permission.map { AnswerPlan.permission(menu, choice: $0) } ?? []
-        case .none, .readOnly, .reading, .terminal: []
+        case let .questions(questions):
+            return AnswerPlan.question(questions, marks: marks)
+        case let .permission(menu):
+            guard let permission else { return [] }
+            let steps = AnswerPlan.permission(menu, choice: permission)
+            return steps.isEmpty ? [] : steps + [.expect(.notPermission(menu))]
+        case .none, .readOnly, .reading, .terminal:
+            return []
         }
     }
 
@@ -98,14 +104,28 @@ nonisolated struct QuickAnswer: Equatable, Sendable, CustomStringConvertible, Cu
     var customMirror: Mirror { Mirror(self, children: []) }
 }
 
-/// A permission answered from here (0K panel 5): the menu it was answered in and the choice sent. Its rule is screen
-/// text: display-only, out of the description and the mirror.
+/// A permission answered from here (0K panel 5): the menu's digits and the rule its capsules draw, and the choice sent.
+/// The menu's other screen lines are not kept (spec §7). The rule is display-only, out of the description and the
+/// mirror.
 nonisolated struct AnsweredPermission: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let menu: PermissionMenu
     let choice: PermissionChoice
 
+    init(menu: PermissionMenu, choice: PermissionChoice) {
+        var drawn = menu
+        drawn.shown = []
+        self.menu = drawn
+        self.choice = choice
+    }
+
     var description: String { "AnsweredPermission(\(choice))" }
     var customMirror: Mirror { Mirror(self, children: []) }
+}
+
+/// The "Other" line that is to take the keyboard: its message and question.
+nonisolated struct OtherLineFocus: Equatable, Sendable {
+    let key: TurnKey
+    let question: Int
 }
 
 /// Where reading a needs-you message's permission menu stands (C39).
