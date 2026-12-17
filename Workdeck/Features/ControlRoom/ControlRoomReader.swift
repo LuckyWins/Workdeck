@@ -27,6 +27,9 @@ final class ControlRoomReader {
     private(set) var missedPrompts: Set<PromptKey> = []
     /// The call each "needs you" shown waits on, by the item's key.
     private(set) var calls: [TurnKey: PendingCall] = [:]
+    /// The "needs you" shown whose call was not found and will not be read again (until it is asked for another ID):
+    /// no longer awaited.
+    private(set) var missedCalls: Set<TurnKey> = []
     /// Something new was read.
     @ObservationIgnored var onRead: (() -> Void)?
     /// The events a chat holds now, by session ID: a prompt's retry is read with the prompts typed since its first
@@ -188,12 +191,16 @@ final class ControlRoomReader {
             let before = askedCalls[key]
             askedCalls[key] = ask
             if before?.id == ask.id {
-                // Only the answer changed: a command shows nothing more, and an answer is never taken back.
+                // Only the answer changed: a command or a file shows nothing more, and an answer is never taken back.
                 if !ask.answered { continue }
-                if case .command? = calls[key] { continue }
+                switch calls[key] {
+                case .command?, .file?: continue
+                case .questions?, nil: break
+                }
             } else if calls[key] != nil {
                 calls[key] = nil
             }
+            missedCalls.remove(key)
             new[key] = ask
         }
         guard !new.isEmpty else { return }
@@ -216,6 +223,9 @@ final class ControlRoomReader {
         }
         if askedCalls.keys.contains(where: { $0.end < cutoff }) {
             askedCalls = askedCalls.filter { $0.key.end >= cutoff }
+        }
+        if missedCalls.contains(where: { $0.end < cutoff }) {
+            missedCalls = missedCalls.filter { $0.end >= cutoff }
         }
         if prompts.keys.contains(where: { $0.at < cutoff }) {
             prompts = prompts.filter { $0.key.at >= cutoff }
@@ -251,6 +261,7 @@ final class ControlRoomReader {
         notYours = []
         missedPrompts = []
         calls = [:]
+        missedCalls = []
         askedWords = []
         askedPrompts = []
         askedCalls = [:]
@@ -365,6 +376,12 @@ final class ControlRoomReader {
             }
             if !missing.isEmpty {
                 retry(.calls(chat, asks: asks.filter { missing.contains($0.key) }, isRetry: true), generation: generation)
+            }
+            // Not found, with no read of it to come: given up on, which a waiting permission's capsules need to know.
+            let missed = asks.keys.filter { askedCalls[$0] == asks[$0] && calls[$0] == nil && !missing.contains($0) && !missedCalls.contains($0) }
+            if !missed.isEmpty {
+                missedCalls.formUnion(missed)
+                onRead?()
             }
         }
     }

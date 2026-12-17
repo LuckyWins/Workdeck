@@ -417,6 +417,201 @@ final class ControlRoomController {
         }
     }
 
+    // MARK: Quick answers (part 3 spec §5)
+
+    /// After the keys of a question's answer went out, how long its options stay dimmed waiting for the transcript to
+    /// show the answer (spec §5); then they come back.
+    static let answerWait: Duration = .seconds(10)
+    /// A permission menu is read this many times, `permissionReadGap` apart, while it is not recognized (C39): the hook
+    /// can come before the menu is drawn.
+    static let permissionReadAttempts = 4
+    static let permissionReadGap: Duration = .seconds(1)
+    /// The tools whose permission menus Workdeck recognizes and answers (`PermissionMenu.shows`).
+    static let answerableTools: Set<String> = ["Bash", "Edit", "Write"]
+
+    /// Each needs-you message's marks, by its key: in memory while the window is open, dropped once it is answered.
+    private(set) var quickAnswers: [TurnKey: QuickAnswer] = [:]
+    /// The permission menu of each needs-you message of a Claude Code chat in Workdeck's tmux, read once the feed shows
+    /// it (C39); kept until it is answered or the window closes.
+    private(set) var permissionReads: [TurnKey: PermissionRead] = [:]
+    /// The tool each needs-you message shown waits on (C21), from its `PreToolUse`.
+    private(set) var waitingTools: [TurnKey: String] = [:]
+    /// Permissions answered from here: the message shows them answered at once (0K panel 5).
+    private(set) var answeredPermissions: [TurnKey: AnsweredPermission] = [:]
+
+    /// What a needs-you message offers to answer it here (spec §5, C38–C40): nothing once it is answered (here or in
+    /// the terminal) or while where the chats run is not known (C28); a Codex chat only the link, in Workdeck's tmux; a
+    /// Claude Code chat outside it its options for reading only; in it, the question's options or the permission menu
+    /// its screen shows, else the link.
+    func quickAnswerOffer(for item: FeedItem) -> QuickAnswerOffer {
+        guard case let .needsYou(chat, _, key, call, false) = item, answeredPermissions[key] == nil, composerKnowsChats else {
+            return .none
+        }
+        let inTmux = tmuxChats.values.contains { $0.chat.sessionID == chat.sessionID }
+        guard chat.agent == .claudeCode else { return inTmux ? .terminal : .none }
+        let questions: [AskedQuestion]? = if case let .questions(questions)? = reader.calls[key], !questions.isEmpty { questions } else { nil }
+        guard inTmux else {
+            return .readOnly(isPermission: questions == nil && waitingTools[key] != Self.questionTool)
+        }
+        guard call != nil else { return .terminal }
+        if let questions {
+            // A digit is one key: a question with more options than nine digits reach is answered in the terminal.
+            return questions.allSatisfy({ $0.options.count + 1 <= 9 }) ? .questions(questions) : .terminal
+        }
+        switch permissionReads[key] {
+        case let .menu(menu)?: return .permission(menu)
+        case .unknown?: return .terminal
+        case .reading?, nil: return .reading
+        }
+    }
+
+    /// A needs-you message's marks; none until a click.
+    func quickAnswer(for key: TurnKey) -> QuickAnswer {
+        quickAnswers[key] ?? QuickAnswer()
+    }
+
+    /// A permission answered from here, by the message's key.
+    func answeredPermission(for key: TurnKey) -> AnsweredPermission? {
+        answeredPermissions[key]
+    }
+
+    /// A click on a capsule of the message `item`: marks or clears (spec §5); nothing while its answer is on its way.
+    func toggleQuickAnswer(_ mark: QuickAnswerMark, for item: FeedItem) {
+        guard case let .needsYou(_, _, key, _, false) = item else { return }
+        var answer = quickAnswer(for: key)
+        answer.toggle(mark, in: quickAnswerOffer(for: item))
+        if answer != quickAnswer(for: key) {
+            quickAnswers[key] = answer
+        }
+    }
+
+    /// What "Other" of the question at `question` holds in the message `key` names.
+    func setOtherText(_ text: String, question: Int, for key: TurnKey) {
+        var answer = quickAnswer(for: key)
+        answer.setOther(text, question: question)
+        if answer != quickAnswer(for: key) {
+            quickAnswers[key] = answer
+        }
+    }
+
+    /// Submit: the marks go into the chat's terminal through the writer, which checks its screen first (spec §5, §6a).
+    /// Meanwhile the options are dimmed. A permission answered is shown so at once, and after `No…` the field takes what
+    /// to do instead (C26); a question's options stay dimmed until the transcript shows the answer (the message turns
+    /// answered and its marks go) or for `answerWait`. An answer that could not go keeps its marks and says so.
+    func submitQuickAnswer(for item: FeedItem) {
+        guard case let .needsYou(_, _, key, _, false) = item else { return }
+        let offer = quickAnswerOffer(for: item)
+        var answer = quickAnswer(for: key)
+        let steps = answer.steps(for: offer)
+        guard answer.canSubmit(offer), !steps.isEmpty else { return }
+        answer.isSending = true
+        answer.failed = false
+        quickAnswers[key] = answer
+        let choice = answer.permission
+        let showing = showing
+        track { [weak self] in
+            guard let self else { return }
+            let isAnswered = await writer.answer(steps, sessionID: key.sessionID)
+            guard self.showing == showing else { return }
+            guard isAnswered else {
+                quickAnswers[key]?.isSending = false
+                quickAnswers[key]?.failed = true
+                return
+            }
+            if case let .permission(menu) = offer, let choice {
+                // Claude Code writes nothing for it until the call ends, and nothing at all after No.
+                answeredPermissions[key] = AnsweredPermission(menu: menu, choice: choice)
+                quickAnswers[key] = nil
+                if choice == .no {
+                    composeInstead(sessionID: key.sessionID)
+                }
+                return
+            }
+            await sleep(Self.answerWait)
+            guard self.showing == showing else { return }
+            quickAnswers[key]?.isSending = false
+        }
+    }
+
+    /// The tool of the chat's call `call`, from its `PreToolUse` (C21); `nil` when none is held.
+    func waitingTool(sessionID: String, call: String) -> String? {
+        held.events[sessionID]?.last { $0.name == .preToolUse && $0.toolUseID == call }?.tool
+    }
+
+    /// The tool whose call asks questions.
+    private static let questionTool = "AskUserQuestion"
+
+    /// For each needs-you message the feed shows unanswered with a call: its tool, once (C21); for a Claude Code chat
+    /// in Workdeck's tmux whose call's menu Workdeck answers, its permission menu read, once the call's command or
+    /// file name is read (C39). A tool whose menu Workdeck does not answer, or a call not found, is the link.
+    private func noteWaitingCalls() {
+        guard isOpen, pendingTaps == nil else { return }
+        let inTmux: Set<String> = composerKnowsChats ? Set(tmuxChats.values.map(\.chat.sessionID)) : []
+        for item in items {
+            guard case let .needsYou(chat, _, key, call?, false) = item else { continue }
+            if waitingTools[key] == nil, let tool = waitingTool(sessionID: chat.sessionID, call: call) {
+                waitingTools[key] = tool
+            }
+            guard chat.agent == .claudeCode, inTmux.contains(chat.sessionID), permissionReads[key] == nil, answeredPermissions[key] == nil,
+                  let tool = waitingTools[key], tool != Self.questionTool else { continue }
+            guard Self.answerableTools.contains(tool) else {
+                permissionReads[key] = .unknown
+                continue
+            }
+            let command: String? = if case let .command(text)? = reader.calls[key], tool == "Bash" { text } else { nil }
+            let fileName: String? = if case let .file(name)? = reader.calls[key], tool != "Bash" { name } else { nil }
+            guard command != nil || fileName != nil else {
+                // Read as something else, or not found: no menu can be matched with it.
+                if reader.calls[key] != nil || reader.missedCalls.contains(key) {
+                    permissionReads[key] = .unknown
+                }
+                continue
+            }
+            permissionReads[key] = .reading
+            readPermission(key, tool: tool, command: command, fileName: fileName)
+        }
+    }
+
+    /// Reads the permission menu the chat shows for its call, up to `permissionReadAttempts` times while it is not
+    /// recognized (C39); stops once the message is answered or the window closes.
+    private func readPermission(_ key: TurnKey, tool: String, command: String?, fileName: String?) {
+        let showing = showing
+        let sleep = sleep
+        track { [weak self] in
+            for attempt in 0..<Self.permissionReadAttempts {
+                if attempt > 0 {
+                    await sleep(Self.permissionReadGap)
+                }
+                guard let self, self.showing == showing, permissionReads[key] == .reading else { return }
+                let menu = await writer.readPermission(sessionID: key.sessionID, tool: tool, command: command, fileName: fileName)
+                guard self.showing == showing, permissionReads[key] == .reading else { return }
+                if let menu {
+                    permissionReads[key] = .menu(menu)
+                    return
+                }
+            }
+            guard let self, self.showing == showing, permissionReads[key] == .reading else { return }
+            permissionReads[key] = .unknown
+        }
+    }
+
+    /// A message answered (in the terminal, or from here once the transcript shows it) lets go of its marks, its
+    /// menu and its tool (spec §8). A permission answered from here stays shown so.
+    private func dropAnswered(_ items: [FeedItem]) {
+        for item in items {
+            guard case let .needsYou(_, _, key, _, true) = item else { continue }
+            if quickAnswers[key] != nil {
+                quickAnswers[key] = nil
+            }
+            if permissionReads[key] != nil {
+                permissionReads[key] = nil
+            }
+            if waitingTools[key] != nil {
+                waitingTools[key] = nil
+            }
+        }
+    }
+
     // MARK: Inputs
 
     /// A store's tap: the raw events it read, in file order.
@@ -531,6 +726,10 @@ final class ControlRoomController {
         itemsAreStale = true
         composer = ComposerModel()
         sentMessages = []
+        quickAnswers = [:]
+        permissionReads = [:]
+        waitingTools = [:]
+        answeredPermissions = [:]
     }
 
     @concurrent
@@ -667,6 +866,7 @@ final class ControlRoomController {
     private func requestReads() {
         let waiting = live.filter { $0.status == .waiting }.compactMap { waitingRequests[$0.id]?.item }
         reader.request(rows: live + ended, items: items + waiting, held: held, chats: chats)
+        noteWaitingCalls()
     }
 
     /// Both stores' sessions, blank ones included (live, but not listed); a change refreshes once.
@@ -745,6 +945,7 @@ final class ControlRoomController {
         if shownItems != items {
             items = shownItems
         }
+        dropAnswered(shownItems)
         // A range that reached back to the newest message shows more days; earlier days continue from there.
         if !filter.needsYouOnly, case let .day(first)? = shownItems.first,
            let days = calendar.dateComponents([.day], from: first, to: startOfToday).day, days + 1 > shownDays {
@@ -803,6 +1004,7 @@ final class ControlRoomController {
         if endedRows != ended {
             ended = endedRows
         }
+        noteWaitingCalls()
     }
 
     /// Runs `work` on the main actor and keeps it until it ends, for `settle()`.

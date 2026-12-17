@@ -107,7 +107,8 @@ nonisolated enum PendingCallReader {
         return found
     }
 
-    /// What a call shows: an `AskUserQuestion`'s questions or a `Bash` command; any other tool gives nothing.
+    /// What a call shows: an `AskUserQuestion`'s questions, a `Bash` command, or the base name of the file an `Edit` or
+    /// a `Write` changes (part 3 C21: its permission menu is matched with it); any other tool gives nothing.
     static func call(tool: String, input: [String: Any]) -> PendingCall? {
         switch tool {
         case "AskUserQuestion":
@@ -123,6 +124,9 @@ nonisolated enum PendingCallReader {
             return questions.isEmpty ? nil : .questions(questions)
         case "Bash":
             return (input["command"] as? String).flatMap(command)
+        case "Edit", "Write":
+            guard let name = (input["file_path"] as? String)?.split(separator: "/").last else { return nil }
+            return .file(String(name))
         default:
             return nil
         }

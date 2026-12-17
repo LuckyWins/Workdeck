@@ -287,14 +287,20 @@ struct ControlRoomMessage: View {
                 ControlRoomStepsRow(steps: steps, isExpanded: expandsSteps, isRunning: isRunning)
             case let .needsYou(chat, request, key, _, answered):
                 let motion = ControlRoomMotion(reduceMotion: reduceMotion)
-                agent(ControlRoomMessageLine(place: place(chat), tag: .needs(answered: answered), time: clock(key.end))) {
+                let answering = ControlRoomAnswering(controller, item: item, key: key)
+                // A permission answered from here shows so at once: Claude Code writes nothing until the call ends.
+                let isAnswered = answered || answering.answeredPermission != nil
+                agent(
+                    ControlRoomMessageLine(place: place(chat), tag: .needs(answered: isAnswered), time: clock(key.end)),
+                    combines: !answering.hasControls
+                ) {
                     ControlRoomNeedsYou(
-                        request: request, words: controller.words(for: key), call: controller.call(for: key), answered: answered,
-                        glows: isArriving && !answered && motion.glow != nil
+                        request: request, words: controller.words(for: key), call: controller.call(for: key), answered: isAnswered,
+                        answering: answering, glows: isArriving && !isAnswered && motion.glow != nil
                     )
                 }
                 // Answered: the tag cross-fades to "answered", the tint goes and the capsules dim.
-                .animation(motion.change, value: answered)
+                .animation(motion.change, value: isAnswered)
             case let .system(chat, line, at):
                 ControlRoomEventRowView(row: .system(line, at: at, place: chat.flatMap(place), calendar: .current))
             case let .day(day):
@@ -323,14 +329,15 @@ struct ControlRoomMessage: View {
         ControlRoomText.clock(date, calendar: .current)
     }
 
-    /// The agent's side: the header line over the message, one element for VoiceOver.
-    private func agent(_ line: ControlRoomMessageLine, @ViewBuilder content: () -> some View) -> some View {
+    /// The agent's side: the header line over the message, one element for VoiceOver unless something in it takes a
+    /// click (`combines` false), whose parts are then read one by one.
+    private func agent(_ line: ControlRoomMessageLine, combines: Bool = true, @ViewBuilder content: () -> some View) -> some View {
         ControlRoomSideLayout {
             VStack(alignment: .leading, spacing: Self.captionSpacing) {
                 ControlRoomMessageHeader(line: line)
                 content()
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: combines ? .combine : .contain)
         }
     }
 
@@ -749,12 +756,16 @@ struct ControlRoomTile: View {
 /// moves on, with the agent's words and then what it asks (a command under the request line, else the request); the
 /// state is the tag in the header line (`ControlRoomMessageHeader`). An `AskUserQuestion` gives each question its own
 /// bubble with its options as capsules under it, so every row of capsules follows its question; the words lead the
-/// first.
+/// first. Answered from here (part 3 spec §5, 0K): options to mark with Submit at the end, a permission menu's choices
+/// under its bubble, options for reading only outside Workdeck's tmux, `Answer in the terminal`, and the line saying
+/// an answer could not go.
 struct ControlRoomNeedsYou: View {
     let request: String
     let words: AgentWords?
     let call: PendingCall?
     let answered: Bool
+    /// What it offers to answer it here and what clicks do; `nil` draws it as part 1 does.
+    let answering: ControlRoomAnswering?
 
     /// The border's glow: 1 as a new request rises in, settling to 0 (spec §12.8).
     @State private var glow: Double
@@ -764,11 +775,12 @@ struct ControlRoomNeedsYou: View {
     static let capsuleSpacing: CGFloat = 5
 
     /// `glows`: a request that just arrived, whose border brightens and settles once.
-    init(request: String, words: AgentWords?, call: PendingCall?, answered: Bool, glows: Bool = false) {
+    init(request: String, words: AgentWords?, call: PendingCall?, answered: Bool, answering: ControlRoomAnswering? = nil, glows: Bool = false) {
         self.request = request
         self.words = words
         self.call = call
         self.answered = answered
+        self.answering = answering
         _glow = State(initialValue: glows ? 1 : 0)
     }
 
@@ -786,6 +798,7 @@ struct ControlRoomNeedsYou: View {
                     }
                     .bubble(tint: tint, glow: glow)
                 }
+                permissionAnswer
             } else {
                 ForEach(Array(questions.enumerated()), id: \.offset) { index, question in
                     VStack(alignment: .leading, spacing: 6) {
@@ -797,13 +810,14 @@ struct ControlRoomNeedsYou: View {
                             .textSelection(.enabled)
                     }
                     .bubble(tint: tint, glow: glow)
-                    ControlRoomOptionCapsules(question: question, answered: answered)
+                    options(question, index: index, isLast: index == questions.count - 1)
                         // The next question's bubble stands a little apart from these capsules.
                         .padding(.bottom, index < questions.count - 1 ? 4 : 0)
                         // A hint below a capsule goes over the next question.
                         .modifier(ControlRoomRaisedForHint())
                 }
             }
+            footer
         }
         .onAppear {
             guard glow > 0 else { return }
@@ -815,6 +829,48 @@ struct ControlRoomNeedsYou: View {
 
     private var tint: Color? {
         answered ? nil : .orange
+    }
+
+    /// A question's options: to mark (in Workdeck's tmux), for reading only (outside it), or as part 1 shows them.
+    @ViewBuilder
+    private func options(_ question: NeedsYouQuestion, index: Int, isLast: Bool) -> some View {
+        if !answered, let answering, let asked = answering.questions, asked.indices.contains(index) {
+            ControlRoomQuestionAnswer(question: question, index: index, asked: asked[index], answering: answering, isLast: isLast)
+        } else if !answered, case .readOnly? = answering?.offer {
+            ControlRoomOptionCapsules(question: question, answered: false)
+                .modifier(ControlRoomReadOnly())
+        } else {
+            ControlRoomOptionCapsules(question: question, answered: answered)
+        }
+    }
+
+    /// A permission's choices under its bubble: answered from here, to mark, or for reading only.
+    @ViewBuilder
+    private var permissionAnswer: some View {
+        if let answered = answering?.answeredPermission {
+            ControlRoomAnsweredPermission(answered: answered)
+        } else if !answered, let answering {
+            switch answering.offer {
+            case let .permission(menu):
+                ControlRoomPermissionAnswer(menu: menu, answering: answering)
+            case .readOnly(isPermission: true):
+                ControlRoomReadOnlyPermission()
+            case .none, .readOnly, .reading, .terminal, .questions:
+                EmptyView()
+            }
+        }
+    }
+
+    /// Under the message: why an answer could not go, with the link; or the link alone where nothing can be marked.
+    @ViewBuilder
+    private var footer: some View {
+        if !answered, let answering {
+            if answering.state.failed {
+                ControlRoomAnswerFailed(openTerminal: answering.openTerminal)
+            } else if answering.offer == .terminal {
+                ControlRoomTerminalLink(action: answering.openTerminal)
+            }
+        }
     }
 
     @ViewBuilder

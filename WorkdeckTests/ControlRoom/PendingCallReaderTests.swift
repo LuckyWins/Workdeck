@@ -105,6 +105,23 @@ import Foundation
         #expect(PendingCallReader.claudeCall(in: url, id: "toolu_2") == nil)
     }
 
+    @Test func anEditOrAWriteGivesItsFilesName() throws {
+        let url = try write([assistant([
+            toolUse("toolu_1", "Edit", ["file_path": "/Users/me/garden/Sources/App.swift", "old_string": "a", "new_string": "b"]),
+            toolUse("toolu_2", "Write", ["file_path": "/Users/me/garden/notes.md", "content": "hello"]),
+            toolUse("toolu_3", "Edit", ["file_path": ""]),
+            toolUse("toolu_4", "Write", ["content": "no path"]),
+            toolUse("toolu_5", "Edit", ["file_path": "/"]),
+        ])])
+        let calls = PendingCallReader.claudeCalls(in: url, ids: ["toolu_1", "toolu_2", "toolu_3", "toolu_4", "toolu_5"])
+        #expect(calls == ["toolu_1": .file("App.swift"), "toolu_2": .file("notes.md")])
+        // What the message shows for it is the hook's summary, as before.
+        #expect(NeedsYouLine.lines(request: "Edit App.swift", call: .file("App.swift")) == [.request("Edit App.swift")])
+        // In memory only: the name stays out of the description and the mirror.
+        #expect(!String(describing: PendingCall.file("zebra-secret.swift")).contains("zebra"))
+        #expect(Mirror(reflecting: PendingCall.file("zebra-secret.swift")).children.isEmpty)
+    }
+
     @Test func otherToolsGiveNothing() throws {
         let url = try write([assistant([toolUse("toolu_1", "Read", ["file_path": "/tmp/x"])])])
         #expect(PendingCallReader.claudeCall(in: url, id: "toolu_1") == nil)

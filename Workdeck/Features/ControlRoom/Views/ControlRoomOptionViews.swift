@@ -35,7 +35,8 @@ struct ControlRoomOptionCapsules: View {
     }
 }
 
-/// "1 · Postgres" in a capsule, read by VoiceOver with its description; chosen, orange with a check. While the pointer
+/// "1 · Postgres" in a capsule, read by VoiceOver with its description; chosen, orange with a check; marked for an answer
+/// from here, blue with a check (part 3, 0K). While the pointer
 /// rests on it, its description shows at once in a small bubble above it (the user, 2026-12-16: a help tag comes too
 /// late to be seen). Above: a waiting question is mostly the feed's last message, and the feed's bottom edge would cut
 /// a bubble under it, while what lies above was drawn before and stays under the bubble. Below only where the feed's
@@ -43,20 +44,23 @@ struct ControlRoomOptionCapsules: View {
 struct ControlRoomOptionCapsule: View {
     let option: NeedsYouOption
     let answered: Bool
+    /// Marked by a click, for Submit (part 3 spec §5).
+    let isMarked: Bool
 
     @State private var isHovering: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlRoomFeedTopInset) private var feedTopInset
 
-    init(option: NeedsYouOption, answered: Bool, showsHint: Bool = false) {
+    init(option: NeedsYouOption, answered: Bool, isMarked: Bool = false, showsHint: Bool = false) {
         self.option = option
         self.answered = answered
+        self.isMarked = isMarked
         _isHovering = State(initialValue: showsHint)
     }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
-            if option.isChosen {
+            if option.isChosen || isMarked {
                 Image(systemName: "checkmark")
                     .font(.caption.weight(.bold))
             }
@@ -74,6 +78,12 @@ struct ControlRoomOptionCapsule: View {
                     .fill(Color.orange.opacity(isHovering ? 0.26 : 0.18))
                 Capsule(style: .circular)
                     .strokeBorder(Color.orange.opacity(0.5), lineWidth: 1)
+            } else if isMarked {
+                // 0K: the system blue at 18 % with a blue line.
+                Capsule(style: .circular)
+                    .fill(Color.blue.opacity(isHovering ? 0.26 : 0.18))
+                Capsule(style: .circular)
+                    .strokeBorder(Color.blue, lineWidth: 1)
             } else {
                 Capsule(style: .circular)
                     .fill(.quaternary.opacity(answered ? 0.4 : isHovering ? 1 : 0.7))
@@ -114,7 +124,7 @@ struct ControlRoomOptionCapsule: View {
 
     private var foreground: AnyShapeStyle {
         if option.isChosen { return ControlRoomTint.orange.textStyle }
-        return answered ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
+        return answered && !isMarked ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary)
     }
 }
 
@@ -242,18 +252,30 @@ struct ControlRoomAnswerCapsule: View {
 }
 
 /// Lays its views out left to right in rows, starting a new row when the next view does not fit the width offered;
-/// each row's views are centered on the row. A view wider than the width takes a row alone, offered the width.
+/// each row's views are centered on the row. A view wider than the width takes a row alone, offered the width. With
+/// `trailingLast` the last view sits at the trailing edge of its row (0K's Submit) and the views take the width offered.
 struct ControlRoomWrappingLayout: Layout {
     var spacing: CGFloat = 6
     var rowSpacing: CGFloat = 6
+    var trailingLast = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let frames = Self.frames(sizes: sizes(of: subviews, width: proposal.width), width: proposal.width, spacing: spacing, rowSpacing: rowSpacing)
-        return Self.size(of: frames)
+        let frames = Self.frames(
+            sizes: sizes(of: subviews, width: proposal.width), width: proposal.width, spacing: spacing, rowSpacing: rowSpacing,
+            trailingLast: trailingLast
+        )
+        var size = Self.size(of: frames)
+        if trailingLast, let width = proposal.width, width.isFinite {
+            size.width = max(size.width, width)
+        }
+        return size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let frames = Self.frames(sizes: sizes(of: subviews, width: bounds.width), width: bounds.width, spacing: spacing, rowSpacing: rowSpacing)
+        let frames = Self.frames(
+            sizes: sizes(of: subviews, width: bounds.width), width: bounds.width, spacing: spacing, rowSpacing: rowSpacing,
+            trailingLast: trailingLast
+        )
         for (subview, frame) in zip(subviews, frames) {
             subview.place(
                 at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY),
@@ -271,8 +293,9 @@ struct ControlRoomWrappingLayout: Layout {
         }
     }
 
-    /// Where views of these sizes go in rows no wider than `width` (one row when `nil`), from the top left.
-    static func frames(sizes: [CGSize], width: CGFloat?, spacing: CGFloat, rowSpacing: CGFloat) -> [CGRect] {
+    /// Where views of these sizes go in rows no wider than `width` (one row when `nil`), from the top left; with
+    /// `trailingLast`, the last one at the trailing edge of its row.
+    static func frames(sizes: [CGSize], width: CGFloat?, spacing: CGFloat, rowSpacing: CGFloat, trailingLast: Bool = false) -> [CGRect] {
         var rows: [[Int]] = []
         var rowWidth: CGFloat = 0
         for (index, size) in sizes.enumerated() {
@@ -296,11 +319,305 @@ struct ControlRoomWrappingLayout: Layout {
             }
             y += height + rowSpacing
         }
+        if trailingLast, let width, let last = frames.indices.last {
+            frames[last].origin.x = max(frames[last].minX, width - frames[last].width)
+        }
         return frames
     }
 
     /// The size the frames take together.
     static func size(of frames: [CGRect]) -> CGSize {
         CGSize(width: frames.map(\.maxX).max() ?? 0, height: frames.map(\.maxY).max() ?? 0)
+    }
+}
+
+// MARK: - Quick answers (part 3 spec §5, artboard 0K)
+
+/// What a needs-you message offers to answer it here and what its clicks do (part 3 spec §5): the feed builds it from
+/// the controller (`init(_:item:)`), a test by hand.
+struct ControlRoomAnswering {
+    var offer: QuickAnswerOffer
+    var state = QuickAnswer()
+    /// A permission answered from here: its capsules stay, the choice in orange (0K panel 5).
+    var answeredPermission: AnsweredPermission?
+    var toggle: (QuickAnswerMark) -> Void = { _ in }
+    var setOther: (_ question: Int, _ text: String) -> Void = { _, _ in }
+    var submit: () -> Void = {}
+    /// `Answer in the terminal`: the chat in the grid with the keyboard on it, as Open does.
+    var openTerminal: () -> Void = {}
+
+    /// From the controller, for the feed's message `item`.
+    init(_ controller: ControlRoomController, item: FeedItem, key: TurnKey) {
+        offer = controller.quickAnswerOffer(for: item)
+        state = controller.quickAnswer(for: key)
+        answeredPermission = controller.answeredPermission(for: key)
+        toggle = { controller.toggleQuickAnswer($0, for: item) }
+        setOther = { controller.setOtherText($1, question: $0, for: key) }
+        submit = { controller.submitQuickAnswer(for: item) }
+        openTerminal = { controller.open(key.sessionID) }
+    }
+
+    init(
+        offer: QuickAnswerOffer, state: QuickAnswer = QuickAnswer(), answeredPermission: AnsweredPermission? = nil,
+        toggle: @escaping (QuickAnswerMark) -> Void = { _ in }, setOther: @escaping (Int, String) -> Void = { _, _ in },
+        submit: @escaping () -> Void = {}, openTerminal: @escaping () -> Void = {}
+    ) {
+        self.offer = offer
+        self.state = state
+        self.answeredPermission = answeredPermission
+        self.toggle = toggle
+        self.setOther = setOther
+        self.submit = submit
+        self.openTerminal = openTerminal
+    }
+
+    /// The questions it asks to mark, `nil` for anything else.
+    var questions: [AskedQuestion]? {
+        if case let .questions(questions) = offer { questions } else { nil }
+    }
+
+    /// Something in the message takes a click: VoiceOver reads its parts one by one.
+    var hasControls: Bool {
+        switch offer {
+        case .questions, .permission, .terminal: true
+        case .none, .readOnly, .reading: state.failed
+        }
+    }
+
+    /// The options' look while the answer is on its way: dimmed as 0K's faded capsules.
+    var opacity: Double {
+        state.isSending ? ControlRoomAnswerLook.dimmed : 1
+    }
+}
+
+/// The quick answers' measures (0K).
+nonisolated enum ControlRoomAnswerLook {
+    /// Options for reading only, and options while their answer is on its way: 0K's `.faded`.
+    static let dimmed: Double = 0.4
+}
+
+/// A question's options to mark (0K panels 3 and 4): its own, then "Other…", marked in blue with a check, a click marking
+/// or clearing (the keyboard stays where it is); "Choose any" after them when it takes several; Submit at the end of the
+/// message's last question. Marked, "Other" opens a line under the options for its words, which takes the keyboard
+/// (C41); on the last question Submit follows that line.
+struct ControlRoomQuestionAnswer: View {
+    let question: NeedsYouQuestion
+    let index: Int
+    let asked: AskedQuestion
+    let answering: ControlRoomAnswering
+    /// The message's last question: Submit is at its end.
+    let isLast: Bool
+
+    var body: some View {
+        let marks = answering.state.marks
+        let chosen = marks.chosen.indices.contains(index) ? marks.chosen[index] : []
+        let other = asked.options.count + 1
+        let showsOther = chosen.contains(other)
+        let isEnabled = !answering.state.isSending
+        VStack(alignment: .leading, spacing: 5) {
+            ControlRoomWrappingLayout(spacing: 6, rowSpacing: 5, trailingLast: isLast && !showsOther) {
+                ForEach(question.options, id: \.number) { option in
+                    ControlRoomMarkableCapsule(option: option, isMarked: chosen.contains(option.number), isEnabled: isEnabled) {
+                        answering.toggle(.option(question: index, number: option.number))
+                    }
+                }
+                ControlRoomMarkableCapsule(
+                    option: NeedsYouOption(number: other, label: ControlRoomText.otherOption, detail: nil), isMarked: showsOther,
+                    isEnabled: isEnabled
+                ) {
+                    answering.toggle(.option(question: index, number: other))
+                }
+                if let caption = question.caption {
+                    Text(caption)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if isLast && !showsOther {
+                    ControlRoomSubmitButton(isEnabled: answering.state.canSubmit(answering.offer), action: answering.submit)
+                }
+            }
+            .modifier(ControlRoomRaisedForHint())
+            if showsOther {
+                HStack(alignment: .center, spacing: 6) {
+                    // Return submits as the button does; the controller sends only complete marks.
+                    ControlRoomOtherLine(text: marks.other[index] ?? "", isEnabled: isEnabled) {
+                        answering.setOther(index, $0)
+                    } onSubmit: {
+                        answering.submit()
+                    }
+                    if isLast {
+                        ControlRoomSubmitButton(isEnabled: answering.state.canSubmit(answering.offer), action: answering.submit)
+                    }
+                }
+            }
+        }
+        .opacity(answering.opacity)
+    }
+}
+
+/// A permission menu's choices to mark (0K panel 3, C38): the menu's own digits, `2 · Always: <rule>` only when the
+/// menu has it; Submit at the end. Answered from here, the choice sent in orange and the others stepped back (panel 5).
+struct ControlRoomPermissionAnswer: View {
+    let menu: PermissionMenu
+    let answering: ControlRoomAnswering
+
+    var body: some View {
+        let isEnabled = !answering.state.isSending
+        ControlRoomWrappingLayout(spacing: 6, rowSpacing: 5, trailingLast: true) {
+            ForEach(PermissionCapsule.capsules(menu), id: \.number) { capsule in
+                ControlRoomMarkableCapsule(option: capsule.option, isMarked: answering.state.permission == capsule.choice, isEnabled: isEnabled) {
+                    answering.toggle(.permission(capsule.choice))
+                }
+            }
+            ControlRoomSubmitButton(isEnabled: answering.state.canSubmit(answering.offer), action: answering.submit)
+        }
+        .opacity(answering.opacity)
+    }
+}
+
+/// A permission answered from here (0K panel 5): its capsules, the choice sent in orange with a check.
+struct ControlRoomAnsweredPermission: View {
+    let answered: AnsweredPermission
+
+    var body: some View {
+        ControlRoomWrappingLayout(spacing: 6, rowSpacing: 5) {
+            ForEach(PermissionCapsule.capsules(answered.menu), id: \.number) { capsule in
+                ControlRoomOptionCapsule(option: capsule.choice == answered.choice ? capsule.chosenOption : capsule.option, answered: true)
+            }
+        }
+    }
+}
+
+/// A permission prompt of a chat outside Workdeck's tmux (0K panel 6): its choices for reading only, without digits (its
+/// menu cannot be read there), with the help that says why.
+struct ControlRoomReadOnlyPermission: View {
+    var body: some View {
+        ControlRoomWrappingLayout(spacing: 6, rowSpacing: 5) {
+            ForEach([ControlRoomText.permissionYes, ControlRoomText.permissionAlways(rule: nil), ControlRoomText.permissionNo], id: \.self) { label in
+                ControlRoomOptionCapsule(option: NeedsYouOption(number: 0, label: label, detail: nil, isNumbered: false), answered: false)
+            }
+        }
+        .modifier(ControlRoomReadOnly())
+    }
+}
+
+/// Options for reading only (0K panel 6): faded, with the help `Not in Workdeck's tmux`.
+struct ControlRoomReadOnly: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .opacity(ControlRoomAnswerLook.dimmed)
+            .help(ControlRoomText.composerNotInTmux)
+            .accessibilityHint(ControlRoomText.composerNotInTmux)
+    }
+}
+
+/// An option as a button: a click marks or clears it and leaves the keyboard where it is.
+struct ControlRoomMarkableCapsule: View {
+    let option: NeedsYouOption
+    let isMarked: Bool
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            ControlRoomOptionCapsule(option: option, answered: false, isMarked: isMarked)
+                .contentShape(Capsule(style: .circular))
+        }
+        .buttonStyle(.plain)
+        // A click leaves the keyboard where it is: in the field, or a pane.
+        .focusable(false)
+        .disabled(!isEnabled)
+        .accessibilityLabel(option.spoken)
+        .accessibilityAddTraits(isMarked ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// Submit (0K): a blue capsule with its word in white, as the chips are; gray while the marks are not complete, as `↑`
+/// is while it is off.
+struct ControlRoomSubmitButton: View {
+    let isEnabled: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(ControlRoomText.submit)
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(isEnabled ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3)
+                .background(Capsule(style: .circular).fill(isEnabled ? Color.blue : Color(nsColor: ControlRoomComposerMetrics.sendOff)))
+                .contentShape(Capsule(style: .circular))
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(!isEnabled)
+    }
+}
+
+/// The line under a question for "Other"'s words (C41): one line in a pill like the message field's, taking the
+/// keyboard as it shows; Return submits as Submit does.
+struct ControlRoomOtherLine: View {
+    let text: String
+    let isEnabled: Bool
+    let onChange: (String) -> Void
+    let onSubmit: () -> Void
+
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField(ControlRoomText.otherPlaceholder, text: Binding(get: { text }, set: onChange))
+            .textFieldStyle(.plain)
+            .font(.body)
+            .lineLimit(1)
+            .focused($isFocused)
+            // The pill's line turns blue instead of the system's ring around the bare field.
+            .focusEffectDisabled()
+            .onSubmit(onSubmit)
+            .disabled(!isEnabled)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 4)
+            .background(Capsule(style: .continuous).fill(Color(nsColor: ControlRoomComposerMetrics.fill)))
+            .overlay {
+                Capsule(style: .continuous)
+                    .strokeBorder(isFocused ? Color.blue : Color(nsColor: ControlRoomComposerMetrics.border), lineWidth: 1)
+            }
+            .accessibilityLabel(ControlRoomText.otherOption)
+            .onAppear {
+                isFocused = true
+            }
+    }
+}
+
+/// `Answer in the terminal` (spec §5): shows the chat in the grid with the keyboard on it, as Open does. In the
+/// system's link color; a click leaves the keyboard where it is until the pane takes it.
+struct ControlRoomTerminalLink: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Text(ControlRoomText.answerInTerminal)
+                .foregroundStyle(Color(nsColor: .linkColor))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .pointerStyle(.link)
+        .focusable(false)
+        .font(.subheadline)
+        .help("Show the chat in the grid")
+    }
+}
+
+/// Under a message whose answer could not go (spec §6a): `Couldn't answer from here — answer in the terminal` and the
+/// link.
+struct ControlRoomAnswerFailed: View {
+    let openTerminal: () -> Void
+
+    var body: some View {
+        ControlRoomWrappingLayout(spacing: 6, rowSpacing: 2) {
+            Text(ControlRoomText.answerFailed)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            ControlRoomTerminalLink(action: openTerminal)
+        }
     }
 }

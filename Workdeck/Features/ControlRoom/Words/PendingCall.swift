@@ -1,15 +1,19 @@
 import Foundation
 
-/// The call a chat waits on, read from its transcript for display only: an `AskUserQuestion`'s questions or a shell
-/// command. It is never stored or logged, and its descriptions and mirror leave the text out.
+/// The call a chat waits on, read from its transcript for display only: an `AskUserQuestion`'s questions, a shell
+/// command, or the name of the file an `Edit` or `Write` changes (which a permission menu is matched with, part 3
+/// C21). It is never stored or logged, and its descriptions and mirror leave the text out.
 nonisolated enum PendingCall: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     case questions([AskedQuestion])
     case command(String)
+    /// The base name of an `Edit`'s or a `Write`'s `file_path`.
+    case file(String)
 
     var description: String {
         switch self {
         case .questions(let questions): "PendingCall.questions(\(questions.count))"
         case .command(let text): "PendingCall.command(\(text.count) characters)"
+        case .file: "PendingCall.file"
         }
     }
 

@@ -61,6 +61,24 @@ nonisolated enum ControlRoomText {
     /// What a sent bubble says (part 3 spec §4): the start of its `Not sent:` line.
     static let notSent = "Not sent:"
 
+    /// Quick answers on a needs-you message (part 3 spec §5): the button that sends the marks, the line under a message
+    /// whose answer could not go, and the link that shows the chat in the grid as Open does.
+    static let submit = "Submit"
+    static let answerFailed = "Couldn't answer from here — answer in the terminal"
+    static let answerInTerminal = "Answer in the terminal"
+    /// A question's last option, whose words are typed in a line under it (C41), and that line's placeholder.
+    static let otherOption = "Other…"
+    static let otherPlaceholder = "Type something else…"
+    /// A permission menu's choices as capsules (C38).
+    static let permissionYes = "Yes"
+    static let permissionNo = "No…"
+
+    /// The "don't ask again" choice with the rule it would save, on one line: "Always: git push *"; "Always" without one.
+    static func permissionAlways(rule: String?) -> String {
+        let rule = rule.map(oneLine) ?? ""
+        return rule.isEmpty ? "Always" : "Always: \(rule)"
+    }
+
     /// Why a chat did not get a message, on the `Not sent:` line (spec §4, §6a).
     static func notSentReason(_ reason: NotSentReason) -> String {
         switch reason {
@@ -470,7 +488,7 @@ nonisolated enum NeedsYouLine: Equatable, Sendable, CustomStringConvertible, Cus
             return questions.map { .question(NeedsYouQuestion($0, answered: answered)) }
         case let .command(command) where !command.allSatisfy(\.isWhitespace):
             return requestLine + [.command(command)]
-        case .questions, .command, nil:
+        case .questions, .command, .file, nil:
             return requestLine
         }
     }
@@ -526,16 +544,18 @@ nonisolated struct NeedsYouOption: Equatable, Sendable, CustomStringConvertible,
     let detail: String?
     /// The user chose it.
     var isChosen = false
+    /// Its number shows: a permission's choices outside Workdeck's tmux have none (its menu cannot be read there).
+    var isNumbered = true
 
-    /// "1 · Postgres".
+    /// "1 · Postgres"; "Yes" unnumbered.
     var capsule: String {
-        "\(number) · \(label)"
+        isNumbered ? "\(number) · \(label)" : label
     }
 
     /// What VoiceOver reads, the description included: "Option 1, Postgres, The production database, chosen". A label,
     /// not a hint, so it stays when the message reads as one element.
     var spoken: String {
-        ["Option \(number)", label, shownDetail, isChosen ? "chosen" : nil].compactMap(\.self).joined(separator: ", ")
+        [isNumbered ? "Option \(number)" : "Option", label, shownDetail, isChosen ? "chosen" : nil].compactMap(\.self).joined(separator: ", ")
     }
 
     /// The description as shown, `nil` when there is none.

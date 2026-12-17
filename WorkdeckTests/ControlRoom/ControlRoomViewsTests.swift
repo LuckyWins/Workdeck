@@ -2255,8 +2255,12 @@ final class ControlRoomFixture {
         return grid
     }
 
-    /// `activate` hears which chats Open brings forward, of either agent. `tmux` replaces the fixture's fake.
-    func makeController(activate: @escaping (String) -> Void = { _ in }, tmux: (any WorkdeckTmuxing)? = nil) -> ControlRoomController {
+    /// `activate` hears which chats Open brings forward, of either agent. `tmux` replaces the fixture's fake. `terminal`
+    /// is what the writer types into (none by default), `liveness` tells it the chats' processes are theirs.
+    func makeController(
+        activate: @escaping (String) -> Void = { _ in }, tmux: (any WorkdeckTmuxing)? = nil, terminal: (any ChatTerminal)? = nil,
+        liveness: any ProcessLiveness = SystemProcessLiveness()
+    ) -> ControlRoomController {
         let lists = lists
         let now = now
         return ControlRoomController(
@@ -2273,6 +2277,8 @@ final class ControlRoomFixture {
             clock: { now },
             calendar: calendar,
             sleep: { _ in },
+            terminal: { terminal },
+            liveness: liveness,
             dayChanges: { _ in }
         )
     }
