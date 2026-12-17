@@ -75,11 +75,25 @@ import Foundation
         // A mode's words running on into something else, and a mode not in the cycle.
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on (shift+tab to cycle) for now"])) == .unknown)
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode only"])) == .unknown)
-        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on"])) == .unknown)
-        // A hint not seen after a mode line, and two hints together (not seen either).
-        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode on · ctrl+t to hide tasks"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto modes on"])) == .unknown)
+        // Hints after a mode line change between versions and say nothing about the box (seen on 2.1.352: the cycle hint
+        // left out, a tip and a remote session after it, cut at the pane's edge); one that awaits a key does.
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on"])) == .promptEmpty)
+        #expect(claude(claudePrompt(["❯" + nbsp + dim("Try \"fix the flaky test\"")], footer: [
+            "  \u{1B}[38;2;153;153;153m7d 23%\u{1B}[39m",
+            "  \u{1B}[38;2;255;193;7m⏵⏵ auto mode on\u{1B}[38;2;153;153;153m · install the tool for status · "
+                + "\u{1B}[38;2;215;119;87m✉\u{1B}[39m \u{1B}[38;2;153;153;153m0a1b2c3d-4e5f-6a7b-\u{1B}[39m",
+        ])) == .promptEmpty)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode on · ctrl+t to hide tasks"])) == .promptEmpty)
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents"]))
-                == .unknown)
+                == .promptEmpty)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on · 2 local agents · ↓ to manage"])) == .promptEmpty)
+        #expect(claude(claudePrompt(["❯" + nbsp + "half a thought"], footer: ["  ⏵⏵ auto mode on · a tip"])) == .promptWithDraft)
+        // A hint that awaits a key, and a hint glued to the mode's words.
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode on · esc again to cancel"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on · press Enter to confirm"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on · Press Ctrl-C again to exit"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on· a tip"])) == .unknown)
     }
 
     @Test func onlyTheVerifiedEmptyBoxIsEmpty() {

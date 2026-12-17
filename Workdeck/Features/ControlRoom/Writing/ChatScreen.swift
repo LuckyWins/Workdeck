@@ -347,17 +347,29 @@ private nonisolated enum ClaudeScreen {
         // and the mode line last under the box (the status lines above it are the user's own), no vim mode.
         let status = lines[(bottom + 1)...]
         guard content.first?.0 != " ", let mode = status.last?.text, mode.hasPrefix("  "),
-              modeLines.contains(where: { stem in modeHints.contains { mode.dropFirst(2) == stem + $0 } }),
+              isModeLine(String(mode.dropFirst(2))),
               !status.contains(where: { line in vimModes.contains { line.text.contains($0) } }) else { return .unknown }
         return .promptEmpty
     }
 
-    /// The mode lines Shift+Tab cycles through, as verified idle and working. Bypass permissions is not in the cycle
-    /// and stays unknown.
-    private static let modeLines = ["⏸ manual mode on", "⏵⏵ accept edits on (shift+tab to cycle)",
-                                    "⏸ plan mode on (shift+tab to cycle)", "⏵⏵ auto mode on (shift+tab to cycle)"]
-    /// What was seen after a mode line: nothing, `esc to interrupt` while working, `← for agents` at a session's start.
-    private static let modeHints = ["", " · esc to interrupt", " · ← for agents"]
+    /// Whether `line` is a mode line: one of the modes Shift+Tab cycles through, with or without its
+    /// `(shift+tab to cycle)` (Claude Code leaves it out once shown, or when the line is short of room), then nothing or
+    /// hints after ` · ` (`esc to interrupt`, `← for agents`, background agents, a tip, a remote session: they change
+    /// from one version to the next and say nothing about the box). A hint that asks to cancel, confirm or press again
+    /// means something waits on a key, and makes the line unknown. Bypass permissions is not in the cycle and stays
+    /// unknown.
+    private static func isModeLine(_ line: String) -> Bool {
+        guard let stem = modeLines.first(where: { line.hasPrefix($0) }) else { return false }
+        var rest = Substring(line.dropFirst(stem.count))
+        if rest.hasPrefix(cycleHint) { rest = rest.dropFirst(cycleHint.count) }
+        guard rest.isEmpty || rest.hasPrefix(" · ") else { return false }
+        return !waitingHints.contains(where: { rest.localizedCaseInsensitiveContains($0) })
+    }
+
+    private static let modeLines = ["⏸ manual mode on", "⏵⏵ accept edits on", "⏸ plan mode on", "⏵⏵ auto mode on"]
+    private static let cycleHint = " (shift+tab to cycle)"
+    /// Hints that mean a key is awaited (a press to confirm, cancel or exit), whatever comes before them.
+    private static let waitingHints = ["to cancel", "to confirm", "again to"]
     /// Vim mode's markers (not seen while verifying; what a paste does there is not known).
     private static let vimModes = ["-- NORMAL --", "-- INSERT --", "-- VISUAL"]
 
