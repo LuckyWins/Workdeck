@@ -146,6 +146,12 @@ final class ClaudeCodeController {
         return parts.isEmpty ? "Not connected" : parts.joined(separator: " · ")
     }
 
+    /// An account was turned on or off: its poller, alerts and blocks follow.
+    func accountPowerChanged() {
+        limits.accountPowerChanged()
+        refresh()
+    }
+
     func popoverOpened() {
         limits.popoverOpened()
     }
@@ -301,7 +307,7 @@ extension ClaudeCodeController: AgentSource {
             agent: .claudeCode,
             // Without hooks, sessions are stale snapshots: nothing to count.
             sessions: sessions.isHooksConnected ? sessions.store.sessions : [],
-            accounts: limits.accounts.map { account in
+            accounts: limits.accountsOn.map { account in
                 let windows = account.store.currentWindows
                 return RecapAccountSample(
                     name: account.label,
@@ -317,7 +323,7 @@ extension ClaudeCodeController: AgentSource {
         if isDemoActive {
             return demoPart
         }
-        let withData = limits.accounts.filter { $0.hasData || usageProblem(of: $0) != nil || isWaiting($0) }
+        let withData = limits.accountsOn.filter { $0.hasData || usageProblem(of: $0) != nil || isWaiting($0) }
         let shown = withData.isEmpty ? [limits.main] : withData
         let compact = compactAccount(among: shown)
         let plans = planLabels()

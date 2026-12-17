@@ -22,6 +22,10 @@ final class ClaudeLimitsController {
     @ObservationIgnored private var heldBack: Set<String> = []
     /// The screen became active (unlocked, displays awake) or not.
 
+    /// Whether an account is on (`nil` is main). An account that is off shows no block, fires no alert and is not
+    /// polled; its status line and files stay as they are.
+    @ObservationIgnored var isAccountOn: (String?) -> Bool = { _ in true }
+
     @ObservationIgnored private let activity: any SessionActivityMonitoring
     @ObservationIgnored private let makeAccount: ((ClaudeInstance) -> AccountLimits)?
     @ObservationIgnored private var isStarted = false
@@ -42,6 +46,25 @@ final class ClaudeLimitsController {
 
     var accounts: [AccountLimits] {
         [main] + extras
+    }
+
+    /// The accounts that are on, in the same order.
+    var accountsOn: [AccountLimits] {
+        accounts.filter { isAccountOn($0.name) }
+    }
+
+    /// An account was turned on or off: its usage API poller starts or stops to match, and the notch redraws.
+    func accountPowerChanged() {
+        if settings.fetchFromAPI {
+            for account in accounts {
+                if isAccountOn(account.name) {
+                    account.poller.start()
+                } else {
+                    account.poller.stop()
+                }
+            }
+        }
+        onChange?()
     }
 
     /// `nil` or "main" is the main account.
@@ -204,14 +227,14 @@ final class ClaudeLimitsController {
     /// Called when the popover opens: refresh API data if it is more than a minute old.
     func popoverOpened() {
         guard settings.fetchFromAPI else { return }
-        for account in accounts {
+        for account in accountsOn {
             account.poller.pollIfStale()
         }
     }
 
     func refreshNow() {
         guard settings.fetchFromAPI else { return }
-        for account in accounts {
+        for account in accountsOn {
             account.poller.refreshNow()
         }
     }
@@ -219,7 +242,7 @@ final class ClaudeLimitsController {
     func setFetchFromAPI(_ enabled: Bool) {
         settings.fetchFromAPI = enabled
         for account in accounts {
-            if enabled {
+            if enabled, isAccountOn(account.name) {
                 account.poller.start()
             } else {
                 account.poller.stop()
@@ -365,7 +388,7 @@ final class ClaudeLimitsController {
         for account in accounts {
             let current = account.store.currentWindows
             defer { account.previousWindows = current }
-            guard settings.isEnabled, hasDataSource else { continue }
+            guard settings.isEnabled, hasDataSource, isAccountOn(account.name) else { continue }
             let fired = settings.firedAlertKeys(for: account.name)
             let result = LimitsAlertPolicy.evaluate(
                 previous: account.previousWindows,
@@ -393,7 +416,7 @@ final class ClaudeLimitsController {
             }
         )
         account.poller.setPaused(!activity.isActive)
-        if settings.fetchFromAPI {
+        if settings.fetchFromAPI, isAccountOn(account.name) {
             account.poller.start()
         }
     }
@@ -402,7 +425,7 @@ final class ClaudeLimitsController {
     private func sessionActivityChanged(_ active: Bool) {
         for account in accounts {
             account.poller.setPaused(!active)
-            if active, settings.fetchFromAPI {
+            if active, settings.fetchFromAPI, isAccountOn(account.name) {
                 account.poller.pollIfStale()
             }
         }

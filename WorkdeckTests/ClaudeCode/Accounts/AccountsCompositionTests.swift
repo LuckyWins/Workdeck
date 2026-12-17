@@ -15,6 +15,12 @@ struct AccountsCompositionTests {
     let extraHooks = FakeHooksConnector()
     let extraPoller = FakePoller()
     let mainPoller = FakePoller()
+    let power = PowerBox()
+
+    @MainActor
+    final class PowerBox {
+        var off: Set<String> = []
+    }
 
     var personal: ClaudeInstance { .extra(named: "personal", home: root) }
     var support: URL { root.appending(path: "support") }
@@ -43,6 +49,7 @@ struct AccountsCompositionTests {
                 )
             }
         )
+        limits.isAccountOn = { [power] name in !power.off.contains(name ?? ClaudeInstance.mainName) }
         let sessions = ClaudeSessionsController(
             settings: settings,
             store: ClaudeSessionStore(directory: sessionsDirectory, liveness: liveness) { fixedNow },
@@ -75,6 +82,80 @@ struct AccountsCompositionTests {
         }
         controller.sessions.store.reload()
         controller.refresh()
+    }
+
+    private func turn(_ name: String, on: Bool, _ controller: ClaudeCodeController) {
+        if on { power.off.remove(name) } else { power.off.insert(name) }
+        controller.accountPowerChanged()
+    }
+
+    @Test func anAccountThatIsOffHasNoBlock() throws {
+        let controller = makeController()
+        try usage(20, account: nil)
+        try usage(60, account: "personal")
+        reload(controller)
+        #expect(controller.state.accounts.map(\.name) == ["main", "personal"])
+        turn("personal", on: false, controller)
+        #expect(controller.state.accounts.map(\.name) == ["main"])
+        #expect(controller.notchPart.accounts.map(\.name) == ["main"])
+    }
+
+    @Test func theCompactNotchMovesToAnAccountOn() throws {
+        let controller = makeController()
+        try usage(20, account: nil)
+        try usage(60, account: "personal")
+        session("p1", instance: "personal", pid: 2, at: 20)
+        reload(controller)
+        #expect(controller.notchPart.compactBlock?.name == "personal")
+        turn("personal", on: false, controller)
+        #expect(controller.notchPart.compactBlock?.name == "main")
+    }
+
+    @Test func noLimitAlertForAnAccountThatIsOff() throws {
+        let controller = makeController()
+        try usage(20, account: "personal")
+        reload(controller)
+        turn("personal", on: false, controller)
+        try usage(85, account: "personal")
+        controller.limits.account(named: "personal")?.store.reload()
+        #expect(controller.limits.takeAlerts().isEmpty)
+    }
+
+    @Test func turningOnFiresNoOldThresholds() throws {
+        let controller = makeController()
+        try usage(20, account: "personal")
+        reload(controller)
+        turn("personal", on: false, controller)
+        try usage(85, account: "personal")
+        controller.limits.account(named: "personal")?.store.reload()
+        #expect(controller.limits.takeAlerts().isEmpty)
+        turn("personal", on: true, controller)
+        #expect(controller.limits.takeAlerts().isEmpty)
+    }
+
+    @Test func theUsageAPIIsNotAskedForAnAccountThatIsOff() {
+        let controller = makeController()
+        controller.limits.setFetchFromAPI(true)
+        #expect(extraPoller.stopCount == 0)
+        let starts = extraPoller.startCount
+        turn("personal", on: false, controller)
+        #expect(extraPoller.stopCount == 1)
+        controller.limits.popoverOpened()
+        let stale = extraPoller.staleCheckCount
+        controller.limits.popoverOpened()
+        #expect(extraPoller.staleCheckCount == stale)
+        turn("personal", on: true, controller)
+        #expect(extraPoller.startCount == starts + 1)
+    }
+
+    @Test func theRecapRecordsNoSampleForAnAccountThatIsOff() throws {
+        let controller = makeController()
+        try usage(20, account: nil)
+        try usage(60, account: "personal")
+        reload(controller)
+        #expect(controller.recapSample.accounts.map(\.name) == ["main", "personal"])
+        turn("personal", on: false, controller)
+        #expect(controller.recapSample.accounts.map(\.name) == ["main"])
     }
 
     @Test func oneBlockPerAccountWithData() throws {
