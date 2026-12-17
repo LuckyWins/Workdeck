@@ -89,8 +89,7 @@ struct CodexSessionsControllerTests {
         controller.activateProject(named: "docs", sessionID: "c2")
         #expect(activator.activated == ["c2"])
         controller.activateProject(named: "docs", sessionID: "gone")
-        #expect(activator.activated.count == 2)
-        #expect(controller.listedSessions.map(\.id).contains(activator.activated[1]))
+        #expect(activator.activated == ["c2", "c1"])
     }
 
     @Test func clicksActivateOnlyItsOwnSessions() {

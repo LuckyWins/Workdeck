@@ -11,6 +11,8 @@ final class SessionAlertNaming {
     private var tail: Task<Void, Never>?
     /// Changes on `cancel`, so a task that was cancelled meanwhile leaves the count alone.
     private var generation = 0
+    /// Every send still waiting or running, so `cancel` and `settle` reach all of them, not only the last.
+    private var running: [UUID: Task<Void, Never>] = [:]
 
     init(titles: SessionTitles) {
         self.titles = titles
@@ -33,23 +35,34 @@ final class SessionAlertNaming {
         pendingCount += 1
         let previous = tail
         let generation = generation
-        tail = Task { [weak self] in
+        let key = UUID()
+        let task = Task { [weak self] in
+            defer { self?.running[key] = nil }
             await previous?.value
             guard let self, !Task.isCancelled else { return }
             let result = await namedWaiting(alerts, sessions: sessions, showsAccounts: showsAccounts)
             if self.generation == generation { pendingCount -= 1 }
-            guard !Task.isCancelled, isWanted() else { return }
+            guard !Task.isCancelled, self.generation == generation, isWanted() else { return }
             deliver(result)
             afterWait()
         }
+        running[key] = task
+        tail = task
     }
 
-    /// Drops every alert still waiting (the hooks were disconnected).
+    /// Drops every alert still waiting (the hooks were disconnected): none of them is delivered later, even when
+    /// the alerts are wanted again by then.
     func cancel() {
+        running.values.forEach { $0.cancel() }
         tail?.cancel()
         tail = nil
         pendingCount = 0
         generation += 1
+    }
+
+    /// Returns when no send is waiting or running (for tests).
+    func settle() async {
+        for task in Array(running.values) { await task.value }
     }
 
     /// The alerts with their cached titles and accounts, or `nil` when a session alert's title is not cached yet.

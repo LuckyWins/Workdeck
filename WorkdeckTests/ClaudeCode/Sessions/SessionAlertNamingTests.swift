@@ -72,18 +72,25 @@ struct SessionAlertNamingTests {
         var wanted = true
         naming.send([.sessionFinished(project: "Workdeck", worked: 60, sessionID: "slow")], sessions: sessions, showsAccounts: false, isWanted: { wanted }, deliver: { _ in delivered += 1 }, afterWait: {})
         wanted = false
-        try? await Task.sleep(for: .milliseconds(900))
+        await naming.settle()
         #expect(delivered == 0)
     }
 
-    @Test func cancellingDropsWaitingAlerts() async {
-        let sessions = [session("slow")]
-        let naming = SessionAlertNaming(titles: titles(["slow": "Slow"], slow: ["slow"]))
-        var delivered = 0
-        naming.send([.sessionFinished(project: "Workdeck", worked: 60, sessionID: "slow")], sessions: sessions, showsAccounts: false, isWanted: { true }, deliver: { _ in delivered += 1 }, afterWait: {})
+    @Test func cancellingDropsEveryQueuedSendEvenWhenWantedAgain() async {
+        let sessions = [session("slow"), session("slower")]
+        let naming = SessionAlertNaming(titles: titles(["slow": "Slow", "slower": "Slower"], slow: ["slow", "slower"]))
+        var delivered: [String?] = []
+        for id in ["slow", "slower", "slow"] {
+            naming.send([.sessionFinished(project: "Workdeck", worked: 60, sessionID: id)], sessions: sessions, showsAccounts: false, isWanted: { true }, deliver: { delivered.append($0.first?.sessionID) }, afterWait: {})
+        }
         naming.cancel()
-        try? await Task.sleep(for: .milliseconds(900))
-        #expect(delivered == 0)
+        // Reconnected before their wait ends: wanted again, yet none of the old alerts arrives.
+        await naming.settle()
+        #expect(delivered.isEmpty)
+        // A new alert after the cancel is not held behind them.
+        naming.send([.sessionFinished(project: "Workdeck", worked: 60, sessionID: "slow")], sessions: sessions, showsAccounts: false, isWanted: { true }, deliver: { delivered.append($0.first?.sessionID) }, afterWait: {})
+        await naming.settle()
+        #expect(delivered == ["slow"])
     }
 
     @Test func theSessionAnAlertOpensIsItsOwnWhileListed() {
