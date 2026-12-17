@@ -68,7 +68,7 @@ An account that is off:
 
 ## 4. The Switch
 
-- **Settings → Claude Code, the accounts' list:** each row (main's too) gets a switch before Remove… (`Toggle`,
+- **Settings → Claude Code, the accounts' list:** each row (main's too) gets a switch at its trailing edge, after its buttons, so every row's switch lines up (user, 2026-12-17) (`Toggle`,
   labeled for VoiceOver `<name> on`). An account that is off: the row's text dimmed, "Off" in place of its connection
   line. The last account on: the switch is disabled, with help `At least one account stays on.` The texts live in
   `InstanceText`, shared with `/settings`.

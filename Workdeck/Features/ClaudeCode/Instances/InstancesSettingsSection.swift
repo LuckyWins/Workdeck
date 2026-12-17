@@ -111,14 +111,6 @@ struct InstancesSettingsSection: View {
         let state = Self.rowState(for: instance, in: controller)
         return LabeledContent {
             HStack {
-                Toggle(state.switchLabel, isOn: Binding(
-                    get: { controller.isOn(instance) },
-                    set: { powerError = Self.setOn($0, for: instance, in: controller) }
-                ))
-                .labelsHidden()
-                .toggleStyle(.switch)
-                .disabled(!state.isSwitchEnabled)
-                .helpIfAny(state.switchHelp)
                 if !instance.isMain, controller.accounts[instance.name] == nil {
                     Button("Sign In…") { Task { await controller.signIn(instance) } }
                 }
@@ -130,6 +122,15 @@ struct InstancesSettingsSection: View {
                         .help("Set up a VS Code profile that uses this account")
                     Button(InstanceText.removeAction, role: .destructive) { removing = instance }
                 }
+                // Last, at the row's trailing edge, so every row's switch lines up whatever buttons come before it.
+                Toggle(state.switchLabel, isOn: Binding(
+                    get: { controller.isOn(instance) },
+                    set: { powerError = Self.setOn($0, for: instance, in: controller) }
+                ))
+                .labelsHidden()
+                .toggleStyle(.switch)
+                .disabled(!state.isSwitchEnabled)
+                .helpIfAny(state.switchHelp)
             }
         } label: {
             VStack(alignment: .leading, spacing: 2) {
