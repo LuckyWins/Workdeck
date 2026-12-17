@@ -86,8 +86,8 @@ nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible
 nonisolated enum PasteField: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// The prompt box (a message, the words after `No…`): no menu shows, and the box no longer reads as empty.
     case promptBox
-    /// "Type something else" of this question: its menu still shows, no longer as it first showed (its field holds
-    /// the text, whose look was not verified, so it is not read).
+    /// "Type something else" of this question: its menu still shows, the field highlighted and holding words (as
+    /// verified on Claude Code 2.1.351; the words themselves are not compared).
     case otherField(index: Int, count: Int, asked: AskedQuestion)
 
     var description: String {

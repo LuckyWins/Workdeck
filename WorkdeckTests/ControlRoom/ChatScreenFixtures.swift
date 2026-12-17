@@ -156,31 +156,58 @@ enum ChatScreenFixtures {
                                       "\u{1B}[38;5;153m    \u{1B}[38;5;248m2. \u{1B}[39mCancel", "",
                                       "  \u{1B}[38;5;248m\(switching)\u{1B}[39m"] + padding
 
-    /// The lunch question after its `3`, "Type something else" highlighted and holding typed words. Made up: the
-    /// field's look was not verified, and the check before its Enter reads only the question's rule, header and text.
-    static let lunchOtherTyped = question(
-        header: "  " + bold("Ask ") + gray("· ") + "Lunch", lines: ["  Where should we eat today?"],
-        options: [
-            "\u{1B}[38;5;248m    1. \u{1B}[39mNoodles",
-            "       \u{1B}[38;5;248mQuick and warm.\u{1B}[39m",
-            "\u{1B}[38;5;248m    2. \u{1B}[39mSalad",
-            "       \u{1B}[38;5;248mLight and fresh, a little dull.\u{1B}[39m",
-            "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m3. \u{1B}[39mSomewhere sunny",
-        ],
-        footer: "↑/↓ to navigate · enter to submit · ctrl+g to edit in VS Code · esc to cancel")
-    /// The second of two questions with its "Type something else" marked and holding typed words (made up, as above).
-    static let twoSecondOtherTyped = question(
-        header: "  \u{1B}[1mAsk  \u{1B}[0mPizza ✔  \u{1B}[1;7m Toppings \u{1B}[0m  Submit",
-        lines: ["  Which toppings go on the pizza?"],
-        options: [
-            "    \u{1B}[38;5;248m1. \u{1B}[39m[ ] Olives",
+    /// The lunch question after its `3`: "Type something else" is a field now, highlighted, its dimmed placeholder
+    /// showing while empty. As verified on Claude Code 2.1.351 (made-up words): option 1 loses its `❯`, the footer
+    /// reads `enter to submit · ctrl+g to edit in <editor>`, the rule, header and question stay.
+    static func lunchOther(_ typed: String?) -> [String] {
+        question(
+            header: "  " + bold("Ask ") + gray("· ") + "Lunch", lines: ["  Where should we eat today?"],
+            options: [
+                "   \u{1B}[38;5;153m \u{1B}[38;5;248m1. \u{1B}[39mNoodles",
+                "       \u{1B}[38;5;248mQuick and warm.\u{1B}[39m",
+                "    \u{1B}[38;5;248m2. \u{1B}[39mSalad",
+                "       \u{1B}[38;5;248mLight and fresh, a little dull.\u{1B}[39m",
+                "  \u{1B}[38;5;153m❯\u{1B}[38;5;248m 3. "
+                    + (typed.map { "\u{1B}[39m\($0)" } ?? "\u{1B}[2m\u{1B}[39mType something else\u{1B}[0m"),
+            ],
+            footer: "↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel")
+    }
+    static let lunchOtherFocused = lunchOther(nil)
+    static let lunchOtherTyped = lunchOther("Somewhere sunny")
+    /// The first of two questions with "Type something else" typed in: the tab bar stays, the footer loses
+    /// `←/→ to switch` (the arrows move in the field), as verified.
+    static let twoFirstOtherTyped = question(
+        header: "  \u{1B}[1mAsk \u{1B}[7m Pizza \u{1B}[0m  Toppings   Submit", lines: ["  Where should we eat today?"],
+        options: Array(lunchOther("Somewhere sunny").dropFirst(history.count + 4).prefix(5)),
+        footer: "↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel")
+    /// The second of two questions, several-choice, after Down to "Type something else": empty, then typed in (the
+    /// paste marks it `[✔]`; long words wrap at 11), then after Enter on it empty (the highlight goes to `Next`,
+    /// unmarked). As verified on a single several-choice question (made-up words).
+    static func twoSecondOther(_ typed: String?, onNext: Bool = false) -> [String] {
+        let other: String
+        if let typed {
+            other = "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m4. \u{1B}[38;5;114m[✔] \u{1B}[39m\(typed)"
+        } else if onNext {
+            other = "    \u{1B}[38;5;248m4. \u{1B}[39m[ ] \u{1B}[38;5;248mType something else\u{1B}[39m"
+        } else {
+            other = "  \u{1B}[38;5;153m❯\u{1B}[39m \u{1B}[38;5;248m4. \u{1B}[39m[ ] \u{1B}[2mType something else\u{1B}[0m"
+        }
+        let next = onNext ? "\u{1B}[38;5;248m  \u{1B}[38;5;153m❯    \u{1B}[1mNext\u{1B}[0m" : "\u{1B}[38;5;248m       \u{1B}[1m\u{1B}[39mNext\u{1B}[0m"
+        let rows = [
+            "   \u{1B}[38;5;153m \u{1B}[38;5;248m1. \u{1B}[39m[ ] Olives",
             "           \u{1B}[38;5;248mSalty.\u{1B}[39m",
-            "    \u{1B}[38;5;248m2. \u{1B}[39m[ ] Basil",
+            "\u{1B}[38;5;248m    2. \u{1B}[38;5;114m[✔]\u{1B}[39m Basil",
             "           \u{1B}[38;5;248mFragrant.\u{1B}[39m",
-            "\u{1B}[38;5;248m    3. \u{1B}[39m[ ] Chili flakes",
-            "  \u{1B}[38;5;153m❯ \u{1B}[38;5;248m4. \u{1B}[39m[✔] Extra cheese",
-        ],
-        submit: "Next", footer: "↑/↓ to navigate · ←/→ to switch · enter to confirm · esc to cancel")
+            "    \u{1B}[38;5;248m3. \u{1B}[39m[ ] Chili flakes",
+            other,
+        ] + (typed == nil ? [] : ["           and a long note that wraps"]) + [next]
+        return history + ["\u{1B}[49m" + String(repeating: "─", count: 60),
+                          "  \u{1B}[1mAsk  \u{1B}[0mPizza ✔  \u{1B}[1;7m Toppings \u{1B}[0m  Submit", "",
+                          "  Which toppings go on the pizza?"]
+            + rows + ["", "  \u{1B}[38;5;248m↑/↓ to navigate · enter to confirm · ctrl+g to edit in Vim · esc to cancel\u{1B}[39m"]
+            + padding
+    }
+    static let twoSecondOtherTyped = twoSecondOther("Extra cheese")
 
     static let lunchAsked = AskedQuestion(header: "Lunch", question: "Where should we eat today?", options: [
         AskedOption(label: "Noodles", detail: "Quick and warm."),

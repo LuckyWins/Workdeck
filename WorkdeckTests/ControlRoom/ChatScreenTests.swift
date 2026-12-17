@@ -648,7 +648,19 @@ import Foundation
 
     @Test func otherWaitsForItsEnterInItsOwnQuestion() {
         #expect(other(Screens.lunchOtherTyped) == .unknown)
+        #expect(other(Screens.twoFirstOtherTyped, index: 0, count: 2) == .unknown)
         #expect(other(Screens.twoSecondOtherTyped, index: 1, count: 2, asked: Screens.toppingsAsked) == .unknown)
+        // Its field focused but empty: the paste did not land. Enter there does nothing in a single-choice question
+        // and, in a several-choice one, moves to Submit or Next with "Other" unmarked (verified): no Enter.
+        #expect(other(Screens.lunchOtherFocused) == nil)
+        #expect(other(Screens.twoSecondOther(nil), index: 1, count: 2, asked: Screens.toppingsAsked) == nil)
+        #expect(other(Screens.twoSecondOther(nil, onNext: true), index: 1, count: 2, asked: Screens.toppingsAsked) == nil)
+        // Words typed in another option's place, or the highlight on another option: not "Other"'s field.
+        #expect(other(Screens.lunchOther("Somewhere sunny").map { $0.replacingOccurrences(of: " 3. ", with: " 2. ") }) == nil)
+        // A question with another number of options than asked.
+        let fewer = AskedQuestion(header: "Lunch", question: "Where should we eat today?",
+                                  options: [AskedOption(label: "Noodles", detail: nil)], allowsSeveral: false)
+        #expect(other(Screens.lunchOtherTyped, asked: fewer) == nil)
         // The menu as it first showed: the digit or the paste did not take, and Enter would pick option 1.
         #expect(other(Screens.lunch) == nil)
         #expect(other(Screens.twoSecond, index: 1, count: 2, asked: Screens.toppingsAsked) == nil)

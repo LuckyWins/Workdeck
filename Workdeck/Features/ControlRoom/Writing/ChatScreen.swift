@@ -396,10 +396,15 @@ private nonisolated enum ClaudeScreen {
 
     // MARK: Questions
 
-    /// Whether the screen shows `asked`'s menu as question `index` of `count`, however its options and footer look now
-    /// (after a digit or a paste, which were not verified): the last rule, the header right under it (`Ask · …` for one
-    /// question, the tab bar with this question's tab shown for several), then the question's text; no prompt box.
-    static func showsQuestion(_ lines: [ScreenLine], index: Int, count: Int, asked: AskedQuestion) -> Bool {
+    /// Whether the screen shows `asked`'s menu as question `index` of `count` with words typed in its "Type something
+    /// else" field, as verified on Claude Code 2.1.351 after the field's digit (single-choice) or Down to it
+    /// (several-choice) and a paste: the last rule, the header right under it (`Ask · …` for one question; the tab bar
+    /// with this question's tab shown among `count` for several), the question's text, then its options numbered in
+    /// order, `asked`'s and the field last, the field highlighted and holding words that are not dimmed (its empty
+    /// placeholder is), after `[✔] ` in a several-choice question (a paste marks it); no prompt box. The footer is not
+    /// read (it names the user's editor). Empty, the field takes no Enter: it does nothing in a single-choice question
+    /// and moves to `Submit` or `Next` with "Other" unmarked in a several-choice one.
+    static func showsOtherTyped(_ lines: [ScreenLine], index: Int, count: Int, asked: AskedQuestion) -> Bool {
         guard !lines.contains(where: isPromptLine), let rule = lines.lastIndex(where: { $0.ruleWidth != nil }),
               rule + 2 < lines.count else { return false }
         let header = lines[rule + 1]
@@ -417,7 +422,26 @@ private nonisolated enum ClaudeScreen {
             question.append(String(text.hasPrefix("│ ") ? text.dropFirst(2) : text))
             line += 1
         }
-        return !question.isEmpty && sameText(question.joined(separator: " "), asked.question)
+        guard !question.isEmpty, sameText(question.joined(separator: " "), asked.question) else { return false }
+        // The options, and the row each starts on; descriptions, wrapped words and `Submit` / `Next` are indented.
+        var options: [(option: MenuOption, row: ScreenLine)] = []
+        while line < lines.count, !lines[line].isBlank {
+            if let option = MenuOption(lines[line], indent: 2) {
+                options.append((option, lines[line]))
+            } else if options.isEmpty || lines[line].indent < 7 {
+                return false
+            }
+            line += 1
+        }
+        guard options.count == asked.options.count + 1, MenuOption.inOrder(options.map(\.option)),
+              let field = options.last, field.option.highlighted else { return false }
+        // The field's words: where its label starts on the row, past a several-choice question's mark.
+        var start = field.row.characters.count - field.option.label.count
+        if asked.allowsSeveral {
+            guard field.option.label.hasPrefix("[✔] ") else { return false }
+            start += 4
+        }
+        return zip(field.row.characters[start...], field.row.styles[start...]).contains { $0 != " " && !$1.dim }
     }
 
     /// `AskUserQuestion`: a rule, its header (`Ask · <name>` for one question, a tab bar for several), the question,
@@ -691,8 +715,9 @@ nonisolated extension ChatScreen {
     ///   ending `to cancel` or `to confirm`, Codex's `enter continue`), no survey above it. The box's own lines hold the
     ///   pasted words and are not read for that. Normally `promptWithDraft`; `unknown` passes too (a text starting with
     ///   `!` turns Claude Code's box to bash mode); a box still read as empty has not shown the paste and does not.
-    /// - `otherField`: Claude Code's question still shows (`ClaudeScreen.showsQuestion`), no longer as it first showed
-    ///   (the menu as it first showed means the digit or the paste did not take: Enter would pick option 1).
+    /// - `otherField`: Claude Code's question still shows with words typed in its "Type something else" field
+    ///   (`ClaudeScreen.showsOtherTyped`, verified on 2.1.351); the menu as it first showed (the digit or the paste did
+    ///   not take: Enter would pick option 1) or the field still empty does not.
     static func holdingPaste(_ raw: [String], agent: AgentKind, in field: PasteField) -> ChatScreen? {
         let lines = ScreenLine.parse(raw)
         let screen = recognize(parsed: lines, agent: agent)
@@ -712,7 +737,7 @@ nonisolated extension ChatScreen {
             return screen
         case .otherField(let index, let count, let asked):
             guard agent == .claudeCode, screen == .unknown,
-                  ClaudeScreen.showsQuestion(lines, index: index, count: count, asked: asked) else { return nil }
+                  ClaudeScreen.showsOtherTyped(lines, index: index, count: count, asked: asked) else { return nil }
             return screen
         }
     }

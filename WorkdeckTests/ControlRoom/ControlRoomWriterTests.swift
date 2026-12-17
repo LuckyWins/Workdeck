@@ -587,8 +587,11 @@ struct ControlRoomWriterTests {
         // A permission took the screen after the paste.
         place("permission", pid: 145, waiting: true, screens: [Screens.lunch, Screens.lunchOtherTyped, Screens.bash])
         #expect(await !writer.answer(steps, sessionID: "permission"))
+        // The field took the digit but not the paste: it stays empty.
+        place("empty", pid: 147, waiting: true, screens: [Screens.lunch, Screens.lunchOtherFocused])
+        #expect(await !writer.answer(steps, sessionID: "empty"))
         #expect(terminal.enters == ["%143"])
-        #expect(terminal.pastes == Array(repeating: "Somewhere sunny", count: 3))
+        #expect(terminal.pastes == Array(repeating: "Somewhere sunny", count: 4))
     }
 
     @Test func otherInTheSecondOfTwoQuestions() async throws {
@@ -600,7 +603,7 @@ struct ControlRoomWriterTests {
         try #require(!steps.isEmpty)
         // `1`, then Down to the field, the paste and its Enter (to Next), Enter (to the review), and `1`.
         place("two", pid: 146, waiting: true, screens: [
-            Screens.twoFirst, Screens.twoSecond, Screens.twoSecondOtherTyped, Screens.twoSecondOtherTyped,
+            Screens.twoFirst, Screens.twoSecond, Screens.twoSecondOther(nil), Screens.twoSecondOtherTyped,
             Screens.twoSecondOtherTyped, Screens.twoReview, Screens.empty,
         ])
 
