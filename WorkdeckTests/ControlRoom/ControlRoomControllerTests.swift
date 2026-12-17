@@ -2464,6 +2464,35 @@ struct ControlRoomControllerTests {
         #expect(own.composer.isInstead(in: .chat("v")))
     }
 
+    @Test func afterNoTheChatsOwnFeedStillTakesWhatToDoInstead() async throws {
+        // `No…` answered from Everyone; the chat's own feed shown next ends that field's state, but Claude Code sent no
+        // hook, so the chat still reads as waiting: its own field takes what to do instead.
+        let terminal = FakeChatTerminal()
+        let (controller, item) = try await waiting(
+            on: "Bash", call: .command("npm run build"), screens: [Screens.bash, Screens.empty, Screens.pasted, Screens.empty],
+            terminal: terminal
+        )
+        #expect(controller.composerField(in: .chat("w")).placeholder == "Answer the question above first")
+        controller.toggleQuickAnswer(.permission(.no), for: item)
+        controller.submitQuickAnswer(for: item)
+        await controller.settle()
+        #expect(controller.composer.insteadChat == "w")
+        controller.filter = FeedFilter(chat: "w", needsYouOnly: false)
+        #expect(controller.composer.insteadChat == nil)
+        #expect(controller.composerField(in: .chat("w")) == ComposerField(
+            isEnabled: true, placeholder: "Tell Claude what to do instead…", canSend: false, help: nil
+        ))
+        controller.composer.edit("Use the staging database", caret: 24, in: .chat("w"))
+        controller.submitComposer()
+        await controller.settle()
+        // Into its empty prompt box, as right after No…, although the hooks still say it waits.
+        #expect(terminal.keyPresses == [["4"]])
+        #expect(terminal.pastes == ["Use the staging database"])
+        #expect(terminal.enters == ["%101"])
+        #expect(controller.sentMessages.last?.result == SendResult(sent: ["w"]))
+        #expect(controller.composer.text(in: .chat("w")) == "")
+    }
+
     @Test func aQuestionWhoseCallIsNeverFoundGetsTheLink() async throws {
         // In Workdeck's tmux, a question whose transcript line is not found: nothing to mark, the link.
         let terminal = FakeChatTerminal()

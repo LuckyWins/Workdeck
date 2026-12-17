@@ -289,6 +289,12 @@ final class ControlRoomController {
         }
     }
 
+    /// The chats whose newest waiting request is a permission answered `No…` from here: Claude Code sends no hook on
+    /// No, so they still read as waiting, and their own feed's field takes what to do instead (`ComposerModel.field`).
+    var composerAnsweredNo: Set<String> {
+        Set(waitingRequests.compactMap { id, waiting in answeredPermissions[waiting.key]?.choice == .no ? id : nil })
+    }
+
     /// Where the chats are is known (C28): the kept days loaded since the window opened, and Workdeck's tmux was read
     /// (or tmux is not installed). Before that the live list and `tmuxChats` are empty, which would read as every chat
     /// ended or outside Workdeck's tmux.
@@ -305,7 +311,7 @@ final class ControlRoomController {
         if !composing.isEmpty {
             model.edit(model.text(in: feed) + composing, caret: 0, in: feed)
         }
-        let field = model.field(in: feed, chats: composerChats)
+        let field = model.field(in: feed, chats: composerChats, answeredNo: composerAnsweredNo)
         guard !composerKnowsChats else { return field }
         switch feed {
         case .chat:
@@ -327,7 +333,8 @@ final class ControlRoomController {
     /// (or ends the "instead" state, whose draft comes back). Nothing happens while `↑` is off.
     func submitComposer() {
         let feed = composerFeed
-        guard composerField(in: feed).canSend, let submission = composer.submission(in: feed, chats: composerChats) else { return }
+        guard composerField(in: feed).canSend,
+              let submission = composer.submission(in: feed, chats: composerChats, answeredNo: composerAnsweredNo) else { return }
         composer.sent(in: feed)
         switch submission {
         case let .send(text, ids, address):

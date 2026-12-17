@@ -353,6 +353,33 @@ struct ComposerModelTests {
         #expect(model.text(in: .chat("migrate")) == "a draft")
     }
 
+    /// `No…` answered from here, then the chat's own feed shown (the "instead" state ended with the feed it began in):
+    /// Claude Code sends no hook on No, so the chat still reads as waiting, and its own field takes what to do instead.
+    @Test func aChatAnsweredNoFromHereTakesWhatToDoInsteadInItsOwnFeed() {
+        var model = typed(" Use the staging database ", in: .chat("migrate"))
+        #expect(model.field(in: .chat("migrate"), chats: chats, answeredNo: ["migrate"]) == ComposerField(
+            isEnabled: true, placeholder: "Tell Claude what to do instead…", canSend: true, help: nil
+        ))
+        #expect(model.submission(in: .chat("migrate"), chats: chats, answeredNo: ["migrate"])
+                == .instead("Use the staging database", sessionID: "migrate"))
+        #expect(model.field(in: .chat("migrate"), chats: chats, answeredNo: ["migrate"]) != model.field(in: .chat("migrate"), chats: chats))
+        // Without it: answer first. A chat that no longer waits gets a message as before; one outside tmux or ended
+        // stays off; the explicit state is not begun.
+        #expect(model.field(in: .chat("migrate"), chats: chats).placeholder == "Answer the question above first")
+        #expect(model.submission(in: .chat("migrate"), chats: chats) == nil)
+        let review = typed("Commit it", in: .chat("review"))
+        #expect(review.submission(in: .chat("review"), chats: chats, answeredNo: ["review"]) == .send("Commit it", to: ["review"], address: .chat))
+        let outside = [Self.chat("migrate", "Add last_seen and migrate", project: "api-server", status: .waiting, inTmux: false, minutesAgo: 2)]
+        #expect(model.field(in: .chat("migrate"), chats: outside, answeredNo: ["migrate"]).placeholder == "Not in Workdeck's tmux")
+        #expect(model.submission(in: .chat("migrate"), chats: [], answeredNo: ["migrate"]) == nil)
+        #expect(!model.isInstead(in: .chat("migrate")) && model.insteadChat == nil)
+        // Only the chat's own feed: Everyone is as it was.
+        #expect(model.field(in: .everyone, chats: chats, answeredNo: ["migrate"]).placeholder == ControlRoomText.composerEveryone)
+        // Sent: the feed's draft goes.
+        model.sent(in: .chat("migrate"))
+        #expect(model.text(in: .chat("migrate")) == "")
+    }
+
     @Test func insteadInEveryonePutsTheChipsAside() {
         var model = typed("@")
         _ = model.pick(.all, in: .everyone, caret: 1, chats: chats)

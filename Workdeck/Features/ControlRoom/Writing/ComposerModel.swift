@@ -291,7 +291,11 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// does not wait for you (else its placeholder says which; outside tmux before waiting, as 0K draws it); Everyone
     /// always, and sends once it has an address. The "instead" state takes typing although its chat reads as waiting.
     /// `↑` sends text that is more than spaces; a command (`/` or `!` first) goes to one chat only.
-    func field(in feed: ComposerFeed, chats: [ComposerChat]) -> ComposerField {
+    ///
+    /// `answeredNo`: chats whose waiting permission was answered `No…` from Control Room. Claude Code sends no hook on
+    /// No, so such a chat still reads as waiting; its own feed's field takes what to do instead, as right after `No…`,
+    /// whichever feed that was answered from (the "instead" state ends when the feed changes).
+    func field(in feed: ComposerFeed, chats: [ComposerChat], answeredNo: Set<String> = []) -> ComposerField {
         let hasText = !Self.trimmed(text(in: feed)).isEmpty
         if let instead, instead.feed == feed {
             if let off = Self.offReason(chats.first { $0.sessionID == instead.sessionID }, waitingIsOff: false) {
@@ -301,6 +305,12 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         }
         switch feed {
         case let .chat(id):
+            if Self.waitsAfterNo(id, chats: chats, answeredNo: answeredNo) {
+                if let off = Self.offReason(chats.first { $0.sessionID == id }, waitingIsOff: false) {
+                    return ComposerField(isEnabled: false, placeholder: off, canSend: false, help: nil)
+                }
+                return ComposerField(isEnabled: true, placeholder: ControlRoomText.composerInstead, canSend: hasText, help: nil)
+            }
             if let off = Self.offReason(chats.first { $0.sessionID == id }, waitingIsOff: true) {
                 return ComposerField(isEnabled: false, placeholder: off, canSend: false, help: nil)
             }
@@ -331,8 +341,8 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// Codex's, a waiting one too (the writer skips it and says so); the chats go in the picker's order, newest first,
     /// and a picked chat that ended since goes last (the writer says it ended). `.all(count:)` counts the chats the
     /// message will be tried in: live, in Workdeck's tmux and not waiting.
-    func submission(in feed: ComposerFeed, chats: [ComposerChat]) -> ComposerSubmission? {
-        let field = field(in: feed, chats: chats)
+    func submission(in feed: ComposerFeed, chats: [ComposerChat], answeredNo: Set<String> = []) -> ComposerSubmission? {
+        let field = field(in: feed, chats: chats, answeredNo: answeredNo)
         guard field.isEnabled, field.canSend else { return nil }
         let text = Self.trimmed(text(in: feed))
         if let instead, instead.feed == feed {
@@ -340,6 +350,9 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         }
         switch feed {
         case let .chat(id):
+            if Self.waitsAfterNo(id, chats: chats, answeredNo: answeredNo) {
+                return .instead(text, sessionID: id)
+            }
             return .send(text, to: [id], address: .chat)
         case .everyone:
             let addresses = addresses(in: feed)
@@ -396,6 +409,11 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         guard chat.isInTmux else { return ControlRoomText.composerNotInTmux }
         if waitingIsOff, chat.status == .waiting { return ControlRoomText.composerAnswerFirst }
         return nil
+    }
+
+    /// The chat still reads as waiting after its permission was answered `No…` from here (`field`'s `answeredNo`).
+    private static func waitsAfterNo(_ id: String, chats: [ComposerChat], answeredNo: Set<String>) -> Bool {
+        answeredNo.contains(id) && chats.contains { $0.sessionID == id && $0.status == .waiting }
     }
 
     static func trimmed(_ text: String) -> String {
