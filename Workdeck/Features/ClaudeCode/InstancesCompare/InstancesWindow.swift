@@ -81,6 +81,8 @@ struct InstancesWindow: View {
         }
         .frame(minWidth: 720, minHeight: 420)
         .task { await controller.reload() }
+        .onAppear { controller.isVisible = true }
+        .onDisappear { controller.isVisible = false }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task { await controller.reload() }
         }

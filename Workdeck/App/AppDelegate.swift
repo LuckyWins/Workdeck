@@ -316,14 +316,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         startAppLink()
         instances.onAdded = { [unowned self] in claudeCode.instanceAdded($0) }
         instances.onRemoving = { [unowned self] in claudeCode.instanceRemoving($0) }
-        claudeCode.limits.isAccountOn = { [unowned self] name in instances.isOn(.extra(named: name ?? ClaudeInstance.mainName, home: instances.home)) }
+        claudeCode.limits.isAccountOn = { [unowned self] name in instances.isOn(named: name ?? ClaudeInstance.mainName) }
         recap.offAccounts = { [unowned self] in Set(instances.instances.filter { !instances.isOn($0) }.map(\.name)) }
         instances.onPowerChanged = { [unowned self] _, _ in
             claudeCode.accountPowerChanged()
             recap.accountPowerChanged()
-            // The Chats window follows the accounts on by itself; the Instances window shows what it last read, so
-            // one that has read already reads again for the accounts now on.
-            if !instancesCompare.setups.isEmpty { Task { await instancesCompare.reload() } }
+            // The Chats window follows the accounts on by itself; an open Instances window reads again for the
+            // accounts now on, and a closed one reads when it opens.
+            instancesCompare.accountsChanged()
         }
         claudeCode.onOpenChats = { [unowned self] sessionID in
             Task { await chats.focus(onChat: sessionID) }

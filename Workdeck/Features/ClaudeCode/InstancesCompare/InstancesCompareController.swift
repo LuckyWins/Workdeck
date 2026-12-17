@@ -79,6 +79,8 @@ final class InstancesCompareController {
     }
     private(set) var isApplying = false
     private(set) var notice: String?
+    /// Whether the window is on screen; a closed one reads nothing until it opens, when it reloads.
+    @ObservationIgnored var isVisible = false
 
     /// The accounts that are on: the columns, the copy and install targets and the plugin catalog.
     @ObservationIgnored private let instances: () -> [ClaudeInstance]
@@ -94,7 +96,8 @@ final class InstancesCompareController {
     /// What the cell menus need besides a row: shared files, linked copies and gone project folders, read with the
     /// scan so drawing a cell reads no files.
     @ObservationIgnored private var menuContext = CellMenuContext.empty
-    /// A reload started by a menu item that found nothing to plan; exposed so tests can await it.
+    /// A reload started by a menu item that found nothing to plan, or by `accountsChanged()`; exposed so tests can
+    /// await it.
     @ObservationIgnored private(set) var refreshTask: Task<Void, Never>?
     /// Counts reloads, so a slow older one never overwrites a newer one.
     @ObservationIgnored private var generation = 0
@@ -129,6 +132,12 @@ final class InstancesCompareController {
 
     // MARK: Loading
 
+    /// An account was turned on or off: an open window reads again for the accounts now on; a closed one reads nothing.
+    func accountsChanged() {
+        guard isVisible else { return }
+        refreshTask = Task { await reload() }
+    }
+
     /// Scans every instance (off the main actor) and rebuilds the rows.
     func reload() async {
         let current = instances()
@@ -149,7 +158,8 @@ final class InstancesCompareController {
             fileExists: { !goneProjects.contains($0) },
             linkedCopies: loaded.linkedCopies
         )
-        notice = current.count < 2 ? Self.singleInstanceNotice : nil
+        // With one account on and others off, the others are there to turn on: the Chats window's text says so.
+        notice = current.count >= 2 ? nil : allInstances().count < 2 ? Self.singleInstanceNotice : ChatsText.otherAccountsOff
         rebuildRows()
         isLoading = false
     }

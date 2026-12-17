@@ -1204,7 +1204,48 @@ struct InstancesCompareAccountsOffTests {
         try accounts.setOn(try #require(accounts.instances.first { $0.name == "work" }), false)
         await controller.reload()
         #expect(controller.setups.map(\.instance.name) == ["main"])
-        #expect(controller.notice != nil)
+        // The other accounts exist: they are off, not missing.
+        #expect(controller.notice == ChatsText.otherAccountsOff)
+    }
+
+    /// A switch reads the accounts again only while the window is open; a closed one reads when it opens.
+    @Test func onlyAnOpenWindowReadsAgainWhenAnAccountTurnsOnOrOff() async throws {
+        let fixture = CompareFixture()
+        let accounts = ClaudeInstancesController(
+            store: ClaudeInstanceStore(defaults: makeTestDefaults(), home: fixture.root),
+            aliasFile: ShellAliasFile(url: fixture.root.appending(path: ".zshrc")),
+            launcher: FakeTerminalLauncher()
+        )
+        #expect(accounts.addWithoutSignIn(named: "personal") == nil)
+        let personal = try #require(accounts.instances.first { $0.name == "personal" })
+        let scans = Shared(0)
+        let controller = InstancesCompareController(
+            accounts: accounts,
+            launcher: fixture.launcher,
+            copier: SetupCopier(replacedRoot: fixture.replaced, now: { Date(timeIntervalSince1970: 1_800_000_000) }),
+            scan: { instance in
+                scans.update { $0 += 1 }
+                return InstanceSetupScanner.scan(instance)
+            }
+        )
+        accounts.onPowerChanged = { _, _ in controller.accountsChanged() }
+
+        try accounts.setOn(personal, false)
+        #expect(controller.refreshTask == nil)
+        #expect(scans.value == 0)
+
+        controller.isVisible = true
+        try accounts.setOn(personal, true)
+        await controller.refreshTask?.value
+        #expect(controller.setups.map(\.instance.name) == ["main", "personal"])
+        let read = scans.value
+        #expect(read > 0)
+
+        controller.isVisible = false
+        try accounts.setOn(personal, false)
+        await controller.refreshTask?.value
+        #expect(scans.value == read)
+        #expect(controller.setups.map(\.instance.name) == ["main", "personal"])
     }
 
     @Test func anAccountOffStillGuardsAFileItSharesWithOneOn() async throws {
