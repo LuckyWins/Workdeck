@@ -8,9 +8,10 @@ nonisolated struct AnswerMarks: Equatable, Sendable, CustomStringConvertible, Cu
     var other: [Int: String] = [:]
 
     /// A single-choice question keeps one mark, and a click on the marked option clears it; a several-choice one
-    /// marks and clears each option on its own.
+    /// marks and clears each option on its own. `option` is not bounded here: `isComplete` refuses a number the
+    /// question does not have, and the question index is the card's own.
     mutating func toggle(question: Int, option: Int, allowsSeveral: Bool) {
-        guard question >= 0, question < 1000, option >= 1 else { return }
+        guard question >= 0, option >= 1 else { return }
         while chosen.count <= question { chosen.append([]) }
         var marks = chosen[question]
         if let index = marks.firstIndex(of: option) {
@@ -23,13 +24,14 @@ nonisolated struct AnswerMarks: Equatable, Sendable, CustomStringConvertible, Cu
         chosen[question] = marks
     }
 
-    /// Every question has a mark, each mark is an option the question has, and each marked "Type something else"
-    /// has text that is not blank.
+    /// Every question has marks that are options it has, exactly one for a single-choice question and no repeats
+    /// for a several-choice one, and each marked "Type something else" has text that is not blank.
     func isComplete(for questions: [AskedQuestion]) -> Bool {
         guard !questions.isEmpty, chosen.count >= questions.count else { return false }
         for (index, question) in questions.enumerated() {
             let marks = chosen[index]
-            guard !marks.isEmpty, marks.allSatisfy({ (1...question.options.count + 1).contains($0) }) else { return false }
+            guard !marks.isEmpty, marks.allSatisfy({ (1...question.options.count + 1).contains($0) }),
+                  question.allowsSeveral ? Set(marks).count == marks.count : marks.count == 1 else { return false }
             if marks.contains(question.options.count + 1),
                other[index]?.contains(where: { !$0.isWhitespace }) != true { return false }
         }
@@ -101,7 +103,8 @@ nonisolated enum PermissionChoice: Equatable, Sendable {
 nonisolated enum AnswerPlan {
     /// `[]` when the marks are not complete.
     static func question(_ questions: [AskedQuestion], marks: AnswerMarks) -> [ChatStep] {
-        guard marks.isComplete(for: questions) else { return [] }
+        guard marks.isComplete(for: questions),
+              questions.allSatisfy({ $0.options.count + 1 <= 9 }) else { return [] }
         var steps: [ChatStep] = []
         for (index, asked) in questions.enumerated() {
             steps.append(.expect(.question(index: index, count: questions.count, asked: asked)))
@@ -124,7 +127,7 @@ nonisolated enum AnswerPlan {
             } else if chosen.contains(otherNumber) {
                 steps.append(.keys([String(otherNumber)]))
                 steps.append(.paste(text))
-            } else if let pick = chosen.min() {
+            } else if let pick = chosen.first {
                 steps.append(.keys([String(pick)]))
             }
         }
@@ -138,6 +141,9 @@ nonisolated enum AnswerPlan {
     /// `[]` for "don't ask again" when the menu has none. `.no` presses No only: the words go to the empty box after.
     static func permission(_ menu: PermissionMenu, choice: PermissionChoice) -> [ChatStep] {
         let digit: Int
+        // A digit is one key: nothing above 9 goes out.
+        guard (1...9).contains(menu.yes), (1...9).contains(menu.no), menu.always.map({ (1...9).contains($0) }) ?? true
+        else { return [] }
         switch choice {
         case .yes: digit = menu.yes
         case .always:

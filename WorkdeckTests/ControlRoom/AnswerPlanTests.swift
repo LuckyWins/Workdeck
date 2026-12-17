@@ -109,6 +109,27 @@ import Foundation
             .expect(.review(count: 2)), .keys(["1"])])
     }
 
+    @Test func ambiguousMarksGiveNoPlan() {
+        let single = asked("a"), several = asked("b", several: true)
+        var m = AnswerMarks(); m.chosen = [[1, 2]]
+        #expect(AnswerPlan.question([single], marks: m).isEmpty)
+        m.chosen = [[2, 4]]; m.other[0] = "text"
+        #expect(AnswerPlan.question([single], marks: m).isEmpty)
+        m.chosen = [[1, 1]]
+        #expect(AnswerPlan.question([several], marks: m).isEmpty)
+        m.chosen = [[1, 2]]
+        #expect(!AnswerPlan.question([several], marks: m).isEmpty)
+    }
+
+    @Test func aDigitIsOneKey() {
+        let big = asked("a", options: 9)
+        var m = AnswerMarks(); m.chosen = [[1]]
+        #expect(AnswerPlan.question([big], marks: m).isEmpty)
+        let menu = PermissionMenu(yes: 1, alwaysRule: nil, always: 10, no: 11)
+        #expect(AnswerPlan.permission(menu, choice: .yes).isEmpty)
+        #expect(AnswerPlan.permission(PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 10), choice: .no).isEmpty)
+    }
+
     // MARK: Permissions
 
     @Test func permissionChoices() {
