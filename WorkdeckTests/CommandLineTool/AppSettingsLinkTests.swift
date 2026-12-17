@@ -755,6 +755,18 @@ struct AppSettingsLinkTests {
         #expect(await parts.link.report().accounts.map(\.isOn) == [true])
     }
 
+    /// `account-remove` of the last account on: main comes back on, and the app hears of it as of the switch.
+    @Test func removingTheLastAccountOnTurnsMainOnAndSaysSo() async {
+        let parts = makeLink()
+        #expect(await parts.link.addAccount(named: "work") == .success(nil))
+        #expect(parts.link.setAccountPower(name: "main", on: false) == nil)
+        var changes: [(String, Bool)] = []
+        parts.instances.onPowerChanged = { instance, on in changes.append((instance.name, on)) }
+        #expect(parts.link.removeAccount(named: "work") == .success(nil))
+        #expect(changes.map(\.0) == ["main"] && changes.map(\.1) == [true])
+        #expect(await parts.link.report().accounts.map(\.isOn) == [true])
+    }
+
     @Test func theAppRefusesAnUnknownAccount() {
         let parts = makeLink()
         #expect(parts.link.setAccountPower(name: "nobody", on: false) == LinkRefusal(text: "No account named nobody."))

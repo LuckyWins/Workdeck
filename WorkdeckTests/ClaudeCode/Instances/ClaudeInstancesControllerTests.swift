@@ -153,6 +153,58 @@ struct ClaudeInstancesControllerTests {
         #expect(controller.enabledInstances.map(\.name) == ["main"])
     }
 
+    /// The store turns main back on when the last account on goes; the app hears of it as of the switch.
+    @Test func removingTheLastAccountOnAnnouncesMainOn() throws {
+        defaults.set(["personal", "work"], forKey: ClaudeInstanceStore.key)
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        let main = try #require(controller.instances.first { $0.name == "main" })
+        let personal = try #require(controller.instances.first { $0.name == "personal" })
+        let work = try #require(controller.instances.first { $0.name == "work" })
+        try controller.setOn(main, false)
+        try controller.setOn(personal, false)
+        var calls: [(String, Bool)] = []
+        controller.onPowerChanged = { calls.append(($0.name, $1)) }
+        controller.remove(work)
+        #expect(calls.map(\.0) == ["main"])
+        #expect(calls.map(\.1) == [true])
+        #expect(controller.isOn(main))
+        #expect(!controller.isOn(personal))
+        #expect(controller.enabledInstances.map(\.name) == ["main"])
+    }
+
+    @Test func removingAnAccountThatChangesNoOtherAnnouncesNothing() async throws {
+        defaults.set(["personal", "work"], forKey: ClaudeInstanceStore.key)
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        try controller.setOn(try #require(controller.instances.first { $0.name == "personal" }), false)
+        var calls: [(String, Bool)] = []
+        controller.onPowerChanged = { calls.append(($0.name, $1)) }
+        controller.remove(try #require(controller.instances.first { $0.name == "work" }))
+        #expect(await controller.add(named: "work"))
+        #expect(calls.isEmpty)
+    }
+
+    /// A hand-edited set naming main while it is the only account keeps main on, until an Add makes the set apply.
+    @Test func addingAnnouncesAnAccountWhoseStateItChanged() throws {
+        defaults.set(["main"], forKey: ClaudeInstanceStore.offKey)
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        let main = try #require(controller.instances.first)
+        #expect(controller.isOn(main))
+        var calls: [(String, Bool)] = []
+        controller.onPowerChanged = { calls.append(($0.name, $1)) }
+        #expect(controller.addWithoutSignIn(named: "work") == nil)
+        #expect(calls.map(\.0) == ["main"])
+        #expect(calls.map(\.1) == [false])
+        #expect(!controller.isOn(main))
+    }
+
+    @Test func isOnByName() throws {
+        defaults.set(["personal"], forKey: ClaudeInstanceStore.key)
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        try controller.setOn(try #require(controller.instances.first { $0.name == "personal" }), false)
+        #expect(controller.isOn(named: "main"))
+        #expect(!controller.isOn(named: "personal"))
+    }
+
     @Test func turningOnAnnouncesAndALastOnRefusalDoesNot() throws {
         defaults.set(["personal"], forKey: ClaudeInstanceStore.key)
         let controller = makeController(launcher: FakeTerminalLauncher())

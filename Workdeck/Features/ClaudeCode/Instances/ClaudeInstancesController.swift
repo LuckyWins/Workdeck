@@ -22,7 +22,8 @@ final class ClaudeInstancesController {
     /// The Claude Code tool connects a new instance and cleans up a removed one.
     @ObservationIgnored var onAdded: ((ClaudeInstance) -> Void)?
     @ObservationIgnored var onRemoving: ((ClaudeInstance) -> Void)?
-    /// Called after an account was turned on or off.
+    /// Called after an account was turned on or off: by its switch, or by the store when an Add or a Remove changed
+    /// another account (a Remove of the last account on turns `main` back on).
     @ObservationIgnored var onPowerChanged: ((ClaudeInstance, Bool) -> Void)?
     /// The names of the accounts that are off, as the store holds them.
     private var offNames: Set<String> = []
@@ -47,18 +48,36 @@ final class ClaudeInstancesController {
     }
 
     func isOn(_ instance: ClaudeInstance) -> Bool {
-        !offNames.contains(instance.name)
+        isOn(named: instance.name)
+    }
+
+    /// Whether the account with this name is on; `main` is the main account.
+    func isOn(named name: String) -> Bool {
+        !offNames.contains(name)
     }
 
     func setOn(_ instance: ClaudeInstance, _ on: Bool) throws(AccountPowerError) {
         let wasOn = store.isOn(instance.name)
         try store.setOn(instance.name, on)
         syncOff()
-        if wasOn != on { onPowerChanged?(instance, on) }
+        guard wasOn != on else { return }
+        WorkdeckLog.chats.notice("Turned instance \(instance.name, privacy: .public) \(on ? "on" : "off", privacy: .public)")
+        onPowerChanged?(instance, on)
     }
 
     private func syncOff() {
         offNames = store.offNames
+    }
+
+    /// Reads the off set again after an Add or a Remove and announces every account in the list whose state differs
+    /// from `before` (the off set as it was), as the switch would.
+    private func syncOffAnnouncing(since before: Set<String>) {
+        syncOff()
+        for instance in instances where before.contains(instance.name) != offNames.contains(instance.name) {
+            let on = isOn(instance)
+            WorkdeckLog.chats.notice("Turned instance \(instance.name, privacy: .public) \(on ? "on" : "off", privacy: .public)")
+            onPowerChanged?(instance, on)
+        }
     }
 
     /// `~/.zshrc`, where the aliases go.
@@ -104,6 +123,7 @@ final class ClaudeInstancesController {
         } catch {
             aliasNotes[name] = "Could not update ~/.zshrc. Add this line yourself: \(ShellAliasFile.line(for: instance))"
         }
+        let offBefore = offNames
         do {
             _ = try store.add(name)
         } catch {
@@ -113,6 +133,7 @@ final class ClaudeInstancesController {
         syncOff()
         onAdded?(instance)
         WorkdeckLog.chats.notice("Added instance \(name, privacy: .public)")
+        syncOffAnnouncing(since: offBefore)
         return nil
     }
 
@@ -133,12 +154,14 @@ final class ClaudeInstancesController {
         } catch {
             aliasLeftBehind = ShellAliasFile.line(for: instance)
         }
+        let offBefore = offNames
         store.remove(instance.name)
         instances = store.instances
         syncOff()
         accounts[instance.name] = nil
         aliasNotes[instance.name] = nil
         WorkdeckLog.chats.notice("Removed instance \(instance.name, privacy: .public)")
+        syncOffAnnouncing(since: offBefore)
     }
 
     /// Reads each instance's signed-in account off the main actor; the instances named in `skipped` are not read and
