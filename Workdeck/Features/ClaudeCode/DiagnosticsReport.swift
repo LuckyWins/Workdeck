@@ -50,11 +50,14 @@ enum DiagnosticsReport {
 
 extension DiagnosticsReport {
     /// The report Copy Diagnostics copies and Send Feedback attaches: the last hour of log, read off the main thread
-    /// (it takes seconds), with Claude Code's and Codex's state.
+    /// (it takes seconds), with Claude Code's and Codex's state and whether Workdeck's tmux server runs as its launchd
+    /// job (asked of tmux and launchd off the main thread too).
     @MainActor
-    static func recent(claudeCode: ClaudeCodeController, codex: CodexController) async -> String {
+    static func recent(claudeCode: ClaudeCodeController, codex: CodexController, tmuxServer: TmuxServerStarter) async -> String {
         let since = Date().addingTimeInterval(-3600)
-        let lines = await Task.detached { recentLogLines(since: since) }.value
-        return claudeCode.diagnosticsText(logLines: lines, extraLines: codex.diagnosticsLines)
+        async let lines = Task.detached { recentLogLines(since: since) }.value
+        async let server = Task.detached { TmuxServerStarter.diagnosticsLine(tmuxServer.serverState()) }.value
+        let extra = codex.diagnosticsLines + [await server]
+        return claudeCode.diagnosticsText(logLines: await lines, extraLines: extra)
     }
 }

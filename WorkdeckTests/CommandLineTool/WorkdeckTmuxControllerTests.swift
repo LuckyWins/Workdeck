@@ -66,8 +66,10 @@ final class WorkdeckTmuxControllerTests {
         let binary = tmux.binary
         return WorkdeckTmuxController(
             tmux: { installed ? binary : nil },
+            // launchd holds no job: the starter never reaches the real launchd or tmux.
             starter: TmuxServerStarter(supportDirectory: folder.appending(path: "Support"), runner: starts,
-                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }),
+                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true },
+                                       call: { _ in TmuxCallResult(status: 113, output: "") }),
             workdeck: workdeck,
             launcher: launcher,
             scripts: scripts,

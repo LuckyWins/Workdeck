@@ -24,6 +24,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Closed-Lid Mode no longer turns itself back on when you turn it off just after Workdeck restarts.
 - Chats in Workdeck's tmux no longer end when Workdeck quits, restarts or crashes while its window is in front. A Workdeck tmux that is already running keeps the old behavior until it is restarted.
 - Chats in Workdeck's tmux no longer inherit the variables of the terminal or tool that opened Workdeck (such as `GIT_EDITOR` from a coding agent, which changed what `git commit` did in those chats); they get your login shell's environment, as a new terminal does. The installer and `workdeck update` also open Workdeck with a clean environment. A Workdeck tmux that is already running keeps its environment until it is restarted.
+- Workdeck's tmux reconnects to its running server when the server's socket file was removed, and never stops a server that may still run when launchd gives an unexpected answer. Copy Diagnostics says whether Workdeck's tmux runs as its own background job.
 - Control Room: a chat you open or start while every pane is pinned now takes a pinned pane that is empty or whose chat ended, or opens in Terminal when no pane is free, instead of not showing anywhere.
 
 ## 1.4.1 — 2026-11-10

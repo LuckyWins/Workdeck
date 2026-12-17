@@ -35,8 +35,6 @@ struct WorkdeckTmuxTests {
             [tmux.path, "-D", "-u", "-L", "workdeck-test-1", "-f", "/tmp/tmux.conf"])
         #expect(WorkdeckTmux.startServerArguments(tmux, configuration: conf, socketName: "workdeck-test-1") ==
             [tmux.path, "-u", "-L", "workdeck-test-1", "-f", "/tmp/tmux.conf", "start-server"])
-        // `-D` before `-V`: a tmux older than 3.2 stops at the unknown `-D` with status 1, a newer one prints its version.
-        #expect(WorkdeckTmux.foregroundCheckArguments(tmux) == [tmux.path, "-D", "-V"])
     }
 
     @Test func tmuxEnvironmentDropsTMUXAndTMUXTMPDIR() {

@@ -108,7 +108,7 @@ Open Settings from the gear in the popover and click **Try Demo** under General.
 - **Is sleep disabled right now?** `pmset -g | grep SleepDisabled` — no output means sleep works normally. If it ever stays disabled: `sudo pmset -a disablesleep 0`.
 - **Helper logs:** `/usr/bin/log stream --predicate 'subsystem == "com.appcreators.workdeck.helper"'`.
 - **"Couldn't change the sleep setting" after rebuilding in Xcode:** launchd may still run an older helper build; turn Workdeck off and on again in Login Items & Extensions.
-- **Claude Code:** Settings → About → **Copy Diagnostics** copies Workdeck's recent log and current state, without prompts, answers or tool details.
+- **Claude Code:** Settings → About → **Copy Diagnostics** copies Workdeck's recent log and current state, without prompts, answers or tool details. It also says whether Workdeck's tmux server runs as its own background job (`yes`), so its chats outlive Workdeck, or not (`no`: they end if Workdeck quits or crashes while in front).
 - **Tell the developer:** Settings → About → **Send Feedback…** opens an email in your mail app with the diagnostics attached; nothing is sent until you press Send.
 
 More in [Closed-Lid Mode](closed-lid-mode.md#troubleshooting) and [Claude Code](claude-code.md#troubleshooting).
@@ -119,7 +119,7 @@ More in [Closed-Lid Mode](closed-lid-mode.md#troubleshooting) and [Claude Code](
 2. In **System Settings → General → Login Items & Extensions**, turn off Workdeck.
 3. Delete `Workdeck.app`.
 4. Delete the `workdeck` command's link, which now points nowhere: `rm ~/.local/bin/workdeck`.
-5. Workdeck's tmux, with any chats still in it, runs until you log out. To end it now: `launchctl bootout gui/$UID/com.appcreators.workdeck.tmux`.
+5. Workdeck's tmux, with any chats still in it, runs until you log out. To end it now: `launchctl bootout gui/$UID/com.appcreators.workdeck.tmux`. A server started by an older Workdeck, or as a part of Workdeck when it could not start the job, is not that job: `tmux -L workdeck kill-server` ends it, and with it every chat in it.
 
 ## Building from Source
 

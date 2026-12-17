@@ -54,12 +54,6 @@ nonisolated enum WorkdeckTmux {
         [tmux.path, "-D", "-u", "-L", socketName, "-f", configuration.path]
     }
 
-    /// Ends with status 0 only on a tmux that knows `-D`: flags are read in order, so an older one stops at `-D` with
-    /// its usage and status 1, and a newer one prints its version at `-V`.
-    static func foregroundCheckArguments(_ tmux: URL) -> [String] {
-        [tmux.path, "-D", "-V"]
-    }
-
     /// A tmux call from the command or the app (its listings, a Control Room pane's client): refuses to start a server
     /// and drops the variables that name another one. `socketName` is Workdeck's server's; only tests name their own.
     static func clientArguments(_ tmux: URL, _ command: [String], socketName: String = WorkdeckTmux.socketName) -> [String] {

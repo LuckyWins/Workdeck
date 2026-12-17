@@ -29,21 +29,33 @@ struct TmuxServerJobTests {
                            "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8", "GIT_EDITOR": "true", "CLAUDECODE": "1",
                            "MAKEFLAGS": "-j", "TERM_PROGRAM": "Apple_Terminal"]
         let starter = TmuxServerStarter(supportDirectory: folder.appending(path: "Support"), environment: environment,
-                                        socketName: socketName, label: label)
+                                        socketName: socketName, label: label, call: TmuxSessions.runProcess)
         #expect(starter.start() == nil)
+        // launchd has the job: its file is gone.
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "Support/tmux-server.plist").path))
 
         let serverPID = try #require(Self.serverPID(tmux, socketName))
         let printed = try #require(TmuxSessions.runProcess(["/bin/launchctl", "print", service]))
         #expect(printed.status == 0)
         #expect(Self.jobPID(in: printed.output) == serverPID)
         #expect(CodexProcess.parentPID(serverPID) == 1)
+        #expect(starter.serverState() == .job)
         // A coalition of its own, not the test host's (the app's, in use).
-        if let server = Self.coalition(of: serverPID), let host = Self.coalition(of: getpid()) {
-            #expect(server != host)
-        }
+        let server = try #require(Self.coalition(of: serverPID))
+        let host = try #require(Self.coalition(of: getpid()))
+        #expect(server != host)
+        // A chat's process, as `run` starts one, is in the server's coalition, so it outlives the app too.
+        let created = TmuxSessions.runProcess(WorkdeckTmux.clientArguments(
+            tmux, ["new-session", "-d", "-s", "chat", "--", "/bin/sleep", "60"], socketName: socketName))
+        #expect(created?.status == 0)
+        let listed = try #require(TmuxSessions.runProcess(WorkdeckTmux.clientArguments(
+            tmux, ["list-panes", "-t", "chat", "-F", "#{pane_pid}"], socketName: socketName)))
+        let panePID = try #require(Int32(listed.output.trimmingCharacters(in: .whitespacesAndNewlines)))
+        let pane = try #require(Self.coalition(of: panePID))
+        #expect(pane == server)
+        #expect(pane != host)
         print("TmuxServerJob: server pid \(serverPID), launchd job pid \(Self.jobPID(in: printed.output) ?? -1), "
-              + "parent \(CodexProcess.parentPID(serverPID) ?? -1), coalition \(Self.coalition(of: serverPID) ?? 0), "
-              + "test host's \(Self.coalition(of: getpid()) ?? 0)")
+              + "parent \(CodexProcess.parentPID(serverPID) ?? -1), coalition \(server), pane's \(pane), test host's \(host)")
 
         // launchd sets the job's `XPC_SERVICE_NAME`; the configuration keeps it from the chats.
         let shown = TmuxSessions.runProcess(WorkdeckTmux.clientArguments(

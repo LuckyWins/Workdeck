@@ -133,9 +133,10 @@ nonisolated enum ResponsibilityDisclaim {
 ///
 /// The server's environment, the job's and the fallback's, is an allowlist of the app's (`serverEnvironment`).
 ///
-/// A server that answers on the socket is left alone, however it was started, and so is a job whose process runs.
-/// When the job cannot run (`launchctl` fails, or a tmux older than 3.2 has no `-D`), the server starts as before, as
-/// the app's child, and that is logged once: the chats work, unprotected.
+/// A server that answers on the socket is left alone, however it was started, and so is a job whose process runs
+/// (or might: launchd did not say). When the job cannot run (`launchctl` fails, or its server never answers), the server
+/// starts as before, as the app's child: the chats work, unprotected. What happened is logged after it happened, and a
+/// server that answers but is not the job's is logged once.
 nonisolated final class TmuxServerStarter: Sendable {
     static let standardLabel = "com.appcreators.workdeck.tmux"
     /// The job's file in the support folder.
@@ -152,12 +153,21 @@ nonisolated final class TmuxServerStarter: Sendable {
     private let environment: [String: String]
     private let isExecutable: @Sendable (String) -> Bool
     private let userID: uid_t
-    /// Runs `launchctl print` and gives its output: whether the job's process runs.
+    /// Runs `launchctl print` (whether the job's process runs) and `display-message` (the server's process) and gives
+    /// their output. Tests always give their own: the app's is `TmuxSessions.runProcess`.
     private let call: TmuxCall
+    /// Sends a signal to a process: SIGUSR1 to the job's server, on which tmux creates its socket again.
+    private let signal: @Sendable (pid_t, Int32) -> Int32
+    /// Each line the starter logs, for tests.
+    private let logged: @Sendable (String) -> Void
     /// `start` waits for a process: it runs here, never on the main actor or the cooperative pool, one at a time.
     private let queue = DispatchQueue(label: "com.appcreators.workdeck.tmux-start")
     /// The reasons for a start without the job already logged, so each is logged once.
     private let loggedFallbacks = Mutex<Set<String>>([])
+    /// Whether the server that answers is known to be the job's or not: looked at until it is, then never again.
+    private let ownerIsKnown = Mutex(false)
+    /// The end of a log line for a server that is not the job's.
+    private static let unprotected = "its chats end if Workdeck quits or crashes while in front"
 
     init(
         supportDirectory: URL,
@@ -169,7 +179,9 @@ nonisolated final class TmuxServerStarter: Sendable {
         label: String = TmuxServerStarter.standardLabel,
         answerTimeout: Duration = .seconds(5),
         userID: uid_t = getuid(),
-        call: @escaping TmuxCall = TmuxSessions.runProcess
+        call: @escaping TmuxCall,
+        signal: @escaping @Sendable (pid_t, Int32) -> Int32 = { kill($0, $1) },
+        logged: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.socketName = socketName
         self.label = label
@@ -180,6 +192,40 @@ nonisolated final class TmuxServerStarter: Sendable {
         self.isExecutable = isExecutable
         self.userID = userID
         self.call = call
+        self.signal = signal
+        self.logged = logged
+    }
+
+    /// Whether Workdeck's tmux server runs as its launchd job.
+    enum ServerState: Equatable, Sendable {
+        case job, notJob, noServer
+    }
+
+    /// The server's process (`display-message -p '#{pid}'`) is the job's (`launchctl print`): `.job`; a server that
+    /// answers otherwise: `.notJob`; none: `.noServer`. `nil` when it cannot be told (tmux or launchd did not answer in
+    /// time, or launchd answered with an error that says nothing of the job). Only reads; off the main actor.
+    func serverState() -> ServerState? {
+        guard let tmux = WorkdeckTmux.binary(path: environment["PATH"], isExecutable: isExecutable) else { return .noServer }
+        guard let shown = call(WorkdeckTmux.clientArguments(tmux, ["display-message", "-p", "#{pid}"], socketName: socketName))
+        else { return nil }
+        guard shown.status == 0 else { return .noServer }
+        guard let serverPID = Int32(shown.output.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        switch jobState("gui/\(userID)/\(label)") {
+        case .running(let pid?): return pid == serverPID ? .job : .notJob
+        case .notLoaded, .loaded: return .notJob
+        case .running(nil), .unknown: return nil
+        }
+    }
+
+    /// Copy Diagnostics' line for `state`. No user data.
+    static func diagnosticsLine(_ state: ServerState?) -> String {
+        let answer = switch state {
+        case .job: "yes"
+        case .notJob: "no"
+        case .noServer: "no server"
+        case nil: "unknown"
+        }
+        return "Workdeck's tmux server runs as its launchd job: \(answer)"
     }
 
     /// `nil` when the server runs, else the error line.
@@ -196,10 +242,19 @@ nonisolated final class TmuxServerStarter: Sendable {
         }
         let serverEnvironment = Self.serverEnvironment(environment)
         // A running server keeps running, whoever started it: its chats are never ended or replaced here.
-        if answers(tmux, environment: serverEnvironment) { return nil }
+        if answers(tmux, environment: serverEnvironment) {
+            noteWhoseServer()
+            return nil
+        }
         if startJob(tmux, configuration: configuration, environment: serverEnvironment) { return nil }
         let arguments = WorkdeckTmux.startServerArguments(tmux, configuration: configuration, socketName: socketName)
-        return runner.run(arguments, environment: serverEnvironment) == 0 ? nil : "Couldn't start Workdeck's tmux."
+        guard runner.run(arguments, environment: serverEnvironment) == 0 else {
+            log("tmux server: did not start as Workdeck's child either", isError: true)
+            return "Couldn't start Workdeck's tmux."
+        }
+        ownerIsKnown.withLock { $0 = true }
+        log("tmux server: started as Workdeck's child, not as the launchd job \(label); \(Self.unprotected)", isError: true)
+        return nil
     }
 
     /// What of the app's environment the server gets, and with it every chat in it: what a chat's login shell needs
@@ -231,22 +286,33 @@ nonisolated final class TmuxServerStarter: Sendable {
                    environment: environment) == 0
     }
 
-    /// Starts the server as the launchd job. A job whose process runs is never booted out, whether or not its server
-    /// answers this tmux (an upgraded tmux, a removed socket file): its chats would end. It is waited for, as a server
-    /// still coming up. One that no longer runs is booted out, since launchd refuses to bootstrap a label it holds;
-    /// then the job is written and bootstrapped. `true` once its server answers; `false` when the job cannot run, so
-    /// the caller starts the server as the app's child.
+    /// Starts the server as the launchd job. A job whose process runs, or might (launchd did not say), is never booted
+    /// out, whether or not its server answers this tmux (an upgraded tmux, a removed socket file): its chats would end.
+    /// It is waited for, as a server still coming up; a running one that still does not answer is sent SIGUSR1, on which
+    /// tmux creates its socket again, and waited for once more. A job launchd holds whose process ended is booted out,
+    /// since launchd refuses to bootstrap a label it holds; then the job is written fresh and bootstrapped, and its file
+    /// removed, as launchd never reads it again. `true` once its server answers; `false` when the job cannot run, so the
+    /// caller starts the server as the app's child.
     private func startJob(_ tmux: URL, configuration: URL, environment: [String: String]) -> Bool {
-        guard runner.run(WorkdeckTmux.foregroundCheckArguments(tmux), environment: environment) == 0 else {
-            logFallback("this tmux has no -D (older than 3.2)")
-            return false
-        }
         let domain = "gui/\(userID)"
         let service = "\(domain)/\(label)"
-        if jobRuns(service) {
+        let state = jobState(service)
+        switch state {
+        case .running(let pid):
             if waitUntilAnswers(tmux, environment: environment) { return true }
-            logFallback("the job runs but its server does not answer")
+            // Never 0 or 1, nor a negative number: `kill` would signal a process group, launchd or every process.
+            if let pid, pid > 1, signal(pid, SIGUSR1) == 0, waitUntilAnswers(tmux, environment: environment) {
+                log("tmux server: the launchd job's server answers again after SIGUSR1", isError: false)
+                return true
+            }
+            logOnce("the launchd job runs but its server does not answer")
             return false
+        case .unknown:
+            if waitUntilAnswers(tmux, environment: environment) { return true }
+            logOnce("launchd did not say whether the job runs, and no server answers")
+            return false
+        case .notLoaded, .loaded:
+            break
         }
         let job = TmuxServerJob(
             label: label,
@@ -256,29 +322,61 @@ nonisolated final class TmuxServerStarter: Sendable {
         do {
             try Self.writePrivately(try job.propertyList(), to: file)
         } catch {
-            logFallback("the job's file was not written")
+            logOnce("the job's file was not written")
             return false
         }
-        // Fails when the job is not loaded, which is fine.
-        _ = runner.run(["/bin/launchctl", "bootout", service], environment: environment)
+        if state == .loaded {
+            _ = runner.run(["/bin/launchctl", "bootout", service], environment: environment)
+        }
         guard runner.run(["/bin/launchctl", "bootstrap", domain, file.path], environment: environment) == 0 else {
-            logFallback("launchctl bootstrap failed")
+            logOnce("launchctl bootstrap failed")
             return false
         }
+        unlink(file.path)
         guard waitUntilAnswers(tmux, environment: environment) else {
-            logFallback("the job's server did not answer")
+            logOnce("the job's server did not answer")
             return false
         }
-        WorkdeckLog.cli.notice("tmux server: started as the launchd job \(self.label, privacy: .public)")
+        ownerIsKnown.withLock { $0 = true }
+        log("tmux server: started as the launchd job \(label)", isError: false)
         return true
     }
 
-    /// The job's process runs: `launchctl print` has its `pid = …` line. When launchd cannot be asked, it might.
-    private func jobRuns(_ service: String) -> Bool {
-        guard let result = call(["/bin/launchctl", "print", service]) else { return true }
-        guard result.status == 0 else { return false }
-        return result.output.split(whereSeparator: \.isNewline).contains {
-            $0.trimmingCharacters(in: .whitespaces).hasPrefix("pid = ")
+    /// The job as `launchctl print` describes it.
+    private enum JobState: Equatable {
+        /// launchd holds no such job: `launchctl print` ends with 113, and only then.
+        case notLoaded
+        /// launchd holds it, and its process does not run.
+        case loaded
+        /// Its process runs: the `pid = …` line, with the process when it reads as one.
+        case running(pid_t?)
+        /// launchd did not answer in time, or answered with another error: the job might run.
+        case unknown
+    }
+
+    private func jobState(_ service: String) -> JobState {
+        guard let result = call(["/bin/launchctl", "print", service]) else { return .unknown }
+        if result.status == 113 { return .notLoaded }
+        guard result.status == 0 else { return .unknown }
+        for line in result.output.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("pid = ") { return .running(Int32(trimmed.dropFirst("pid = ".count))) }
+        }
+        return .loaded
+    }
+
+    /// At a start that finds a server answering: whether it is the job's, looked at until that is known. One that is not
+    /// (started by a Workdeck before the job, or as the app's child) is logged once: its chats are not protected.
+    private func noteWhoseServer() {
+        guard !ownerIsKnown.withLock({ $0 }) else { return }
+        switch serverState() {
+        case .job:
+            ownerIsKnown.withLock { $0 = true }
+        case .notJob:
+            ownerIsKnown.withLock { $0 = true }
+            log("tmux server: the server that answers is not the launchd job \(label); \(Self.unprotected)", isError: true)
+        case .noServer, nil:
+            break
         }
     }
 
@@ -292,11 +390,20 @@ nonisolated final class TmuxServerStarter: Sendable {
         return false
     }
 
-    private func logFallback(_ reason: String) {
+    /// Why the job could not run, logged once per reason; what came of it is logged after it happened (`start`).
+    private func logOnce(_ reason: String) {
         guard loggedFallbacks.withLock({ $0.insert(reason).inserted }) else { return }
-        let label = self.label
-        WorkdeckLog.cli.error(
-            "tmux server: \(reason, privacy: .public); started as Workdeck's child, not as \(label, privacy: .public)")
+        log("tmux server: \(reason)", isError: true)
+    }
+
+    /// Logs `line`, fixed words and the job's label only, and hands it to `logged`.
+    private func log(_ line: String, isError: Bool) {
+        if isError {
+            WorkdeckLog.cli.error("\(line, privacy: .public)")
+        } else {
+            WorkdeckLog.cli.notice("\(line, privacy: .public)")
+        }
+        logged(line)
     }
 
     /// Writes a temporary file created with mode 0600, then renames it over `url`: no moment with a wider mode.

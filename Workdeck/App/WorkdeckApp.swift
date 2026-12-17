@@ -13,7 +13,7 @@ struct WorkdeckApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux)
+            SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux, tmuxServer: appDelegate.tmuxStarter)
         }
 
         Window(ControlRoomText.title, id: ControlRoomWindow.id) {

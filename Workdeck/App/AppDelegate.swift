@@ -254,10 +254,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var feedback: FeedbackSender = {
         let claudeCode = self.claudeCode
         let codex = self.codex
+        let tmuxServer = self.tmuxStarter
         return FeedbackSender(
             system: SystemFeedbackSystem(),
             folder: FileManager.default.temporaryDirectory.appending(path: "Workdeck-Feedback"),
-            report: { @MainActor in await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex) },
+            report: { @MainActor in await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer) },
             appVersion: HelperConstants.version(of: .main),
             macOS: FeedbackMail.macOSVersion(),
             model: FeedbackMail.modelIdentifier()
@@ -271,7 +272,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
-    private let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory)
+    let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory,
+                                        call: TmuxSessions.runProcess)
 
     /// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6).
     private(set) lazy var workdeckTmux: WorkdeckTmuxController = {

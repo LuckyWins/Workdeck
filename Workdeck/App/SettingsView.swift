@@ -14,6 +14,7 @@ struct SettingsView: View {
     let feedback: FeedbackSender
     let commandLineTool: CommandLineToolController
     let tmux: any WorkdeckTmuxing
+    let tmuxServer: TmuxServerStarter
 
     @State private var diagnosticsState = DiagnosticsCopyState.idle
 
@@ -216,7 +217,7 @@ struct SettingsView: View {
     private func copyDiagnostics() {
         diagnosticsState = .copying
         Task {
-            let text = await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex)
+            let text = await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             diagnosticsState = .copied
