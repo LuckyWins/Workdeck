@@ -135,7 +135,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             ),
             tmux: workdeckTmux,
             activateClaude: { [unowned self] in claudeCode.sessions.activateSession(id: $0) },
-            activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) }
+            activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) },
+            // Workdeck's tmux, found at each write; without tmux nothing is written.
+            terminal: { WorkdeckTmuxController.installedTmux().map { TmuxChatTerminal(tmux: $0) } }
         )
     }()
 

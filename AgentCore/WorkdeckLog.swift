@@ -17,4 +17,6 @@ nonisolated enum WorkdeckLog {
     static let app = Logger(subsystem: subsystem, category: "app")
     /// The `workdeck` command's socket into the app: request names and refusals only.
     static let cli = Logger(subsystem: subsystem, category: "cli")
+    /// Control Room's writing to chats: the action, counts and reasons only, never text, screens, titles or names.
+    static let controlRoom = Logger(subsystem: subsystem, category: "controlRoom")
 }

@@ -1247,6 +1247,60 @@ struct ControlRoomControllerTests {
         #expect(controller.tmuxChats["s1"]?.lastActivity == fixedNow.addingTimeInterval(20))
     }
 
+    // MARK: Writing
+
+    @Test func writableChatsFollowTheStoresAndTmux() {
+        var waiting = session("w", status: .waiting)
+        waiting.pid = 101
+        var outside = session("o")
+        outside.pid = 102
+        var old = session("old", agent: .codex, last: 10)
+        old.pid = 103
+        var new = session("new", agent: .codex, last: 20, blank: true)
+        new.pid = 103
+        lists.claude = [waiting, outside]
+        lists.codex = [old, new]
+        tmux.names = ["w": "s1", "old": "s2", "new": "s2"]
+        // Read at each call, whether the window is open or not.
+        let controller = makeController()
+
+        #expect(controller.writableChat("w") == WritableChat(agent: .claudeCode, pid: 101, isWaiting: true, isInTmux: true))
+        #expect(controller.writableChat("o") == WritableChat(agent: .claudeCode, pid: 102, isWaiting: false, isInTmux: false))
+        // A tmux session shows its newest chat: an older one there cannot be written to.
+        #expect(controller.writableChat("new") == WritableChat(agent: .codex, pid: 103, isWaiting: false, isInTmux: true))
+        #expect(controller.writableChat("old")?.isInTmux == false)
+        #expect(controller.writableChat("gone") == nil)
+
+        tmux.isAvailable = false
+        #expect(controller.writableChat("w")?.isInTmux == false)
+    }
+
+    @Test func theWriterAsksTheControllerForItsChats() async {
+        var waiting = session("w", status: .waiting)
+        waiting.pid = 101
+        var outside = session("o")
+        outside.pid = 102
+        lists.claude = [waiting, outside]
+        tmux.names = ["w": "s1"]
+        let terminal = FakeChatTerminal()
+        let lists = lists
+        let controller = ControlRoomController(
+            claudeSessions: { lists.claude },
+            codexSessions: { lists.codex },
+            historyDirectories: [:],
+            words: source,
+            tmux: tmux,
+            activateClaude: { _ in },
+            activateCodex: { _ in },
+            terminal: { terminal },
+            dayChanges: { _ in }
+        )
+
+        let result = await controller.writer.send("Ship it", to: ["w", "o", "gone"])
+        #expect(result == SendResult(sent: [], notSent: [("w", .waitingForYou), ("o", .notInTmux), ("gone", .ended)]))
+        #expect(terminal.calls.isEmpty)
+    }
+
     @Test func aTieInTimeIsBrokenBySessionID() {
         let sessions = [session("x", last: 5), session("y", last: 5)]
         for order in [sessions, sessions.reversed()] {
