@@ -46,9 +46,13 @@ nonisolated final class CodexThreadNames: Sendable {
     func name(of sessionID: String) -> String? {
         let modified = (try? FileManager.default.attributesOfItem(atPath: indexFile.path))?[.modificationDate] as? Date
         return state.withLock { state in
-            if modified == nil || modified != state.modified || state.modified == nil {
-                state.modified = modified
-                state.names = modified == nil ? [:] : readFile(indexFile).map(Self.names(in:)) ?? [:]
+            if modified != state.modified {
+                if modified == nil {
+                    state = State()
+                } else if let data = readFile(indexFile) {
+                    // A failed read keeps the names and the old date, so the next lookup tries again.
+                    state = State(modified: modified, names: Self.names(in: data))
+                }
             }
             return state.names[sessionID]
         }

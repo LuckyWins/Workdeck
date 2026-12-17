@@ -89,4 +89,50 @@ struct SessionTitleReadingTests {
         let names = CodexThreadNames(indexFile: root.appending(path: "none.jsonl"))
         #expect(names.name(of: "a") == nil)
     }
+
+    @Test func claudeCustomTitleWithControlCharactersComesBackOnOneLine() throws {
+        _ = try transcript("abc", line(["type": "custom-title", "customTitle": "Fix\nthe\tnotch"]))
+        #expect(ClaudeSessionTitle.read(sessionID: "abc", projectsDirectory: projects) == "Fix the notch")
+    }
+
+    @Test func codexNameIsCleaned() throws {
+        let url = try index([#"{"id":"a","thread_name":"One\ntwo\u0007 three"}"#])
+        #expect(CodexThreadNames(indexFile: url).name(of: "a") == "One two three")
+    }
+
+    @Test func codexLaterEmptyNameErasesTheEarlierOne() throws {
+        let url = try index([#"{"id":"a","thread_name":"One"}"#, #"{"id":"a","thread_name":"  "}"#])
+        #expect(CodexThreadNames(indexFile: url).name(of: "a") == nil)
+    }
+
+    @Test func codexLineThatIsNotAnObjectIsSkipped() throws {
+        let url = try index(["[1,2]", "\"text\"", "42", #"{"id":"a","thread_name":"One"}"#])
+        #expect(CodexThreadNames(indexFile: url).name(of: "a") == "One")
+    }
+
+    @Test func codexIndexDeletedAfterAReadGivesNoName() throws {
+        let url = try index([#"{"id":"a","thread_name":"One"}"#])
+        let names = CodexThreadNames(indexFile: url)
+        #expect(names.name(of: "a") == "One")
+        try FileManager.default.removeItem(at: url)
+        #expect(names.name(of: "a") == nil)
+    }
+
+    @Test func codexFailedReadKeepsNamesAndRetries() throws {
+        let url = try index([#"{"id":"a","thread_name":"One"}"#])
+        let failing = Mutex(false)
+        let reads = Mutex(0)
+        let names = CodexThreadNames(indexFile: url) { file in
+            reads.withLock { $0 += 1 }
+            return failing.withLock { $0 } ? nil : try? Data(contentsOf: file)
+        }
+        #expect(names.name(of: "a") == "One")
+        try #"{"id":"a","thread_name":"Newer"}"#.write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(60)], ofItemAtPath: url.path)
+        failing.withLock { $0 = true }
+        #expect(names.name(of: "a") == "One")
+        failing.withLock { $0 = false }
+        #expect(names.name(of: "a") == "Newer")
+        #expect(reads.withLock { $0 } == 3)
+    }
 }
