@@ -16,6 +16,7 @@ nonisolated enum ControlRoomText {
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"
+    static let needsYouHelp = "Only the chats waiting for you"
     static let noAgents = "No agents are running."
     static let emptyFeed = "Nothing in the last 7 days."
     /// The feed with "Needs you" on when nothing waits.

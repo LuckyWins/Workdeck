@@ -100,6 +100,9 @@ tmux read and every refresh of the chats' states:
   draws the toolbar's row the window has)*. **⌥⌘0** toggles it too: a command key, so it comes before the terminal as ⌘0
   does.
 - **Hidden:** the panel disappears entirely and the grid takes its width. Nothing stays in its place.
+- **Needs you (changed after implementation, user, 2026-12-17):** the feed's filter shows in the toolbar only while
+  the panel shows, as Xcode's inspector buttons go with the inspector, and as an icon (Mail's filter symbol, filled while
+  on) instead of the text button, which was too large; the panel's button stays alone at the trailing end.
 - **The list's rail:** while the panel is hidden the list goes to its rail only by ⌘0 or its button: the width at which
   it goes on its own (1130 pt) counts the panel, so without it that width is under the window's minimum *(my call)*. The
   window's minimum width (940 pt) stays.

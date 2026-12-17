@@ -1762,6 +1762,10 @@ struct ControlRoomViewsTests {
             try await window("needs-you", FeedFilter(chat: nil, needsYouOnly: true))
             try await window("review", FeedFilter(chat: "review", needsYouOnly: false))
             try await window("rail", FeedFilter(chat: nil, needsYouOnly: false), ControlRoomWindowState(isRail: true))
+            // The chat panel hidden, its Needs you gone with it.
+            grid.toggleChatPanel()
+            try await window("panel-hidden", FeedFilter(chat: nil, needsYouOnly: false))
+            grid.toggleChatPanel()
             // The grid's other layouts, a zoomed pane, and a window narrow enough for the rail.
             grid.setLayout(.oneAndTwo)
             try await window("grid-one-and-two", FeedFilter(chat: nil, needsYouOnly: false))

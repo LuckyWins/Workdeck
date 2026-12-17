@@ -109,10 +109,11 @@ struct ControlRoomWindow: View {
                 }
                 .help(state.isRail ? ControlRoomText.expandSidebar : ControlRoomText.collapseSidebar)
             }
-            ToolbarItem(placement: .primaryAction) {
-                Toggle(ControlRoomText.needsYou, isOn: $controller.filter.needsYouOnly)
-                    .toggleStyle(.button)
-                    .help("Only the chats waiting for you")
+            // The feed's filter is the chat panel's: it goes with the panel, as Xcode's inspector buttons do.
+            if !grid.isChatPanelHidden {
+                ToolbarItem(placement: .primaryAction) {
+                    ControlRoomNeedsYouToggle(isOn: $controller.filter.needsYouOnly)
+                }
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -158,6 +159,23 @@ struct ControlRoomWindow: View {
         case .nextNeedingYou: grid.nextNeedingYou()
         }
         return true
+    }
+}
+
+/// The feed's "Needs you" filter as a toolbar icon, the filter symbol Mail's toolbar uses, filled while it is on.
+struct ControlRoomNeedsYouToggle: View {
+    @Binding var isOn: Bool
+
+    static func symbol(isOn: Bool) -> String {
+        isOn ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            Label(ControlRoomText.needsYou, systemImage: Self.symbol(isOn: isOn))
+        }
+        .toggleStyle(.button)
+        .help(ControlRoomText.needsYouHelp)
     }
 }
 

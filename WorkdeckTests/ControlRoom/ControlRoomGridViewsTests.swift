@@ -846,14 +846,18 @@ struct ControlRoomGridViewsTests {
             await room.settle()
             #expect(Self.feedScrollView(in: window) != nil)
             await Self.expectSoon("the list is not a rail at 1100 pt") { abs(Self.sidebarWidth(in: window) - ControlRoomWindow.railWidth) < 1 }
+            @MainActor func labels() -> [String] { window.toolbar?.items.map { $0.label } ?? [] }
+            // The feed's filter is the panel's: it shows with the panel and goes with it, the panel's button stays.
+            await Self.expectSoon("the toolbar has no Needs you while the panel shows: \(labels())") { labels().contains(ControlRoomText.needsYou) }
             grid.toggleChatPanel()
             await Self.expectSoon("the feed is still in the window") { Self.feedScrollView(in: window) == nil }
             // 1100 pt is wide enough for the list once the panel is gone.
             await Self.expectSoon("the list did not expand once the panel was hidden") { Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1 }
-            let labels = window.toolbar?.items.map(\.label) ?? []
-            #expect(labels.contains("Show the chat panel"), "toolbar: \(labels)")
+            await Self.expectSoon("Needs you stayed in the toolbar without the panel: \(labels())") { !labels().contains(ControlRoomText.needsYou) }
+            #expect(labels().contains("Show the chat panel"), "toolbar: \(labels())")
             grid.toggleChatPanel()
             await Self.expectSoon { Self.feedScrollView(in: window) != nil }
+            await Self.expectSoon("Needs you did not come back with the panel: \(labels())") { labels().contains(ControlRoomText.needsYou) }
         }
     }
 
