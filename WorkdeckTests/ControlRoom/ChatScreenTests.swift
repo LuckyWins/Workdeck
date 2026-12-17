@@ -97,6 +97,22 @@ import Foundation
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on· a tip"])) == .unknown)
     }
 
+    @Test func theAgentsListUnderTheModeLineIsNotRead() {
+        // While background agents run, Claude Code lists them under the mode line (seen on 2.1.352).
+        let mode = "  \u{1B}[38;2;255;193;7m⏵⏵ auto mode on\u{1B}[38;2;153;153;153m · a tip\u{1B}[39m"
+        let agents = ["", "  \u{1B}[1m⏺ main\u{1B}[0m",
+                      "  \u{1B}[38;2;153;153;153m◯ general-purpose\u{1B}[39m  \u{1B}[38;2;153;153;153mReading a file 2m 3s · ↓ 10k tokens\u{1B}[39m"]
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  5h 12%", mode] + agents)) == .promptEmpty)
+        #expect(claude(claudePrompt(["❯" + nbsp + dim("Try \"fix the flaky test\"")], footer: [mode] + agents)) == .promptEmpty)
+        #expect(claude(claudePrompt(["❯" + nbsp + "half a thought"], footer: [mode] + agents)) == .promptWithDraft)
+        // Anything else after the mode line: no blank before it, a line of words, a menu's line, two blanks.
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode, "  ⏺ main"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode, "", "  some words"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode, "", "  ❯ 1. Yes"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode, "", "", "  ⏺ main"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: [mode, "", "  ⏺ main", "  -- INSERT --"])) == .unknown)
+    }
+
     @Test func aNamedChatsBoxIsRecognized() {
         // Once a chat is named, Claude Code draws its name in the box's top rule (seen on 2.1.352).
         func named(_ top: String, _ box: [String], bottom: String? = nil) -> [String] {

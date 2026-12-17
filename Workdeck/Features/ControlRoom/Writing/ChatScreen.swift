@@ -362,7 +362,8 @@ private nonisolated enum ClaudeScreen {
     // MARK: The prompt box
 
     private static func prompt(_ lines: [ScreenLine]) -> ChatScreen {
-        guard let bottom = lines.lastIndex(where: { $0.ruleWidth != nil }), lines.count - bottom - 1 <= maxStatusLines,
+        guard let bottom = lines.lastIndex(where: { $0.ruleWidth != nil }),
+              lines.count - bottom - 1 <= maxStatusLines + 1 + maxAgentRows,
               let top = lines[..<bottom].lastIndex(where: { $0.boxTopWidth != nil }), bottom - top >= 2,
               lines[top].boxTopWidth == lines[bottom].ruleWidth else { return .unknown }
         let box = lines[(top + 1)..<bottom]
@@ -376,12 +377,30 @@ private nonisolated enum ClaudeScreen {
         }
         // Nothing typed, as verified: nothing after the marker, or the dimmed placeholder or suggestion right after it;
         // and the mode line last under the box (the status lines above it are the user's own), no vim mode.
-        let status = lines[(bottom + 1)...]
-        guard content.first?.0 != " ", let mode = status.last?.text, mode.hasPrefix("  "),
-              isModeLine(String(mode.dropFirst(2))),
-              !status.contains(where: { line in vimModes.contains { line.text.contains($0) } }) else { return .unknown }
+        let under = lines[(bottom + 1)...]
+        let status = under.prefix { !$0.isBlank }
+        guard content.first?.0 != " ", status.count <= maxStatusLines, let mode = status.last?.text, mode.hasPrefix("  "),
+              isModeLine(String(mode.dropFirst(2))), isAgentsPanel(under.dropFirst(status.count)),
+              !under.contains(where: { line in vimModes.contains { line.text.contains($0) } }) else { return .unknown }
         return .promptEmpty
     }
+
+    /// What may follow the mode line: nothing, or (seen on Claude Code 2.1.352 while background agents run) one blank
+    /// line and the agents, one a row, each a status glyph and a name (`⏺ main`, `◯ general-purpose …`). The rows say
+    /// nothing about the box; a row that starts with a letter, a digit, `❯` or a rule is not one of them.
+    private static func isAgentsPanel(_ lines: ArraySlice<ScreenLine>) -> Bool {
+        guard let blank = lines.first else { return true }
+        let rows = lines.dropFirst()
+        guard blank.isBlank, !rows.isEmpty, rows.count <= maxAgentRows else { return false }
+        return rows.allSatisfy { row in
+            let text = row.text
+            guard text.hasPrefix("  "), let glyph = text.dropFirst(2).first, text.dropFirst(3).first == " " else { return false }
+            return !glyph.isASCII && !glyph.isLetter && !glyph.isNumber && glyph != "❯" && glyph != "─"
+        }
+    }
+
+    /// The agents Claude Code lists under the mode line at most (the main one and the ones it runs).
+    static let maxAgentRows = 9
 
     /// Whether `line` is a mode line: one of the modes Shift+Tab cycles through, with or without its
     /// `(shift+tab to cycle)` (Claude Code leaves it out once shown, or when the line is short of room), then nothing or
