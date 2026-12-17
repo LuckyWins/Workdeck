@@ -1,6 +1,6 @@
 # Workdeck — Turning a Claude Code Account Off
 
-**Status:** Approved, 2026-12-17. Branch `feature/control-room` (done before Control Room part 3, after the notch's chat
+**Status:** Implemented, 2026-12-17. Branch `feature/control-room` (done before Control Room part 3, after the notch's chat
 names, `specs/2026-12-17-notch-chat-names-design.md`; the merge into `develop` is the user's call).
 
 ## 1. Intent
@@ -52,7 +52,8 @@ An account that is off:
     now").
   - The account filter, "Open in", "New chat" and every account chooser list only the accounts that are on; with one
     account on, the window hides the account choice as it does today with one account.
-  - A project's Default Account that is off counts as unset: the window asks as it does with no default; the command uses the first account on *(ruling A3)*.
+  - A project's Default Account that is off counts as unset: the window asks as it does with no default; the command
+    uses the first account on *(ruling A3)*.
 - **Instances window:** no column for it (the user: "Instances too"); with one account on it shows one column, and
   copy and install offer only accounts that are on as targets *(my call)*.
 - **Quick notes:** a list whose saved Claude Code account is off hands off to the first account on
