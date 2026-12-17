@@ -407,6 +407,57 @@ struct ControlRoomTerminalTests {
         #expect(click[1] == String(click[0].dropLast()) + "m", "\(click)")
     }
 
+    /// A right or middle press during the chat's drag is ignored, with its drags and its release, whenever that comes: no
+    /// menu (whose tracking would take the left release), reporting stays on, the chat gets the rest of its drag and its
+    /// release, and tmux nothing of the other button. After the drag, a right click opens the menu again.
+    @Test(arguments: trackingModes)
+    func aRightOrMiddleClickDuringTheChatsDragLeavesItToTheChat(mode: String) async throws {
+        let terminal = ControlRoomTerminal()
+        var menus = 0
+        terminal.presentMenu = { _, _, _ in menus += 1 }
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let sent = SentBytes()
+        terminal.terminalDelegate = sent
+        terminal.feed(text: mode)
+
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 20, y: 100), in: window))
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 60, y: 100), in: window))
+        terminal.rightMouseDown(with: try Self.otherButton(.rightMouseDown, .right))
+        #expect(terminal.allowMouseReporting, "a right press turned the chat's reporting off")
+        terminal.rightMouseDragged(with: try Self.otherButton(.rightMouseDragged, .right))
+        terminal.rightMouseUp(with: try Self.otherButton(.rightMouseUp, .right))
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 100, y: 100), in: window))
+        terminal.otherMouseDown(with: try Self.otherButton(.otherMouseDown, .center))
+        #expect(terminal.allowMouseReporting, "a middle press turned the chat's reporting off")
+        terminal.otherMouseDragged(with: try Self.otherButton(.otherMouseDragged, .center))
+        // The left release while the middle button is still down; the middle one's release after it.
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 100, y: 100), in: window))
+        terminal.otherMouseUp(with: try Self.otherButton(.otherMouseUp, .center))
+
+        let reports = try await Self.reports(of: terminal, sent: sent)
+        #expect(menus == 0, "the pane's menu opened during the chat's drag")
+        try #require(reports.count == 4, "\(reports)")
+        #expect(reports[0].hasPrefix("[<0;") && reports[0].hasSuffix("M"), "\(reports)")
+        #expect(reports[1...2].allSatisfy { $0.hasPrefix("[<32;") && $0.hasSuffix("M") }, "\(reports)")
+        #expect(reports[3] == "[<0;" + reports[2].dropFirst("[<32;".count).dropLast() + "m", "\(reports)")
+        #expect(terminal.allowMouseReporting)
+
+        terminal.rightMouseDown(with: try Self.otherButton(.rightMouseDown, .right))
+        terminal.rightMouseUp(with: try Self.otherButton(.rightMouseUp, .right))
+        #expect(menus == 1, "a right click after the chat's drag opened no menu")
+        let after = try await Self.reports(of: terminal, sent: sent)
+        #expect(after.isEmpty, "\(after)")
+    }
+
+    /// A right or middle button event with AppKit's button number, which `NSEvent.mouseEvent` leaves at 0 for every
+    /// button. Its place does not matter here: nothing of it may reach the chat.
+    static func otherButton(_ type: CGEventType, _ button: CGMouseButton) throws -> NSEvent {
+        let event = try #require(CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero,
+                                         mouseButton: button))
+        return try #require(NSEvent(cgEvent: event))
+    }
+
     /// In a chat that tracks the mouse, the pane keeps every other gesture: an ⌥-drag is its own selection, a stream as
     /// a drag in Terminal makes, not SwiftTerm's ⌥ block, which ⌘C and the menu's Copy copy; a ⌘-click, a ⌃-drag (tmux's
     /// new pane), a right click (the pane's menu) and a middle click. None of them sends anything. A plain click then

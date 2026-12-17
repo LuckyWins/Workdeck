@@ -201,6 +201,9 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     private var leftPress: NSEvent?
     /// The left button is down in a gesture that goes to the chat (`chatTakes(_:)`): its drag and release go there too.
     private var chatGesture = false
+    /// Right and middle buttons pressed during the chat's gesture (`button(of:)`): ignored, with their drags and their
+    /// releases, whenever those come, so the chat's drag goes on with reporting on and its release reaches the chat.
+    private var ignoredButtons: Set<Int> = []
 
     init() {
         let events = ClientEvents()
@@ -286,6 +289,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         heldButtons = []
         leftPress = nil
         chatGesture = false
+        ignoredButtons = []
         if !allowMouseReporting {
             allowMouseReporting = true
         }
@@ -319,7 +323,8 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     // the whole conversation, which scrolls past the edges and copies on release) gets a plain left press, its drag and
     // its release as SwiftTerm reports them (`chatTakes(_:)`). Everything else is the pane's own: an ⌥-drag there, and
     // any drag elsewhere, selects in the pane, copied with ⌘C; a right click opens the pane's menu; neither a right nor a
-    // middle click reaches tmux, whose pane menu could kill or respawn the chat's pane. tmux hears no press, drag,
+    // middle click reaches tmux, whose pane menu could kill or respawn the chat's pane; during the chat's drag both are
+    // ignored (`ignoredButtons`), so the drag and its release still reach the chat. tmux hears no press, drag,
     // release or wheel while one of the pane's buttons is held. The wheel still goes to tmux, which scrolls the chat's
     // history: SwiftTerm reads `allowMouseReporting` on every event, and it is back on once every button is up; during
     // the chat's drag it goes to the chat as SwiftTerm reports it (its `scrollWheel` is public, not open). In a chat that
@@ -365,7 +370,9 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     }
 
     /// Never SwiftTerm's, which would send the press to tmux: the pane's menu, whose tracking takes the release.
+    /// During the chat's drag, nothing: the menu's tracking would take the left release.
     override func rightMouseDown(with event: NSEvent) {
+        guard !ignoresDuringChatGesture(event) else { return }
         press(event)
         if let menu = menu(for: event) {
             presentMenu(menu, event, self)
@@ -373,16 +380,29 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         release(event)
     }
 
+    override func rightMouseDragged(with event: NSEvent) {
+        guard !ignoredButtons.contains(Self.button(of: event)) else { return }
+        super.rightMouseDragged(with: event)
+    }
+
     override func rightMouseUp(with event: NSEvent) {
+        guard ignoredButtons.remove(Self.button(of: event)) == nil else { return }
         release(event)
     }
 
     override func otherMouseDown(with event: NSEvent) {
+        guard !ignoresDuringChatGesture(event) else { return }
         press(event)
         super.otherMouseDown(with: event)
     }
 
+    override func otherMouseDragged(with event: NSEvent) {
+        guard !ignoredButtons.contains(Self.button(of: event)) else { return }
+        super.otherMouseDragged(with: event)
+    }
+
     override func otherMouseUp(with event: NSEvent) {
+        guard ignoredButtons.remove(Self.button(of: event)) == nil else { return }
         super.otherMouseUp(with: event)
         release(event)
     }
@@ -513,11 +533,19 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         super.mouseUp(with: release)
     }
 
-    /// 0 left, 1 right, 2 and up the others, by the event's type, so a press and its release always match.
+    /// A right or middle press during the chat's drag: ignored, with the rest of its button's gesture
+    /// (`ignoredButtons`), so it turns no reporting off and opens no menu.
+    private func ignoresDuringChatGesture(_ event: NSEvent) -> Bool {
+        guard chatGesture else { return false }
+        ignoredButtons.insert(Self.button(of: event))
+        return true
+    }
+
+    /// 0 left, 1 right, 2 and up the others, by the event's type, so a press, its drags and its release always match.
     private static func button(of event: NSEvent) -> Int {
         switch event.type {
-        case .leftMouseDown, .leftMouseUp: 0
-        case .rightMouseDown, .rightMouseUp: 1
+        case .leftMouseDown, .leftMouseDragged, .leftMouseUp: 0
+        case .rightMouseDown, .rightMouseDragged, .rightMouseUp: 1
         default: max(2, event.buttonNumber)
         }
     }
