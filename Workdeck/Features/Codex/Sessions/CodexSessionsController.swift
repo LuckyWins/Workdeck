@@ -148,8 +148,10 @@ final class CodexSessionsController {
         open(session)
     }
 
-    func activateProject(named name: String) {
-        guard let session = store.sessions.first(where: { $0.projectName == name }) else { return }
+    /// A session alert opens its own chat while it is listed, else the project's first.
+    func activateProject(named name: String, sessionID: String?) {
+        let sessions = store.sessions
+        guard let session = sessionID.flatMap({ id in sessions.first { $0.id == id } }) ?? sessions.first(where: { $0.projectName == name }) else { return }
         open(session)
     }
 
@@ -222,6 +224,21 @@ final class CodexSessionsController {
         return SettingsReview(kind: .hooks, action: action, changes: changes)
     }
 
+    /// Session alerts go out with their chat's title; alerts with every title cached go at once, else they wait
+    /// together for the missing ones (`SessionTitles.alertWait`).
+    private func send(_ alerts: [LimitsAlert], sessions: [ClaudeSession]) {
+        if let ready = titles.named(alerts, sessions: sessions, showsAccounts: false) {
+            onAlerts?(ready)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let named = await titles.namedWaiting(alerts, sessions: sessions, showsAccounts: false)
+            onAlerts?(named)
+            onChange?()
+        }
+    }
+
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         updateListedSessions()
@@ -243,7 +260,7 @@ final class CodexSessionsController {
             WorkdeckLog.alerts.notice("Codex \(note, privacy: .public)")
         }
         if isEnabled(), !outcome.alerts.isEmpty {
-            onAlerts?(outcome.alerts)
+            send(outcome.alerts, sessions: current)
         }
         onChange?()
     }

@@ -55,7 +55,7 @@ struct ClaudeSessionsTmuxTests {
     @Test func anAlertsProjectTakesTheSamePath() async {
         tmux.names = ["s1": "workdeck-s1"]
         let controller = makeController(tmux: tmux)
-        controller.activateProject(named: "Workdeck")
+        controller.activateProject(named: "Workdeck", sessionID: nil)
         await controller.openTask?.value
         #expect(tmux.attached == ["workdeck-s1"])
         #expect(activator.activated.isEmpty)
@@ -75,7 +75,7 @@ struct ClaudeSessionsTmuxTests {
         controller.activateSession(id: "s1")
         await Task.yield()
         controller.activateSession(id: "s1")
-        controller.activateProject(named: "Workdeck")
+        controller.activateProject(named: "Workdeck", sessionID: nil)
         gate.continuation.yield()
         await controller.openTask?.value
         #expect(tmux.attached == ["workdeck-s1"])

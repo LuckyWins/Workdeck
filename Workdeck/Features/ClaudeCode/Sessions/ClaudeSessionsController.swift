@@ -381,9 +381,10 @@ final class ClaudeSessionsController {
         open(session)
     }
 
-    /// Session alerts know only the project; sessions in one project share its window.
-    func activateProject(named name: String) {
-        guard let session = store.sessions.first(where: { $0.projectName == name }) else { return }
+    /// A session alert opens its own chat while it is listed, else the project's first.
+    func activateProject(named name: String, sessionID: String?) {
+        let sessions = store.sessions
+        guard let session = sessionID.flatMap({ id in sessions.first { $0.id == id } }) ?? sessions.first(where: { $0.projectName == name }) else { return }
         open(session)
     }
 
@@ -413,6 +414,22 @@ final class ClaudeSessionsController {
         }
     }
 
+    /// Session alerts go out with their chat's title and account; alerts with every title cached go at once, else
+    /// they wait together for the missing ones (`SessionTitles.alertWait`).
+    private func send(_ alerts: [LimitsAlert], sessions: [ClaudeSession]) {
+        let showsAccounts = showsAccounts
+        if let ready = titles.named(alerts, sessions: sessions, showsAccounts: showsAccounts) {
+            onAlerts?(ready)
+            return
+        }
+        Task { [weak self] in
+            guard let self else { return }
+            let named = await titles.namedWaiting(alerts, sessions: sessions, showsAccounts: showsAccounts)
+            onAlerts?(named)
+            onChange?()
+        }
+    }
+
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         titles.update(listedSessions)
@@ -434,7 +451,7 @@ final class ClaudeSessionsController {
             WorkdeckLog.alerts.notice("\(note, privacy: .public)\(self.settings.isEnabled ? "" : " (indicator off, nothing shown)", privacy: .public)")
         }
         if settings.isEnabled, !outcome.alerts.isEmpty {
-            onAlerts?(outcome.alerts)
+            send(outcome.alerts, sessions: current)
         }
         onChange?()
     }

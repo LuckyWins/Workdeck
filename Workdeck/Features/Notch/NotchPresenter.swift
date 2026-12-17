@@ -15,8 +15,8 @@ protocol LimitsPresenting: AnyObject {
     func setRefreshAction(_ action: @escaping () -> Void)
     /// What clicking a session in the expanded notch does.
     func setSessionAction(_ action: @escaping (String) -> Void)
-    /// What clicking a session alert does, by project name.
-    func setProjectAction(_ action: @escaping (String, AgentKind) -> Void)
+    /// What clicking a session alert does, by project name and the alert's session ID.
+    func setProjectAction(_ action: @escaping (String, String?, AgentKind) -> Void)
     /// What clicking a limit alert does, by account label: open the Chats window (spec §4.4).
     func setChatsAction(_ action: @escaping (String) -> Void)
     func setReleaseNotesAction(_ action: @escaping (String) -> Void)
@@ -477,7 +477,7 @@ final class NotchPresenter: LimitsPresenting {
         model.onActivateSession = action
     }
 
-    func setProjectAction(_ action: @escaping (String, AgentKind) -> Void) {
+    func setProjectAction(_ action: @escaping (String, String?, AgentKind) -> Void) {
         model.onActivateProject = action
     }
 

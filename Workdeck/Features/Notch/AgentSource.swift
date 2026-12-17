@@ -98,8 +98,8 @@ protocol AgentSource: AnyObject {
     var recapSample: AgentRecapSample { get }
     /// A session row was clicked; a source that does not know the ID ignores it.
     func activateSession(id: String)
-    /// A session alert was clicked; it knows only the project's name.
-    func activateProject(named name: String)
+    /// A session alert was clicked: the session with that ID while it is listed, else the project's first.
+    func activateProject(named name: String, sessionID: String?)
     /// The refresh button in the expanded notch.
     func refreshNow()
     /// A limit alert was clicked, by account label.

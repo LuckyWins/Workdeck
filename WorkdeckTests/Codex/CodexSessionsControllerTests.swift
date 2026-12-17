@@ -66,7 +66,7 @@ struct CodexSessionsControllerTests {
         #expect(controller.listedSessions.first?.agent == .codex)
     }
 
-    @Test func aPermissionRequestRaisesNeedsYou() {
+    @Test func aPermissionRequestRaisesNeedsYou() async {
         hooks.status = .connected
         notch.notifyWhenNeedsYou = true
         working("c1", project: "docs")
@@ -76,7 +76,8 @@ struct CodexSessionsControllerTests {
         controller.start()
         writeSessionEvent(hookEvent(.permissionRequest, at: 2, session: "c1"), to: directory)
         controller.store.reload()
-        #expect(alerts.value == [.sessionNeedsYou(project: "docs", agent: .codex)])
+        for _ in 0..<200 where alerts.value.isEmpty { try? await Task.sleep(for: .milliseconds(25)) }
+        #expect(alerts.value == [.sessionNeedsYou(project: "docs", agent: .codex, sessionID: "c1")])
     }
 
     @Test func clicksActivateOnlyItsOwnSessions() {
@@ -85,7 +86,7 @@ struct CodexSessionsControllerTests {
         let controller = makeController()
         controller.start()
         controller.activateSession(id: "c1")
-        controller.activateProject(named: "elsewhere")
+        controller.activateProject(named: "elsewhere", sessionID: nil)
         #expect(activator.activated == ["c1"])
     }
 
@@ -101,7 +102,7 @@ struct CodexSessionsControllerTests {
         #expect(tmux.refreshes == 1)
         #expect(tmux.attached == ["workdeck-c1"])
         #expect(activator.activated.isEmpty)
-        controller.activateProject(named: "docs")
+        controller.activateProject(named: "docs", sessionID: nil)
         await controller.openTask?.value
         #expect(tmux.attached == ["workdeck-c1", "workdeck-c1"])
         #expect(activator.activated.isEmpty)

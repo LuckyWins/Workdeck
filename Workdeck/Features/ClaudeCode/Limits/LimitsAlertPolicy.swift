@@ -1,12 +1,15 @@
 import Foundation
 
-nonisolated enum LimitsAlert: Equatable, Sendable {
+/// A session alert's `title` is display-only: the descriptions and the mirror leave it out.
+nonisolated enum LimitsAlert: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// `account` is the block's label ("main", "personal", "codex"); `nil` means Claude's main account.
     case threshold(UsageWindow, threshold: Int, account: String? = nil, agent: AgentKind = .claudeCode)
     /// Every window of one account that reset at the same check, in `UsageWindowKind.allCases` order.
     case reset([UsageWindowKind], account: String? = nil, agent: AgentKind = .claudeCode)
-    case sessionFinished(project: String, worked: TimeInterval, agent: AgentKind = .claudeCode)
-    case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode)
+    /// `sessionID` lets a click open that very chat; `title` is the chat's name when the alert fired.
+    case sessionFinished(project: String, worked: TimeInterval, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil)
+    /// `account` is the session's account label, set only while the rows show accounts.
+    case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, account: String? = nil)
     /// A newer Workdeck was found; about the app, not an agent (in-app updates spec §2.3).
     case updateAvailable(version: String)
 }
@@ -34,13 +37,45 @@ nonisolated extension LimitsAlert {
     /// routes it by agent (`isUpdate`).
     var agent: AgentKind {
         switch self {
-        case let .threshold(_, _, _, agent), let .reset(_, _, agent), let .sessionFinished(_, _, agent), let .sessionNeedsYou(_, agent): agent
+        case let .threshold(_, _, _, agent), let .reset(_, _, agent), let .sessionFinished(_, _, agent, _, _), let .sessionNeedsYou(_, agent, _, _, _): agent
         case .updateAvailable: .claudeCode
         }
     }
 
     var isUpdate: Bool {
         if case .updateAvailable = self { true } else { false }
+    }
+
+    /// The session ID a session alert opens.
+    var sessionID: String? {
+        switch self {
+        case let .sessionFinished(_, _, _, id, _), let .sessionNeedsYou(_, _, id, _, _): id
+        case .threshold, .reset, .updateAvailable: nil
+        }
+    }
+
+    /// A session alert with its chat's title and, for one that needs you, its account; other alerts are unchanged.
+    func named(title: String?, account: String? = nil) -> LimitsAlert {
+        switch self {
+        case let .sessionFinished(project, worked, agent, id, _): .sessionFinished(project: project, worked: worked, agent: agent, sessionID: id, title: title)
+        case let .sessionNeedsYou(project, agent, id, _, _): .sessionNeedsYou(project: project, agent: agent, sessionID: id, title: title, account: account)
+        case .threshold, .reset, .updateAvailable: self
+        }
+    }
+
+    /// Without the title.
+    var description: String {
+        switch self {
+        case let .sessionFinished(project, worked, agent, id, _): "sessionFinished(\(project), \(worked), \(agent.rawValue), \(id ?? "-"))"
+        case let .sessionNeedsYou(project, agent, id, _, account): "sessionNeedsYou(\(project), \(agent.rawValue), \(id ?? "-"), \(account ?? "-"))"
+        case let .threshold(window, threshold, account, agent): "threshold(\(window), \(threshold), \(account ?? "-"), \(agent.rawValue))"
+        case let .reset(kinds, account, agent): "reset(\(kinds), \(account ?? "-"), \(agent.rawValue))"
+        case let .updateAvailable(version): "updateAvailable(\(version))"
+        }
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: ["alert": description], displayStyle: .enum)
     }
 }
 

@@ -112,9 +112,9 @@ final class NotchComposer {
         presenter.setSessionAction { [weak self] id in
             self?.sources.forEach { $0.activateSession(id: id) }
         }
-        presenter.setProjectAction { [weak self] name, agent in
+        presenter.setProjectAction { [weak self] name, sessionID, agent in
             // A session alert opens a window of its own agent only (Codex spec §3.1).
-            self?.sources.filter { $0.agent == agent }.forEach { $0.activateProject(named: name) }
+            self?.sources.filter { $0.agent == agent }.forEach { $0.activateProject(named: name, sessionID: sessionID) }
         }
         presenter.setRefreshAction { [weak self] in
             self?.sources.forEach { $0.refreshNow() }

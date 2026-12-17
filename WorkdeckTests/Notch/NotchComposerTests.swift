@@ -7,6 +7,7 @@ final class FakeAgentSource: AgentSource {
     var notchPart: AgentNotchPart
     private(set) var activated: [String] = []
     private(set) var projects: [String] = []
+    private(set) var projectSessionIDs: [String?] = []
     private(set) var refreshes = 0
 
     var recapSample: AgentRecapSample
@@ -21,7 +22,7 @@ final class FakeAgentSource: AgentSource {
     }
 
     func activateSession(id: String) { activated.append(id) }
-    func activateProject(named name: String) { projects.append(name) }
+    func activateProject(named name: String, sessionID: String?) { projects.append(name); projectSessionIDs.append(sessionID) }
     func refreshNow() { refreshes += 1 }
 }
 
@@ -489,9 +490,19 @@ struct NotchComposerTests {
         let claude = add(part(.claudeCode), to: composer)
         let codex = add(part(.codex, account: "codex"), to: composer)
         composer.start()
-        presenter.projectAction?("Workdeck", .codex)
+        presenter.projectAction?("Workdeck", nil, .codex)
         #expect(claude.projects.isEmpty)
         #expect(codex.projects == ["Workdeck"])
+    }
+
+    @Test func anAlertOpensItsOwnChat() {
+        let composer = makeComposer()
+        let claude = add(part(.claudeCode), to: composer)
+        composer.start()
+        presenter.projectAction?("Workdeck", "b", .claudeCode)
+        presenter.projectAction?("Workdeck", "gone", .claudeCode)
+        #expect(claude.projects == ["Workdeck", "Workdeck"])
+        #expect(claude.projectSessionIDs == ["b", "gone"])
     }
 
     @Test func theDemoMarksAgentsByWhatItShows() throws {

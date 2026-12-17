@@ -40,7 +40,7 @@ final class LimitsNotchModel {
     var weekStats: WeeklyRecapSummary?
     @ObservationIgnored var onRefresh: (() -> Void)?
     @ObservationIgnored var onActivateSession: ((String) -> Void)?
-    @ObservationIgnored var onActivateProject: ((String, AgentKind) -> Void)?
+    @ObservationIgnored var onActivateProject: ((String, String?, AgentKind) -> Void)?
     @ObservationIgnored var onOpenChats: ((String) -> Void)?
     /// Opens the Release Notes window on a version (in-app updates spec §2.3).
     @ObservationIgnored var onOpenReleaseNotes: ((String) -> Void)?
@@ -275,6 +275,21 @@ struct LimitsExpandedView: View {
         return model.state.showsAgentMarks && !alert.isUpdate ? alert.agent.marked(line, size: 12) : Text(line)
     }
 
+    /// The title cut at its end, then ` · rest` which is never cut.
+    @ViewBuilder
+    private func detailLine(_ detail: (title: String?, rest: String)) -> some View {
+        if let title = detail.title {
+            HStack(spacing: 0) {
+                Text(title).lineLimit(1).truncationMode(.tail)
+                if !detail.rest.isEmpty {
+                    Text(" · \(detail.rest)").lineLimit(1).fixedSize()
+                }
+            }
+        } else {
+            Text(detail.rest)
+        }
+    }
+
     private func alertView(_ alert: LimitsAlert) -> some View {
         openable(alert, id: "single") {
             VStack(alignment: .leading, spacing: 2) {
@@ -287,7 +302,11 @@ struct LimitsExpandedView: View {
                         Text(hint)
                     }
                 }
-                if let subtitle = LimitsText.alertSubtitle(alert, now: model.state.now) {
+                if let detail = LimitsText.alertDetail(alert, now: model.state.now) {
+                    detailLine(detail)
+                        .padding(.leading, 24)
+                        .foregroundStyle(Terminal.dim)
+                } else if let subtitle = LimitsText.alertSubtitle(alert, now: model.state.now) {
                     Text(subtitle)
                         .padding(.leading, 24)
                         .foregroundStyle(Terminal.dim)
@@ -329,7 +348,7 @@ struct LimitsExpandedView: View {
 
     private func clickTarget(_ alert: LimitsAlert) -> (action: () -> Void, help: String, hint: String)? {
         if let project = LimitsText.alertProject(alert) {
-            return ({ model.onActivateProject?(project, alert.agent) }, "Open \(project)", "↗ open")
+            return ({ model.onActivateProject?(project, alert.sessionID, alert.agent) }, "Open \(project)", "↗ open")
         }
         if LimitsText.opensChats(alert), let account = LimitsText.alertAccount(alert), let open = model.onOpenChats {
             return ({ open(account) }, "Open Chats", "↗ chats")

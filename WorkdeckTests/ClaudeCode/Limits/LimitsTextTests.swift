@@ -121,6 +121,47 @@ struct LimitsTextTests {
         #expect(LimitsText.alertSymbol(.threshold(window(.fiveHour, 80), threshold: 80)) == "!")
     }
 
+    @Test func aFinishedAlertsDetailIsItsTitleAndTime() {
+        let named = LimitsAlert.sessionFinished(project: "orbit-app", worked: 780, sessionID: "s", title: "Fix flash")
+        let detail = LimitsText.alertDetail(named, now: fixedNow)
+        #expect(detail?.title == "Fix flash")
+        #expect(detail?.rest == "13m")
+        let plain = LimitsText.alertDetail(.sessionFinished(project: "orbit-app", worked: 780, sessionID: "s"), now: fixedNow)
+        #expect(plain?.title == nil)
+        #expect(plain?.rest == "worked 13m")
+        #expect(LimitsText.alertDetail(.reset([.fiveHour]), now: fixedNow) == nil)
+    }
+
+    @Test func aNeedsYouAlertsDetailNamesTheAccountWhenShown() {
+        let shown = LimitsText.alertDetail(.sessionNeedsYou(project: "p", sessionID: "s", title: "Add last_seen", account: "personal"), now: fixedNow)
+        #expect(shown?.title == "Add last_seen")
+        #expect(shown?.rest == "personal")
+        let hidden = LimitsText.alertDetail(.sessionNeedsYou(project: "p", sessionID: "s", title: "Add last_seen"), now: fixedNow)
+        #expect(hidden?.title == "Add last_seen")
+        #expect(hidden?.rest == "")
+        let plain = LimitsText.alertDetail(.sessionNeedsYou(project: "p", sessionID: "s"), now: fixedNow)
+        #expect(plain?.title == nil)
+        #expect(plain?.rest == "permission prompt")
+    }
+
+    @Test func theHeadlineStaysTheProjects() {
+        #expect(LimitsText.alertTitle(.sessionFinished(project: "orbit-app", worked: 780, sessionID: "s", title: "Fix flash")) == "orbit-app finished")
+        #expect(LimitsText.alertTitle(.sessionNeedsYou(project: "api-server", sessionID: "s", title: "Add")) == "api-server needs you")
+    }
+
+    @Test func aBatchLineNamesTheChat() {
+        #expect(LimitsText.batchLine(.sessionFinished(project: "orbit-app", worked: 780, title: "Fix flash"), now: fixedNow) == "orbit-app  Fix flash")
+        #expect(LimitsText.batchLine(.sessionFinished(project: "orbit-app", worked: 780), now: fixedNow) == "orbit-app  worked 13m")
+        #expect(LimitsText.batchLine(.sessionNeedsYou(project: "api", title: "Add"), now: fixedNow) == "api  Add")
+    }
+
+    @Test func aSessionAlertsTitleStaysOutOfItsDescriptions() {
+        let alert = LimitsAlert.sessionNeedsYou(project: "p", sessionID: "s", title: "Secret plan", account: "personal")
+        #expect(!String(describing: alert).contains("Secret"))
+        #expect(!String(reflecting: alert).contains("Secret"))
+        #expect(!"\(Mirror(reflecting: alert).children.map { "\($0.value)" })".contains("Secret"))
+    }
+
     @Test func alertBatchTexts() {
         let finishedA = LimitsAlert.sessionFinished(project: "vitastir", worked: 3 * 60 + 19)
         let finishedB = LimitsAlert.sessionFinished(project: "Workdeck", worked: 2 * 60 + 55)

@@ -363,9 +363,9 @@ extension ClaudeCodeController: AgentSource {
         sessions.activateSession(id: id)
     }
 
-    func activateProject(named name: String) {
+    func activateProject(named name: String, sessionID: String?) {
         guard !isDemoActive else { return }
-        sessions.activateProject(named: name)
+        sessions.activateProject(named: name, sessionID: sessionID)
     }
 
     func refreshNow() {

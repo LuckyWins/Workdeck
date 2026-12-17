@@ -919,8 +919,8 @@ struct NotchPresenterTests {
     @Test func projectActionReachesTheNotchViews() {
         let (presenter, _) = makePresenter()
         var opened: [String] = []
-        presenter.setProjectAction { name, _ in opened.append(name) }
-        presenter.model.onActivateProject?("vitastir", .claudeCode)
+        presenter.setProjectAction { name, _, _ in opened.append(name) }
+        presenter.model.onActivateProject?("vitastir", nil, .claudeCode)
         #expect(opened == ["vitastir"])
     }
 

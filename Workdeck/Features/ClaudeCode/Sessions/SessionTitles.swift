@@ -114,3 +114,40 @@ final class SessionTitles: CustomStringConvertible, CustomReflectable {
         }
     }
 }
+
+extension SessionTitles {
+    /// The alerts with their cached titles and accounts, or `nil` when a session alert's title is not cached yet.
+    func named(_ alerts: [LimitsAlert], sessions: [ClaudeSession], showsAccounts: Bool) -> [LimitsAlert]? {
+        var result: [LimitsAlert] = []
+        for alert in alerts {
+            guard let id = alert.sessionID else {
+                result.append(alert)
+                continue
+            }
+            guard let title = titles[id] else { return nil }
+            result.append(alert.named(title: title, account: Self.account(of: alert, in: sessions, showsAccounts: showsAccounts)))
+        }
+        return result
+    }
+
+    /// Like `named`, waiting together for every missing title, at most `alertWait`; an alert still without one goes
+    /// without.
+    func namedWaiting(_ alerts: [LimitsAlert], sessions: [ClaudeSession], showsAccounts: Bool) async -> [LimitsAlert] {
+        let missing = Set(alerts.compactMap(\.sessionID).filter { titles[$0] == nil })
+        let waiting = sessions.filter { missing.contains($0.id) }
+        await withTaskGroup(of: Void.self) { group in
+            for session in waiting {
+                group.addTask { _ = await self.title(waitingFor: session) }
+            }
+        }
+        return alerts.map { alert in
+            guard let id = alert.sessionID else { return alert }
+            return alert.named(title: titles[id], account: Self.account(of: alert, in: sessions, showsAccounts: showsAccounts))
+        }
+    }
+
+    private static func account(of alert: LimitsAlert, in sessions: [ClaudeSession], showsAccounts: Bool) -> String? {
+        guard showsAccounts, case .sessionNeedsYou = alert, let id = alert.sessionID else { return nil }
+        return sessions.first { $0.id == id }.map { $0.instance ?? ClaudeInstance.mainName }
+    }
+}

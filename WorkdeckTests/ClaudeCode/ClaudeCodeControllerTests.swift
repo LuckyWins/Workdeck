@@ -82,8 +82,8 @@ final class FakePresenter: LimitsPresenting {
         sessionAction = action
     }
 
-    private(set) var projectAction: ((String, AgentKind) -> Void)?
-    func setProjectAction(_ action: @escaping (String, AgentKind) -> Void) {
+    private(set) var projectAction: ((String, String?, AgentKind) -> Void)?
+    func setProjectAction(_ action: @escaping (String, String?, AgentKind) -> Void) {
         projectAction = action
     }
 
@@ -315,7 +315,7 @@ struct ClaudeCodeControllerTests {
         let (controller, _) = makeController()
         controller.start()
         presenter.sessionAction?("someone-else")
-        presenter.projectAction?("someone-else", .claudeCode)
+        presenter.projectAction?("someone-else", nil, .claudeCode)
         #expect(activator.activated.isEmpty)
     }
 
@@ -944,7 +944,11 @@ struct ClaudeCodeControllerTests {
         #expect(!sleepPreventer.isPreventing)
     }
 
-    @Test func announcesALongTurnFinishing() {
+    private func settleAlerts(_ condition: () -> Bool) async {
+        for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(25)) }
+    }
+
+    @Test func announcesALongTurnFinishing() async {
         hooksConnector.status = .connected
         settings.isEnabled = true
         settings.notifyWhenFinished = true
@@ -955,7 +959,9 @@ struct ClaudeCodeControllerTests {
         controller.start()
         writeSessionEvent(hookEvent(.stop, at: 600, session: "s1"), to: sessionsDirectory)
         controller.sessions.store.reload()
-        #expect(presenter.alerts == [.sessionFinished(project: "Workdeck", worked: 595)])
+        // Without a cached title the alert waits for the read, then goes out untitled.
+        await settleAlerts { !presenter.alerts.isEmpty }
+        #expect(presenter.alerts == [.sessionFinished(project: "Workdeck", worked: 595, sessionID: "s1")])
     }
 
     @Test func anAlertShowsAHiddenWithSessionsNotchThenItHidesAgain() throws {
@@ -997,7 +1003,7 @@ struct ClaudeCodeControllerTests {
         #expect(controller.state.display == .hidden)
     }
 
-    @Test func aSessionAlertFlashesWithTheNotchShown() {
+    @Test func aSessionAlertFlashesWithTheNotchShown() async {
         connector.status = .connected
         hooksConnector.status = .connected
         settings.isEnabled = true
@@ -1010,7 +1016,8 @@ struct ClaudeCodeControllerTests {
         controller.start()
         writeSessionEvent(hookEvent(.stop, at: 600, session: "s1"), to: sessionsDirectory)
         controller.sessions.store.reload()
-        #expect(presenter.flashes.last == [.sessionFinished(project: "Workdeck", worked: 595)])
+        await settleAlerts { presenter.flashes.last?.contains { $0.sessionID == "s1" } == true }
+        #expect(presenter.flashes.last == [.sessionFinished(project: "Workdeck", worked: 595, sessionID: "s1")])
         #expect(presenter.shown.last?.display != .hidden)
     }
 
@@ -1089,8 +1096,24 @@ struct ClaudeCodeControllerTests {
         }
         let (controller, _) = makeController()
         controller.start()
-        presenter.projectAction?("Workdeck", .claudeCode)
+        presenter.projectAction?("Workdeck", nil, .claudeCode)
         #expect(activator.activated == ["newer"])
+    }
+
+    @Test func aSessionAlertOpensItsOwnChatWhileListed() {
+        hooksConnector.status = .connected
+        for (id, pid) in [("a", Int32(43)), ("b", Int32(44))] {
+            writeSessionEvent(hookEvent(.sessionStart, at: 0, session: id) { $0.pid = pid; $0.cwd = "/p/Workdeck"; $0.hostBundleID = "com.microsoft.VSCode" }, to: sessionsDirectory)
+            writeSessionEvent(hookEvent(.userPromptSubmit, at: 1, session: id), to: sessionsDirectory)
+            liveness.startTimes[pid] = fixedNow.addingTimeInterval(-60)
+        }
+        let (controller, _) = makeController()
+        controller.start()
+        presenter.projectAction?("Workdeck", "b", .claudeCode)
+        #expect(activator.activated == ["b"])
+        presenter.projectAction?("Workdeck", "gone", .claudeCode)
+        #expect(activator.activated.count == 2)
+        #expect(activator.activated.last != "gone")
     }
 
     @Test func clickingASessionAlertOpensItsProject() {
@@ -1098,8 +1121,8 @@ struct ClaudeCodeControllerTests {
         addLiveSession()
         let (controller, _) = makeController()
         controller.start()
-        presenter.projectAction?("Workdeck", .claudeCode)
-        presenter.projectAction?("unknown", .claudeCode)
+        presenter.projectAction?("Workdeck", nil, .claudeCode)
+        presenter.projectAction?("unknown", nil, .claudeCode)
         #expect(activator.activated == ["s1"])
     }
 

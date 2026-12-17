@@ -144,8 +144,8 @@ final class CodexController: AgentSource {
         sessions.activateSession(id: id)
     }
 
-    func activateProject(named name: String) {
-        sessions.activateProject(named: name)
+    func activateProject(named name: String, sessionID: String?) {
+        sessions.activateProject(named: name, sessionID: sessionID)
     }
 
     func refreshNow() {
