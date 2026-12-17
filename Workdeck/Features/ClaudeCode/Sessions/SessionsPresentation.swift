@@ -60,7 +60,7 @@ nonisolated struct AgentRow: Equatable, Sendable, Identifiable {
     }
 }
 
-nonisolated struct SessionRow: Equatable, Sendable, Identifiable {
+nonisolated struct SessionRow: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomReflectable {
     var id: String
     var projectName: String
     /// The extra account the session runs on, shown when several instances are connected.
@@ -82,6 +82,27 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable {
     var agent: AgentKind = .claudeCode
     /// The chat's title, once read.
     var title: String?
+
+    /// Titles are display-only: the description and the mirror leave the title out.
+    var description: String { "SessionRow(\(id), \(agent.rawValue), \(status))" }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [
+            "id": id,
+            "projectName": projectName,
+            "account": account as Any,
+            "status": status,
+            "since": since,
+            "action": action as Any,
+            "agents": agents,
+            "hiddenAgentCount": hiddenAgentCount,
+            "actionLines": actionLines as Any,
+            "isFocused": isFocused,
+            "steps": steps,
+            "turn": turn as Any,
+            "agent": agent,
+        ], displayStyle: .struct)
+    }
 }
 
 /// Everything the notch needs to draw the sessions part.

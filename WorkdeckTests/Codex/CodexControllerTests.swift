@@ -10,12 +10,12 @@ struct CodexControllerTests {
     let sessionsDirectory = makeTemporaryDirectory()
     let sessionsHooks = FakeHooksConnector()
 
-    private func makeSessions(_ notch: NotchSettings) -> CodexSessionsController {
+    private func makeSessions(_ notch: NotchSettings, home: URL = testTitleHome) -> CodexSessionsController {
         CodexSessionsController(
             store: ClaudeSessionStore(directory: sessionsDirectory, liveness: FakeLiveness(), agent: .codex, oneSessionPerProcess: false) { fixedNow.addingTimeInterval(2) },
             hooksConnector: sessionsHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(),
             notch: notch, frontmostBundleID: { nil },
-            home: testTitleHome
+            home: home
         )
     }
 

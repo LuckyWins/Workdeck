@@ -94,19 +94,97 @@ struct SessionTitlesTests {
     }
 
     @Test func anAlertWaitsForTheReadAtMostHalfASecond() async {
+        let gate = DispatchSemaphore(value: 0)
         let slow = SessionTitles(clock: { fixedNow }, read: { _ in
-            Thread.sleep(forTimeInterval: 2)
+            _ = gate.wait(timeout: .now() + 3)
             return "Late"
         })
         let started = ContinuousClock.now
         let title = await slow.title(waitingFor: session())
         let elapsed = ContinuousClock.now - started
+        gate.signal()
         #expect(title == nil)
         #expect(elapsed < .seconds(1.5))
         #expect(elapsed >= .milliseconds(400))
+    }
 
+    @Test func aQuickReadWakesTheAlertAtOnce() async {
         source.set("Now", for: "s")
-        let quick = makeTitles()
-        #expect(await quick.title(waitingFor: session()) == "Now")
+        let titles = makeTitles()
+        let started = ContinuousClock.now
+        let title = await titles.title(waitingFor: session(), upTo: .seconds(5))
+        #expect(title == "Now")
+        #expect(ContinuousClock.now - started < .seconds(1))
+    }
+
+    @Test func twoAlertsWaitingTogetherBothGetTheTitle() async {
+        source.set("Now", for: "s")
+        let titles = makeTitles()
+        async let first = titles.title(waitingFor: session(), upTo: .seconds(5))
+        async let second = titles.title(waitingFor: session(), upTo: .seconds(5))
+        #expect(await first == "Now")
+        #expect(await second == "Now")
+        #expect(source.calls == 1)
+    }
+
+    @Test func aLateResultAfterTheSessionLeftDoesNotBringTheTitleBack() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let titles = SessionTitles(clock: { fixedNow }, read: { _ in
+            _ = gate.wait(timeout: .now() + 3)
+            return "Late"
+        })
+        titles.update([session()])
+        titles.update([])
+        gate.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(titles.titles.isEmpty)
+    }
+
+    @Test func aReadThatFinishesAfterTheSessionReturnedIsIgnored() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let calls = Mutex(0)
+        let titles = SessionTitles(clock: { fixedNow }, read: { _ in
+            let call = calls.withLock { $0 += 1; return $0 }
+            if call == 1 {
+                _ = gate.wait(timeout: .now() + 3)
+                return "First"
+            }
+            return "Second"
+        })
+        titles.update([session()])
+        titles.update([])
+        titles.update([session()])
+        await titles.settle()
+        #expect(titles.titles["s"] == "Second")
+        gate.signal()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(titles.titles["s"] == "Second")
+        titles.update([session()])
+        #expect(calls.withLock { $0 } == 2)
+    }
+
+    @Test func titlesStayOutOfDescriptionsAndMirrors() async {
+        let title = "Secret chat title"
+        source.set(title, for: "s")
+        let titles = makeTitles()
+        titles.update([session()])
+        await titles.settle()
+        #expect(titles.titles["s"] == title)
+        let state = SessionsPresentation.viewState(sessions: [session()], now: fixedNow, titles: titles.titles)
+        #expect(state.rows.first?.title == title)
+        var part = AgentNotchPart(
+            agent: .claudeCode, isEnabled: true, hasSource: true, showsLimits: false, accounts: [], compactIndex: 0, compactLabel: nil,
+            now: fixedNow, sessions: [session()], sessionsNow: fixedNow, showsAccounts: false, sessionsConnected: true, activeCount: 1
+        )
+        part.sessionTitles = titles.titles
+        let values: [Any] = [state.rows[0], state, part, titles]
+        for value in values {
+            var dumped = ""
+            dump(value, to: &dumped)
+            #expect(!String(describing: value).contains(title))
+            #expect(!String(reflecting: value).contains(title))
+            #expect(!dumped.contains(title))
+            #expect(!Mirror(reflecting: value).children.contains { String(describing: $0.value).contains(title) })
+        }
     }
 }

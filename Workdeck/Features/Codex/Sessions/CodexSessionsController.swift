@@ -205,6 +205,7 @@ final class CodexSessionsController {
 
     private func updateListedSessions() {
         listedSessions = isHooksConnected ? store.sessions : []
+        titles.update(listedSessions)
     }
 
     private func openReview(_ action: SettingsReviewAction) {
@@ -224,7 +225,6 @@ final class CodexSessionsController {
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         updateListedSessions()
-        titles.update(listedSessions)
         guard isHooksConnected else { return }
         let current = store.sessions
         defer { previousSessions = current }

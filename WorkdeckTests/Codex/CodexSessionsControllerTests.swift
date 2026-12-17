@@ -11,9 +11,9 @@ struct CodexSessionsControllerTests {
     let liveness = FakeLiveness()
     let notch = NotchSettings(defaults: makeTestDefaults())
 
-    private func makeController(tmux: (any WorkdeckTmuxing)? = nil) -> CodexSessionsController {
+    private func makeController(tmux: (any WorkdeckTmuxing)? = nil, home: URL = testTitleHome) -> CodexSessionsController {
         let store = ClaudeSessionStore(directory: directory, liveness: liveness, agent: .codex, oneSessionPerProcess: false) { fixedNow.addingTimeInterval(30) }
-        let controller = CodexSessionsController(store: store, hooksConnector: hooks, activator: activator, tmux: tmux, sleepPreventer: sleepPreventer, notch: notch, frontmostBundleID: { nil }, home: testTitleHome)
+        let controller = CodexSessionsController(store: store, hooksConnector: hooks, activator: activator, tmux: tmux, sleepPreventer: sleepPreventer, notch: notch, frontmostBundleID: { nil }, home: home)
         controller.isEnabled = { true }
         return controller
     }
@@ -21,6 +21,38 @@ struct CodexSessionsControllerTests {
     private func working(_ id: String, project: String) {
         writeSessionEvent(hookEvent(.sessionStart, at: 0, session: id) { $0.cwd = "/p/\(project)" }, to: directory)
         writeSessionEvent(hookEvent(.userPromptSubmit, at: 1, session: id), to: directory)
+    }
+
+    @Test func aListedChatsNameReachesTheRowsAndRedraws() async throws {
+        let home = makeTemporaryDirectory()
+        try FileManager.default.createDirectory(at: home.appending(path: ".codex"), withIntermediateDirectories: true)
+        try (#"{"id":"c1","thread_name":"Add tests"}"# + "\n").write(to: home.appending(path: ".codex/session_index.jsonl"), atomically: true, encoding: .utf8)
+        hooks.status = .connected
+        working("c1", project: "docs")
+        let controller = makeController(home: home)
+        var redraws = 0
+        controller.onChange = { redraws += 1 }
+        controller.start()
+        let before = redraws
+        await controller.titles.settle()
+        #expect(controller.titles.titles == ["c1": "Add tests"])
+        #expect(SessionsPresentation.viewState(sessions: controller.listedSessions, now: fixedNow, titles: controller.titles.titles).rows.first?.title == "Add tests")
+        #expect(redraws > before)
+    }
+
+    @Test func disconnectingDropsTheTitlesFromMemory() async throws {
+        let home = makeTemporaryDirectory()
+        try FileManager.default.createDirectory(at: home.appending(path: ".codex"), withIntermediateDirectories: true)
+        try (#"{"id":"c1","thread_name":"Add tests"}"# + "\n").write(to: home.appending(path: ".codex/session_index.jsonl"), atomically: true, encoding: .utf8)
+        hooks.status = .connected
+        working("c1", project: "docs")
+        let controller = makeController(home: home)
+        controller.start()
+        await controller.titles.settle()
+        #expect(!controller.titles.titles.isEmpty)
+        hooks.status = .notConnected
+        controller.start()
+        #expect(controller.titles.titles.isEmpty)
     }
 
     @Test func listsCodexSessionsOnceConnected() {

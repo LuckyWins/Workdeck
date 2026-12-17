@@ -277,7 +277,7 @@ struct ClaudeCodeControllerTests {
     let sleepPreventer = FakeSleepPreventer()
     let settings = ClaudeCodeSettings(defaults: makeTestDefaults())
 
-    private func makeController(notch: Bool = true, clock: @escaping () -> Date = { fixedNow }, linger: TimeInterval = 60) -> (ClaudeCodeController, ClaudeUsageStore) {
+    private func makeController(notch: Bool = true, clock: @escaping () -> Date = { fixedNow }, linger: TimeInterval = 60, home: URL = testTitleHome) -> (ClaudeCodeController, ClaudeUsageStore) {
         let store = ClaudeUsageStore(fileURL: fileURL) { fixedNow }
         let limits = ClaudeLimitsController(settings: settings, store: store, connector: connector, poller: poller, activity: activity)
         let sessions = ClaudeSessionsController(
@@ -287,7 +287,7 @@ struct ClaudeCodeControllerTests {
             activator: activator,
             sleepPreventer: sleepPreventer,
             frontmostBundleID: { nil },
-            home: testTitleHome
+            home: home
         )
         let controller = ClaudeCodeController(settings: settings, limits: limits, sessions: sessions, presenter: presenter, cameraHousings: { [notch] }, clock: clock, linger: linger)
         return (controller, store)
@@ -602,6 +602,28 @@ struct ClaudeCodeControllerTests {
             writeSessionEvent(hookEvent(.notification, at: 1, session: id) { $0.notificationType = "permission_prompt" }, to: sessionsDirectory)
         }
         liveness.startTimes[42] = fixedNow.addingTimeInterval(-60)
+    }
+
+    @Test func aListedChatsTitleReachesTheNotchPartAndRedraws() async throws {
+        let home = makeTemporaryDirectory()
+        let projects = home.appending(path: ".claude/projects/p")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        try (#"{"type":"ai-title","aiTitle":"Fix the flash"}"# + "\n").write(to: projects.appending(path: "s1.jsonl"), atomically: true, encoding: .utf8)
+        connector.status = .connected
+        hooksConnector.status = .connected
+        settings.isEnabled = true
+        addLiveSession()
+        writeSessionEvent(hookEvent(.userPromptSubmit, at: 1, session: "s1"), to: sessionsDirectory)
+        let (controller, store) = makeController(home: home)
+        var redraws = 0
+        controller.sessions.onChange = { redraws += 1 }
+        controller.sessions.start()
+        store.reload()
+        let before = redraws
+        await controller.sessions.titles.settle()
+        #expect(controller.notchPart.sessionTitles == ["s1": "Fix the flash"])
+        #expect(controller.sessions.viewState.rows.first?.title == "Fix the flash")
+        #expect(redraws > before)
     }
 
     @Test func connectingHooksEnablesTheIndicator() {

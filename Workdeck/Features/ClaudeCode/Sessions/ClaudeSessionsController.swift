@@ -127,6 +127,7 @@ final class ClaudeSessionsController {
         }
         isStarted = true
         reconcile()
+        titles.update(listedSessions)
         settings.hookEventsVersion = SessionHooksConnector.events.count
         store.onChange = { [weak self] in self?.sessionsChanged() }
         titles.onChange = { [weak self] in self?.onChange?() }
@@ -166,6 +167,7 @@ final class ClaudeSessionsController {
                 }
             }
         }
+        titles.update(listedSessions)
         onChange?()
     }
 
@@ -194,6 +196,7 @@ final class ClaudeSessionsController {
             instanceHooks[name] = InstanceHooks(status: entry.connector.status, error: nil)
         }
         hooksStatus = hooksConnector.status
+        titles.update(listedSessions)
         onChange?()
     }
 
@@ -265,6 +268,7 @@ final class ClaudeSessionsController {
         case .connect:
             // The file may already hold Workdeck's hooks, put there outside Workdeck.
             hooksStatus = hooksConnector.status
+            titles.update(listedSessions)
         case .disconnect:
             // Workdeck's hooks are already gone; disconnecting still updates the state.
             disconnectHooks()
@@ -318,6 +322,7 @@ final class ClaudeSessionsController {
         if isStarted {
             reconcile()
         }
+        titles.update(listedSessions)
         onChange?()
     }
 
@@ -327,6 +332,7 @@ final class ClaudeSessionsController {
             try? entry.connector.disconnect()
         }
         instanceHooks[name] = nil
+        titles.update(listedSessions)
         onChange?()
     }
 
@@ -409,8 +415,8 @@ final class ClaudeSessionsController {
 
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
-        guard isHooksConnected else { return }
         titles.update(listedSessions)
+        guard isHooksConnected else { return }
         let current = store.sessions
         defer { previousSessions = current }
         for line in SessionChangeLog.lines(previous: previousSessions, current: current) {

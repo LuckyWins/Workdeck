@@ -21,7 +21,7 @@ extension AgentKind {
 }
 
 /// What one agent tool shows in the notch right now (Codex spec §4).
-nonisolated struct AgentNotchPart: Equatable, Sendable {
+nonisolated struct AgentNotchPart: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     var agent: AgentKind
     /// The tool's popover switch.
     var isEnabled: Bool
@@ -55,6 +55,30 @@ nonisolated struct AgentNotchPart: Equatable, Sendable {
     var limitsChangedAt: Date?
     /// The listed chats' titles, by session ID.
     var sessionTitles: [String: String] = [:]
+
+    /// Titles are display-only: the description and the mirror leave `sessionTitles` out.
+    var description: String { "AgentNotchPart(\(agent.rawValue), \(sessions.count) sessions)" }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [
+            "agent": agent,
+            "isEnabled": isEnabled,
+            "hasSource": hasSource,
+            "showsLimits": showsLimits,
+            "accounts": accounts,
+            "compactIndex": compactIndex,
+            "compactLabel": compactLabel as Any,
+            "now": now,
+            "sessions": sessions,
+            "sessionsNow": sessionsNow,
+            "showsAccounts": showsAccounts,
+            "sessionsConnected": sessionsConnected,
+            "activeCount": activeCount,
+            "openCount": openCount,
+            "isDemo": isDemo,
+            "limitsChangedAt": limitsChangedAt as Any,
+        ], displayStyle: .struct)
+    }
 
     var compactBlock: AccountLimitsViewState? {
         accounts.isEmpty ? nil : accounts[min(max(compactIndex, 0), accounts.count - 1)]
