@@ -4,7 +4,7 @@ import Foundation
 /// knows and applies the answer. A pane the user pinned, a protected one (in use: the keyboard's, the picker's), the
 /// zoomed one and one whose session runs no chat yet are never replaced, and protected panes are never filled either,
 /// empty or ended: the fill runs again when the protection lifts. Only Open and a new chat take a pinned pane, one left
-/// empty or ended, when no automatic pane can take them.
+/// empty or ended, when no automatic pane is empty or ended; Open does so before it displaces a chat.
 nonisolated enum ControlRoomGridFill {
     /// `grid` with its shown automatic panes filled: empty and ended ones (not protected, not zoomed) take the chats
     /// not in the grid (those that wait on you first, then the newest), then each chat that still waits takes the
@@ -33,9 +33,9 @@ nonisolated enum ControlRoomGridFill {
         return result
     }
 
-    /// The pane Open puts a chat in: an automatic one that is empty, ended, the idlest or the quietest working one;
-    /// with none, a shown pinned one that is empty or ended (`freePinned`). `nil` when every pane is protected, waits on
-    /// you, has no chat yet or shows a pinned chat.
+    /// The pane Open puts a chat in (ruling C49): an automatic one that is empty, then ended; a shown pinned one that is
+    /// empty or ended (`freePinned`), before any chat is displaced; then the idlest automatic one, then the quietest
+    /// working one. `nil` when every pane is protected, waits on you, has no chat yet or shows a pinned chat.
     static func paneForOpen(
         in grid: ControlRoomGrid,
         chats: [String: ControlRoomTmuxChat],
@@ -44,15 +44,15 @@ nonisolated enum ControlRoomGridFill {
     ) -> Int? {
         let slots = grid.automaticSlots.filter { !protected.contains($0) }
         if let slot = firstFree(slots, of: grid, ended: ended) { return slot }
+        if let slot = freePinned(in: grid, ended: ended, protected: protected) { return slot }
         if let slot = idlest(in: grid, chats: chats, protected: protected, zoomed: nil) { return slot }
-        let working = slots
+        return slots
             .compactMap { slot -> (Int, Date)? in
                 guard let chat = chat(in: slot, of: grid, chats),
                       !chat.isBlank, chat.status == .working || chat.status == .compacting else { return nil }
                 return (slot, chat.lastActivity)
             }
             .min { $0.1 < $1.1 }?.0
-        return working ?? freePinned(in: grid, ended: ended, protected: protected)
     }
 
     /// The pane a new chat in Workdeck's tmux takes: an automatic one that is empty, else ended; with none, a shown
@@ -67,7 +67,7 @@ nonisolated enum ControlRoomGridFill {
         return slots.first { grid.session(in: $0).map(ended.contains) ?? false }
     }
 
-    /// When no automatic pane can take a chat: a shown pinned pane, not protected, that the user left empty or whose
+    /// When no automatic pane is free for a chat: a shown pinned pane, not protected, that the user left empty or whose
     /// chat ended. It stays pinned with the chat; a pinned pane that shows a chat, or a session with none yet, is kept.
     private static func freePinned(in grid: ControlRoomGrid, ended: Set<String>, protected: Set<Int>) -> Int? {
         firstFree(grid.visibleSlots.filter { grid.isPinned($0) && !protected.contains($0) }, of: grid, ended: ended)

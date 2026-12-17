@@ -6,6 +6,15 @@ import Synchronization
 nonisolated protocol ProgramRunning: Sendable {
     /// The exit status, or `nil` when the program cannot start or does not end in time.
     func run(_ arguments: [String], environment: [String: String]) -> Int32?
+    /// The same, waiting at most `timeout` instead of the runner's own.
+    func run(_ arguments: [String], environment: [String: String], timeout: Duration) -> Int32?
+}
+
+nonisolated extension ProgramRunning {
+    /// A runner with no timeout of its own (a test's) ignores it.
+    func run(_ arguments: [String], environment: [String: String], timeout: Duration) -> Int32? {
+        run(arguments, environment: environment)
+    }
 }
 
 /// Runs a program with no input and no output, waiting at most `timeout` seconds.
@@ -24,6 +33,10 @@ nonisolated struct SystemProgramRunner: ProgramRunning {
     }
 
     func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        run(arguments, environment: environment, timeout: timeout)
+    }
+
+    func run(_ arguments: [String], environment: [String: String], timeout: Duration) -> Int32? {
         guard let child = Self.spawn(arguments, environment: environment,
                                      disclaimsResponsibility: disclaimsResponsibility) else { return nil }
         switch Self.wait(for: child, until: .now + timeout) {
@@ -139,6 +152,9 @@ nonisolated enum ResponsibilityDisclaim {
 /// server that answers but is not the job's is logged once.
 nonisolated final class TmuxServerStarter: Sendable {
     static let standardLabel = "com.appcreators.workdeck.tmux"
+    /// How long one check that a server answers (`list-sessions`) may take: a tmux that hangs holds a start for this,
+    /// not for the runner's own timeout.
+    static let probeTimeout: Duration = .seconds(2)
     /// The job's file in the support folder.
     static let jobFileName = "tmux-server.plist"
     /// The server's socket name (`-L`); only tests give another.
@@ -158,6 +174,8 @@ nonisolated final class TmuxServerStarter: Sendable {
     private let call: TmuxCall
     /// Sends a signal to a process: SIGUSR1 to the job's server, on which tmux creates its socket again.
     private let signal: @Sendable (pid_t, Int32) -> Int32
+    /// The executable a process runs (`proc_pidpath`): a process is signalled only while it runs the job's tmux.
+    private let executablePath: @Sendable (pid_t) -> String?
     /// Each line the starter logs, for tests.
     private let logged: @Sendable (String) -> Void
     /// `start` waits for a process: it runs here, never on the main actor or the cooperative pool, one at a time.
@@ -181,6 +199,7 @@ nonisolated final class TmuxServerStarter: Sendable {
         userID: uid_t = getuid(),
         call: @escaping TmuxCall,
         signal: @escaping @Sendable (pid_t, Int32) -> Int32 = { kill($0, $1) },
+        executablePath: @escaping @Sendable (pid_t) -> String? = TmuxServerStarter.executablePath(of:),
         logged: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.socketName = socketName
@@ -193,7 +212,15 @@ nonisolated final class TmuxServerStarter: Sendable {
         self.userID = userID
         self.call = call
         self.signal = signal
+        self.executablePath = executablePath
         self.logged = logged
+    }
+
+    /// The path of the executable `pid` runs, as the kernel has it (`proc_pidpath`); `nil` when it cannot be read.
+    static func executablePath(of pid: pid_t) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(decoding: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
     }
 
     /// Whether Workdeck's tmux server runs as its launchd job.
@@ -283,30 +310,35 @@ nonisolated final class TmuxServerStarter: Sendable {
     /// A server answers on the socket: `list-sessions` succeeds, with nothing while it runs no session.
     private func answers(_ tmux: URL, environment: [String: String]) -> Bool {
         runner.run(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions, socketName: socketName),
-                   environment: environment) == 0
+                   environment: environment, timeout: Self.probeTimeout) == 0
     }
 
     /// Starts the server as the launchd job. A job whose process runs, or might (launchd did not say), is never booted
     /// out, whether or not its server answers this tmux (an upgraded tmux, a removed socket file): its chats would end.
-    /// It is waited for, as a server still coming up; a running one that still does not answer is sent SIGUSR1, on which
-    /// tmux creates its socket again, and waited for once more. A job launchd holds whose process ended is booted out,
+    /// It is waited for, as a server still coming up. Then launchd is asked again: the same process, still running the
+    /// job's tmux, is sent SIGUSR1, on which tmux creates its socket again, and waited for once more; a job whose process
+    /// ended meanwhile is started again as below. A job launchd holds whose process ended is booted out,
     /// since launchd refuses to bootstrap a label it holds; then the job is written fresh and bootstrapped, and its file
     /// removed, as launchd never reads it again. `true` once its server answers; `false` when the job cannot run, so the
     /// caller starts the server as the app's child.
     private func startJob(_ tmux: URL, configuration: URL, environment: [String: String]) -> Bool {
         let domain = "gui/\(userID)"
         let service = "\(domain)/\(label)"
-        let state = jobState(service)
+        var state = jobState(service)
         switch state {
         case .running(let pid):
             if waitUntilAnswers(tmux, environment: environment) { return true }
-            // Never 0 or 1, nor a negative number: `kill` would signal a process group, launchd or every process.
-            if let pid, pid > 1, signal(pid, SIGUSR1) == 0, waitUntilAnswers(tmux, environment: environment) {
-                log("tmux server: the launchd job's server answers again after SIGUSR1", isError: false)
-                return true
+            state = jobState(service)
+            if case .running(let now?) = state, now == pid, isJobsServer(now, tmux: tmux) {
+                if signal(now, SIGUSR1) == 0, waitUntilAnswers(tmux, environment: environment) {
+                    log("tmux server: the launchd job's server answers again after SIGUSR1", isError: false)
+                    return true
+                }
             }
-            logOnce("the launchd job runs but its server does not answer")
-            return false
+            guard state == .loaded || state == .notLoaded else {
+                logOnce("the launchd job runs but its server does not answer")
+                return false
+            }
         case .unknown:
             if waitUntilAnswers(tmux, environment: environment) { return true }
             logOnce("launchd did not say whether the job runs, and no server answers")
@@ -314,10 +346,11 @@ nonisolated final class TmuxServerStarter: Sendable {
         case .notLoaded, .loaded:
             break
         }
+        // launchd gives the job the login session's own agent socket; one an SSH session forwarded ends with it.
         let job = TmuxServerJob(
             label: label,
             arguments: WorkdeckTmux.foregroundServerArguments(tmux, configuration: configuration, socketName: socketName),
-            environment: environment)
+            environment: environment.filter { $0.key != "SSH_AUTH_SOCK" })
         let file = supportDirectory.appending(path: Self.jobFileName)
         do {
             try Self.writePrivately(try job.propertyList(), to: file)
@@ -340,6 +373,13 @@ nonisolated final class TmuxServerStarter: Sendable {
         ownerIsKnown.withLock { $0 = true }
         log("tmux server: started as the launchd job \(label)", isError: false)
         return true
+    }
+
+    /// `pid` may be signalled as the job's server: never 0 or 1, nor a negative number (`kill` would signal a process
+    /// group, launchd or every process), and only while it runs the job's tmux (a process that took its number does not).
+    private func isJobsServer(_ pid: pid_t, tmux: URL) -> Bool {
+        guard pid > 1, let path = executablePath(pid) else { return false }
+        return URL(filePath: path).resolvingSymlinksInPath().path == tmux.resolvingSymlinksInPath().path
     }
 
     /// The job as `launchctl print` describes it.

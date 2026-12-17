@@ -142,10 +142,20 @@ struct CLIEnvironment {
         return uid == getuid()
     }
 
-    nonisolated static func openApp(_ bundle: URL) -> Bool {
+    /// `open -g` for the app, with a clean environment as the installer's `clean_env`: HOME, USER, LOGNAME and the system
+    /// PATH. An app opened from a shell gets that shell's variables (an SSH session's, an agent's), and Workdeck hands
+    /// its environment on to the chats in its tmux; launchd adds the login session's own for any app.
+    nonisolated static func openProcess(_ bundle: URL, home: String, user: String) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         process.arguments = ["-g", bundle.path(percentEncoded: false)]
+        process.environment = ["HOME": home, "USER": user, "LOGNAME": user, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
+        return process
+    }
+
+    nonisolated static func openApp(_ bundle: URL) -> Bool {
+        let process = openProcess(bundle, home: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory(),
+                                  user: NSUserName())
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         let finished = DispatchSemaphore(value: 0)

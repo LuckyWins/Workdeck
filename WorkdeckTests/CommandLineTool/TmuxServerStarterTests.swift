@@ -32,6 +32,7 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
 
     private let lock = NSLock()
     private var calls: [(arguments: [String], environment: [String: String])] = []
+    private var timeouts: [Duration?] = []
     private var serverAnswers: Bool
     private var loaded: Bool
     private var jobRuns: Bool
@@ -52,10 +53,13 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     let printStatus: Int32
     /// A running job's server answers again once sent SIGUSR1 (tmux creates its socket again).
     let answersAfterSignal: Bool
+    /// The answer check at which a running job's process ends (launchd still holds the job).
+    let jobEndsAtCheck: Int?
 
     init(serverRuns: Bool = false, serverIsTheJobs: Bool = false, loaded: Bool? = nil, jobRuns: Bool = false,
          answersFromCheck: Int? = nil, printFails: Bool = false, printStatus: Int32 = 0, answersAfterSignal: Bool = false,
-         bootstrapStatus: Int32? = 0, jobServes: Bool = true, spawnStatus: Int32? = 0) {
+         jobEndsAtCheck: Int? = nil, bootstrapStatus: Int32? = 0, jobServes: Bool = true, spawnStatus: Int32? = 0) {
+        self.jobEndsAtCheck = jobEndsAtCheck
         self.printFails = printFails
         self.printStatus = printStatus
         self.answersAfterSignal = answersAfterSignal
@@ -70,6 +74,8 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     }
 
     var recorded: [(arguments: [String], environment: [String: String])] { lock.withLock { calls } }
+    /// The timeout each `run` was given, in the order of `recorded` (`nil`: the runner's own; reads have none).
+    var recordedTimeouts: [Duration?] { lock.withLock { timeouts } }
     /// A job was booted out while its server ran: its chats would have ended.
     var endedARunningServer: Bool { lock.withLock { endedARunningJob } }
     /// The job's file as each bootstrap found it.
@@ -100,12 +106,22 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     }
 
     func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        run(arguments, environment: environment, given: nil)
+    }
+
+    func run(_ arguments: [String], environment: [String: String], timeout: Duration) -> Int32? {
+        run(arguments, environment: environment, given: timeout)
+    }
+
+    private func run(_ arguments: [String], environment: [String: String], given timeout: Duration?) -> Int32? {
         lock.withLock {
             calls.append((arguments, environment))
+            timeouts.append(timeout)
             switch Self.kind(of: arguments) {
             case .answers:
                 answerChecks += 1
                 if let answersFromCheck, answerChecks >= answersFromCheck { serverAnswers = true }
+                if let jobEndsAtCheck, answerChecks >= jobEndsAtCheck { jobRuns = false }
                 return serverAnswers ? 0 : 1
             case .bootout:
                 guard loaded else { return 3 }
@@ -139,6 +155,7 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     func read(_ arguments: [String]) -> TmuxCallResult? {
         lock.withLock {
             calls.append((arguments, [:]))
+            timeouts.append(nil)
             if Self.kind(of: arguments) == .serverPID {
                 guard serverAnswers else { return TmuxCallResult(status: 1, output: "") }
                 return TmuxCallResult(status: 0, output: "\(serverIsTheJobs ? Self.jobPID : 777)\n")
@@ -155,6 +172,7 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     func send(_ pid: pid_t, _ signal: Int32) -> Int32 {
         lock.withLock {
             calls.append((["kill", "\(signal)", "\(pid)"], [:]))
+            timeouts.append(nil)
             signals.append((pid, signal))
             if pid == Self.jobPID, jobRuns, answersAfterSignal { serverAnswers = true }
             return 0
@@ -209,11 +227,12 @@ struct TmuxServerStarterTests {
 
     private func starter(_ support: URL, _ launchd: FakeLaunchd, environment: [String: String] = ["PATH": "/usr/bin"],
                          socketName: String = WorkdeckTmux.socketName,
-                         label: String = TmuxServerStarter.standardLabel, log: LogLines? = nil) -> TmuxServerStarter {
+                         label: String = TmuxServerStarter.standardLabel, log: LogLines? = nil,
+                         executable: String = "/opt/homebrew/bin/tmux") -> TmuxServerStarter {
         TmuxServerStarter(supportDirectory: support, runner: launchd, environment: environment,
                           isExecutable: { $0 == "/opt/homebrew/bin/tmux" }, socketName: socketName, label: label,
                           answerTimeout: .milliseconds(300), call: { launchd.read($0) },
-                          signal: { launchd.send($0, $1) }, logged: { log?.append($0) })
+                          signal: { launchd.send($0, $1) }, executablePath: { _ in executable }, logged: { log?.append($0) })
     }
 
     private func jobFile(_ support: URL) -> URL { support.appending(path: "tmux-server.plist") }
@@ -390,7 +409,10 @@ struct TmuxServerStarterTests {
             "SSH_AUTH_SOCK": "/private/tmp/com.apple.launchd.x/Listeners", "__CF_USER_TEXT_ENCODING": "0x1F5:0x0:0x0",
             "COMMAND_MODE": "unix2003",
         ]
-        #expect(try readJob(support, launchd)["EnvironmentVariables"] as? [String: String] == expected)
+        // launchd gives the job the login session's own agent socket; one an SSH session forwarded ends with it.
+        var job = expected
+        job["SSH_AUTH_SOCK"] = nil
+        #expect(try readJob(support, launchd)["EnvironmentVariables"] as? [String: String] == job)
         for call in launchd.recorded where ![.print, .serverPID, .signal].contains(FakeLaunchd.kind(of: call.arguments)) {
             #expect(call.environment == expected)
         }
@@ -446,7 +468,7 @@ struct TmuxServerStarterTests {
         defer { cleanUp(support) }
         let launchd = FakeLaunchd(jobRuns: true, answersAfterSignal: true)
         #expect(starter(support, launchd).start() == nil)
-        #expect(launchd.sequence == [.answers, .print, .answers, .signal, .answers])
+        #expect(launchd.sequence == [.answers, .print, .answers, .print, .signal, .answers])
         #expect(launchd.sentSignals.map(\.pid) == [FakeLaunchd.jobPID])
         #expect(launchd.sentSignals.map(\.signal) == [SIGUSR1])
         #expect(!launchd.endedARunningServer)
@@ -459,8 +481,47 @@ struct TmuxServerStarterTests {
         defer { cleanUp(support) }
         let launchd = FakeLaunchd(jobRuns: true)
         #expect(starter(support, launchd).start() == nil)
-        #expect(launchd.sequence == [.answers, .print, .answers, .signal, .answers, .startServer])
+        #expect(launchd.sequence == [.answers, .print, .answers, .print, .signal, .answers, .startServer])
         #expect(!launchd.endedARunningServer)
+    }
+
+    /// The job's process is read again before the signal and gets it only while it is the same process running the
+    /// job's tmux: a process that took its number meanwhile is never signalled.
+    @Test func aJobsProcessThatIsNotItsTmuxIsNeverSignalled() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobRuns: true, answersAfterSignal: true)
+        #expect(starter(support, launchd, executable: "/usr/bin/somethingelse").start() == nil)
+        #expect(launchd.sequence == [.answers, .print, .answers, .print, .startServer])
+        #expect(launchd.sentSignals.isEmpty)
+        #expect(!launchd.endedARunningServer)
+    }
+
+    /// A job whose process ended while its server was waited for is booted out and bootstrapped again, not replaced by
+    /// a server started as the app's child.
+    @Test func aJobThatEndsWhileWaitedForIsStartedAgain() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobRuns: true, jobEndsAtCheck: 2)
+        #expect(starter(support, launchd).start() == nil)
+        #expect(launchd.sequence == [.answers, .print, .answers, .print, .bootout, .bootstrap, .answers])
+        #expect(launchd.sentSignals.isEmpty)
+        #expect(!launchd.endedARunningServer)
+    }
+
+    /// Whether a server answers is asked with a short timeout of its own: a tmux that hangs holds a start for seconds,
+    /// not for the runner's ten.
+    @Test func theServerIsAskedWithAShortTimeout() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(jobServes: false)
+        _ = starter(support, launchd).start()
+        let asked = zip(launchd.recorded, launchd.recordedTimeouts)
+        for (call, timeout) in asked {
+            let isProbe = FakeLaunchd.kind(of: call.arguments) == .answers
+            #expect(timeout == (isProbe ? TmuxServerStarter.probeTimeout : nil), "\(call.arguments)")
+        }
+        #expect(TmuxServerStarter.probeTimeout == .seconds(2))
     }
 
     /// A job launchd does not describe might run: it is left alone too, and nothing is signalled.
@@ -587,6 +648,15 @@ struct SystemProgramRunnerTests {
         let runner = SystemProgramRunner(disclaimsResponsibility: disclaims)
         #expect(runner.run(["/nonexistent/tmux"], environment: [:]) == nil)
         #expect(runner.run([], environment: [:]) == nil)
+    }
+
+    /// A call's own timeout replaces the runner's.
+    @Test func aCallsOwnTimeoutWins() {
+        let started = ContinuousClock.now
+        let runner = SystemProgramRunner(timeout: .seconds(60))
+        #expect(runner.run(["/bin/sleep", "30"], environment: [:], timeout: .milliseconds(200)) == nil)
+        #expect(ContinuousClock.now - started < .seconds(20))
+        #expect(runner.run(["/usr/bin/true"], environment: [:], timeout: .seconds(5)) == 0)
     }
 
     @Test(arguments: [false, true]) func aProgramThatDoesNotEndInTimeIsNil(disclaims: Bool) {

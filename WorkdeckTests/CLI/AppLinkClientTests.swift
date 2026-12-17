@@ -385,6 +385,16 @@ struct AppLinkClientTests {
         #expect(opened.urls.count == 1)
     }
 
+    /// `open -g` runs with a clean environment, as the installer's `clean_env`: an app opened from a shell gets that
+    /// shell's variables (an SSH session's, an agent's), and Workdeck hands its environment on to the chats in its tmux.
+    @Test func theAppIsOpenedWithACleanEnvironment() {
+        let bundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
+        let process = CLIEnvironment.openProcess(bundle, home: "/Users/me", user: "me")
+        #expect(process.executableURL?.path == "/usr/bin/open")
+        #expect(process.arguments == ["-g", bundle.path(percentEncoded: false)])
+        #expect(process.environment == ["HOME": "/Users/me", "USER": "me", "LOGNAME": "me", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])
+    }
+
     @Test func theAppBundleIsTheFirstAppFolderOfTheExecutable() {
         let executable = URL(fileURLWithPath: "/Applications/Workdeck.app/Contents/Helpers/workdeck")
         #expect(CLIEnvironment.appBundle(ofExecutable: executable)?.lastPathComponent == "Workdeck.app")

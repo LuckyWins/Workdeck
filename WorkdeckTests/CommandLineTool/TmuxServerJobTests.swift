@@ -40,6 +40,9 @@ struct TmuxServerJobTests {
         #expect(Self.jobPID(in: printed.output) == serverPID)
         #expect(CodexProcess.parentPID(serverPID) == 1)
         #expect(starter.serverState() == .job)
+        // The process the starter would signal runs the job's tmux, as `proc_pidpath` reads it.
+        let executable = try #require(TmuxServerStarter.executablePath(of: serverPID))
+        #expect(URL(filePath: executable).resolvingSymlinksInPath().path == tmux.resolvingSymlinksInPath().path)
         // A coalition of its own, not the test host's (the app's, in use).
         let server = try #require(Self.coalition(of: serverPID))
         let host = try #require(Self.coalition(of: getpid()))

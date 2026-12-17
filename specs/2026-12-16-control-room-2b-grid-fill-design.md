@@ -96,7 +96,11 @@ tmux read and every refresh of the chats' states:
   can take a chat, Open and a new chat take a shown pinned pane the user left empty or whose chat ended, which stays
   pinned; never one showing a chat. With no pane at all the grid does not show the chat and it opens in Terminal as
   with the window closed; the picker no longer opens for it and nothing only waits in the list. A pinned pane stored
-  empty counts as left empty only when `controlRoom.grid.keptEmpty` lists it.
+  empty counts as left empty only when `controlRoom.grid.keptEmpty` lists it. Ruling C49: Open's order is an empty
+  automatic pane, an ended automatic pane, a pinned pane left empty or ended, the idlest automatic, the quietest working
+  automatic (no chat is displaced while a pinned pane is free); a new chat's is an empty automatic, an ended automatic,
+  then a pinned pane left empty or ended. A pane on screen whose client ended (detached or ended) attaches again when
+  its session is opened or started anew.
 
 ## 7. Hiding the Chat Panel
 

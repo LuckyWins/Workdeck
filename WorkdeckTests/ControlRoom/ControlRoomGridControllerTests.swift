@@ -680,6 +680,23 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// A chat continued in the session a pane still shows ended (its chat left with `/exit`, its client ended, then the
+    /// chat was continued from Chats under the same session name): the pane attaches again, so the new chat shows.
+    @Test func aNewChatInAnEndedPanesSessionAttachesItAgain() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["x"], pinned: [0])
+        let (controller, room) = await make(chats: ["x": .idle, "a": .idle], grid: saved)
+        controller.clientEnded("x")
+        endChat("x", in: room)
+        await room.settle()
+        #expect(controller.isEnded("x"))
+        #expect(controller.show(session: "x", isNew: true))
+        #expect(controller.attaches["x"] == 1)
+        #expect(!controller.endedClients.contains("x"))
+        #expect(controller.focusRequest == 0)
+        #expect(controller.grid.session(in: 0) == "x" && controller.isPinned(0))
+        room.isOpen = false
+    }
+
     /// Every pane left empty ("Leave pane N empty"): Open and a new chat take them, in order, and the panes stay pinned.
     @Test func panesLeftEmptyTakeOpenAndANewChatWhenNothingElseCan() async {
         let kept = ControlRoomGrid(layout: .twoByOne, slots: [], pinned: [0, 1, 2])

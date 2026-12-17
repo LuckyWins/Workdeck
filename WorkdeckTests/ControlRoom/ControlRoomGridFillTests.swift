@@ -94,15 +94,19 @@ struct ControlRoomGridFillTests {
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["i1", "e", "i2", "w1"]), chats: chats, ended: ["e"], protected: []) == 1)
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["i1", "w1", "i2", "w2"]), chats: chats, ended: [], protected: []) == 2)
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1", "i2", "i1"]), chats: chats, ended: [], protected: [2]) == 3)
-        #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1"], pinned: [2, 3]), chats: chats, ended: [], protected: []) == 1)
+        // Ruling C49: a pinned pane left empty comes before a working chat is displaced.
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1"], pinned: [2, 3]), chats: chats, ended: [], protected: []) == 2)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["w2", "w1", "x", "y"], pinned: [2, 3]), chats: chats, ended: [], protected: []) == 1)
     }
 
     @Test func openNeverTakesAPaneThatNeedsYouAPinnedChatOrTheKeyboards() {
         let chats = ["a": chat("a", .waiting, at: 1), "b": chat("b", .waiting, at: 2), "k": chat("k", .idle, at: 99)]
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", "b", "k", "x"], pinned: [3]), chats: chats, ended: [], protected: [2]) == nil)
-        // Two protected panes, empty and idle: Open takes neither, and then the pane left empty.
+        // Two protected panes, empty and idle: Open takes neither, but the pane left empty.
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k"], pinned: [3]), chats: chats, ended: [], protected: [1, 2]) == 3)
-        #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k"], pinned: [3]), chats: chats, ended: [], protected: [1]) == 2)
+        // The pane left empty comes before the idle chat's (ruling C49); with it showing a chat, the idle one gives way.
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k"], pinned: [3]), chats: chats, ended: [], protected: [1]) == 3)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["a", nil, "k", "x"], pinned: [3]), chats: chats, ended: [], protected: [1]) == 2)
     }
 
     @Test func aNewChatTakesAnEmptyOrEndedAutomaticPane() {
@@ -111,18 +115,21 @@ struct ControlRoomGridFillTests {
         #expect(ControlRoomGridFill.paneForNew(in: grid(["a", "b", "c", "d"]), ended: []) == nil)
     }
 
-    /// No automatic pane can take it (every pane pinned, or the automatic ones in use): Open takes a pinned pane that is
-    /// empty, then one whose chat ended, and it stays pinned; never a pinned pane showing a chat or one with no chat
-    /// yet, nor a protected one.
-    @Test func withNoAutomaticPaneOpenTakesAPinnedEmptyThenEndedPane() {
+    /// Ruling C49: with no empty or ended automatic pane, Open takes a pinned pane that is empty, then one whose chat
+    /// ended, before it displaces a chat (the idlest, then the quietest working automatic pane); the pinned pane stays
+    /// pinned. Never a pinned pane showing a chat or one with no chat yet, nor a protected one.
+    @Test func openTakesAPinnedEmptyThenEndedPaneBeforeDisplacingAChat() {
         let chats = ["a": chat("a", .waiting, at: 1), "p": chat("p", .idle, at: 99)]
         let all: Set<Int> = [0, 1, 2, 3]
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "e", nil, "a"], pinned: all), chats: chats, ended: ["e"], protected: []) == 2)
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "e", "q", "a"], pinned: all), chats: chats, ended: ["e"], protected: []) == 1)
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "q", "r", "a"], pinned: all), chats: chats, ended: [], protected: []) == nil)
         #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "e", nil, "a"], pinned: all), chats: chats, ended: ["e"], protected: [1, 2]) == nil)
-        // An automatic pane comes first, even one whose chat is idle; a hidden pinned pane is never taken.
-        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", nil], pinned: [1, 2, 3]), chats: chats, ended: [], protected: []) == 0)
+        // Before the idle chat's automatic pane; an empty or ended automatic pane still comes first.
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", nil], pinned: [1, 2, 3]), chats: chats, ended: [], protected: []) == 1)
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["e", nil], pinned: [1, 2, 3]), chats: chats, ended: ["e"], protected: []) == 0)
+        // No pinned pane free: the idle chat gives way. A hidden pinned pane is never taken.
+        #expect(ControlRoomGridFill.paneForOpen(in: grid(["p", "a", "q", "r"], pinned: [1, 2, 3]), chats: chats, ended: [], protected: []) == 0)
         let twoByOne = ControlRoomGrid(layout: .twoByOne, slots: ["p", "a"], pinned: [0, 1, 2])
         #expect(ControlRoomGridFill.paneForOpen(in: twoByOne, chats: chats, ended: [], protected: []) == nil)
     }

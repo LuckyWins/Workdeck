@@ -229,7 +229,8 @@ final class ControlRoomGridController {
         }
     }
 
-    /// A hand placement (a pick, a drop, Open): pins its pane; a swap leaves the other pane's pin as it was.
+    /// A hand placement (a pick, a drop, Open): pins its pane. A swap of two chats leaves the other pane's pin as it was;
+    /// a chat moved out of a pinned pane into an empty one leaves that pane empty and unpinned (`ControlRoomGrid.place`).
     func place(_ session: String, in slot: Int) {
         place(session, in: slot, pins: true)
     }
@@ -406,8 +407,9 @@ final class ControlRoomGridController {
 
     // MARK: Opening a chat (spec §7a, part 2b spec §6)
 
-    /// A chat opened from elsewhere in the app while the window is open: focused when on screen (a detached pane
-    /// attaches again first, R25). Otherwise Open (the notch, Return) takes `ControlRoomGridFill.paneForOpen` and pins it,
+    /// A chat opened from elsewhere in the app while the window is open: focused when on screen; a pane whose client
+    /// ended, detached or ended (a chat continued under the session name the pane still shows), attaches again first
+    /// (R25), so the chat that runs there now shows. Otherwise Open (the notch, Return) takes `ControlRoomGridFill.paneForOpen` and pins it,
     /// and a new chat takes `paneForNew` and leaves its pin as it was (an automatic pane stays automatic); the pane is
     /// focused. `true` only when the chat shows in a pane, and then `bringForward` runs; `false` while the window is
     /// closed or when no pane can take it, so the caller opens it as with the window closed (a Terminal window).
@@ -416,7 +418,7 @@ final class ControlRoomGridController {
         return step {
             defer { requestFill() }
             if let slot = grid.slot(of: session) {
-                if isDetached(session) {
+                if endedClients.contains(session) {
                     attachAgain(session)
                 } else {
                     focus(slot)
