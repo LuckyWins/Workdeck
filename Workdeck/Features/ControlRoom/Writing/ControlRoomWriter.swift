@@ -69,6 +69,10 @@ final class ControlRoomWriter {
     static let stepWait: Duration = .seconds(3)
     /// How long the check before a paste's Enter waits for the screen to show the text where it should be.
     static let enterWait: Duration = .seconds(2)
+    /// The pause between two writes of an answer with no check between them (a several-choice answer's digits, the
+    /// Enter after "Other"'s paste): Claude Code 2.1.352 takes keys that reach it together, as a busy chat reads them,
+    /// as typed text, and a digit among them marks nothing.
+    static let keyGap: Duration = .milliseconds(90)
 
     /// The live chat with this session ID; `nil` once it ended. Set by the controller that owns the writer.
     var chat: (String) -> WritableChat?
@@ -237,16 +241,23 @@ final class ControlRoomWriter {
         guard let pane = await terminal.pane(forProcess: pid) else { return (0, .noPane) }
         if await sharesPane(pane, chat, terminal) { return (0, .sharedPane) }
         var hasWritten = false
+        // The step before was a write: the next one waits `keyGap`, so the two never reach the chat together.
+        var wroteLast = false
         for (index, step) in steps.enumerated() {
             switch step {
             case .expect(let expectation):
                 guard await waitFor(expectation, pane: pane, agent: chat.agent, terminal,
                                     within: hasWritten ? Self.stepWait : .zero) else { return (index, .screen) }
+                wroteLast = false
             case .keys(let keys):
+                if wroteLast { await sleep(Self.keyGap) }
                 if let reason = await modeStop(pane, terminal) { return (index, reason) }
                 guard await terminal.send(keys: keys, pane: pane) else { return (index, .keys) }
                 hasWritten = true
+                wroteLast = true
             case .paste(let text, let field):
+                if wroteLast { await sleep(Self.keyGap) }
+                wroteLast = true
                 if let reason = await modeStop(pane, terminal) { return (index, reason) }
                 let agent = chat.agent
                 let outcome = await terminal.paste(text, pane: pane) { [self] in

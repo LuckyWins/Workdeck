@@ -314,6 +314,39 @@ struct ControlRoomWriterTests {
         #expect(terminal.keyPresses == [["1"], ["1"], ["2"], ["Right"], ["1"]])
     }
 
+    @Test func writesInARowArePausedBetween() async throws {
+        // Claude Code 2.1.352 takes keys that reach it together as typed text: two writes with no check between them (a
+        // several-choice answer's digits) wait `keyGap` between them, on the writer's sleep; a write after a check does not.
+        #expect(ControlRoomWriter.keyGap >= .milliseconds(80) && ControlRoomWriter.keyGap <= .milliseconds(100))
+        #expect(ControlRoomWriter.keyGap != ControlRoomWriter.captureGap)
+        var marks = AnswerMarks()
+        marks.toggle(question: 0, option: 1, allowsSeveral: true)
+        marks.toggle(question: 0, option: 3, allowsSeveral: true)
+        let steps = AnswerPlan.question([Screens.toppingsAsked], marks: marks)
+        try #require(steps.count == 4)
+        place("several", pid: 151, waiting: true, screens: [Screens.toppingsAlone])
+        let chats = chats
+        let clock = clock
+        let terminal = terminal
+        let pauses = WriterLog()
+        let writer = ControlRoomWriter(
+            chat: { chats.byID[$0] },
+            terminal: { terminal },
+            sleep: { duration in
+                await clock.sleep(duration)
+                let pressed = terminal.keyPresses.count
+                await MainActor.run {
+                    if duration == ControlRoomWriter.keyGap { pauses.lines.append("after \(pressed) key calls") }
+                }
+            },
+            uptime: { clock.uptime },
+            log: { _ in }
+        )
+        #expect(await writer.answer(steps, sessionID: "several"))
+        #expect(terminal.keyPresses == [["1"], ["3"], ["Down", "Down", "Down", "Down", "Enter"]])
+        #expect(pauses.lines == ["after 1 key calls", "after 2 key calls"])
+    }
+
     @Test func anAnswerStopsAtTheFirstUnexpectedScreen() async throws {
         var marks = AnswerMarks()
         marks.toggle(question: 0, option: 1, allowsSeveral: false)

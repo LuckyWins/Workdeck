@@ -142,6 +142,11 @@ enum ChatScreenFixtures {
     static let lunch = question(header: "  " + bold("Ask ") + gray("· ") + "Lunch", lines: ["  Where should we eat today?"],
                                 options: lunchOptions)
 
+    /// The toppings as the one question of its message, several-choice.
+    static let toppingsAlone = question(header: "  " + bold("Ask ") + gray("· ") + "Toppings",
+                                        lines: ["  Which toppings go on the pizza?"], options: toppings, submit: "Submit",
+                                        footer: "↑/↓ to navigate · space to toggle · esc to cancel")
+
     static let switching = "↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel"
     static let twoFirst = question(header: "  \u{1B}[1mAsk \u{1B}[7m Pizza \u{1B}[0m  Toppings   Submit",
                                    lines: ["  Where should we eat today?"], options: lunchOptions, footer: switching)
