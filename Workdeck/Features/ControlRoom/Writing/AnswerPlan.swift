@@ -124,7 +124,8 @@ nonisolated enum PermissionChoice: Equatable, Sendable {
 }
 
 /// The keys that answer a menu, from the behavior verified on Claude Code 2.1.349 (Task 1's report): digits are
-/// absolute and a permission menu never gets arrows.
+/// absolute and a permission menu never gets arrows. Each digit goes out in a call of its own: 2.1.352 takes digits that
+/// reach it together (`1 3` in one `send-keys`) as typed text, and none of them marks its option.
 nonisolated enum AnswerPlan {
     /// `[]` when the marks are not complete.
     static func question(_ questions: [AskedQuestion], marks: AnswerMarks) -> [ChatStep] {
@@ -139,7 +140,7 @@ nonisolated enum AnswerPlan {
             let other = PasteField.otherField(index: index, count: questions.count, asked: asked)
             if asked.allowsSeveral {
                 let digits = chosen.filter { $0 != otherNumber }.sorted().map(String.init)
-                if !digits.isEmpty { steps.append(.keys(digits)) }
+                steps += digits.map { .keys([$0]) }
                 if chosen.contains(otherNumber) {
                     // The paste's Enter moves to Submit (or Next); one more sends (or moves on).
                     steps.append(.keys(Array(repeating: "Down", count: asked.options.count)))

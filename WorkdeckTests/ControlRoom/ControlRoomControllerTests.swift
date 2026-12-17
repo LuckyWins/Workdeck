@@ -2242,7 +2242,8 @@ struct ControlRoomControllerTests {
         let questions = [Screens.lunchAsked, Screens.toppingsAsked]
         let (controller, item) = try await waiting(
             on: "AskUserQuestion", call: .questions(questions),
-            screens: [Screens.twoFirst, Screens.twoSecond, Screens.twoSecond, Screens.twoReview, Screens.empty], terminal: terminal
+            screens: [Screens.twoFirst, Screens.twoSecond, Screens.twoSecond, Screens.twoSecond, Screens.twoReview, Screens.empty],
+            terminal: terminal
         )
         let offer = controller.quickAnswerOffer(for: item)
         #expect(offer == .questions(questions))
@@ -2259,7 +2260,7 @@ struct ControlRoomControllerTests {
         #expect(controller.quickAnswer(for: waitingKey).canSubmit(offer))
         controller.submitQuickAnswer(for: item)
         await controller.settle()
-        #expect(terminal.keyPresses == [["1"], ["1", "2"], ["Right"], ["1"]])
+        #expect(terminal.keyPresses == [["1"], ["1"], ["2"], ["Right"], ["1"]])
 
         // A mark the offer does not have is not taken: a fourth option, a third question, a permission's choice.
         var answer = QuickAnswer()

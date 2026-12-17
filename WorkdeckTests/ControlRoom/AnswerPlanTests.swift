@@ -72,8 +72,10 @@ import Foundation
         let q = asked("a", several: true)
         var m = AnswerMarks()
         m.toggle(question: 0, option: 3, allowsSeveral: true); m.toggle(question: 0, option: 1, allowsSeveral: true)
+        // Each digit on its own: Claude Code 2.1.352 takes two digits that arrive together as typed text, and neither
+        // marks its option.
         #expect(AnswerPlan.question([q], marks: m) == [
-            expectQ(q, 0, 1), .keys(["1", "3"]), .keys(["Down", "Down", "Down", "Down", "Enter"])])
+            expectQ(q, 0, 1), .keys(["1"]), .keys(["3"]), .keys(["Down", "Down", "Down", "Down", "Enter"])])
     }
 
     @Test func oneSeveralChoiceWithOther() {

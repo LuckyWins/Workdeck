@@ -306,12 +306,12 @@ struct ControlRoomWriterTests {
         let steps = AnswerPlan.question([Screens.lunchAsked, Screens.toppingsAsked], marks: marks)
         try #require(!steps.isEmpty)
         // After each write the next screen shows; the second question is caught half drawn once.
-        place("q", pid: 71, waiting: true,
-                    screens: [Screens.twoFirst, Screens.twoSecond, Screens.twoSecond, Screens.twoReview, Screens.empty])
+        place("q", pid: 71, waiting: true, screens: [Screens.twoFirst, Screens.twoSecond, Screens.twoSecond, Screens.twoSecond,
+                                                     Screens.twoReview, Screens.empty])
         terminal.queue([Screens.halfDrawn], pane: "%71", afterWrites: 1)
 
         #expect(await writer.answer(steps, sessionID: "q"))
-        #expect(terminal.keyPresses == [["1"], ["1", "2"], ["Right"], ["1"]])
+        #expect(terminal.keyPresses == [["1"], ["1"], ["2"], ["Right"], ["1"]])
     }
 
     @Test func anAnswerStopsAtTheFirstUnexpectedScreen() async throws {
