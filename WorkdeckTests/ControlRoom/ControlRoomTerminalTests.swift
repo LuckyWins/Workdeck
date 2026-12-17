@@ -70,10 +70,11 @@ struct ControlRoomTerminalTests {
         #expect(try rgb(terminal.nativeForegroundColor) == [0, 0, 0])
     }
 
-    /// Clicks and drags stay in the pane: mouse reporting is off while any button is held and back on once every one is
-    /// up, so a drag selects, a right or middle click never opens tmux's pane menu, and the wheel (which SwiftTerm checks
-    /// against the flag on every event) still goes to tmux.
-    @Test func clicksAndDragsStayInThePaneWhileTheWheelStaysWithTmux() throws {
+    /// Clicks and drags the chat does not track stay in the pane (here it asks for no mouse): mouse reporting is off
+    /// while any of the pane's own buttons is held and back on once every one is up, so a drag selects, a right or
+    /// middle click never opens tmux's pane menu, and the wheel (which SwiftTerm checks against the flag on every event)
+    /// still goes to tmux.
+    @Test func clicksAndDragsTheChatDoesNotTrackStayInThePane() throws {
         let terminal = ControlRoomTerminal()
         // The menu's tracking would run until it closes: recorded instead, with the flag while it shows.
         var menus: [(titles: [String], reporting: Bool)] = []
@@ -328,90 +329,207 @@ struct ControlRoomTerminalTests {
         #expect(!screen.isFrozen)
     }
 
-    /// With a button held, a wheel over tmux's alternate screen (its mouse on) sends nothing to the client: SwiftTerm's
-    /// Alternate Scroll Mode would turn it into ↑↓ keys for the agent. Without a button it goes to tmux, as a report.
-    @Test func aWheelWhileAButtonIsHeldSendsNothing() async throws {
+    /// With one of the pane's buttons held (an ⌥ press), a wheel over tmux's alternate screen (its mouse on) sends
+    /// nothing to the client: SwiftTerm's Alternate Scroll Mode would turn it into ↑↓ keys for the agent. During the
+    /// chat's own press (a plain one) it goes to the chat as SwiftTerm reports it, between the press and the release.
+    /// Without a button it goes to tmux, as a report.
+    @Test func aWheelWhileThePanesButtonIsHeldSendsNothing() async throws {
         let terminal = ControlRoomTerminal()
         let window = Self.window(holding: terminal)
         defer { window.close() }
         let sent = SentBytes()
         terminal.terminalDelegate = sent
+        // What tmux asks for with its mouse on.
         terminal.feed(text: "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1006h")
 
-        func event(_ type: NSEvent.EventType) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: CGPoint(x: 20, y: 100), modifierFlags: [],
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
-        }
         func wheel() throws -> NSEvent {
             let scroll = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3,
                                               wheel2: 0, wheel3: 0))
             return try #require(NSEvent(cgEvent: scroll))
         }
-        terminal.mouseDown(with: try event(.leftMouseDown))
+        let point = CGPoint(x: 20, y: 100)
+        // The chat's press: the press, the wheel's reports (button 4, `64`), the release.
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, point, in: window))
         terminal.scrollWheel(with: try wheel())
-        await ControlRoomHosting.poll(timeout: .milliseconds(300)) { !sent.bytes.isEmpty }
-        #expect(sent.bytes.isEmpty)
-        terminal.mouseUp(with: try event(.leftMouseUp))
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, point, in: window))
+        let chats = try await Self.reports(of: terminal, sent: sent)
+        #expect(chats.count >= 3 && chats.first?.hasPrefix("[<0;") == true && chats.last?.hasPrefix("[<0;") == true
+                    && chats.dropFirst().dropLast().allSatisfy { $0.hasPrefix("[<64;") }, "\(chats)")
+        // The pane's press: nothing.
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, point, .option, in: window))
+        terminal.scrollWheel(with: try wheel())
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, point, .option, in: window))
+        let panes = try await Self.reports(of: terminal, sent: sent)
+        #expect(panes.isEmpty, "\(panes)")
 
         terminal.scrollWheel(with: try wheel())
         let reported = await Self.waitFor { String(decoding: sent.bytes, as: UTF8.self).contains("\u{1B}[<6") }
         #expect(reported, "a wheel without a button did not reach tmux within 10 s")
     }
 
-    /// A plain click reaches the chat when it asks for the mouse, as in a terminal: an agent's menu (Claude Code's
-    /// questions) takes clicks. The pane handles the click first and SwiftTerm then sends its press and release at the
-    /// click's cell. A drag stays the pane's selection, a click with a modifier stays the pane's, and a chat that does
-    /// not ask for the mouse gets nothing.
-    @Test func aPlainClickReachesTheChatADragDoesNot() async throws {
+    /// What tmux asks for with its mouse on (`ESC [ ? 1002 h`, button-event tracking, always) and when a pane's
+    /// program asks for every motion as Claude Code does (`ESC [ ? 1003 h`, any-event tracking), with SGR reports.
+    nonisolated static let trackingModes = ["\u{1B}[?1049h\u{1B}[?1003h\u{1B}[?1006h",
+                                            "\u{1B}[?1049h\u{1B}[?1002h\u{1B}[?1006h"]
+
+    /// A chat that tracks the mouse with a button held (Claude Code's own selection, which scrolls past the edges and
+    /// copies on release) gets a plain drag as SwiftTerm reports it: the press, a motion with the left button held for
+    /// each move (a modifier pressed on the way left out: tmux would move the pane on ⌥ and open one on ⌃), and the
+    /// release where the last motion was. The pane selects nothing. A plain click reaches it once: a press and a release.
+    @Test(arguments: trackingModes)
+    func aPlainDragGoesToAChatThatTracksTheMouse(mode: String) async throws {
         let terminal = ControlRoomTerminal()
         let window = Self.window(holding: terminal)
         defer { window.close() }
         let sent = SentBytes()
         terminal.terminalDelegate = sent
-        func text() -> String { String(decoding: sent.bytes, as: UTF8.self) }
+        terminal.feed(text: mode + "first line\r\nsecond line")
 
-        func event(_ type: NSEvent.EventType, x: CGFloat = 20, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
-            try #require(NSEvent.mouseEvent(
-                with: type, location: CGPoint(x: x, y: 100), modifierFlags: modifiers,
-                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                eventNumber: 0, clickCount: 1, pressure: 1
-            ))
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 20, y: 100), in: window))
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 120, y: 100), in: window))
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 160, y: 80), [.option, .control],
+                                                   in: window))
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 200, y: 60), in: window))
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 200, y: 60), .option, in: window))
+        let drag = try await Self.reports(of: terminal, sent: sent)
+        try #require(drag.count == 5, "\(drag)")
+        #expect(drag[0].hasPrefix("[<0;") && drag[0].hasSuffix("M"), "\(drag)")
+        #expect(drag[1...3].allSatisfy { $0.hasPrefix("[<32;") && $0.hasSuffix("M") }, "\(drag)")
+        #expect(drag[4] == "[<0;" + drag[3].dropFirst("[<32;".count).dropLast() + "m", "\(drag)")
+        #expect(!terminal.selectionActive, "the chat's drag also selected in the pane")
+        #expect(terminal.allowMouseReporting)
+
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 120, y: 100), in: window))
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 120, y: 100), in: window))
+        let click = try await Self.reports(of: terminal, sent: sent)
+        try #require(click.count == 2, "a plain click did not reach the chat once: \(click)")
+        #expect(click[0].hasPrefix("[<0;") && click[0].hasSuffix("M"), "\(click)")
+        #expect(click[1] == String(click[0].dropLast()) + "m", "\(click)")
+    }
+
+    /// In a chat that tracks the mouse, the pane keeps every other gesture: an ⌥-drag is its own selection, a stream as
+    /// a drag in Terminal makes, not SwiftTerm's ⌥ block, which ⌘C and the menu's Copy copy; a ⌘-click, a ⌃-drag (tmux's
+    /// new pane), a right click (the pane's menu) and a middle click. None of them sends anything. A plain click then
+    /// clears the pane's selection, as in a terminal, and reaches the chat.
+    @Test(arguments: trackingModes)
+    func anOptionDragIsThePanesOwnSelection(mode: String) async throws {
+        let terminal = ControlRoomTerminal()
+        var menus = 0
+        terminal.presentMenu = { _, _, _ in menus += 1 }
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let sent = SentBytes()
+        terminal.terminalDelegate = sent
+        terminal.feed(text: mode + "\u{1B}[Habcdefghijklmnopqrstuvwxyz\r\nABCDEFGHIJKLMNOPQRSTUVWXYZ")
+
+        // From the middle of row 1 (18 pt rows from the top of the 360 pt pane) to the start of row 2.
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 120, y: 351), .option, in: window))
+        #expect(!terminal.allowMouseReporting)
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 80, y: 340), .option, in: window))
+        terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 40, y: 333), .option, in: window))
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 40, y: 333), .option, in: window))
+        #expect(terminal.allowMouseReporting)
+        let selected = try #require(terminal.getSelection(), "an ⌥-drag did not select in the pane")
+        let lines = selected.split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(lines.count == 2 && lines[0].hasSuffix("xyz") && lines[1].hasPrefix("ABC"),
+                "not a stream from row 1 to row 2: \(selected.debugDescription)")
+        let rightClick = try Self.mouse(.rightMouseDown, CGPoint(x: 20, y: 100), in: window)
+        let menu = try #require(terminal.menu(for: rightClick))
+        menu.update()
+        #expect(menu.items.first?.isEnabled == true, "the menu's Copy is off with the selection")
+
+        for modifiers: NSEvent.ModifierFlags in [.command, .control] {
+            terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 20, y: 100), modifiers, in: window))
+            terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 120, y: 100), modifiers,
+                                                       in: window))
+            terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 120, y: 100), modifiers, in: window))
         }
+        terminal.rightMouseDown(with: rightClick)
+        terminal.rightMouseUp(with: try Self.mouse(.rightMouseUp, CGPoint(x: 20, y: 100), in: window))
+        #expect(menus == 1)
+        terminal.otherMouseDown(with: try Self.mouse(.otherMouseDown, CGPoint(x: 20, y: 100), in: window))
+        terminal.otherMouseUp(with: try Self.mouse(.otherMouseUp, CGPoint(x: 20, y: 100), in: window))
+        let reports = try await Self.reports(of: terminal, sent: sent)
+        #expect(reports.isEmpty, "the pane's gestures reached the chat: \(reports)")
+        #expect(terminal.allowMouseReporting)
+
+        #expect(terminal.selectionActive)
+        terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 20, y: 100), in: window))
+        terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 20, y: 100), in: window))
+        #expect(!terminal.selectionActive, "a plain click left the pane's selection")
+        let click = try await Self.reports(of: terminal, sent: sent)
+        #expect(click.count == 2, "\(click)")
+    }
+
+    /// A chat that asks only for clicks (`ESC [ ? 1000 h`, normal tracking) gets a plain click once it is over, as in a
+    /// terminal: an agent's menu takes clicks. The pane handles the click first and SwiftTerm then sends its press and
+    /// release at the click's cell. A drag stays the pane's selection and a click with a modifier stays the pane's. A
+    /// chat that does not ask for the mouse gets nothing, and a drag over it selects in the pane.
+    @Test func aChatThatTakesOnlyClicksGetsAPlainClickNotADrag() async throws {
+        let terminal = ControlRoomTerminal()
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        let sent = SentBytes()
+        terminal.terminalDelegate = sent
+        terminal.feed(text: "first line\r\nsecond line")
+
         func click(x: CGFloat = 20, modifiers: NSEvent.ModifierFlags = []) throws {
-            terminal.mouseDown(with: try event(.leftMouseDown, x: x, modifiers: modifiers))
-            terminal.mouseUp(with: try event(.leftMouseUp, x: x, modifiers: modifiers))
+            terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: x, y: 100), modifiers, in: window))
+            terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: x, y: 100), modifiers, in: window))
         }
-        func expectNothingSent(_ comment: Comment) async {
-            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { !sent.bytes.isEmpty }
-            #expect(sent.bytes.isEmpty, comment)
+        func drag() throws {
+            terminal.mouseDown(with: try Self.mouse(.leftMouseDown, CGPoint(x: 20, y: 351), in: window))
+            terminal.mouseDragged(with: try Self.mouse(.leftMouseDragged, CGPoint(x: 120, y: 333), in: window))
+            terminal.mouseUp(with: try Self.mouse(.leftMouseUp, CGPoint(x: 120, y: 333), in: window))
         }
 
         try click()
-        await expectNothingSent("a click reached a chat that does not ask for the mouse")
-        // tmux asks for the mouse, SGR, as it does for Claude Code.
-        terminal.feed(text: "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1002h\u{1B}[?1006h")
-        terminal.mouseDown(with: try event(.leftMouseDown, x: 20))
-        terminal.mouseDragged(with: try event(.leftMouseDragged, x: 120))
-        terminal.mouseUp(with: try event(.leftMouseUp, x: 120))
-        await expectNothingSent("a drag reached the chat")
+        try drag()
+        #expect(terminal.selectionActive, "a drag did not select")
+        let unasked = try await Self.reports(of: terminal, sent: sent)
+        #expect(unasked.isEmpty, "a chat that does not ask for the mouse got \(unasked)")
+
+        terminal.feed(text: "\u{1B}[?1049h\u{1B}[?1000h\u{1B}[?1006h")
+        terminal.feed(text: "\u{1B}[Hfirst line\r\nsecond line")
+        try drag()
         #expect(terminal.selectionActive, "a drag did not select")
         try click(modifiers: .command)
-        await expectNothingSent("a ⌘-click reached the chat")
+        let kept = try await Self.reports(of: terminal, sent: sent)
+        #expect(kept.isEmpty, "a drag or a ⌘-click reached the chat: \(kept)")
 
         try click(x: 120)
-        let reached = await Self.waitFor { text().hasSuffix("m") && text().contains("M") }
-        #expect(reached, "a plain click did not reach the chat within 10 s: \(text().debugDescription)")
         // One press and its release, at the same cell.
-        let reports = text().split(separator: "\u{1B}").map { String($0) }
+        let reports = try await Self.reports(of: terminal, sent: sent)
         #expect(reports.count == 2, "\(reports)")
         if reports.count == 2 {
             #expect(reports[0].hasPrefix("[<0;") && reports[0].hasSuffix("M"), "\(reports)")
             #expect(reports[1] == String(reports[0].dropLast()) + "m", "\(reports)")
         }
         #expect(terminal.allowMouseReporting)
+    }
+
+    /// A left, right or middle mouse event at `location` in `window`, which the pane fills from its origin.
+    static func mouse(_ type: NSEvent.EventType, _ location: CGPoint, _ modifiers: NSEvent.ModifierFlags = [],
+                      in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.mouseEvent(
+            with: type, location: location, modifierFlags: modifiers,
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: 1
+        ))
+    }
+
+    /// The mouse reports `terminal` sent since the last call, each without its `ESC`. SwiftTerm hands what it sends to
+    /// the main queue; its answer to a status report (`ESC [ 5 n`, answered `ESC [ 0 n`) goes the same way, so once that
+    /// answer is in, everything sent before it is too, however busy the main actor was.
+    private static func reports(of terminal: TerminalView, sent: SentBytes) async throws -> [String] {
+        let answer = "\u{1B}[0n"
+        terminal.feed(text: "\u{1B}[5n")
+        let answered = await waitFor { String(decoding: sent.bytes, as: UTF8.self).hasSuffix(answer) }
+        try #require(answered, "the status report was not answered within 10 s")
+        let text = String(decoding: sent.bytes, as: UTF8.self).dropLast(answer.count)
+        sent.bytes = []
+        return text.split(separator: "\u{1B}").map { String($0) }
     }
 
     /// The client cannot read the pasteboard: an OSC 52 read (ended by ST or BEL) gets no answer from the pane. With
@@ -710,6 +828,45 @@ extension ControlRoomTerminalTests {
             }
             #expect(clicked, "the program did not get the click within 10 s: \(received().debugDescription)")
             #expect(received().contains("M\u{1B}[<0;"), "no press before the release: \(received().debugDescription)")
+        }
+
+        /// A plain drag in the pane reaches a program that asks for every motion (`ESC [ ? 1003 h`, SGR), as Claude
+        /// Code's fullscreen renderer does, through tmux with Workdeck's configuration (its `MouseDrag1Pane` sends a
+        /// drag on to a pane that takes the mouse): the press, the motions with the left button held and the release.
+        @Test func aDragReachesAProgramThatTracksTheMouse() async throws {
+            defer { killServer() }
+            let input = folder.appending(path: "input")
+            try startSession(running: "printf '\\033[?1003h\\033[?1006h'; stty raw -echo; cat > '\(input.path)'")
+            let terminal = ControlRoomTerminal()
+            let window = ControlRoomTerminalTests.window(holding: terminal)
+            defer { window.close() }
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+            func paneFlags() -> String? {
+                call(["list-panes", "-t", "=" + session, "-F", "#{mouse_all_flag}#{mouse_sgr_flag}"])?.output
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            let ready = await ControlRoomTerminalTests.waitFor {
+                clientCount == 1 && paneFlags() == "11" && terminal.currentMouseMode == .anyEvent
+            }
+            try #require(ready, "the client did not attach with every motion tracked within 10 s: clients \(String(describing: clientCount)), pane \(String(describing: paneFlags())), pane terminal \(terminal.currentMouseMode)")
+
+            let path = [CGPoint(x: 40, y: 200), CGPoint(x: 120, y: 200), CGPoint(x: 200, y: 150)]
+            terminal.mouseDown(with: try ControlRoomTerminalTests.mouse(.leftMouseDown, path[0], in: window))
+            for point in path.dropFirst() {
+                terminal.mouseDragged(with: try ControlRoomTerminalTests.mouse(.leftMouseDragged, point, in: window))
+            }
+            terminal.mouseUp(with: try ControlRoomTerminalTests.mouse(.leftMouseUp, path[2], in: window))
+            func received() -> String { (try? String(contentsOf: input, encoding: .utf8)) ?? "" }
+            let released = await ControlRoomTerminalTests.waitFor { received().hasSuffix("m") }
+            #expect(released, "the program did not get the drag's release within 10 s: \(received().debugDescription)")
+            let reports = received().split(separator: "\u{1B}").map { String($0) }
+            #expect(reports.first?.hasPrefix("[<0;") == true && reports.first?.hasSuffix("M") == true,
+                    "no press first: \(reports)")
+            #expect(reports.dropFirst().dropLast().count == 2
+                        && reports.dropFirst().dropLast().allSatisfy { $0.hasPrefix("[<32;") && $0.hasSuffix("M") },
+                    "not two motions with the button held: \(reports)")
+            #expect(reports.last?.hasPrefix("[<0;") == true, "no release last: \(reports)")
         }
 
         /// Closing a pane ends its client, which detaches; the session and its process keep running.

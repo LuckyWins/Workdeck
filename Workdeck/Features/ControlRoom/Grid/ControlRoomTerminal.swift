@@ -148,9 +148,11 @@ nonisolated struct ControlRoomScreenFreeze {
 }
 
 /// One pane's terminal: a SwiftTerm `TerminalView` that runs the pane's tmux client in its own `LocalProcess` (the
-/// pattern SwiftTerm documents for a host that handles the bytes), with the pane's font and colors, Option as Meta, and
-/// clicks and drags that stay in the pane (mouse reporting off while any button is held) while the wheel still goes to
-/// tmux, and so does a plain click once it is over (`clickThrough`). The client's output is drawn up to its ending
+/// pattern SwiftTerm documents for a host that handles the bytes), with the pane's font and colors, Option as Meta, a
+/// plain left press, drag and release that go to a chat tracking the mouse with a button held (Claude Code's own
+/// selection), and other clicks and drags that stay in the pane (mouse reporting off while one of the pane's buttons is
+/// held; ⌥ for its own selection there) while the wheel still goes to tmux, and so does a plain click once it is over
+/// in a chat that takes only clicks (`clickThrough`). The client's output is drawn up to its ending
 /// (`ControlRoomScreenFreeze`), so an ended or detached client leaves the chat's last screen. What it shows lives in
 /// SwiftTerm's buffer only while the view does: never logged, stored or copied elsewhere.
 final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
@@ -193,10 +195,12 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     private var focusPending = false
     private var reportedFocus = false
     private var appliedDark: Bool?
-    /// The mouse buttons held down in the pane (`button(of:)`): tmux hears none while any is.
+    /// The mouse buttons held down for the pane's own gestures (`button(of:)`): tmux hears none while any is.
     private var heldButtons: Set<Int> = []
-    /// The left press of the gesture under way, which goes on to tmux if the gesture ends as a plain click.
+    /// The left press of the pane's gesture under way, which goes on to tmux if the gesture ends as a plain click.
     private var leftPress: NSEvent?
+    /// The left button is down in a gesture that goes to the chat (`chatTakes(_:)`): its drag and release go there too.
+    private var chatGesture = false
 
     init() {
         let events = ClientEvents()
@@ -281,6 +285,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         // A release that never came (a modal session mid-drag) leaves no button held.
         heldButtons = []
         leftPress = nil
+        chatGesture = false
         if !allowMouseReporting {
             allowMouseReporting = true
         }
@@ -310,19 +315,48 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         }
     }
 
-    // Clicks and drags are the pane's own (spec §8): a drag selects, copied with ⌘C, a right click opens the pane's
-    // menu, and neither a right nor a middle click reaches tmux, whose pane menu could kill or respawn the chat's pane.
-    // tmux hears no press, drag or release while a button is held. The wheel still goes to tmux, which scrolls the
-    // chat's history: SwiftTerm reads `allowMouseReporting` on every event, and it is back on once every button is up.
-    // A plain left click goes on to tmux once it is over (`clickThrough`).
+    // Clicks and drags (spec §8). A chat that tracks the mouse with a button held (Claude Code: its own selection over
+    // the whole conversation, which scrolls past the edges and copies on release) gets a plain left press, its drag and
+    // its release as SwiftTerm reports them (`chatTakes(_:)`). Everything else is the pane's own: an ⌥-drag there, and
+    // any drag elsewhere, selects in the pane, copied with ⌘C; a right click opens the pane's menu; neither a right nor a
+    // middle click reaches tmux, whose pane menu could kill or respawn the chat's pane. tmux hears no press, drag,
+    // release or wheel while one of the pane's buttons is held. The wheel still goes to tmux, which scrolls the chat's
+    // history: SwiftTerm reads `allowMouseReporting` on every event, and it is back on once every button is up; during
+    // the chat's drag it goes to the chat as SwiftTerm reports it (its `scrollWheel` is public, not open). In a chat that
+    // takes only clicks, a plain left click goes on to tmux once it is over (`clickThrough`).
 
     override func mouseDown(with event: NSEvent) {
+        leftPress = nil
+        chatGesture = chatTakes(event)
+        if chatGesture {
+            // A selection the pane made goes, as a plain click in the pane clears it.
+            selectNone()
+            super.mouseDown(with: event)
+            return
+        }
         press(event)
+        if event.modifierFlags.contains(.option), currentMouseMode.sendButtonTracking() {
+            // The pane's own selection in place of the chat's: a stream as a plain drag makes, not the block SwiftTerm
+            // selects on ⌥.
+            super.mouseDown(with: Self.event(event, without: .option))
+            return
+        }
         leftPress = event
         super.mouseDown(with: event)
     }
 
+    /// The chat's drag carries no modifier pressed on the way: tmux binds ⌥ and ⌃ drags (moving the pane, a new pane).
+    override func mouseDragged(with event: NSEvent) {
+        super.mouseDragged(with: chatGesture ? Self.event(event, without: Self.paneClickModifiers) : event)
+    }
+
     override func mouseUp(with event: NSEvent) {
+        if chatGesture {
+            chatGesture = false
+            // No modifier either: ⌘ would open a link in place of the release.
+            super.mouseUp(with: Self.event(event, without: Self.paneClickModifiers))
+            return
+        }
         super.mouseUp(with: event)
         release(event)
         guard let press = leftPress else { return }
@@ -447,10 +481,29 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// The modifiers that keep a click in the pane: ⌘ opens a link, ⌥ and ⇧ select, ⌃ is the menu's.
     private static let paneClickModifiers: NSEvent.ModifierFlags = [.command, .option, .shift, .control]
 
+    /// A left press with no modifier and none of the pane's buttons held goes to the chat, with its drag and release,
+    /// when the chat tracks the mouse with a button held (button-event or any-event tracking: tmux always asks for one
+    /// with its mouse on, and its `MouseDrag1Pane` hands a drag to a program that takes the mouse). SwiftTerm reports
+    /// the press, every motion and the release; the pane selects nothing.
+    private func chatTakes(_ event: NSEvent) -> Bool {
+        heldButtons.isEmpty && event.modifierFlags.isDisjoint(with: Self.paneClickModifiers)
+            && currentMouseMode.sendButtonTracking()
+    }
+
+    /// `event` without `modifiers`, or `event` when AppKit makes no copy.
+    private static func event(_ event: NSEvent, without modifiers: NSEvent.ModifierFlags) -> NSEvent {
+        guard !event.modifierFlags.isDisjoint(with: modifiers) else { return event }
+        return NSEvent.mouseEvent(
+            with: event.type, location: event.locationInWindow, modifierFlags: event.modifierFlags.subtracting(modifiers),
+            timestamp: event.timestamp, windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber,
+            clickCount: event.clickCount, pressure: event.pressure
+        ) ?? event
+    }
+
     /// A left click the pane kept, with no drag, no selection left and no modifier, goes on to tmux once every button
-    /// is up, when the chat asks for the mouse: an agent's menu (Claude Code's questions) takes clicks as it does in a
-    /// terminal. SwiftTerm sends it as it would have without the pane's own handling, a press and a release at the
-    /// click's cell; tmux hands them to the chat.
+    /// is up, when the chat asks for clicks but not for a held button's motion (a chat that does gets the click as it
+    /// happens, `chatTakes(_:)`): an agent's menu takes clicks as it does in a terminal. SwiftTerm sends it as it would
+    /// have without the pane's own handling, a press and a release at the click's cell; tmux hands them to the chat.
     private func clickThrough(press: NSEvent, release: NSEvent) {
         guard heldButtons.isEmpty, allowMouseReporting, !selectionActive,
               press.modifierFlags.isDisjoint(with: Self.paneClickModifiers),

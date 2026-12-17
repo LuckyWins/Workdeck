@@ -172,6 +172,20 @@ While Control Room is open, a chat in Workdeck's tmux opens in the grid instead 
   for the mouse, so an agent's menu (Claude Code's questions) takes clicks as in a terminal: the pane handles it first,
   then SwiftTerm sends its press and release at the click's cell. A drag, a click that leaves a selection (a double
   click's second click; its first is a plain click) and a click with ⌘, ⌥, ⇧ or ⌃ stay the pane's.
+- **A drag (changed after implementation, user, 2026-12-17)** goes to the chat when it tracks the mouse with a button
+  held (button-event or any-event tracking, `ESC [ ? 1002 h` or `1003 h`; tmux always asks for one with its mouse on,
+  and its `MouseDrag1Pane` hands a drag to a program that takes the mouse): a plain left press, its drag and its release
+  go there as SwiftTerm reports them, so Claude Code selects over the whole conversation, scrolls when the drag passes
+  the top or bottom edge, and copies on release (`pbcopy`, and tmux's paste buffer). A plain click then reaches the
+  chat as it happens, once. Modifiers pressed during that drag are left out of its reports (tmux binds ⌥ and ⌃ drags
+  to moving the pane and opening one), and the wheel goes to the chat as SwiftTerm reports it until the button is up.
+  **⌥-drag is the pane's own selection** there, as in iTerm2: reporting off while the button is held, a normal
+  selection (not SwiftTerm's ⌥ block), copied with ⌘C or the right click's Copy; nothing of it reaches the chat. A
+  press with ⌘, ⇧ or ⌃ stays the pane's as before. Over a program that takes no mouse, tmux still asks for
+  button-event tracking, so a plain drag reaches tmux, which selects in its copy mode and copies on release (its
+  buffer, and OSC 52 to the pane, which writes the pasteboard). A terminal asked only for presses (x10, normal
+  tracking) keeps the rule above: a drag is the pane's selection and a plain click goes on to tmux once it is over;
+  one asked for no mouse sends nothing.
 - The pane takes the size it is drawn at; tmux's `window-size latest` gives the session the size of the client typed in
   last. A chat also open in a Terminal tab shows cut or with empty edges there until typed in again: accepted (the user:
   that is a rare case).
