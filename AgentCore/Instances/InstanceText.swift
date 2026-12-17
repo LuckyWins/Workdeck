@@ -28,4 +28,23 @@ nonisolated enum InstanceText {
 
     /// Said when the alias could not be taken out of `~/.zshrc`, before the line to delete.
     static let aliasLeftBehind = "Workdeck could not edit ~/.zshrc. Delete this line from it:"
+
+    /// The switch on an extra instance's row, as its accessibility label: `work on`.
+    static func switchLabel(_ name: String) -> String {
+        "\(name) on"
+    }
+
+    /// Shown for an account that is off.
+    static let offCaption = "Off"
+
+    /// Said when the last account on is asked to turn off.
+    static let lastOnHelp = "At least one account stays on."
+
+    /// The line after an account was turned off in the command line tool.
+    static func turnedOff(_ name: String) -> String {
+        "\(name) is off. Turn it on again to see its limits, chats and notes."
+    }
+
+    static let turnOffAction = "Turn off"
+    static let turnOnAction = "Turn on"
 }

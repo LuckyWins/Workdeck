@@ -138,4 +138,18 @@ struct ClaudeInstancesControllerTests {
         #expect(controller.plans["work"] == "Pro")
         #expect(controller.accounts["main"] == nil)
     }
+
+    @Test func theControllerAnnouncesAChange() throws {
+        defaults.set(["personal"], forKey: ClaudeInstanceStore.key)
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        var calls: [(String, Bool)] = []
+        controller.onPowerChanged = { calls.append(($0.name, $1)) }
+        let personal = try #require(controller.instances.first { $0.name == "personal" })
+        try controller.setOn(personal, false)
+        #expect(calls.count == 1)
+        #expect(calls.first?.0 == "personal")
+        #expect(calls.first?.1 == false)
+        #expect(!controller.isOn(personal))
+        #expect(controller.enabledInstances.map(\.name) == ["main"])
+    }
 }

@@ -58,4 +58,54 @@ struct ClaudeInstanceStoreTests {
         defaults.set(["work", "../evil", "main"], forKey: ClaudeInstanceStore.key)
         #expect(ClaudeInstanceStore(defaults: defaults, home: home).instances.map(\.name) == ["main", "work"])
     }
+
+    private func makeStore(_ names: [String]) -> ClaudeInstanceStore {
+        defaults.set(names, forKey: ClaudeInstanceStore.key)
+        return ClaudeInstanceStore(defaults: defaults, home: home)
+    }
+
+    @Test func anAccountTurnedOffLeavesTheEnabledList() throws {
+        let store = makeStore(["work", "personal"])
+        try store.setOn("personal", false)
+        #expect(store.enabledInstances.map(\.name) == ["main", "work"])
+        #expect(!store.isOn("personal"))
+        try store.setOn("personal", true)
+        #expect(store.enabledInstances.map(\.name) == ["main", "work", "personal"])
+    }
+
+    @Test func theLastAccountOnCannotBeTurnedOff() throws {
+        let store = makeStore(["work", "personal"])
+        try store.setOn("main", false)
+        try store.setOn("work", false)
+        #expect(throws: AccountPowerError.lastOn) { try store.setOn("personal", false) }
+        #expect(store.isOn("personal"))
+        #expect(AccountPowerError.lastOn.message == InstanceText.lastOnHelp)
+    }
+
+    @Test func mainCanBeOff() throws {
+        let store = makeStore(["work"])
+        try store.setOn("main", false)
+        #expect(store.enabledInstances.first?.name == "work")
+    }
+
+    @Test func anUnknownNameIsRefused() {
+        let store = makeStore(["work"])
+        #expect(throws: AccountPowerError.unknown) { try store.setOn("nobody", false) }
+    }
+
+    @Test func aHandEditedSetThatTurnsAllOffKeepsMainOn() {
+        defaults.set(["main", "work", "ghost"], forKey: ClaudeInstanceStore.offKey)
+        let store = makeStore(["work"])
+        #expect(store.isOn("main"))
+        #expect(!store.isOn("work"))
+        #expect(store.enabledInstances.map(\.name) == ["main"])
+    }
+
+    @Test func removeAndAddForgetTheOffState() throws {
+        let store = makeStore(["personal"])
+        try store.setOn("personal", false)
+        store.remove("personal")
+        _ = try store.add("personal")
+        #expect(store.isOn("personal"))
+    }
 }

@@ -22,6 +22,10 @@ final class ClaudeInstancesController {
     /// The Claude Code tool connects a new instance and cleans up a removed one.
     @ObservationIgnored var onAdded: ((ClaudeInstance) -> Void)?
     @ObservationIgnored var onRemoving: ((ClaudeInstance) -> Void)?
+    /// Called after an account was turned on or off.
+    @ObservationIgnored var onPowerChanged: ((ClaudeInstance, Bool) -> Void)?
+    /// The names of the accounts that are off, as the store holds them.
+    private var offNames: Set<String>
 
     @ObservationIgnored let home: URL
     @ObservationIgnored private let store: ClaudeInstanceStore
@@ -34,6 +38,26 @@ final class ClaudeInstancesController {
         self.launcher = launcher
         home = store.home
         instances = store.instances
+        offNames = Set(store.instances.filter { !store.isOn($0.name) }.map(\.name))
+    }
+
+    /// The instances that are on, in the list's order.
+    var enabledInstances: [ClaudeInstance] {
+        instances.filter { !offNames.contains($0.name) }
+    }
+
+    func isOn(_ instance: ClaudeInstance) -> Bool {
+        !offNames.contains(instance.name)
+    }
+
+    func setOn(_ instance: ClaudeInstance, _ on: Bool) throws(AccountPowerError) {
+        try store.setOn(instance.name, on)
+        syncOff()
+        onPowerChanged?(instance, on)
+    }
+
+    private func syncOff() {
+        offNames = Set(store.instances.filter { !store.isOn($0.name) }.map(\.name))
     }
 
     /// `~/.zshrc`, where the aliases go.
@@ -85,6 +109,7 @@ final class ClaudeInstancesController {
             return error.message
         }
         instances = store.instances
+        syncOff()
         onAdded?(instance)
         WorkdeckLog.chats.notice("Added instance \(name, privacy: .public)")
         return nil
@@ -109,6 +134,7 @@ final class ClaudeInstancesController {
         }
         store.remove(instance.name)
         instances = store.instances
+        syncOff()
         accounts[instance.name] = nil
         aliasNotes[instance.name] = nil
         WorkdeckLog.chats.notice("Removed instance \(instance.name, privacy: .public)")
