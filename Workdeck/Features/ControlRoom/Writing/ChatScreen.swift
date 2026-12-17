@@ -148,13 +148,15 @@ private nonisolated func hasChip(_ text: String) -> Bool {
 }
 
 /// The columns `text` takes in the terminal when every character's width is certain (ASCII, Latin, Greek, Cyrillic,
-/// general punctuation: one each); `nil` for anything else (wide East Asian characters, emoji, combining marks).
+/// general punctuation: one each); `nil` for anything else (wide East Asian characters, emoji, combining marks, and
+/// the soft hyphen, line and paragraph separators and direction marks, which may take none).
 private nonisolated func displayColumns<Text: StringProtocol>(_ text: Text) -> Int? {
     var columns = 0
     for character in text {
         guard character.unicodeScalars.count == 1, let value = character.unicodeScalars.first?.value,
               (0x20...0x7E).contains(value) || (0xA0...0x2FF).contains(value) || (0x370...0x52F).contains(value)
-                || (0x2010...0x205E).contains(value) else { return nil }
+                || (0x2010...0x205E).contains(value),
+              value != 0xAD, !(0x2028...0x202E).contains(value) else { return nil }
         columns += 1
     }
     return columns
@@ -342,17 +344,17 @@ private nonisolated enum ClaudeScreen {
         // and the mode line last under the box (the status lines above it are the user's own), no vim mode.
         let status = lines[(bottom + 1)...]
         guard content.first?.0 != " ", let mode = status.last?.text, mode.hasPrefix("  "),
-              modeLines.contains(where: { stem in
-                  mode.dropFirst(2).hasPrefix(stem) && (mode.count == stem.count + 2 || mode.dropFirst(2 + stem.count).hasPrefix(" · "))
-              }),
+              modeLines.contains(where: { stem in modeHints.contains { mode.dropFirst(2) == stem + $0 } }),
               !status.contains(where: { line in vimModes.contains { line.text.contains($0) } }) else { return .unknown }
         return .promptEmpty
     }
 
-    /// The mode lines Shift+Tab cycles through, as verified idle and working; a hint may follow after ` · `
-    /// (`esc to interrupt` while working, `← for agents`). Bypass permissions is not in the cycle and stays unknown.
+    /// The mode lines Shift+Tab cycles through, as verified idle and working. Bypass permissions is not in the cycle
+    /// and stays unknown.
     private static let modeLines = ["⏸ manual mode on", "⏵⏵ accept edits on (shift+tab to cycle)",
                                     "⏸ plan mode on (shift+tab to cycle)", "⏵⏵ auto mode on (shift+tab to cycle)"]
+    /// What was seen after a mode line: nothing, `esc to interrupt` while working, `← for agents` at a session's start.
+    private static let modeHints = ["", " · esc to interrupt", " · ← for agents"]
     /// Vim mode's markers (not seen while verifying; what a paste does there is not known).
     private static let vimModes = ["-- NORMAL --", "-- INSERT --", "-- VISUAL"]
 

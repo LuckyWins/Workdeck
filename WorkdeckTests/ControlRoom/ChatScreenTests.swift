@@ -76,6 +76,10 @@ import Foundation
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on (shift+tab to cycle) for now"])) == .unknown)
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode only"])) == .unknown)
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on"])) == .unknown)
+        // A hint not seen after a mode line, and two hints together (not seen either).
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏸ manual mode on · ctrl+t to hide tasks"])) == .unknown)
+        #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents"]))
+                == .unknown)
     }
 
     @Test func onlyTheVerifiedEmptyBoxIsEmpty() {
@@ -188,6 +192,9 @@ import Foundation
         // Characters whose width is not certain (wide East Asian ones) on a wrapped line: no rule either.
         let wide = bashMenu(["   2. Yes, and don’t ask again for: echo 花園の計画 and then", "      some more *"])
         #expect(numbers(claude(wide)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
+        // A direction mark or a line separator may take no column: no rule when such a line wrapped.
+        let marked = bashMenu(["   2. Yes, and don’t ask again for: echo a\u{202E}b and then", "      some more *"])
+        #expect(numbers(claude(marked)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
         // On one line nothing is joined: the rule is read as it is.
         let oneLine = bashMenu(["   2. Yes, and don’t ask again for: echo 花園 *"])
         #expect(numbers(claude(oneLine)) == PermissionMenu(yes: 1, alwaysRule: "echo 花園 *", always: 2, no: 4))
