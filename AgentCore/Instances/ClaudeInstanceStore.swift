@@ -63,16 +63,21 @@ final class ClaudeInstanceStore {
         Set(defaults.stringArray(forKey: Self.offKey) ?? [])
     }
 
+    /// Writes the effective set: names of the current list only, and `main` on when every account would be off.
     private func storeOff(_ off: Set<String>) {
-        defaults.set(off.sorted(), forKey: Self.offKey)
+        defaults.set(Self.normalized(off, in: instances).sorted(), forKey: Self.offKey)
+    }
+
+    private static func normalized(_ off: Set<String>, in instances: [ClaudeInstance]) -> Set<String> {
+        let known = Set(instances.map(\.name))
+        var result = off.intersection(known)
+        if result.count >= known.count { result.remove("main") }
+        return result
     }
 
     /// The stored names that are accounts in the list; a hand-edited set that turns every account off keeps `main` on.
     private var effectiveOff: Set<String> {
-        let known = Set(instances.map(\.name))
-        var off = storedOff.intersection(known)
-        if off.count >= known.count { off.remove("main") }
-        return off
+        Self.normalized(storedOff, in: instances)
     }
 
     /// Stored names that are still valid; anything else in the defaults is ignored.
@@ -88,7 +93,7 @@ nonisolated enum AccountPowerError: Error, Equatable {
 
     var message: String {
         switch self {
-        case .unknown: "No such account."
+        case .unknown: InstanceText.noSuchAccount
         case .lastOn: InstanceText.lastOnHelp
         }
     }

@@ -108,4 +108,21 @@ struct ClaudeInstanceStoreTests {
         _ = try store.add("personal")
         #expect(store.isOn("personal"))
     }
+
+    @Test func theStoredSetIsTheEffectiveOne() throws {
+        let store = makeStore(["work", "personal"])
+        try store.setOn("main", false)
+        try store.setOn("work", false)
+        store.remove("personal")
+        #expect(store.isOn("main"))
+        _ = try store.add("x")
+        #expect(store.isOn("main"))
+        #expect(!store.isOn("work"))
+    }
+
+    @Test func theTextsAreExact() {
+        #expect(InstanceText.turnedOff("work") == "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.")
+        #expect(InstanceText.noAccountNamed("work") == "No account named work.")
+        #expect(AccountPowerError.unknown.message == InstanceText.noSuchAccount)
+    }
 }

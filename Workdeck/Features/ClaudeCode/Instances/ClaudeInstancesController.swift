@@ -25,7 +25,7 @@ final class ClaudeInstancesController {
     /// Called after an account was turned on or off.
     @ObservationIgnored var onPowerChanged: ((ClaudeInstance, Bool) -> Void)?
     /// The names of the accounts that are off, as the store holds them.
-    private var offNames: Set<String>
+    private var offNames: Set<String> = []
 
     @ObservationIgnored let home: URL
     @ObservationIgnored private let store: ClaudeInstanceStore
@@ -38,12 +38,12 @@ final class ClaudeInstancesController {
         self.launcher = launcher
         home = store.home
         instances = store.instances
-        offNames = Set(store.instances.filter { !store.isOn($0.name) }.map(\.name))
+        syncOff()
     }
 
     /// The instances that are on, in the list's order.
     var enabledInstances: [ClaudeInstance] {
-        instances.filter { !offNames.contains($0.name) }
+        store.enabledInstances
     }
 
     func isOn(_ instance: ClaudeInstance) -> Bool {
@@ -51,9 +51,10 @@ final class ClaudeInstancesController {
     }
 
     func setOn(_ instance: ClaudeInstance, _ on: Bool) throws(AccountPowerError) {
+        let wasOn = store.isOn(instance.name)
         try store.setOn(instance.name, on)
         syncOff()
-        onPowerChanged?(instance, on)
+        if wasOn != on { onPowerChanged?(instance, on) }
     }
 
     private func syncOff() {

@@ -42,7 +42,15 @@ nonisolated enum InstanceText {
 
     /// The line after an account was turned off in the command line tool.
     static func turnedOff(_ name: String) -> String {
-        "\(name) is off. Turn it on again to see its limits, chats and notes."
+        "\(name) is turned off. Turn it on in Workdeck's Settings or workdeck /settings."
+    }
+
+    /// Said when a name is not an account.
+    static let noSuchAccount = "No such account."
+
+    /// The app link's answer for a name that is not an account.
+    static func noAccountNamed(_ name: String) -> String {
+        "No account named \(name)."
     }
 
     static let turnOffAction = "Turn off"

@@ -152,4 +152,22 @@ struct ClaudeInstancesControllerTests {
         #expect(!controller.isOn(personal))
         #expect(controller.enabledInstances.map(\.name) == ["main"])
     }
+
+    @Test func turningOnAnnouncesAndALastOnRefusalDoesNot() throws {
+        defaults.set(["personal"], forKey: ClaudeInstanceStore.key)
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        let main = try #require(controller.instances.first { $0.name == "main" })
+        let personal = try #require(controller.instances.first { $0.name == "personal" })
+        var calls: [(String, Bool)] = []
+        controller.onPowerChanged = { calls.append(($0.name, $1)) }
+        try controller.setOn(main, false)
+        try controller.setOn(personal, true)
+        #expect(calls.map(\.1) == [false])
+        calls = []
+        #expect(throws: AccountPowerError.lastOn) { try controller.setOn(personal, false) }
+        #expect(calls.isEmpty)
+        #expect(controller.isOn(personal))
+        try controller.setOn(main, true)
+        #expect(calls.count == 1 && calls[0].1 == true)
+    }
 }
