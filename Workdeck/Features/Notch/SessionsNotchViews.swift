@@ -92,6 +92,7 @@ struct SessionsList: View {
                 ForEach(state.groups) { group in
                     let header = Self.groupHeader(group)
                     TerminalHeader(title: header.title, trailing: header.count)
+                        .transition(.opacity.combined(with: .move(edge: .top)))
                     ForEach(group.rows) { row in
                         Button {
                             onActivate(row.id)
@@ -117,6 +118,7 @@ struct SessionsList: View {
                 }
             }
             .animation(.snappy, value: state.rows.map(\.id))
+            .animation(.snappy, value: state.groups.map(\.id))
             .animation(.snappy, value: state.rows.flatMap { $0.agents.map(\.id) })
             // Rows below a growing ticker slide with it (notch polish spec §4).
             .animation(reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.38), value: state.rows.map { $0.steps.map(\.id) })
@@ -130,13 +132,23 @@ struct SessionsList: View {
         (group.id, "\(group.rows.count)")
     }
 
-    static func showsTitle(_ row: SessionRow) -> Bool {
-        row.title != nil
+    /// The characters of an action that always show.
+    static let actionMinimumChars = 10
+    /// That many characters of the notch's 11 pt monospaced font.
+    static let actionMinimumWidth: CGFloat = {
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        return CGFloat(actionMinimumChars) * ("0" as NSString).size(withAttributes: [.font: font]).width
+    }()
+
+    /// The chat's name: its title (semibold), or `new chat` dim and regular before it has one.
+    static func name(_ row: SessionRow) -> (text: String, weight: Font.Weight, isDim: Bool) {
+        if let title = row.title { return (title, .semibold, false) }
+        return (SessionsText.newChat, .regular, true)
     }
 
-    /// The title, or `new chat` before the chat has one.
-    static func chatName(_ row: SessionRow) -> String {
-        row.title ?? SessionsText.newChat
+    /// The project lines the list draws, in order.
+    static func headerTitles(_ state: SessionsViewState) -> [String] {
+        state.groups.map { groupHeader($0).title }
     }
 
     static func helpText(_ row: SessionRow) -> String {
@@ -162,12 +174,14 @@ struct SessionsList: View {
                     blinks: flash?.dotBlinks == true,
                     radius: 4
                 )
-                Text(Self.chatName(row))
-                    .fontWeight(Self.showsTitle(row) ? .semibold : .regular)
-                    .foregroundStyle(Self.showsTitle(row) ? AnyShapeStyle(.foreground) : AnyShapeStyle(Terminal.dim))
+                let name = Self.name(row)
+                Text(name.text)
+                    .fontWeight(name.weight)
+                    .foregroundStyle(name.isDim ? AnyShapeStyle(Terminal.dim) : AnyShapeStyle(.foreground))
                     .lineLimit(1)
                     .truncationMode(.tail)
-                    // The title tells chats apart; the action may be cut first.
+                    // The title is cut at its end before the state word and the time, which are never cut; a
+                    // working row's action in the state's place may be cut but keeps `actionMinimumWidth`.
                     .layoutPriority(1)
                 if let account = row.account {
                     Text(account)
@@ -179,12 +193,15 @@ struct SessionsList: View {
                     .foregroundStyle(row.status == .idle ? Terminal.dim : row.status.notchColor)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                    .fixedSize(horizontal: !showsAction(row), vertical: false)
+                    .frame(minWidth: showsAction(row) ? Self.actionMinimumWidth : nil, alignment: .leading)
                 if showsAction(row), let lines = row.actionLines {
                     LineCountsText(lines: lines)
                 }
                 Text(isHovered ? "↗ open" : (row.status == .waiting ? "" : SessionsText.duration(from: row.since, to: state.now)))
                     .foregroundStyle(isHovered ? Terminal.text : Terminal.dim)
                     .frame(minWidth: 44, alignment: .trailing)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             if !row.steps.isEmpty {
                 VStack(alignment: .leading, spacing: 1) {

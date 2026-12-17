@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Workdeck
 
@@ -25,11 +26,23 @@ struct SessionsNotchViewsTests {
         SessionRow(id: "a", projectName: "orbit-app", status: .working, since: Date(timeIntervalSinceReferenceDate: 0), agents: [], hiddenAgentCount: 0, title: title)
     }
 
-    @Test func aChatWithoutATitleSaysNewChat() {
-        #expect(SessionsList.chatName(row(title: nil)) == "new chat")
-        #expect(SessionsList.chatName(row(title: "Fix flash")) == "Fix flash")
-        #expect(SessionsList.showsTitle(row(title: nil)) == false)
-        #expect(SessionsList.showsTitle(row(title: "Fix flash")))
+    @Test func aChatWithoutATitleSaysNewChatDimAndRegular() {
+        let none = SessionsList.name(row(title: nil))
+        #expect(none.text == "new chat")
+        #expect(none.isDim)
+        #expect(none.weight == .regular)
+        let titled = SessionsList.name(row(title: "Fix flash"))
+        #expect(titled.text == "Fix flash")
+        #expect(!titled.isDim)
+        #expect(titled.weight == .semibold)
+    }
+
+    @Test func theStateAndTimeAreNeverCutBeforeTheTitle() {
+        // The row's body gives the title priority 1, the state word and the time a fixed size, and a working
+        // row's action at least this many characters of the font.
+        #expect(SessionsList.actionMinimumChars == 10)
+        #expect(SessionsList.actionMinimumWidth > 10 * 5)
+        #expect(SessionsList.actionMinimumWidth < 10 * 9)
     }
 
     @Test func aRowsHelpNamesItsTitle() {
@@ -38,10 +51,16 @@ struct SessionsNotchViewsTests {
     }
 
     @Test func aGroupHasItsProjectLineAndItsChats() {
-        let state = SessionsViewState(rows: [row(title: "Fix flash")], totalCount: 1)
-        #expect(state.groups.map(\.id) == ["orbit-app"])
+        var second = row(title: "Other")
+        second.id = "b"
+        let state = SessionsViewState(rows: [row(title: "Fix flash"), second], totalCount: 2)
         let header = SessionsList.groupHeader(state.groups[0])
         #expect(header.title == "orbit-app")
-        #expect(header.count == "1")
+        #expect(header.count == "2")
+    }
+
+    @Test func theListDrawsProjectLinesAndNoSessionsHeader() {
+        let state = SessionsViewState(rows: [row(title: "Fix flash")], totalCount: 1)
+        #expect(SessionsList.headerTitles(state) == ["orbit-app"])
     }
 }
