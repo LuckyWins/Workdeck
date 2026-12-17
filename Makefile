@@ -19,7 +19,7 @@ test:
 	set -o pipefail; xcodebuild -skipPackagePluginValidation -scheme $(SCHEME) -destination '$(DESTINATION)' test 2>&1 \
 		| grep -E "error:|recorded an issue|Test run with|\*\* TEST"
 
-## install: build, quit the installed Workdeck, copy it to /Applications, and launch it
+## install: build, quit the installed Workdeck, copy it to /Applications, and launch it with a clean environment
 install: build
 	@for pid in $$(pgrep -U $$(id -u) -x Workdeck); do \
 		path=$$(ps -o comm= -p $$pid); \
@@ -37,7 +37,9 @@ install: build
 	fi
 	rm -rf "$(INSTALL_DIR)/Workdeck.app"
 	ditto "$(APP)" "$(INSTALL_DIR)/Workdeck.app"
-	open "$(INSTALL_DIR)/Workdeck.app"
+	@# With a clean environment: an app opened from a shell gets that shell's variables (a coding agent's, make's), and
+	@# Workdeck hands its environment on to the chats in its tmux.
+	/usr/bin/env -i HOME="$$HOME" USER="$$(/usr/bin/id -un)" LOGNAME="$$(/usr/bin/id -un)" PATH=/usr/bin:/bin:/usr/sbin:/sbin /usr/bin/open "$(INSTALL_DIR)/Workdeck.app"
 
 ## clean: remove ./build
 clean:

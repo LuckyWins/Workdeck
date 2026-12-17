@@ -10,7 +10,7 @@
 #   4. quits a running Workdeck like a restart, so Closed-Lid Mode carries over;
 #   5. puts the app in /Applications (the old one stays until the new one is fully copied);
 #   6. links the workdeck command into ~/.local/bin (a file of that name that is not Workdeck's stays), says when that
-#      folder is not on PATH or tmux is missing, and opens the app.
+#      folder is not on PATH or tmux is missing, and opens the app with a clean environment (clean_env).
 # It never uses sudo and touches nothing but /Applications/Workdeck.app, ~/.local/bin/workdeck (creating ~/.local/bin,
 # and ~/.local, to hold the link) and its temporary folder. Over an app already in place it ends with the version
 # installed only: the next steps are for a first install.
@@ -210,10 +210,16 @@ link_command() {
   fi
 }
 
+# Runs "$@" with HOME, USER, LOGNAME and the system PATH only. An app opened from a shell gets that shell's variables
+# (a terminal's, a coding agent's when it runs this), and Workdeck hands its environment on to the chats in its tmux.
+clean_env() {
+  /usr/bin/env -i HOME="$HOME" USER="$(/usr/bin/id -un)" LOGNAME="$(/usr/bin/id -un)" PATH=/usr/bin:/bin:/usr/sbin:/sbin "$@"
+}
+
 # After the running Workdeck was quit, a failure must not leave it closed (Closed-Lid Mode would end).
 reopen_previous() {
   if [ "${QUIT_DONE:-false}" = true ] && [ -e "$INSTALL_DIR/Workdeck.app" ]; then
-    open "$INSTALL_DIR/Workdeck.app" 2>/dev/null || true
+    clean_env /usr/bin/open "$INSTALL_DIR/Workdeck.app" 2>/dev/null || true
   fi
 }
 
@@ -258,7 +264,7 @@ main() {
   link_command
   if $system_install; then
     say "Opening Workdeck"
-    open "$INSTALL_DIR/Workdeck.app"
+    clean_env /usr/bin/open "$INSTALL_DIR/Workdeck.app"
   fi
   echo "Workdeck $VERSION is installed."
   if ! $updating; then

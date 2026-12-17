@@ -305,6 +305,32 @@ class InstallTests(unittest.TestCase):
     def test_script_parses(self):
         self.assertEqual(subprocess.run(["/bin/bash", "-n", str(SCRIPT)]).returncode, 0)
 
+    def test_the_app_is_opened_with_a_clean_environment(self):
+        """An app opened from a shell gets that shell's variables, and Workdeck hands its environment on to the chats in
+        its tmux: what the script opens gets HOME, USER, LOGNAME and the system PATH only."""
+        text = SCRIPT.read_text()
+        start = text.index("clean_env() {")
+        function = text[start:text.index("\n}\n", start) + 3]
+        env = dict(os.environ, GIT_EDITOR="true", CLAUDECODE="1", MAKEFLAGS="-j", TERM_PROGRAM="Apple_Terminal",
+                   PATH="/opt/agent/bin:/usr/bin:/bin")
+        result = subprocess.run(["/bin/bash", "-c", f"set -euo pipefail\n{function}\nclean_env /usr/bin/env"],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        user = subprocess.run(["/usr/bin/id", "-un"], capture_output=True, text=True).stdout.strip()
+        variables = dict(line.split("=", 1) for line in result.stdout.splitlines())
+        self.assertEqual(variables, {"HOME": os.environ["HOME"], "USER": user, "LOGNAME": user,
+                                     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"})
+        # Every opening of the app goes through it, and so does make install's.
+        opens = [line.strip() for line in text.splitlines() if "open " in line and "Workdeck.app" in line]
+        self.assertTrue(opens)
+        self.assertTrue(all(line.startswith("clean_env /usr/bin/open ") for line in opens), opens)
+        makefile = (ROOT / "Makefile").read_text()
+        make_opens = [line.strip() for line in makefile.splitlines() if "open " in line and "Workdeck.app" in line]
+        self.assertEqual(len(make_opens), 1, make_opens)
+        self.assertTrue(make_opens[0].startswith("/usr/bin/env -i HOME=\"$$HOME\" USER=\"$$(/usr/bin/id -un)\" "
+                                                 "LOGNAME=\"$$(/usr/bin/id -un)\" PATH=/usr/bin:/bin:/usr/sbin:/sbin "
+                                                 "/usr/bin/open "), make_opens)
+
 
 class PageTests(unittest.TestCase):
     def test_page_and_readme_share_the_command(self):
