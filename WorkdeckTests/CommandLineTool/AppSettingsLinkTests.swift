@@ -808,4 +808,16 @@ struct AppSettingsLinkTests {
         #expect(await parts.link.setDefaultAccount(nil, forProject: "-Users-me-api") == nil)
         #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
     }
+
+    /// The window's picker and `/settings` never offer an account that is off.
+    @Test func defaultAccountRefusesAnAccountThatIsOff() async throws {
+        defaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        try makeChat(in: "-Users-me-api", configFolder: ".claude-work")
+        let parts = makeLink()
+        #expect(parts.link.setAccountPower(name: "work", on: false) == nil)
+        #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == LinkRefusal(text: InstanceText.turnedOff("work")))
+        #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
+        #expect(await parts.link.setDefaultAccount("main", forProject: "-Users-me-api") == nil)
+        #expect(ChatDefaultAccounts.all(in: defaults) == ["-Users-me-api": "main"])
+    }
 }

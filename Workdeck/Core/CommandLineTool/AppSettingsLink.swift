@@ -333,10 +333,13 @@ final class AppSettingsLink: SettingsControlling {
     }
 
     /// As the Chats window's picker, for a project some account has chats in; an account whose `projects` folder the
-    /// rule refuses is not looked in.
+    /// rule refuses is not looked in. An account that is off is refused, as the picker never offers one.
     func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal? {
         if let account, !instances.instances.contains(where: { $0.name == account }) {
             return LinkRefusal(text: Self.unknownAccount)
+        }
+        if let account, !instances.isOn(named: account) {
+            return LinkRefusal(text: InstanceText.turnedOff(account))
         }
         let readable = instances.instances.filter { LinkedFileRule.refusal(for: $0.projectsDirectory, home: home) == nil }
         guard await chats.knowsProject(project, in: Set(readable.map(\.name))) else {
