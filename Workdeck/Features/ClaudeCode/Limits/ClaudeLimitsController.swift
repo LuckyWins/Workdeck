@@ -26,6 +26,9 @@ final class ClaudeLimitsController {
     /// polled; its status line and files stay as they are.
     @ObservationIgnored var isAccountOn: (String?) -> Bool = { _ in true }
 
+    /// Each account's power at the last `accountPowerChanged`, so only a changed account's poller is touched.
+    @ObservationIgnored private var lastPower: [String: Bool] = [:]
+
     @ObservationIgnored private let activity: any SessionActivityMonitoring
     @ObservationIgnored private let makeAccount: ((ClaudeInstance) -> AccountLimits)?
     @ObservationIgnored private var isStarted = false
@@ -55,13 +58,15 @@ final class ClaudeLimitsController {
 
     /// An account was turned on or off: its usage API poller starts or stops to match, and the notch redraws.
     func accountPowerChanged() {
-        if settings.fetchFromAPI {
-            for account in accounts {
-                if isAccountOn(account.name) {
-                    account.poller.start()
-                } else {
-                    account.poller.stop()
-                }
+        for account in accounts {
+            let isOn = isAccountOn(account.name)
+            let wasOn = lastPower[account.label] ?? true
+            lastPower[account.label] = isOn
+            guard settings.fetchFromAPI, isOn != wasOn else { continue }
+            if isOn {
+                account.poller.start()
+            } else {
+                account.poller.stop()
             }
         }
         onChange?()

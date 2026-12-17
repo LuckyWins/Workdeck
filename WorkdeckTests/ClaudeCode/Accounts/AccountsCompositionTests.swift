@@ -17,7 +17,6 @@ struct AccountsCompositionTests {
     let mainPoller = FakePoller()
     let power = PowerBox()
 
-    @MainActor
     final class PowerBox {
         var off: Set<String> = []
     }
@@ -138,14 +137,27 @@ struct AccountsCompositionTests {
         controller.limits.setFetchFromAPI(true)
         #expect(extraPoller.stopCount == 0)
         let starts = extraPoller.startCount
+        controller.limits.popoverOpened()
+        #expect(extraPoller.staleCheckCount == 1)
         turn("personal", on: false, controller)
         #expect(extraPoller.stopCount == 1)
         controller.limits.popoverOpened()
-        let stale = extraPoller.staleCheckCount
-        controller.limits.popoverOpened()
-        #expect(extraPoller.staleCheckCount == stale)
+        #expect(extraPoller.staleCheckCount == 1)
         turn("personal", on: true, controller)
         #expect(extraPoller.startCount == starts + 1)
+    }
+
+    @Test func mainOffAndNoDataShowsAnAccountOnNeverMain() {
+        let controller = makeController()
+        turn("main", on: false, controller)
+        #expect(controller.notchPart.accounts.map(\.name) == ["personal"])
+        #expect(controller.notchPart.compactBlock?.name == "personal")
+    }
+
+    @Test func diagnosticsMarkAnAccountThatIsOff() {
+        let controller = makeController()
+        turn("personal", on: false, controller)
+        #expect(controller.diagnosticsText(logLines: []).contains("Account personal (off):"))
     }
 
     @Test func theRecapRecordsNoSampleForAnAccountThatIsOff() throws {

@@ -102,9 +102,10 @@ final class ClaudeCodeController {
             hooksConnected: sessions.isHooksConnected,
             sessions: sessions.store.sessions,
             accounts: limits.extras.map { account in
+                let power = limits.isAccountOn(account.name) ? "" : " (off)"
                 let age = account.store.age.map { "\(Int($0 / 60))m old" } ?? "none"
                 let hooks = sessions.instanceHooks[account.label]?.status == .connected ? "connected" : "not connected"
-                return "Account \(account.label): status line \(account.isConnected ? "connected" : "not connected"); data \(age); usage API \(String(describing: account.poller.status)); hooks \(hooks)"
+                return "Account \(account.label)\(power): status line \(account.isConnected ? "connected" : "not connected"); data \(age); usage API \(String(describing: account.poller.status)); hooks \(hooks)"
             } + extraLines,
             logLines: logLines
         )
@@ -242,7 +243,7 @@ final class ClaudeCodeController {
     }
 
     /// "With sessions": the account closest to its limit; otherwise the account of the latest session (spec §4.3).
-    private func compactAccount(among shown: [AccountLimits]) -> AccountLimits {
+    private func compactAccount(among shown: [AccountLimits]) -> AccountLimits? {
         if settings.mode == .withSessions {
             let closest = shown.max { lhs, rhs in
                 (UsageFormatting.mostPressing(lhs.store.currentWindows)?.usedPercent ?? -1)
@@ -259,7 +260,7 @@ final class ClaudeCodeController {
         if !sessions.store.sessions.isEmpty, let account = shown.first(where: { $0.name == sessions.activeAccount }) {
             return account
         }
-        return shown.first(where: \.hasData) ?? shown[0]
+        return shown.first(where: \.hasData) ?? shown.first
     }
 }
 
@@ -324,13 +325,14 @@ extension ClaudeCodeController: AgentSource {
             return demoPart
         }
         let withData = limits.accountsOn.filter { $0.hasData || usageProblem(of: $0) != nil || isWaiting($0) }
-        let shown = withData.isEmpty ? [limits.main] : withData
+        // An account that is off never has a block, main included: with no data anywhere, the first account on.
+        let shown = withData.isEmpty ? Array(limits.accountsOn.prefix(1)) : withData
         let compact = compactAccount(among: shown)
         let plans = planLabels()
         let listed = sessions.listedSessions
         // Accounts with a listed session get full blocks; with no session anywhere, the compact notch's account does.
         let withSessions = Set(sessions.store.sessions.map { $0.instance ?? ClaudeInstance.mainName })
-        let activeLabels = withSessions.isEmpty ? [compact.label] : withSessions
+        let activeLabels = withSessions.isEmpty ? (compact.map { [$0.label] } ?? []) : withSessions
         return AgentNotchPart(
             agent: .claudeCode,
             isEnabled: settings.isEnabled,
@@ -350,17 +352,17 @@ extension ClaudeCodeController: AgentSource {
                     isActive: activeLabels.contains(account.label)
                 )
             },
-            compactIndex: shown.firstIndex { $0.label == compact.label } ?? 0,
+            compactIndex: shown.firstIndex { $0.label == compact?.label } ?? 0,
             // Main needs no letter; another account is always marked, even when it is the only one with data.
-            compactLabel: compact.name.map { String($0.prefix(1)) },
-            now: compact.store.now,
+            compactLabel: compact?.name.map { String($0.prefix(1)) },
+            now: compact?.store.now ?? sessions.store.now,
             sessions: listed,
             sessionsNow: sessions.store.now,
             showsAccounts: sessions.showsAccounts,
             sessionsConnected: sessions.isHooksConnected,
             activeCount: sessions.viewState.activeCount,
             openCount: sessions.openSessionCount,
-            limitsChangedAt: compact.store.age.map { compact.store.now.addingTimeInterval(-$0) },
+            limitsChangedAt: compact.flatMap { account in account.store.age.map { account.store.now.addingTimeInterval(-$0) } },
             sessionTitles: sessions.titles.titles
         )
     }
