@@ -58,6 +58,32 @@ nonisolated enum ControlRoomText {
     static let send = "Send"
     static let composerPicker = "Chats"
 
+    /// What a sent bubble says (part 3 spec §4): the start of its `Not sent:` line.
+    static let notSent = "Not sent:"
+
+    /// Why a chat did not get a message, on the `Not sent:` line (spec §4, §6a).
+    static func notSentReason(_ reason: NotSentReason) -> String {
+        switch reason {
+        case .waitingForYou: "waiting for you"
+        case .notInTmux: "not in Workdeck's tmux"
+        case .ended: "ended"
+        case .couldNotBeReached: "could not be reached"
+        case .busy: "busy in its terminal"
+        case .somethingTyped: "something is typed in its terminal"
+        }
+    }
+
+    /// Whom a message to `@all` went to, after `you → `: "@all · 4 chats", the chats it was tried in.
+    static func sentToAll(_ count: Int) -> String {
+        "@all · " + (count == 1 ? "1 chat" : "\(count) chats")
+    }
+
+    /// A chat as a sent message names it, as the picker and its chips do: its title on one line, else `new chat`.
+    static func sentChatName(_ title: String?) -> String {
+        let name = title.map(oneLine) ?? ""
+        return name.isEmpty ? pickerNewChat : name
+    }
+
     /// `@all`'s note in the picker (0K, C33): the chats it will be tried in, and apart those in Workdeck's tmux that
     /// wait for you: "3 chats · 1 waits for you"; "3 chats" when none waits.
     static func composerAllReach(_ count: Int, waiting: Int) -> String {

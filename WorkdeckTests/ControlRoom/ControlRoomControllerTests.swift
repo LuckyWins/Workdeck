@@ -2004,4 +2004,83 @@ struct ControlRoomControllerTests {
         #expect(controller.sentMessages.last?.result == SendResult(sent: [], notSent: [("w", .waitingForYou)]))
         #expect(terminal.pastes.isEmpty)
     }
+
+    // MARK: Sent bubbles (part 3 spec §4, C31)
+
+    private func sentItems(_ items: [FeedItem]) -> [SentMessage] {
+        items.compactMap { if case let .sent(message) = $0 { message } else { nil } }
+    }
+
+    @Test func sentBubblesFoldTheirChatsPromptsOnceRead() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", last: 10), session("b", last: 20)], terminal: terminal)
+        let id = controller.sendMessage("Ship it", to: ["a", "b"], address: .all(count: 2), feed: .everyone)
+        // In the feed at once, as one bubble.
+        #expect(sentItems(controller.items).map(\.id) == [id])
+        await controller.settle()
+        #expect(terminal.pastes == ["Ship it", "Ship it"])
+        #expect(sentItems(controller.items).first?.result == SendResult(sent: ["a", "b"]))
+        // Each chat records a prompt: a's is the message; in b something else was typed right after.
+        await source.scriptPrompt("Ship it\n", at: fixedNow.addingTimeInterval(3602))
+        await source.scriptPrompt("Something else", at: fixedNow.addingTimeInterval(3603))
+        controller.receive([event(.userPromptSubmit, 3602, session: "a"), event(.userPromptSubmit, 3603, session: "b")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.prompt(for: promptKey("a", 3602)) != nil && controller.prompt(for: promptKey("b", 3603)) != nil)
+        let fold = controller.sentFold(in: controller.items)
+        #expect(fold == SentFold.Hidden(prompts: [promptKey("a", 3602)]))
+        let rows = ControlRoomFeedRow.rows(controller.items, everyone: true, hasWords: { _ in true }, isNotYours: controller.isNotYours, hidden: fold)
+        let yous = rows.compactMap { row -> String? in
+            if case let .item(.you(chat, _)) = row { chat.sessionID } else { nil }
+        }
+        #expect(yous == ["b"])
+        #expect(sentItems(controller.items).first.map { rows.contains(.item(.sent($0))) } == true)
+
+        // Sent from a's own feed: the bubble there until a's "You" with the same text is read, then the "You".
+        clock.now = fixedNow.addingTimeInterval(3605)
+        controller.filter.chat = "a"
+        let own = controller.sendMessage("Commit it", to: ["a"], address: .chat, feed: .chat("a"))
+        #expect(sentItems(controller.items).map(\.id) == [own])
+        await controller.settle()
+        #expect(controller.sentFold(in: controller.items) == SentFold.Hidden())
+        await source.scriptPrompt("Commit it", at: fixedNow.addingTimeInterval(3610))
+        controller.receive([event(.userPromptSubmit, 3610, session: "a")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.sentFold(in: controller.items) == SentFold.Hidden(sent: [own], replacing: [promptKey("a", 3610)]))
+        // Everyone shows a's "You" for it as today, without a bubble.
+        controller.filter.chat = nil
+        #expect(sentItems(controller.items).map(\.id) == [id])
+        #expect(!controller.sentFold(in: controller.items).prompts.contains(promptKey("a", 3610)))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingTheWindowDropsSentMessages() async {
+        let held = HeldSleep()
+        held.isHolding = false
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", last: 10)], terminal: terminal, sleep: { await held.sleep($0) })
+        let first = controller.sendMessage("Ship it", to: ["a"], address: .all(count: 1), feed: .everyone)
+        #expect(sentItems(controller.items).map(\.id) == [first])
+        await controller.settle()
+        // Its result fills the feed's bubble.
+        #expect(sentItems(controller.items).first?.result == SendResult(sent: ["a"]))
+        #expect(sentItems(controller.items).first?.isDone == true)
+
+        // Closed while another is being written: its result comes after and is dropped with it.
+        held.isHolding = true
+        let asked = held.asked.count
+        controller.sendMessage("Commit it", to: ["a"], address: .all(count: 1), feed: .everyone)
+        await held.untilAsked(asked + 1)
+        controller.isOpen = false
+        #expect(controller.sentMessages.isEmpty)
+        #expect(controller.items.isEmpty)
+        held.release()
+        await controller.settle()
+        #expect(controller.sentMessages.isEmpty)
+
+        // Opened again, nothing of them shows.
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.sentMessages.isEmpty)
+        #expect(sentItems(controller.items).isEmpty)
+        #expect(controller.sentFold(in: controller.items) == SentFold.Hidden())
+    }
 }

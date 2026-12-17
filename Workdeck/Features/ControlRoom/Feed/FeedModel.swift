@@ -70,16 +70,25 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
     case needsYou(FeedChat, request: String, key: TurnKey, call: String?, answered: Bool)
     case system(FeedChat?, FeedSystemLine, at: Date)
     case day(Date)
+    /// A message sent from the field (part 3 spec §4), in the feed it was sent from. Its text is display-only: the
+    /// message's description and mirror leave it out.
+    case sent(SentMessage)
 
     var id: String {
         switch self {
-        case let .you(chat, at): "you-\(chat.sessionID)-\(at.timeIntervalSince1970)"
+        case let .you(chat, at): Self.youID(PromptKey(sessionID: chat.sessionID, at: at))
         case let .steps(chat, _, since, _): "steps-\(chat.sessionID)-\(since.timeIntervalSince1970)"
         case let .words(_, key): "words-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .needsYou(_, _, key, _, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .system(chat, line, at): "system-\(chat?.sessionID ?? "all")-\(line)-\(at.timeIntervalSince1970)"
         case let .day(date): "day-\(date.timeIntervalSince1970)"
+        case let .sent(message): "sent-\(message.id)"
         }
+    }
+
+    /// The id of the "You" of the turn `key` names.
+    static func youID(_ key: PromptKey) -> String {
+        "you-\(key.sessionID)-\(key.at.timeIntervalSince1970)"
     }
 }
 

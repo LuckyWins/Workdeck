@@ -346,3 +346,112 @@ nonisolated extension FeedSystemLine {
         }
     }
 }
+
+/// The caption above a sent message's bubble (part 3 spec §4, 0K): `you → @all · 4 chats · 20:14`, or the chats picked
+/// by name, `you → Review screen polish, new chat · 20:14`, in Everyone; `you · 20:14` in the chat's own feed, as the
+/// chat's own "You" there. Display-only, as `ControlRoomPlace`.
+nonisolated struct ControlRoomSentCaption: Hashable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// Whom it went to, in Everyone; `nil` in the chat's own feed.
+    let to: String?
+    /// The same for VoiceOver: "all 4 chats".
+    let spokenTo: String?
+    let time: String
+
+    /// `name`: a chat's name by session ID (`ControlRoomText.sentChatName`).
+    init(to address: SentAddress, time: String, name: (String) -> String) {
+        switch address {
+        case let .all(count):
+            to = ControlRoomText.sentToAll(count)
+            spokenTo = "all " + (count == 1 ? "1 chat" : "\(count) chats")
+        case let .chats(ids):
+            let names = ids.map(name).joined(separator: ", ")
+            to = names
+            spokenTo = names
+        case .chat:
+            to = nil
+            spokenTo = nil
+        }
+        self.time = time
+    }
+
+    var text: String {
+        to.map { "you → \($0) · \(time)" } ?? "you · \(time)"
+    }
+
+    /// What VoiceOver reads: "You to all 4 chats, 20:14".
+    var spoken: String {
+        spokenTo.map { "You to \($0), \(time)" } ?? "You, \(time)"
+    }
+
+    var description: String {
+        "ControlRoomSentCaption"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
+    }
+}
+
+/// A chat as a sent message's `Not sent:` line names it: its project, when the chat is still listed, and its name.
+/// Display-only, as `ControlRoomPlace`.
+nonisolated struct ControlRoomSentChat: Hashable, Sendable, CustomStringConvertible, CustomReflectable {
+    let project: String?
+    /// Its title on one line, or `new chat`.
+    let name: String
+
+    var description: String {
+        "ControlRoomSentChat"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
+    }
+}
+
+nonisolated extension ControlRoomSentChat {
+    /// The chat of a list row; `nil`: one no longer listed, named `new chat`.
+    init(_ row: ControlRoomChat?) {
+        project = row?.chat.project
+        name = ControlRoomText.sentChatName(row?.title)
+    }
+}
+
+/// The line under a sent bubble (part 3 spec §4, 0K): the chats that did not get the message and why, in the order they
+/// were done, `Not sent: api-server › Add last_seen — waiting for you · docs-site › new chat — not in Workdeck's tmux`.
+/// It fills in as each chat is done. Display-only, as `ControlRoomPlace`.
+nonisolated struct ControlRoomNotSentLine: Hashable, Sendable, CustomStringConvertible, CustomReflectable {
+    struct Entry: Hashable, Sendable {
+        let chat: ControlRoomSentChat
+        let reason: NotSentReason
+
+        /// "api-server › Add last_seen"; the name alone without a project.
+        var name: String {
+            chat.project.map { "\($0) › \(chat.name)" } ?? chat.name
+        }
+
+        /// "api-server › Add last_seen — waiting for you".
+        var text: String {
+            "\(name) — \(ControlRoomText.notSentReason(reason))"
+        }
+    }
+
+    let entries: [Entry]
+
+    /// `nil` while no chat done so far was skipped. `chat`: how each session ID is named.
+    init?(_ result: SendResult, chat: (String) -> ControlRoomSentChat) {
+        guard !result.notSent.isEmpty else { return nil }
+        entries = result.notSent.map { Entry(chat: chat($0.0), reason: $0.1) }
+    }
+
+    var text: String {
+        "\(ControlRoomText.notSent) " + entries.map(\.text).joined(separator: " · ")
+    }
+
+    var description: String {
+        "ControlRoomNotSentLine(\(entries.count) skipped)"
+    }
+
+    var customMirror: Mirror {
+        Mirror(self, children: [])
+    }
+}

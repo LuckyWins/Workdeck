@@ -307,6 +307,8 @@ struct ControlRoomMessage: View {
             case .words:
                 // `ControlRoomFeedRow.rows` gives words their own row.
                 EmptyView()
+            case let .sent(message):
+                sent(message)
             }
         }
     }
@@ -338,6 +340,23 @@ struct ControlRoomMessage: View {
             VStack(alignment: .trailing, spacing: Self.captionSpacing) {
                 ControlRoomYouCaptionView(caption: ControlRoomYouCaption(place: place(chat), time: clock(time)))
                 ControlRoomYouBubble(prompt: controller.prompt(for: PromptKey(sessionID: chat.sessionID, at: time)))
+            }
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// A message sent from the field (part 3 spec §4, 0K), on the user's side as "You" is: the caption says whom it went
+    /// to, the text is in the blue bubble as a prompt is, and under it, once a chat it was meant for did not get it, the
+    /// `Not sent:` line, filling in as the chats are done.
+    private func sent(_ message: SentMessage) -> some View {
+        let chat = { (id: String) in ControlRoomSentChat(chats[id]) }
+        return ControlRoomSideLayout(trailing: true) {
+            VStack(alignment: .trailing, spacing: Self.captionSpacing) {
+                ControlRoomSentCaptionView(caption: ControlRoomSentCaption(to: message.to, time: clock(message.at)) { chat($0).name })
+                ControlRoomYouBubble(prompt: AgentWords(text: message.text))
+                if let line = ControlRoomNotSentLine(message.result, chat: chat) {
+                    ControlRoomNotSentView(line: line)
+                }
             }
             .accessibilityElement(children: .combine)
         }
@@ -456,7 +475,73 @@ struct ControlRoomYouCaptionView: View {
 
     /// The system blue, lighter on a dark window.
     private var chatColor: Color {
+        Self.addressColor(colorScheme)
+    }
+
+    /// Whom a caption names, the chat or a sent message's addressees: the system blue, lighter on a dark window.
+    static func addressColor(_ colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? Color.blue.mix(with: .white, by: 0.4) : .blue
+    }
+}
+
+/// The caption above a sent message (part 3 spec §4, 0K): "you → " and whom it went to in light blue, `@all · 4 chats`
+/// or the chats' names, then the time; `you · time` in the chat's own feed.
+struct ControlRoomSentCaptionView: View {
+    let caption: ControlRoomSentCaption
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            Text(verbatim: "you")
+                .fixedSize()
+            if let to = caption.to {
+                ControlRoomSeparator(mark: "→")
+                Text(verbatim: to)
+                    .foregroundStyle(ControlRoomYouCaptionView.addressColor(colorScheme))
+                    .lineLimit(1)
+            }
+            ControlRoomSeparator()
+            Text(verbatim: caption.time)
+                .fixedSize()
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(caption.spoken)
+    }
+}
+
+/// The `Not sent:` line under a sent bubble (part 3 spec §4, 0K): gray, each chat's project in its repository's color as
+/// Everyone's lines name it, wrapping, aligned with the bubble's trailing edge.
+struct ControlRoomNotSentView: View {
+    let line: ControlRoomNotSentLine
+
+    /// About 1.4 times the 11 point text, as 0K draws it.
+    static let lineSpacing: CGFloat = 2
+
+    var body: some View {
+        text
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.trailing)
+            .lineSpacing(Self.lineSpacing)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(line.text)
+    }
+
+    private var text: Text {
+        var text = Text(verbatim: ControlRoomText.notSent + " ")
+        for (index, entry) in line.entries.enumerated() {
+            if index > 0 {
+                text = Text("\(text)\(Text(verbatim: " · "))")
+            }
+            if let project = entry.chat.project {
+                text = Text("\(text)\(Text(verbatim: project).foregroundStyle(RepositoryColor.textColor(for: project)))\(Text(verbatim: " › "))")
+            }
+            text = Text("\(text)\(Text(verbatim: "\(entry.chat.name) — \(ControlRoomText.notSentReason(entry.reason))"))")
+        }
+        return text
     }
 }
 

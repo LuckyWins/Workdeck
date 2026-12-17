@@ -141,6 +141,7 @@ nonisolated extension FeedItem {
         case let .you(_, at), let .steps(_, _, _, at), let .system(_, _, at): at
         case let .words(_, key), let .needsYou(_, _, key, _, _): key.end
         case let .day(date): date
+        case let .sent(message): message.at
         }
     }
 }

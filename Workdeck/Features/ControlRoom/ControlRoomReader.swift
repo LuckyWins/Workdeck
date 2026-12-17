@@ -127,7 +127,7 @@ final class ControlRoomReader {
                 }
             case let .you(chat, at):
                 wantedPrompts[chat.sessionID, default: []].append(PromptKey(sessionID: chat.sessionID, at: at))
-            case .steps, .system, .day:
+            case .steps, .system, .day, .sent:
                 break
             }
         }

@@ -534,4 +534,138 @@ struct FeedBuilderTests {
         #expect(unknown.isEmpty, "\(unknown)")
         #expect(!strings.contains("SECRET PROMPT"))
     }
+
+    // MARK: Sent messages (part 3 spec §4, C31)
+
+    private let other = FeedChat(sessionID: "s2", agent: .codex, project: "api-server", account: nil)
+
+    /// A message sent `seconds` after `fixedNow` to `chats`; those in `notSent` did not get it, the others did.
+    private func sent(
+        _ id: Int, _ text: String, to address: SentAddress, feed: ComposerFeed = .everyone, chats: [String], at seconds: TimeInterval,
+        notSent: [(String, NotSentReason)] = []
+    ) -> SentMessage {
+        var message = SentMessage(id: id, text: text, to: address, feed: feed, sessionIDs: chats, at: fixedNow.addingTimeInterval(seconds))
+        message.result.sent = chats.filter { id in !notSent.contains { $0.0 == id } }
+        message.result.notSent = notSent
+        message.isDone = true
+        return message
+    }
+
+    private func youKey(_ session: String, _ seconds: TimeInterval) -> PromptKey {
+        PromptKey(sessionID: session, at: fixedNow.addingTimeInterval(seconds))
+    }
+
+    /// The rows the feed draws for `items` with `hidden` folded away; every turn's words read.
+    private func rows(_ items: [FeedItem], _ hidden: SentFold.Hidden, everyone: Bool = true) -> [ControlRoomFeedRow] {
+        ControlRoomFeedRow.rows(items, everyone: everyone, hasWords: { _ in true }, isNotYours: { _ in false }, hidden: hidden)
+    }
+
+    @Test func anAllMessageIsOneBubble() {
+        let message = sent(1, "Commit what you have", to: .all(count: 2), chats: ["s1", "s2"], at: 10)
+        let events = ["s1": [event(.userPromptSubmit, 0), event(.stop, 5)], "s2": [hookEvent(.userPromptSubmit, at: 20, session: "s2")]]
+        func build(_ filter: FeedFilter, _ sent: [SentMessage]) -> [FeedItem] {
+            withoutDays(FeedBuilder.items(
+                events: events, chats: ["s1": chat, "s2": other], live: ["s1", "s2"], limits: [], sent: sent, filter: filter,
+                now: fixedNow.addingTimeInterval(3600), calendar: calendar
+            ))
+        }
+        let all = build(everyone, [message])
+        // One bubble, not one per chat, in its place by time: after the first chat's turn, before the second's prompt.
+        #expect(all.filter { if case .sent = $0 { true } else { false } } == [.sent(message)])
+        #expect(all.map(\.time) == all.map(\.time).sorted())
+        let bubble = all.firstIndex(of: .sent(message))
+        #expect(bubble != nil && bubble == all.firstIndex(of: .you(other, at: fixedNow.addingTimeInterval(20))).map { $0 - 1 })
+        #expect(FeedItem.sent(message).id == "sent-1")
+        #expect(FeedItem.sent(message).time == fixedNow.addingTimeInterval(10))
+        // Each chat's own feed shows its "You" as today, without the bubble.
+        #expect(!build(FeedFilter(chat: "s1", needsYouOnly: false), [message]).contains(.sent(message)))
+        // A message sent from a chat's own feed shows there only, not in Everyone.
+        let own = sent(2, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 30)
+        #expect(build(FeedFilter(chat: "s1", needsYouOnly: false), [own]).contains(.sent(own)))
+        #expect(!build(everyone, [own]).contains(.sent(own)))
+        #expect(!build(FeedFilter(chat: "s2", needsYouOnly: false), [own]).contains(.sent(own)))
+        // "Needs you" lists what waits only.
+        #expect(!build(FeedFilter(chat: nil, needsYouOnly: true), [message]).contains(.sent(message)))
+        // The item carries no text in its description or its mirror.
+        #expect(!String(describing: all).contains("Commit"))
+        var dumped = ""
+        dump(all, to: &dumped)
+        #expect(!dumped.contains("Commit"))
+    }
+
+    @Test func promptsThatMatchFoldIntoIt() {
+        let message = sent(1, "Commit what you have", to: .all(count: 2), chats: ["s1", "s2"], at: 0)
+        let items: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(3)), .you(other, at: fixedNow.addingTimeInterval(120))]
+        // The same text, give or take the line break a transcript keeps, within two minutes, in the chats it went to.
+        let prompts = [youKey("s1", 3): "Commit what you have\n", youKey("s2", 120): "  Commit what you have"]
+        let hidden = SentFold.hidden(items) { prompts[$0] }
+        #expect(hidden.prompts == [youKey("s1", 3), youKey("s2", 120)])
+        #expect(hidden.sent.isEmpty && hidden.replacing.isEmpty)
+        #expect(rows(items, hidden) == [.item(.sent(message))])
+        // A prompt not read yet is the message's until read: it does not show and then go again.
+        #expect(SentFold.hidden(items) { _ in nil }.prompts == [youKey("s1", 3), youKey("s2", 120)])
+        // A chat not reported yet counts as reached: its prompt may come before its report.
+        var pending = message
+        pending.result = SendResult(sent: ["s1"])
+        pending.isDone = false
+        #expect(SentFold.hidden([.sent(pending)] + items.dropFirst()) { prompts[$0] }.prompts == [youKey("s1", 3), youKey("s2", 120)])
+        // The same text sent twice: each message folds one prompt per chat, so a third one still shows.
+        let again = sent(2, "Commit what you have", to: .all(count: 1), chats: ["s1"], at: 60)
+        let twice: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(3)), .sent(again),
+                                 .you(chat, at: fixedNow.addingTimeInterval(61)), .you(chat, at: fixedNow.addingTimeInterval(62))]
+        let folded = SentFold.hidden(twice) { _ in "Commit what you have" }
+        #expect(folded.prompts == [youKey("s1", 3), youKey("s1", 61)])
+        #expect(rows(twice, folded) == [.item(.sent(message)), .item(.sent(again)), .item(.you(chat, at: fixedNow.addingTimeInterval(62)))])
+    }
+
+    @Test func aDifferentPromptStillShows() {
+        let message = sent(1, "Commit what you have", to: .chats(["s1", "s2"]), chats: ["s1", "s2"], at: 0, notSent: [("s2", .busy)])
+        let items: [FeedItem] = [
+            .you(chat, at: fixedNow.addingTimeInterval(-1)), .sent(message), .you(chat, at: fixedNow.addingTimeInterval(5)),
+            .you(other, at: fixedNow.addingTimeInterval(6)), .you(chat, at: fixedNow.addingTimeInterval(121)),
+        ]
+        let prompts = [
+            // Before it was sent.
+            youKey("s1", -1): "Commit what you have",
+            // Something else typed in its terminal.
+            youKey("s1", 5): "Commit what you have, then push",
+            // A chat that did not get it.
+            youKey("s2", 6): "Commit what you have",
+            // Past two minutes.
+            youKey("s1", 121): "Commit what you have",
+        ]
+        let hidden = SentFold.hidden(items) { prompts[$0] }
+        #expect(hidden == SentFold.Hidden())
+        #expect(rows(items, hidden) == items.map { .item($0) })
+        // A turn that is not the user's never stands for the message.
+        let theirs: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(2))]
+        #expect(SentFold.hidden(theirs, prompt: { _ in nil }, isNotYours: { $0 == youKey("s1", 2) }) == SentFold.Hidden())
+    }
+
+    @Test func aChatsOwnFeedShowsItsYou() {
+        let message = sent(1, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 0)
+        let you = FeedItem.you(chat, at: fixedNow.addingTimeInterval(4))
+        // Just sent: the bubble.
+        #expect(rows([.sent(message)], SentFold.hidden([.sent(message)]) { _ in nil }, everyone: false) == [.item(.sent(message))])
+        // Its "You" came and is not read yet: the bubble stands for it, so it does not show twice.
+        let items: [FeedItem] = [.sent(message), you]
+        #expect(rows(items, SentFold.hidden(items) { _ in nil }, everyone: false) == [.item(.sent(message))])
+        // Read with the same text: the "You" takes the bubble's place, without rising in as a new row.
+        let read = SentFold.hidden(items) { $0 == self.youKey("s1", 4) ? "Ship it" : nil }
+        #expect(read.sent == [1] && read.replacing == [youKey("s1", 4)] && read.prompts.isEmpty)
+        #expect(rows(items, read, everyone: false) == [.item(you)])
+        // Another text: both show.
+        #expect(rows(items, SentFold.hidden(items) { _ in "Something else" }, everyone: false) == items.map { .item($0) })
+        // A bubble whose chat is on its Not sent: line stays.
+        let skipped = sent(2, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 0, notSent: [("s1", .somethingTyped)])
+        let kept: [FeedItem] = [.sent(skipped), you]
+        #expect(rows(kept, SentFold.hidden(kept) { _ in "Ship it" }, everyone: false) == kept.map { .item($0) })
+        // Sent from the chat's own feed, it is no bubble in Everyone, where its "You" shows as today.
+        let everyoneItems = withoutDays(FeedBuilder.items(
+            events: ["s1": [event(.userPromptSubmit, 4)]], chats: ["s1": chat], live: ["s1"], limits: [], sent: [message], filter: everyone,
+            now: fixedNow.addingTimeInterval(3600), calendar: calendar
+        ))
+        #expect(everyoneItems == [you])
+        #expect(SentFold.hidden(everyoneItems) { _ in "Ship it" } == SentFold.Hidden())
+    }
 }

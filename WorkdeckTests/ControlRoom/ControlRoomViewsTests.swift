@@ -142,6 +142,89 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomYouCaption(place: nil, time: "15:30").spoken == "You, 15:30")
     }
 
+    @Test func theSentCaptionSaysWhoItWentTo() {
+        let names = ["a": "Review screen polish", "b": "new chat"]
+        func caption(_ address: SentAddress) -> ControlRoomSentCaption {
+            ControlRoomSentCaption(to: address, time: "20:14") { names[$0] ?? "new chat" }
+        }
+        // 0K: `@all` with how many chats it was tried in, or the chats picked, by name; `you` in the chat's own feed.
+        #expect(caption(.all(count: 4)).text == "you → @all · 4 chats · 20:14")
+        #expect(caption(.all(count: 1)).text == "you → @all · 1 chat · 20:14")
+        #expect(caption(.chats(["a", "b"])).text == "you → Review screen polish, new chat · 20:14")
+        #expect(caption(.chat).text == "you · 20:14")
+        #expect(caption(.all(count: 4)).spoken == "You to all 4 chats, 20:14")
+        #expect(caption(.chats(["a", "b"])).spoken == "You to Review screen polish, new chat, 20:14")
+        #expect(caption(.chat).spoken == "You, 20:14")
+        // Names are display-only.
+        let named = caption(.chats(["a"]))
+        #expect(!String(describing: named).contains("Review"))
+        var dumped = ""
+        dump(named, to: &dumped)
+        #expect(!dumped.contains("Review"))
+    }
+
+    @Test func notSentLineListsReasons() {
+        #expect(NotSentReason.allCases.map(ControlRoomText.notSentReason) == [
+            "waiting for you", "not in Workdeck's tmux", "ended", "could not be reached", "busy in its terminal",
+            "something is typed in its terminal",
+        ])
+        let chats = [
+            "a": ControlRoomSentChat(project: "api-server", name: "Add last_seen"),
+            "d": ControlRoomSentChat(project: "docs-site", name: "new chat"),
+            "r": ControlRoomSentChat(project: "Workdeck", name: "Review screen polish"),
+        ]
+        func line(_ result: SendResult) -> ControlRoomNotSentLine? {
+            ControlRoomNotSentLine(result) { chats[$0] ?? ControlRoomSentChat(project: nil, name: "new chat") }
+        }
+        // 0K: each chat that did not get it, as `project › name — reason`, in the order they were done.
+        #expect(line(SendResult(sent: ["r"], notSent: [("a", .waitingForYou), ("d", .notInTmux)]))?.text
+            == "Not sent: api-server › Add last_seen — waiting for you · docs-site › new chat — not in Workdeck's tmux")
+        #expect(line(SendResult(sent: [], notSent: [("r", .busy), ("a", .somethingTyped), ("gone", .ended), ("d", .couldNotBeReached)]))?.text
+            == "Not sent: Workdeck › Review screen polish — busy in its terminal · api-server › Add last_seen — something is typed in its terminal"
+            + " · new chat — ended · docs-site › new chat — could not be reached")
+        // Nothing while nothing was skipped, also before any chat is done.
+        #expect(line(SendResult(sent: ["r"])) == nil)
+        #expect(line(SendResult()) == nil)
+        // A row names its chat by its title on one line, else `new chat`.
+        #expect(ControlRoomSentChat(row(title: "Add last_seen\n  and migrate")) == ControlRoomSentChat(project: "api-server", name: "Add last_seen and migrate"))
+        #expect(ControlRoomSentChat(row(title: " ")) == ControlRoomSentChat(project: "api-server", name: "new chat"))
+        #expect(ControlRoomSentChat(nil) == ControlRoomSentChat(project: nil, name: "new chat"))
+        // Names are display-only.
+        let shown = line(SendResult(sent: [], notSent: [("r", .busy)]))
+        #expect(!String(describing: shown as Any).contains("Review"))
+        var dumped = ""
+        dump(shown, to: &dumped)
+        #expect(!dumped.contains("Review"))
+    }
+
+    @Test func aSentMessageIsTheYouBubbleWithItsNotSentLine() {
+        let controller = ControlRoomFixture().makeController()
+        let text = "Commit what you have before 21:00, please."
+        let at = utc.date(bySettingHour: 20, minute: 14, second: 0, of: fixedNow) ?? fixedNow
+        var message = SentMessage(id: 1, text: text, to: .all(count: 4), feed: .everyone, sessionIDs: ["a", "b"], at: at)
+        func size(_ message: SentMessage, everyone: Bool = true) -> CGSize {
+            ControlRoomHosting.size(of: ControlRoomMessage(row: .item(.sent(message)), controller: controller, chats: [:], showsChat: everyone))
+        }
+        let bubble = ControlRoomHosting.size(of: ControlRoomYouBubble(prompt: AgentWords(text: text)))
+        let caption = ControlRoomHosting.size(of: ControlRoomSentCaptionView(
+            caption: ControlRoomSentCaption(to: .all(count: 4), time: ControlRoomText.clock(at, calendar: .current)) { _ in "new chat" }
+        ))
+        // The text in the "You" bubble under its caption, as a prompt shows.
+        #expect(bubble.width > caption.width)
+        #expect(size(message).width == bubble.width)
+        #expect(size(message).height == caption.height + ControlRoomMessage.captionSpacing + bubble.height)
+        // Under it, once a chat was skipped, one more line.
+        message.result = SendResult(sent: ["a"], notSent: [("b", .waitingForYou)])
+        #expect(size(message).height > caption.height + ControlRoomMessage.captionSpacing + bubble.height + 8)
+        // In the chat's own feed the caption is `you · time`: narrower than `you → @all · 4 chats · time`.
+        let own = SentMessage(id: 2, text: "Ship", to: .chat, feed: .chat("a"), sessionIDs: ["a"], at: at)
+        let ownCaption = ControlRoomHosting.size(of: ControlRoomSentCaptionView(
+            caption: ControlRoomSentCaption(to: .chat, time: ControlRoomText.clock(at, calendar: .current)) { _ in "" }
+        ))
+        #expect(ownCaption.width < caption.width)
+        #expect(size(own, everyone: false).width == max(ownCaption.width, ControlRoomHosting.size(of: ControlRoomYouBubble(prompt: AgentWords(text: "Ship"))).width))
+    }
+
     @Test func aStepsGroupIsOneEventRow() {
         let steps = [
             step("Read RateLimiter.swift", .read),
@@ -1874,6 +1957,16 @@ struct ControlRoomViewsTests {
                 }
                 .padding(.top, 40)
             try await ControlRoomHosting.render(scrolledUp, size: CGSize(width: 720, height: 460), dark: dark, to: folder.appending(path: "new-below-\(suffix).png"))
+            // Sent from the field (0K): `@all` in Everyone with its Not sent: line (no tmux here: the waiting chats and the
+            // chat without a pane are listed), then a message from a chat's own feed.
+            try await window("sent", FeedFilter(chat: nil, needsYouOnly: false)) {
+                controller.sendMessage("Commit what you have before 21:00, please.", to: ["migrate", "cx1", "hero"], address: .all(count: 1), feed: .everyone)
+                await controller.settle()
+            }
+            try await window("sent-chat", FeedFilter(chat: "cx1", needsYouOnly: false)) {
+                controller.sendMessage("Run the notch tests again.", to: ["cx1"], address: .chat, feed: .chat("cx1"))
+                await controller.settle()
+            }
             controller.isOpen = false
             // The waiting call's cards on their own: waiting and answered.
             let cards = ControlRoomCallCards()
@@ -1975,7 +2068,10 @@ private struct ControlRoomFeedColumn: View {
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
         let showsChat = controller.filter.chat == nil
-        let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil }, isNotYours: controller.isNotYours)
+        let rows = ControlRoomFeedRow.rows(
+            controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil }, isNotYours: controller.isNotYours,
+            hidden: controller.sentFold(in: controller.items)
+        )
         let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter { $0.status == .working }.map(\.id)))
         VStack(spacing: 0) {
             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in

@@ -14,14 +14,21 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
 
     /// The feed's rows: words that were read take the finished line right after them (same chat) as their tag (spec
     /// §12.7); words not read leave their turn with its steps and system lines only (spec §6). Everyone shows messages
-    /// and the limit, interrupted and failed rows, so a finished line no words took is left out there.
+    /// and the limit, interrupted and failed rows, so a finished line no words took is left out there. `hidden`: the
+    /// "You"s a sent bubble stands for and the bubbles a "You" replaced (part 3 spec §4, `SentFold`), left out here
+    /// rather than from the items, as the turns the user did not start are: what decides is read after the items are
+    /// built, and the reader reads the prompts of the items' "You"s.
     static func rows(_ items: [FeedItem], everyone: Bool, hasWords: (TurnKey) -> Bool,
-                     isNotYours: (PromptKey) -> Bool) -> [ControlRoomFeedRow] {
+                     isNotYours: (PromptKey) -> Bool, hidden: SentFold.Hidden = SentFold.Hidden()) -> [ControlRoomFeedRow] {
         var rows: [ControlRoomFeedRow] = []
         var index = items.startIndex
         while index < items.endIndex {
             defer { index += 1 }
-            if case let .you(chat, at) = items[index], isNotYours(PromptKey(sessionID: chat.sessionID, at: at)) { continue }
+            if case let .you(chat, at) = items[index] {
+                let key = PromptKey(sessionID: chat.sessionID, at: at)
+                if isNotYours(key) || hidden.prompts.contains(key) { continue }
+            }
+            if case let .sent(message) = items[index], hidden.sent.contains(message.id) { continue }
             guard case let .words(chat, key) = items[index] else {
                 if everyone, case .system(_, .finished, _) = items[index] { continue }
                 rows.append(.item(items[index]))
@@ -57,10 +64,10 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
         }
     }
 
-    /// Words, a "needs you" or "You": what `↓ N new` counts (spec §12.8); not an event row or a day.
+    /// Words, a "needs you", "You" or a sent message: what `↓ N new` counts (spec §12.8); not an event row or a day.
     var isMessage: Bool {
         switch self {
-        case .words, .item(.you), .item(.needsYou): true
+        case .words, .item(.you), .item(.needsYou), .item(.sent): true
         case .item: false
         }
     }
@@ -408,11 +415,16 @@ struct ControlRoomFeedView: View {
 
     private func feed(chats: [String: ControlRoomChat]) -> some View {
         let showsChat = controller.filter.chat == nil
+        let hidden = controller.sentFold(in: controller.items)
         let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil },
-                                         isNotYours: controller.isNotYours)
+                                         isNotYours: controller.isNotYours, hidden: hidden)
         let working = ControlRoomWorking.shown(filter: controller.filter, live: controller.live)
         let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter { $0.status == .working }.map(\.id)))
         let arrivals = arrivals
+        // A chat's own "You" that took its sent bubble's place (C31) is the same message: it shows there, not rising in.
+        for key in hidden.replacing {
+            arrivals.state.played(FeedItem.youID(key))
+        }
         let newBelow = isAway ? arrivals.state.newBelow(rows) : 0
         return ScrollView {
             LazyVStack(spacing: 0) {
@@ -687,7 +699,8 @@ nonisolated extension FeedItem {
         switch self {
         case let .you(chat, _), let .steps(chat, _, _, _), let .words(chat, _), let .needsYou(chat, _, _, _, _): chat
         case let .system(chat, _, _): chat
-        case .day: nil
+        // A sent message may go to several chats.
+        case .day, .sent: nil
         }
     }
 }

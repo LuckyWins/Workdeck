@@ -263,8 +263,14 @@ final class ControlRoomController {
     /// `3 · No…`. In memory while the window is open; closing drops it.
     var composer = ComposerModel()
     /// The messages sent from the field while the window is open, oldest first, each chat's result filling in as it
-    /// comes: the feed draws them (spec §4). Their text lives here only; closing drops them.
-    private(set) var sentMessages: [SentMessage] = []
+    /// comes: the feed draws them (spec §4), each as it is now, at once. Their text lives here only; closing drops them.
+    private(set) var sentMessages: [SentMessage] = [] {
+        didSet {
+            itemsAreStale = true
+            guard isOpen, pendingTaps == nil else { return }
+            rebuildItems()
+        }
+    }
     @ObservationIgnored private var lastSentID = 0
 
     /// The feed the field writes from: Everyone, or the chat the feed shows.
@@ -384,6 +390,13 @@ final class ControlRoomController {
                 message.isDone = true
             }
         }
+    }
+
+    /// What the feed's rows leave out for the sent bubbles among `items` (spec §4, C31), as the prompts read so far
+    /// tell: Everyone's "You"s a bubble folds, and the bubbles a chat's own "You" replaced. Read as the view draws, as
+    /// prompts are: the items are not built again when a prompt is read.
+    func sentFold(in items: [FeedItem]) -> SentFold.Hidden {
+        SentFold.hidden(items, prompt: { reader.prompts[$0]?.text }, isNotYours: { reader.notYours.contains($0) })
     }
 
     private func keepSent(_ text: String, to sessionIDs: [String], address: SentAddress, feed: ComposerFeed) -> Int {
@@ -708,7 +721,9 @@ final class ControlRoomController {
             for (id, summary) in held.summaries where summary.hasActivity && summary.last >= (since ?? .distantPast) {
                 shown[id] = held.events[id]
             }
-            return FeedBuilder.items(events: shown, chats: chats, live: liveIDs, limits: limits, filter: filter, now: now, calendar: calendar)
+            return FeedBuilder.items(
+                events: shown, chats: chats, live: liveIDs, limits: limits, sent: sentMessages, filter: filter, now: now, calendar: calendar
+            )
         }
         let shownItems: [FeedItem]
         if filter.needsYouOnly {

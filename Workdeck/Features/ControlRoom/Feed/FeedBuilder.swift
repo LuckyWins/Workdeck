@@ -1,6 +1,7 @@
 import Foundation
 
-/// Builds the feed's items from hook events (control room spec §5, §7a). Pure.
+/// Builds the feed's items from hook events (control room spec §5, §7a), with the messages sent from the field in the
+/// feed each was sent from (part 3 spec §4). Pure.
 nonisolated enum FeedBuilder {
     static let history: TimeInterval = 7 * 86_400
 
@@ -14,6 +15,7 @@ nonisolated enum FeedBuilder {
         chats: [String: FeedChat],
         live: Set<String>,
         limits: [(Date, String)],
+        sent: [SentMessage] = [],
         filter: FeedFilter,
         now: Date,
         calendar: Calendar
@@ -30,6 +32,11 @@ nonisolated enum FeedBuilder {
             for (time, label) in limits {
                 entries.append(Entry(time: time, item: .system(nil, .limit(label), at: time)))
             }
+        }
+        // One bubble per message, in the feed it was sent from only: Everyone's, or that chat's own.
+        let feed = ComposerFeed(filter)
+        for message in sent where message.feed == feed {
+            entries.append(Entry(time: message.at, item: .sent(message)))
         }
         // `sorted` is not stable; the index keeps the generation order for equal times.
         let cutoff = now.addingTimeInterval(-history)
