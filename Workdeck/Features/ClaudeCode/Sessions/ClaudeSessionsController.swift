@@ -42,7 +42,11 @@ final class ClaudeSessionsController {
     @ObservationIgnored private let frontmostBundleID: @MainActor () -> String?
     @ObservationIgnored private var previousSessions: [ClaudeSession] = []
     @ObservationIgnored private let makeHooksConnector: ((ClaudeInstance) -> any SessionHooksConnecting)?
-    @ObservationIgnored private var extraConnectors: [String: (connector: any SessionHooksConnecting, directory: URL)] = [:]
+    @ObservationIgnored private var extraConnectors: [String: (connector: any SessionHooksConnecting, directory: URL)] = [:] {
+        // A title is read only from the main account's folder or a known instance's.
+        didSet { titleReader.setInstances(extraConnectors.keys) }
+    }
+    @ObservationIgnored private let titleReader: ClaudeSessionTitleReader
     @ObservationIgnored private var isStarted = false
     /// The main instance's `settings.json`; an extra instance whose file is the same one is left alone.
     @ObservationIgnored private let mainSettingsURL: URL?
@@ -59,12 +63,9 @@ final class ClaudeSessionsController {
         mainSettingsURL: URL? = nil,
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
-        titles = SessionTitles { session in
-            ClaudeSessionTitle.read(
-                sessionID: session.id,
-                projectsDirectory: TranscriptInterruptReader.projectsDirectory(ofInstance: session.instance, home: home)
-            )
-        }
+        let reader = ClaudeSessionTitleReader(home: home)
+        titleReader = reader
+        titles = SessionTitles(read: { reader.title(of: $0) }, onListed: { reader.keep($0) })
         self.settings = settings
         self.store = store
         self.hooksConnector = hooksConnector

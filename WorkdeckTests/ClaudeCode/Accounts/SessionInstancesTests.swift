@@ -13,7 +13,7 @@ struct SessionInstancesTests {
 
     var personal: ClaudeInstance { .extra(named: "personal", home: root) }
 
-    private func makeController(createFolder: Bool = true) -> ClaudeSessionsController {
+    private func makeController(createFolder: Bool = true, home: URL = testTitleHome) -> ClaudeSessionsController {
         if createFolder {
             try? FileManager.default.createDirectory(at: personal.directory, withIntermediateDirectories: true)
         }
@@ -26,7 +26,7 @@ struct SessionInstancesTests {
             frontmostBundleID: { nil },
             makeHooksConnector: { [extraHooks] _ in extraHooks },
             mainSettingsURL: root.appending(path: ".claude/settings.json"),
-            home: testTitleHome
+            home: home
         )
         controller.setInstances([.main(home: root), personal])
         return controller
@@ -35,6 +35,30 @@ struct SessionInstancesTests {
     private func session(_ id: String, instance: String?, pid: Int32, at seconds: TimeInterval) {
         liveness.startTimes[pid] = fixedNow.addingTimeInterval(-600)
         writeSessionEvent(hookEvent(.userPromptSubmit, at: seconds, session: id) { $0.pid = pid; $0.cwd = "/p/\(id)"; $0.instance = instance }, to: sessionsDirectory)
+    }
+
+    @Test func titlesAreReadOnlyFromTheFoldersOfKnownAccounts() async throws {
+        func transcript(_ id: String, in folder: String, title: String) throws {
+            let directory = root.appending(path: "\(folder)/projects/-p")
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try Data((#"{"type":"ai-title","aiTitle":"\#(title)"}"# + "\n").utf8).write(to: directory.appending(path: "\(id).jsonl"))
+        }
+        func chat(_ id: String, _ instance: String) -> ClaudeSession {
+            var session = ClaudeSession(id: id, cwd: "/p", status: .working, since: fixedNow, lastEventAt: fixedNow)
+            session.instance = instance
+            return session
+        }
+        try transcript("p1", in: ".claude-personal", title: "Personal chat")
+        try transcript("w1", in: ".claude-work", title: "Work chat")
+        mainHooks.status = .connected
+        let controller = makeController(home: root)
+        controller.start()
+        #expect(await controller.titles.title(waitingFor: chat("p1", "personal"), upTo: .seconds(60)) == "Personal chat")
+        // An account Workdeck does not know (an old hook entry) is not read, though its folder holds the chat.
+        #expect(await controller.titles.title(waitingFor: chat("w1", "work"), upTo: .seconds(60)) == nil)
+        controller.removeInstance(named: "personal")
+        try transcript("p2", in: ".claude-personal", title: "Another")
+        #expect(await controller.titles.title(waitingFor: chat("p2", "personal"), upTo: .seconds(60)) == nil)
     }
 
     @Test func connectHooksConnectsEveryInstance() {

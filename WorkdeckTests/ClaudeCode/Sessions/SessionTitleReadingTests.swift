@@ -26,6 +26,91 @@ struct SessionTitleReadingTests {
         #expect(SessionTitleText.clean(nil) == nil)
     }
 
+    @Test func cleanBreaksNoLineAndDropsFormatCharacters() {
+        // Line and paragraph separators and every other newline character become spaces, as a newline does.
+        #expect(SessionTitleText.clean("Fix\u{2028}the\u{2029}notch\u{85}flash\r\nnow\u{0B}\u{0C}too") == "Fix the notch flash now too")
+        // Format characters (bidi overrides and isolates, marks, a soft hyphen, a zero-width space or BOM) are dropped.
+        #expect(SessionTitleText.clean("abc\u{202E}fed\u{202C}") == "abcfed")
+        #expect(SessionTitleText.clean("\u{2067}left\u{2069} \u{200F}right\u{200E}") == "left right")
+        #expect(SessionTitleText.clean("co\u{AD}operate\u{200B}\u{FEFF}") == "cooperate")
+        #expect(SessionTitleText.clean("\u{202E}\u{2028}\u{200B}") == nil)
+        // A joiner inside an emoji stays: it breaks no line and reorders nothing.
+        #expect(SessionTitleText.clean("Fix 👩\u{200D}💻 notch") == "Fix 👩\u{200D}💻 notch")
+    }
+
+    @Test func codexNameBreaksNoLine() throws {
+        let index = root.appending(path: "session_index.jsonl")
+        try line(["id": "t1", "thread_name": "Fix\u{2028}the\u{202E}notch"]).write(to: index, atomically: true, encoding: .utf8)
+        #expect(CodexThreadNames(indexFile: index).name(of: "t1") == "Fix thenotch")
+    }
+
+    // MARK: The app's reader (ClaudeSessionTitleReader)
+
+    private func session(_ id: String, instance: String? = nil) -> ClaudeSession {
+        var session = ClaudeSession(id: id, cwd: "/p/docs", status: .working, since: fixedNow, lastEventAt: fixedNow)
+        session.instance = instance
+        return session
+    }
+
+    /// `<root>/<configDirectory>/projects/-p/<id>.jsonl` with an `ai-title` line.
+    @discardableResult
+    private func titled(_ id: String, _ title: String, in configDirectory: String = ".claude") throws -> URL {
+        let folder = root.appending(path: "\(configDirectory)/projects/-p")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let url = folder.appending(path: "\(id).jsonl")
+        try line(["type": "ai-title", "aiTitle": title]).write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    @Test func theReaderReadsTheMainAccountAndKnownInstancesOnly() throws {
+        try titled("m", "Main chat")
+        try titled("p", "Personal chat", in: ".claude-personal")
+        let reader = ClaudeSessionTitleReader(home: root)
+        #expect(reader.title(of: session("m")) == "Main chat")
+        // An instance Workdeck does not know (an old hook entry) is not read.
+        #expect(reader.title(of: session("p", instance: "personal")) == nil)
+        reader.setInstances(["personal"])
+        #expect(reader.title(of: session("p", instance: "personal")) == "Personal chat")
+        reader.setInstances([])
+        #expect(reader.title(of: session("p", instance: "personal")) == nil)
+    }
+
+    @Test func aKeptTranscriptIsOnlyForTheAccountItWasFoundIn() throws {
+        try titled("s", "Main's")
+        try titled("s", "Personal's", in: ".claude-personal")
+        let reader = ClaudeSessionTitleReader(home: root)
+        reader.setInstances(["personal"])
+        #expect(reader.title(of: session("s")) == "Main's")
+        #expect(reader.title(of: session("s", instance: "personal")) == "Personal's")
+        #expect(reader.title(of: session("s")) == "Main's")
+    }
+
+    @Test func theReaderFindsATranscriptOnceUntilItIsGone() throws {
+        let url = try titled("s", "One")
+        let searches = Mutex(0)
+        let reader = ClaudeSessionTitleReader(home: root) { id, projects in
+            searches.withLock { $0 += 1 }
+            return TranscriptLocator.claudeTranscript(sessionID: id, projectsDirectory: projects)
+        }
+        #expect(reader.title(of: session("s")) == "One")
+        try titled("s", "Renamed")
+        #expect(reader.title(of: session("s")) == "Renamed")
+        #expect(searches.withLock { $0 } == 1)
+        // Gone: looked for again, and again on every read while missing (a new chat's transcript comes later).
+        try FileManager.default.removeItem(at: url)
+        #expect(reader.title(of: session("s")) == nil)
+        #expect(reader.title(of: session("s")) == nil)
+        #expect(searches.withLock { $0 } == 3)
+        try titled("s", "Back")
+        #expect(reader.title(of: session("s")) == "Back")
+        #expect(reader.title(of: session("s")) == "Back")
+        #expect(searches.withLock { $0 } == 4)
+        // A chat no longer listed is forgotten.
+        reader.keep(["other"])
+        #expect(reader.title(of: session("s")) == "Back")
+        #expect(searches.withLock { $0 } == 5)
+    }
+
     @Test func claudeTitleIsTheNewestTitleLine() throws {
         _ = try transcript("abc", line(["type": "ai-title", "aiTitle": "Auto"]) + line(["type": "custom-title", "customTitle": "Mine"]))
         #expect(ClaudeSessionTitle.read(sessionID: "abc", projectsDirectory: projects) == "Mine")

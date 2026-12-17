@@ -114,6 +114,59 @@ struct TranscriptInterruptReaderTests {
     }
 }
 
+/// An event file's account label opens a folder only when it is a name an instance can have (spec §5).
+@MainActor
+struct AccountLabelFolderTests {
+    let root = makeTemporaryDirectory()
+    var home: URL { root.appending(path: "home") }
+
+    /// Labels that are paths, empty, the main instance's reserved name, or names no instance can have.
+    static let notNames = ["work/../../x", "../x", "work/../x", "/tmp/x", "", "main", "Work", "-x", "work x"]
+
+    /// A transcript outside the home folder, at `<root>/x`, that `work/../../x` reaches through an existing
+    /// `~/.claude-work`, with an interrupt and a title.
+    private func outsideTranscript(_ session: String) throws {
+        try FileManager.default.createDirectory(at: home.appending(path: ".claude-work/projects"), withIntermediateDirectories: true)
+        let folder = root.appending(path: "x/projects/-p-docs")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try TranscriptLines.data([
+            #"{"type":"ai-title","aiTitle":"Outside"}"#, TranscriptLines.interrupted(at: "2026-10-05T12:00:05Z"),
+        ]).write(to: folder.appending(path: "\(session).jsonl"))
+        #expect(FileManager.default.fileExists(atPath: home.appending(path: ".claude-work/projects/../../../x/projects/-p-docs/\(session).jsonl").path))
+    }
+
+    private func session(_ id: String, instance: String?) -> ClaudeSession {
+        var session = ClaudeSession(id: id, cwd: "/p/docs", status: .working, since: fixedNow, lastEventAt: fixedNow)
+        session.instance = instance
+        return session
+    }
+
+    @Test func onlyAnInstanceNameNamesAFolder() {
+        for label in Self.notNames {
+            #expect(TranscriptInterruptReader.projectsDirectory(ofInstance: label, home: home) == nil, "\(label)")
+        }
+        #expect(TranscriptInterruptReader.projectsDirectory(ofInstance: "work", home: home) == home.appending(path: ".claude-work/projects"))
+        #expect(TranscriptInterruptReader.projectsDirectory(ofInstance: nil, home: home) == home.appending(path: ".claude/projects"))
+    }
+
+    @Test func theInterruptReaderReadsNothingThroughALabelThatIsAPath() throws {
+        try outsideTranscript("s1")
+        for label in ["work/../../x", "work/../../x/"] {
+            #expect(TranscriptInterruptReader.standard(home: home).lastInterrupt(of: session("s1", instance: label)) == nil, "\(label)")
+        }
+    }
+
+    @Test func theTitleReaderReadsNothingThroughALabelThatIsAPath() throws {
+        try outsideTranscript("s1")
+        let reader = ClaudeSessionTitleReader(home: home)
+        // Not even when the label is among the known instances.
+        reader.setInstances(["work", "work/../../x", "../x"])
+        for label in ["work/../../x", "../x"] {
+            #expect(reader.title(of: session("s1", instance: label)) == nil, "\(label)")
+        }
+    }
+}
+
 @MainActor
 final class FakeInterrupts: SessionInterruptSource {
     var times: [String: Date] = [:]

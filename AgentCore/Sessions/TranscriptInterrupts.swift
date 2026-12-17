@@ -55,14 +55,14 @@ final class TranscriptInterruptReader: SessionInterruptSource {
     /// A transcript not found yet is looked for again after this long: the session may have just started.
     static let searchInterval: TimeInterval = 60
 
-    private let projectsDirectory: (String?) -> URL
+    private let projectsDirectory: (String?) -> URL?
     private let clock: () -> Date
     private var paths: [String: URL] = [:]
     private var searchedAt: [String: Date] = [:]
     private var checked: [String: (size: UInt64, interrupt: Date?)] = [:]
 
-    /// `projectsDirectory` maps an instance name (`nil` for the main one) to its `projects` folder.
-    init(projectsDirectory: @escaping (String?) -> URL, clock: @escaping () -> Date = { Date() }) {
+    /// `projectsDirectory` maps an instance name (`nil` for the main one) to its `projects` folder, `nil` for none.
+    init(projectsDirectory: @escaping (String?) -> URL?, clock: @escaping () -> Date = { Date() }) {
         self.projectsDirectory = projectsDirectory
         self.clock = clock
     }
@@ -71,9 +71,13 @@ final class TranscriptInterruptReader: SessionInterruptSource {
         TranscriptInterruptReader { projectsDirectory(ofInstance: $0, home: home) }
     }
 
-    /// An instance name (`nil` for the main one) to its `projects` folder; the name is never taken as a path.
-    nonisolated static func projectsDirectory(ofInstance name: String?, home: URL) -> URL {
-        (name.map { ClaudeInstance.extra(named: $0, home: home) } ?? ClaudeInstance.main(home: home)).projectsDirectory
+    /// An instance name (`nil` for the main one) to its `projects` folder: `~/.claude-<name>` only for a name an
+    /// instance can have (`InstanceNameError.check`), `nil` for any other, so an edited event file's account label
+    /// (`work/../../x`, a path) never names a folder; the name is never taken as a path.
+    nonisolated static func projectsDirectory(ofInstance name: String?, home: URL) -> URL? {
+        guard let name else { return ClaudeInstance.main(home: home).projectsDirectory }
+        guard InstanceNameError.check(name, existing: []) == nil else { return nil }
+        return ClaudeInstance.extra(named: name, home: home).projectsDirectory
     }
 
     func lastInterrupt(of session: ClaudeSession) -> Date? {
@@ -106,7 +110,8 @@ final class TranscriptInterruptReader: SessionInterruptSource {
             return nil
         }
         searchedAt[session.id] = now
-        if let found = TranscriptLocator.claudeTranscript(sessionID: session.id, projectsDirectory: projectsDirectory(session.instance)) {
+        if let projects = projectsDirectory(session.instance),
+           let found = TranscriptLocator.claudeTranscript(sessionID: session.id, projectsDirectory: projects) {
             paths[session.id] = found
             return found
         }
