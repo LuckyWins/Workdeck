@@ -141,6 +141,15 @@ struct SessionsList: View {
         return CGFloat(actionMinimumChars) * ("0" as NSString).size(withAttributes: [.font: font]).width
     }()
 
+    /// The characters of a title that always show (final review, 2026-12-17).
+    static let titleMinimumChars = 14
+    /// That many characters of the title's font, the notch's 11 pt monospaced in semibold, and a point so the last one
+    /// (the ellipsis of a cut title) is never dropped by rounding.
+    static let titleMinimumWidth: CGFloat = {
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold)
+        return CGFloat(titleMinimumChars) * ("0" as NSString).size(withAttributes: [.font: font]).width + 1
+    }()
+
     /// The chat's name: its title (semibold), or `new chat` dim and regular before it has one.
     static func name(_ row: SessionRow) -> (text: String, weight: Font.Weight, isDim: Bool) {
         if let title = row.title { return (title, .semibold, false) }
@@ -154,9 +163,10 @@ struct SessionsList: View {
     private func rowView(_ row: SessionRow, at date: Date) -> some View {
         let isHovered = hoveredID == row.id
         return VStack(alignment: .leading, spacing: 1) {
-            // The state word, the line counts and the time stay whole at the row's right edge; a working row's action
-            // in the state's place keeps `actionMinimumWidth`. The title is cut before the account tag (`SessionRowLayout`).
-            SessionRowLayout {
+            // The state word, the line counts and the time stay whole at the row's right edge, the account whole, and a
+            // title keeps `titleMinimumWidth`; a working row's action, at `actionMinimumWidth` with its counts, shows
+            // where it fits beside them, else `working` (`SessionRowLayout`).
+            SessionRowLayout(titleMinimum: row.title == nil ? 0 : Self.titleMinimumWidth) {
                 Group {
                     if state.showsAgentMarks {
                         AgentIcon(agent: row.agent, size: 12)
@@ -191,20 +201,41 @@ struct SessionsList: View {
                         .clipped()
                         .rowPart(.account)
                 }
-                Text(showsAction(row) ? (row.action ?? "") : SessionsText.statusText(row.status))
+                if showsAction(row) {
+                    Text(row.action ?? "")
+                        .foregroundStyle(row.status.notchColor)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                        .clipped()
+                        .rowPart(.action)
+                    if let lines = row.actionLines {
+                        LineCountsText(lines: lines)
+                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                            .clipped()
+                            .rowPart(.counts)
+                    }
+                }
+                // In a row with an action, shown only when the action gives way.
+                Text(SessionsText.statusText(row.status))
                     .foregroundStyle(row.status == .idle ? Terminal.dim : row.status.notchColor)
                     .lineLimit(1)
-                    .truncationMode(.tail)
-                    .rowPart(showsAction(row) ? .action : .trailing)
-                if showsAction(row), let lines = row.actionLines {
-                    LineCountsText(lines: lines)
-                        .rowPart(.trailing)
-                }
-                Text(isHovered ? "↗ open" : (row.status == .waiting ? "" : SessionsText.duration(from: row.since, to: state.now)))
+                    .fixedSize()
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+                    .rowPart(.state)
+                let restingTime = row.status == .waiting ? "" : SessionsText.duration(from: row.since, to: state.now)
+                Text(isHovered ? "↗ open" : restingTime)
                     .foregroundStyle(isHovered ? Terminal.text : Terminal.dim)
-                    .frame(minWidth: 44, alignment: .trailing)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .rowPart(.trailing)
+                    .lineLimit(1)
+                    .fixedSize()
+                    .rowPart(.time)
+                if isHovered {
+                    Text(restingTime)
+                        .fixedSize()
+                        .hidden()
+                        .rowPart(.restingTime)
+                }
             }
             if !row.steps.isEmpty {
                 VStack(alignment: .leading, spacing: 1) {
@@ -427,19 +458,26 @@ struct SessionsList: View {
 nonisolated enum SessionRowPart: Sendable {
     /// The agent's mark or the status dot, at the leading edge; never cut.
     case mark
-    /// The chat's name: cut first, down to nothing when it must.
+    /// The chat's name: its title keeps `SessionRowLayout.titleMinimum`; `new chat` keeps nothing.
     case title
-    /// The account tag: whole while any of the title shows, cut only after it is gone.
+    /// The account tag: always whole beside a title at its minimum.
     case account
-    /// A working row's action in the state's place, on the trailing side: always `SessionsList.actionMinimumWidth`
-    /// of it (all of it when shorter); the rest shows only when the names leave room for it.
+    /// A working row's action in the state's place: at least `SessionsList.actionMinimumWidth` of it, or the state
+    /// word takes its place.
     case action
-    /// On the trailing side and never cut: the state word, the line counts, the time.
-    case trailing
+    /// The action's line counts, shown and hidden with it; never cut.
+    case counts
+    /// The state word, never cut; in a row with an action it shows only when the action gives way.
+    case state
+    /// The time, or `↗ open` while hovered; never cut.
+    case time
+    /// The time a hovered row shows when not hovered, never drawn: whether the action fits is decided with it, so a
+    /// hover never swaps the action for the state word.
+    case restingTime
 }
 
 private nonisolated struct SessionRowPartKey: LayoutValueKey {
-    static let defaultValue = SessionRowPart.trailing
+    static let defaultValue = SessionRowPart.state
 }
 
 extension View {
@@ -449,95 +487,170 @@ extension View {
     }
 }
 
-/// How wide a session row draws its cut parts; a part of 0 is hidden.
-nonisolated struct SessionRowWidths: Equatable, Sendable {
+/// How a session row's first line shares its width; a cut part of 0 is hidden.
+nonisolated struct SessionRowFit: Equatable, Sendable {
     let title: CGFloat
     let account: CGFloat
+    /// The action's width; 0 when the state word takes its place.
     let action: CGFloat
+    let showsAction: Bool
+    /// The time's text and the room left of it, up to `SessionRowLayout.timeColumn` when there is room.
+    let timeSlot: CGFloat
 }
 
-/// Lays out a session row's first line (spec §7: the state and time on the right are never cut): the mark, the title
-/// and the account from the leading edge, the state or action, the line counts and the time from the trailing edge,
-/// so nothing is drawn past the row's right edge. Space goes to the trailing parts first (the action at its minimum),
-/// then to the account, then to the title, then to the rest of the action.
+/// Lays out a session row's first line (spec §3, §7; final review, 2026-12-17): the mark, the name and the account from
+/// the leading edge; the state word or the action with its line counts, then the time, from the trailing edge, so
+/// nothing is drawn past the row's right edge. The state word, the line counts and the time are never cut, the account
+/// stays whole and a title keeps 14 characters. A working row's action, at its 10-character minimum with its line
+/// counts, shows only when it fits beside all that; otherwise the row says `working`. Room left goes to the time's
+/// column and the gap (so state words line up across rows), then to the rest of the title, then to the rest of the
+/// action.
 struct SessionRowLayout: Layout {
     static let spacing: CGFloat = 6
-    /// The least space between the names and the trailing parts.
+    /// Between the names and the trailing parts: at least `spacing`, this much when there is room.
     static let gap: CGFloat = 12
-    /// A title or account narrower than this is not shown: "W…" says nothing.
+    /// The time's column when there is room: wide enough for `↗ open` and `1h 23m`.
+    static let timeColumn: CGFloat = 44
+    /// A name narrower than this is not shown: "W…" says nothing.
     static let minimumCut: CGFloat = 20
 
-    /// `fixed`: the mark, the trailing parts but the action, and every spacing and the gap. `title`, `account` and
-    /// `action` are ideal widths (0 for a part not there).
-    static func widths(available: CGFloat, fixed: CGFloat, title: CGFloat, account: CGFloat, action: CGFloat, actionMinimum: CGFloat) -> SessionRowWidths {
+    /// How much of a title always shows (`SessionsList.titleMinimumWidth`); 0 for `new chat`, which is cut first.
+    var titleMinimum: CGFloat
+
+    /// The widths a row of `available` points gives its parts, from their ideal widths (0 for a part not there).
+    /// `time` is the time shown, `restingTime` the one shown when the row is not hovered.
+    static func fit(
+        available: CGFloat, mark: CGFloat, title: CGFloat, titleMinimum: CGFloat, account: CGFloat,
+        action: CGFloat, counts: CGFloat, actionMinimum: CGFloat, state: CGFloat, time: CGFloat, restingTime: CGFloat
+    ) -> SessionRowFit {
+        let s = spacing
         func cut(_ ideal: CGFloat, to room: CGFloat) -> CGFloat {
             if ideal <= room { return ideal }
             return room >= minimumCut ? room : 0
         }
-        let actionFloor = min(action, actionMinimum)
-        var room = available - fixed - actionFloor
-        let accountWidth = cut(account, to: max(0, room))
-        room -= accountWidth
-        let titleRoom = room - (accountWidth > 0 ? spacing : 0)
-        let titleWidth = title > 0 ? cut(title, to: max(0, titleRoom)) : 0
-        if titleWidth > 0 {
-            room = titleRoom - titleWidth
+        func leading(_ title: CGFloat, _ account: CGFloat) -> CGFloat {
+            mark + s + title + (title > 0 && account > 0 ? s : 0) + account
         }
-        return SessionRowWidths(title: titleWidth, account: accountWidth, action: actionFloor + min(action - actionFloor, max(0, room)))
+        func trailing(_ main: CGFloat, _ counts: CGFloat, _ time: CGFloat) -> CGFloat {
+            main + (counts > 0 ? s + counts : 0) + (time > 0 ? s + time : 0)
+        }
+        let keep = min(title, titleMinimum)
+        let actionFloor = min(action, actionMinimum)
+        // The action with its minimum and its counts beside the title's minimum, the whole account and the time.
+        let showsAction = action > 0 && leading(keep, account) + s + trailing(actionFloor, counts, restingTime) <= available
+        var room = available - s - (showsAction ? trailing(actionFloor, counts, time) : trailing(state, 0, time))
+        // Short of room even so (a long account, `waiting for you`, `↗ open`): the title goes below its minimum,
+        // then the account is cut.
+        var titleWidth = keep
+        var accountWidth = account
+        if leading(keep, account) > room {
+            titleWidth = cut(keep, to: room - leading(0, account) - (account > 0 ? s : 0))
+            if titleWidth == 0 {
+                accountWidth = cut(account, to: room - leading(0, 0))
+            }
+        }
+        room -= leading(titleWidth, accountWidth)
+        // The time's column (an empty time keeps its spacing too) and the full gap.
+        let softTime = min(max(0, timeColumn - time) + (time > 0 ? 0 : s), max(0, room))
+        room -= softTime
+        room -= min(gap - s, max(0, room))
+        // The rest of the title, or `new chat`, which keeps nothing and needs its spacing beside the account.
+        if title > titleWidth, room > 0 {
+            if titleWidth > 0 {
+                let extra = min(title - titleWidth, room)
+                titleWidth += extra
+                room -= extra
+            } else if keep == 0 {
+                let spacing = accountWidth > 0 ? s : 0
+                titleWidth = cut(title, to: room - spacing)
+                room -= titleWidth > 0 ? titleWidth + spacing : 0
+            }
+        }
+        let actionWidth = showsAction ? actionFloor + min(action - actionFloor, max(0, room)) : 0
+        return SessionRowFit(title: titleWidth, account: accountWidth, action: actionWidth, showsAction: showsAction, timeSlot: time + softTime)
     }
 
     /// The row takes the width it is offered (the time sits at its right edge); asked for its ideal or an unbounded
     /// width, every part at its natural width.
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let shown = sizes.filter { $0.width > 0.5 }
+        let parts = subviews.map { $0[SessionRowPartKey.self] }
+        let height = sizes.map(\.height).max() ?? 0
+        if let width = proposal.width, width.isFinite {
+            return CGSize(width: width, height: height)
+        }
+        // Natural: every part but the state word that would give way and the resting time, the time in its column.
+        let hasAction = parts.contains(.action)
+        let shown = subviews.indices.filter { index in
+            switch parts[index] {
+            case .restingTime: false
+            case .state: !hasAction
+            default: sizes[index].width > 0.5
+            }
+        }
+        let widths = shown.map { parts[$0] == .time ? max(sizes[$0].width, Self.timeColumn) : sizes[$0].width }
         // The gap takes the place of one spacing, between the names and the trailing parts.
-        let ideal = shown.map(\.width).reduce(0, +) + Self.spacing * CGFloat(max(0, shown.count - 2)) + Self.gap
-        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? ideal
-        return CGSize(width: width, height: sizes.map(\.height).max() ?? 0)
+        let ideal = widths.reduce(0, +) + Self.spacing * CGFloat(max(0, widths.count - 2)) + Self.gap
+        return CGSize(width: ideal, height: height)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let parts = subviews.map { $0[SessionRowPartKey.self] }
+        func index(_ part: SessionRowPart) -> Int? {
+            parts.firstIndex(of: part)
+        }
         func ideal(_ part: SessionRowPart) -> CGFloat {
-            parts.firstIndex(of: part).map { sizes[$0].width } ?? 0
+            index(part).map { sizes[$0].width } ?? 0
         }
-        let mark = ideal(.mark)
-        let trailing = subviews.indices.filter { parts[$0] == .trailing || parts[$0] == .action }
-        let fixedTrailing = trailing.filter { parts[$0] == .trailing }.map { sizes[$0].width }.reduce(0, +)
-        let fixed = mark + Self.spacing + fixedTrailing + Self.spacing * CGFloat(max(0, trailing.count - 1)) + Self.gap
-        let fit = Self.widths(
-            available: bounds.width, fixed: fixed, title: ideal(.title), account: ideal(.account), action: ideal(.action),
-            actionMinimum: SessionsList.actionMinimumWidth
+        let time = ideal(.time)
+        let fit = Self.fit(
+            available: bounds.width, mark: ideal(.mark), title: ideal(.title), titleMinimum: titleMinimum,
+            account: ideal(.account), action: ideal(.action), counts: ideal(.counts),
+            actionMinimum: SessionsList.actionMinimumWidth, state: ideal(.state), time: time,
+            restingTime: index(.restingTime) != nil ? ideal(.restingTime) : time
         )
-        var widths = sizes.map(\.width)
-        for index in subviews.indices {
-            switch parts[index] {
-            case .title: widths[index] = fit.title
-            case .account: widths[index] = fit.account
-            case .action: widths[index] = fit.action
-            case .mark, .trailing: break
-            }
-        }
-        func place(_ index: Int, at x: CGFloat) {
+        func place(_ part: SessionRowPart, at x: CGFloat, width: CGFloat) {
+            guard let index = index(part) else { return }
             subviews[index].place(at: CGPoint(x: x, y: bounds.midY), anchor: .leading,
-                                  proposal: ProposedViewSize(width: widths[index], height: sizes[index].height))
+                                  proposal: ProposedViewSize(width: width, height: sizes[index].height))
         }
-        var leading = bounds.minX
-        for index in subviews.indices where !trailing.contains(index) {
-            guard widths[index] > 0.5 else {
-                subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .zero)
-                continue
-            }
-            place(index, at: leading)
-            leading += widths[index] + Self.spacing
+        /// A part not shown gets no room: its clipped frame draws nothing.
+        func hide(_ part: SessionRowPart) {
+            guard let index = index(part) else { return }
+            subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .zero)
+        }
+        var x = bounds.minX
+        place(.mark, at: x, width: ideal(.mark))
+        x += ideal(.mark) + Self.spacing
+        if fit.title > 0 {
+            place(.title, at: x, width: fit.title)
+            x += fit.title + Self.spacing
+        } else {
+            hide(.title)
+        }
+        if fit.account > 0 {
+            place(.account, at: x, width: fit.account)
+        } else {
+            hide(.account)
         }
         var right = bounds.maxX
-        for index in trailing.reversed() {
-            right -= widths[index]
-            place(index, at: right)
-            right -= Self.spacing
+        place(.time, at: right - time, width: time)
+        right -= fit.timeSlot + (time > 0 ? Self.spacing : 0)
+        hide(.restingTime)
+        if fit.showsAction {
+            hide(.state)
+            let counts = ideal(.counts)
+            if counts > 0 {
+                right -= counts
+                place(.counts, at: right, width: counts)
+                right -= Self.spacing
+            }
+            place(.action, at: right - fit.action, width: fit.action)
+        } else {
+            hide(.action)
+            hide(.counts)
+            place(.state, at: right - ideal(.state), width: ideal(.state))
         }
     }
 }

@@ -42,6 +42,8 @@ Variants A (one line, the name first, the state in the dot) and B (two lines) on
   status dot), the title (semibold, cut at the end), the account in purple when shown today, then the state or the
   action, the line counts and the time, as today. The focused chat's step ticker, the subagents, the turn line and the
   idle dimming stay as they are.
+- (changed in the final review, user 2026-12-17): the title keeps at least 14 characters; a working row's action gives
+  way to `working` when it does not fit.
 - **Counts and size:** the count on a project's line is of the shown chats; a project with one chat still has its line,
   as 0J draws it, so the expanded notch grows by up to two lines (three groups at most, with today's single line
   gone). The notch sizes itself to its content.
