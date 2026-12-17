@@ -56,8 +56,13 @@ struct AgentRecapModelTests {
     }
 
     @Test func aCodexAccountNamedLikeOneThatIsOffStays() {
-        let day = RecapDay(date: "2026-10-07", agents: [.codex: RecapAgentDay(accounts: ["personal": RecapAccountDay(weeklyPeak: 0, hasFiveHour: false)])])
-        #expect(WeeklyRecap.summary(days: [day], weekStart: lastWeek, calendar: calendar, hidingIdle: ["personal"]).accounts.count == 1)
+        let day = RecapDay(date: "2026-10-07", agents: [
+            .claudeCode: RecapAgentDay(accounts: ["personal": RecapAccountDay(weeklyPeak: 0)]),
+            .codex: RecapAgentDay(accounts: ["personal": RecapAccountDay(weeklyPeak: 0, hasFiveHour: false)]),
+        ])
+        let accounts = WeeklyRecap.summary(days: [day], weekStart: lastWeek, calendar: calendar, hidingIdle: ["personal"]).accounts
+        #expect(accounts.map(\.name) == ["personal"])
+        #expect(accounts.map(\.agent) == [.codex])
     }
 
     @Test func anOldDayReadsAsClaudeCodes() throws {
