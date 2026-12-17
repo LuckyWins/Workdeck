@@ -206,7 +206,8 @@ struct ControlRoomControllerTests {
 
     private func makeController(
         sleep: @escaping @Sendable (Duration) async -> Void = { _ in },
-        liveness: any ProcessLiveness = FakeLiveness()
+        liveness: any ProcessLiveness = FakeLiveness(),
+        terminal: (any ChatTerminal)? = nil
     ) -> ControlRoomController {
         let lists = lists
         let activated = activated
@@ -223,6 +224,7 @@ struct ControlRoomControllerTests {
             clock: { clock.now },
             calendar: calendar,
             sleep: sleep,
+            terminal: { terminal },
             liveness: liveness,
             dayChanges: { dayChange.handler = $0 }
         )
@@ -1743,5 +1745,175 @@ struct ControlRoomControllerTests {
         controller.isOpen = true
         await controller.settle()
         #expect(controller.items.contains { if case .system(_, .interrupted, _) = $0 { true } else { false } })
+    }
+
+    // MARK: The composer
+
+    /// Claude Code's empty prompt box as `tmux capture-pane -p -e` gives it (`ControlRoomWriterTests`' fixture).
+    private static let emptyPrompt: [String] = {
+        let rule = "\u{1B}[38;5;244m" + String(repeating: "─", count: 60) + "\u{1B}[39m"
+        let history = [
+            "\u{1B}[38;5;174m ▐▛███▜▌\u{1B}[39m   Claude Code v2.1.349", "", "❯ Tidy up the readme", "",
+            "\u{1B}[38;5;231m⏺ \u{1B}[39mThe readme is tidy now.", "", "\u{1B}[38;5;248m✻ Worked for 3s\u{1B}[39m", "",
+        ]
+        let box = "\u{1B}[39m❯\u{A0}\u{1B}[2mTry \"fix the flaky test\"\u{1B}[0m"
+        let footer = ["\u{1B}[39m  \u{1B}[38;5;248m5h 12%\u{1B}[39m", "  \u{1B}[38;5;248m⏸ manual mode on\u{1B}[39m"]
+        return history + [rule, box, rule] + footer + ["", "", ""]
+    }()
+
+    /// Chats `ids` with processes 101, 102… in Workdeck's tmux, the first one's pane showing an empty prompt box.
+    private func writableController(
+        _ sessions: [ClaudeSession], terminal: FakeChatTerminal, sleep: @escaping @Sendable (Duration) async -> Void = { _ in }
+    ) async -> ControlRoomController {
+        let liveness = FakeLiveness()
+        var placed: [ClaudeSession] = []
+        for (index, var chat) in sessions.enumerated() {
+            let pid = Int32(101 + index)
+            chat.pid = pid
+            liveness.startTimes[pid] = fixedNow.addingTimeInterval(-60)
+            terminal.add(pid: pid, pane: "%\(index)", screens: [Self.emptyPrompt])
+            placed.append(chat)
+        }
+        lists.claude = placed
+        tmux.names = Dictionary(uniqueKeysWithValues: placed.map { ($0.id, "s-\($0.id)") })
+        let controller = makeController(sleep: sleep, liveness: liveness, terminal: terminal)
+        controller.isOpen = true
+        await controller.settle()
+        return controller
+    }
+
+    @Test func theComposersChatsAreTheLiveOnesWithTmuxAndTitles() async {
+        lists.claude = [session("a", project: "api-server", last: 10, status: .waiting), session("b", last: 20)]
+        lists.codex = [session("c", project: "landing", agent: .codex, last: 5), session("blank", last: 30, blank: true)]
+        tmux.names = ["a": "s1", "c": "s2", "blank": "s3"]
+        await source.setTitle("Add last_seen and migrate", for: "a")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        let chats = controller.composerChats.sorted { $0.sessionID < $1.sessionID }
+        #expect(chats == [
+            ComposerChat(sessionID: "a", project: "api-server", name: "Add last_seen and migrate", status: .waiting, isInTmux: true,
+                         lastActivity: fixedNow.addingTimeInterval(10)),
+            ComposerChat(sessionID: "b", project: "Workdeck", name: "new chat", status: .idle, isInTmux: false,
+                         lastActivity: fixedNow.addingTimeInterval(20)),
+            // Codex chats in Workdeck's tmux are written to as well.
+            ComposerChat(sessionID: "c", project: "landing", name: "new chat", status: .idle, isInTmux: true,
+                         lastActivity: fixedNow.addingTimeInterval(5)),
+        ])
+        #expect(controller.composerFeed == .everyone)
+        controller.filter.chat = "a"
+        #expect(controller.composerFeed == .chat("a"))
+    }
+
+    @Test(.timeLimit(.minutes(1))) func aSentMessageShowsAtOnceAndFillsInAsEachChatIsDone() async {
+        let held = HeldSleep()
+        held.isHolding = false
+        let terminal = FakeChatTerminal()
+        let controller = await writableController(
+            [session("a", last: 10), session("w", last: 20, status: .waiting)], terminal: terminal, sleep: { await held.sleep($0) }
+        )
+        held.isHolding = true
+        let asked = held.asked.count
+
+        let id = controller.sendMessage("Ship it", to: ["w", "a"], address: .all(count: 2), feed: .everyone)
+        // The bubble shows at once.
+        #expect(controller.sentMessages.map(\.id) == [id])
+        #expect(controller.sentMessages.first?.text == "Ship it")
+        #expect(controller.sentMessages.first?.to == .all(count: 2))
+        #expect(controller.sentMessages.first?.feed == .everyone)
+        #expect(controller.sentMessages.first?.sessionIDs == ["w", "a"])
+        #expect(controller.sentMessages.first?.result == SendResult())
+        // The waiting chat is done at once; the other's screen is being checked.
+        await held.untilAsked(asked + 1)
+        #expect(controller.sentMessages.first?.result == SendResult(sent: [], notSent: [("w", .waitingForYou)]))
+        #expect(controller.sentMessages.first?.isDone == false)
+        held.release()
+        await controller.settle()
+        #expect(controller.sentMessages.first?.result == SendResult(sent: ["a"], notSent: [("w", .waitingForYou)]))
+        #expect(controller.sentMessages.first?.isDone == true)
+        #expect(terminal.pastes == ["Ship it"])
+        // The record keeps no text in its description.
+        #expect(!String(describing: controller.sentMessages).contains("Ship"))
+        var dumped = ""
+        dump(controller.sentMessages, to: &dumped)
+        #expect(!dumped.contains("Ship"))
+
+        // Closing the window drops the messages and the drafts.
+        controller.composer.edit("a draft", caret: 7, in: .chat("a"))
+        controller.isOpen = false
+        #expect(controller.sentMessages.isEmpty)
+        #expect(controller.composer == ComposerModel())
+    }
+
+    @Test func enterSendsTheFeedsDraftAndClearsIt() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", last: 10)], terminal: terminal)
+        controller.filter.chat = "a"
+        controller.composer.edit("Commit what you have", caret: 20, in: .chat("a"))
+        controller.submitComposer()
+        #expect(controller.sentMessages.map(\.text) == ["Commit what you have"])
+        #expect(controller.sentMessages.first?.to == .chat)
+        #expect(controller.sentMessages.first?.feed == .chat("a"))
+        #expect(controller.sentMessages.first?.sessionIDs == ["a"])
+        #expect(controller.composer.text(in: .chat("a")) == "")
+        await controller.settle()
+        #expect(terminal.pastes == ["Commit what you have"])
+
+        // Everyone without an address: nothing goes, and the draft stays.
+        controller.filter.chat = nil
+        controller.composer.edit("hello", caret: 5, in: .everyone)
+        controller.submitComposer()
+        #expect(controller.sentMessages.count == 1)
+        #expect(controller.composer.text(in: .everyone) == "hello")
+        // With @all: every chat in Workdeck's tmux.
+        controller.composer.edit("@ hello", caret: 1, in: .everyone)
+        #expect(controller.composer.pick(.all, in: .everyone, caret: 1, chats: controller.composerChats) == 0)
+        controller.submitComposer()
+        #expect(controller.composer.addresses(in: .everyone).isEmpty && controller.composer.text(in: .everyone) == "")
+        await controller.settle()
+        #expect(controller.sentMessages.last?.to == .all(count: 1))
+        #expect(controller.sentMessages.last?.result == SendResult(sent: ["a"]))
+        #expect(terminal.pastes == ["Commit what you have", "hello"])
+    }
+
+    @Test func afterNoTheComposersWordsAnswerThatChat() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("w", last: 10, status: .waiting)], terminal: terminal)
+        controller.filter.chat = "w"
+        #expect(!controller.composer.field(in: .chat("w"), chats: controller.composerChats).isEnabled)
+
+        controller.composeInstead(sessionID: "w")
+        #expect(controller.composer.field(in: .chat("w"), chats: controller.composerChats) == ComposerField(
+            isEnabled: true, placeholder: "Tell Claude what to do instead…", canSend: false, help: nil
+        ))
+        controller.composer.edit("Use the staging database", caret: 24, in: .chat("w"))
+        controller.submitComposer()
+        #expect(controller.composer.insteadChat == nil)
+        await controller.settle()
+        // Typed into its empty prompt box although the hooks still say it waits: a message would skip it.
+        #expect(terminal.pastes == ["Use the staging database"])
+        #expect(controller.sentMessages.last?.to == .chat)
+        #expect(controller.sentMessages.last?.result == SendResult(sent: ["w"]))
+        #expect(controller.sentMessages.last?.isDone == true)
+
+        // An answer that fails is listed: the chat could not be reached.
+        terminal.setPasteOutcome(.failed, pane: "%0")
+        controller.composeInstead(sessionID: "w")
+        controller.composer.edit("Skip it", caret: 7, in: .chat("w"))
+        controller.submitComposer()
+        await controller.settle()
+        #expect(controller.sentMessages.last?.result == SendResult(sent: [], notSent: [("w", .couldNotBeReached)]))
+
+        // Another feed ends it, and so does closing the window.
+        controller.composeInstead(sessionID: "w")
+        controller.filter.chat = nil
+        #expect(controller.composer.insteadChat == nil)
+        controller.filter.chat = "w"
+        controller.composeInstead(sessionID: "w")
+        controller.filter.needsYouOnly = true
+        #expect(controller.composer.insteadChat == "w", "the same chat's feed, filtered, is the same field")
+        controller.isOpen = false
+        #expect(controller.composer.insteadChat == nil)
     }
 }

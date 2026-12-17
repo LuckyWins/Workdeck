@@ -390,6 +390,10 @@ struct ControlRoomFeedView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             ControlRoomFeedHeader(controller: controller, chats: chats)
         }
+        // The message field (part 3 spec §3), also under a placeholder; the panel goes with it when hidden.
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            ControlRoomComposer(controller: controller)
+        }
         // Here rather than on the scroll view, so a filter changed while a placeholder shows also starts the next feed
         // fresh, on its bottom.
         .onChange(of: controller.filter) {

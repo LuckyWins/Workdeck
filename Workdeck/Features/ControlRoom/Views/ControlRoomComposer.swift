@@ -1,0 +1,756 @@
+import AppKit
+import SwiftUI
+
+/// The composer's shapes and colors: artboard 0's field and 0K's `@` picker on a dark window; on a light one, a text
+/// field's and a popover's.
+nonisolated enum ControlRoomComposerMetrics {
+    /// The `↑` button (artboard 0's chip with the arrow); the field's one line is as tall.
+    static let buttonSize = CGSize(width: 30, height: 22)
+    /// Around the pill: 8 pt over it, 10 pt at its sides and under it.
+    static let outerTop: CGFloat = 8
+    static let outerSides: CGFloat = 10
+    static let outerBottom: CGFloat = 10
+    /// Inside the pill: 6 pt over and under, 13 pt before the text, 7 pt after `↑`.
+    static let innerVertical: CGFloat = 6
+    static let innerLeading: CGFloat = 13
+    static let innerTrailing: CGFloat = 7
+    /// A one-line pill is a capsule; taller, its corners keep this radius.
+    static let cornerRadius: CGFloat = 17
+    /// The field's line while it is off.
+    static let offOpacity: CGFloat = 0.55
+    /// The picker's lines: as tall, the most shown before it scrolls.
+    static let pickerRowHeight: CGFloat = 40
+    static let pickerRowSpacing: CGFloat = 2
+    static let pickerVisibleRows: CGFloat = 6.5
+    static let pickerPadding: CGFloat = 5
+    static let pickerRadius: CGFloat = 10
+    static let pickerTileSize: CGFloat = 20
+    /// A chip at most this wide; its name is cut.
+    static let chipMaxWidth: CGFloat = 180
+
+    /// The pill and the picker: `#2A2B31`; white, as a text field on a light window.
+    static let fill = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x2A, 0x2B, 0x31) : .white
+    }
+    /// Their line: `#3F4047`; black 14 %.
+    static let border = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x3F, 0x40, 0x47) : NSColor(white: 0, alpha: 0.14)
+    }
+    /// `↑` while it is off: `#3A3B42`; black 8 %.
+    static let sendOff = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x3A, 0x3B, 0x42) : NSColor(white: 0, alpha: 0.08)
+    }
+    /// A chip: white 8 % with a line of 16 %; black 5 % and 12 %.
+    static let chipFill = NSColor(name: nil) { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.08) : NSColor(white: 0, alpha: 0.05)
+    }
+    static let chipBorder = NSColor(name: nil) { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 0, alpha: 0.12)
+    }
+    /// The picker's line Return picks: white 9 %; black 6 % (the list's neutral pick, whatever the accent).
+    static let highlight = NSColor(name: nil) { appearance in
+        isDark(appearance) ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.06)
+    }
+    /// `@all`'s tile: `#3A3B42`; the system gray.
+    static let allTile = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x3A, 0x3B, 0x42) : .systemGray
+    }
+
+    private static func isDark(_ appearance: NSAppearance) -> Bool {
+        ControlRoomPaneMetrics.isDark(appearance)
+    }
+
+    private static func rgb(_ red: Int, _ green: Int, _ blue: Int) -> NSColor {
+        ControlRoomPaneMetrics.rgb(red, green, blue)
+    }
+}
+
+/// The message field at the foot of the chat panel (part 3 spec §3; artboard 0's pill with `↑`, 0K's picker and
+/// states). In a chat's feed it writes to that chat; in Everyone to the chips `@` picks. Enter sends, ⇧Enter starts a new
+/// line, the field grows to five lines and then scrolls; while the picker shows, ↑↓ move, Return picks, Esc closes; ⌫ at
+/// the start removes the last chip. It takes the keyboard only when clicked or after `3 · No…`, so a click or ↑↓ in
+/// the list never moves the keyboard; the window's shortcuts come first (`ControlRoomWindowKeys`, the key equivalents).
+/// The drafts live in the controller's `composer` while the window is open: the view keeps only the caret.
+struct ControlRoomComposer: View {
+    let controller: ControlRoomController
+
+    @State private var caret = 0
+    @State private var isFocused = false
+    @State private var handle = ControlRoomComposerHandle()
+
+    var body: some View {
+        let feed = controller.composerFeed
+        let chats = controller.composerChats
+        let model = controller.composer
+        let field = model.field(in: feed, chats: chats)
+        let text = field.isEnabled ? model.text(in: feed) : ""
+        let picker = field.isEnabled ? model.picker(in: feed, caret: caret, chats: chats) : nil
+        let addresses = model.addresses(in: feed)
+        pill(feed: feed, field: field, text: text, addresses: addresses, chats: chats)
+            .padding(.top, ControlRoomComposerMetrics.outerTop)
+            .padding(.horizontal, ControlRoomComposerMetrics.outerSides)
+            .padding(.bottom, ControlRoomComposerMetrics.outerBottom)
+            .background(.bar)
+            // 0K: the picker stands on the composer's top edge, over the feed, as wide as the field. Its height is
+            // known from its lines, so it is moved up by as much (an offset moves where it is clicked too).
+            .overlay(alignment: .top) {
+                if let picker {
+                    let height = ControlRoomComposerPicker.height(of: picker)
+                    ControlRoomComposerPicker(picker: picker) { handle.pick($0) }
+                        .frame(height: height)
+                        .padding(.horizontal, ControlRoomComposerMetrics.outerSides)
+                        .offset(y: -height)
+                }
+            }
+    }
+
+    private func pill(
+        feed: ComposerFeed, field: ComposerField, text: String, addresses: [ComposerAddress], chats: [ComposerChat]
+    ) -> some View {
+        // Circular, so one line is a true capsule.
+        let shape = RoundedRectangle(cornerRadius: ControlRoomComposerMetrics.cornerRadius, style: .circular)
+        return HStack(alignment: .bottom, spacing: 8) {
+            ControlRoomComposerFlow(lineHeight: ControlRoomComposerText.lineHeight) {
+                ForEach(addresses, id: \.self) { address in
+                    let name = chipName(address, chats: chats)
+                    ControlRoomComposerChip(name: name) {
+                        controller.composer.remove(address, in: feed)
+                    }
+                }
+                textView(feed: feed, field: field, text: text)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(verbatim: field.placeholder)
+                                .font(.system(size: ControlRoomComposerText.font.pointSize))
+                                .foregroundStyle(Color(nsColor: .placeholderTextColor))
+                                .lineLimit(1)
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
+            }
+            .frame(minHeight: ControlRoomComposerMetrics.buttonSize.height)
+            sendButton(field)
+        }
+        .padding(.leading, ControlRoomComposerMetrics.innerLeading)
+        .padding(.trailing, ControlRoomComposerMetrics.innerTrailing)
+        .padding(.vertical, ControlRoomComposerMetrics.innerVertical)
+        .background {
+            shape.fill(Color(nsColor: ControlRoomComposerMetrics.fill))
+            shape.strokeBorder(isFocused && field.isEnabled ? Color.accentColor : Color(nsColor: ControlRoomComposerMetrics.border), lineWidth: 1)
+        }
+        // Artboard 0K's focus: a 3 pt ring of the accent at a quarter around the line.
+        .background {
+            if isFocused && field.isEnabled {
+                shape.inset(by: -2.5).stroke(Color.accentColor.opacity(0.25), lineWidth: 3)
+            }
+        }
+        .opacity(field.isEnabled ? 1 : ControlRoomComposerMetrics.offOpacity)
+    }
+
+    private func textView(feed: ComposerFeed, field: ComposerField, text: String) -> some View {
+        let controller = controller
+        return ControlRoomComposerText(
+            text: text,
+            isEnabled: field.isEnabled,
+            placeholder: field.placeholder,
+            focusTurn: controller.composer.focusTurn,
+            handle: handle,
+            shownText: {
+                let chats = controller.composerChats
+                return controller.composer.field(in: feed, chats: chats).isEnabled ? controller.composer.text(in: feed) : ""
+            },
+            onEdit: { text, caret in controller.composer.edit(text, caret: caret, in: feed) },
+            onCaret: { caret = $0 },
+            onKey: { key, caret in Self.handle(key, caret: caret, feed: feed, controller: controller) },
+            onPick: { address, caret in
+                controller.composer.pick(address, in: feed, caret: caret, chats: controller.composerChats)
+            },
+            onFocus: { isFocused = $0 }
+        )
+    }
+
+    private func sendButton(_ field: ComposerField) -> some View {
+        Button {
+            controller.submitComposer()
+        } label: {
+            Image(systemName: "arrow.up")
+                .font(.system(size: 11.5, weight: .bold))
+                .foregroundStyle(field.canSend ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+                .frame(width: ControlRoomComposerMetrics.buttonSize.width, height: ControlRoomComposerMetrics.buttonSize.height)
+                .background(Capsule(style: .continuous).fill(field.canSend ? Color.blue : Color(nsColor: ControlRoomComposerMetrics.sendOff)))
+                .contentShape(Capsule(style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(!field.canSend)
+        .accessibilityLabel(ControlRoomText.send)
+        .accessibilityHint(field.help.map { Text(verbatim: $0) } ?? Text(verbatim: ""))
+        // Over the button, so a disabled one still says why.
+        .overlay {
+            if let help = field.help {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .help(help)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// A chip's name: the chat's as the picker showed it, the name of a chat that ended since, or "chat".
+    private func chipName(_ address: ComposerAddress, chats: [ComposerChat]) -> String {
+        switch address {
+        case .all:
+            return "all"
+        case let .chat(id):
+            if let chat = chats.first(where: { $0.sessionID == id }) {
+                return chat.name
+            }
+            let title = controller.ended.first { $0.id == id }?.title.map(ControlRoomText.oneLine) ?? ""
+            return title.isEmpty ? "chat" : title
+        }
+    }
+
+    /// A key the field hands on, against the composer as it is now; what the field does next.
+    static func handle(
+        _ key: ControlRoomComposerKey, caret: Int, feed: ComposerFeed, controller: ControlRoomController
+    ) -> ControlRoomComposerKeyResult {
+        let chats = controller.composerChats
+        let isEnabled = controller.composer.field(in: feed, chats: chats).isEnabled
+        let picker = isEnabled ? controller.composer.picker(in: feed, caret: caret, chats: chats) : nil
+        switch key {
+        case .up, .down:
+            guard picker != nil else { return .ignored }
+            controller.composer.movePick(by: key == .up ? -1 : 1, in: feed, caret: caret, chats: chats)
+            return .handled(caret: nil)
+        case .send:
+            if let picker {
+                if let address = picker.highlighted, let at = controller.composer.pick(address, in: feed, caret: caret, chats: chats) {
+                    return .handled(caret: at)
+                }
+                controller.composer.closePicker(in: feed, caret: caret)
+                return .handled(caret: nil)
+            }
+            controller.submitComposer()
+            return .handled(caret: nil)
+        case .escape:
+            if picker != nil {
+                controller.composer.closePicker(in: feed, caret: caret)
+                return .handled(caret: nil)
+            }
+            if controller.composer.isInstead(in: feed) {
+                controller.composer.endInstead()
+                return .handled(caret: nil)
+            }
+            return .ignored
+        case .deleteAtStart:
+            return controller.composer.removeLastAddress(in: feed) ? .handled(caret: 0) : .ignored
+        }
+    }
+}
+
+/// A key the composer's field hands on rather than typing it.
+nonisolated enum ControlRoomComposerKey: Equatable, Sendable {
+    /// Return without ⇧.
+    case send
+    case up, down
+    case escape
+    /// ⌫ with the caret at the start and nothing selected.
+    case deleteAtStart
+}
+
+/// What the composer did with a key: nothing (the field does what it does with it), or took it, the caret then where
+/// it says (else at the end when the text changed, else where it was).
+nonisolated enum ControlRoomComposerKeyResult: Equatable, Sendable {
+    case ignored
+    case handled(caret: Int?)
+}
+
+/// Lets the picker's lines pick through the field, as Return does: the field's text and caret change together.
+@MainActor
+final class ControlRoomComposerHandle {
+    fileprivate weak var coordinator: ControlRoomComposerText.Coordinator?
+
+    func pick(_ address: ComposerAddress) {
+        coordinator?.pick(address)
+    }
+}
+
+/// The chips, then the text: chips in rows as wide as the field, the text beside the last row's chips when at least
+/// `minTextWidth` is left there, else on a row of its own. The text's first line sits in the middle of the chips' row.
+struct ControlRoomComposerFlow: Layout {
+    /// One line of the text.
+    let lineHeight: CGFloat
+    var spacing: CGFloat = 5
+    var lineSpacing: CGFloat = 4
+    var minTextWidth: CGFloat = 96
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? 300
+        return CGSize(width: width, height: arrange(width: width, subviews: subviews).height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let arranged = arrange(width: bounds.width, subviews: subviews)
+        // Shorter than the bounds (the `↑` button's height): in their middle.
+        let top = bounds.minY + max(0, (bounds.height - arranged.height) / 2)
+        for (subview, frame) in zip(subviews, arranged.frames) {
+            subview.place(
+                at: CGPoint(x: bounds.minX + frame.minX, y: top + frame.minY),
+                proposal: ProposedViewSize(width: frame.width, height: frame.height)
+            )
+        }
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> (frames: [CGRect], height: CGFloat) {
+        var frames: [CGRect] = []
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            if index == subviews.count - 1 {
+                if x > 0, width - x < minTextWidth {
+                    y += rowHeight + lineSpacing
+                    x = 0
+                    rowHeight = 0
+                }
+                let textWidth = max(width - x, 1)
+                let size = subview.sizeThatFits(ProposedViewSize(width: textWidth, height: nil))
+                let offset = max(0, (rowHeight - lineHeight) / 2)
+                frames.append(CGRect(x: x, y: y + offset, width: textWidth, height: size.height))
+                return (frames, max(y + rowHeight, y + offset + size.height))
+            }
+            let ideal = subview.sizeThatFits(.unspecified)
+            let size = subview.sizeThatFits(ProposedViewSize(width: min(ideal.width, width), height: nil))
+            if x > 0, x + size.width > width {
+                y += rowHeight + lineSpacing
+                x = 0
+                rowHeight = 0
+            }
+            frames.append(CGRect(x: x, y: y, width: size.width, height: size.height))
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+        return (frames, y + rowHeight)
+    }
+}
+
+/// An address in Everyone's field: `@name` in the blue the bubble's addresses take, in a chip (artboard 0's `.chip`),
+/// with a button that removes it. Never part of the text.
+struct ControlRoomComposerChip: View {
+    let name: String
+    let onRemove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(verbatim: ControlRoomText.composerChip(name))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Button(action: onRemove) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 7.5, weight: .bold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 12, height: 12)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .accessibilityLabel(ControlRoomText.composerRemoveChip(name))
+            .help(ControlRoomText.composerRemoveChip(name))
+        }
+        .font(.system(size: 11.5))
+        .foregroundStyle(Color(nsColor: ControlRoomTextColor.blue))
+        .padding(.leading, 9)
+        .padding(.trailing, 5)
+        .padding(.vertical, 2.5)
+        .background(Capsule(style: .continuous).fill(Color(nsColor: ControlRoomComposerMetrics.chipFill)))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color(nsColor: ControlRoomComposerMetrics.chipBorder), lineWidth: 1))
+        .frame(maxWidth: ControlRoomComposerMetrics.chipMaxWidth, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// The `@` picker (0K): `@all` with how many chats are in Workdeck's tmux, then the live chats newest first, each with
+/// its repository's tile, its name and "project · state"; one waiting for you or outside Workdeck's tmux dimmed with
+/// its note (orange for waiting). The line Return picks has the neutral highlight. A click picks; the keyboard stays in
+/// the field. Past six lines it scrolls.
+struct ControlRoomComposerPicker: View {
+    let picker: ComposerPicker
+    let onPick: (ComposerAddress) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    /// How tall the picker is with `picker`'s lines: all of them up to six and a half, then it scrolls.
+    static func height(of picker: ComposerPicker) -> CGFloat {
+        let metrics = ControlRoomComposerMetrics.self
+        let shown = min(CGFloat(picker.entries.count), metrics.pickerVisibleRows)
+        return max(0, shown * (metrics.pickerRowHeight + metrics.pickerRowSpacing) - metrics.pickerRowSpacing) + 2 * metrics.pickerPadding
+    }
+
+    var body: some View {
+        let metrics = ControlRoomComposerMetrics.self
+        let count = CGFloat(picker.entries.count)
+        let height = Self.height(of: picker) - 2 * metrics.pickerPadding
+        let shape = RoundedRectangle(cornerRadius: metrics.pickerRadius, style: .continuous)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: metrics.pickerRowSpacing) {
+                    ForEach(picker.entries) { entry in
+                        row(entry).id(entry.address)
+                    }
+                }
+            }
+            .scrollIndicators(.automatic)
+            .scrollDisabled(count <= metrics.pickerVisibleRows)
+            .frame(height: height)
+            .onChange(of: picker.highlighted) { _, highlighted in
+                if let highlighted {
+                    proxy.scrollTo(highlighted)
+                }
+            }
+        }
+        .padding(metrics.pickerPadding)
+        .background {
+            shape.fill(Color(nsColor: metrics.fill))
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.45 : 0.18), radius: 12, y: 8)
+        }
+        .overlay(shape.strokeBorder(Color(nsColor: metrics.border), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(ControlRoomText.composerPicker)
+    }
+
+    private func row(_ entry: ComposerPickerEntry) -> some View {
+        let metrics = ControlRoomComposerMetrics.self
+        let isHighlighted = picker.highlighted == entry.address
+        return Button {
+            onPick(entry.address)
+        } label: {
+            HStack(spacing: 8) {
+                tile(entry)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: entry.name)
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(.primary)
+                    Text(verbatim: entry.note)
+                        .font(.system(size: 11))
+                        .foregroundStyle(entry.dimmed == .waiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
+                }
+                .lineLimit(1)
+                .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 7)
+            .frame(height: metrics.pickerRowHeight)
+            .background {
+                if isHighlighted {
+                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Color(nsColor: metrics.highlight))
+                }
+            }
+            .opacity(entry.isPickable ? 1 : metrics.offOpacity)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .focusable(false)
+        .disabled(!entry.isPickable)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ControlRoomText.composerEntrySpoken(entry))
+        .accessibilityAddTraits(isHighlighted ? [.isButton, .isSelected] : .isButton)
+    }
+
+    @ViewBuilder
+    private func tile(_ entry: ComposerPickerEntry) -> some View {
+        let size = ControlRoomComposerMetrics.pickerTileSize
+        if let project = entry.project {
+            ControlRoomTile(kind: .repository(project), size: size)
+        } else {
+            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+                .fill(Color(nsColor: ControlRoomComposerMetrics.allTile))
+                .frame(width: size, height: size)
+                .overlay {
+                    Text(verbatim: "@")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                }
+                .accessibilityHidden(true)
+        }
+    }
+}
+
+/// The composer's text: an AppKit text view in a scroll view, as tall as its lines up to `maxLines`, then scrolling. It
+/// hands the composer each edit with its caret, and the keys the composer acts on (`ControlRoomComposerKey`); ⇧Enter
+/// types a new line. Plain text only: no smart quotes, dashes, replacements or corrections, since what is typed goes to
+/// an agent as written. Its undo is its own. It takes the keyboard when clicked, or when `focusTurn` changes.
+struct ControlRoomComposerText: NSViewRepresentable {
+    static let maxLines = 5
+    static let font = NSFont.systemFont(ofSize: NSFont.systemFontSize)
+    /// One line of `font` as the text view lays it out.
+    static let lineHeight: CGFloat = NSLayoutManager().defaultLineHeight(for: font)
+
+    /// What the field shows.
+    let text: String
+    let isEnabled: Bool
+    /// What VoiceOver reads for the empty field.
+    let placeholder: String
+    let focusTurn: Int
+    let handle: ControlRoomComposerHandle
+    /// The text the field is to show now: read after an edit, a key or a pick, which may change it.
+    let shownText: () -> String
+    /// The user changed the text: the caret to show (it moves when an `@all ` became a chip).
+    let onEdit: (String, Int) -> Int
+    let onCaret: (Int) -> Void
+    let onKey: (ControlRoomComposerKey, Int) -> ControlRoomComposerKeyResult
+    /// A picker line was clicked: the caret to show, `nil` when nothing was picked.
+    let onPick: (ComposerAddress, Int) -> Int?
+    let onFocus: (Bool) -> Void
+
+    /// The text view. Notes the modifiers of the key it handles, so ⇧Enter is told from Enter.
+    final class Field: NSTextView {
+        var onFocus: ((Bool) -> Void)?
+        fileprivate private(set) var keyModifiers: NSEvent.ModifierFlags = []
+
+        /// The caret, or the selection's start.
+        var caret: Int {
+            selectedRange().location
+        }
+
+        /// Out of the key view loop, as the panes are: neither a window that opens nor Tab hands the field the keyboard
+        /// (a click in the list or ↑↓ there never moves it); a click in it, or the composer's focus turn after `No…`,
+        /// makes it first responder directly.
+        override var canBecomeKeyView: Bool {
+            false
+        }
+
+        override func keyDown(with event: NSEvent) {
+            let previous = keyModifiers
+            keyModifiers = event.modifierFlags
+            defer { keyModifiers = previous }
+            super.keyDown(with: event)
+        }
+
+        override func becomeFirstResponder() -> Bool {
+            let became = super.becomeFirstResponder()
+            if became {
+                onFocus?(true)
+            }
+            return became
+        }
+
+        override func resignFirstResponder() -> Bool {
+            let resigned = super.resignFirstResponder()
+            if resigned {
+                onFocus?(false)
+            }
+            return resigned
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ControlRoomComposerText
+        var focusTurn: Int
+        weak var field: Field?
+        /// The field's text is being changed from here: its own notifications are not the user's.
+        private var isApplying = false
+        private let undo = UndoManager()
+
+        init(_ parent: ControlRoomComposerText) {
+            self.parent = parent
+            focusTurn = parent.focusTurn
+        }
+
+        func undoManager(for view: NSTextView) -> UndoManager? {
+            undo
+        }
+
+        func textDidChange(_ notification: Notification) {
+            guard !isApplying, let field else { return }
+            let caret = parent.onEdit(field.string, field.caret)
+            sync(caret: caret)
+        }
+
+        func textViewDidChangeSelection(_ notification: Notification) {
+            guard !isApplying, let field else { return }
+            parent.onCaret(field.caret)
+        }
+
+        func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard let field else { return false }
+            let key: ControlRoomComposerKey
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                if field.keyModifiers.contains(.shift) {
+                    textView.insertNewlineIgnoringFieldEditor(nil)
+                    return true
+                }
+                key = .send
+            case #selector(NSResponder.moveUp(_:)):
+                key = .up
+            case #selector(NSResponder.moveDown(_:)):
+                key = .down
+            case #selector(NSResponder.cancelOperation(_:)), #selector(NSTextView.complete(_:)):
+                key = .escape
+            case #selector(NSResponder.deleteBackward(_:)):
+                guard textView.selectedRange() == NSRange(location: 0, length: 0) else { return false }
+                key = .deleteAtStart
+            default:
+                return false
+            }
+            switch parent.onKey(key, field.caret) {
+            case let .handled(caret):
+                sync(caret: caret)
+                return true
+            case .ignored:
+                // Enter never types a line break, and Esc never opens completions.
+                return key == .send || key == .escape
+            }
+        }
+
+        /// A line of the picker was clicked: picked as Return picks, and the keyboard back in the field.
+        func pick(_ address: ComposerAddress) {
+            guard let field else { return }
+            if let caret = parent.onPick(address, field.caret) {
+                sync(caret: caret)
+            }
+            if parent.isEnabled, let window = field.window, window.firstResponder !== field {
+                window.makeFirstResponder(field)
+            }
+        }
+
+        /// Shows the text the composer holds now when it differs (a chip took an `@…`, a message went), as one change
+        /// that can be undone; then the caret at `caret`, else at the end when the text changed.
+        func sync(caret: Int?) {
+            guard let field else { return }
+            let text = parent.shownText()
+            let changed = field.string != text
+            if changed {
+                isApplying = true
+                let whole = NSRange(location: 0, length: (field.string as NSString).length)
+                if field.shouldChangeText(in: whole, replacementString: text) {
+                    field.replaceCharacters(in: whole, with: text)
+                    field.didChangeText()
+                }
+                isApplying = false
+            }
+            let length = (field.string as NSString).length
+            guard let at = caret.map({ min(max($0, 0), length) }) ?? (changed ? length : nil) else { return }
+            if field.selectedRange() != NSRange(location: at, length: 0) {
+                isApplying = true
+                field.setSelectedRange(NSRange(location: at, length: 0))
+                isApplying = false
+            }
+            parent.onCaret(at)
+        }
+
+        /// The composer shows another text (another feed, the field turned off or on, a message sent with `↑`): set
+        /// as it is, with nothing to undo, the caret at the end.
+        func show(_ text: String) {
+            guard let field else { return }
+            isApplying = true
+            field.string = text
+            let length = (text as NSString).length
+            field.setSelectedRange(NSRange(location: length, length: 0))
+            isApplying = false
+            undo.removeAllActions()
+            let onCaret = parent.onCaret
+            DispatchQueue.main.async {
+                onCaret(length)
+            }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.drawsBackground = false
+        scroll.borderType = .noBorder
+        scroll.hasVerticalScroller = true
+        scroll.hasHorizontalScroller = false
+        scroll.autohidesScrollers = true
+        scroll.scrollerStyle = .overlay
+        scroll.focusRingType = .none
+
+        let field = Field(usingTextLayoutManager: false)
+        field.isRichText = false
+        field.importsGraphics = false
+        field.allowsUndo = true
+        field.usesFindBar = false
+        field.font = Self.font
+        field.textColor = .labelColor
+        field.typingAttributes = [.font: Self.font, .foregroundColor: NSColor.labelColor]
+        field.drawsBackground = false
+        field.focusRingType = .none
+        field.textContainerInset = .zero
+        field.textContainer?.lineFragmentPadding = 0
+        field.textContainer?.widthTracksTextView = true
+        field.isVerticallyResizable = true
+        field.isHorizontallyResizable = false
+        field.autoresizingMask = [.width]
+        field.minSize = .zero
+        field.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        // What is typed goes to an agent as written.
+        field.isAutomaticQuoteSubstitutionEnabled = false
+        field.isAutomaticDashSubstitutionEnabled = false
+        field.isAutomaticTextReplacementEnabled = false
+        field.isAutomaticSpellingCorrectionEnabled = false
+        field.isAutomaticLinkDetectionEnabled = false
+        field.isAutomaticDataDetectionEnabled = false
+        field.isAutomaticTextCompletionEnabled = false
+        field.smartInsertDeleteEnabled = false
+        field.setAccessibilityLabel(ControlRoomText.composerField)
+        field.string = text
+        // After the text is set: setting it is no edit of the user's.
+        field.delegate = context.coordinator
+        field.onFocus = onFocus
+        scroll.documentView = field
+        context.coordinator.field = field
+        handle.coordinator = context.coordinator
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.parent = self
+        handle.coordinator = coordinator
+        guard let field = scroll.documentView as? Field else { return }
+        field.onFocus = onFocus
+        field.isEditable = isEnabled
+        field.isSelectable = isEnabled
+        field.setAccessibilityPlaceholderValue(placeholder)
+        field.setAccessibilityEnabled(isEnabled)
+        if field.string != text {
+            coordinator.show(text)
+        }
+        if coordinator.focusTurn != focusTurn {
+            coordinator.focusTurn = focusTurn
+            DispatchQueue.main.async { [weak field] in
+                guard let field, field.isEditable, let window = field.window, window.firstResponder !== field else { return }
+                window.makeFirstResponder(field)
+            }
+        }
+    }
+
+    /// As wide as offered; as tall as the text's lines at that width, one to `maxLines`.
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSScrollView, context: Context) -> CGSize? {
+        let width = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil } ?? 200
+        return CGSize(width: width, height: Self.height(of: text, width: width))
+    }
+
+    /// The height of `text` laid out as the field lays it out at `width`, one line to `maxLines`.
+    static func height(of text: String, width: CGFloat) -> CGFloat {
+        let storage = NSTextStorage(string: text, attributes: [.font: font])
+        let layout = NSLayoutManager()
+        let container = NSTextContainer(size: NSSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        layout.addTextContainer(container)
+        storage.addLayoutManager(layout)
+        layout.ensureLayout(for: container)
+        var used = layout.usedRect(for: container).height
+        if layout.extraLineFragmentTextContainer != nil {
+            used = max(used, layout.extraLineFragmentRect.maxY)
+        }
+        return ceil(min(max(used, lineHeight), lineHeight * CGFloat(maxLines)))
+    }
+}

@@ -1,0 +1,260 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+import Testing
+@testable import Workdeck
+
+/// The composer as drawn (control room part 3 spec §3, artboards 0 and 0K), in windows far off every screen that report
+/// themselves key without the app being active: its states, its height, its keys, and the window's shortcuts while it
+/// has the keyboard.
+@MainActor
+struct ControlRoomComposerViewTests {
+    let fixture = ControlRoomFixture()
+
+    /// The fixture's controller over chats in the project Workdeck, opened; those `inTmux` run in Workdeck's tmux under
+    /// their own names.
+    private func make(_ chats: [(id: String, status: SessionStatus, inTmux: Bool)]) async -> ControlRoomController {
+        fixture.lists.claude = chats.enumerated().map { index, chat in
+            let time = fixture.now.addingTimeInterval(-Double(index) * 60)
+            return ClaudeSession(id: chat.id, cwd: "/p/Workdeck", status: chat.status, since: time, lastEventAt: time)
+        }
+        fixture.tmux.names = Dictionary(uniqueKeysWithValues: chats.filter(\.inTmux).map { ($0.id, $0.id) })
+        let room = fixture.makeController()
+        room.isOpen = true
+        await room.settle()
+        return room
+    }
+
+    static func field(in window: NSWindow) -> ControlRoomComposerText.Field? {
+        window.contentView.flatMap { ControlRoomGridViewsTests.views(ControlRoomComposerText.Field.self, in: $0).first }
+    }
+
+    /// The window's content as drawn now.
+    static func snapshot(_ window: NSWindow) throws -> NSBitmapImageRep {
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let rep = try #require(content.bitmapImageRepForCachingDisplay(in: content.bounds))
+        content.cacheDisplay(in: content.bounds, to: rep)
+        return rep
+    }
+
+    /// The share of points in `rect` (the content's points, top-left origin) whose color differs between `a` and `b`.
+    static func changed(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep, in rect: CGRect, scale: CGFloat) -> Double {
+        var differing = 0
+        var total = 0
+        for y in stride(from: rect.minY, to: rect.maxY, by: 4) {
+            for x in stride(from: rect.minX, to: rect.maxX, by: 4) {
+                total += 1
+                guard let first = a.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB),
+                      let second = b.colorAt(x: Int(x * scale), y: Int(y * scale))?.usingColorSpace(.sRGB) else { continue }
+                let delta = max(abs(first.redComponent - second.redComponent), abs(first.greenComponent - second.greenComponent),
+                                abs(first.blueComponent - second.blueComponent))
+                if delta > 0.04 { differing += 1 }
+            }
+        }
+        return total == 0 ? 0 : Double(differing) / Double(total)
+    }
+
+    /// The field's top edge in the content's points from the content's top.
+    static func fieldTop(_ field: NSView, in window: NSWindow) throws -> CGFloat {
+        let content = try #require(window.contentView)
+        let frame = field.convert(field.bounds, to: content)
+        return content.isFlipped ? frame.minY : content.bounds.height - frame.maxY
+    }
+
+    /// Whether `↑` is drawn in the system blue: beside its arrow, 22 pt from the trailing edge and 25 pt from the top of a
+    /// one-line composer.
+    static func sendIsBlue(_ room: ControlRoomController) -> Bool {
+        guard let pixels = ControlRoomPixels(ControlRoomComposer(controller: room), width: ControlRoomWindow.feedWidth, dark: true) else {
+            return false
+        }
+        return pixels.matches(.blue, at: CGPoint(x: ControlRoomWindow.feedWidth - 22, y: 25))
+    }
+
+    private static func press(_ code: Int, _ characters: String, _ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
+        ControlRoomGridViewsTests.press(characters, characters: characters, modifiers: modifiers, keyCode: UInt16(code), in: window)
+    }
+
+    private static func type(_ text: String, into field: NSTextView) {
+        field.insertText(text, replacementRange: field.selectedRange())
+    }
+
+    // MARK: Look
+
+    @Test func theFieldGrowsToAboutFiveLinesThenScrolls() async {
+        let room = await make([("a", .idle, true)])
+        room.filter.chat = "a"
+        var heights: [CGFloat] = []
+        for lines in [1, 2, 3, 4, 5, 6, 9] {
+            let text = (1...lines).map { "line \($0)" }.joined(separator: "\n")
+            room.composer.edit(text, caret: 0, in: .chat("a"))
+            heights.append(await ControlRoomHosting.fittingHeight(ControlRoomComposer(controller: room), width: ControlRoomWindow.feedWidth))
+        }
+        // One line is artboard 0's pill, 34 pt, with 8 pt over it and 10 pt under it.
+        #expect(abs(heights[0] - 52) <= 2, "one line is \(heights[0]) tall")
+        for index in 1..<5 {
+            #expect(heights[index] > heights[index - 1], "line \(index + 1) did not grow the field: \(heights)")
+        }
+        // Past about five lines it scrolls.
+        #expect(heights[5] == heights[4] && heights[6] == heights[4], "\(heights)")
+        // A long line wraps into lines that count the same.
+        room.composer.edit(String(repeating: "word ", count: 200), caret: 0, in: .chat("a"))
+        #expect(await ControlRoomHosting.fittingHeight(ControlRoomComposer(controller: room), width: ControlRoomWindow.feedWidth) == heights[4])
+    }
+
+    @Test func theFieldSaysWhyAChatCannotBeWrittenTo() async throws {
+        let room = await make([("idle", .idle, true), ("waiting", .waiting, true), ("outside", .idle, false)])
+        room.composer.edit("a draft", caret: 7, in: .chat("waiting"))
+        room.composer.edit("my words", caret: 8, in: .chat("idle"))
+        let view = ControlRoomComposer(controller: room).frame(width: ControlRoomWindow.feedWidth, height: 300, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: ControlRoomWindow.feedWidth, height: 300)) { window in
+            let states: [(feed: String?, editable: Bool, text: String, placeholder: String)] = [
+                ("idle", true, "my words", "Message this chat…"),
+                // Disabled, it shows its reason and keeps its draft aside.
+                ("waiting", false, "", "Answer the question above first"),
+                ("outside", false, "", "Not in Workdeck's tmux"),
+                ("gone", false, "", "This chat ended"),
+                (nil, true, "", "Message @all, or @chat…"),
+            ]
+            for state in states {
+                room.filter.chat = state.feed
+                await ControlRoomGridViewsTests.expectSoon("\(state.feed ?? "Everyone") did not show") {
+                    Self.field(in: window)?.accessibilityPlaceholderValue() == state.placeholder
+                }
+                let field = try #require(Self.field(in: window))
+                #expect(field.isEditable == state.editable, "\(state.feed ?? "Everyone")")
+                #expect(field.string == state.text, "\(state.feed ?? "Everyone")")
+                // ↑ is blue only while it sends: Everyone needs an address first.
+                #expect(Self.sendIsBlue(room) == (state.feed == "idle"), "\(state.feed ?? "Everyone")")
+            }
+            #expect(room.composer.text(in: .chat("waiting")) == "a draft")
+            // Never the keyboard on its own: the feed changing leaves it where it was.
+            #expect(window.firstResponder !== Self.field(in: window))
+        }
+    }
+
+    @Test func thePickerShowsAboveTheField() async throws {
+        let room = await make([("review", .idle, true), ("migrate", .waiting, true)])
+        let height: CGFloat = 400
+        let view = ControlRoomComposer(controller: room).frame(width: ControlRoomWindow.feedWidth, height: height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: ControlRoomWindow.feedWidth, height: height)) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window) != nil }
+            let field = try #require(Self.field(in: window))
+            let scale = window.backingScaleFactor
+            let before = try Self.snapshot(window)
+            let top = try Self.fieldTop(field, in: window)
+            // Three lines of 40 pt over the pill's top edge, 6 pt over the text.
+            let above = CGRect(x: 20, y: top - 6 - 100, width: ControlRoomWindow.feedWidth - 40, height: 90)
+            window.makeFirstResponder(field)
+            Self.type("@", into: field)
+            #expect(room.composer.picker(in: .everyone, caret: 1, chats: room.composerChats) != nil)
+            var after = before
+            await ControlRoomGridViewsTests.expectSoon("the picker did not show above the field") {
+                after = (try? Self.snapshot(window)) ?? before
+                return Self.changed(before, after, in: above, scale: scale) > 0.3
+            }
+            // Over the panel, not under the field.
+            #expect(Self.changed(before, after, in: CGRect(x: 20, y: 10, width: 300, height: 40), scale: scale) < 0.05,
+                    "the picker reaches the panel's top")
+            // Esc closes it.
+            Self.press(kVK_Escape, "\u{1B}", in: window)
+            await ControlRoomGridViewsTests.expectSoon("the picker did not close") {
+                ((try? Self.snapshot(window)).map { Self.changed(before, $0, in: above, scale: scale) } ?? 1) < 0.05
+            }
+        }
+    }
+
+    // MARK: Keys
+
+    @Test func enterSendsAndShiftEnterBreaksTheLine() async throws {
+        let room = await make([("review", .idle, true)])
+        room.filter.chat = "review"
+        let view = ControlRoomComposer(controller: room).frame(width: ControlRoomWindow.feedWidth, height: 300, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: ControlRoomWindow.feedWidth, height: 300)) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window)?.isEditable == true }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type("Ship it", into: field)
+            Self.press(kVK_Return, "\r", .shift, in: window)
+            Self.type("today", into: field)
+            #expect(field.string == "Ship it\ntoday")
+            #expect(room.composer.text(in: .chat("review")) == "Ship it\ntoday")
+            #expect(room.sentMessages.isEmpty)
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.sentMessages.map(\.text) == ["Ship it\ntoday"])
+            await ControlRoomGridViewsTests.expectSoon("the field was not cleared") { field.string.isEmpty }
+            // Nothing to send: Enter types no line break either.
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(field.string.isEmpty && room.sentMessages.count == 1)
+            await room.settle()
+        }
+    }
+
+    @Test func thePickerTakesItsKeysAndDeleteRemovesTheLastChip() async throws {
+        let room = await make([("review", .idle, true), ("docs", .working, true)])
+        let view = ControlRoomComposer(controller: room).frame(width: ControlRoomWindow.feedWidth, height: 400, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: ControlRoomWindow.feedWidth, height: 400)) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window) != nil }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type("@", into: field)
+            // ↓ from @all to the newest chat, Return picks it: a chip, and the @ leaves the text.
+            Self.press(kVK_DownArrow, String(UnicodeScalar(NSDownArrowFunctionKey)!), in: window)
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.composer.addresses(in: .everyone) == [.chat("review")])
+            await ControlRoomGridViewsTests.expectSoon { field.string.isEmpty }
+            #expect(room.sentMessages.isEmpty)
+            // ↑ and Return: @all.
+            Self.type("@", into: field)
+            Self.press(kVK_DownArrow, String(UnicodeScalar(NSDownArrowFunctionKey)!), in: window)
+            Self.press(kVK_UpArrow, String(UnicodeScalar(NSUpArrowFunctionKey)!), in: window)
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.composer.addresses(in: .everyone) == [.chat("review"), .all])
+            // ⌫ at the start removes the last chip, then the one before.
+            Self.press(kVK_Delete, "\u{7F}", in: window)
+            #expect(room.composer.addresses(in: .everyone) == [.chat("review")])
+            // Esc closes the picker and leaves the mention as text. (The chats have no titles: "new chat".)
+            Self.type("@ne", into: field)
+            #expect(room.composer.picker(in: .everyone, caret: 3, chats: room.composerChats) != nil)
+            Self.press(kVK_Escape, "\u{1B}", in: window)
+            #expect(room.composer.picker(in: .everyone, caret: 3, chats: room.composerChats) == nil)
+            #expect(field.string == "@ne")
+            #expect(room.composer.addresses(in: .everyone) == [.chat("review")])
+            // ⌫ inside the text deletes text.
+            Self.press(kVK_Delete, "\u{7F}", in: window)
+            #expect(field.string == "@n")
+            #expect(room.composer.addresses(in: .everyone) == [.chat("review")])
+        }
+    }
+
+    @Test func theWindowsKeysStillWorkWhileTheFieldHasTheKeyboard() async throws {
+        let room = await make([("review", .idle, true), ("docs", .working, true)])
+        let grid = fixture.makeGrid(for: room)
+        let view = ControlRoomWindow(controller: room, grid: grid)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window) != nil }
+            let field = try #require(Self.field(in: window))
+            // The window opening does not give the field the keyboard.
+            #expect(window.firstResponder !== field)
+            room.filter.chat = "review"
+            await ControlRoomGridViewsTests.expectSoon { field.accessibilityPlaceholderValue() == "Message this chat…" }
+            window.makeFirstResponder(field)
+            Self.type("a draft", into: field)
+            // ⌥Z zooms and types nothing.
+            Self.press(kVK_ANSI_Z, "Ω", .option, in: window)
+            await ControlRoomGridViewsTests.expectSoon("⌥Z did not zoom") { grid.zoomedSlot != nil }
+            Self.press(kVK_ANSI_Z, "Ω", .option, in: window)
+            await ControlRoomGridViewsTests.expectSoon { grid.zoomedSlot == nil }
+            #expect(field.string == "a draft")
+            // ⌥⌘0 hides the chat panel, and the field with it; back, the draft is still there.
+            ControlRoomGridViewsTests.press("0", characters: "º", modifiers: [.command, .option], keyCode: UInt16(kVK_ANSI_0), in: window)
+            await ControlRoomGridViewsTests.expectSoon("⌥⌘0 did not hide the chat panel") { grid.isChatPanelHidden }
+            await ControlRoomGridViewsTests.expectSoon("the field shows without the chat panel") { Self.field(in: window) == nil }
+            ControlRoomGridViewsTests.press("0", characters: "º", modifiers: [.command, .option], keyCode: UInt16(kVK_ANSI_0), in: window)
+            await ControlRoomGridViewsTests.expectSoon("the field did not come back with its draft") {
+                Self.field(in: window)?.string == "a draft"
+            }
+            #expect(room.composer.text(in: .chat("review")) == "a draft")
+        }
+    }
+}

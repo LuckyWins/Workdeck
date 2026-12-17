@@ -39,6 +39,42 @@ nonisolated enum ControlRoomText {
     static let terminals = "Terminals"
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
+    /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
+    /// off, and the `@` picker's notes.
+    static let composerChat = "Message this chat…"
+    static let composerEveryone = "Message @all, or @chat…"
+    static let composerAnswerFirst = "Answer the question above first"
+    static let composerNotInTmux = "Not in Workdeck's tmux"
+    static let composerEnded = "This chat ended"
+    static let composerInstead = "Tell Claude what to do instead…"
+    static let composerNeedsAddress = "Write @all or @chat"
+    static let composerCommands = "Commands go to one chat at a time"
+    static let composerPickerWaits = "waits for you, won't get it"
+    static let composerPickerNotInTmux = "not in Workdeck's tmux"
+    /// The field's and `↑`'s names for VoiceOver, and the picker's.
+    static let composerField = "Message"
+    static let send = "Send"
+    static let composerPicker = "Chats"
+
+    /// `@all`'s note in the picker (0K): "4 chats in Workdeck's tmux".
+    static func composerAllReach(_ count: Int) -> String {
+        count == 1 ? "1 chat in Workdeck's tmux" : "\(count) chats in Workdeck's tmux"
+    }
+
+    /// A chip, "@all" or "@Review screen polish".
+    static func composerChip(_ name: String) -> String {
+        "@" + oneLine(name)
+    }
+
+    /// A chip's button and what VoiceOver reads for it: "Remove @all".
+    static func composerRemoveChip(_ name: String) -> String {
+        "Remove " + composerChip(name)
+    }
+
+    /// A picker line for VoiceOver: "@all, 4 chats in Workdeck's tmux", "Review screen polish, Workdeck · idle".
+    static func composerEntrySpoken(_ entry: ComposerPickerEntry) -> String {
+        "\(entry.address == .all ? composerChip(entry.name) : entry.name), \(entry.note)"
+    }
 
     /// A pane's pin: its help and accessibility label (part 2b spec §3).
     static func pinHelp(isPinned: Bool) -> String {

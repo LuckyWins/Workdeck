@@ -39,6 +39,10 @@ final class ControlRoomController {
     private(set) var ended: [ControlRoomChat] = []
     var filter = FeedFilter(chat: nil, needsYouOnly: false) {
         didSet {
+            // The words after `No…` belong to the feed they were asked for in.
+            if filter.chat != oldValue.chat, composer.insteadChat != nil {
+                composer.endInstead()
+            }
             guard filter != oldValue, isOpen, pendingTaps == nil else { return }
             rebuildItems()
             requestReads()
@@ -253,6 +257,112 @@ final class ControlRoomController {
         requestReads()
     }
 
+    // MARK: The composer (part 3 spec §3, §4)
+
+    /// The field at the foot of the chat panel: the drafts per feed, Everyone's chips, the picker, the words after
+    /// `3 · No…`. In memory while the window is open; closing drops it.
+    var composer = ComposerModel()
+    /// The messages sent from the field while the window is open, oldest first, each chat's result filling in as it
+    /// comes: the feed draws them (spec §4). Their text lives here only; closing drops them.
+    private(set) var sentMessages: [SentMessage] = []
+    @ObservationIgnored private var lastSentID = 0
+
+    /// The feed the field writes from: Everyone, or the chat the feed shows.
+    var composerFeed: ComposerFeed {
+        ComposerFeed(filter)
+    }
+
+    /// The live chats as the field and its picker see them: in Workdeck's tmux when one of its sessions shows the chat
+    /// now (`tmuxChats`, the writer's rule); named by their title on one line, or `new chat`. Display-only.
+    var composerChats: [ComposerChat] {
+        let inTmux = Set(tmuxChats.values.map(\.chat.sessionID))
+        return live.compactMap { row in
+            guard let status = row.status else { return nil }
+            let title = row.title.map(ControlRoomText.oneLine) ?? ""
+            return ComposerChat(
+                sessionID: row.id, project: row.chat.project, name: title.isEmpty ? ControlRoomText.pickerNewChat : title,
+                status: status, isInTmux: inTmux.contains(row.id), lastActivity: row.lastActivity
+            )
+        }
+    }
+
+    /// Enter or `↑`: sends what the field holds in the feed shown, as the chats stand now, and clears that feed's draft
+    /// (or ends the "instead" state, whose draft comes back). Nothing happens while `↑` is off.
+    func submitComposer() {
+        let feed = composerFeed
+        guard let submission = composer.submission(in: feed, chats: composerChats) else { return }
+        composer.sent(in: feed)
+        switch submission {
+        case let .send(text, ids, address):
+            sendMessage(text, to: ids, address: address, feed: feed)
+        case let .instead(text, sessionID):
+            answerInstead(text, sessionID: sessionID, feed: feed)
+        }
+    }
+
+    /// After `3 · No…` was sent to `sessionID` (C1, C27): the field in the feed shown takes the keyboard and the words
+    /// for what to do instead, although the chat still reads as waiting (Claude Code sends no hook on No). It ends after
+    /// sending, on Esc, or when the feed shows another chat.
+    func composeInstead(sessionID: String) {
+        composer.beginInstead(sessionID: sessionID, in: composerFeed)
+    }
+
+    /// Sends `text` to `sessionIDs`, in that order, through the writer, and keeps it for the feed's bubble at once; each
+    /// chat's result fills in as it is done. Returns the message's ID in `sentMessages`. A result that comes after the
+    /// window closed is dropped with the message.
+    @discardableResult
+    func sendMessage(_ text: String, to sessionIDs: [String], address: SentAddress, feed: ComposerFeed) -> Int {
+        let id = keepSent(text, to: sessionIDs, address: address, feed: feed)
+        let showing = showing
+        track { [weak self] in
+            guard let self else { return }
+            let result = await writer.send(text, to: sessionIDs) { [weak self] sessionID, reason in
+                guard let self, self.showing == showing else { return }
+                updateSent(id) { message in
+                    if let reason {
+                        message.result.notSent.append((sessionID, reason))
+                    } else {
+                        message.result.sent.append(sessionID)
+                    }
+                }
+            }
+            guard self.showing == showing else { return }
+            updateSent(id) { message in
+                message.result = result
+                message.isDone = true
+            }
+        }
+        return id
+    }
+
+    /// The words after `No…` (C22): pasted into the chat's empty prompt box through `answer`, not `send`, which skips a
+    /// chat that reads as waiting. Kept as a message to that chat; an answer that fails lists it `could not be reached`.
+    private func answerInstead(_ text: String, sessionID: String, feed: ComposerFeed) {
+        let address: SentAddress = feed == .chat(sessionID) ? .chat : .chats([sessionID])
+        let id = keepSent(text, to: [sessionID], address: address, feed: feed)
+        let showing = showing
+        track { [weak self] in
+            guard let self else { return }
+            let answered = await writer.answer([.expect(.promptEmpty), .paste(text)], sessionID: sessionID)
+            guard self.showing == showing else { return }
+            updateSent(id) { message in
+                message.result = answered ? SendResult(sent: [sessionID]) : SendResult(notSent: [(sessionID, .couldNotBeReached)])
+                message.isDone = true
+            }
+        }
+    }
+
+    private func keepSent(_ text: String, to sessionIDs: [String], address: SentAddress, feed: ComposerFeed) -> Int {
+        lastSentID += 1
+        sentMessages.append(SentMessage(id: lastSentID, text: text, to: address, feed: feed, sessionIDs: sessionIDs, at: clock()))
+        return lastSentID
+    }
+
+    private func updateSent(_ id: Int, _ change: (inout SentMessage) -> Void) {
+        guard let index = sentMessages.firstIndex(where: { $0.id == id }) else { return }
+        change(&sentMessages[index])
+    }
+
     // MARK: Inputs
 
     /// A store's tap: the raw events it read, in file order.
@@ -365,6 +475,8 @@ final class ControlRoomController {
         waitingMemo = [:]
         shownDays = Self.initialDays
         itemsAreStale = true
+        composer = ComposerModel()
+        sentMessages = []
     }
 
     @concurrent
