@@ -7,7 +7,7 @@ APP := $(BUILD_DIR)/Build/Products/Release/Workdeck.app
 INSTALL_DIR := /Applications
 INSTALLED_BIN := $(INSTALL_DIR)/Workdeck.app/Contents/MacOS/Workdeck
 
-.PHONY: build test install clean release-prep screenshots
+.PHONY: build test install clean release-prep screenshots verify-screens
 
 ## build: Release build into ./build (signed with the project's development team)
 build:
@@ -67,3 +67,14 @@ screenshots:
 	@for f in docs/media/screenshots/*-animated.png; do \
 		n=$$(stat -f %z "$$f"); if [ "$$n" -gt 4500000 ]; then echo "error: $$f is $$n bytes after oxipng (limit 4.5 MB)"; exit 1; fi; \
 	done
+
+## verify-screens: check Control Room's screen recognizers against the installed claude (docs/testing.md): a real
+## chat with haiku on the account a login shell's claude uses, on a tmux server of its own; run after Claude Code updates
+verify-screens:
+	@command -v tmux >/dev/null || [ -x /opt/homebrew/bin/tmux ] || [ -x /usr/local/bin/tmux ] || { echo "error: make verify-screens needs tmux"; exit 1; }
+	@mkdir -p $(BUILD_DIR)
+	@set -o pipefail; TEST_RUNNER_WORKDECK_VERIFY_SCREENS=1 xcodebuild -skipPackagePluginValidation -scheme $(SCHEME) \
+		-destination '$(DESTINATION)' test -only-testing:WorkdeckTests/LiveScreenTests < /dev/null 2>&1 \
+		| tee $(BUILD_DIR)/verify-screens.log | grep -E "error:|recorded an issue|Test run with|\*\* TEST|^LiveScreen"
+	@grep -q '^LiveScreen: [0-9]* recognized' $(BUILD_DIR)/verify-screens.log \
+		|| { echo "error: no screen was checked; the switch may not have reached the tests"; exit 1; }

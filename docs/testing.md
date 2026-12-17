@@ -349,6 +349,18 @@ By the user at the Mac after `make install`, with a real `claude` login and tmux
 | CR49 | An `@file` message | In a Claude Code chat's own feed send `look at @READ` (a file mention cut short), then `look at @README.md please`. | The second is sent. For the first, as CR48: if the file list takes the Return, the text stays in the box though it reads as sent. Note what happens. |
 | CR50 | A menu opens as a message goes | Send a message to a working Claude Code chat in manual mode just as it asks for a permission (a command it runs in a loop helps). | Either the message is sent before the menu shows, or the chat is listed `could not be reached`; no choice of the menu is confirmed (answer it in the terminal). |
 
+### Screens after a Claude Code update
+
+Control Room writes to a chat only when its screen is one it knows (`ChatScreen`), and Claude Code changes those screens between versions. After Claude Code updates (`claude --version`), run:
+
+```bash
+make verify-screens
+```
+
+It starts one real chat, `claude --model haiku` in a new temporary folder on a tmux server of its own (`workdeck-test-<random>`, never Workdeck's `workdeck` server), accepts the folder's trust, names it with `/rename`, and at 53 and then 120 columns brings up each screen Control Room reads: the empty box in manual and auto mode, a draft, the box while the agent works (empty and with a draft), a Bash and a Write permission, a single-choice, a several-choice (its marks, a digit at a time) and a two-question `AskUserQuestion` with its review, the Other row after a paste, and the box while a background agent runs. Each line `LiveScreen: … recognized` is a screen Control Room still knows; `NOT RECOGNIZED` fails the run and prints that screen's line shapes (letters as `a`, digits as `9`; never its text), which is the place to start (`ChatScreen.swift`, then the fixtures in `ChatScreenTests`); `not reached` is a warning (the model did something else twice, or a setting skipped the screen: auto mode not offered, a command already allowed). At the end the chat gets `/exit`, the server is killed and the folder removed, whatever the outcome.
+
+It is the one test that runs a real `claude`, and only with `make verify-screens` (`TEST_RUNNER_WORKDECK_VERIFY_SCREENS=1`; `make test` skips it). It uses the account a login shell's `claude` uses, about fifteen short haiku turns and two background agents, and takes about five minutes; while it runs the chat shows in Workdeck's notch and Control Room like any other. The full log is in `build/verify-screens.log`.
+
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
