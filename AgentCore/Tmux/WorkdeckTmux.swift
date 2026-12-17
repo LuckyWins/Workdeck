@@ -93,6 +93,25 @@ nonisolated enum WorkdeckTmux {
     /// can split a chat's pane, and the chat must still be found in whichever pane it runs.
     static let listPanes = ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"]
 
+    /// Every pane with its session's name, process, ID (`%3`, a target no other pane shares) and whether it is in a tmux
+    /// mode (copy mode: `1`), tabs between. Control Room's writing finds a chat's pane here.
+    static let listPaneTargets = ["list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}\t#{pane_id}\t#{pane_in_mode}"]
+
+    /// `listPaneTargets`' lines; one that does not have its four fields, or whose pane ID is no `%` and digits, is dropped.
+    static func paneTargets(fromList output: String) -> [TmuxPaneTarget] {
+        output.split(whereSeparator: \.isNewline).compactMap { line in
+            let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
+            guard fields.count == 4, !fields[0].isEmpty, isPaneID(String(fields[2])) else { return nil }
+            return TmuxPaneTarget(sessionName: String(fields[0]), panePID: Int32(fields[1]), paneID: String(fields[2]),
+                                  inMode: fields[3] != "0")
+        }
+    }
+
+    /// `%` and digits: tmux's pane ID. Anything else (a name, an option) is no target.
+    static func isPaneID(_ pane: String) -> Bool {
+        pane.hasPrefix("%") && pane.count > 1 && pane.dropFirst().allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     /// The sessions' names, one a line. Only to tell an idle server from a failed listing: tmux answers `listPanes` with
     /// an error ("no current target") while it runs no session, which `exit-empty off` lets it do; `list-sessions`
     /// then succeeds with nothing.
@@ -183,4 +202,14 @@ nonisolated struct TmuxSession: Equatable, Sendable {
 nonisolated struct TmuxClient: Equatable, Sendable {
     var tty: String
     var sessionName: String
+}
+
+/// A pane of Workdeck's tmux as `listPaneTargets` gives it.
+nonisolated struct TmuxPaneTarget: Equatable, Sendable {
+    var sessionName: String
+    var panePID: Int32?
+    /// `%3`: unique on the server, so a write cannot land in another pane of the session.
+    var paneID: String
+    /// In copy mode or another tmux mode: the pane is not at its prompt, and is never written to.
+    var inMode: Bool
 }

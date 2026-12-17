@@ -50,13 +50,18 @@ nonisolated enum TmuxSessions {
     /// Runs `arguments` as a child process to its end with no input and standard error dropped (tmux's own errors
     /// never land on the view or the commands' output); `nil` when it cannot start or does not end within
     /// `callTimeout`. Waits on a semaphore, so no run loop turns meanwhile.
-    static func runProcess(_ arguments: [String]) -> TmuxCallResult? {
+    /// With `input`, those bytes go to its standard input, which is then closed (a message reaches tmux this way, never
+    /// as an argument); without, standard input is the null device.
+    static func runProcess(_ arguments: [String]) -> TmuxCallResult? { runProcess(arguments, input: nil) }
+
+    static func runProcess(_ arguments: [String], input: Data?) -> TmuxCallResult? {
         guard let path = arguments.first else { return nil }
         let process = Process()
         process.executableURL = URL(filePath: path)
         process.arguments = Array(arguments.dropFirst())
         let pipe = Pipe()
-        process.standardInput = FileHandle.nullDevice
+        let inputPipe = input.map { _ in Pipe() }
+        process.standardInput = inputPipe ?? FileHandle.nullDevice
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         let ended = DispatchSemaphore(value: 0)
@@ -65,6 +70,13 @@ nonisolated enum TmuxSessions {
             try process.run()
         } catch {
             return nil
+        }
+        if let input, let inputPipe {
+            let writer = inputPipe.fileHandleForWriting
+            DispatchQueue.global().async {
+                try? writer.write(contentsOf: input)
+                try? writer.close()
+            }
         }
         // Read while it runs, so a long answer cannot fill the pipe and stall it.
         let captured = CapturedOutput()

@@ -1,0 +1,103 @@
+import Foundation
+
+/// The tmux calls that write to and read a chat's pane (control room part 3 spec §6). Pure: no argument ever holds a
+/// message's text, which goes to `load-buffer`'s standard input; keys are key names only.
+nonisolated enum ChatTerminalCommands {
+    /// A random ASCII name for the paste buffer that holds one message.
+    static func newBufferName() -> String { "workdeck-" + UUID().uuidString }
+
+    static func isPaneID(_ pane: String) -> Bool { WorkdeckTmux.isPaneID(pane) }
+
+    static func load(name: String) -> [String] { ["load-buffer", "-b", name, "-"] }
+
+    /// `-p`: bracketed paste when the program asked for it, so a newline in the text is not an Enter; `-d`: the buffer
+    /// is deleted by the paste.
+    static func paste(name: String, pane: String) -> [String] { ["paste-buffer", "-p", "-d", "-b", name, "-t", pane] }
+
+    static func deleteBuffer(name: String) -> [String] { ["delete-buffer", "-b", name] }
+
+    /// Key names (`1`, `Space`, `Enter`, `Escape`, `Up`) for one pane; `nil` for no key, a name that is not letters
+    /// and digits (an option, text) or a target that is no pane ID.
+    static func keys(_ keys: [String], pane: String) -> [String]? {
+        guard isPaneID(pane), !keys.isEmpty,
+              keys.allSatisfy({ !$0.isEmpty && $0.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) } }) else { return nil }
+        return ["send-keys", "-t", pane] + keys
+    }
+
+    /// The visible screen with its attributes (`-e`), which the screen recognizers read.
+    static func capture(pane: String) -> [String] { ["capture-pane", "-p", "-e", "-t", pane] }
+}
+
+/// What the writing side needs of a chat's terminal. Real in `TmuxChatTerminal`; tests use fakes.
+nonisolated protocol ChatTerminal: Sendable {
+    /// The pane's visible screen, one string a line; `nil` when it cannot be read.
+    func capture(pane: String) async -> [String]?
+    /// Pastes `text` and presses Enter; `false` when a step failed (no buffer is left behind).
+    func paste(_ text: String, pane: String) async -> Bool
+    /// Presses keys by name, in order.
+    func send(keys: [String], pane: String) async -> Bool
+    /// The ID of the pane that runs the process `pid` or one of its first ancestors; `nil` when none does.
+    func pane(forProcess pid: Int32) async -> String?
+    /// Whether the pane is in a tmux mode (copy mode); `nil` when it cannot be told. The mode is never left.
+    func isInMode(pane: String) async -> Bool?
+}
+
+/// Workdeck's tmux (`-N`, its socket), every call off the main actor.
+nonisolated struct TmuxChatTerminal: ChatTerminal {
+    typealias Run = @Sendable (_ arguments: [String], _ input: Data?) -> TmuxCallResult?
+
+    let tmux: URL
+    var socketName: String = WorkdeckTmux.socketName
+    var parentPID: @Sendable (Int32) -> Int32? = CodexProcess.parentPID
+    var run: Run = { TmuxSessions.runProcess($0, input: $1) }
+
+    private func call(_ command: [String], input: Data? = nil) async -> TmuxCallResult? {
+        let arguments = WorkdeckTmux.clientArguments(tmux, command, socketName: socketName)
+        let run = run
+        return await Task.detached { run(arguments, input) }.value
+    }
+
+    func capture(pane: String) async -> [String]? {
+        guard ChatTerminalCommands.isPaneID(pane),
+              let result = await call(ChatTerminalCommands.capture(pane: pane)), result.status == 0 else { return nil }
+        var lines = result.output.components(separatedBy: "\n")
+        if lines.last == "" { lines.removeLast() }
+        return lines
+    }
+
+    func paste(_ text: String, pane: String) async -> Bool {
+        guard ChatTerminalCommands.isPaneID(pane), let enter = ChatTerminalCommands.keys(["Enter"], pane: pane) else { return false }
+        let name = ChatTerminalCommands.newBufferName()
+        guard await call(ChatTerminalCommands.load(name: name), input: Data(text.utf8))?.status == 0 else {
+            _ = await call(ChatTerminalCommands.deleteBuffer(name: name))
+            return false
+        }
+        guard await call(ChatTerminalCommands.paste(name: name, pane: pane))?.status == 0,
+              await call(enter)?.status == 0 else {
+            _ = await call(ChatTerminalCommands.deleteBuffer(name: name))
+            return false
+        }
+        return true
+    }
+
+    func send(keys: [String], pane: String) async -> Bool {
+        guard let command = ChatTerminalCommands.keys(keys, pane: pane) else { return false }
+        return await call(command)?.status == 0
+    }
+
+    func pane(forProcess pid: Int32) async -> String? {
+        guard let targets = await targets() else { return nil }
+        // The pane IDs stand in for session names, so the ancestor walk is the one chats use.
+        let panes = targets.map { TmuxSession(name: $0.paneID, panePID: $0.panePID) }
+        return WorkdeckTmux.sessionName(runningProcess: pid, parent: parentPID, in: panes)
+    }
+
+    func isInMode(pane: String) async -> Bool? {
+        await targets()?.first(where: { $0.paneID == pane })?.inMode
+    }
+
+    private func targets() async -> [TmuxPaneTarget]? {
+        guard let result = await call(WorkdeckTmux.listPaneTargets), result.status == 0 else { return nil }
+        return WorkdeckTmux.paneTargets(fromList: result.output)
+    }
+}
