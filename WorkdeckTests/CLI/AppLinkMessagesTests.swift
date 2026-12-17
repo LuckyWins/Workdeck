@@ -6,7 +6,7 @@ struct AppLinkMessagesTests {
     @Test func requestRawValues() {
         #expect(AppLinkRequest.allCases.map(\.rawValue) == [
             "lid-status", "lid-on", "lid-off", "start-tmux", "settings", "set", "review", "apply", "account-add",
-            "account-remove", "default-account",
+            "account-remove", "default-account", "account-power",
         ])
         #expect(LinkSetting.allCases.map(\.rawValue) == ["launch-at-login", "battery-floor", "fetch-usage", "tmux-chats"])
         #expect(LinkReviewKind.allCases.map(\.rawValue) == ["status-line", "claude-hooks", "codex-hooks"])
@@ -87,5 +87,28 @@ struct AppLinkMessagesTests {
     @Test func socketLivesInTheSupportFolder() {
         let url = AppLink.socketURL(supportDirectory: WorkdeckPaths.standard().supportDirectory)
         #expect(url.path.hasSuffix("Workdeck/cli.sock"))
+    }
+
+    @Test func accountPowerNeedsANameAndABool() {
+        #expect(AppLinkCall(request: .accountPower, value: .bool(false), name: "personal").accountPower?.name == "personal")
+        #expect(AppLinkCall(request: .accountPower, value: .bool(false), name: "personal").accountPower?.on == false)
+        #expect(AppLinkCall(request: .accountPower, value: .bool(true), name: "main").accountPower?.on == true)
+        // No name, no value, a number, an invalid name (never a path), or another request: refused.
+        #expect(AppLinkCall(request: .accountPower, value: .bool(false)).accountPower == nil)
+        #expect(AppLinkCall(request: .accountPower, name: "personal").accountPower == nil)
+        #expect(AppLinkCall(request: .accountPower, value: .int(0), name: "personal").accountPower == nil)
+        #expect(AppLinkCall(request: .accountPower, value: .int(1), name: "personal").accountPower == nil)
+        #expect(AppLinkCall(request: .accountPower, value: .bool(false), name: "../etc").accountPower == nil)
+        #expect(AppLinkCall(request: .accountPower, value: .bool(false), name: "Personal").accountPower == nil)
+        #expect(AppLinkCall(request: .accountPower, value: .bool(false), name: "").accountPower == nil)
+        #expect(AppLinkCall(request: .defaultAccount, value: .bool(false), name: "personal").accountPower == nil)
+    }
+
+    @Test func anOlderReportReadsEveryAccountAsOn() throws {
+        let old = #"{"name":"personal","email":"a@b.c"}"#
+        #expect(try JSONDecoder().decode(AccountReport.self, from: Data(old.utf8)).isOn)
+        let off = AccountReport(name: "personal", email: nil, summary: nil, note: nil, isOn: false)
+        let data = try JSONEncoder().encode(off)
+        #expect(try JSONDecoder().decode(AccountReport.self, from: data) == off)
     }
 }

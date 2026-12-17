@@ -26,6 +26,20 @@ struct ContinueFlowTests {
 
     // MARK: Default account
 
+    /// A Default Account that is off counts as unset; a chat whose owner is off opens in the first account it is linked
+    /// into that is on.
+    @Test func accountsOffAreNotTargets() {
+        var data = F.data()
+        data.defaultAccounts = [workdeck: "work"]
+        data.off = ["work"]
+        #expect(data.defaultAccount(forProject: workdeck) == nil)
+        #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "main")
+        // Owned by main, linked into work: with main off, work is where it opens.
+        data.off = ["main"]
+        data.defaultAccounts = [:]
+        #expect(ContinueFlow.defaultTarget(for: F.chats[2], data: data) == "work")
+    }
+
     @Test func defaultTargetIsTheDefaultAccountOrTheOwner() {
         var data = F.data()
         #expect(ContinueFlow.defaultTarget(for: F.chats[0], data: data) == "main")

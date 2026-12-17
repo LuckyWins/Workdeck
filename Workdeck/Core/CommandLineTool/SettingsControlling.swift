@@ -23,4 +23,7 @@ protocol SettingsControlling: AnyObject {
     func addAccount(named name: String) async -> Result<String?, LinkRefusal>
     func removeAccount(named name: String) -> Result<String?, LinkRefusal>
     func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal?
+    /// Turns an account on or off as the Settings window's switch does; `nil` once applied, else why not. It reads and
+    /// writes no file.
+    func setAccountPower(name: String, on: Bool) -> LinkRefusal?
 }

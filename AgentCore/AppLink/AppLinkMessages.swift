@@ -14,6 +14,7 @@ nonisolated enum AppLinkRequest: String, Codable, Equatable, Sendable, CaseItera
     case accountAdd = "account-add"
     case accountRemove = "account-remove"
     case defaultAccount = "default-account"
+    case accountPower = "account-power"
 }
 
 /// A setting `set` changes.
@@ -87,6 +88,15 @@ nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
         self.name = name
         self.project = project
         self.account = account
+    }
+
+    /// `account-power` as the app acts on it: the account's name in `name` and the new state as a bool in `value`.
+    /// `nil` for another request, a missing or invalid name (an account's name, `main` included, never a path) and a
+    /// value that is not a bool, so the app refuses all of them before it acts.
+    var accountPower: (name: String, on: Bool)? {
+        guard request == .accountPower, let name, case .bool(let on)? = value,
+              name == ClaudeInstance.mainName || InstanceNameError.check(name, existing: []) == nil else { return nil }
+        return (name, on)
     }
 
     /// A request without fields, such as `lid-status`.

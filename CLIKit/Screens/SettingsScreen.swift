@@ -150,7 +150,7 @@ nonisolated enum SettingsScreen {
             let row = SettingsRow.account(account.name)
             let isSelected = row == selected
             var lines = valueRow(accountLabel(account, index: index, nameWidth: nameWidth, isSelected: isSelected),
-                                 value: accountSummary(account), isSelected: isSelected, width: width)
+                                 value: accountValue(account), isSelected: isSelected, width: width)
             if let note = account.note.map(CLIText.sanitized), !note.isEmpty {
                 lines += wrapped([StyledSpan(note, .waiting)], indent: 3, width: width)
             }
@@ -272,6 +272,14 @@ nonisolated enum SettingsScreen {
         guard account.name != ClaudeInstance.mainName,
               let summary = account.summary.map(CLIText.sanitized), !summary.isEmpty else { return [] }
         return [StyledSpan(summary, summary.hasSuffix("✓") ? .secondary : .waiting)]
+    }
+
+    /// `on` or `off`, then the connection line while the account is on (an account that is off is only hidden: its
+    /// connections are not the row's news).
+    private static func accountValue(_ account: AccountReport) -> [StyledSpan] {
+        guard account.isOn else { return [StyledSpan(off, .dim)] }
+        let summary = accountSummary(account)
+        return [StyledSpan(on, .working)] + (summary.isEmpty ? [] : [StyledSpan(" · ", .dim)] + summary)
     }
 
     // MARK: Questions

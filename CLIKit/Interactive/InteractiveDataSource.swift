@@ -6,6 +6,7 @@ struct InteractiveDataSource {
     /// The instances, their chats and each project's Default Account, read together since the chats depend on both.
     struct Chats {
         var instances: [ClaudeInstance]
+        var off: Set<String>
         var chats: [ChatSummary]
         var defaultAccounts: [String: String]
     }
@@ -16,6 +17,7 @@ struct InteractiveDataSource {
         let chats = await self.chats(environment)
         var data = loadWithoutChats(environment)
         data.instances = chats.instances
+        data.off = chats.off
         data.chats = chats.chats
         data.defaultAccounts = chats.defaultAccounts
         data.chatsScanned = true
@@ -24,10 +26,12 @@ struct InteractiveDataSource {
 
     /// Everything but the chats, read at once without scanning a transcript, so the view shows before the scan ends.
     func loadWithoutChats(_ environment: CLIEnvironment) -> InteractiveData {
+        let store = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home)
         var data = InteractiveData(
             macName: environment.macName(),
             home: environment.home,
-            instances: ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances,
+            instances: store.instances,
+            off: InteractiveData.off(in: store),
             limits: limits(environment),
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults),
             thresholds: thresholds(environment),
@@ -41,11 +45,19 @@ struct InteractiveDataSource {
     }
 
     func chats(_ environment: CLIEnvironment) async -> Chats {
-        let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
+        let store = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home)
+        let instances = store.instances
+        let enabled = store.enabledInstances
         let links = ChatLinkStore(defaults: environment.appDefaults).links
+        // Every account is scanned; the list is what the Chats window lists (a chat linked into an account that is on
+        // stays).
+        let scanned = await index.scan(instances, links: links).filter {
+            ChatAccounts.isListed(owner: $0.owner, linkedInto: $0.linkedInto, enabled: enabled)
+        }
         return Chats(
             instances: instances,
-            chats: await index.scan(instances, links: links),
+            off: InteractiveData.off(in: store),
+            chats: scanned,
             defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults)
         )
     }

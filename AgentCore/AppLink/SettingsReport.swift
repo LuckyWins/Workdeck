@@ -47,6 +47,25 @@ nonisolated struct AccountReport: Codable, Equatable, Sendable {
     var email: String?
     var summary: String?
     var note: String?
+    /// Whether the account is on (accounts turned off spec §4); a report from an app without the field reads as on.
+    var isOn: Bool = true
+
+    init(name: String, email: String?, summary: String?, note: String?, isOn: Bool = true) {
+        self.name = name
+        self.email = email
+        self.summary = summary
+        self.note = note
+        self.isOn = isOn
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        name = try container.decode(String.self, forKey: .name)
+        email = try container.decodeIfPresent(String.self, forKey: .email)
+        summary = try container.decodeIfPresent(String.self, forKey: .summary)
+        note = try container.decodeIfPresent(String.self, forKey: .note)
+        isOn = try container.decodeIfPresent(Bool.self, forKey: .isOn) ?? true
+    }
 }
 
 /// A settings review as the command sees it: masked diff blocks only, never the file's bytes.

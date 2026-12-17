@@ -2,9 +2,13 @@ import Foundation
 
 /// Continuing a chat from the view (spec §5.4): which account, whether a live session has the chat open.
 nonisolated enum ContinueFlow {
-    /// The project's Default Account while it names an instance, otherwise the chat's owner.
+    /// The project's Default Account while it names an account that is on, otherwise where the chat opens without asking
+    /// (`ChatAccounts.openAccount`: its owner while on, else the first account it is linked into that is on), and the
+    /// owner when none is.
     static func defaultTarget(for chat: ChatSummary, data: InteractiveData) -> String {
-        data.defaultAccount(forProject: chat.projectDirectoryName) ?? chat.owner
+        data.defaultAccount(forProject: chat.projectDirectoryName)
+            ?? ChatAccounts.openAccount(owner: chat.owner, linkedInto: chat.linkedInto, enabled: data.enabledInstances)?.name
+            ?? chat.owner
     }
 
     /// Continues `chat` in `target`: the effect at once, or the warning box while a live session has the chat's ID.

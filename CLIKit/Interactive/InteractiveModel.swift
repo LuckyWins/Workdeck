@@ -159,7 +159,7 @@ nonisolated enum InteractiveModel {
         case .home: HomeScreen.items(state).map(\.key)
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
         case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
-        case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.instances).map(\.key)
+        case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.enabledInstances).map(\.key)
         case .projectActions: ActionsScreen.projectItems().map(\.key)
         case .confirm(let confirmation):
             DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
@@ -296,7 +296,7 @@ nonisolated enum InteractiveModel {
             }
         case .tab:
             guard case .chat(let chat) = item else { break }
-            push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.instances.map(\.name))), &state)
+            push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.enabledInstances.map(\.name))), &state)
         case .escape:
             if !state.filter.isEmpty { setHomeFilter("", &state) }
         case .backspace:
@@ -516,7 +516,8 @@ nonisolated enum InteractiveModel {
         return []
     }
 
-    /// An account's actions: Sign In goes back to `/settings` and runs `claude` for it, Remove… asks first.
+    /// An account's actions: Sign In goes back to `/settings` and runs `claude` for it, Turn off and Turn on stay here
+    /// and ask the app, Remove… asks first.
     private static func handleAccountActions(_ key: TerminalKey, _ name: String,
                                              _ state: inout InteractiveState) -> [InteractiveEffect] {
         let actions = AccountScreens.actions(for: name, report: state.data.settings?.report)
@@ -532,6 +533,14 @@ nonisolated enum InteractiveModel {
                 state.settingsNote = nil
                 state.isLaunching = true
                 return [.signIn(name)]
+            case .turnOff:
+                // The last account on stays on: the note under the action says why, and nothing is sent.
+                guard !AccountScreens.isLastOn(name, report: state.data.settings?.report) else { break }
+                state.settingsNote = nil
+                return [.setAccountPower(name, false)]
+            case .turnOn:
+                state.settingsNote = nil
+                return [.setAccountPower(name, true)]
             case .remove:
                 push(.confirmRemove(name), &state)
             }
@@ -627,16 +636,16 @@ nonisolated enum InteractiveModel {
             }
         case .tab:
             guard case .chat(let chat) = row else { break }
-            push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.instances.map(\.name))), &state)
+            push(.accountPicker(AccountPicker(purpose: .continueChat(chat), choices: state.data.enabledInstances.map(\.name))), &state)
         case .right:
             switch row {
             case .chat(let chat): push(.actions(chat), &state)
             // The window shows its picker only with more than one account.
-            case .header(let group, _) where state.data.instances.count > 1: push(.projectActions(group.id), &state)
+            case .header(let group, _) where state.data.enabledInstances.count > 1: push(.projectActions(group.id), &state)
             default: break
             }
         case .shiftTab:
-            let names = state.data.instances.map(\.name)
+            let names = state.data.enabledInstances.map(\.name)
             if let account = state.chatsAccount {
                 state.chatsAccount = names.firstIndex(of: account).flatMap { names.indices.contains($0 + 1) ? names[$0 + 1] : nil }
             } else {
@@ -678,7 +687,7 @@ nonisolated enum InteractiveModel {
         if let defaultAccount {
             return ContinueFlow.launchNew(in: folder, project: group.title, account: defaultAccount, state: &state)
         }
-        push(.accountPicker(AccountPicker(purpose: .newChat(folder, group.title), choices: state.data.instances.map(\.name))), &state)
+        push(.accountPicker(AccountPicker(purpose: .newChat(folder, group.title), choices: state.data.enabledInstances.map(\.name))), &state)
         return []
     }
 
@@ -686,7 +695,7 @@ nonisolated enum InteractiveModel {
 
     private static func handleActions(_ key: TerminalKey, _ chat: ChatSummary,
                                       _ state: inout InteractiveState) -> [InteractiveEffect] {
-        let items = ActionsScreen.items(for: chat, instances: state.data.instances)
+        let items = ActionsScreen.items(for: chat, instances: state.data.enabledInstances)
         switch key {
         case .up: move(-1, &state)
         case .down: move(1, &state)
@@ -716,7 +725,7 @@ nonisolated enum InteractiveModel {
         case .down: move(1, &state)
         case .escape, .left: pop(&state)
         case .enter:
-            let names = ["None"] + state.data.instances.map(\.name)
+            let names = ["None"] + state.data.enabledInstances.map(\.name)
             push(.accountPicker(AccountPicker(purpose: .defaultAccount(project), choices: names)), &state)
         default: break
         }

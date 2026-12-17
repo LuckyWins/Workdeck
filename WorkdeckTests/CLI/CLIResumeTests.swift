@@ -516,4 +516,44 @@ struct CLIResumeTests {
         #expect(result.code == 0)
         #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
     }
+
+    // MARK: accounts turned off
+
+    private func turnOffWork() throws {
+        try ClaudeInstanceStore(defaults: environment.appDefaults, home: home).setOn("work", false)
+    }
+
+    @Test func resumeAsAnAccountOffFails() async throws {
+        try turnOffWork()
+        let result = await resume("c1", as: "work")
+        #expect(result == CLIResult(out: "", err: "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n", code: 1))
+        #expect(launcher.launched.isEmpty)
+        // The name is matched without case, and a name with control characters never reaches the line.
+        #expect(await resume("c1", as: "WORK").err == "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n")
+    }
+
+    @Test func newAsAnAccountOffFails() async throws {
+        try turnOffWork()
+        let result = await CLIResume.new(folder: project.path, account: "work", here: true, environment: environment, launcher: launcher)
+        #expect(result == CLIResult(out: "", err: "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n", code: 1))
+        #expect(launcher.launched.isEmpty)
+    }
+
+    @Test func resumeOfAChatOnlyInAnAccountOffFails() async throws {
+        try writeTranscript("c2", in: work)
+        try turnOffWork()
+        let result = await resume("c2")
+        #expect(result == CLIResult(out: "", err: "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n", code: 1))
+        #expect(launcher.launched.isEmpty)
+    }
+
+    @Test func newWithoutAnAccountSkipsADefaultAccountThatIsOff() async throws {
+        try writeTranscript("c3", in: work)
+        environment.appDefaults.set(["-project": "work"], forKey: ChatDefaultAccounts.key)
+        try turnOffWork()
+        let result = await CLIResume.new(folder: project.path, account: nil, here: true, environment: environment, launcher: launcher)
+        #expect(result.code == 0)
+        #expect(launcher.launched.count == 1)
+        #expect(!launcher.launched[0].joined(separator: " ").contains(".claude-work"))
+    }
 }

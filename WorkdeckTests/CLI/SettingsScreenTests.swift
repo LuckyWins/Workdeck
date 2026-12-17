@@ -41,8 +41,8 @@ struct SettingsScreenTests {
             "   Run Terminal chats in tmux                   ● on",
             "",
             " Accounts",
-            "   main   me@example.com",
-            "   dev    dev@example.com      Limits ✓ · Sessions ✓",
+            "   main   me@example.com                        ● on",
+            "   dev    dev@example.com  ● on · Limits ✓ · Sessions ✓",
             "   + Add account…",
             "",
             " Codex",
@@ -105,8 +105,8 @@ struct SettingsScreenTests {
             AccountReport(name: "dev", email: "dev@example.com", summary: "Not connected", note: nil),
         ])
         let lines = text(report)
-        #expect(lines.contains("   main   me@example.com"))
-        #expect(lines.contains("   dev    dev@example.com              Not connected"))
+        #expect(lines.contains("   main   me@example.com                        ● on"))
+        #expect(lines.contains("   dev    dev@example.com       ● on · Not connected"))
         let styledLines = styled(F.settingsState(.report(report)))
         #expect(styledLines.line(containing: "dev@example.com")?.role(of: "Not connected") == .waiting)
     }
@@ -171,7 +171,7 @@ struct SettingsScreenTests {
         ])
         let lines = styled(F.settingsState(.report(report)))
         let row = try #require(lines.line(containing: "not signed in"))
-        #expect(row.plainText == "   dev    not signed in                Not connected")
+        #expect(row.plainText == "   dev    not signed in         ● on · Not connected")
         #expect(row.role(of: "not signed in") == .dim)
     }
 
@@ -183,7 +183,7 @@ struct SettingsScreenTests {
                 AccountReport(name: "dev", email: "a\u{1b}[31mb@x", summary: "Limits\u{1b}[0m ✓", note: "alias\u{1b}]0;x\u{07} note"),
             ])
         let lines = text(report)
-        #expect(lines.contains("   dev    a[31mb@x                       Limits[0m ✓"))
+        #expect(lines.contains("   dev    a[31mb@x                ● on · Limits[0m ✓"))
         #expect(lines.contains { $0.contains("badbell") })
         #expect(lines.contains("   alias]0;x note"))
         #expect(!lines.joined().unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F })
@@ -244,5 +244,20 @@ struct SettingsScreenTests {
         let lines = text(F.settingsState(), width: 40)
         #expect(lines.allSatisfy { CLIText.displayWidth($0) < 40 })
         #expect(lines.contains { $0.contains("● on") })
+    }
+
+    /// An account that is off says `off`, dim, and no connection line; one that is on says `on`.
+    @Test func eachAccountRowSaysOnOrOff() throws {
+        let report = F.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+            AccountReport(name: "dev", email: "dev@example.com", summary: "Limits ✓ · Sessions ✓", note: nil, isOn: false),
+        ])
+        let lines = styled(F.settingsState(.report(report)))
+        let main = try #require(lines.line(containing: "me@example.com"))
+        let dev = try #require(lines.line(containing: "dev@example.com"))
+        #expect(main.plainText == "   main   me@example.com                        ● on")
+        #expect(dev.plainText == "   dev    dev@example.com                      ○ off")
+        #expect(main.role(of: "● on") == .working)
+        #expect(dev.role(of: "○ off") == .dim)
     }
 }

@@ -174,6 +174,13 @@ final class EffectRunner {
             } else {
                 state.settingsNote = nil
             }
+        case .setAccountPower(let name, let on):
+            let change = await appLink.setAccountPower(name, on: on, starting: startingApp)
+            state.data.settings = change.settings
+            state.message = nil
+            waited = true
+            // A refusal is the note under the account's row, as for Remove.
+            state.settingsNote = change.refusal.map { SettingsNote(row: .account(name), text: $0) }
         case .setDefaultAccount(let project, let account):
             state.message = await appLink.setDefaultAccount(project: project, account: account, starting: startingApp)
                 .map { StyledLine($0, .error) }
@@ -329,6 +336,7 @@ final class EffectRunner {
         // Up to 15 s.
         case .addAccount(let name): AccountScreens.addingNotice(name)
         case .removeAccount(let name): AccountScreens.removingNotice(name)
+        case .setAccountPower(let name, let on): AccountScreens.poweringNotice(name, on: on)
         // Up to 30 s: the app may scan every chat first.
         case .setDefaultAccount: StyledLine("Setting the default account…", .dim)
         case .signIn(let name): AccountScreens.signingInNotice(name)

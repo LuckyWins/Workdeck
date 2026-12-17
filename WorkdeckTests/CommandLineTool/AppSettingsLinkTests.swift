@@ -733,6 +733,33 @@ struct AppSettingsLinkTests {
         #expect(parts.instances.instances.map(\.name) == ["main", "work"])
     }
 
+    // MARK: account power
+
+    @Test func theAppTurnsAnAccountOffAndReports() async {
+        let parts = makeLink()
+        #expect(await parts.link.addAccount(named: "personal") == .success(nil))
+        var changes: [(String, Bool)] = []
+        parts.instances.onPowerChanged = { instance, on in changes.append((instance.name, on)) }
+        #expect(parts.link.setAccountPower(name: "personal", on: false) == nil)
+        let report = await parts.link.report()
+        #expect(report.accounts.first { $0.name == "personal" }?.isOn == false)
+        #expect(report.accounts.first { $0.name == "main" }?.isOn == true)
+        #expect(changes.map(\.0) == ["personal"] && changes.map(\.1) == [false])
+        #expect(parts.link.setAccountPower(name: "personal", on: true) == nil)
+        #expect(await parts.link.report().accounts.first { $0.name == "personal" }?.isOn == true)
+    }
+
+    @Test func theAppRefusesTheLastAccountOn() async {
+        let parts = makeLink()
+        #expect(parts.link.setAccountPower(name: "main", on: false) == LinkRefusal(text: "At least one account stays on."))
+        #expect(await parts.link.report().accounts.map(\.isOn) == [true])
+    }
+
+    @Test func theAppRefusesAnUnknownAccount() {
+        let parts = makeLink()
+        #expect(parts.link.setAccountPower(name: "nobody", on: false) == LinkRefusal(text: "No account named nobody."))
+    }
+
     // MARK: default account
 
     private func makeChat(in project: String, configFolder: String = ".claude") throws {

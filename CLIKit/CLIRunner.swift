@@ -16,6 +16,18 @@ nonisolated struct CLIResult: Equatable, Sendable {
         instances.contains { $0.name == accountName(name) } ? nil : noAccount(name, in: instances)
     }
 
+    /// `<name> is turned off. Turn it on in Workdeck's Settings or workdeck /settings.` on stderr with 1, the name
+    /// sanitized.
+    static func turnedOff(_ name: String) -> CLIResult {
+        CLIResult(out: "", err: InstanceText.turnedOff(CLIText.sanitized(name)) + "\n", code: 1)
+    }
+
+    /// `turnedOff(name)` when the typed account is one that is off (case ignored), else `nil`.
+    @MainActor static func accountOff(_ name: String, in store: ClaudeInstanceStore) -> CLIResult? {
+        let name = accountName(name)
+        return store.isOn(name) ? nil : turnedOff(name)
+    }
+
     /// `No account named "x". Accounts: main, work.` on stderr with 1, the names sanitized.
     static func noAccount(_ name: String, in instances: [ClaudeInstance]) -> CLIResult {
         let known = instances.map { CLIText.sanitized($0.name) }.joined(separator: ", ")

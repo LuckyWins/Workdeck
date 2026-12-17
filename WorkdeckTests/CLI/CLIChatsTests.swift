@@ -121,4 +121,38 @@ struct CLIChatsTests {
         let filtered = await CLIChats.run(all: false, account: "work", environment: environment)
         #expect(filtered.out == result.out)
     }
+
+    @MainActor
+    private func environmentWithAChatInEachAccount() throws -> CLIEnvironment {
+        let environment = CLIEnvironment.test()
+        environment.appDefaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        for (folderName, id) in [(".claude", "main-chat"), (".claude-work", "work-chat")] {
+            let folder = environment.home.appending(path: "\(folderName)/projects/-p-A")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let url = folder.appending(path: "\(id).jsonl")
+            try (#"{"type":"user","cwd":"/p/A"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.modificationDate: fixedNow], ofItemAtPath: url.path)
+        }
+        return environment
+    }
+
+    @MainActor
+    @Test func chatsLeaveOutAccountsOff() async throws {
+        var environment = try environmentWithAChatInEachAccount()
+        environment.isTerminal = false
+        try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).setOn("work", false)
+        let result = await CLIChats.run(all: false, account: nil, environment: environment)
+        #expect(result.code == 0)
+        #expect(result.out.contains("main-chat"))
+        #expect(!result.out.contains("work-chat"))
+    }
+
+    @MainActor
+    @Test func chatsOfAnAccountOffFailWithItsName() async throws {
+        let environment = try environmentWithAChatInEachAccount()
+        try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).setOn("work", false)
+        let result = await CLIChats.run(all: false, account: "Work", environment: environment)
+        #expect(result == CLIResult(
+            out: "", err: "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n", code: 1))
+    }
 }

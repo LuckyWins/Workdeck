@@ -1118,6 +1118,28 @@ struct EffectRunnerTests {
         #expect(state.screen == .settings)
     }
 
+    @Test func turningAnAccountOffAsksTheAppAndShowsItsAnswer() async {
+        var state = await settingsState()
+        let after = InteractiveFixtures.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil),
+            AccountReport(name: "work", email: nil, summary: nil, note: nil, isOn: false),
+        ])
+        link.answer = .success(AppLinkResponse(settings: after))
+        #expect(EffectRunner.notice(before: .setAccountPower("work", false)) == StyledLine("Turning work off…", .dim))
+        #expect(EffectRunner.notice(before: .setAccountPower("work", true)) == StyledLine("Turning work on…", .dim))
+        #expect(await perform(.setAccountPower("work", false), &state) == EffectRunner.Outcome(dropsTypeAhead: true))
+        #expect(link.calls == [AppLinkCall(request: .accountPower, value: .bool(false), name: "work")])
+        #expect(state.data.settings == .report(after))
+        #expect(state.settingsNote == nil)
+
+        let refusal = "At least one account stays on."
+        link.respond = { request in
+            request == .accountPower ? .failure(.failed(refusal)) : .success(AppLinkResponse(settings: self.accountsReport()))
+        }
+        await perform(.setAccountPower("work", false), &state)
+        #expect(state.settingsNote == SettingsNote(row: .account("work"), text: refusal))
+    }
+
     /// Remove asks the app. A line it could not delete from `~/.zshrc` is the window's text and the line under
     /// `+ Add account…` (the account's row is gone); a refusal is a note under the account.
     @Test func removingShowsTheLineLeftBehind() async {

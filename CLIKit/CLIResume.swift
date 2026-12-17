@@ -12,8 +12,10 @@ enum CLIResume {
                        launcher: ClaudeLaunching, appLink: (any AppLinking)? = nil,
                        streams: CLIStreams = .standard) async -> CLIResult {
         if let refused = refusalWithoutTmux(here: here, environment: environment) { return refused }
-        let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
+        let store = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home)
+        let instances = store.instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
+        if let account, let off = CLIResult.accountOff(account, in: store) { return off }
         let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
         let live = CLISessions.live(in: environment)
         // A chat with a live session in Workdeck's tmux is attached to, even while it is open elsewhere too: starting
@@ -27,8 +29,12 @@ enum CLIResume {
         let links = ChatLinkStore(defaults: environment.appDefaults)
         let chats = await ChatIndex().scan(instances, links: links.links)
         guard let chat = chats.first(where: { $0.id == id }) else { return refusal("No chat with ID \"\(id)\".") }
-        let targetName = account.map(CLIResult.accountName)
-            ?? ContinueFlow.defaultTarget(for: chat, data: accounts(instances, environment: environment))
+        let data = accounts(instances, store: store, environment: environment)
+        // A chat that only accounts that are off hold is not one the Chats window lists: named by its owner.
+        if account == nil, !ChatAccounts.isListed(owner: chat.owner, linkedInto: chat.linkedInto, enabled: data.enabledInstances) {
+            return .turnedOff(chat.owner)
+        }
+        let targetName = account.map(CLIResult.accountName) ?? ContinueFlow.defaultTarget(for: chat, data: data)
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
         // Read again: the chats' scan above may have taken a while, and the chat may have been opened meanwhile.
@@ -53,15 +59,17 @@ enum CLIResume {
                     launcher: ClaudeLaunching, appLink: (any AppLinking)? = nil,
                     streams: CLIStreams = .standard) async -> CLIResult {
         if let refused = refusalWithoutTmux(here: here, environment: environment) { return refused }
-        let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
+        let store = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home)
+        let instances = store.instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
+        if let account, let off = CLIResult.accountOff(account, in: store) { return off }
         let url = resolved(folder, home: environment.home)
         let targetName: String
         if let account {
             targetName = CLIResult.accountName(account)
         } else {
             let links = ChatLinkStore(defaults: environment.appDefaults).links
-            targetName = await defaultAccount(for: url, data: accounts(instances, environment: environment), links: links)
+            targetName = await defaultAccount(for: url, data: accounts(instances, store: store, environment: environment), links: links)
         }
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         if !here, let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) {
@@ -138,18 +146,20 @@ enum CLIResume {
     }
 
     /// The instances and each project's Default Account, as the view reads them (no Mac name: nothing is drawn).
-    private static func accounts(_ instances: [ClaudeInstance], environment: CLIEnvironment) -> InteractiveData {
-        InteractiveData(macName: "", home: environment.home, instances: instances, defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
+    private static func accounts(_ instances: [ClaudeInstance], store: ClaudeInstanceStore,
+                                 environment: CLIEnvironment) -> InteractiveData {
+        InteractiveData(macName: "", home: environment.home, instances: instances, off: InteractiveData.off(in: store),
+                        defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
     }
 
-    /// The Default Account of the project whose newest chat ran in `folder`, `main` without one. Both sides are
+    /// The Default Account of the project whose newest chat ran in `folder` while it is on, else the first account on. Both sides are
     /// compared with symbolic links resolved, so a folder reached through a link finds its chats.
     private static func defaultAccount(for folder: URL, data: InteractiveData, links: Set<String>) async -> String {
         let path = folder.resolvingSymlinksInPath().path
         let chats = await ChatIndex().scan(data.instances, links: links)
         let newest = chats.filter { $0.cwd.map { URL(filePath: $0).resolvingSymlinksInPath().path } == path }
             .max { $0.modifiedAt < $1.modifiedAt }
-        return newest.flatMap { data.defaultAccount(forProject: $0.projectDirectoryName) } ?? ClaudeInstance.mainName
+        return newest.flatMap { data.defaultAccount(forProject: $0.projectDirectoryName) } ?? data.enabledInstances.first?.name ?? ClaudeInstance.mainName
     }
 
     /// `~` and relative paths, as the shell would have read them.

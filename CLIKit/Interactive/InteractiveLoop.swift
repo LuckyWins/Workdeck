@@ -328,6 +328,7 @@ final class InteractiveLoop {
             let isFirst = !state.data.chatsScanned
             var data = state.data
             data.instances = scanned.instances
+            data.off = scanned.off
             data.chats = scanned.chats
             data.defaultAccounts = scanned.defaultAccounts
             data.chatsScanned = true

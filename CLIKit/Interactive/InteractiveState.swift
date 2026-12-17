@@ -219,6 +219,8 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case signIn(String)
     /// Removes the account through the app, as the window's Remove.
     case removeAccount(String)
+    /// Turns the account on (`true`) or off through the app, as the window's switch; it answers with the settings.
+    case setAccountPower(String, Bool)
     /// Sets or clears (`nil`) a project's Default Account through the app, which checks both; the data is read again so
     /// the header follows.
     case setDefaultAccount(project: String, account: String?)

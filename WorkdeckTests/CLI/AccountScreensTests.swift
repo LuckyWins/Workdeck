@@ -52,19 +52,19 @@ struct AccountScreensTests {
     @Test func actionsForASignedOutExtra() throws {
         let state = actions("dev", report: report(devEmail: nil))
         #expect(state.screen == .accountActions("dev"))
-        #expect(AccountScreens.actions(for: "dev", report: report(devEmail: nil)) == [.signIn, .remove])
-        #expect(text(state) == [" dev · not signed in", " › Sign In", "   Remove…", " esc back"])
+        #expect(AccountScreens.actions(for: "dev", report: report(devEmail: nil)) == [.signIn, .turnOff, .remove])
+        #expect(text(state) == [" dev · not signed in", " › Sign In", "   Turn off", "   Remove…", " esc back"])
         let lines = styled(state)
         #expect(lines[0].role(of: "dev") == .account(1))
         #expect(lines[0].role(of: "not signed in") == .dim)
         #expect(lines[1].role(of: "Sign In") == .bold)
         // An empty email is none, as the row shows it.
-        #expect(AccountScreens.actions(for: "dev", report: report(devEmail: "")) == [.signIn, .remove])
+        #expect(AccountScreens.actions(for: "dev", report: report(devEmail: "")) == [.signIn, .turnOff, .remove])
     }
 
-    @Test func actionsForASignedInExtraAreRemoveOnly() {
+    @Test func actionsForASignedInExtraAreTurnOffAndRemove() {
         let state = actions("dev", report: report(devEmail: "dev@example.com"))
-        #expect(text(state) == [" dev · dev@example.com", " › Remove…", " esc back"])
+        #expect(text(state) == [" dev · dev@example.com", " › Turn off", "   Remove…", " esc back"])
         // Esc and ← go back to the account's row.
         var escaped = state
         press(.escape, in: &escaped)
@@ -75,13 +75,47 @@ struct AccountScreensTests {
         #expect(left.screen == .settings)
     }
 
-    /// As in the window: ⏎ on main does nothing; nor on an account the app no longer reports.
-    @Test func mainHasNoActions() {
-        #expect(AccountScreens.actions(for: "main", report: report(devEmail: nil)).isEmpty)
+    /// As in the window: main has no Sign In or Remove, only the switch; an account the app no longer reports has none.
+    @Test func mainHasOnlyTheSwitch() {
+        #expect(AccountScreens.actions(for: "main", report: report(devEmail: nil)) == [.turnOff])
         #expect(AccountScreens.actions(for: "gone", report: report(devEmail: nil)).isEmpty)
+        // ⏎ on main opens the switch's actions only.
         let state = actions("main", report: report(devEmail: nil))
-        #expect(state.stack == [.home, .settings])
-        #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("main").key)
+        #expect(state.stack == [.home, .settings, .accountActions("main")])
+        #expect(text(state) == [" main · me@example.com", " › Turn off", " esc back"])
+    }
+
+    private func power(dev: Bool, main: Bool = true) -> SettingsReport {
+        F.settingsReport(accounts: [
+            AccountReport(name: "main", email: "me@example.com", summary: nil, note: nil, isOn: main),
+            AccountReport(name: "dev", email: "dev@example.com", summary: "Not connected", note: nil, isOn: dev),
+        ])
+    }
+
+    @Test func settingsOffersTurnOffAndTurnOn() {
+        #expect(AccountScreens.actions(for: "dev", report: power(dev: true)) == [.turnOff, .remove])
+        #expect(AccountScreens.actions(for: "dev", report: power(dev: false)) == [.turnOn, .remove])
+        #expect(AccountScreens.actions(for: "dev", report: power(dev: true)).map(\.label) == ["Turn off", "Remove…"])
+        #expect(AccountScreens.actions(for: "dev", report: power(dev: false)).map(\.label) == ["Turn on", "Remove…"])
+        var off = actions("dev", report: power(dev: true))
+        #expect(press(.enter, in: &off) == [.setAccountPower("dev", false)])
+        // The actions stay, so the answer flips the label in place.
+        #expect(off.screen == .accountActions("dev"))
+        var on = actions("dev", report: power(dev: false))
+        #expect(press(.enter, in: &on) == [.setAccountPower("dev", true)])
+    }
+
+    @Test func theLastAccountOnShowsItsNoteAndSendsNothing() {
+        let last = power(dev: false)
+        var state = actions("main", report: last)
+        #expect(text(state) == [" main · me@example.com", " › Turn off", "   At least one account stays on.", " esc back"])
+        #expect(styled(state)[2].role(of: "At least one account stays on.") == .dim)
+        #expect(press(.enter, in: &state).isEmpty)
+        // Turning the other on, or a second account being on, lifts the note.
+        #expect(!text(actions("main", report: power(dev: true))).contains("   At least one account stays on."))
+        // The switch back on of an account that is off is never refused.
+        var back = actions("dev", report: last)
+        #expect(press(.enter, in: &back) == [.setAccountPower("dev", true)])
     }
 
     /// Review focus 3: a name with capitals, a space, `/` or `..`, `main`, a name taken or too long shows the
@@ -147,7 +181,7 @@ struct AccountScreensTests {
     /// The window's alert as a box: its title, its text with the account's alias and folder, Remove and Cancel.
     @Test func theRemoveBoxIsTheWindowsText() throws {
         var state = actions("dev", report: report(devEmail: nil))
-        press(.down, .enter, in: &state)
+        press(.down, .down, .enter, in: &state)
         #expect(state.screen == .confirmRemove("dev"))
         let lines = text(state)
         let inside = lines.dropFirst().prefix { !$0.hasPrefix("╰") }

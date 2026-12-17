@@ -133,4 +133,14 @@ struct CLILimitsTests {
         let result = await CLIRunner.run(["limits"], environment: CLIEnvironment.test())
         #expect(result == CLIResult(out: "main\n  no data yet\n", err: "", code: 0))
     }
+
+    @Test @MainActor func anAccountOffHasNoBlock() throws {
+        let environment = CLIEnvironment.test()
+        let store = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home)
+        _ = try store.add("work")
+        try store.setOn("work", false)
+        #expect(CLILimits.blocks(in: environment).map(\.name) == ["main"])
+        try store.setOn("work", true)
+        #expect(CLILimits.blocks(in: environment).map(\.name) == ["main", "work"])
+    }
 }

@@ -4,10 +4,17 @@ import Foundation
 /// they are never stored, and never printed when the output is piped.
 enum CLIChats {
     static func run(all: Bool, account: String?, environment: CLIEnvironment) async -> CLIResult {
-        let instances = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances
+        let store = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home)
+        let instances = store.instances
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
+        if let account, let off = CLIResult.accountOff(account, in: store) { return off }
         let links = ChatLinkStore(defaults: environment.appDefaults).links
-        let scanned = await ChatIndex().scan(instances, links: links)
+        // Every account is scanned (a chat linked from one that is off may be in one that is on); the list is what the
+        // Chats window lists.
+        let enabled = store.enabledInstances
+        let scanned = await ChatIndex().scan(instances, links: links).filter {
+            ChatAccounts.isListed(owner: $0.owner, linkedInto: $0.linkedInto, enabled: enabled)
+        }
         let now = environment.now()
         let chats = filtered(scanned, all: all, account: account.map(CLIResult.accountName), now: now)
         guard !chats.isEmpty else {

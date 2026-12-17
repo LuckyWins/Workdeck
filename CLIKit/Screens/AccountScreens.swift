@@ -3,11 +3,15 @@ import Foundation
 /// An account's action in `/settings`, as the window's buttons on its row (settings spec §5.4).
 nonisolated enum AccountAction: Equatable, Sendable {
     case signIn
+    case turnOff
+    case turnOn
     case remove
 
     var label: String {
         switch self {
         case .signIn: "Sign In"
+        case .turnOff: InstanceText.turnOffAction
+        case .turnOn: InstanceText.turnOnAction
         case .remove: InstanceText.removeAction
         }
     }
@@ -16,6 +20,8 @@ nonisolated enum AccountAction: Equatable, Sendable {
     var key: String {
         switch self {
         case .signIn: "account-action:sign-in"
+        case .turnOff: "account-action:turn-off"
+        case .turnOn: "account-action:turn-on"
         case .remove: "account-action:remove"
         }
     }
@@ -39,12 +45,19 @@ nonisolated enum AccountScreens {
 
     // MARK: Actions
 
-    /// Sign In for an extra account that is not signed in, Remove… for every extra one, as the window's row; main has
-    /// none, nor a name the app no longer reports.
+    /// Sign In for an extra account that is not signed in, Turn off or Turn on for every account, Remove… for every
+    /// extra one, as the window's row; a name the app no longer reports has none.
     static func actions(for name: String, report: SettingsReport?) -> [AccountAction] {
-        guard name != ClaudeInstance.mainName,
-              let account = report?.accounts.first(where: { $0.name == name }) else { return [] }
-        return isSignedIn(account) ? [.remove] : [.signIn, .remove]
+        guard let account = report?.accounts.first(where: { $0.name == name }) else { return [] }
+        let isMain = name == ClaudeInstance.mainName
+        return (isMain || isSignedIn(account) ? [] : [.signIn]) + [account.isOn ? .turnOff : .turnOn]
+            + (isMain ? [] : [.remove])
+    }
+
+    /// Whether `name` is the last account on: it cannot be turned off, and the actions say so.
+    static func isLastOn(_ name: String, report: SettingsReport?) -> Bool {
+        guard let accounts = report?.accounts else { return false }
+        return accounts.filter(\.isOn).map(\.name) == [name]
     }
 
     /// Whether the app read an email for the account; an empty one is none, as the row shows it.
@@ -65,6 +78,10 @@ nonisolated enum AccountScreens {
             let isSelected = position == state.selection
             lines.append(StyledLine(ScreenParts.marker(isSelected: isSelected)
                 + [StyledSpan(action.label, isSelected ? .bold : .plain)]))
+            // The window's help for the switch of the last account on, as the action's note.
+            if action == .turnOff, isLastOn(name, report: report) {
+                lines.append(StyledLine([ScreenParts.spaces(3), StyledSpan(InstanceText.lastOnHelp, .dim)]))
+            }
         }
         return lines + ScreenParts.footer(hint: actionsHint, state: state)
     }
@@ -133,6 +150,11 @@ nonisolated enum AccountScreens {
 
     static func removingNotice(_ name: String) -> StyledLine {
         StyledLine("Removing \(CLIText.sanitized(name))…", .dim)
+    }
+
+    /// While the app turns the account off or on.
+    static func poweringNotice(_ name: String, on: Bool) -> StyledLine {
+        StyledLine("Turning \(CLIText.sanitized(name)) \(on ? "on" : "off")…", .dim)
     }
 
     /// While the app and Workdeck's tmux start the sign-in.

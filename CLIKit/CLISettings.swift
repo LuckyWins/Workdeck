@@ -140,6 +140,12 @@ extension AppLinking {
         await changeAccount(AppLinkCall(request: .accountRemove, name: name), starting: starting)
     }
 
+    /// Turns the account `name` on or off as the window's switch does; the answer is the new settings report, or a
+    /// refusal with the app's text (control characters removed, as for every text from the app).
+    func setAccountPower(_ name: String, on: Bool, starting: @escaping @Sendable () -> Void = {}) async -> AccountChange {
+        await changeAccount(AppLinkCall(request: .accountPower, value: .bool(on), name: name), starting: starting)
+    }
+
     /// Sets the Default Account of the project with this directory name to `account`, or clears it with `nil`, as the
     /// window's picker does. Returns why it did not change, for the view's message line; `nil` when it did. Control
     /// characters of the app's text are removed.

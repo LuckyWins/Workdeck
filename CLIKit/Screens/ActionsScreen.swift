@@ -45,7 +45,7 @@ nonisolated enum ActionsScreen {
     }
 
     static func lines(_ state: InteractiveState, chat: ChatSummary, width: Int, height: Int) -> [StyledLine] {
-        let items = items(for: chat, instances: state.data.instances)
+        let items = items(for: chat, instances: state.data.enabledInstances)
         // The labels' column, so the accounts line up, ten spaces after the widest label (spec §5.3).
         let labelWidth = (items.map { CLIText.displayWidth($0.label) }.max() ?? 0) + 10
         var lines = [StyledLine([StyledSpan(" "), StyledSpan(CLIChats.displayTitle(chat), .bold)])]

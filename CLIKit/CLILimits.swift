@@ -16,10 +16,10 @@ enum CLILimits {
     /// Codex's block; instance names are lowercase, so no instance can take it.
     nonisolated static let codexName = "Codex"
 
-    /// One block per Claude Code instance, then Codex when its session folder exists.
+    /// One block per Claude Code instance that is on, then Codex when its session folder exists.
     static func blocks(in environment: CLIEnvironment) -> [CLILimitsBlock] {
         let now = environment.now()
-        var blocks = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).instances.map { instance in
+        var blocks = ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).enabledInstances.map { instance in
             let store = ClaudeUsageStore(
                 fileURL: environment.paths.snapshotURL(for: instance.isMain ? nil : instance.name),
                 accountFile: instance.accountFile,

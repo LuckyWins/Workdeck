@@ -248,6 +248,16 @@ struct InteractiveModelTests {
         #expect(press(.enter, in: &state) == [])
     }
 
+    /// An account that is off is no choice in any picker; its color keeps its place.
+    @Test func theAccountPickerLeavesOutAccountsThatAreOff() {
+        var data = F.data()
+        data.off = ["work"]
+        var state = F.state(data)
+        press(.down, in: &state)
+        press(.tab, in: &state)
+        #expect(state.stack.last == .accountPicker(AccountPicker(purpose: .continueChat(F.chats[1]), choices: ["main"])))
+    }
+
     @Test func tabOpensTheAccountPickerAndADigitChooses() {
         var state = F.state()
         press(.down, in: &state)
@@ -600,7 +610,7 @@ struct InteractiveModelTests {
         select(.account("dev"), in: &state)
         #expect(press(.enter, in: &state).isEmpty)
         #expect(state.stack == [.home, .settings, .accountActions("dev")])
-        #expect(InteractiveModel.itemKeys(state) == ["account-action:remove"])
+        #expect(InteractiveModel.itemKeys(state) == ["account-action:turn-off", "account-action:remove"])
         var adding = settings()
         select(.addAccount, in: &adding)
         #expect(press(.enter, in: &adding).isEmpty)
@@ -624,7 +634,7 @@ struct InteractiveModelTests {
         select(.account("dev"), in: &state)
         state.settingsNote = SettingsNote(row: .launchAtLogin, text: "Old.")
         press(.enter, in: &state)
-        #expect(InteractiveModel.itemKeys(state) == ["account-action:sign-in", "account-action:remove"])
+        #expect(InteractiveModel.itemKeys(state) == ["account-action:sign-in", "account-action:turn-off", "account-action:remove"])
         #expect(press(.enter, in: &state) == [.signIn("dev")])
         #expect(state.stack == [.home, .settings])
         #expect(InteractiveModel.selectedKey(state) == SettingsRow.account("dev").key)

@@ -12,6 +12,7 @@ final class FakeSettingsControl: SettingsControlling {
         case addAccount(String)
         case removeAccount(String)
         case defaultAccount(String?, String)
+        case accountPower(String, Bool)
     }
 
     static let sample = SettingsReport(
@@ -32,6 +33,7 @@ final class FakeSettingsControl: SettingsControlling {
     var addResult: Result<String?, LinkRefusal> = .success(nil)
     var removeResult: Result<String?, LinkRefusal> = .success(nil)
     var defaultResult: LinkRefusal?
+    var powerResult: LinkRefusal?
 
     func report() async -> SettingsReport {
         calls.append(.report)
@@ -66,5 +68,10 @@ final class FakeSettingsControl: SettingsControlling {
     func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal? {
         calls.append(.defaultAccount(account, project))
         return defaultResult
+    }
+
+    func setAccountPower(name: String, on: Bool) -> LinkRefusal? {
+        calls.append(.accountPower(name, on))
+        return powerResult
     }
 }

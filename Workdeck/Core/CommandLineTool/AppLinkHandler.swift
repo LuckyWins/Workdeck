@@ -47,7 +47,7 @@ final class AppLinkHandler {
         case .startTmux:
             logRequest(request)
             return AppLinkResponse(error: await tmux())
-        case .settings, .set, .review, .apply, .accountAdd, .accountRemove, .defaultAccount:
+        case .settings, .set, .review, .apply, .accountAdd, .accountRemove, .defaultAccount, .accountPower:
             return await answerSettings(call)
         }
     }
@@ -84,6 +84,12 @@ final class AppLinkHandler {
             guard let project = call.project else { return bad(call.request) }
             logRequest(call)
             let refusal = await settings.setDefaultAccount(call.account, forProject: project)
+            return AppLinkResponse(error: refusal?.text, settings: await settings.report())
+        case .accountPower:
+            // Refused before the app acts: a name that is not an account's, or a value that is not a bool.
+            guard let power = call.accountPower else { return bad(call.request) }
+            logRequest(call)
+            let refusal = settings.setAccountPower(name: power.name, on: power.on)
             return AppLinkResponse(error: refusal?.text, settings: await settings.report())
         case .lidStatus, .lidOn, .lidOff, .startTmux:
             // Never reached: only keeps the switch exhaustive.

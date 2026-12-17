@@ -199,6 +199,26 @@ struct AppLinkHandlerTests {
         #expect(fake.calls.contains(.defaultAccount(nil, "-p")))
     }
 
+    @Test func accountPowerRoutesAndAnswersTheReport() async {
+        let fake = FakeSettingsControl()
+        let handler = settingsHandler(fake)
+        let answer = await handler.answer(#"{"request":"account-power","name":"personal","value":false}"#)
+        #expect(answer == AppLinkResponse(settings: FakeSettingsControl.sample))
+        _ = await handler.answer(#"{"request":"account-power","name":"main","value":true}"#)
+        #expect(fake.calls.filter { if case .accountPower = $0 { true } else { false } } == [
+            .accountPower("personal", false), .accountPower("main", true),
+        ])
+        fake.powerResult = LinkRefusal(text: "At least one account stays on.")
+        let refused = await handler.answer(#"{"request":"account-power","name":"work","value":false}"#)
+        #expect(refused.error == "At least one account stays on.")
+        #expect(refused.settings == FakeSettingsControl.sample)
+    }
+
+    @Test func accountPowerLogsNoName() {
+        let call = AppLinkCall(request: .accountPower, value: .bool(false), name: "secret-name")
+        #expect(AppLinkHandler.logDescription(of: call) == "request account-power")
+    }
+
     @Test func setWithAStringValueIsABadRequest() async {
         let fake = FakeSettingsControl()
         let response = await settingsHandler(fake).answer(#"{"request":"set","setting":"battery-floor","value":"25"}"#)
@@ -221,6 +241,12 @@ struct AppLinkHandlerTests {
         #"{"request":"account-remove","name":5}"#,
         #"{"request":"default-account","account":"work"}"#,
         #"{"request":"review","kind":"nope","action":"connect"}"#,
+        #"{"request":"account-power","value":false}"#,
+        #"{"request":"account-power","name":"work"}"#,
+        #"{"request":"account-power","name":"work","value":0}"#,
+        #"{"request":"account-power","name":"work","value":"false"}"#,
+        #"{"request":"account-power","name":"../x","value":false}"#,
+        #"{"request":"account-power","name":"Work","value":true}"#,
     ])
     func aBadRequestCallsNothing(request: String) async {
         let fake = FakeSettingsControl()

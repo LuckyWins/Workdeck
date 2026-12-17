@@ -68,7 +68,8 @@ final class AppSettingsLink: SettingsControlling {
                     name: instance.name,
                     email: emails[instance.name],
                     summary: claudeCode.connectionSummary(for: instance),
-                    note: instances.aliasNotes[instance.name]
+                    note: instances.aliasNotes[instance.name],
+                    isOn: instances.isOn(instance)
                 )
             },
             codexFound: codex.limits.isInstalled,
@@ -314,6 +315,21 @@ final class AppSettingsLink: SettingsControlling {
         let line = instances.aliasLeftBehind
         instances.aliasLeftBehind = windowLine
         return .success(line)
+    }
+
+    /// As the Settings window's switch (accounts turned off spec §4): only the set of names that are off changes, and the
+    /// app reacts as for the switch. No file is read or written, so no `LinkedFileRule` check is involved. An unknown
+    /// name is refused with the name the command sent, which only a valid account name can be (`AppLinkCall.accountPower`).
+    func setAccountPower(name: String, on: Bool) -> LinkRefusal? {
+        guard let instance = instances.instances.first(where: { $0.name == name }) else {
+            return LinkRefusal(text: InstanceText.noAccountNamed(name))
+        }
+        do {
+            try instances.setOn(instance, on)
+            return nil
+        } catch {
+            return LinkRefusal(text: error == .unknown ? InstanceText.noAccountNamed(name) : error.message)
+        }
     }
 
     /// As the Chats window's picker, for a project some account has chats in; an account whose `projects` folder the
