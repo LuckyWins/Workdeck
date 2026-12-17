@@ -69,8 +69,14 @@ struct SessionsNotchViewsTests {
         let lines = try recognizedText(LimitsExpandedView(model: model), width: 300)
         #expect(lines.contains { $0.contains("orbit-app") }, "\(lines)")
         #expect(lines.contains { $0.contains("api-server") }, "\(lines)")
-        // The old header was the lowercase word; the tab bar's "Sessions" is capitalized.
-        #expect(!lines.contains { $0.contains("sessions") }, "\(lines)")
+        // The old header was `─ sessions ───── 2 ─`: the word with a rule or its count beside it, in whatever case OCR
+        // returns. The tab bar's "Sessions" stands alone.
+        let rules: Set<Character> = ["─", "—", "–", "-", "_"]
+        let header = lines.filter { line in
+            let word = line.filter { !rules.contains($0) && !$0.isWhitespace && !$0.isNumber }.lowercased()
+            return word == "sessions" && line.contains { rules.contains($0) || $0.isNumber }
+        }
+        #expect(header.isEmpty, "\(lines)")
     }
 
     @Test func aLongTitleIsCutBeforeTheStateAndTheTime() throws {
@@ -84,7 +90,7 @@ struct SessionsNotchViewsTests {
         let cut = try pixels(list(idle))
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         let natural = ("idle" as NSString).size(withAttributes: [.font: font]).width
-        let region = Int(((natural + 6 + 44) * 2).rounded(.up))
+        let region = Int(((natural + 6 + 44) * short.scale).rounded(.up))
         #expect(short.height == cut.height)
         #expect(short.crop(rightmost: region) == cut.crop(rightmost: region))
         #expect(short.crop(rightmost: region).contains { $0 != 0 })
@@ -96,8 +102,8 @@ struct SessionsNotchViewsTests {
         let image = try pixels(list(working))
         // The title is white, the action green: the action's minimum width, left of the time, holds green and no
         // title.
-        let timeWidth = 44 * 2
-        let region = Int((SessionsList.actionMinimumWidth * 2).rounded(.up))
+        let timeWidth = Int((44 * image.scale).rounded(.up))
+        let region = Int((SessionsList.actionMinimumWidth * image.scale).rounded(.up))
         let columns = image.columns(from: image.width - timeWidth - region, to: image.width - timeWidth)
         let green = columns.filter { $0.green }.count
         #expect(green >= region / 2, "green columns \(green) of \(region)")
@@ -113,6 +119,8 @@ struct SessionsNotchViewsTests {
         var width: Int
         var height: Int
         var data: [UInt8]
+        /// Pixels per point, from the image itself: the window far off every screen may take any backing scale.
+        var scale: CGFloat
 
         func crop(rightmost columns: Int) -> [UInt8] {
             var out: [UInt8] = []
@@ -153,21 +161,34 @@ struct SessionsNotchViewsTests {
         host.frame = NSRect(origin: .zero, size: size)
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        host.layoutSubtreeIfNeeded()
-        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-        host.cacheDisplay(in: host.bounds, to: rep)
-        return try #require(rep.cgImage)
+        // Draw until two consecutive drawings are the same (the view's first drawings may still be settling), for at
+        // most five seconds.
+        func draw() throws -> NSBitmapImageRep {
+            host.layoutSubtreeIfNeeded()
+            let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: rep)
+            return rep
+        }
+        var last = try draw()
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+            let next = try draw()
+            if next.tiffRepresentation == last.tiffRepresentation { last = next; break }
+            last = next
+        }
+        return try #require(last.cgImage)
     }
 
     private func pixels(_ view: some View) throws -> Pixels {
-        let image = try render(view, width: 268)
+        let points: CGFloat = 268
+        let image = try render(view, width: points)
         let width = image.width, height = image.height
         var data = [UInt8](repeating: 0, count: width * height * 4)
         let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return Pixels(width: width, height: height, data: data)
+        return Pixels(width: width, height: height, data: data, scale: CGFloat(width) / points)
     }
 
     /// The lines of text found in `view`'s rendering.
