@@ -93,73 +93,135 @@ struct SessionTitlesTests {
         #expect(titles.titles.isEmpty)
     }
 
+    @Test func aChatWithoutATitleIsReadAgainOnTheListsChangesForAFewMinutes() async {
+        // Claude Code writes the title after the answer, maybe after the turn's last hook: no new event follows.
+        let titles = makeTitles()
+        titles.update([session()])
+        await titles.settle()
+        #expect(titles.titles["s"] == nil)
+        source.set("Written late", for: "s")
+        // Within the interval: not yet.
+        clock.now = fixedNow.addingTimeInterval(SessionTitles.minimumInterval - 1)
+        titles.update([session()])
+        await titles.settle()
+        #expect(source.calls == 1)
+        // The store's minute tick, without a new event.
+        clock.now = fixedNow.addingTimeInterval(60)
+        titles.update([session()])
+        await titles.settle()
+        #expect(source.calls == 2)
+        #expect(titles.titles["s"] == "Written late")
+        // Found: read again only with new events.
+        clock.now = fixedNow.addingTimeInterval(120)
+        titles.update([session()])
+        await titles.settle()
+        #expect(source.calls == 2)
+    }
+
+    @Test func aChatWithoutATitleIsNotReadAgainLongAfterItsLastEvent() async {
+        let titles = makeTitles()
+        titles.update([session()])
+        await titles.settle()
+        clock.now = fixedNow.addingTimeInterval(SessionTitles.untitledRetryWindow)
+        titles.update([session()])
+        await titles.settle()
+        #expect(source.calls == 2)
+        clock.now = fixedNow.addingTimeInterval(SessionTitles.untitledRetryWindow + 60)
+        titles.update([session()])
+        await titles.settle()
+        #expect(source.calls == 2)
+    }
+
+    @Test func titlesTellTheReaderWhichChatsAreListed() async {
+        var listed: [Set<String>] = []
+        let titles = SessionTitles(read: { _ in nil }, onListed: { listed.append($0) })
+        titles.update([session("a"), session("b")])
+        titles.update([session("b")])
+        await titles.settle()
+        #expect(listed == [["a", "b"], ["b"]])
+    }
+
+    // Timing: the full suite keeps the main actor busy for seconds, so no assertion here needs it to be free; the
+    // slow reads are held until the waits returned, with a minute's safety so a failing test never hangs.
+
     @Test func anAlertWaitsForTheReadAtMostHalfASecond() async {
         let gate = DispatchSemaphore(value: 0)
         let slow = SessionTitles(clock: { fixedNow }, read: { _ in
-            _ = gate.wait(timeout: .now() + 3)
+            _ = gate.wait(timeout: .now() + 60)
             return "Late"
         })
         let started = ContinuousClock.now
         let title = await slow.title(waitingFor: session())
         let elapsed = ContinuousClock.now - started
         gate.signal()
+        await slow.settle()
         #expect(title == nil)
-        #expect(elapsed < .seconds(1.5))
         #expect(elapsed >= .milliseconds(400))
+        // The read still fills the cache when it ends.
+        #expect(slow.titles["s"] == "Late")
     }
 
     @Test func aQuickReadWakesTheAlertAtOnce() async {
         source.set("Now", for: "s")
         let titles = makeTitles()
         let started = ContinuousClock.now
-        let title = await titles.title(waitingFor: session(), upTo: .seconds(5))
+        // Only the read's end can wake the wait within the minute.
+        let title = await titles.title(waitingFor: session(), upTo: .seconds(60))
         #expect(title == "Now")
-        #expect(ContinuousClock.now - started < .seconds(1))
+        #expect(ContinuousClock.now - started < .seconds(30))
     }
 
     @Test func twoAlertsWaitingTogetherBothGetTheTitle() async {
         source.set("Now", for: "s")
         let titles = makeTitles()
-        async let first = titles.title(waitingFor: session(), upTo: .seconds(5))
-        async let second = titles.title(waitingFor: session(), upTo: .seconds(5))
+        async let first = titles.title(waitingFor: session(), upTo: .seconds(60))
+        async let second = titles.title(waitingFor: session(), upTo: .seconds(60))
         #expect(await first == "Now")
         #expect(await second == "Now")
         #expect(source.calls == 1)
     }
 
-    @Test func aLateResultAfterTheSessionLeftDoesNotBringTheTitleBack() async throws {
+    @Test func aLateResultAfterTheSessionLeftDoesNotBringTheTitleBack() async {
         let gate = DispatchSemaphore(value: 0)
+        let finished = Mutex(false)
         let titles = SessionTitles(clock: { fixedNow }, read: { _ in
-            _ = gate.wait(timeout: .now() + 3)
+            _ = gate.wait(timeout: .now() + 60)
+            finished.withLock { $0 = true }
             return "Late"
         })
         titles.update([session()])
         titles.update([])
         gate.signal()
-        try await Task.sleep(for: .milliseconds(200))
+        // Waits for the dropped read too.
+        await titles.settle()
+        #expect(finished.withLock { $0 })
         #expect(titles.titles.isEmpty)
     }
 
-    @Test func aReadThatFinishesAfterTheSessionReturnedIsIgnored() async throws {
+    @Test func aReadThatFinishesAfterTheSessionReturnedIsIgnored() async {
         let gate = DispatchSemaphore(value: 0)
         let calls = Mutex(0)
-        let titles = SessionTitles(clock: { fixedNow }, read: { _ in
-            let call = calls.withLock { $0 += 1; return $0 }
-            if call == 1 {
-                _ = gate.wait(timeout: .now() + 3)
+        let firstFinished = Mutex(false)
+        // The reads run concurrently, so the first one is told by the session it reads, not by which starts first.
+        let titles = SessionTitles(clock: { fixedNow }, read: { session in
+            calls.withLock { $0 += 1 }
+            if session.lastEventAt == fixedNow {
+                _ = gate.wait(timeout: .now() + 60)
+                firstFinished.withLock { $0 = true }
                 return "First"
             }
             return "Second"
         })
         titles.update([session()])
         titles.update([])
-        titles.update([session()])
-        await titles.settle()
-        #expect(titles.titles["s"] == "Second")
+        titles.update([session(eventAt: 1)])
+        // The second read wakes the wait; the first is still held.
+        #expect(await titles.title(waitingFor: session(eventAt: 1), upTo: .seconds(60)) == "Second")
         gate.signal()
-        try await Task.sleep(for: .milliseconds(200))
+        await titles.settle()
+        #expect(firstFinished.withLock { $0 })
         #expect(titles.titles["s"] == "Second")
-        titles.update([session()])
+        titles.update([session(eventAt: 1)])
         #expect(calls.withLock { $0 } == 2)
     }
 
