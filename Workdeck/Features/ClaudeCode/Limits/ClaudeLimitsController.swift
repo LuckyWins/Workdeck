@@ -26,9 +26,6 @@ final class ClaudeLimitsController {
     /// polled; its status line and files stay as they are.
     @ObservationIgnored var isAccountOn: (String?) -> Bool = { _ in true }
 
-    /// Each account's power at the last `accountPowerChanged`, so only a changed account's poller is touched.
-    @ObservationIgnored private var lastPower: [String: Bool] = [:]
-
     @ObservationIgnored private let activity: any SessionActivityMonitoring
     @ObservationIgnored private let makeAccount: ((ClaudeInstance) -> AccountLimits)?
     @ObservationIgnored private var isStarted = false
@@ -56,17 +53,17 @@ final class ClaudeLimitsController {
         accounts.filter { isAccountOn($0.name) }
     }
 
-    /// An account was turned on or off: its usage API poller starts or stops to match, and the notch redraws.
+    /// An account was turned on or off: every poller is set to match its account, and the notch redraws. Starting a
+    /// running poller or stopping a stopped one does nothing, so an account that was off at launch or when Fetch usage
+    /// was turned on starts too.
     func accountPowerChanged() {
-        for account in accounts {
-            let isOn = isAccountOn(account.name)
-            let wasOn = lastPower[account.label] ?? true
-            lastPower[account.label] = isOn
-            guard settings.fetchFromAPI, isOn != wasOn else { continue }
-            if isOn {
-                account.poller.start()
-            } else {
-                account.poller.stop()
+        if isStarted, settings.fetchFromAPI {
+            for account in accounts {
+                if isAccountOn(account.name) {
+                    account.poller.start()
+                } else {
+                    account.poller.stop()
+                }
             }
         }
         onChange?()
@@ -127,19 +124,21 @@ final class ClaudeLimitsController {
         main.connector.backupPath
     }
 
-    /// The limits part of the popover subtitle; about the main account.
+    /// The limits part of the popover subtitle; about the main account while it is on, else the first account on
+    /// (an account that is off has no limits in the popover, accounts turned off spec §3).
     var subtitle: String {
+        let account = accountsOn.first ?? main
         // With a working status line, its data matters more than a usage API problem (spec §10.4).
-        if !isConnected, settings.fetchFromAPI, main.poller.status.isProblem,
-           let problem = LimitsText.pollerStatusText(main.poller.status, now: store.now) {
+        if !account.isConnected, settings.fetchFromAPI, account.poller.status.isProblem,
+           let problem = LimitsText.pollerStatusText(account.poller.status, now: account.store.now) {
             return problem
         }
         return LimitsText.rowSubtitle(
             isConnected: hasDataSource,
-            currentWindows: store.currentWindows,
-            age: store.age,
+            currentWindows: account.store.currentWindows,
+            age: account.store.age,
             connectedAt: settings.connectedAt,
-            now: store.now
+            now: account.store.now
         )
     }
 

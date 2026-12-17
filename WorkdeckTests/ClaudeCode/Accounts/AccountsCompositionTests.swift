@@ -147,6 +147,38 @@ struct AccountsCompositionTests {
         #expect(extraPoller.startCount == starts + 1)
     }
 
+    /// Off at launch, its poller never started: turning it on starts it.
+    @Test func anAccountOffAtLaunchIsPolledOnceTurnedOn() {
+        power.off = ["personal"]
+        ClaudeCodeSettings(defaults: defaults).fetchFromAPI = true
+        let controller = makeController()
+        #expect(extraPoller.startCount == 0)
+        turn("personal", on: true, controller)
+        #expect(extraPoller.startCount == 1)
+    }
+
+    /// Fetch usage turned on while the account is off leaves it stopped; turning the account on starts it.
+    @Test func fetchTurnedOnWhileAnAccountIsOffPollsItOnceTurnedOn() {
+        power.off = ["personal"]
+        let controller = makeController()
+        controller.limits.setFetchFromAPI(true)
+        #expect(extraPoller.startCount == 0)
+        turn("personal", on: true, controller)
+        #expect(extraPoller.startCount == 1)
+    }
+
+    /// Main's limits leave the popover's row with main; the first account on takes its place.
+    @Test func thePopoverRowShowsNoLimitsOfMainWhileItIsOff() throws {
+        let controller = makeController()
+        try usage(20, account: nil)
+        try usage(60, account: "personal")
+        reload(controller)
+        #expect(controller.rowSubtitle.hasPrefix("5h 20%"))
+        turn("main", on: false, controller)
+        #expect(controller.rowSubtitle.hasPrefix("5h 60%"))
+        #expect(!controller.rowSubtitle.contains("20%"))
+    }
+
     @Test func mainOffAndNoDataShowsAnAccountOnNeverMain() {
         let controller = makeController()
         turn("main", on: false, controller)
