@@ -98,7 +98,7 @@ enum ScreenshotRenderer {
         defer { shown.window.orderOut(nil) }
         // The toolbar arrives a moment after the content; let both settle before drawing.
         spin(0.5)
-        keepContentSize(of: shown, size)
+        keepScreenSize(of: shown, size)
         removeGlass(of: shown)
         spin(0.4)
         return try capture(shown, size: size, name: name, dark: dark)
@@ -128,19 +128,23 @@ enum ScreenshotRenderer {
         }
         shown.window.makeKey()
         spin(0.1)
-        keepContentSize(of: shown, size)
+        keepScreenSize(of: shown, size)
         removeGlass(of: shown)
         spin(0.4)
         return shown
     }
 
-    /// The content at `size` again once the toolbar has arrived, so the window is `size` plus its title bar and toolbar
-    /// in every run. Far off every screen AppKit does not grow a window whose toolbar comes late (one with an
-    /// inspector, such as Instances): it shrinks the content by the toolbar instead (measured: 660 pt of content became
-    /// 640 in a 692 pt frame, where a toolbar-only window gets a steady 712 pt).
-    private static func keepContentSize(of shown: (window: NSWindow, host: NSView, appearance: NSAppearance), _ size: CGSize) {
-        guard shown.host.frame.size != size else { return }
-        shown.window.setContentSize(size)
+    /// The window as a screen shows it, in every run: the content takes the height of the window AppKit made for
+    /// `size` (with its plain title bar), and the title bar with the toolbar comes on top. On a screen AppKit grows a
+    /// window by its whole toolbar when the toolbar arrives (after the content), so the window images were drawn that
+    /// way: `size` plus 84 pt, 32 of them content. Far off every screen it does not grow the window: a window with a
+    /// toolbar only got `size` plus 52, and one with an inspector shrank its content instead (660 pt became 640 in a
+    /// 692 pt frame), so the pictures changed between runs and since test windows stay off every screen.
+    private static func keepScreenSize(of shown: (window: NSWindow, host: NSView, appearance: NSAppearance), _ size: CGSize) {
+        guard let window = shown.window as? KeyWindow else { return }
+        let content = CGSize(width: size.width, height: window.heightBeforeToolbar)
+        guard shown.host.frame.size != content else { return }
+        window.setContentSize(content)
         spin(0.3)
     }
 
@@ -209,7 +213,7 @@ enum ScreenshotRenderer {
         let shown = openWindow(view, title: title, size: size, dark: dark)
         defer { shown.window.orderOut(nil) }
         spin(0.5)
-        keepContentSize(of: shown, size)
+        keepScreenSize(of: shown, size)
         removeGlass(of: shown)
         spin(0.4)
         let name = "snapshot of \(title)"
@@ -471,6 +475,14 @@ private extension NSTableRowView {
 
 /// A borderless window that can be key and reports itself key and main, so controls draw as active.
 private final class KeyWindow: OffscreenWindow {
+    /// The frame's height AppKit made for the content when the window was created, before any toolbar.
+    private(set) var heightBeforeToolbar: CGFloat = 0
+
+    override init(contentRect: NSRect, styleMask: NSWindow.StyleMask, backing: NSWindow.BackingStoreType, defer flag: Bool) {
+        super.init(contentRect: contentRect, styleMask: styleMask, backing: backing, defer: flag)
+        heightBeforeToolbar = frame.height
+    }
+
     override var canBecomeKey: Bool {
         true
     }
