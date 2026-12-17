@@ -43,7 +43,7 @@ final class ClaudeInstancesController {
 
     /// The instances that are on, in the list's order.
     var enabledInstances: [ClaudeInstance] {
-        store.enabledInstances
+        instances.filter { isOn($0) }
     }
 
     func isOn(_ instance: ClaudeInstance) -> Bool {

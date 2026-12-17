@@ -1169,3 +1169,32 @@ struct InstancesCompareWindowStateTests {
         #expect(try item(controller, style, "main", "Remove from main…").disabledReason == "Shared with personal through a link")
     }
 }
+
+@MainActor
+struct InstancesCompareAccountsOffTests {
+    @Test func theInstancesWindowHasNoColumnForAnAccountOff() async throws {
+        let fixture = CompareFixture()
+        let accounts = ClaudeInstancesController(
+            store: ClaudeInstanceStore(defaults: makeTestDefaults(), home: fixture.root),
+            aliasFile: ShellAliasFile(url: fixture.root.appending(path: ".zshrc")),
+            launcher: FakeTerminalLauncher()
+        )
+        await accounts.add(named: "personal")
+        await accounts.add(named: "work")
+        // The closure the app passes.
+        let controller = InstancesCompareController(
+            instances: { accounts.enabledInstances },
+            launcher: fixture.launcher,
+            copier: SetupCopier(replacedRoot: fixture.replaced, now: { Date(timeIntervalSince1970: 1_800_000_000) })
+        )
+        fixture.skill("deploy", in: fixture.main)
+        try accounts.setOn(try #require(accounts.instances.first { $0.name == "personal" }), false)
+        await controller.reload()
+        #expect(controller.setups.map(\.instance.name) == ["main", "work"])
+
+        try accounts.setOn(try #require(accounts.instances.first { $0.name == "work" }), false)
+        await controller.reload()
+        #expect(controller.setups.map(\.instance.name) == ["main"])
+        #expect(controller.notice != nil)
+    }
+}

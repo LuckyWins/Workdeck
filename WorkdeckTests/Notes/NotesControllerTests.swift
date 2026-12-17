@@ -878,6 +878,25 @@ struct NotesControllerTests {
         #expect(commands().count == 1)
     }
 
+    @Test func notesHandOffToTheFirstAccountOn() async {
+        _ = listWithFolder()
+        settings.remember(AgentDestination(agent: .claude, instance: "personal", folder: folder.path), for: "work")
+        let reminder = item("r1")
+        store.items = [reminder]
+        // The app passes the accounts that are on: personal is off.
+        let controller = makeController(instances: [.main(home: home), .extra(named: "work", home: home)])
+
+        #expect(controller.destination(for: "work").label == "Claude · main")
+        #expect(controller.agents().map(\.label) == ["Claude · main", "Claude · work"])
+        let result = await controller.handOff(reminder)
+        #expect(result == .started(label: "Claude · main", listTitle: "Workdeck"))
+
+        // With main off too, the first account on is used and the menu lacks main.
+        let others = makeController(instances: [.extra(named: "work", home: home)])
+        #expect(others.destination(for: "work").label == "Claude · work")
+        #expect(others.agents().map(\.label) == ["Claude · work"])
+    }
+
     @Test func aRememberedInstanceThatIsGoneFallsBackToMain() async {
         _ = listWithFolder()
         settings.remember(AgentDestination(agent: .claude, instance: "gone", folder: folder.path), for: "work")

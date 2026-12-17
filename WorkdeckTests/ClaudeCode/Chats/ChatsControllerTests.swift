@@ -56,13 +56,15 @@ struct ChatsControllerTests {
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
-    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: FakeWorkdeckTmux? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }) async -> ChatsController {
+    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: FakeWorkdeckTmux? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async -> ChatsController {
         let instances = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
             launcher: FakeTerminalLauncher()
         )
         await instances.add(named: "work")
+        for name in more { await instances.add(named: name) }
+        for name in off { try? instances.setOn(try #require(instances.instances.first { $0.name == name }), false) }
         // As the app wires it: the setting, and tmux installed.
         let runsInTmux = { (settings?.runsTerminalChatsInTmux ?? false) && (tmux?.isAvailable ?? false) }
         let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, defaults: defaults, now: now)
@@ -351,6 +353,79 @@ struct ChatsControllerTests {
         reopened.toggleAccount("main")
         #expect(reopened.selectedAccount == nil)
         #expect(reopened.groups.flatMap(\.chats).count == 3)
+    }
+
+    // MARK: Accounts that are off
+
+    @Test func aChatOnlyInAccountsThatAreOffIsNotListed() async throws {
+        try makeChat("m1")
+        try makeChat("w1", in: "other", configFolder: ".claude-work")
+        let controller = await makeController(launcher: FakeTerminalLauncher(), off: ["work"])
+        #expect(controller.groups.flatMap(\.chats).map(\.id) == ["m1"])
+        #expect(controller.projectChips.count == 1)
+    }
+
+    @Test func aLinkedChatStaysAndOpensInTheAccountOn() async throws {
+        try makeChat("w1", configFolder: ".claude-work")
+        let controller = await makeController(launcher: FakeTerminalLauncher(), more: ["dev"])
+        let chat = try #require(controller.chats.first)
+        for name in ["dev", "main"] {
+            await controller.link(chat, into: try #require(controller.instances.instances.first { $0.name == name }))
+        }
+        try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
+        try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "dev" }), false)
+        let shown = controller.groups.flatMap(\.chats)
+        #expect(shown.map(\.id) == ["w1"])
+        #expect(shown.first?.owner == "work")
+        #expect(Set(shown.first?.linkedInto ?? []) == ["dev", "main"])
+        #expect(controller.openAccount(for: shown[0])?.name == "main")
+        #expect(controller.accountToOpen(for: shown[0])?.name == "main")
+    }
+
+    @Test func aChatOwnedByAnAccountOnKeepsItsTagToOneOff() async throws {
+        try makeChat("m1")
+        let controller = await makeController(launcher: FakeTerminalLauncher())
+        await controller.link(try #require(controller.chats.first), into: try #require(controller.instances.instances.first { $0.name == "work" }))
+        try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
+        let chat = try #require(controller.groups.flatMap(\.chats).first)
+        #expect(chat.owner == "main")
+        #expect(chat.linkedInto == ["work"])
+        #expect(controller.openAccount(for: chat)?.name == "main")
+    }
+
+    @Test func choosersOfferOnlyAccountsOn() async throws {
+        try makeChat("m1")
+        let controller = await makeController(launcher: FakeTerminalLauncher(), more: ["personal"], off: ["personal"])
+        let chat = try #require(controller.chats.first)
+        #expect(controller.enabledInstances.map(\.name) == ["main", "work"])
+        #expect(controller.targets(for: chat).map(\.name) == ["work"])
+        #expect(controller.linkTargets(for: chat).map(\.name) == ["work"])
+        #expect(controller.showsAccountFilter)
+        controller.toggleAccount("personal")
+        #expect(controller.groups.flatMap(\.chats).count == 1)
+        try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
+        #expect(!controller.showsAccountFilter)
+        #expect(!controller.showsDefaultAccountMenu)
+        #expect(controller.accountToOpen(for: chat)?.name == "main")
+    }
+
+    @Test func aDefaultAccountThatIsOffCountsAsUnset() async throws {
+        try makeChat("m1")
+        let controller = await makeController(launcher: FakeTerminalLauncher(), more: ["personal"], off: ["personal"])
+        let chat = try #require(controller.chats.first)
+        controller.setDefaultAccount("personal", forProject: chat.projectDirectoryName)
+        #expect(controller.defaultAccount(for: chat) == nil)
+        controller.setDefaultAccount("work", forProject: chat.projectDirectoryName)
+        #expect(controller.defaultAccount(for: chat)?.name == "work")
+    }
+
+    @Test func theChatRuleIsPure() {
+        let main = ClaudeInstance.main(home: home), work = ClaudeInstance.extra(named: "work", home: home)
+        #expect(!ChatAccounts.isListed(owner: "personal", linkedInto: [], enabled: [main, work]))
+        #expect(ChatAccounts.isListed(owner: "personal", linkedInto: ["work"], enabled: [main, work]))
+        #expect(ChatAccounts.openAccount(owner: "personal", linkedInto: ["work", "main"], enabled: [main, work]) == main)
+        #expect(ChatAccounts.openAccount(owner: "work", linkedInto: ["main"], enabled: [main, work]) == work)
+        #expect(ChatAccounts.openAccount(owner: "personal", linkedInto: [], enabled: [main]) == nil)
     }
 
     @Test func anUnknownAccountFiltersNothing() async throws {

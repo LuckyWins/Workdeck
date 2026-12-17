@@ -147,17 +147,18 @@ final class NotesSettings {
         destinations[listID] = destination
     }
 
-    /// An instance that no longer exists becomes the main one (spec §5.3). Codex has no instance.
+    /// An instance that no longer exists, or is off (`instances` are the ones on), becomes the first one on, else the
+    /// main one (spec §5.3). Codex has no instance.
     static func resolve(_ destination: AgentDestination, instances: [ClaudeInstance]) -> AgentDestination {
         guard destination.agent == .claude else { return destination }
         let name = destination.instance ?? ClaudeInstance.mainName
-        if name == ClaudeInstance.mainName || instances.contains(where: { $0.name == name }) {
+        if instances.contains(where: { $0.name == name }) {
             var resolved = destination
             resolved.instance = name
             return resolved
         }
         var fallback = destination
-        fallback.instance = ClaudeInstance.mainName
+        fallback.instance = instances.first?.name ?? ClaudeInstance.mainName
         return fallback
     }
 

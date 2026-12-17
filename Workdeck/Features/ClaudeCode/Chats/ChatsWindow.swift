@@ -33,7 +33,7 @@ struct ChatsWindow: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                if controller.instances.instances.count < 2 {
+                if controller.enabledInstances.count < 2 {
                     Text("Add an instance in Settings to continue chats with another account.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -79,7 +79,7 @@ struct ChatsWindow: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 if controller.showsAccountFilter {
-                    ForEach(controller.instances.instances) { instance in
+                    ForEach(controller.enabledInstances) { instance in
                         AccountChipButton(
                             name: instance.name,
                             tint: instance.isMain ? Color.secondary : Color.purple,
@@ -168,7 +168,7 @@ private struct ChatRow: View {
             }
             Spacer(minLength: 8)
             if isHovering || choosing != nil {
-                let account = controller.defaultAccount(for: chat)
+                let account = controller.accountToOpen(for: chat)
                 if inTmux {
                     Button("Attach") { Task { await controller.attach(chat) } }
                         .help("Attach to it in Terminal")
@@ -239,7 +239,7 @@ private struct ChatRow: View {
     private func chooser(_ destination: ChatsController.Destination, among instances: [ClaudeInstance]? = nil) -> some View {
         AccountChooser(
             title: destination == .vscode ? "Open in VS Code as…" : "Open in Terminal as…",
-            instances: instances ?? controller.instances.instances,
+            instances: instances ?? controller.enabledInstances,
             plans: controller.instances.plans
         ) { instance in
             choosing = nil
@@ -360,7 +360,7 @@ private struct ProjectHeader: View {
             set: { controller.setDefaultAccount($0, forProject: group.id) }
         )) {
             Text("Ask Each Time").tag(String?.none)
-            ForEach(controller.instances.instances) { instance in
+            ForEach(controller.enabledInstances) { instance in
                 Text(instance.name).tag(Optional(instance.name))
             }
         }
@@ -383,7 +383,7 @@ private struct ProjectHeader: View {
     private func chooser(_ destination: ChatsController.Destination) -> some View {
         AccountChooser(
             title: destination == .vscode ? "New chat in VS Code as…" : "New chat in Terminal as…",
-            instances: controller.instances.instances,
+            instances: controller.enabledInstances,
             plans: controller.instances.plans
         ) { instance in
             choosing = nil

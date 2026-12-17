@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Instances window: compares and copies skills, MCP servers, plugins and instructions (Instances spec §2).
     private(set) lazy var instancesCompare = InstancesCompareController(
-        instances: { [unowned self] in self.instances.instances },
+        instances: { [unowned self] in self.instances.enabledInstances },
         launcher: TerminalAppLauncher.standard(),
         copier: SetupCopier(
             replacedRoot: WorkdeckPaths.standard().supportDirectory.appending(path: "Replaced"),
@@ -199,7 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: NotesSettings(),
             store: notesStore,
             launcher: TerminalAppLauncher.standard(),
-            instances: { instances.instances },
+            instances: { instances.enabledInstances },
             // Codex is offered while its tool is on and the command is installed.
             codexBinary: { codexSettings.isEnabled ? CodexBinaryLocator.standard().locate() : nil },
             folderCandidates: { folders.candidates() },
@@ -321,6 +321,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         instances.onPowerChanged = { [unowned self] _, _ in
             claudeCode.accountPowerChanged()
             recap.accountPowerChanged()
+            // The Chats window follows the accounts on by itself; the Instances window shows what it last read, so
+            // one that has read already reads again for the accounts now on.
+            if !instancesCompare.setups.isEmpty { Task { await instancesCompare.reload() } }
         }
         claudeCode.onOpenChats = { [unowned self] sessionID in
             Task { await chats.focus(onChat: sessionID) }

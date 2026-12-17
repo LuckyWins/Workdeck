@@ -175,7 +175,25 @@ final class ChatsController {
 
     /// Account chips are shown once there is more than one account to tell apart.
     var showsAccountFilter: Bool {
-        instances.instances.count > 1
+        enabledInstances.count > 1
+    }
+
+    /// The accounts that are on, in the list's order: the only ones a chooser, the filter or a new chat offers.
+    var enabledInstances: [ClaudeInstance] {
+        instances.instances.filter { instances.isOn($0) }
+    }
+
+    /// Where a chat opens without asking: its owner while on, else the first account it is linked into that is on.
+    func openAccount(for chat: ChatSummary) -> ClaudeInstance? {
+        ChatAccounts.openAccount(owner: chat.owner, linkedInto: chat.linkedInto, enabled: enabledInstances)
+    }
+
+    /// What Terminal and VS Code open a chat on at once: the project's default account, else `openAccount(for:)` when
+    /// the owner is off or only one account is on; `nil` asks which account.
+    func accountToOpen(for chat: ChatSummary) -> ClaudeInstance? {
+        if let account = defaultAccount(for: chat) { return account }
+        let ownerIsOff = !enabledInstances.contains { $0.name == chat.owner }
+        return ownerIsOff || enabledInstances.count == 1 ? openAccount(for: chat) : nil
     }
 
     /// Selects an account's chips, or clears the filter when it is already selected.
@@ -184,12 +202,12 @@ final class ChatsController {
     }
 
     var showsDefaultAccountMenu: Bool {
-        instances.instances.count > 1
+        enabledInstances.count > 1
     }
 
-    /// The account a project opens on without asking; `nil` without one or when that instance is gone.
+    /// The account a project opens on without asking; `nil` without one, or when that instance is gone or off.
     func defaultAccount(forProject id: String) -> ClaudeInstance? {
-        ChatDefaultAccounts.instance(forProject: id, in: defaultAccounts, instances: instances.instances)
+        ChatDefaultAccounts.instance(forProject: id, in: defaultAccounts, instances: enabledInstances)
     }
 
     func defaultAccount(for chat: ChatSummary) -> ClaudeInstance? {
@@ -241,12 +259,14 @@ final class ChatsController {
     }
 
     /// Chats in the period that the selected account can open: its own and those linked into it. An account that
-    /// no longer exists filters nothing.
+    /// no longer exists or is off filters nothing. A chat living only in accounts that are off is left out.
     private var periodChats: [ChatSummary] {
         let cutoff = now().addingTimeInterval(-ChatIndex.recentPeriod)
-        let account = selectedAccount.flatMap { name in instances.instances.contains { $0.name == name } ? name : nil }
+        let enabled = enabledInstances
+        let account = selectedAccount.flatMap { name in enabled.contains { $0.name == name } ? name : nil }
         return chats.filter { chat in
-            (period == .all || chat.modifiedAt >= cutoff)
+            ChatAccounts.isListed(owner: chat.owner, linkedInto: chat.linkedInto, enabled: enabled)
+                && (period == .all || chat.modifiedAt >= cutoff)
                 && (account.map { chat.owner == $0 || chat.linkedInto.contains($0) } ?? true)
         }
     }
@@ -307,16 +327,16 @@ final class ChatsController {
     /// A chat in Workdeck's tmux offers Attach in place of Terminal; continuing it with an account goes through its
     /// menu and asks first (CLI spec §6.1).
     func canContinueWithAnotherAccount(_ chat: ChatSummary) -> Bool {
-        instances.instances.count > 1 && tmuxName(of: chat) != nil
+        enabledInstances.count > 1 && tmuxName(of: chat) != nil
     }
 
     func owner(of chat: ChatSummary) -> ClaudeInstance? {
         instances.instances.first { $0.name == chat.owner }
     }
 
-    /// Every instance but the owner.
+    /// Every account that is on but the owner.
     func targets(for chat: ChatSummary) -> [ClaudeInstance] {
-        instances.instances.filter { $0.name != chat.owner }
+        enabledInstances.filter { $0.name != chat.owner }
     }
 
     func linkedInstances(of chat: ChatSummary) -> [ClaudeInstance] {
@@ -355,7 +375,7 @@ final class ChatsController {
         await perform(pending.chat, in: pending.target, destination: pending.destination)
     }
 
-    /// Instances the chat can be linked into without opening it: every instance but its owner and existing links.
+    /// Accounts the chat can be linked into without opening it: every account that is on but its owner and existing links.
     func linkTargets(for chat: ChatSummary) -> [ClaudeInstance] {
         targets(for: chat).filter { !chat.linkedInto.contains($0.name) }
     }

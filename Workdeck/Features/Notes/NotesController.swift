@@ -374,9 +374,12 @@ final class NotesController {
 
     /// Every Claude Code instance (the main one first, then the others by name), then Codex when it is installed and on.
     func agents() -> [AgentDestination] {
-        let others = instances().map(\.name).filter { $0 != ClaudeInstance.mainName }
+        let names = instances().map(\.name)
+        let others = names.filter { $0 != ClaudeInstance.mainName }
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        var agents = ([ClaudeInstance.mainName] + others).map { AgentDestination(agent: .claude, instance: $0, folder: nil) }
+        // `instances` are the accounts that are on: an account that is off, the main one too, is not offered.
+        let main = names.contains(ClaudeInstance.mainName) ? [ClaudeInstance.mainName] : []
+        var agents = (main + others).map { AgentDestination(agent: .claude, instance: $0, folder: nil) }
         if codexBinary() != nil {
             agents.append(AgentDestination(agent: .codex, instance: nil, folder: nil))
         }
