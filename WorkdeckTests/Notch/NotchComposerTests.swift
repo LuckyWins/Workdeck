@@ -392,7 +392,8 @@ struct NotchComposerTests {
             hooksConnector: FakeHooksConnector(),
             activator: FakeActivator(),
             sleepPreventer: FakeSleepPreventer(),
-            frontmostBundleID: { nil }
+            frontmostBundleID: { nil },
+            home: testTitleHome
         )
         let composer = NotchComposer(settings: settings.notch, presenter: presenter, cameraHousings: { [true] }, clock: { fixedNow })
         let controller = ClaudeCodeController(settings: settings, limits: limits, sessions: sessions, composer: composer, clock: { fixedNow })

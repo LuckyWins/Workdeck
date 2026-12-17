@@ -60,7 +60,8 @@ final class ScreenshotFixtures {
             hooksConnector: FakeHooksConnector(),
             activator: FakeActivator(),
             sleepPreventer: FakeSleepPreventer(),
-            frontmostBundleID: { nil }
+            frontmostBundleID: { nil },
+            home: testTitleHome
         )
         let controller = ClaudeCodeController(
             settings: settings, limits: limits, sessions: sessions, presenter: presenter,
@@ -148,7 +149,8 @@ final class ScreenshotFixtures {
             hooksConnector: hooks,
             activator: FakeActivator(),
             sleepPreventer: FakeSleepPreventer(),
-            frontmostBundleID: { nil }
+            frontmostBundleID: { nil },
+            home: testTitleHome
         )
         let controller = ClaudeCodeController(
             settings: settings, limits: limits, sessions: sessions, presenter: presenter,
@@ -172,7 +174,8 @@ final class ScreenshotFixtures {
             store: ClaudeSessionStore(directory: url("codex/hooks"), liveness: FakeLiveness(), agent: .codex, oneSessionPerProcess: false) { now },
             hooksConnector: { let hooks = FakeHooksConnector(); hooks.status = .connected; return hooks }(),
             activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(),
-            notch: notch, frontmostBundleID: { nil }
+            notch: notch, frontmostBundleID: { nil },
+            home: testTitleHome
         )
         let settings = CodexSettings(defaults: defaults())
         settings.isEnabled = true

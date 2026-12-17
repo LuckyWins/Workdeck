@@ -25,7 +25,8 @@ struct SessionInstancesTests {
             sleepPreventer: FakeSleepPreventer(),
             frontmostBundleID: { nil },
             makeHooksConnector: { [extraHooks] _ in extraHooks },
-            mainSettingsURL: root.appending(path: ".claude/settings.json")
+            mainSettingsURL: root.appending(path: ".claude/settings.json"),
+            home: testTitleHome
         )
         controller.setInstances([.main(home: root), personal])
         return controller

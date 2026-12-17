@@ -150,7 +150,8 @@ import Testing
                 sleepPreventer: FakeSleepPreventer(),
                 frontmostBundleID: { nil },
                 makeHooksConnector: { [extraHooks] _ in extraHooks },
-                mainSettingsURL: root.appending(path: ".claude/settings.json")
+                mainSettingsURL: root.appending(path: ".claude/settings.json"),
+                home: testTitleHome
             )
             controller.setInstances([.main(home: root), personal])
             controller.start()
@@ -252,7 +253,8 @@ import Testing
                 activator: FakeActivator(),
                 sleepPreventer: FakeSleepPreventer(),
                 notch: NotchSettings(defaults: makeTestDefaults()),
-                frontmostBundleID: { nil }
+                frontmostBundleID: { nil },
+                home: testTitleHome
             )
             controller.start()
             return controller

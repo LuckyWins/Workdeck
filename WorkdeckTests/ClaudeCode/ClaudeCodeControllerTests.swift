@@ -286,7 +286,8 @@ struct ClaudeCodeControllerTests {
             hooksConnector: hooksConnector,
             activator: activator,
             sleepPreventer: sleepPreventer,
-            frontmostBundleID: { nil }
+            frontmostBundleID: { nil },
+            home: testTitleHome
         )
         let controller = ClaudeCodeController(settings: settings, limits: limits, sessions: sessions, presenter: presenter, cameraHousings: { [notch] }, clock: clock, linger: linger)
         return (controller, store)

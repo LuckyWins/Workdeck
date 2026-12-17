@@ -13,7 +13,7 @@ struct CodexSessionsControllerTests {
 
     private func makeController(tmux: (any WorkdeckTmuxing)? = nil) -> CodexSessionsController {
         let store = ClaudeSessionStore(directory: directory, liveness: liveness, agent: .codex, oneSessionPerProcess: false) { fixedNow.addingTimeInterval(30) }
-        let controller = CodexSessionsController(store: store, hooksConnector: hooks, activator: activator, tmux: tmux, sleepPreventer: sleepPreventer, notch: notch, frontmostBundleID: { nil })
+        let controller = CodexSessionsController(store: store, hooksConnector: hooks, activator: activator, tmux: tmux, sleepPreventer: sleepPreventer, notch: notch, frontmostBundleID: { nil }, home: testTitleHome)
         controller.isEnabled = { true }
         return controller
     }

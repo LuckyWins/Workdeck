@@ -71,7 +71,8 @@ struct AppSettingsLinkTests {
             sleepPreventer: FakeSleepPreventer(),
             frontmostBundleID: { nil },
             makeHooksConnector: { [extraHooks] _ in extraHooks },
-            mainSettingsURL: mainSettingsURL
+            mainSettingsURL: mainSettingsURL,
+            home: testTitleHome
         )
         let claudeCode = ClaudeCodeController(
             settings: claudeSettings, limits: limits, sessions: sessions, presenter: FakePresenter(),
@@ -88,7 +89,8 @@ struct AppSettingsLinkTests {
             sessions: CodexSessionsController(
                 store: ClaudeSessionStore(directory: work.appending(path: "sessions-codex"), liveness: FakeLiveness(), agent: .codex, oneSessionPerProcess: false) { fixedNow },
                 hooksConnector: codexHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(),
-                notch: notch, frontmostBundleID: { nil }
+                notch: notch, frontmostBundleID: { nil },
+                home: testTitleHome
             ),
             composer: NotchComposer(settings: notch, presenter: FakePresenter(), cameraHousings: { [true] }, clock: { fixedNow }),
             clock: { fixedNow }

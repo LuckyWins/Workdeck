@@ -14,7 +14,8 @@ struct CodexControllerTests {
         CodexSessionsController(
             store: ClaudeSessionStore(directory: sessionsDirectory, liveness: FakeLiveness(), agent: .codex, oneSessionPerProcess: false) { fixedNow.addingTimeInterval(2) },
             hooksConnector: sessionsHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(),
-            notch: notch, frontmostBundleID: { nil }
+            notch: notch, frontmostBundleID: { nil },
+            home: testTitleHome
         )
     }
 

@@ -27,7 +27,8 @@ struct ClaudeCodeDemoControllerTests {
             hooksConnector: hooksConnector,
             activator: FakeActivator(),
             sleepPreventer: FakeSleepPreventer(),
-            frontmostBundleID: { nil }
+            frontmostBundleID: { nil },
+            home: testTitleHome
         )
         let controller = ClaudeCodeController(
             settings: settings, limits: limits, sessions: sessions, presenter: presenter,

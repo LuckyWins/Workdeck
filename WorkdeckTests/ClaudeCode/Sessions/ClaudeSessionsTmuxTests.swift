@@ -21,7 +21,8 @@ struct ClaudeSessionsTmuxTests {
             activator: activator,
             tmux: tmux,
             sleepPreventer: FakeSleepPreventer(),
-            frontmostBundleID: { nil }
+            frontmostBundleID: { nil },
+            home: testTitleHome
         )
         controller.start()
         return controller

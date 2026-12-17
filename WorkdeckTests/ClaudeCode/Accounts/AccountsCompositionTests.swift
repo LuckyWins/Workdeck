@@ -50,7 +50,8 @@ struct AccountsCompositionTests {
             activator: FakeActivator(),
             sleepPreventer: FakeSleepPreventer(),
             frontmostBundleID: { nil },
-            makeHooksConnector: { [extraHooks] _ in extraHooks }
+            makeHooksConnector: { [extraHooks] _ in extraHooks },
+            home: testTitleHome
         )
         let controller = ClaudeCodeController(settings: settings, limits: limits, sessions: sessions, presenter: presenter, cameraHousings: { [true] })
         controller.setInstances([.main(home: root), personal])

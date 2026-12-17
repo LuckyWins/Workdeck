@@ -5,3 +5,10 @@ import Foundation
 func makeTestDefaults() -> UserDefaults {
     UserDefaults(suiteName: makeTemporaryDirectory().appending(path: "defaults").path)!
 }
+
+/// An empty folder that stands for the home folder where a controller reads chat titles: tests never read the real one.
+let testTitleHome: URL = {
+    let url = FileManager.default.temporaryDirectory.appending(path: "workdeck-test-title-home-\(UUID().uuidString)", directoryHint: .isDirectory)
+    try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}()
