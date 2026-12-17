@@ -2,6 +2,12 @@ import Foundation
 import Testing
 @testable import Workdeck
 
+enum RealTmuxAvailability {
+    static var installed: Bool {
+        WorkdeckTmuxController.installedTmux().map { FileManager.default.isExecutableFile(atPath: $0.path) } ?? false
+    }
+}
+
 struct ChatTerminalCommandsTests {
     @Test func noTextReachesAnArgument() {
         let secret = "the secret message"
@@ -35,19 +41,57 @@ struct ChatTerminalCommandsTests {
 
     @Test func thePaneListingParsesTheModeField() {
         let targets = WorkdeckTmux.paneTargets(fromList: "a\t100\t%1\t0\nb\t200\t%2\t1\nbad\n")
+        #expect(WorkdeckTmux.paneTargets(fromList: "a\tb\t100\t%1\t0") == [TmuxPaneTarget(sessionName: "a\tb", panePID: 100, paneID: "%1", inMode: false)])
         #expect(targets == [TmuxPaneTarget(sessionName: "a", panePID: 100, paneID: "%1", inMode: false),
                             TmuxPaneTarget(sessionName: "b", panePID: 200, paneID: "%2", inMode: true)])
     }
 }
 
+struct ChatTerminalPasteTests {
+    final class Calls: @unchecked Sendable {
+        private let lock = NSLock()
+        private var list: [[String]] = []
+        func add(_ a: [String]) { lock.lock(); list.append(a); lock.unlock() }
+        var all: [[String]] { lock.lock(); defer { lock.unlock() }; return list }
+    }
+
+    /// A terminal whose tmux calls answer 0 until the one with `failing` in it.
+    func terminal(failing: String?, _ calls: Calls) -> TmuxChatTerminal {
+        TmuxChatTerminal(tmux: URL(filePath: "/x/tmux"), run: { args, _ in
+            calls.add(args)
+            return TmuxCallResult(status: failing.map { args.contains($0) } == true ? 1 : 0, output: "")
+        })
+    }
+
+    @Test func pasteableKeepsOnlyNewlineAndTab() {
+        #expect(ChatTerminalCommands.pasteable("a\u{1B}[201~b") == "a[201~b")
+        #expect(ChatTerminalCommands.pasteable("a\u{07}b\rc\u{7F}d\u{85}e\u{9F}f") == "abcdef")
+        #expect(ChatTerminalCommands.pasteable("x\ny\tz é") == "x\ny\tz é")
+        #expect(ChatTerminalCommands.pasteable("\u{1B}\u{07}\r") == "")
+    }
+
+    @Test func eachOutcomeIsTold() async {
+        var calls = Calls()
+        #expect(await terminal(failing: nil, calls).paste("hi", pane: "%1") == .sent)
+        calls = Calls()
+        #expect(await terminal(failing: "send-keys", calls).paste("hi", pane: "%1") == .pastedNotSubmitted)
+        #expect(!calls.all.contains { $0.contains("delete-buffer") })
+        calls = Calls()
+        #expect(await terminal(failing: "paste-buffer", calls).paste("hi", pane: "%1") == .failed)
+        #expect(calls.all.contains { $0.contains("delete-buffer") })
+        calls = Calls()
+        #expect(await terminal(failing: nil, calls).paste("\u{1B}\r", pane: "%1") == .empty)
+        #expect(calls.all.isEmpty)
+    }
+}
+
 @MainActor
-@Suite(.serialized)
+@Suite(.serialized, .enabled(if: RealTmuxAvailability.installed, "tmux is not installed"))
 struct ChatTerminalRealTmuxTests {
     struct RealTmux {
         let tmux = WorkdeckTmuxController.installedTmux() ?? URL(filePath: "/opt/homebrew/bin/tmux")
         let socket = "workdeck-test-" + String(format: "%08x", UInt32.random(in: .min ... .max))
         let folder = makeTemporaryDirectory()
-        var available: Bool { FileManager.default.isExecutableFile(atPath: tmux.path) }
         var terminal: TmuxChatTerminal { TmuxChatTerminal(tmux: tmux, socketName: socket) }
 
         func call(_ command: [String]) -> TmuxCallResult? {
@@ -72,6 +116,14 @@ struct ChatTerminalRealTmuxTests {
             try? FileManager.default.removeItem(atPath: "/tmp/tmux-\(getuid())/\(socket)")
         }
 
+        func waitForFile(_ file: URL) async -> Bool {
+            for _ in 0..<100 {
+                if FileManager.default.fileExists(atPath: file.path) { return true }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            return false
+        }
+
         func recorded(_ file: URL, containing text: String) async -> String? {
             for _ in 0..<100 {
                 if let s = try? String(contentsOf: file, encoding: .utf8), s.contains(text) { return s }
@@ -83,12 +135,11 @@ struct ChatTerminalRealTmuxTests {
 
     @Test func aPastedMessageReachesTheProgram() async throws {
         let tmux = RealTmux()
-        guard tmux.available else { return }
         defer { tmux.finish() }
         let file = tmux.folder.appending(path: "in.txt")
-        let pane = try tmux.start("stty raw -echo; cat > '\(file.path)'")
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(await tmux.terminal.paste("hello there\nsecond line", pane: pane))
+        let pane = try tmux.start("stty raw -echo; touch '\(tmux.folder.appending(path: "ready").path)'; cat > '\(file.path)'")
+        #expect(await tmux.waitForFile(tmux.folder.appending(path: "ready")))
+        #expect(await tmux.terminal.paste("hello there\nsecond line", pane: pane) == .sent)
         let got = await tmux.recorded(file, containing: "second line")
         // tmux types a pasted line break as Return (CR), and the key after the paste is Return too.
         #expect(got == "hello there\rsecond line\r")
@@ -96,11 +147,10 @@ struct ChatTerminalRealTmuxTests {
 
     @Test func keysReachTheProgramInOrder() async throws {
         let tmux = RealTmux()
-        guard tmux.available else { return }
         defer { tmux.finish() }
         let file = tmux.folder.appending(path: "in.txt")
-        let pane = try tmux.start("stty raw -echo; cat > '\(file.path)'")
-        try await Task.sleep(for: .milliseconds(300))
+        let pane = try tmux.start("stty raw -echo; touch '\(tmux.folder.appending(path: "ready").path)'; cat > '\(file.path)'")
+        #expect(await tmux.waitForFile(tmux.folder.appending(path: "ready")))
         #expect(await tmux.terminal.send(keys: ["2", "Space", "1", "Enter"], pane: pane))
         let got = await tmux.recorded(file, containing: "2 1")
         #expect(got?.hasPrefix("2 1") == true)
@@ -108,7 +158,6 @@ struct ChatTerminalRealTmuxTests {
 
     @Test func aCaptureReturnsTheScreen() async throws {
         let tmux = RealTmux()
-        guard tmux.available else { return }
         defer { tmux.finish() }
         let pane = try tmux.start("printf 'hello pane'; sleep 30")
         var lines: [String]?
@@ -124,21 +173,19 @@ struct ChatTerminalRealTmuxTests {
 
     @Test func theBufferIsGoneAfterThePaste() async throws {
         let tmux = RealTmux()
-        guard tmux.available else { return }
         defer { tmux.finish() }
         let file = tmux.folder.appending(path: "in.txt")
-        let pane = try tmux.start("stty raw -echo; cat > '\(file.path)'")
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(await tmux.terminal.paste("gone soon", pane: pane))
+        let pane = try tmux.start("stty raw -echo; touch '\(tmux.folder.appending(path: "ready").path)'; cat > '\(file.path)'")
+        #expect(await tmux.waitForFile(tmux.folder.appending(path: "ready")))
+        #expect(await tmux.terminal.paste("gone soon", pane: pane) == .sent)
         #expect(tmux.call(["list-buffers"])?.output.isEmpty == true)
         // A failed paste leaves none either.
-        #expect(await tmux.terminal.paste("nowhere", pane: "%999") == false)
+        #expect(await tmux.terminal.paste("nowhere", pane: "%999") == .failed)
         #expect(tmux.call(["list-buffers"])?.output.isEmpty == true)
     }
 
     @Test func aPaneIsFoundByItsProcess() async throws {
         let tmux = RealTmux()
-        guard tmux.available else { return }
         defer { tmux.finish() }
         let pane = try tmux.start("sleep 30")
         let list = try #require(tmux.call(WorkdeckTmux.listPaneTargets))

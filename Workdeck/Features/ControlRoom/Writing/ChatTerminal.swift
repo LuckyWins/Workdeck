@@ -8,6 +8,14 @@ nonisolated enum ChatTerminalCommands {
 
     static func isPaneID(_ pane: String) -> Bool { WorkdeckTmux.isPaneID(pane) }
 
+    /// `text` without control characters but newline and tab (C0 and DEL, C1): an ESC in it (`ESC[201~`) would end
+    /// a bracketed paste early and the rest would arrive as keystrokes.
+    static func pasteable(_ text: String) -> String {
+        String(String.UnicodeScalarView(text.unicodeScalars.filter { scalar in
+            scalar == "\n" || scalar == "\t" || !(scalar.value < 0x20 || (0x7F...0x9F).contains(scalar.value))
+        }))
+    }
+
     static func load(name: String) -> [String] { ["load-buffer", "-b", name, "-"] }
 
     /// `-p`: bracketed paste when the program asked for it, so a newline in the text is not an Enter; `-d`: the buffer
@@ -29,11 +37,22 @@ nonisolated enum ChatTerminalCommands {
 }
 
 /// What the writing side needs of a chat's terminal. Real in `TmuxChatTerminal`; tests use fakes.
+nonisolated enum PasteOutcome: Equatable, Sendable {
+    /// Pasted and Enter pressed.
+    case sent
+    /// Pasted, but Enter failed: the text is in the chat's box. A caller must not retry, or the message is doubled.
+    case pastedNotSubmitted
+    /// Nothing reached the chat's box (no buffer is left behind).
+    case failed
+    /// Nothing but control characters: nothing was pasted.
+    case empty
+}
+
 nonisolated protocol ChatTerminal: Sendable {
     /// The pane's visible screen, one string a line; `nil` when it cannot be read.
     func capture(pane: String) async -> [String]?
-    /// Pastes `text` and presses Enter; `false` when a step failed (no buffer is left behind).
-    func paste(_ text: String, pane: String) async -> Bool
+    /// Pastes `text` (control characters but newline and tab removed) and presses Enter; see `PasteOutcome`.
+    func paste(_ text: String, pane: String) async -> PasteOutcome
     /// Presses keys by name, in order.
     func send(keys: [String], pane: String) async -> Bool
     /// The ID of the pane that runs the process `pid` or one of its first ancestors; `nil` when none does.
@@ -65,19 +84,17 @@ nonisolated struct TmuxChatTerminal: ChatTerminal {
         return lines
     }
 
-    func paste(_ text: String, pane: String) async -> Bool {
-        guard ChatTerminalCommands.isPaneID(pane), let enter = ChatTerminalCommands.keys(["Enter"], pane: pane) else { return false }
+    func paste(_ text: String, pane: String) async -> PasteOutcome {
+        guard ChatTerminalCommands.isPaneID(pane), let enter = ChatTerminalCommands.keys(["Enter"], pane: pane) else { return .failed }
+        let clean = ChatTerminalCommands.pasteable(text)
+        guard !clean.isEmpty else { return .empty }
         let name = ChatTerminalCommands.newBufferName()
-        guard await call(ChatTerminalCommands.load(name: name), input: Data(text.utf8))?.status == 0 else {
+        guard await call(ChatTerminalCommands.load(name: name), input: Data(clean.utf8))?.status == 0,
+              await call(ChatTerminalCommands.paste(name: name, pane: pane))?.status == 0 else {
             _ = await call(ChatTerminalCommands.deleteBuffer(name: name))
-            return false
+            return .failed
         }
-        guard await call(ChatTerminalCommands.paste(name: name, pane: pane))?.status == 0,
-              await call(enter)?.status == 0 else {
-            _ = await call(ChatTerminalCommands.deleteBuffer(name: name))
-            return false
-        }
-        return true
+        return await call(enter)?.status == 0 ? .sent : .pastedNotSubmitted
     }
 
     func send(keys: [String], pane: String) async -> Bool {

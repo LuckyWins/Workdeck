@@ -100,10 +100,15 @@ nonisolated enum WorkdeckTmux {
     /// `listPaneTargets`' lines; one that does not have its four fields, or whose pane ID is no `%` and digits, is dropped.
     static func paneTargets(fromList output: String) -> [TmuxPaneTarget] {
         output.split(whereSeparator: \.isNewline).compactMap { line in
+            // From the end, so a tab inside a session's name stays in the name (as `sessions(fromList:)` does).
             let fields = line.split(separator: "\t", omittingEmptySubsequences: false)
-            guard fields.count == 4, !fields[0].isEmpty, isPaneID(String(fields[2])) else { return nil }
-            return TmuxPaneTarget(sessionName: String(fields[0]), panePID: Int32(fields[1]), paneID: String(fields[2]),
-                                  inMode: fields[3] != "0")
+            guard fields.count >= 4 else { return nil }
+            let tail = fields.suffix(3)
+            let name = fields.dropLast(3).joined(separator: "\t")
+            let id = String(tail[tail.startIndex + 1])
+            guard !name.isEmpty, isPaneID(id) else { return nil }
+            return TmuxPaneTarget(sessionName: name, panePID: Int32(tail[tail.startIndex]), paneID: id,
+                                  inMode: tail[tail.startIndex + 2] != "0")
         }
     }
 
