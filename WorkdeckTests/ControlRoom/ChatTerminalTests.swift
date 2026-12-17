@@ -72,6 +72,20 @@ struct ChatTerminalPasteTests {
         #expect(ChatTerminalCommands.pasteable("\u{1B}\u{07}\u{7F}") == "")
     }
 
+    /// A tmux call waits on a semaphore for up to `TmuxSessions.callTimeout`: it must not hold a thread of the
+    /// cooperative pool (`WorkdeckTmuxController.offThePool`'s rule).
+    @Test func tmuxRunsOffTheCooperativePool() async {
+        let labels = Calls()
+        let terminal = TmuxChatTerminal(tmux: URL(filePath: "/x/tmux"), run: { _, _ in
+            labels.add([String(cString: __dispatch_queue_get_label(nil))])
+            return TmuxCallResult(status: 0, output: "")
+        })
+        _ = await terminal.capture(pane: "%1")
+        _ = await terminal.send(keys: ["1"], pane: "%1")
+        #expect(labels.all.count == 2)
+        #expect(labels.all.allSatisfy { !$0[0].contains("cooperative") }, "\(labels.all)")
+    }
+
     @Test func eachOutcomeIsTold() async {
         var calls = Calls()
         #expect(await terminal(failing: nil, calls).paste("hi", pane: "%1") == .sent)

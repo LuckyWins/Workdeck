@@ -76,10 +76,16 @@ nonisolated struct TmuxChatTerminal: ChatTerminal {
     var parentPID: @Sendable (Int32) -> Int32? = CodexProcess.parentPID
     var run: Run = { TmuxSessions.runProcess($0, input: $1) }
 
+    /// On a global queue: a call waits on a semaphore for up to `TmuxSessions.callTimeout`, which must hold neither the
+    /// main actor nor a thread of the cooperative pool (as `WorkdeckTmuxController.offThePool`).
     private func call(_ command: [String], input: Data? = nil) async -> TmuxCallResult? {
         let arguments = WorkdeckTmux.clientArguments(tmux, command, socketName: socketName)
         let run = run
-        return await Task.detached { run(arguments, input) }.value
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: run(arguments, input))
+            }
+        }
     }
 
     func capture(pane: String) async -> [String]? {
