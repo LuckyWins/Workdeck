@@ -96,6 +96,23 @@ import Foundation
         #expect(claude(claudePrompt(["❯" + nbsp], footer: ["  ⏵⏵ auto mode on· a tip"])) == .unknown)
     }
 
+    @Test func aNamedChatsBoxIsRecognized() {
+        // Once a chat is named, Claude Code draws its name in the box's top rule (seen on 2.1.352).
+        func named(_ top: String, _ box: [String], bottom: String? = nil) -> [String] {
+            history + ["\u{1B}[38;5;244m" + top + "\u{1B}[39m"] + box.map { "\u{1B}[39m" + $0 } + [bottom ?? rule()]
+                + claudeFooter + padding
+        }
+        let top = String(repeating: "─", count: 51) + " a chat ─"
+        #expect(claude(named(top, ["❯" + nbsp])) == .promptEmpty)
+        #expect(claude(named(top, ["❯" + nbsp + dim("Try \"fix the flaky test\"")])) == .promptEmpty)
+        #expect(claude(named(top, ["❯" + nbsp + "half a thought"])) == .promptWithDraft)
+        // Not the same width, a name glued to the dashes, no dashes after it, a name as the bottom rule.
+        #expect(claude(named(String(repeating: "─", count: 40) + " a chat ─", ["❯" + nbsp])) == .unknown)
+        #expect(claude(named(String(repeating: "─", count: 52) + "a chat ─", ["❯" + nbsp])) == .unknown)
+        #expect(claude(named(String(repeating: "─", count: 53) + " a chat", ["❯" + nbsp])) == .unknown)
+        #expect(claude(named(rule(), ["❯" + nbsp], bottom: top)) == .unknown)
+    }
+
     @Test func onlyTheVerifiedEmptyBoxIsEmpty() {
         // Dimmed text not right after the marker.
         #expect(claude(claudePrompt(["❯" + nbsp + " " + dim("Try \"fix the flaky test\"")])) == .unknown)

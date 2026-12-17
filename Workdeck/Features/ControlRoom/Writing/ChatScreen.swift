@@ -216,6 +216,20 @@ private nonisolated struct ScreenLine {
     /// The pane's width, for a rule drawn across it.
     var ruleWidth: Int? { characters.count >= 10 && characters.allSatisfy { $0 == "─" } ? characters.count : nil }
 
+    /// The prompt box's top: a rule, or (seen on Claude Code 2.1.352, once a chat is named) a rule with the chat's name
+    /// in it, `──── name ─`: dashes, the name between two spaces, dashes again. The name is not kept.
+    var boxTopWidth: Int? {
+        if let ruleWidth { return ruleWidth }
+        let lead = characters.prefix { $0 == "─" }.count
+        let trail = characters.reversed().prefix { $0 == "─" }.count
+        guard characters.count >= 10, lead > 0, trail > 0, lead + trail >= 10, lead + trail < characters.count else {
+            return nil
+        }
+        let name = characters[lead..<(characters.count - trail)]
+        guard name.count >= 3, name.first == " ", name.last == " ", name.contains(where: { $0 != " " }) else { return nil }
+        return characters.count
+    }
+
     /// The screen's lines without the blank ones tmux pads it with at the bottom. Attributes carry from one line to
     /// the next, as tmux writes them.
     static func parse(_ raw: [String]) -> [ScreenLine] {
@@ -332,8 +346,8 @@ private nonisolated enum ClaudeScreen {
 
     private static func prompt(_ lines: [ScreenLine]) -> ChatScreen {
         guard let bottom = lines.lastIndex(where: { $0.ruleWidth != nil }), lines.count - bottom - 1 <= maxStatusLines,
-              let top = lines[..<bottom].lastIndex(where: { $0.ruleWidth != nil }), bottom - top >= 2,
-              lines[top].ruleWidth == lines[bottom].ruleWidth else { return .unknown }
+              let top = lines[..<bottom].lastIndex(where: { $0.boxTopWidth != nil }), bottom - top >= 2,
+              lines[top].boxTopWidth == lines[bottom].ruleWidth else { return .unknown }
         let box = lines[(top + 1)..<bottom]
         guard let first = box.first, isPromptLine(first),
               box.dropFirst().allSatisfy({ $0.isBlank || $0.text.hasPrefix("  ") }) else { return .unknown }
@@ -401,8 +415,8 @@ private nonisolated enum ClaudeScreen {
     /// Unlike `prompt`, any marker and any lines under it: a box in bash mode, a list Claude Code shows under it.
     static func boxLines(_ lines: [ScreenLine]) -> Range<Int>? {
         guard let bottom = lines.lastIndex(where: { $0.ruleWidth != nil }),
-              let top = lines[..<bottom].lastIndex(where: { $0.ruleWidth != nil }), bottom - top >= 2,
-              lines[top].ruleWidth == lines[bottom].ruleWidth else { return nil }
+              let top = lines[..<bottom].lastIndex(where: { $0.boxTopWidth != nil }), bottom - top >= 2,
+              lines[top].boxTopWidth == lines[bottom].ruleWidth else { return nil }
         return (top + 1)..<bottom
     }
 
