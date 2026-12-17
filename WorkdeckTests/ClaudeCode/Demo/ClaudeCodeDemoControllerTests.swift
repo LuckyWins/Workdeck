@@ -55,7 +55,7 @@ struct ClaudeCodeDemoControllerTests {
         }
         #expect(shown.accounts.map(\.name) == ["main", "personal", "codex"])
         #expect(shown.accounts.map(\.plan) == ["Max 5x", "Pro", "Pro Lite"])
-        #expect(Set(shown.sessions.rows.map(\.projectName)) == ["orbit-app", "api-server", "docs-site"])
+        #expect(Set(shown.sessions.rows.map(\.projectName)) == ["orbit-app", "docs-site"])
         #expect(shown.showsAgentMarks)
         #expect(shown.sessions.rows.first?.agents.map(\.type) == ["Explore"])
     }
@@ -68,7 +68,7 @@ struct ClaudeCodeDemoControllerTests {
         controller.demoTick(elapsed: 0, previous: nil)
         #expect(presenter.expansions == [.seconds(6)])
         controller.demoTick(elapsed: 20, previous: 19)
-        #expect(presenter.alerts == [.sessionNeedsYou(project: "api-server")])
+        #expect(presenter.alerts == [.sessionNeedsYou(project: "orbit-app", sessionID: ClaudeCodeDemoScript.apiID, title: "Moon tests")])
         controller.demoDidStop()
         #expect(presenter.expansions.count == 1)
     }

@@ -10,6 +10,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - With Run Terminal chats in tmux on (Settings), chats and quick-note hand-offs Workdeck opens in Terminal keep running when the window closes; the notch and the Chats window attach to them. Without tmux they open a plain Terminal window as before.
 
 ### Improved
+- The notch names each chat and groups chats by project; session alerts say which chat finished or needs you.
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.
 - The notch stays empty while no Claude Code or Codex session is open, whatever your limits. The new default "With sessions" replaces "When active"; choose "Always" in Settings → Notch to keep the limit ring on screen.
 - The expanded notch opens on the tab you last clicked. On Notes, hovering shows your open notes without taking the keyboard from your app; click in the panel to type.

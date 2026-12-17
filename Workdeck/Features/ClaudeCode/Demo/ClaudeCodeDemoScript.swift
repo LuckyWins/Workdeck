@@ -30,8 +30,14 @@ nonisolated enum ClaudeCodeDemoScript {
     static let expandedSeconds: TimeInterval = 6
     static let personal = "personal"
     static let orbitID = "demo-orbit-app"
-    static let apiID = "demo-api-server"
+    static let apiID = "demo-orbit-moons"
     static let orbitWorked: TimeInterval = 14 * 60
+    /// The chats' made-up names, by session ID. The two Claude chats share orbit-app, so the notch's project grouping
+    /// shows; the Codex chat has none (`new chat`).
+    static let titles: [String: String] = [
+        orbitID: "Fix orbit drawing glitches",
+        apiID: "Moon tests",
+    ]
 
     private static let orbitFinishesAt: TimeInterval = 42
     private static let fiveHourResetsIn: TimeInterval = 3 * 3600 + 10 * 60
@@ -53,11 +59,11 @@ nonisolated enum ClaudeCodeDemoScript {
     ]
 
     private static let apiSteps = [
-        Step(action: "Read routes.ts"),
-        Step(action: "Edit routes.ts", lines: LineCounts(added: 18, removed: 4)),
-        Step(action: "Run the API tests"),
-        Step(action: "Read auth.ts"),
-        Step(action: "Edit auth.ts", lines: LineCounts(added: 6, removed: 6)),
+        Step(action: "Read Moon.swift"),
+        Step(action: "Edit Moon.swift", lines: LineCounts(added: 18, removed: 4)),
+        Step(action: "Run the tests"),
+        Step(action: "Read MoonPhase.swift"),
+        Step(action: "Edit MoonPhaseTests.swift", lines: LineCounts(added: 6, removed: 6)),
         Step(action: "Lint the project"),
     ]
 
@@ -152,9 +158,9 @@ nonisolated enum ClaudeCodeDemoScript {
         let window = UsageWindow(kind: .fiveHour, usedPercent: Double(threshold), resetsAt: demoStart.addingTimeInterval(fiveHourResetsIn))
         let timeline: [(at: TimeInterval, event: ClaudeCodeDemoEvent)] = [
             (0, .expand(expandedSeconds)),
-            (20, .alert(.sessionNeedsYou(project: "api-server"))),
+            (20, .alert(.sessionNeedsYou(project: "orbit-app", sessionID: apiID, title: titles[apiID]))),
             (30, .alert(.threshold(window, threshold: threshold))),
-            (orbitFinishesAt, .alert(.sessionFinished(project: "orbit-app", worked: orbitWorked))),
+            (orbitFinishesAt, .alert(.sessionFinished(project: "orbit-app", worked: orbitWorked, sessionID: orbitID, title: titles[orbitID]))),
         ]
         let from = previous ?? -1
         return timeline.filter { $0.at > from && $0.at <= elapsed }.map(\.event)
@@ -194,7 +200,7 @@ nonisolated enum ClaudeCodeDemoScript {
         let since: TimeInterval = elapsed < 20 ? 10 : (isWaiting ? 20 : 26)
         var session = ClaudeSession(
             id: apiID,
-            cwd: "/Users/demo/Projects/api-server",
+            cwd: "/Users/demo/Projects/orbit-app",
             status: isWaiting ? .waiting : .working,
             since: demoStart.addingTimeInterval(since),
             lastEventAt: now

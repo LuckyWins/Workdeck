@@ -199,9 +199,9 @@ struct ScreenshotTests {
         return bytes
     }
 
-    /// `limit` is before `oxipng`, which takes about half off: the notch's own animations stay under 5 MB; the tour's
+    /// `limit` is before `oxipng`, which takes about half off: the notch's own animations stay under 5.5 MB (the notch's chat groups made its rows taller); the tour's
     /// window scenes may reach 8 MB, about 4 MB on the page (landing tour animations spec §4.4).
-    private func expectAnimation(_ url: URL, canvas: CGSize, limit: Int = 5_000_000) throws {
+    private func expectAnimation(_ url: URL, canvas: CGSize, limit: Int = 5_500_000) throws {
         let source = try #require(CGImageSourceCreateWithURL(url as CFURL, nil))
         #expect(CGImageSourceGetCount(source) > 1)
         let png = (CGImageSourceCopyProperties(source, nil) as? [CFString: Any])?[kCGImagePropertyPNGDictionary] as? [CFString: Any]

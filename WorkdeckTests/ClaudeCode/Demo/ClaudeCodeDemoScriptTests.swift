@@ -91,9 +91,9 @@ struct ClaudeCodeDemoScriptTests {
             ClaudeCodeDemoScript.events(after: previous, upTo: elapsed, now: fixedNow, thresholds: thresholds)
         }
         #expect(events(nil, 0) == [.expand(6)])
-        #expect(events(19, 20) == [.alert(.sessionNeedsYou(project: "api-server"))])
+        #expect(events(19, 20) == [.alert(.sessionNeedsYou(project: "orbit-app", sessionID: ClaudeCodeDemoScript.apiID, title: "Moon tests"))])
         #expect(events(20, 21).isEmpty)
-        #expect(events(41.5, 42.5) == [.alert(.sessionFinished(project: "orbit-app", worked: 14 * 60))])
+        #expect(events(41.5, 42.5) == [.alert(.sessionFinished(project: "orbit-app", worked: 14 * 60, sessionID: ClaudeCodeDemoScript.orbitID, title: "Fix orbit drawing glitches"))])
         #expect(events(33, 33).isEmpty)
     }
 
@@ -111,6 +111,16 @@ struct ClaudeCodeDemoScriptTests {
     @Test func framesAreDeterministic() {
         #expect(frame(33) == frame(33))
         #expect(RecapDemoScript.days(now: fixedNow, calendar: calendar) == RecapDemoScript.days(now: fixedNow, calendar: calendar))
+    }
+
+    @Test func theDemoNamesItsChats() {
+        let sessions = frame(20).sessions
+        #expect(sessions.count == 3)
+        let titles = ClaudeCodeDemoScript.titles
+        let claude = sessions.filter { $0.agent == .claudeCode }
+        #expect(claude.allSatisfy { titles[$0.id] != nil })
+        #expect(Dictionary(grouping: claude, by: \.projectName).values.contains { $0.count == 2 })
+        #expect(sessions.filter { $0.agent == .codex }.allSatisfy { titles[$0.id] == nil })
     }
 
     @Test func aCodexSessionWorksFromTwelveToFortyEight() {

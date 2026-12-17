@@ -210,7 +210,8 @@ final class ClaudeCodeController {
             // The notch's mode keeps timing real sessions, so its linger is right after the real ones.
             activeCount: sessions.viewState.activeCount,
             openCount: sessions.openSessionCount,
-            isDemo: true
+            isDemo: true,
+            sessionTitles: ClaudeCodeDemoScript.titles
         )
     }
 
