@@ -1138,6 +1138,17 @@ struct EffectRunnerTests {
         }
         await perform(.setAccountPower("work", false), &state)
         #expect(state.settingsNote == SettingsNote(row: .account("work"), text: refusal))
+        // The note is drawn where the view is: `/settings` (the model leaves the actions before it asks).
+        state.stack = [.home, .settings]
+        let drawn = InteractiveModel.lines(state, width: 80, height: 40, now: fixedNow).map(\.plainText)
+        #expect(drawn.contains { $0.contains(refusal) })
+
+        // An app that cannot be reached: its reason is what `/settings` says.
+        link.ensured = .failure(.appDidNotStart)
+        await perform(.setAccountPower("work", true), &state)
+        let reason = "Workdeck didn't start on this Mac. Start it there, then try again."
+        #expect(state.data.settings == .unreachable(reason))
+        #expect(InteractiveModel.lines(state, width: 80, height: 40, now: fixedNow).map(\.plainText).contains { $0.contains(reason) })
     }
 
     /// Remove asks the app. A line it could not delete from `~/.zshrc` is the window's text and the line under

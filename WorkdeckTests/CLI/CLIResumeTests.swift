@@ -528,8 +528,18 @@ struct CLIResumeTests {
         let result = await resume("c1", as: "work")
         #expect(result == CLIResult(out: "", err: "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n", code: 1))
         #expect(launcher.launched.isEmpty)
-        // The name is matched without case, and a name with control characters never reaches the line.
+        // The name is matched without case.
         #expect(await resume("c1", as: "WORK").err == "work is turned off. Turn it on in Workdeck's Settings or workdeck /settings.\n")
+    }
+
+    /// An explicit account that is on is how a chat that only accounts off hold is continued; without it, it fails.
+    @Test func resumeAsAnAccountOnContinuesAChatOnlyInAnAccountOff() async throws {
+        try writeTranscript("c2", in: work)
+        try turnOffWork()
+        #expect(await resume("c2").code == 1)
+        let result = await resume("c2", as: "main")
+        #expect(result.code == 0)
+        #expect(launcher.launched.count == 1)
     }
 
     @Test func newAsAnAccountOffFails() async throws {

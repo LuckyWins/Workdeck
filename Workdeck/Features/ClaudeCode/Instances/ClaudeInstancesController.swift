@@ -58,7 +58,7 @@ final class ClaudeInstancesController {
     }
 
     private func syncOff() {
-        offNames = Set(store.instances.filter { !store.isOn($0.name) }.map(\.name))
+        offNames = store.offNames
     }
 
     /// `~/.zshrc`, where the aliases go.

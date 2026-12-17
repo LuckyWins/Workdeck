@@ -22,6 +22,7 @@ enum CLIResume {
         // it again would write to it from one more place. Matched by the pane's process, not the name, which `/clear`
         // leaves on another conversation. Asked before the chats are read, so a new chat that has no transcript yet is
         // found too; tmux is listed only when a live session has the ID.
+        // (A live session of an account that is off is still attached to: live sessions still show.)
         if let tmux, live.contains(where: { $0.id == id && $0.pid != nil }), let listed = tmux.sessions(),
            let name = WorkdeckTmux.sessionName(runningChat: id, live: live, parent: environment.parentPID, in: listed) {
             return finished(tmux.attach(name: name))
@@ -30,7 +31,9 @@ enum CLIResume {
         let chats = await ChatIndex().scan(instances, links: links.links)
         guard let chat = chats.first(where: { $0.id == id }) else { return refusal("No chat with ID \"\(id)\".") }
         let data = accounts(instances, store: store, environment: environment)
-        // A chat that only accounts that are off hold is not one the Chats window lists: named by its owner.
+        // A chat that only accounts that are off hold is not one the Chats window lists: without `--as` it fails, named by
+        // its owner. With `--as` an account that is on it continues there: that is how such a chat is continued, now that
+        // the Chats window no longer lists it.
         if account == nil, !ChatAccounts.isListed(owner: chat.owner, linkedInto: chat.linkedInto, enabled: data.enabledInstances) {
             return .turnedOff(chat.owner)
         }

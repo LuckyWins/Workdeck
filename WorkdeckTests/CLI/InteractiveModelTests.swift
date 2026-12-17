@@ -258,6 +258,18 @@ struct InteractiveModelTests {
         #expect(state.stack.last == .accountPicker(AccountPicker(purpose: .continueChat(F.chats[1]), choices: ["main"])))
     }
 
+    @Test func aChatsFilterByAnAccountTurnedOffIsDropped() {
+        var state = F.state()
+        state.chatsAccount = "work"
+        var data = F.data()
+        data.off = ["work"]
+        InteractiveModel.replaceData(data, &state)
+        #expect(state.chatsAccount == nil)
+        state.chatsAccount = "main"
+        InteractiveModel.replaceData(data, &state)
+        #expect(state.chatsAccount == "main")
+    }
+
     @Test func tabOpensTheAccountPickerAndADigitChooses() {
         var state = F.state()
         press(.down, in: &state)

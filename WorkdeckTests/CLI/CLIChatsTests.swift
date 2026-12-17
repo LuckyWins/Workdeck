@@ -148,6 +148,24 @@ struct CLIChatsTests {
     }
 
     @MainActor
+    @Test func chatsKeepAChatOwnedByAnAccountOffAndLinkedIntoOneOn() async throws {
+        var environment = CLIEnvironment.test()
+        environment.isTerminal = false
+        environment.appDefaults.set(["work"], forKey: ClaudeInstanceStore.key)
+        let owner = environment.home.appending(path: ".claude/projects/-p-A")
+        let linked = environment.home.appending(path: ".claude-work/projects/-p-A")
+        for folder in [owner, linked] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let url = owner.appending(path: "shared.jsonl")
+        try (#"{"type":"user","cwd":"/p/A"}"# + "\n").write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.modificationDate: fixedNow], ofItemAtPath: url.path)
+        try FileManager.default.linkItem(at: url, to: linked.appending(path: "shared.jsonl"))
+        try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).setOn("main", false)
+        let result = await CLIChats.run(all: false, account: nil, environment: environment)
+        #expect(result.out.components(separatedBy: "shared").count == 2)
+        #expect(result.out.contains("main+work"))
+    }
+
+    @MainActor
     @Test func chatsOfAnAccountOffFailWithItsName() async throws {
         let environment = try environmentWithAChatInEachAccount()
         try ClaudeInstanceStore(defaults: environment.appDefaults, home: environment.home).setOn("work", false)

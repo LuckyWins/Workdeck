@@ -42,6 +42,12 @@ final class ClaudeInstanceStore {
         return instances.filter { !off.contains($0.name) }
     }
 
+    /// The names of the accounts that are off: the stored names that are accounts in the list, `main` kept on when
+    /// every account would be off.
+    var offNames: Set<String> {
+        effectiveOff
+    }
+
     func isOn(_ name: String) -> Bool {
         !effectiveOff.contains(name)
     }

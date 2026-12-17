@@ -12,9 +12,7 @@ enum CLIChats {
         // Every account is scanned (a chat linked from one that is off may be in one that is on); the list is what the
         // Chats window lists.
         let enabled = store.enabledInstances
-        let scanned = await ChatIndex().scan(instances, links: links).filter {
-            ChatAccounts.isListed(owner: $0.owner, linkedInto: $0.linkedInto, enabled: enabled)
-        }
+        let scanned = ChatAccounts.listed(await ChatIndex().scan(instances, links: links), enabled: enabled)
         let now = environment.now()
         let chats = filtered(scanned, all: all, account: account.map(CLIResult.accountName), now: now)
         guard !chats.isEmpty else {

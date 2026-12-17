@@ -99,8 +99,8 @@ struct AccountScreensTests {
         #expect(AccountScreens.actions(for: "dev", report: power(dev: false)).map(\.label) == ["Turn on", "Remove…"])
         var off = actions("dev", report: power(dev: true))
         #expect(press(.enter, in: &off) == [.setAccountPower("dev", false)])
-        // The actions stay, so the answer flips the label in place.
-        #expect(off.screen == .accountActions("dev"))
+        // Back on `/settings`, where the answer, a refusal or an unreachable app shows.
+        #expect(off.screen == .settings)
         var on = actions("dev", report: power(dev: false))
         #expect(press(.enter, in: &on) == [.setAccountPower("dev", true)])
     }

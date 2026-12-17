@@ -15,7 +15,7 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var chats: [ChatSummary] = []
     /// Both agents' live sessions in the notch's order.
     var sessions: [ClaudeSession] = []
-    /// One block per instance, then Codex's (`CLILimits.blocks`).
+    /// One block per account that is on, then Codex's (`CLILimits.blocks`).
     var limits: [CLILimitsBlock] = []
     /// Project directory name → instance name (`ChatDefaultAccounts`), read only.
     var defaultAccounts: [String: String] = [:]
@@ -54,7 +54,7 @@ nonisolated struct InteractiveData: Equatable, Sendable {
 
     /// The names of the accounts of `store` that are off.
     @MainActor static func off(in store: ClaudeInstanceStore) -> Set<String> {
-        Set(store.instances.filter { !store.isOn($0.name) }.map(\.name))
+        store.offNames
     }
 
     /// The project's Default Account while it names an account that is on (one that is off counts as unset, so the first

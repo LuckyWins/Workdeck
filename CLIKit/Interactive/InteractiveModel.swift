@@ -114,6 +114,10 @@ nonisolated enum InteractiveModel {
     static func replaceData(_ data: InteractiveData, _ state: inout InteractiveState) {
         let key = selectedKey(state)
         state.data = data
+        // The Chats filter by an account that was turned off (or removed) meanwhile is no filter.
+        if let account = state.chatsAccount, !data.enabledInstances.contains(where: { $0.name == account }) {
+            state.chatsAccount = nil
+        }
         select(key, fallback: state.selection, &state)
     }
 
@@ -516,8 +520,8 @@ nonisolated enum InteractiveModel {
         return []
     }
 
-    /// An account's actions: Sign In goes back to `/settings` and runs `claude` for it, Turn off and Turn on stay here
-    /// and ask the app, Remove… asks first.
+    /// An account's actions: Sign In goes back to `/settings` and runs `claude` for it, Turn off and Turn on go back to
+    /// `/settings` and ask the app, Remove… asks first.
     private static func handleAccountActions(_ key: TerminalKey, _ name: String,
                                              _ state: inout InteractiveState) -> [InteractiveEffect] {
         let actions = AccountScreens.actions(for: name, report: state.data.settings?.report)
@@ -536,9 +540,12 @@ nonisolated enum InteractiveModel {
             case .turnOff:
                 // The last account on stays on: the note under the action says why, and nothing is sent.
                 guard !AccountScreens.isLastOn(name, report: state.data.settings?.report) else { break }
+                // Back on `/settings`, where the app's answer, a refusal or an unreachable app shows.
+                pop(&state)
                 state.settingsNote = nil
                 return [.setAccountPower(name, false)]
             case .turnOn:
+                pop(&state)
                 state.settingsNote = nil
                 return [.setAccountPower(name, true)]
             case .remove:

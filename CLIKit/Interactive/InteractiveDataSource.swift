@@ -51,9 +51,7 @@ struct InteractiveDataSource {
         let links = ChatLinkStore(defaults: environment.appDefaults).links
         // Every account is scanned; the list is what the Chats window lists (a chat linked into an account that is on
         // stays).
-        let scanned = await index.scan(instances, links: links).filter {
-            ChatAccounts.isListed(owner: $0.owner, linkedInto: $0.linkedInto, enabled: enabled)
-        }
+        let scanned = ChatAccounts.listed(await index.scan(instances, links: links), enabled: enabled)
         return Chats(
             instances: instances,
             off: InteractiveData.off(in: store),
