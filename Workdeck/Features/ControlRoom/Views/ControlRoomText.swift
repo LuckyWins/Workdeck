@@ -75,11 +75,21 @@ nonisolated enum ControlRoomText {
 
     /// Whom a message to `@all` went to, after `you → `: "@all · 4 chats", the chats it was tried in.
     static func sentToAll(_ count: Int) -> String {
-        "@all · " + (count == 1 ? "1 chat" : "\(count) chats")
+        "@all · " + chatCount(count)
     }
 
-    /// A chat as a sent message names it, as the picker and its chips do: its title on one line, else `new chat`.
-    static func sentChatName(_ title: String?) -> String {
+    /// The same for VoiceOver: "all 4 chats".
+    static func sentToAllSpoken(_ count: Int) -> String {
+        "all " + chatCount(count)
+    }
+
+    /// "1 chat", "4 chats".
+    static func chatCount(_ count: Int) -> String {
+        count == 1 ? "1 chat" : "\(count) chats"
+    }
+
+    /// A chat as the field's picker, its chips and the sent bubbles name it: its title on one line, else `new chat`.
+    static func chatName(_ title: String?) -> String {
         let name = title.map(oneLine) ?? ""
         return name.isEmpty ? pickerNewChat : name
     }
@@ -87,7 +97,7 @@ nonisolated enum ControlRoomText {
     /// `@all`'s note in the picker (0K, C33): the chats it will be tried in, and apart those in Workdeck's tmux that
     /// wait for you: "3 chats · 1 waits for you"; "3 chats" when none waits.
     static func composerAllReach(_ count: Int, waiting: Int) -> String {
-        let chats = count == 1 ? "1 chat" : "\(count) chats"
+        let chats = chatCount(count)
         guard waiting > 0 else { return chats }
         return "\(chats) · \(waiting) \(waiting == 1 ? "waits" : "wait") for you"
     }

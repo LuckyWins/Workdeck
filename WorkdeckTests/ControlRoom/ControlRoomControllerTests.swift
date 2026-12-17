@@ -2017,9 +2017,13 @@ struct ControlRoomControllerTests {
         let id = controller.sendMessage("Ship it", to: ["a", "b"], address: .all(count: 2), feed: .everyone)
         // In the feed at once, as one bubble.
         #expect(sentItems(controller.items).map(\.id) == [id])
+        let rebuilds = controller.itemRebuilds
         await controller.settle()
         #expect(terminal.pastes == ["Ship it", "Ship it"])
+        // Each chat's result fills the bubble in place: the feed is not built again for it.
         #expect(sentItems(controller.items).first?.result == SendResult(sent: ["a", "b"]))
+        #expect(sentItems(controller.items).first?.isDone == true)
+        #expect(controller.itemRebuilds == rebuilds)
         // Each chat records a prompt: a's is the message; in b something else was typed right after.
         await source.scriptPrompt("Ship it\n", at: fixedNow.addingTimeInterval(3602))
         await source.scriptPrompt("Something else", at: fixedNow.addingTimeInterval(3603))
@@ -2081,6 +2085,55 @@ struct ControlRoomControllerTests {
         await controller.settle()
         #expect(controller.sentMessages.isEmpty)
         #expect(sentItems(controller.items).isEmpty)
+        #expect(controller.sentFold(in: controller.items) == SentFold.Hidden())
+    }
+
+    @Test func aMessageSentWithNeedsYouOnShowsThere() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", last: 10), session("w", last: 20, status: .waiting)], terminal: terminal)
+        // "Needs you" on: the field still writes, and what it sent shows with its Not sent: line.
+        controller.filter.needsYouOnly = true
+        let id = controller.sendMessage("Ship it", to: ["w", "a"], address: .all(count: 1), feed: .everyone)
+        #expect(sentItems(controller.items).map(\.id) == [id])
+        await controller.settle()
+        #expect(sentItems(controller.items).first?.result == SendResult(sent: ["a"], notSent: [("w", .waitingForYou)]))
+        #expect(terminal.pastes == ["Ship it"])
+
+        // The words after No… typed in the waiting chat's feed with "Needs you" on, which fail: listed there.
+        controller.filter.chat = "w"
+        terminal.setPasteOutcome(.failed, pane: "%1")
+        controller.composeInstead(sessionID: "w")
+        controller.composer.edit("Skip it", caret: 7, in: .chat("w"))
+        controller.submitComposer()
+        await controller.settle()
+        #expect(sentItems(controller.items).map(\.to) == [.chat])
+        #expect(sentItems(controller.items).first?.result == SendResult(sent: [], notSent: [("w", .couldNotBeReached)]))
+    }
+
+    @Test func aYouTheReaderNeverFindsShowsOnceGivenUp() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", last: 10, status: .working)], terminal: terminal)
+        controller.sendMessage("Ship it", to: ["a"], address: .all(count: 1), feed: .everyone)
+        await controller.settle()
+        // Its prompt is never found: not on the first read, its retry, nor as its chat moves on.
+        clock.now = fixedNow.addingTimeInterval(3602)
+        controller.receive([event(.userPromptSubmit, 3602, session: "a")], from: .claudeCode)
+        await controller.settle()
+        let typed = promptKey("a", 3602)
+        #expect(controller.prompt(for: typed) == nil)
+        // Awaited: the bubble stands for it, until a minute after its own time.
+        #expect(controller.sentFold(in: controller.items) == SentFold.Hidden(prompts: [typed], relooksAt: typed.at.addingTimeInterval(60)))
+        clock.now = typed.at.addingTimeInterval(60)
+        #expect(controller.sentFold(in: controller.items) == SentFold.Hidden())
+        // Sooner once the reader gives up on it: its awaited reads spent as the chat's main agent moves.
+        for step in 0..<ControlRoomReader.awaitedReads {
+            let at = 3603 + TimeInterval(step)
+            clock.now = fixedNow.addingTimeInterval(at)
+            #expect(controller.sentFold(in: controller.items).prompts == [typed])
+            controller.receive([event(.preToolUse, at, session: "a") { $0.toolUseID = "s\(step)" }], from: .claudeCode)
+            await controller.settle()
+        }
+        #expect(clock.now.timeIntervalSince(typed.at) < 60)
         #expect(controller.sentFold(in: controller.items) == SentFold.Hidden())
     }
 }

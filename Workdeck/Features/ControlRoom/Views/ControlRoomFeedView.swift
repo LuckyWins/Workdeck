@@ -368,6 +368,9 @@ struct ControlRoomFeedView: View {
     /// The header's height over the scroll view's top (its top content inset).
     @State private var topInset: CGFloat = 0
     @State private var arrivals = ControlRoomFeedArrivals()
+    /// Moves when a prompt not read yet stops standing for a sent bubble (`SentFold.Hidden.relooksAt`): the feed looks
+    /// again, and its "You" shows.
+    @State private var foldLook = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -415,6 +418,7 @@ struct ControlRoomFeedView: View {
 
     private func feed(chats: [String: ControlRoomChat]) -> some View {
         let showsChat = controller.filter.chat == nil
+        _ = foldLook
         let hidden = controller.sentFold(in: controller.items)
         let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil },
                                          isNotYours: controller.isNotYours, hidden: hidden)
@@ -487,6 +491,13 @@ struct ControlRoomFeedView: View {
             let scroll = scrollStorage()
             scroll.follow.userScrolling(phase == .tracking || phase == .interacting || phase == .decelerating)
             publish(scroll)
+        }
+        // Once each look: a wake a moment early looks again rather than waiting for nothing.
+        .task(id: FoldLook(at: hidden.relooksAt, look: foldLook)) {
+            guard let at = hidden.relooksAt else { return }
+            try? await Task.sleep(for: .seconds(max(0, at.timeIntervalSince(controller.now()))))
+            guard !Task.isCancelled else { return }
+            foldLook += 1
         }
         // At the top, the day before; another once the top left the view and came back (or for an empty day, or a
         // feed that fits in view).
@@ -580,6 +591,11 @@ struct ControlRoomFeedView: View {
     private static let edgeSlack: CGFloat = 24
     /// Between the feed's rows and the window's edges.
     static let horizontalPadding: CGFloat = 20
+
+    private struct FoldLook: Equatable {
+        var at: Date?
+        var look: Int
+    }
 
     private struct EarlierDays: Equatable {
         var atTop: Bool

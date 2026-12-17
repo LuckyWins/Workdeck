@@ -58,8 +58,12 @@ nonisolated enum FeedBuilder {
         }
         if filter.needsYouOnly {
             kept = kept.filter {
-                if case .needsYou(_, _, _, _, false) = $0.item { return true }
-                return false
+                switch $0.item {
+                case .needsYou(_, _, _, _, false): true
+                // The field writes from this view too ("instead" answers among them): what it sent shows here.
+                case .sent: true
+                default: false
+                }
             }
         }
         var result: [FeedItem] = []

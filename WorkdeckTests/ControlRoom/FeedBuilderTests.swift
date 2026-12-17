@@ -584,8 +584,10 @@ struct FeedBuilderTests {
         #expect(build(FeedFilter(chat: "s1", needsYouOnly: false), [own]).contains(.sent(own)))
         #expect(!build(everyone, [own]).contains(.sent(own)))
         #expect(!build(FeedFilter(chat: "s2", needsYouOnly: false), [own]).contains(.sent(own)))
-        // "Needs you" lists what waits only.
-        #expect(!build(FeedFilter(chat: nil, needsYouOnly: true), [message]).contains(.sent(message)))
+        // "Needs you" lists what waits, and what the field sent from that view: it writes from there too.
+        #expect(build(FeedFilter(chat: nil, needsYouOnly: true), [message]) == [.sent(message)])
+        #expect(build(FeedFilter(chat: "s1", needsYouOnly: true), [own]) == [.sent(own)])
+        #expect(build(FeedFilter(chat: nil, needsYouOnly: true), [own]).isEmpty)
         // The item carries no text in its description or its mirror.
         #expect(!String(describing: all).contains("Commit"))
         var dumped = ""
@@ -598,22 +600,22 @@ struct FeedBuilderTests {
         let items: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(3)), .you(other, at: fixedNow.addingTimeInterval(120))]
         // The same text, give or take the line break a transcript keeps, within two minutes, in the chats it went to.
         let prompts = [youKey("s1", 3): "Commit what you have\n", youKey("s2", 120): "  Commit what you have"]
-        let hidden = SentFold.hidden(items) { prompts[$0] }
+        let hidden = SentFold.hidden(items, now: fixedNow) { prompts[$0] }
         #expect(hidden.prompts == [youKey("s1", 3), youKey("s2", 120)])
         #expect(hidden.sent.isEmpty && hidden.replacing.isEmpty)
         #expect(rows(items, hidden) == [.item(.sent(message))])
         // A prompt not read yet is the message's until read: it does not show and then go again.
-        #expect(SentFold.hidden(items) { _ in nil }.prompts == [youKey("s1", 3), youKey("s2", 120)])
+        #expect(SentFold.hidden(items, now: fixedNow) { _ in nil }.prompts == [youKey("s1", 3), youKey("s2", 120)])
         // A chat not reported yet counts as reached: its prompt may come before its report.
         var pending = message
         pending.result = SendResult(sent: ["s1"])
         pending.isDone = false
-        #expect(SentFold.hidden([.sent(pending)] + items.dropFirst()) { prompts[$0] }.prompts == [youKey("s1", 3), youKey("s2", 120)])
+        #expect(SentFold.hidden([.sent(pending)] + items.dropFirst(), now: fixedNow) { prompts[$0] }.prompts == [youKey("s1", 3), youKey("s2", 120)])
         // The same text sent twice: each message folds one prompt per chat, so a third one still shows.
         let again = sent(2, "Commit what you have", to: .all(count: 1), chats: ["s1"], at: 60)
         let twice: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(3)), .sent(again),
                                  .you(chat, at: fixedNow.addingTimeInterval(61)), .you(chat, at: fixedNow.addingTimeInterval(62))]
-        let folded = SentFold.hidden(twice) { _ in "Commit what you have" }
+        let folded = SentFold.hidden(twice, now: fixedNow) { _ in "Commit what you have" }
         #expect(folded.prompts == [youKey("s1", 3), youKey("s1", 61)])
         #expect(rows(twice, folded) == [.item(.sent(message)), .item(.sent(again)), .item(.you(chat, at: fixedNow.addingTimeInterval(62)))])
     }
@@ -634,38 +636,78 @@ struct FeedBuilderTests {
             // Past two minutes.
             youKey("s1", 121): "Commit what you have",
         ]
-        let hidden = SentFold.hidden(items) { prompts[$0] }
+        let hidden = SentFold.hidden(items, now: fixedNow) { prompts[$0] }
         #expect(hidden == SentFold.Hidden())
         #expect(rows(items, hidden) == items.map { .item($0) })
         // A turn that is not the user's never stands for the message.
         let theirs: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(2))]
-        #expect(SentFold.hidden(theirs, prompt: { _ in nil }, isNotYours: { $0 == youKey("s1", 2) }) == SentFold.Hidden())
+        #expect(SentFold.hidden(theirs, now: fixedNow, prompt: { _ in nil }, isNotYours: { $0 == youKey("s1", 2) }) == SentFold.Hidden())
     }
 
     @Test func aChatsOwnFeedShowsItsYou() {
         let message = sent(1, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 0)
         let you = FeedItem.you(chat, at: fixedNow.addingTimeInterval(4))
         // Just sent: the bubble.
-        #expect(rows([.sent(message)], SentFold.hidden([.sent(message)]) { _ in nil }, everyone: false) == [.item(.sent(message))])
+        #expect(rows([.sent(message)], SentFold.hidden([.sent(message)], now: fixedNow) { _ in nil }, everyone: false) == [.item(.sent(message))])
         // Its "You" came and is not read yet: the bubble stands for it, so it does not show twice.
         let items: [FeedItem] = [.sent(message), you]
-        #expect(rows(items, SentFold.hidden(items) { _ in nil }, everyone: false) == [.item(.sent(message))])
+        #expect(rows(items, SentFold.hidden(items, now: fixedNow) { _ in nil }, everyone: false) == [.item(.sent(message))])
         // Read with the same text: the "You" takes the bubble's place, without rising in as a new row.
-        let read = SentFold.hidden(items) { $0 == self.youKey("s1", 4) ? "Ship it" : nil }
+        let read = SentFold.hidden(items, now: fixedNow) { $0 == self.youKey("s1", 4) ? "Ship it" : nil }
         #expect(read.sent == [1] && read.replacing == [youKey("s1", 4)] && read.prompts.isEmpty)
         #expect(rows(items, read, everyone: false) == [.item(you)])
         // Another text: both show.
-        #expect(rows(items, SentFold.hidden(items) { _ in "Something else" }, everyone: false) == items.map { .item($0) })
+        #expect(rows(items, SentFold.hidden(items, now: fixedNow) { _ in "Something else" }, everyone: false) == items.map { .item($0) })
         // A bubble whose chat is on its Not sent: line stays.
         let skipped = sent(2, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 0, notSent: [("s1", .somethingTyped)])
         let kept: [FeedItem] = [.sent(skipped), you]
-        #expect(rows(kept, SentFold.hidden(kept) { _ in "Ship it" }, everyone: false) == kept.map { .item($0) })
+        #expect(rows(kept, SentFold.hidden(kept, now: fixedNow) { _ in "Ship it" }, everyone: false) == kept.map { .item($0) })
         // Sent from the chat's own feed, it is no bubble in Everyone, where its "You" shows as today.
         let everyoneItems = withoutDays(FeedBuilder.items(
             events: ["s1": [event(.userPromptSubmit, 4)]], chats: ["s1": chat], live: ["s1"], limits: [], sent: [message], filter: everyone,
             now: fixedNow.addingTimeInterval(3600), calendar: calendar
         ))
         #expect(everyoneItems == [you])
-        #expect(SentFold.hidden(everyoneItems) { _ in "Ship it" } == SentFold.Hidden())
+        #expect(SentFold.hidden(everyoneItems, now: fixedNow) { _ in "Ship it" } == SentFold.Hidden())
+    }
+
+    @Test func anUnreadPromptStandsForItsMessageOnlyWhileAwaitedForAMinute() {
+        let message = sent(1, "Commit what you have", to: .all(count: 1), chats: ["s1"], at: 0)
+        let items: [FeedItem] = [.sent(message), .you(chat, at: fixedNow.addingTimeInterval(3))]
+        func fold(at seconds: TimeInterval, awaited: Bool = true) -> SentFold.Hidden {
+            SentFold.hidden(items, now: fixedNow.addingTimeInterval(seconds), prompt: { _ in nil }, isAwaited: { _ in awaited })
+        }
+        // Not read yet, and awaited: the bubble stands for it until a minute after its own time, when the feed looks again.
+        #expect(fold(at: 10) == SentFold.Hidden(prompts: [youKey("s1", 3)], relooksAt: fixedNow.addingTimeInterval(63)))
+        #expect(fold(at: 62.9).prompts == [youKey("s1", 3)])
+        // Then it shows, bare, as a prompt never found does.
+        #expect(fold(at: 63) == SentFold.Hidden())
+        // As soon as the reader gives up on it too.
+        #expect(fold(at: 10, awaited: false) == SentFold.Hidden())
+        #expect(rows(items, fold(at: 10, awaited: false)) == items.map { .item($0) })
+    }
+
+    @Test func aReadPromptIsTakenBeforeAnUnreadOne() {
+        // A turn the user did not start comes just after sending (a task's notification, not read yet), then the
+        // message's own prompt, read: the read one is the message's, and the other shows until read as not the user's.
+        let message = sent(1, "Commit what you have", to: .all(count: 1), chats: ["s1"], at: 0)
+        let notice = FeedItem.you(chat, at: fixedNow.addingTimeInterval(1))
+        let own = FeedItem.you(chat, at: fixedNow.addingTimeInterval(2))
+        let items: [FeedItem] = [.sent(message), notice, own]
+        let hidden = SentFold.hidden(items, now: fixedNow.addingTimeInterval(5)) { $0 == self.youKey("s1", 2) ? "Commit what you have" : nil }
+        #expect(hidden.prompts == [youKey("s1", 2)])
+        #expect(rows(items, hidden) == [.item(.sent(message)), .item(notice)])
+
+        // The same text sent twice from a chat's feed, the first one's prompt lost: the second's own prompt replaces the
+        // second bubble, never the first.
+        let lost = sent(1, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 0)
+        let again = sent(2, "Ship it", to: .chat, feed: .chat("s1"), chats: ["s1"], at: 30)
+        let you = FeedItem.you(chat, at: fixedNow.addingTimeInterval(31))
+        let twice: [FeedItem] = [.sent(lost), .sent(again), you]
+        let read = SentFold.hidden(twice, now: fixedNow.addingTimeInterval(40)) { _ in "Ship it" }
+        #expect(read == SentFold.Hidden(sent: [2], replacing: [youKey("s1", 31)]))
+        #expect(rows(twice, read, everyone: false) == [.item(.sent(lost)), .item(you)])
+        // Not read yet, it stands for the second too.
+        #expect(SentFold.hidden(twice, now: fixedNow.addingTimeInterval(40)) { _ in nil }.prompts == [youKey("s1", 31)])
     }
 }

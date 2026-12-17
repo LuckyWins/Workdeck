@@ -23,6 +23,8 @@ final class ControlRoomReader {
     /// The turns shown whose line is not the user's (a subagent's hand-back, a task notification): no "You", never read
     /// again.
     private(set) var notYours: Set<PromptKey> = []
+    /// The turns shown whose prompt was not found and will not be read again: no longer awaited.
+    private(set) var missedPrompts: Set<PromptKey> = []
     /// The call each "needs you" shown waits on, by the item's key.
     private(set) var calls: [TurnKey: PendingCall] = [:]
     /// Something new was read.
@@ -76,6 +78,12 @@ final class ControlRoomReader {
 
     var isIdle: Bool {
         tasks.isEmpty
+    }
+
+    /// Whether the prompt of `key` may still be read: not found yet, not a turn the user did not start, and not given up
+    /// on (a key not asked for yet is awaited: the next request asks for it).
+    func isAwaitingPrompt(_ key: PromptKey) -> Bool {
+        prompts[key] == nil && !notYours.contains(key) && !missedPrompts.contains(key)
     }
 
     /// A `Stop` or "needs you" that just came, by the tap or the history load: read once more if its words, or the
@@ -221,6 +229,9 @@ final class ControlRoomReader {
         if notYours.contains(where: { $0.at < cutoff }) {
             notYours = notYours.filter { $0.at >= cutoff }
         }
+        if missedPrompts.contains(where: { $0.at < cutoff }) {
+            missedPrompts = missedPrompts.filter { $0.at >= cutoff }
+        }
         if awaitedPrompts.keys.contains(where: { $0.at < cutoff }) {
             awaitedPrompts = awaitedPrompts.filter { $0.key.at >= cutoff }
         }
@@ -238,6 +249,7 @@ final class ControlRoomReader {
         titles = [:]
         prompts = [:]
         notYours = []
+        missedPrompts = []
         calls = [:]
         askedWords = []
         askedPrompts = []
@@ -325,6 +337,14 @@ final class ControlRoomReader {
                         // Not found on its retry: awaited from now on, so a later read never awaits it again.
                         awaitedPrompts[key] = (chat, Self.awaitedReads)
                     }
+                }
+            }
+            // Still missing with no read of it to come: a first read with no retry, a follow-up with none after it, or a
+            // retry whose prompt is not awaited (its awaited reads spent).
+            for key in stillMissing where askedPrompts.contains(key) && prompts[key] == nil && !notYours.contains(key) {
+                let readsAgain = isRetry ? followsUp || awaitedPrompts[key] != nil : missing.contains(key)
+                if !readsAgain, !missedPrompts.contains(key) {
+                    missedPrompts.insert(key)
                 }
             }
         case let .calls(chat, asks, isRetry):

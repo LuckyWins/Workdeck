@@ -357,12 +357,12 @@ nonisolated struct ControlRoomSentCaption: Hashable, Sendable, CustomStringConve
     let spokenTo: String?
     let time: String
 
-    /// `name`: a chat's name by session ID (`ControlRoomText.sentChatName`).
+    /// `name`: a chat's name by session ID (`ControlRoomText.chatName`).
     init(to address: SentAddress, time: String, name: (String) -> String) {
         switch address {
         case let .all(count):
             to = ControlRoomText.sentToAll(count)
-            spokenTo = "all " + (count == 1 ? "1 chat" : "\(count) chats")
+            spokenTo = ControlRoomText.sentToAllSpoken(count)
         case let .chats(ids):
             let names = ids.map(name).joined(separator: ", ")
             to = names
@@ -412,7 +412,7 @@ nonisolated extension ControlRoomSentChat {
     /// The chat of a list row; `nil`: one no longer listed, named `new chat`.
     init(_ row: ControlRoomChat?) {
         project = row?.chat.project
-        name = ControlRoomText.sentChatName(row?.title)
+        name = ControlRoomText.chatName(row?.title)
     }
 }
 

@@ -263,14 +263,8 @@ final class ControlRoomController {
     /// `3 · No…`. In memory while the window is open; closing drops it.
     var composer = ComposerModel()
     /// The messages sent from the field while the window is open, oldest first, each chat's result filling in as it
-    /// comes: the feed draws them (spec §4), each as it is now, at once. Their text lives here only; closing drops them.
-    private(set) var sentMessages: [SentMessage] = [] {
-        didSet {
-            itemsAreStale = true
-            guard isOpen, pendingTaps == nil else { return }
-            rebuildItems()
-        }
-    }
+    /// comes: the feed draws them (spec §4). Their text lives here only; closing drops them.
+    private(set) var sentMessages: [SentMessage] = []
     @ObservationIgnored private var lastSentID = 0
 
     /// The feed the field writes from: Everyone, or the chat the feed shows.
@@ -284,9 +278,8 @@ final class ControlRoomController {
         let inTmux = Set(tmuxChats.values.map(\.chat.sessionID))
         return live.compactMap { row in
             guard let status = row.status else { return nil }
-            let title = row.title.map(ControlRoomText.oneLine) ?? ""
             return ComposerChat(
-                sessionID: row.id, project: row.chat.project, name: title.isEmpty ? ControlRoomText.pickerNewChat : title,
+                sessionID: row.id, project: row.chat.project, name: ControlRoomText.chatName(row.title),
                 status: status, isInTmux: inTmux.contains(row.id), lastActivity: row.lastActivity
             )
         }
@@ -396,18 +389,32 @@ final class ControlRoomController {
     /// tell: Everyone's "You"s a bubble folds, and the bubbles a chat's own "You" replaced. Read as the view draws, as
     /// prompts are: the items are not built again when a prompt is read.
     func sentFold(in items: [FeedItem]) -> SentFold.Hidden {
-        SentFold.hidden(items, prompt: { reader.prompts[$0]?.text }, isNotYours: { reader.notYours.contains($0) })
+        guard !sentMessages.isEmpty else { return SentFold.Hidden() }
+        return SentFold.hidden(
+            items, now: clock(), prompt: { reader.prompts[$0]?.text }, isNotYours: { reader.notYours.contains($0) },
+            isAwaited: { reader.isAwaitingPrompt($0) }
+        )
     }
 
+    /// Keeps a message just sent; the feed shows its bubble at once (a send is the user's, and rare).
     private func keepSent(_ text: String, to sessionIDs: [String], address: SentAddress, feed: ComposerFeed) -> Int {
         lastSentID += 1
         sentMessages.append(SentMessage(id: lastSentID, text: text, to: address, feed: feed, sessionIDs: sessionIDs, at: clock()))
+        itemsAreStale = true
+        if isOpen, pendingTaps == nil {
+            rebuildItems()
+        }
         return lastSentID
     }
 
+    /// Changes a kept message, and its bubble in the feed in place: a chat's result does not build the feed again.
     private func updateSent(_ id: Int, _ change: (inout SentMessage) -> Void) {
         guard let index = sentMessages.firstIndex(where: { $0.id == id }) else { return }
         change(&sentMessages[index])
+        let message = sentMessages[index]
+        if let shown = items.lastIndex(where: { if case let .sent(old) = $0 { old.id == id } else { false } }) {
+            items[shown] = .sent(message)
+        }
     }
 
     // MARK: Inputs
