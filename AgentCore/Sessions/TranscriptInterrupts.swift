@@ -68,9 +68,12 @@ final class TranscriptInterruptReader: SessionInterruptSource {
     }
 
     static func standard(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> TranscriptInterruptReader {
-        TranscriptInterruptReader { instance in
-            (instance.map { ClaudeInstance.extra(named: $0, home: home) } ?? ClaudeInstance.main(home: home)).projectsDirectory
-        }
+        TranscriptInterruptReader { projectsDirectory(ofInstance: $0, home: home) }
+    }
+
+    /// An instance name (`nil` for the main one) to its `projects` folder; the name is never taken as a path.
+    nonisolated static func projectsDirectory(ofInstance name: String?, home: URL) -> URL {
+        (name.map { ClaudeInstance.extra(named: $0, home: home) } ?? ClaudeInstance.main(home: home)).projectsDirectory
     }
 
     func lastInterrupt(of session: ClaudeSession) -> Date? {

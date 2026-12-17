@@ -53,6 +53,8 @@ nonisolated struct AgentNotchPart: Equatable, Sendable {
     var isDemo = false
     /// When the agent's limits last changed; without sessions anywhere, the latest takes the compact notch.
     var limitsChangedAt: Date?
+    /// The listed chats' titles, by session ID.
+    var sessionTitles: [String: String] = [:]
 
     var compactBlock: AccountLimitsViewState? {
         accounts.isEmpty ? nil : accounts[min(max(compactIndex, 0), accounts.count - 1)]

@@ -264,7 +264,8 @@ final class NotchComposer {
             : SessionsPresentation.viewState(
                 sessions: Self.merged(sessionParts.map(\.sessions)),
                 now: sessionParts.map(\.sessionsNow).max() ?? clock(),
-                showsAccounts: sessionParts.contains(where: \.showsAccounts)
+                showsAccounts: sessionParts.contains(where: \.showsAccounts),
+                titles: sessionParts.reduce(into: [:]) { $0.merge($1.sessionTitles) { first, _ in first } }
             )
         // With no session anywhere, only the compact notch's block is full (accounts spec §4.2, across agents).
         let anySession = shown.contains { !$0.sessions.isEmpty }

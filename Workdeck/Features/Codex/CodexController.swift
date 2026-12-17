@@ -128,7 +128,8 @@ final class CodexController: AgentSource {
             sessionsConnected: sessions.isHooksConnected,
             activeCount: SessionsPresentation.viewState(sessions: listed, now: sessions.store.now).activeCount,
             openCount: sessions.openSessionCount,
-            limitsChangedAt: limits.limitsChangedAt
+            limitsChangedAt: limits.limitsChangedAt,
+            sessionTitles: sessions.titles.titles
         )
     }
 

@@ -80,6 +80,8 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable {
     /// `nil` when the turn has no edits.
     var turn: TurnRow?
     var agent: AgentKind = .claudeCode
+    /// The chat's title, once read.
+    var title: String?
 }
 
 /// Everything the notch needs to draw the sessions part.
@@ -116,7 +118,7 @@ nonisolated enum SessionsPresentation {
     }
 
     /// `sessions` arrive in display order from `ClaudeSessionStore`.
-    static func viewState(sessions: [ClaudeSession], now: Date, showsAccounts: Bool = false) -> SessionsViewState {
+    static func viewState(sessions: [ClaudeSession], now: Date, showsAccounts: Bool = false, titles: [String: String] = [:]) -> SessionsViewState {
         let shown = sessions.prefix(maxSessions)
         let focusedID = shown.first { $0.status == .working || $0.status == .compacting }?.id
         let rows = shown.map { session in
@@ -146,7 +148,8 @@ nonisolated enum SessionsPresentation {
                 isFocused: session.id == focusedID,
                 steps: session.id == focusedID ? stepRows(session.steps) : [],
                 turn: turnRow(session),
-                agent: session.agent
+                agent: session.agent,
+                title: titles[session.id]
             )
         }
         return SessionsViewState(

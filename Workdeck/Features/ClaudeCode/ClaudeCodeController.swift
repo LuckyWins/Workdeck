@@ -353,7 +353,8 @@ extension ClaudeCodeController: AgentSource {
             sessionsConnected: sessions.isHooksConnected,
             activeCount: sessions.viewState.activeCount,
             openCount: sessions.openSessionCount,
-            limitsChangedAt: compact.store.age.map { compact.store.now.addingTimeInterval(-$0) }
+            limitsChangedAt: compact.store.age.map { compact.store.now.addingTimeInterval(-$0) },
+            sessionTitles: sessions.titles.titles
         )
     }
 

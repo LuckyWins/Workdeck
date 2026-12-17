@@ -17,6 +17,11 @@ struct SessionsPresentationTests {
         #expect(state.level == .none)
     }
 
+    @Test func rowsCarryTheirTitles() {
+        let state = SessionsPresentation.viewState(sessions: [session("a", .working), session("b", .idle)], now: fixedNow, titles: ["a": "Fix flash"])
+        #expect(state.rows.map(\.title) == ["Fix flash", nil])
+    }
+
     @Test func levelFollowsTheMostUrgentSession() {
         #expect(SessionsPresentation.viewState(sessions: [session("a", .idle)], now: fixedNow).level == .idle)
         #expect(SessionsPresentation.viewState(sessions: [session("a", .working), session("b", .idle)], now: fixedNow).level == .working)

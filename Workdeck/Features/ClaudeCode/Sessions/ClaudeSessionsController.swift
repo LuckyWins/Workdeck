@@ -30,6 +30,8 @@ final class ClaudeSessionsController {
     /// Alerts to show in the notch.
     @ObservationIgnored var onAlerts: (([LimitsAlert]) -> Void)?
 
+    /// The listed chats' titles, read from their transcripts.
+    @ObservationIgnored let titles: SessionTitles
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
     @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
@@ -53,8 +55,15 @@ final class ClaudeSessionsController {
         sleepPreventer: any SleepPreventing,
         frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
         makeHooksConnector: ((ClaudeInstance) -> any SessionHooksConnecting)? = nil,
-        mainSettingsURL: URL? = nil
+        mainSettingsURL: URL? = nil,
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
+        titles = SessionTitles { session in
+            ClaudeSessionTitle.read(
+                sessionID: session.id,
+                projectsDirectory: TranscriptInterruptReader.projectsDirectory(ofInstance: session.instance, home: home)
+            )
+        }
         self.settings = settings
         self.store = store
         self.hooksConnector = hooksConnector
@@ -94,7 +103,7 @@ final class ClaudeSessionsController {
 
     var viewState: SessionsViewState {
         guard isHooksConnected else { return .none }
-        return SessionsPresentation.viewState(sessions: listedSessions, now: store.now, showsAccounts: showsAccounts)
+        return SessionsPresentation.viewState(sessions: listedSessions, now: store.now, showsAccounts: showsAccounts, titles: titles.titles)
     }
 
     /// The account of the session with the latest event; `nil` (main) without sessions.
@@ -120,6 +129,7 @@ final class ClaudeSessionsController {
         reconcile()
         settings.hookEventsVersion = SessionHooksConnector.events.count
         store.onChange = { [weak self] in self?.sessionsChanged() }
+        titles.onChange = { [weak self] in self?.onChange?() }
         store.startWatching()
     }
 
@@ -400,6 +410,7 @@ final class ClaudeSessionsController {
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         guard isHooksConnected else { return }
+        titles.update(listedSessions)
         let current = store.sessions
         defer { previousSessions = current }
         for line in SessionChangeLog.lines(previous: previousSessions, current: current) {

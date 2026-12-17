@@ -17,6 +17,8 @@ final class CodexSessionsController {
     /// Codex's switch in the popover: alerts show only while it is on.
     @ObservationIgnored var isEnabled: () -> Bool = { false }
 
+    /// The listed chats' names, read from Codex's session index.
+    @ObservationIgnored let titles: SessionTitles
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
     @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
@@ -35,8 +37,11 @@ final class CodexSessionsController {
         tmux: (any WorkdeckTmuxing)? = nil,
         sleepPreventer: any SleepPreventing,
         notch: NotchSettings,
-        frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier }
+        frontmostBundleID: @escaping @MainActor () -> String? = { NSWorkspace.shared.frontmostApplication?.bundleIdentifier },
+        home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) {
+        let names = CodexThreadNames(indexFile: CodexThreadNames.standardIndex(home))
+        titles = SessionTitles { names.name(of: $0.id) }
         self.store = store
         self.hooksConnector = hooksConnector
         self.activator = activator
@@ -70,6 +75,7 @@ final class CodexSessionsController {
         }
         isWatching = true
         store.onChange = { [weak self] in self?.sessionsChanged() }
+        titles.onChange = { [weak self] in self?.onChange?() }
         store.startWatching()
     }
 
@@ -218,6 +224,7 @@ final class CodexSessionsController {
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         updateListedSessions()
+        titles.update(listedSessions)
         guard isHooksConnected else { return }
         let current = store.sessions
         defer { previousSessions = current }

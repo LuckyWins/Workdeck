@@ -88,6 +88,20 @@ struct NotchComposerTests {
         #expect(shown.windows.first?.usedPercent == 40)
     }
 
+    @Test func theComposerPassesEveryAgentsTitles() throws {
+        let composer = makeComposer()
+        var claude = part(.claudeCode, sessions: [session("a", at: 0)])
+        claude.sessionTitles = ["a": "Fix flash"]
+        var codex = part(.codex, account: "codex", sessions: [session("b", at: 5)])
+        codex.sessionTitles = ["b": "Add tests"]
+        add(claude, to: composer)
+        add(codex, to: composer)
+        composer.refresh()
+        let shown = try #require(presenter.shown.last)
+        let titles = Dictionary(uniqueKeysWithValues: shown.sessions.rows.map { ($0.id, $0.title) })
+        #expect(titles == ["a": "Fix flash", "b": "Add tests"])
+    }
+
     @Test func noEnabledSourceHidesTheNotch() {
         let composer = makeComposer()
         add(part(.claudeCode, enabled: false), to: composer)
