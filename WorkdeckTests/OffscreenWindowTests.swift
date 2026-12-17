@@ -16,4 +16,14 @@ struct OffscreenWindowTests {
         #expect(window.frame.origin == frame.origin)
         #expect(NSScreen.screens.allSatisfy { !$0.frame.intersects(window.frame) })
     }
+
+    /// Ordered in without AppKit's window animation, which off every screen never ends and keeps one of GCD's shared
+    /// threads for the rest of the run.
+    @Test func aWindowOrdersInWithoutAnAnimation() {
+        let window = OffscreenWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: 200, height: 30), styleMask: [.borderless],
+            backing: .buffered, defer: false
+        )
+        #expect(window.animationBehavior == .none)
+    }
 }

@@ -66,14 +66,14 @@ struct SessionsNotchViewsTests {
         #expect(header.count == "2")
     }
 
-    @Test func theExpandedNotchDrawsProjectLinesAndNoSessionsHeader() throws {
+    @Test func theExpandedNotchDrawsProjectLinesAndNoSessionsHeader() async throws {
         var other = row(title: "Add last_seen")
         other.id = "b"
         other.projectName = "api-server"
         let model = LimitsNotchModel()
         model.state.sessions = SessionsViewState(rows: [row(title: "Fix flash"), other], totalCount: 2)
         model.tab = .sessions
-        let lines = try recognizedText(LimitsExpandedView(model: model), width: 300)
+        let lines = try await recognizedText(LimitsExpandedView(model: model), width: 300)
         #expect(lines.contains { $0.contains("orbit-app") }, "\(lines)")
         #expect(lines.contains { $0.contains("api-server") }, "\(lines)")
         // The old header was `─ sessions ───── 2 ─`: the word with a rule or its count beside it, in whatever case OCR
@@ -86,15 +86,15 @@ struct SessionsNotchViewsTests {
         #expect(header.isEmpty, "\(lines)")
     }
 
-    @Test func aLongTitleIsCutBeforeTheStateAndTheTime() throws {
+    @Test func aLongTitleIsCutBeforeTheStateAndTheTime() async throws {
         // The right end of an idle row (the state word, then the time) looks the same under a very long title as under
         // a short one: nothing of it is cut.
         let long = String(repeating: "Planet orbits drift ", count: 6)
         var idle = row(title: "Fix")
         idle.status = .idle
-        let short = try pixels(list(idle))
+        let short = try await pixels(list(idle))
         idle.title = long
-        let cut = try pixels(list(idle))
+        let cut = try await pixels(list(idle))
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         let natural = ("idle" as NSString).size(withAttributes: [.font: font]).width
         let region = Int(((natural + 6 + 44) * short.scale).rounded(.up))
@@ -103,10 +103,10 @@ struct SessionsNotchViewsTests {
         #expect(short.crop(rightmost: region).contains { $0 != 0 })
     }
 
-    @Test func aLongActionKeepsItsMinimumWidthNextToALongTitle() throws {
+    @Test func aLongActionKeepsItsMinimumWidthNextToALongTitle() async throws {
         var working = row(title: String(repeating: "Planet orbits drift ", count: 6))
         working.action = "Editing SomeVeryLongFileName.swift"
-        let image = try pixels(list(working))
+        let image = try await pixels(list(working))
         // The title is white, the action green: the action's minimum width, left of the time, holds green and no
         // title.
         let timeWidth = Int((44 * image.scale).rounded(.up))
@@ -117,13 +117,13 @@ struct SessionsNotchViewsTests {
         #expect(!columns.contains { $0.white }, "the title reaches into the action's minimum width")
     }
 
-    @Test func anAlertsLongTitleIsCutAndTheRestShowsWhole() throws {
+    @Test func anAlertsLongTitleIsCutAndTheRestShowsWhole() async throws {
         // The rest (here a long account name, which a person may choose) is never cut, whatever the title's length.
         let long = String(repeating: "Planet orbits drift ", count: 8)
         for title in ["Fix flash", long] {
             let model = LimitsNotchModel()
             model.alerts = [.sessionNeedsYou(project: "api-server", sessionID: "s", title: title, account: "personal-workspace")]
-            let lines = try recognizedText(LimitsExpandedView(model: model), width: 300)
+            let lines = try await recognizedText(LimitsExpandedView(model: model), width: 300)
             #expect(lines.contains { $0.contains("api-server needs you") }, "\(lines)")
             #expect(lines.contains { $0.contains("space") && !$0.hasSuffix("...") && !$0.hasSuffix("…") }, "\(title.count) characters: \(lines)")
         }
@@ -219,23 +219,18 @@ struct SessionsNotchViewsTests {
         ]
     }
 
+    /// Each row drawn once: nothing past its right edge, the time drawn at it, the account whole and the title at least
+    /// 14 characters.
     @Test(arguments: [false, true])
-    func aCrowdedRowDrawsNothingPastItsRightEdge(agentMarks: Bool) throws {
-        for (name, row) in crowdedRows {
-            let ink = try ink(list(row, agentMarks: agentMarks))
-            #expect(ink.right <= 268.5, "\(name): ink reaches \(ink.right) pt of 268")
-            // The time is drawn at the right edge.
-            #expect(ink.right > 260, "\(name): ink ends at \(ink.right) pt")
-        }
-    }
-
-    @Test(arguments: [false, true])
-    func theAccountStaysWholeAndATitleKeepsFourteenCharacters(agentMarks: Bool) throws {
+    func aCrowdedRowKeepsItsAccountAndTitleInsideItsRightEdge(agentMarks: Bool) async throws {
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         let natural = ("personal" as NSString).size(withAttributes: [.font: font]).width
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         for (name, row) in crowdedRows {
-            let ink = try ink(list(row, agentMarks: agentMarks))
+            let ink = try await ink(list(row, agentMarks: agentMarks))
+            #expect(ink.right <= 268.5, "\(name): ink reaches \(ink.right) pt of 268")
+            // The time is drawn at the right edge.
+            #expect(ink.right > 260, "\(name): ink ends at \(ink.right) pt")
             if row.account != nil {
                 // "per…" would span about half of it.
                 #expect(ink.purple >= natural - advance, "\(name): the account spans \(ink.purple) pt of \(natural)")
@@ -246,7 +241,7 @@ struct SessionsNotchViewsTests {
     }
 
     @Test(arguments: [false, true])
-    func anActionThatDoesNotFitBesideATitleGivesWayToWorking(agentMarks: Bool) throws {
+    func anActionThatDoesNotFitBesideATitleGivesWayToWorking(agentMarks: Bool) async throws {
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
         let working = ("working" as NSString).size(withAttributes: [.font: font]).width
@@ -255,30 +250,30 @@ struct SessionsNotchViewsTests {
         }
         // A long title: at least 14 of its characters (13 letters and the ellipsis; no space where it is cut, which
         // truncation would drop), then `working` in green, without the counts.
-        let long = try ink(list(edit("Fix MoonPhaseTests after the calendar change"), agentMarks: agentMarks))
+        let long = try await ink(list(edit("Fix MoonPhaseTests after the calendar change"), agentMarks: agentMarks))
         #expect(long.white >= 13.5 * advance, "the title spans \(long.white) pt")
         #expect(long.green <= working + 1 && long.green >= working - advance, "green spans \(long.green) pt, `working` \(working)")
         #expect(!long.red, "the line counts show")
         #expect(long.right <= 268.5)
         // A short title leaves the action its room: at least its 10 characters and the counts.
-        let short = try ink(list(edit("Moon"), agentMarks: agentMarks))
+        let short = try await ink(list(edit("Moon"), agentMarks: agentMarks))
         #expect(short.green >= SessionsList.actionMinimumWidth, "green spans \(short.green) pt")
         #expect(short.red, "no line counts")
         #expect(short.right <= 268.5)
     }
 
-    @Test func aLongProjectNameIsCutAndItsCountKeepsItsPlace() throws {
+    @Test func aLongProjectNameIsCutAndItsCountKeepsItsPlace() async throws {
         var short = row(title: "Fix")
         short.status = .idle
         var long = short
         long.projectName = "a-very-long-project-folder-name-for-the-notch"
         #expect(long.projectName.count == 45)
-        let ink = try ink(list(long))
+        let ink = try await ink(list(long))
         #expect(ink.right <= 268.5, "ink reaches \(ink.right) pt of 268")
         // The right end (the count, its rules and the least of the long rule a cut name leaves; under it the row's
         // time) is drawn the same as under a short name.
-        let shortPixels = try pixels(list(short))
-        let longPixels = try pixels(list(long))
+        let shortPixels = try await pixels(list(short))
+        let longPixels = try await pixels(list(long))
         let font = NSFont.monospacedSystemFont(ofSize: 10, weight: .regular)
         let countAndRules = ("1─" as NSString).size(withAttributes: [.font: font]).width + 2 * 4 + TerminalHeader.minimumRule
         let region = Int((countAndRules * shortPixels.scale).rounded(.down))
@@ -306,9 +301,9 @@ struct SessionsNotchViewsTests {
         var red: Bool
     }
 
-    private func ink(_ view: some View, row: CGFloat = 268) throws -> Ink {
+    private func ink(_ view: some View, row: CGFloat = 268) async throws -> Ink {
         let canvas: CGFloat = 420
-        let image = try pixels(view.frame(width: row, alignment: .leading).frame(width: canvas, alignment: .leading), points: canvas)
+        let image = try await pixels(view.frame(width: row, alignment: .leading).frame(width: canvas, alignment: .leading), points: canvas)
         let markEnd = Int((20 * image.scale).rounded())
         var right = 0
         var purple: [Int] = [], white: [Int] = [], green: [Int] = []
@@ -363,7 +358,10 @@ struct SessionsNotchViewsTests {
     }
 
     /// `view` drawn at `width` pt in a window far off every screen, at the window's scale.
-    private func render(_ view: some View, width: CGFloat) throws -> CGImage {
+    ///
+    /// Between drawings it waits rather than turning the main run loop from inside the test: a run loop turned there
+    /// does not run the main queue, so every other suite's main-actor work would wait for the whole render.
+    private func render(_ view: some View, width: CGFloat) async throws -> CGImage {
         let host = NSHostingView(rootView: view
             .frame(width: width)
             .background(Color.black)
@@ -377,8 +375,8 @@ struct SessionsNotchViewsTests {
         host.frame = NSRect(origin: .zero, size: size)
         window.orderFront(nil)
         defer { window.orderOut(nil) }
-        // Draw until two consecutive drawings are the same (the view's first drawings may still be settling), for at
-        // most five seconds.
+        // Draw until two drawings 50 ms apart are the same (the view's first drawings may still be settling), at most 20
+        // times: an alert's badge glows for seconds, and then its last drawing is taken.
         func draw() throws -> NSBitmapImageRep {
             host.layoutSubtreeIfNeeded()
             let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
@@ -386,9 +384,8 @@ struct SessionsNotchViewsTests {
             return rep
         }
         var last = try draw()
-        let deadline = Date().addingTimeInterval(5)
-        while Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        for _ in 0..<20 {
+            try await Task.sleep(for: .milliseconds(50))
             let next = try draw()
             if next.tiffRepresentation == last.tiffRepresentation { last = next; break }
             last = next
@@ -396,8 +393,8 @@ struct SessionsNotchViewsTests {
         return try #require(last.cgImage)
     }
 
-    private func pixels(_ view: some View, points: CGFloat = 268) throws -> Pixels {
-        let image = try render(view, width: points)
+    private func pixels(_ view: some View, points: CGFloat = 268) async throws -> Pixels {
+        let image = try await render(view, width: points)
         let width = image.width, height = image.height
         var data = [UInt8](repeating: 0, count: width * height * 4)
         let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -406,13 +403,15 @@ struct SessionsNotchViewsTests {
         return Pixels(width: width, height: height, data: data, scale: CGFloat(width) / points)
     }
 
-    /// The lines of text found in `view`'s rendering.
-    private func recognizedText(_ view: some View, width: CGFloat) throws -> [String] {
-        let image = try render(view, width: width)
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+    /// The lines of text found in `view`'s rendering, read off the main actor.
+    private func recognizedText(_ view: some View, width: CGFloat) async throws -> [String] {
+        let image = try await render(view, width: width)
+        return try await Task.detached {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            try VNImageRequestHandler(cgImage: image).perform([request])
+            return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+        }.value
     }
 }
