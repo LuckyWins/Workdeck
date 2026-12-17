@@ -71,7 +71,7 @@ struct AgentIdentityTests {
         now.status = .waiting
         now.since = fixedNow.addingTimeInterval(5)
         let alerts = SessionAlertPolicy.alerts(previous: [old], current: [now], notifyFinished: true, finishedAfter: 0, notifyNeedsYou: true, frontmostBundleID: nil)
-        #expect(alerts == [.sessionNeedsYou(project: "docs", agent: .codex)])
+        #expect(alerts == [.sessionNeedsYou(project: "docs", agent: .codex, sessionID: "s")])
         #expect(alerts.first?.agent == .codex)
     }
 }

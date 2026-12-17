@@ -80,6 +80,19 @@ struct CodexSessionsControllerTests {
         #expect(alerts.value == [.sessionNeedsYou(project: "docs", agent: .codex, sessionID: "c1")])
     }
 
+    @Test func anAlertClickOpensItsOwnChatByID() {
+        hooks.status = .connected
+        working("c1", project: "docs")
+        working("c2", project: "docs")
+        let controller = makeController()
+        controller.start()
+        controller.activateProject(named: "docs", sessionID: "c2")
+        #expect(activator.activated == ["c2"])
+        controller.activateProject(named: "docs", sessionID: "gone")
+        #expect(activator.activated.count == 2)
+        #expect(controller.listedSessions.map(\.id).contains(activator.activated[1]))
+    }
+
     @Test func clicksActivateOnlyItsOwnSessions() {
         hooks.status = .connected
         working("c1", project: "docs")

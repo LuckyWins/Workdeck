@@ -52,31 +52,6 @@ struct SessionAlertPolicyTests {
         #expect(outcome.notes.allSatisfy { $0.hasPrefix("Workdeck:") })
     }
 
-    @MainActor @Test func noTitleInTheNotes() async {
-        let titles = SessionTitles(read: { _ in "Secret plan" })
-        let previous = [session(.working, since: 0)]
-        let current = [session(.idle, since: 900, stop: 900)]
-        titles.update(current)
-        await titles.settle()
-        #expect(titles.titles["s1"] == "Secret plan")
-        let outcome = SessionAlertPolicy.evaluate(previous: previous, current: current, notifyFinished: true, finishedAfter: 600, notifyNeedsYou: true, frontmostBundleID: nil)
-        #expect(!outcome.notes.joined().contains("Secret"))
-        #expect(!SessionChangeLog.lines(previous: previous, current: current).joined().contains("Secret"))
-        // Cached titles go out at once, named; the alert's own descriptions leave the title out.
-        let named = titles.named(outcome.alerts, sessions: current, showsAccounts: true)
-        #expect(named == [.sessionFinished(project: "Workdeck", worked: 900, sessionID: "s1", title: "Secret plan")])
-        #expect(!String(describing: named as Any).contains("Secret"))
-    }
-
-    @MainActor @Test func aMissingTitleWaitsThenGoesWithoutOne() async {
-        let titles = SessionTitles(read: { _ in nil })
-        let current = [session(.waiting, since: 10)]
-        let alert = LimitsAlert.sessionNeedsYou(project: "Workdeck", sessionID: "s1")
-        #expect(titles.named([alert], sessions: current, showsAccounts: true) == nil)
-        let named = await titles.namedWaiting([alert], sessions: current, showsAccounts: true)
-        #expect(named == [.sessionNeedsYou(project: "Workdeck", sessionID: "s1", title: nil, account: "main")])
-    }
-
     @Test func shortTurnIsQuiet() {
         #expect(alerts([session(.working, since: 0)], [session(.idle, since: 300, stop: 300)]).isEmpty)
     }

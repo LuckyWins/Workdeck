@@ -19,6 +19,7 @@ final class CodexSessionsController {
 
     /// The listed chats' names, read from Codex's session index.
     @ObservationIgnored let titles: SessionTitles
+    @ObservationIgnored private(set) lazy var alertNaming = SessionAlertNaming(titles: titles)
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
     @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
@@ -150,8 +151,7 @@ final class CodexSessionsController {
 
     /// A session alert opens its own chat while it is listed, else the project's first.
     func activateProject(named name: String, sessionID: String?) {
-        let sessions = store.sessions
-        guard let session = sessionID.flatMap({ id in sessions.first { $0.id == id } }) ?? sessions.first(where: { $0.projectName == name }) else { return }
+        guard let session = SessionAlertNaming.session(named: name, sessionID: sessionID, in: store.sessions) else { return }
         open(session)
     }
 
@@ -189,6 +189,7 @@ final class CodexSessionsController {
     }
 
     private func disconnect(reviewed: SettingsChange?) {
+        alertNaming.cancel()
         do {
             try hooksConnector.disconnect(reviewed: reviewed)
             hooksError = nil
@@ -224,21 +225,6 @@ final class CodexSessionsController {
         return SettingsReview(kind: .hooks, action: action, changes: changes)
     }
 
-    /// Session alerts go out with their chat's title; alerts with every title cached go at once, else they wait
-    /// together for the missing ones (`SessionTitles.alertWait`).
-    private func send(_ alerts: [LimitsAlert], sessions: [ClaudeSession]) {
-        if let ready = titles.named(alerts, sessions: sessions, showsAccounts: false) {
-            onAlerts?(ready)
-            return
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            let named = await titles.namedWaiting(alerts, sessions: sessions, showsAccounts: false)
-            onAlerts?(named)
-            onChange?()
-        }
-    }
-
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         updateListedSessions()
@@ -260,7 +246,12 @@ final class CodexSessionsController {
             WorkdeckLog.alerts.notice("Codex \(note, privacy: .public)")
         }
         if isEnabled(), !outcome.alerts.isEmpty {
-            send(outcome.alerts, sessions: current)
+            alertNaming.send(
+                outcome.alerts, sessions: current, showsAccounts: false,
+                isWanted: { [weak self] in self?.isEnabled() == true && self?.isHooksConnected == true },
+                deliver: { [weak self] in self?.onAlerts?($0) },
+                afterWait: { [weak self] in self?.onChange?() }
+            )
         }
         onChange?()
     }

@@ -1003,6 +1003,26 @@ struct ClaudeCodeControllerTests {
         #expect(controller.state.display == .hidden)
     }
 
+    @Test func alertsWithCachedTitlesGoOutBeforeTheChangeReturns() async throws {
+        let home = makeTemporaryDirectory()
+        let projects = home.appending(path: ".claude/projects/p")
+        try FileManager.default.createDirectory(at: projects, withIntermediateDirectories: true)
+        try (#"{"type":"ai-title","aiTitle":"Fix the flash"}"# + "\n").write(to: projects.appending(path: "s1.jsonl"), atomically: true, encoding: .utf8)
+        hooksConnector.status = .connected
+        settings.isEnabled = true
+        settings.notifyWhenFinished = true
+        settings.finishedAfterMinutes = 1
+        addLiveSession()
+        writeSessionEvent(hookEvent(.userPromptSubmit, at: 5, session: "s1"), to: sessionsDirectory)
+        let (controller, _) = makeController(home: home)
+        controller.start()
+        await controller.sessions.titles.settle()
+        writeSessionEvent(hookEvent(.stop, at: 600, session: "s1"), to: sessionsDirectory)
+        controller.sessions.store.reload()
+        // No waiting: the title was cached, so the alert is already there.
+        #expect(presenter.alerts == [.sessionFinished(project: "Workdeck", worked: 595, sessionID: "s1", title: "Fix the flash")])
+    }
+
     @Test func aSessionAlertFlashesWithTheNotchShown() async {
         connector.status = .connected
         hooksConnector.status = .connected
@@ -1112,8 +1132,7 @@ struct ClaudeCodeControllerTests {
         presenter.projectAction?("Workdeck", "b", .claudeCode)
         #expect(activator.activated == ["b"])
         presenter.projectAction?("Workdeck", "gone", .claudeCode)
-        #expect(activator.activated.count == 2)
-        #expect(activator.activated.last != "gone")
+        #expect(activator.activated == ["b", "a"])
     }
 
     @Test func clickingASessionAlertOpensItsProject() {

@@ -110,6 +110,18 @@ struct SessionsNotchViewsTests {
         #expect(!columns.contains { $0.white }, "the title reaches into the action's minimum width")
     }
 
+    @Test func anAlertsLongTitleIsCutAndTheRestShowsWhole() throws {
+        // The rest (here a long account name, which a person may choose) is never cut, whatever the title's length.
+        let long = String(repeating: "Planet orbits drift ", count: 8)
+        for title in ["Fix flash", long] {
+            let model = LimitsNotchModel()
+            model.alerts = [.sessionNeedsYou(project: "api-server", sessionID: "s", title: title, account: "personal-workspace")]
+            let lines = try recognizedText(LimitsExpandedView(model: model), width: 300)
+            #expect(lines.contains { $0.contains("api-server needs you") }, "\(lines)")
+            #expect(lines.contains { $0.contains("space") && !$0.hasSuffix("...") && !$0.hasSuffix("…") }, "\(title.count) characters: \(lines)")
+        }
+    }
+
     private func list(_ row: SessionRow) -> SessionsList {
         let state = SessionsViewState(rows: [row], totalCount: 1, now: row.since.addingTimeInterval(300))
         return SessionsList(state: state, onActivate: { _ in })

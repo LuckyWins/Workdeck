@@ -495,7 +495,7 @@ struct NotchComposerTests {
         #expect(codex.projects == ["Workdeck"])
     }
 
-    @Test func anAlertOpensItsOwnChat() {
+    @Test func anAlertClickForwardsItsSessionID() {
         let composer = makeComposer()
         let claude = add(part(.claudeCode), to: composer)
         composer.start()

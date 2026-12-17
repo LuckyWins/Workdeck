@@ -32,6 +32,7 @@ final class ClaudeSessionsController {
 
     /// The listed chats' titles, read from their transcripts.
     @ObservationIgnored let titles: SessionTitles
+    @ObservationIgnored private(set) lazy var alertNaming = SessionAlertNaming(titles: titles)
     @ObservationIgnored private let hooksConnector: any SessionHooksConnecting
     @ObservationIgnored private let activator: any WindowActivating
     @ObservationIgnored private let tmux: (any WorkdeckTmuxing)?
@@ -173,6 +174,7 @@ final class ClaudeSessionsController {
 
     /// With `reviewed`, writes only the reviewed files, each only if it is still as reviewed (settings diff spec §2.3).
     func disconnectHooks(reviewed: [SettingsChange]? = nil) {
+        alertNaming.cancel()
         do {
             if let reviewed {
                 if let change = reviewed.first(where: { $0.account == ClaudeInstance.mainName }) {
@@ -383,8 +385,7 @@ final class ClaudeSessionsController {
 
     /// A session alert opens its own chat while it is listed, else the project's first.
     func activateProject(named name: String, sessionID: String?) {
-        let sessions = store.sessions
-        guard let session = sessionID.flatMap({ id in sessions.first { $0.id == id } }) ?? sessions.first(where: { $0.projectName == name }) else { return }
+        guard let session = SessionAlertNaming.session(named: name, sessionID: sessionID, in: store.sessions) else { return }
         open(session)
     }
 
@@ -414,22 +415,6 @@ final class ClaudeSessionsController {
         }
     }
 
-    /// Session alerts go out with their chat's title and account; alerts with every title cached go at once, else
-    /// they wait together for the missing ones (`SessionTitles.alertWait`).
-    private func send(_ alerts: [LimitsAlert], sessions: [ClaudeSession]) {
-        let showsAccounts = showsAccounts
-        if let ready = titles.named(alerts, sessions: sessions, showsAccounts: showsAccounts) {
-            onAlerts?(ready)
-            return
-        }
-        Task { [weak self] in
-            guard let self else { return }
-            let named = await titles.namedWaiting(alerts, sessions: sessions, showsAccounts: showsAccounts)
-            onAlerts?(named)
-            onChange?()
-        }
-    }
-
     /// New session data: announce transitions, then redraw.
     private func sessionsChanged() {
         titles.update(listedSessions)
@@ -451,7 +436,12 @@ final class ClaudeSessionsController {
             WorkdeckLog.alerts.notice("\(note, privacy: .public)\(self.settings.isEnabled ? "" : " (indicator off, nothing shown)", privacy: .public)")
         }
         if settings.isEnabled, !outcome.alerts.isEmpty {
-            send(outcome.alerts, sessions: current)
+            alertNaming.send(
+                outcome.alerts, sessions: current, showsAccounts: showsAccounts,
+                isWanted: { [weak self] in self?.settings.isEnabled == true && self?.isHooksConnected == true },
+                deliver: { [weak self] in self?.onAlerts?($0) },
+                afterWait: { [weak self] in self?.onChange?() }
+            )
         }
         onChange?()
     }
