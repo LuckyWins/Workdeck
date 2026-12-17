@@ -1,6 +1,6 @@
 # Workdeck — Control Room, Part 3: Writing to Agents
 
-**Status:** Draft for the user's approval, 2026-12-17. `TODO.md` item 22. Branch `feature/control-room` (every Control Room part lands there; the
+**Status:** Implemented on `feature/control-room` (2026-12-17); plan: `plans/2026-12-17-control-room-3-writing.md`. Where the controller's rulings differ from this text, the code wins. `TODO.md` item 22. Branch `feature/control-room` (every Control Room part lands there; the
 merge into `develop` is the user's call). Builds on part 1 (`specs/2026-12-15-control-room-1-window-design.md`: the
 feed, its needs-you messages and option capsules), part 2 (`specs/2026-12-16-control-room-2-terminals-design.md`: the
 chats in Workdeck's tmux) and part 2b.
