@@ -80,7 +80,10 @@ final class InstancesCompareController {
     private(set) var isApplying = false
     private(set) var notice: String?
 
+    /// The accounts that are on: the columns, the copy and install targets and the plugin catalog.
     @ObservationIgnored private let instances: () -> [ClaudeInstance]
+    /// Every account, off ones too: files an account that is off shares with one that is on still guard the latter.
+    @ObservationIgnored private let allInstances: () -> [ClaudeInstance]
     @ObservationIgnored private let launcher: any TerminalLaunching
     @ObservationIgnored private let copier: SetupCopier
     @ObservationIgnored private let scan: @Sendable (ClaudeInstance) -> InstanceSetup
@@ -98,14 +101,30 @@ final class InstancesCompareController {
 
     init(
         instances: @escaping () -> [ClaudeInstance],
+        allInstances: (() -> [ClaudeInstance])? = nil,
         launcher: any TerminalLaunching,
         copier: SetupCopier,
         scan: @escaping @Sendable (ClaudeInstance) -> InstanceSetup = InstanceSetupScanner.scan
     ) {
         self.instances = instances
+        self.allInstances = allInstances ?? instances
         self.launcher = launcher
         self.copier = copier
         self.scan = scan
+    }
+
+    /// The wiring the app uses: the accounts that are on are shown, every account guards shared files.
+    convenience init(
+        accounts: ClaudeInstancesController,
+        launcher: any TerminalLaunching,
+        copier: SetupCopier,
+        scan: @escaping @Sendable (ClaudeInstance) -> InstanceSetup = InstanceSetupScanner.scan
+    ) {
+        self.init(
+            instances: { [unowned accounts] in accounts.enabledInstances },
+            allInstances: { [unowned accounts] in accounts.instances },
+            launcher: launcher, copier: copier, scan: scan
+        )
     }
 
     // MARK: Loading
@@ -117,7 +136,7 @@ final class InstancesCompareController {
         generation += 1
         let mine = generation
         isLoading = true
-        let loaded = await Self.load(current, scan: scan)
+        let loaded = await Self.load(current, all: allInstances(), scan: scan)
         guard mine == generation else { return }
         setups = loaded.setups
         knownMarketplaces = loaded.knownMarketplaces
@@ -149,9 +168,11 @@ final class InstancesCompareController {
     /// The blocking part of a reload, on the global pool: one scan per instance (in parallel, kept in order) and the
     /// marketplaces the plugin installs need.
     @concurrent
-    private static func load(_ instances: [ClaudeInstance], scan: @escaping @Sendable (ClaudeInstance) -> InstanceSetup) async -> Loaded {
+    private static func load(_ instances: [ClaudeInstance], all: [ClaudeInstance], scan: @escaping @Sendable (ClaudeInstance) -> InstanceSetup) async -> Loaded {
+        // Accounts that are off are scanned and checked for shared files and links too, never shown.
+        let everyone = all + instances.filter { on in !all.contains { $0.name == on.name } }
         let scanned = await withTaskGroup(of: (Int, InstanceSetup).self) { group in
-            for (index, instance) in instances.enumerated() {
+            for (index, instance) in everyone.enumerated() {
                 group.addTask { (index, scan(instance)) }
             }
             var results: [(Int, InstanceSetup)] = []
@@ -171,14 +192,16 @@ final class InstancesCompareController {
         for name in names {
             sources[name] = PluginCatalog.marketplaceSource(name, in: instances)
         }
-        let setups = scanned.sorted { $0.0 < $1.0 }.map(\.1)
+        let allSetups = scanned.sorted { $0.0 < $1.0 }.map(\.1)
+        let shown = Set(instances.map(\.name))
+        let setups = allSetups.filter { shown.contains($0.instance.name) }
         return Loaded(
             setups: setups,
             knownMarketplaces: known,
             marketplaceSources: sources,
-            sharedSettings: sharing(instances) { $0.directory.appending(path: "settings.json") },
-            sharedSkills: sharing(instances) { $0.directory.appending(path: "skills") },
-            linkedCopies: linkedCopies(in: setups),
+            sharedSettings: sharing(everyone) { $0.directory.appending(path: "settings.json") },
+            sharedSkills: sharing(everyone) { $0.directory.appending(path: "skills") },
+            linkedCopies: linkedCopies(in: allSetups),
             goneProjects: goneProjects(in: setups)
         )
     }

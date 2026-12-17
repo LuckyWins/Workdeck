@@ -34,7 +34,7 @@ struct ChatsWindow: View {
             }
             .safeAreaInset(edge: .bottom) {
                 if controller.enabledInstances.count < 2 {
-                    Text("Add an instance in Settings to continue chats with another account.")
+                    Text(controller.noOtherAccountNotice)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(8)

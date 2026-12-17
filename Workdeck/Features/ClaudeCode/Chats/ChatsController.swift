@@ -180,7 +180,7 @@ final class ChatsController {
 
     /// The accounts that are on, in the list's order: the only ones a chooser, the filter or a new chat offers.
     var enabledInstances: [ClaudeInstance] {
-        instances.instances.filter { instances.isOn($0) }
+        instances.enabledInstances
     }
 
     /// Where a chat opens without asking: its owner while on, else the first account it is linked into that is on.
@@ -188,12 +188,17 @@ final class ChatsController {
         ChatAccounts.openAccount(owner: chat.owner, linkedInto: chat.linkedInto, enabled: enabledInstances)
     }
 
-    /// What Terminal and VS Code open a chat on at once: the project's default account, else `openAccount(for:)` when
-    /// the owner is off or only one account is on; `nil` asks which account.
+    /// What Terminal and VS Code open a chat on at once: the project's default account while it is on, else, when the
+    /// chat's owner is off, `openAccount(for:)`; `nil` asks which account, as without a default.
     func accountToOpen(for chat: ChatSummary) -> ClaudeInstance? {
         if let account = defaultAccount(for: chat) { return account }
         let ownerIsOff = !enabledInstances.contains { $0.name == chat.owner }
-        return ownerIsOff || enabledInstances.count == 1 ? openAccount(for: chat) : nil
+        return ownerIsOff ? openAccount(for: chat) : nil
+    }
+
+    /// The note under the list when there is no other account to continue a chat with.
+    var noOtherAccountNotice: String {
+        instances.instances.count < 2 ? ChatsText.addAnInstance : ChatsText.otherAccountsOff
     }
 
     /// Selects an account's chips, or clears the filter when it is already selected.
@@ -327,7 +332,7 @@ final class ChatsController {
     /// A chat in Workdeck's tmux offers Attach in place of Terminal; continuing it with an account goes through its
     /// menu and asks first (CLI spec §6.1).
     func canContinueWithAnotherAccount(_ chat: ChatSummary) -> Bool {
-        enabledInstances.count > 1 && tmuxName(of: chat) != nil
+        !targets(for: chat).isEmpty && tmuxName(of: chat) != nil
     }
 
     func owner(of chat: ChatSummary) -> ClaudeInstance? {

@@ -372,7 +372,8 @@ final class NotesController {
 
     // MARK: Agents
 
-    /// Every Claude Code instance (the main one first, then the others by name), then Codex when it is installed and on.
+    /// Every Claude Code instance that is on (the main one first, then the others by name), then Codex when it is
+    /// installed and on.
     func agents() -> [AgentDestination] {
         let names = instances().map(\.name)
         let others = names.filter { $0 != ClaudeInstance.mainName }
@@ -386,8 +387,8 @@ final class NotesController {
         return agents
     }
 
-    /// What ⌘↩ does for the list; `nil` is the default list. An instance that is gone, or Codex when it is off or not
-    /// installed, becomes Claude Code on the main instance (spec §5.3).
+    /// What ⌘↩ does for the list; `nil` is the default list. An instance that is gone or off, or Codex when it is off
+    /// or not installed, becomes Claude Code on the main instance, or the first account on when main is off (spec §5.3).
     func destination(for listID: String?) -> AgentDestination {
         guard let id = listID ?? defaultListID else {
             return resolved(.standard)
@@ -398,7 +399,10 @@ final class NotesController {
     private func resolved(_ stored: AgentDestination) -> AgentDestination {
         var destination = NotesSettings.resolve(stored, instances: instances())
         if destination.agent == .codex, codexBinary() == nil {
-            destination = AgentDestination(agent: .claude, instance: ClaudeInstance.mainName, folder: destination.folder)
+            // Claude Code on the first account on, never one that is off.
+            destination = NotesSettings.resolve(
+                AgentDestination(agent: .claude, instance: ClaudeInstance.mainName, folder: destination.folder),
+                instances: instances())
         }
         return destination
     }

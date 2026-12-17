@@ -2,6 +2,9 @@ import Foundation
 
 /// Strings for the Chats window.
 nonisolated enum ChatsText {
+    static let addAnInstance = "Add an instance in Settings to continue chats with another account."
+    static let otherAccountsOff = "Your other accounts are off. Turn one on in Settings."
+
     /// "just now", "5m ago", "3h ago" (today), "yesterday", "Sep 28", "Oct 5, 2025".
     static func age(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         let seconds = now.timeIntervalSince(date)

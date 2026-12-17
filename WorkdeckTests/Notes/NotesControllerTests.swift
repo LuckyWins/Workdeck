@@ -897,6 +897,14 @@ struct NotesControllerTests {
         #expect(others.agents().map(\.label) == ["Claude · work"])
     }
 
+    @Test func theCodexFallbackNeverTargetsAnAccountThatIsOff() {
+        _ = listWithFolder()
+        settings.remember(AgentDestination(agent: .codex, instance: nil, folder: folder.path), for: "work")
+        // Codex is not installed and main is off: only work is on.
+        let controller = makeController(instances: [.extra(named: "work", home: home)], codex: nil)
+        #expect(controller.destination(for: "work").label == "Claude · work")
+    }
+
     @Test func aRememberedInstanceThatIsGoneFallsBackToMain() async {
         _ = listWithFolder()
         settings.remember(AgentDestination(agent: .claude, instance: "gone", folder: folder.path), for: "work")

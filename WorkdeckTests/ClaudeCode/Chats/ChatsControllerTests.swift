@@ -56,7 +56,7 @@ struct ChatsControllerTests {
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
-    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: FakeWorkdeckTmux? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async -> ChatsController {
+    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: FakeWorkdeckTmux? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
         let instances = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
@@ -64,7 +64,7 @@ struct ChatsControllerTests {
         )
         await instances.add(named: "work")
         for name in more { await instances.add(named: name) }
-        for name in off { try? instances.setOn(try #require(instances.instances.first { $0.name == name }), false) }
+        for name in off { try instances.setOn(try #require(instances.instances.first { $0.name == name }), false) }
         // As the app wires it: the setting, and tmux installed.
         let runsInTmux = { (settings?.runsTerminalChatsInTmux ?? false) && (tmux?.isAvailable ?? false) }
         let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, defaults: defaults, now: now)
@@ -89,7 +89,7 @@ struct ChatsControllerTests {
     /// list or a scan; the window's list stays as it was.
     @Test func knowsProjectLooksOnlyInTheNamedAccounts() async throws {
         try makeChat("c1", modified: fixedNow.addingTimeInterval(-90 * 86_400), in: "api", configFolder: ".claude-work")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(await controller.knowsProject("-api", in: ["main", "work"]))
         #expect(!(await controller.knowsProject("-api", in: ["main"])))
         #expect(!(await controller.knowsProject("-other", in: ["main", "work"])))
@@ -102,7 +102,7 @@ struct ChatsControllerTests {
     @Test func continueLinksThenOpensTerminal() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher)
+        let controller = try await makeController(launcher: launcher)
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         #expect(controller.targets(for: chat) == [work])
@@ -118,7 +118,7 @@ struct ChatsControllerTests {
         var session = ClaudeSession(id: "c1", status: .working, since: fixedNow, lastEventAt: fixedNow)
         session.entrypoint = "claude-vscode"
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [session])
+        let controller = try await makeController(launcher: launcher, live: [session])
         let chat = try #require(controller.chats.first)
         await controller.continueChat(chat, in: try #require(controller.instances.instances.last))
         #expect(controller.pendingContinue?.hostName == "VS Code")
@@ -133,7 +133,7 @@ struct ChatsControllerTests {
     @Test func resumingALiveChatAlsoAsks() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [ClaudeSession(id: "c1", status: .idle, since: fixedNow, lastEventAt: fixedNow)])
+        let controller = try await makeController(launcher: launcher, live: [ClaudeSession(id: "c1", status: .idle, since: fixedNow, lastEventAt: fixedNow)])
         let chat = try #require(controller.chats.first)
         await controller.continueChat(chat, in: try #require(controller.owner(of: chat)))
         #expect(controller.pendingContinue != nil)
@@ -143,7 +143,7 @@ struct ChatsControllerTests {
     @Test func resumeInTheOwnerDoesNotLink() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher)
+        let controller = try await makeController(launcher: launcher)
         let chat = try #require(controller.chats.first)
         let main = try #require(controller.owner(of: chat))
         await controller.continueChat(chat, in: main)
@@ -154,7 +154,7 @@ struct ChatsControllerTests {
     @Test func aLinkConflictIsReported() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher)
+        let controller = try await makeController(launcher: launcher)
         let work = try #require(controller.instances.instances.last)
         let folder = work.projectsDirectory.appending(path: "-project")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -167,7 +167,7 @@ struct ChatsControllerTests {
 
     @Test func terminalFailureOffersTheCommand() async throws {
         try makeChat()
-        let controller = await makeController(launcher: FakeTerminalLauncher(fails: true))
+        let controller = try await makeController(launcher: FakeTerminalLauncher(fails: true))
         let chat = try #require(controller.chats.first)
         await controller.continueChat(chat, in: try #require(controller.instances.instances.last))
         #expect(controller.failedCommand?.hasSuffix("--resume c1") == true)
@@ -176,7 +176,7 @@ struct ChatsControllerTests {
     @Test func linkWithoutOpeningAnything() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher)
+        let controller = try await makeController(launcher: launcher)
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         #expect(controller.linkTargets(for: chat) == [work])
@@ -194,7 +194,7 @@ struct ChatsControllerTests {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let original = home.appending(path: ".claude/projects/-project/c1.jsonl")
         try FileManager.default.createSymbolicLink(at: folder.appending(path: "c1.jsonl"), withDestinationURL: original)
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.chats.first?.linkedInto == ["work"])
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: folder.appending(path: "c1.jsonl").path)) == nil)
         #expect(ChatLinker.fileIdentity(folder.appending(path: "c1.jsonl")) == ChatLinker.fileIdentity(original))
@@ -205,7 +205,7 @@ struct ChatsControllerTests {
 
     @Test func unlinkRemovesTheLink() async throws {
         try makeChat()
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         await controller.unlink(try #require(controller.chats.first), from: work)
@@ -215,7 +215,7 @@ struct ChatsControllerTests {
     @Test func filtersByPeriodAndSearchAndGroupsByProject() async throws {
         try makeChat("c1", title: "Fix login", modified: fixedNow)
         try makeChat("c2", title: "Old work", modified: fixedNow.addingTimeInterval(-40 * 86_400))
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.groups.map { $0.chats.map(\.id) } == [["c1"]])
         controller.period = .all
         #expect(controller.groups.map(\.id) == ["-project"])
@@ -232,7 +232,7 @@ struct ChatsControllerTests {
         try makeChat("b1", modified: fixedNow, in: "beta")
         try makeChat("b2", modified: fixedNow.addingTimeInterval(-600), in: "beta")
         try makeChat("old", modified: fixedNow.addingTimeInterval(-40 * 86_400), in: "gamma")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.projectChips == [.init(id: "-beta", title: "beta", count: 2), .init(id: "-alpha", title: "alpha", count: 1)])
         controller.period = .all
         #expect(controller.projectChips.map(\.title) == ["beta", "alpha", "gamma"])
@@ -241,11 +241,11 @@ struct ChatsControllerTests {
     @Test func selectingAProjectShowsOnlyItsChatsAndIsRemembered() async throws {
         try makeChat("a1", in: "alpha")
         try makeChat("b1", in: "beta")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.groups.map(\.id).sorted() == ["-alpha", "-beta"])
         controller.selectedProject = "-alpha"
         #expect(controller.groups.map(\.id) == ["-alpha"])
-        let reopened = await makeController(launcher: FakeTerminalLauncher())
+        let reopened = try await makeController(launcher: FakeTerminalLauncher())
         #expect(reopened.selectedProject == "-alpha")
         #expect(reopened.groups.map(\.id) == ["-alpha"])
     }
@@ -253,7 +253,7 @@ struct ChatsControllerTests {
     @Test func aSelectedProjectOutsideThePeriodShowsAll() async throws {
         try makeChat("a1", in: "alpha")
         try makeChat("old", modified: fixedNow.addingTimeInterval(-40 * 86_400), in: "gamma")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         controller.selectedProject = "-gamma"
         #expect(controller.visibleProject == nil)
         #expect(controller.groups.map(\.id) == ["-alpha"])
@@ -266,7 +266,7 @@ struct ChatsControllerTests {
         try makeChat("a1", in: "a/app")
         try makeChat("b1", modified: fixedNow.addingTimeInterval(-60), in: "b/app")
         try makeChat("w1", modified: fixedNow.addingTimeInterval(-120), in: "web")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.projectChips.map(\.title) == ["a/app", "b/app", "web"])
         #expect(controller.groups.map(\.title) == ["a/app", "b/app", "web"])
         controller.selectedProject = "-b-app"
@@ -278,7 +278,7 @@ struct ChatsControllerTests {
     @Test func focusSelectsTheChatsProject() async throws {
         try makeChat("a1", in: "alpha")
         try makeChat("b1", in: "beta")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         await controller.focus(onChat: "b1")
         #expect(controller.selectedProject == "-beta")
         await controller.focus(onChat: nil)
@@ -287,7 +287,7 @@ struct ChatsControllerTests {
 
     @Test func openInVSCodeLinksAndOpensTheInstancesProfile() async throws {
         try makeChat()
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         await controller.openInVSCode(chat, in: work)
@@ -298,7 +298,7 @@ struct ChatsControllerTests {
 
     @Test func openInVSCodeInTheMainInstanceUsesNoProfile() async throws {
         try makeChat()
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         let chat = try #require(controller.chats.first)
         await controller.openInVSCode(chat, in: try #require(controller.owner(of: chat)))
         #expect(vscode.opened == ["\(project.path)|-"])
@@ -308,7 +308,7 @@ struct ChatsControllerTests {
     @Test func aLiveChatAsksBeforeVSCodeToo() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [ClaudeSession(id: "c1", status: .idle, since: fixedNow, lastEventAt: fixedNow)])
+        let controller = try await makeController(launcher: launcher, live: [ClaudeSession(id: "c1", status: .idle, since: fixedNow, lastEventAt: fixedNow)])
         let chat = try #require(controller.chats.first)
         await controller.openInVSCode(chat, in: try #require(controller.instances.instances.last))
         let pending = try #require(controller.pendingContinue)
@@ -338,7 +338,7 @@ struct ChatsControllerTests {
         try makeChat("m1", in: "alpha")
         try makeChat("m2", modified: fixedNow.addingTimeInterval(-60), in: "beta")
         try makeChat("w1", modified: fixedNow.addingTimeInterval(-120), in: "alpha", configFolder: ".claude-work")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.showsAccountFilter)
         let work = try #require(controller.instances.instances.last)
         await controller.link(try #require(controller.chats.first { $0.id == "m2" }), into: work)
@@ -348,7 +348,7 @@ struct ChatsControllerTests {
         #expect(controller.projectChips.map(\.title) == ["beta", "alpha"])
         controller.toggleAccount("main")
         #expect(controller.groups.flatMap(\.chats).map(\.id).sorted() == ["m1", "m2"])
-        let reopened = await makeController(launcher: FakeTerminalLauncher())
+        let reopened = try await makeController(launcher: FakeTerminalLauncher())
         #expect(reopened.selectedAccount == "main")
         reopened.toggleAccount("main")
         #expect(reopened.selectedAccount == nil)
@@ -360,14 +360,14 @@ struct ChatsControllerTests {
     @Test func aChatOnlyInAccountsThatAreOffIsNotListed() async throws {
         try makeChat("m1")
         try makeChat("w1", in: "other", configFolder: ".claude-work")
-        let controller = await makeController(launcher: FakeTerminalLauncher(), off: ["work"])
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), off: ["work"])
         #expect(controller.groups.flatMap(\.chats).map(\.id) == ["m1"])
         #expect(controller.projectChips.count == 1)
     }
 
     @Test func aLinkedChatStaysAndOpensInTheAccountOn() async throws {
         try makeChat("w1", configFolder: ".claude-work")
-        let controller = await makeController(launcher: FakeTerminalLauncher(), more: ["dev"])
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), more: ["dev"])
         let chat = try #require(controller.chats.first)
         for name in ["dev", "main"] {
             await controller.link(chat, into: try #require(controller.instances.instances.first { $0.name == name }))
@@ -384,7 +384,7 @@ struct ChatsControllerTests {
 
     @Test func aChatOwnedByAnAccountOnKeepsItsTagToOneOff() async throws {
         try makeChat("m1")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         await controller.link(try #require(controller.chats.first), into: try #require(controller.instances.instances.first { $0.name == "work" }))
         try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
         let chat = try #require(controller.groups.flatMap(\.chats).first)
@@ -395,7 +395,7 @@ struct ChatsControllerTests {
 
     @Test func choosersOfferOnlyAccountsOn() async throws {
         try makeChat("m1")
-        let controller = await makeController(launcher: FakeTerminalLauncher(), more: ["personal"], off: ["personal"])
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), more: ["personal"], off: ["personal"])
         let chat = try #require(controller.chats.first)
         #expect(controller.enabledInstances.map(\.name) == ["main", "work"])
         #expect(controller.targets(for: chat).map(\.name) == ["work"])
@@ -406,17 +406,56 @@ struct ChatsControllerTests {
         try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
         #expect(!controller.showsAccountFilter)
         #expect(!controller.showsDefaultAccountMenu)
-        #expect(controller.accountToOpen(for: chat)?.name == "main")
+        #expect(controller.accountToOpen(for: chat) == nil)
     }
 
     @Test func aDefaultAccountThatIsOffCountsAsUnset() async throws {
         try makeChat("m1")
-        let controller = await makeController(launcher: FakeTerminalLauncher(), more: ["personal"], off: ["personal"])
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), more: ["personal"], off: ["personal"])
         let chat = try #require(controller.chats.first)
         controller.setDefaultAccount("personal", forProject: chat.projectDirectoryName)
         #expect(controller.defaultAccount(for: chat) == nil)
         controller.setDefaultAccount("work", forProject: chat.projectDirectoryName)
         #expect(controller.defaultAccount(for: chat)?.name == "work")
+    }
+
+    @Test func aDefaultThatIsOffMakesTheWindowAskUntilItIsOnAgain() async throws {
+        try makeChat("m1")
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), more: ["personal"])
+        let chat = try #require(controller.chats.first)
+        let personal = try #require(controller.instances.instances.first { $0.name == "personal" })
+        controller.setDefaultAccount("personal", forProject: chat.projectDirectoryName)
+        #expect(controller.accountToOpen(for: chat)?.name == "personal")
+        try controller.instances.setOn(personal, false)
+        #expect(controller.accountToOpen(for: chat) == nil)
+        try controller.instances.setOn(personal, true)
+        #expect(controller.accountToOpen(for: chat)?.name == "personal")
+    }
+
+    @Test func theWindowAsksWhenTheOwnerIsOnAndSeveralAccountsAre() async throws {
+        try makeChat("m1")
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        let chat = try #require(controller.chats.first)
+        #expect(controller.accountToOpen(for: chat) == nil)
+        #expect(controller.openAccount(for: chat)?.name == "main")
+    }
+
+    @Test func theDefaultComesBeforeTheOwnerOffRule() async throws {
+        try makeChat("w1", configFolder: ".claude-work")
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), more: ["dev"])
+        let chat = try #require(controller.chats.first)
+        await controller.link(chat, into: try #require(controller.instances.instances.first { $0.name == "main" }))
+        await controller.link(chat, into: try #require(controller.instances.instances.first { $0.name == "dev" }))
+        try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
+        let linked = try #require(controller.groups.flatMap(\.chats).first)
+        controller.setDefaultAccount("dev", forProject: linked.projectDirectoryName)
+        #expect(controller.accountToOpen(for: linked)?.name == "dev")
+    }
+
+    @Test func theNoteUnderTheListSaysWhyThereIsNoOtherAccount() async throws {
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        try controller.instances.setOn(try #require(controller.instances.instances.first { $0.name == "work" }), false)
+        #expect(controller.noOtherAccountNotice == ChatsText.otherAccountsOff)
     }
 
     @Test func theChatRuleIsPure() {
@@ -430,7 +469,7 @@ struct ChatsControllerTests {
 
     @Test func anUnknownAccountFiltersNothing() async throws {
         try makeChat("m1")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         controller.toggleAccount("gone")
         #expect(controller.groups.flatMap(\.chats).map(\.id) == ["m1"])
     }
@@ -439,14 +478,14 @@ struct ChatsControllerTests {
         try makeChat("a1", in: "alpha")
         try makeChat("a2", modified: fixedNow.addingTimeInterval(-60), in: "alpha")
         try makeChat("b1", modified: fixedNow.addingTimeInterval(-120), in: "beta")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         let work = try #require(controller.instances.instances.last)
         let a1 = try #require(controller.chats.first { $0.id == "a1" })
         #expect(controller.defaultAccount(for: a1) == nil)
         controller.setDefaultAccount("work", forProject: a1.projectDirectoryName)
         #expect(controller.defaultAccount(for: try #require(controller.chats.first { $0.id == "a2" })) == work)
         #expect(controller.defaultAccount(for: try #require(controller.chats.first { $0.id == "b1" })) == nil)
-        let reopened = await makeController(launcher: FakeTerminalLauncher())
+        let reopened = try await makeController(launcher: FakeTerminalLauncher())
         #expect(reopened.defaultAccount(for: a1)?.name == "work")
         reopened.setDefaultAccount(nil, forProject: a1.projectDirectoryName)
         #expect(reopened.defaultAccount(for: a1) == nil)
@@ -456,7 +495,7 @@ struct ChatsControllerTests {
     @Test func aDefaultForAMissingInstanceIsIgnored() async throws {
         try makeChat()
         defaults.set(["-project": "gone"], forKey: ChatsController.defaultAccountsKey)
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         let chat = try #require(controller.chats.first)
         #expect(chat.projectDirectoryName == "-project")
         #expect(controller.defaultAccount(for: chat) == nil)
@@ -466,7 +505,7 @@ struct ChatsControllerTests {
     @Test func aDefaultStillWarnsForALiveChat() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [ClaudeSession(id: "c1", status: .idle, since: fixedNow, lastEventAt: fixedNow)])
+        let controller = try await makeController(launcher: launcher, live: [ClaudeSession(id: "c1", status: .idle, since: fixedNow, lastEventAt: fixedNow)])
         let chat = try #require(controller.chats.first)
         controller.setDefaultAccount("work", forProject: chat.projectDirectoryName)
         await controller.continueChat(chat, in: try #require(controller.defaultAccount(for: chat)))
@@ -475,7 +514,7 @@ struct ChatsControllerTests {
     }
 
     @Test func oneInstanceHasNoDefaultMenu() async throws {
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         #expect(controller.showsDefaultAccountMenu)
         controller.instances.remove(try #require(controller.instances.instances.last))
         #expect(!controller.showsDefaultAccountMenu)
@@ -484,7 +523,7 @@ struct ChatsControllerTests {
     @Test func focusingAChatHiddenByTheAccountFilterClearsIt() async throws {
         try makeChat("m1", in: "alpha")
         try makeChat("w1", modified: fixedNow.addingTimeInterval(-60), in: "beta", configFolder: ".claude-work")
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         controller.toggleAccount("work")
         await controller.focus(onChat: "w1")
         #expect(controller.selectedAccount == "work")
@@ -497,7 +536,7 @@ struct ChatsControllerTests {
         try makeChat()
         var clock = fixedNow
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, now: { clock })
+        let controller = try await makeController(launcher: launcher, now: { clock })
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(chat, in: work)
@@ -511,7 +550,7 @@ struct ChatsControllerTests {
     @Test func aNewChatInAProjectOpensTerminalWithoutResume() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher)
+        let controller = try await makeController(launcher: launcher)
         let group = try #require(controller.groups.first)
         let work = try #require(controller.instances.instances.last)
         #expect(controller.projectFolder(of: group) == project)
@@ -523,7 +562,7 @@ struct ChatsControllerTests {
     @Test func aNewChatInVSCodeUsesTheAccountsWindow() async throws {
         try makeChat()
         var clock = fixedNow
-        let controller = await makeController(launcher: FakeTerminalLauncher(), now: { clock })
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), now: { clock })
         let group = try #require(controller.groups.first)
         await controller.newChat(in: group, on: try #require(controller.instances.instances.first), destination: .vscode)
         #expect(vscode.opened == ["\(project.path)|-"])
@@ -535,7 +574,7 @@ struct ChatsControllerTests {
     @Test func aNewChatNeedsTheProjectFolder() async throws {
         try makeChat()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher)
+        let controller = try await makeController(launcher: launcher)
         try FileManager.default.removeItem(at: project)
         await controller.reload()
         let group = try #require(controller.groups.first)
@@ -548,7 +587,7 @@ struct ChatsControllerTests {
         try makeChat()
         var clock = fixedNow
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, now: { clock })
+        let controller = try await makeController(launcher: launcher, now: { clock })
         let group = try #require(controller.groups.first)
         let work = try #require(controller.instances.instances.last)
         await controller.newChat(in: group, on: work)
@@ -564,7 +603,7 @@ struct ChatsControllerTests {
 
     @Test func aMissingProjectFolderCannotBeOpened() async throws {
         try makeChat()
-        let controller = await makeController(launcher: FakeTerminalLauncher())
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
         let chat = try #require(controller.chats.first)
         #expect(controller.projectExists(chat))
         try FileManager.default.removeItem(at: project)
@@ -581,7 +620,7 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.names = ["c1": "c1"]
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux, now: { clock })
+        let controller = try await makeController(launcher: launcher, live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux, now: { clock })
         #expect(controller.livePIDs == [4242, 4343])
         await controller.refreshTmux()
         #expect(tmux.refreshes == 1)
@@ -615,10 +654,10 @@ struct ChatsControllerTests {
         try makeChat()
         let tmux = FakeWorkdeckTmux()
         tmux.isAvailable = false
-        let controller = await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
         await controller.refreshTmux()
         #expect(tmux.refreshes == 0)
-        let without = await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()])
+        let without = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()])
         await without.refreshTmux()
         #expect(without.tmuxName(of: try #require(without.chats.first)) == nil)
     }
@@ -628,7 +667,7 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.names = ["c1": "c1"]
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true))
+        let controller = try await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true))
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(chat, in: work)
@@ -661,7 +700,7 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.names = ["c1": "c1"]
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux, settings: tmuxSetting(false))
+        let controller = try await makeController(launcher: launcher, live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux, settings: tmuxSetting(false))
         let chat = try #require(controller.chats.first { $0.id == "c1" })
         let work = try #require(controller.instances.instances.last)
         // Attach takes Terminal's place, so the menu offers the accounts.
@@ -692,7 +731,7 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.names = ["c1": "c1"]
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        let controller = try await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true), now: { clock })
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         let pending = try #require(controller.pendingContinue)
@@ -722,7 +761,7 @@ struct ChatsControllerTests {
     @Test func aChatOpenElsewhereKeepsTheTwoButtonAlert() async throws {
         try makeChat()
         let tmux = FakeWorkdeckTmux()
-        let controller = await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux, settings: tmuxSetting(true))
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux, settings: tmuxSetting(true))
         await controller.continueChat(try #require(controller.chats.first), in: try #require(controller.instances.instances.last))
         let pending = try #require(controller.pendingContinue)
         #expect(!pending.inTmux)
@@ -733,7 +772,7 @@ struct ChatsControllerTests {
         var clock = fixedNow
         let tmux = FakeWorkdeckTmux()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        let controller = try await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true), now: { clock })
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(chat, in: work)
@@ -775,7 +814,7 @@ struct ChatsControllerTests {
             for await _ in gate.stream { break }
         }
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        let controller = try await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true), now: { clock })
         let chat = try #require(controller.chats.first)
         let work = try #require(controller.instances.instances.last)
         let first = Task { await controller.continueChat(chat, in: work) }
@@ -795,7 +834,7 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.isAvailable = false
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true))
+        let controller = try await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true))
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         await controller.newChat(in: try #require(controller.groups.first), on: work)
@@ -811,7 +850,7 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.runSucceeds = false
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true))
+        let controller = try await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(true))
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         await controller.newChat(in: try #require(controller.groups.first), on: work)
@@ -827,7 +866,7 @@ struct ChatsControllerTests {
         try makeChat()
         let tmux = FakeWorkdeckTmux()
         let launcher = FakeTerminalLauncher()
-        let controller = await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(false))
+        let controller = try await makeController(launcher: launcher, tmux: tmux, settings: tmuxSetting(false))
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         await controller.newChat(in: try #require(controller.groups.first), on: work)

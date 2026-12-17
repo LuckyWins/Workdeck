@@ -52,7 +52,7 @@ An account that is off:
     now").
   - The account filter, "Open in", "New chat" and every account chooser list only the accounts that are on; with one
     account on, the window hides the account choice as it does today with one account.
-  - A project's Default Account that is off counts as unset: the first account on is used *(my call)*.
+  - A project's Default Account that is off counts as unset: the window asks as it does with no default; the command uses the first account on *(ruling A3)*.
 - **Instances window:** no column for it (the user: "Instances too"); with one account on it shows one column, and
   copy and install offer only accounts that are on as targets *(my call)*.
 - **Quick notes:** a list whose saved Claude Code account is off hands off to the first account on

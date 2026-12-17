@@ -1172,8 +1172,7 @@ struct InstancesCompareWindowStateTests {
 
 @MainActor
 struct InstancesCompareAccountsOffTests {
-    @Test func theInstancesWindowHasNoColumnForAnAccountOff() async throws {
-        let fixture = CompareFixture()
+    private func wired(_ fixture: CompareFixture) async -> (ClaudeInstancesController, InstancesCompareController) {
         let accounts = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: makeTestDefaults(), home: fixture.root),
             aliasFile: ShellAliasFile(url: fixture.root.appending(path: ".zshrc")),
@@ -1181,20 +1180,48 @@ struct InstancesCompareAccountsOffTests {
         )
         await accounts.add(named: "personal")
         await accounts.add(named: "work")
-        // The closure the app passes.
         let controller = InstancesCompareController(
-            instances: { accounts.enabledInstances },
+            accounts: accounts,
             launcher: fixture.launcher,
             copier: SetupCopier(replacedRoot: fixture.replaced, now: { Date(timeIntervalSince1970: 1_800_000_000) })
         )
+        return (accounts, controller)
+    }
+
+    @Test func theInstancesWindowHasNoColumnForAnAccountOff() async throws {
+        let fixture = CompareFixture()
+        let (accounts, controller) = await wired(fixture)
         fixture.skill("deploy", in: fixture.main)
         try accounts.setOn(try #require(accounts.instances.first { $0.name == "personal" }), false)
         await controller.reload()
         #expect(controller.setups.map(\.instance.name) == ["main", "work"])
+        let row = try #require(controller.rows.first)
+        #expect(Set(row.cells.keys) == ["main", "work"])
+        let titles = controller.menu(for: row, instance: "main").flatMap { $0 }.map(\.title)
+        #expect(!titles.isEmpty)
+        #expect(!titles.contains { $0.contains("personal") })
 
         try accounts.setOn(try #require(accounts.instances.first { $0.name == "work" }), false)
         await controller.reload()
         #expect(controller.setups.map(\.instance.name) == ["main"])
         #expect(controller.notice != nil)
+    }
+
+    @Test func anAccountOffStillGuardsAFileItSharesWithOneOn() async throws {
+        let fixture = CompareFixture()
+        let (accounts, controller) = await wired(fixture)
+        try FileManager.default.createDirectory(at: fixture.main.directory.appending(path: "rules"), withIntermediateDirectories: true)
+        try Data("rule".utf8).write(to: fixture.main.directory.appending(path: "rules/a.md"))
+        try FileManager.default.createDirectory(at: fixture.personal.directory.appending(path: "rules"), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: fixture.personal.directory.appending(path: "rules/a.md"),
+            withDestinationURL: fixture.main.directory.appending(path: "rules/a.md"))
+        try accounts.setOn(try #require(accounts.instances.first { $0.name == "personal" }), false)
+        await controller.reload()
+        #expect(controller.setups.map(\.instance.name) == ["main", "work"])
+        controller.tab = .instructions
+        let row = try #require(controller.rows.first { $0.id.contains("a.md") })
+        let remove = controller.menu(for: row, instance: "main").flatMap { $0 }.first { $0.title.hasPrefix("Remove") }
+        #expect(remove?.disabledReason?.contains("personal") == true)
     }
 }

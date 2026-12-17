@@ -168,7 +168,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The Instances window: compares and copies skills, MCP servers, plugins and instructions (Instances spec §2).
     private(set) lazy var instancesCompare = InstancesCompareController(
-        instances: { [unowned self] in self.instances.enabledInstances },
+        accounts: instances,
         launcher: TerminalAppLauncher.standard(),
         copier: SetupCopier(
             replacedRoot: WorkdeckPaths.standard().supportDirectory.appending(path: "Replaced"),
