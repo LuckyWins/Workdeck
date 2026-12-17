@@ -146,11 +146,6 @@ struct SessionsList: View {
         return (SessionsText.newChat, .regular, true)
     }
 
-    /// The project lines the list draws, in order.
-    static func headerTitles(_ state: SessionsViewState) -> [String] {
-        state.groups.map { groupHeader($0).title }
-    }
-
     static func helpText(_ row: SessionRow) -> String {
         "Open \(row.title ?? row.projectName)"
     }

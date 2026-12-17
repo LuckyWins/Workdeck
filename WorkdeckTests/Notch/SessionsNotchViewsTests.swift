@@ -1,5 +1,7 @@
 import Foundation
+import AppKit
 import SwiftUI
+import Vision
 import Testing
 @testable import Workdeck
 
@@ -37,12 +39,10 @@ struct SessionsNotchViewsTests {
         #expect(titled.weight == .semibold)
     }
 
-    @Test func theStateAndTimeAreNeverCutBeforeTheTitle() {
-        // The row's body gives the title priority 1, the state word and the time a fixed size, and a working
-        // row's action at least this many characters of the font.
-        #expect(SessionsList.actionMinimumChars == 10)
-        #expect(SessionsList.actionMinimumWidth > 10 * 5)
-        #expect(SessionsList.actionMinimumWidth < 10 * 9)
+    @Test func theActionMinimumIsTenCharactersOfTheFont() {
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let advance = ("0" as NSString).size(withAttributes: [.font: font]).width
+        #expect(abs(SessionsList.actionMinimumWidth - 10 * advance) < 0.5)
     }
 
     @Test func aRowsHelpNamesItsTitle() {
@@ -59,8 +59,124 @@ struct SessionsNotchViewsTests {
         #expect(header.count == "2")
     }
 
-    @Test func theListDrawsProjectLinesAndNoSessionsHeader() {
-        let state = SessionsViewState(rows: [row(title: "Fix flash")], totalCount: 1)
-        #expect(SessionsList.headerTitles(state) == ["orbit-app"])
+    @Test func theExpandedNotchDrawsProjectLinesAndNoSessionsHeader() throws {
+        var other = row(title: "Add last_seen")
+        other.id = "b"
+        other.projectName = "api-server"
+        let model = LimitsNotchModel()
+        model.state.sessions = SessionsViewState(rows: [row(title: "Fix flash"), other], totalCount: 2)
+        model.tab = .sessions
+        let lines = try recognizedText(LimitsExpandedView(model: model), width: 300)
+        #expect(lines.contains { $0.contains("orbit-app") }, "\(lines)")
+        #expect(lines.contains { $0.contains("api-server") }, "\(lines)")
+        // The old header was the lowercase word; the tab bar's "Sessions" is capitalized.
+        #expect(!lines.contains { $0.contains("sessions") }, "\(lines)")
+    }
+
+    @Test func aLongTitleIsCutBeforeTheStateAndTheTime() throws {
+        // The right end of an idle row (the state word, then the time) looks the same under a very long title as under
+        // a short one: nothing of it is cut.
+        let long = String(repeating: "Planet orbits drift ", count: 6)
+        var idle = row(title: "Fix")
+        idle.status = .idle
+        let short = try pixels(list(idle))
+        idle.title = long
+        let cut = try pixels(list(idle))
+        let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
+        let natural = ("idle" as NSString).size(withAttributes: [.font: font]).width
+        let region = Int(((natural + 6 + 44) * 2).rounded(.up))
+        #expect(short.height == cut.height)
+        #expect(short.crop(rightmost: region) == cut.crop(rightmost: region))
+        #expect(short.crop(rightmost: region).contains { $0 != 0 })
+    }
+
+    @Test func aLongActionKeepsItsMinimumWidthNextToALongTitle() throws {
+        var working = row(title: String(repeating: "Planet orbits drift ", count: 6))
+        working.action = "Editing SomeVeryLongFileName.swift"
+        let image = try pixels(list(working))
+        // The title is white, the action green: the action's minimum width, left of the time, holds green and no
+        // title.
+        let timeWidth = 44 * 2
+        let region = Int((SessionsList.actionMinimumWidth * 2).rounded(.up))
+        let columns = image.columns(from: image.width - timeWidth - region, to: image.width - timeWidth)
+        let green = columns.filter { $0.green }.count
+        #expect(green >= region / 2, "green columns \(green) of \(region)")
+        #expect(!columns.contains { $0.white }, "the title reaches into the action's minimum width")
+    }
+
+    private func list(_ row: SessionRow) -> SessionsList {
+        let state = SessionsViewState(rows: [row], totalCount: 1, now: row.since.addingTimeInterval(300))
+        return SessionsList(state: state, onActivate: { _ in })
+    }
+
+    private struct Pixels {
+        var width: Int
+        var height: Int
+        var data: [UInt8]
+
+        func crop(rightmost columns: Int) -> [UInt8] {
+            var out: [UInt8] = []
+            for y in 0..<height {
+                let start = (y * width + width - columns) * 4
+                out += data[start..<(start + columns * 4)]
+            }
+            return out
+        }
+
+        /// Per column in `from..<to`: whether any pixel is clearly green, or clearly white.
+        func columns(from: Int, to: Int) -> [(green: Bool, white: Bool)] {
+            (from..<to).map { x in
+                var green = false, white = false
+                for y in 0..<height {
+                    let i = (y * width + x) * 4
+                    let (r, g, b) = (Int(data[i]), Int(data[i + 1]), Int(data[i + 2]))
+                    if g > 150, r < 120, b < 140 { green = true }
+                    if r > 200, g > 200, b > 200 { white = true }
+                }
+                return (green, white)
+            }
+        }
+    }
+
+    /// `view` drawn at `width` pt in a window far off every screen, at the window's scale.
+    private func render(_ view: some View, width: CGFloat) throws -> CGImage {
+        let host = NSHostingView(rootView: view
+            .frame(width: width)
+            .background(Color.black)
+            .environment(\.colorScheme, .dark)
+            .transaction { $0.disablesAnimations = true })
+        host.appearance = NSAppearance(named: .darkAqua)
+        let size = CGSize(width: width, height: host.fittingSize.height)
+        host.sizingOptions = []
+        let window = OffscreenWindow(contentRect: NSRect(origin: CGPoint(x: -20000, y: -20000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        host.frame = NSRect(origin: .zero, size: size)
+        window.orderFront(nil)
+        defer { window.orderOut(nil) }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        host.layoutSubtreeIfNeeded()
+        let rep = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: rep)
+        return try #require(rep.cgImage)
+    }
+
+    private func pixels(_ view: some View) throws -> Pixels {
+        let image = try render(view, width: 268)
+        let width = image.width, height = image.height
+        var data = [UInt8](repeating: 0, count: width * height * 4)
+        let context = CGContext(data: &data, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return Pixels(width: width, height: height, data: data)
+    }
+
+    /// The lines of text found in `view`'s rendering.
+    private func recognizedText(_ view: some View, width: CGFloat) throws -> [String] {
+        let image = try render(view, width: width)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
     }
 }
