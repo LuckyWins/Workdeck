@@ -243,15 +243,34 @@ struct TmuxServerStarterTests {
         #expect(!FileManager.default.fileExists(atPath: jobFile(support).path))
     }
 
-    /// The job's environment is the server's: the app's without its launch context and tmux's own variables.
+    /// The app's environment as `open` hands it on from a terminal where an agent ran `make install`: the launch context,
+    /// tmux's own variables, the agent's and the shell's, and a secret the shell exported.
+    private static let launchedFromAnAgent = [
+        "HOME": "/Users/me", "USER": "me", "LOGNAME": "me", "SHELL": "/bin/zsh", "PATH": "/usr/bin:/opt/agent/bin",
+        "TMPDIR": "/var/folders/x/T/", "LANG": "de_DE.UTF-8", "LC_CTYPE": "UTF-8", "LC_ALL": "de_DE.UTF-8",
+        "SSH_AUTH_SOCK": "/private/tmp/com.apple.launchd.x/Listeners", "__CF_USER_TEXT_ENCODING": "0x1F5:0x0:0x0",
+        "COMMAND_MODE": "unix2003",
+        "__CFBundleIdentifier": "com.appcreators.workdeck", "XPC_SERVICE_NAME": "z", "XPC_FLAGS": "0x0",
+        "TMUX": "/tmp/tmux-501/default,1,0", "TMUX_TMPDIR": "/y", "TMUX_PANE": "%1",
+        "CLAUDECODE": "1", "CLAUDE_CONFIG_DIR": "/Users/me/.claude-dev", "CLAUDE_CODE_ENTRYPOINT": "cli", "AI_AGENT": "a",
+        "GIT_EDITOR": "true", "MAKEFLAGS": "-j", "MAKELEVEL": "1", "MFLAGS": "", "COREPACK_ENABLE_AUTO_PIN": "0",
+        "TERM": "xterm-256color", "TERM_PROGRAM": "Apple_Terminal", "TERM_PROGRAM_VERSION": "455", "TERM_SESSION_ID": "w0",
+        "PWD": "/Users/me/p", "OLDPWD": "/", "SHLVL": "3", "_": "/usr/bin/make", "SECRET_TOKEN": "s", "LC": "no locale",
+    ]
+
+    /// The job's environment is the server's: only what a chat's login shell needs of the app's (an allowlist), so
+    /// nothing of whoever launched Workdeck (a terminal, an agent, `make`) reaches the chats; `zsh -il` sets the rest.
     @Test func environmentForTheServer() throws {
         let support = makeSupport()
         defer { cleanUp(support) }
         let launchd = FakeLaunchd()
-        let base = ["TMUX": "x", "TMUX_TMPDIR": "/y", "PATH": "/usr/bin", "LANG": "de_DE.UTF-8",
-                    "__CFBundleIdentifier": "com.appcreators.workdeck", "XPC_SERVICE_NAME": "z", "HOME": "/Users/me"]
-        _ = starter(support, launchd, environment: base).start()
-        let expected = ["PATH": "/usr/bin", "LANG": "de_DE.UTF-8", "HOME": "/Users/me"]
+        _ = starter(support, launchd, environment: Self.launchedFromAnAgent).start()
+        let expected = [
+            "HOME": "/Users/me", "USER": "me", "LOGNAME": "me", "SHELL": "/bin/zsh", "PATH": "/usr/bin:/opt/agent/bin",
+            "TMPDIR": "/var/folders/x/T/", "LANG": "de_DE.UTF-8", "LC_CTYPE": "UTF-8", "LC_ALL": "de_DE.UTF-8",
+            "SSH_AUTH_SOCK": "/private/tmp/com.apple.launchd.x/Listeners", "__CF_USER_TEXT_ENCODING": "0x1F5:0x0:0x0",
+            "COMMAND_MODE": "unix2003",
+        ]
         #expect(try readJob(support)["EnvironmentVariables"] as? [String: String] == expected)
         for call in launchd.recorded where FakeLaunchd.kind(of: call.arguments) != .print {
             #expect(call.environment == expected)
@@ -261,6 +280,17 @@ struct TmuxServerStarterTests {
         _ = starter(support, missing, environment: ["PATH": "/usr/bin"]).start()
         #expect(try readJob(support)["EnvironmentVariables"] as? [String: String]
             == ["PATH": "/usr/bin", "LANG": "en_US.UTF-8"])
+    }
+
+    /// The spawn the job falls back to gets the same environment.
+    @Test func theFallbackSpawnGetsTheServersEnvironment() throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(bootstrapStatus: 5)
+        #expect(starter(support, launchd, environment: Self.launchedFromAnAgent).start() == nil)
+        let spawn = try #require(launchd.recorded.last { FakeLaunchd.kind(of: $0.arguments) == .startServer })
+        #expect(Set(spawn.environment.keys) == ["HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "LC_CTYPE",
+                                                 "LC_ALL", "SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING", "COMMAND_MODE"])
     }
 
     /// The spawn of before when the job cannot run: the chats work, unprotected.

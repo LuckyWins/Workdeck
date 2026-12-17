@@ -24,8 +24,10 @@ struct TmuxServerJobTests {
             unlink("/tmp/tmux-\(getuid())/\(socketName)")
             try? FileManager.default.removeItem(at: folder)
         }
+        // With what an agent's shell would hand the app: none of it reaches the server.
         let environment = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin:" + tmux.deletingLastPathComponent().path,
-                           "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8"]
+                           "HOME": NSHomeDirectory(), "LANG": "en_US.UTF-8", "GIT_EDITOR": "true", "CLAUDECODE": "1",
+                           "MAKEFLAGS": "-j", "TERM_PROGRAM": "Apple_Terminal"]
         let starter = TmuxServerStarter(supportDirectory: folder.appending(path: "Support"), environment: environment,
                                         socketName: socketName, label: label)
         #expect(starter.start() == nil)
@@ -47,6 +49,12 @@ struct TmuxServerJobTests {
         let shown = TmuxSessions.runProcess(WorkdeckTmux.clientArguments(
             tmux, ["show-environment", "-g", "XPC_SERVICE_NAME"], socketName: socketName))
         #expect(shown?.status == 1)
+        let global = try #require(TmuxSessions.runProcess(WorkdeckTmux.clientArguments(
+            tmux, ["show-environment", "-g"], socketName: socketName)))
+        let names = Set(global.output.split(whereSeparator: \.isNewline).map { $0.split(separator: "=").first.map(String.init) ?? "" })
+        #expect(names.isDisjoint(with: ["GIT_EDITOR", "CLAUDECODE", "MAKEFLAGS", "TERM_PROGRAM"]))
+        #expect(names.isSuperset(of: ["PATH", "HOME", "LANG"]))
+        print("TmuxServerJob: the server's global environment has \(names.sorted().joined(separator: " "))")
 
         // A server that answers is left alone.
         #expect(starter.start() == nil)

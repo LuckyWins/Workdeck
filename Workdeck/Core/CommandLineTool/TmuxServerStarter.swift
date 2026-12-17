@@ -131,6 +131,8 @@ nonisolated enum ResponsibilityDisclaim {
 /// server every chat in it. The job's file lives in the support folder, never in `~/Library/LaunchAgents`, so nothing
 /// starts it at login; launchd never starts it again by itself.
 ///
+/// The server's environment, the job's and the fallback's, is an allowlist of the app's (`serverEnvironment`).
+///
 /// A server that answers on the socket is left alone, however it was started, and so is a job whose process runs.
 /// When the job cannot run (`launchctl` fails, or a tmux older than 3.2 has no `-D`), the server starts as before, as
 /// the app's child, and that is logged once: the chats work, unprotected.
@@ -192,17 +194,29 @@ nonisolated final class TmuxServerStarter: Sendable {
         } catch {
             return "Couldn't start Workdeck's tmux."
         }
-        var serverEnvironment = WorkdeckTmux.environment(environment)
-        // The app's launch context (bundle ID, XPC service) would make the server look like a part of the app.
-        serverEnvironment["__CFBundleIdentifier"] = nil
-        serverEnvironment["XPC_SERVICE_NAME"] = nil
-        if serverEnvironment["LANG"] == nil { serverEnvironment["LANG"] = "en_US.UTF-8" }
+        let serverEnvironment = Self.serverEnvironment(environment)
         // A running server keeps running, whoever started it: its chats are never ended or replaced here.
         if answers(tmux, environment: serverEnvironment) { return nil }
         if startJob(tmux, configuration: configuration, environment: serverEnvironment) { return nil }
         let arguments = WorkdeckTmux.startServerArguments(tmux, configuration: configuration, socketName: socketName)
         return runner.run(arguments, environment: serverEnvironment) == 0 ? nil : "Couldn't start Workdeck's tmux."
     }
+
+    /// What of the app's environment the server gets, and with it every chat in it: what a chat's login shell needs
+    /// (`zsh -il`, which then sets the user's own exports), nothing else. An app opened from a terminal gets that
+    /// terminal's variables, and from an agent's shell the agent's (`GIT_EDITOR=true` would change `git commit` in every
+    /// chat); the app's launch context (bundle ID, XPC service) would make the server look like a part of the app, and
+    /// `TMUX` would name another server. `LANG` is set when the app has none.
+    static func serverEnvironment(_ base: [String: String]) -> [String: String] {
+        var environment = base.filter { passedOn.contains($0.key) || ($0.key.hasPrefix("LC_") && $0.key.count > 3) }
+        if environment["LANG"] == nil { environment["LANG"] = "en_US.UTF-8" }
+        return environment
+    }
+
+    /// The variables the server gets, besides the locale's `LC_*`.
+    static let passedOn: Set<String> = [
+        "HOME", "USER", "LOGNAME", "SHELL", "PATH", "TMPDIR", "LANG", "SSH_AUTH_SOCK", "__CF_USER_TEXT_ENCODING", "COMMAND_MODE",
+    ]
 
     /// `start()` on the starter's own serial queue; starts asked for together run one after another.
     func startInBackground() async -> String? {
