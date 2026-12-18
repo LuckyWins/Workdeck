@@ -63,7 +63,7 @@ nonisolated struct QuickAnswer: Equatable, Sendable, CustomStringConvertible, Cu
             guard questions.indices.contains(question), (1...questions[question].options.count + 1).contains(number) else { return }
             marks.toggle(question: question, option: number, allowsSeveral: questions[question].allowsSeveral)
         case let (.permission(choice), .permission(menu)):
-            guard choice != .always || menu.always != nil else { return }
+            guard menu.number(for: choice) != nil else { return }
             permission = permission == choice ? nil : choice
         default:
             return
@@ -147,7 +147,8 @@ nonisolated enum PermissionRead: Equatable, Sendable, CustomStringConvertible, C
 }
 
 /// A permission menu's choice as a capsule (C38): the menu's own digit and its word, `1 · Yes`, `2 · Always: git push *`
-/// (only when the menu has that choice), `3 · No…`. The rule is screen text: display-only.
+/// and `3 · Yes + auto mode` (each only when the menu has that choice), `4 · No…`. The rule is screen text:
+/// display-only.
 nonisolated struct PermissionCapsule: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let choice: PermissionChoice
     let number: Int
@@ -158,6 +159,9 @@ nonisolated struct PermissionCapsule: Equatable, Sendable, CustomStringConvertib
         var capsules = [PermissionCapsule(choice: .yes, number: menu.yes, label: ControlRoomText.permissionYes)]
         if let always = menu.always {
             capsules.append(PermissionCapsule(choice: .always, number: always, label: ControlRoomText.permissionAlways(rule: menu.alwaysRule)))
+        }
+        if let autoMode = menu.autoMode {
+            capsules.append(PermissionCapsule(choice: .autoMode, number: autoMode, label: ControlRoomText.permissionAutoMode))
         }
         capsules.append(PermissionCapsule(choice: .no, number: menu.no, label: ControlRoomText.permissionNo))
         return capsules.sorted { $0.number < $1.number }

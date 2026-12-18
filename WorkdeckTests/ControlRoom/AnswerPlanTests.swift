@@ -146,6 +146,12 @@ import Foundation
         #expect(AnswerPlan.permission(menu, choice: .no) == [.expect(.permission(menu)), .keys(["3"])])
         let plain = PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 2)
         #expect(AnswerPlan.permission(plain, choice: .always).isEmpty)
+        #expect(AnswerPlan.permission(plain, choice: .autoMode).isEmpty)
+        // Yes and switch the chat to auto mode (Claude Code 2.1.352's choice): its own digit.
+        let auto = PermissionMenu(yes: 1, alwaysRule: "git *", always: 2, autoMode: 3, no: 4)
+        #expect(AnswerPlan.permission(auto, choice: .autoMode) == [.expect(.permission(auto)), .keys(["3"])])
+        #expect(AnswerPlan.permission(auto, choice: .no) == [.expect(.permission(auto)), .keys(["4"])])
+        #expect(AnswerPlan.permission(PermissionMenu(yes: 1, alwaysRule: nil, always: nil, autoMode: 10, no: 11), choice: .yes).isEmpty)
     }
 
     // MARK: Expectations

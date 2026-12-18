@@ -123,6 +123,10 @@ choices and several questions with one Submit, the field after `3 · No…`, and
   `3 · No…`. A menu whose choices Workdeck does not recognize, or a screen it cannot read, gets no capsules: the
   message shows its text and command as today and an `Answer in the terminal` link that shows the chat in the grid
   with the keyboard on it, as Open does *(my call)*. If the menu has no "don't ask again" choice, there is no capsule 2.
+  Ruling C50 (the user, 2026-12-18, after a 53-column pane hid `Always`): a rule a narrow pane cut inside a word (a
+  folder's long path) is joined back as one word, so `Always` is offered at any width; in the rare case of a word that
+  ended at the line's very edge the capsule's rule lacks a space. Claude Code 2.1.352's `Yes, and switch to auto mode`
+  is offered too, as `Yes + auto mode` with its own digit (the user).
   `3 · No…` submitted sends the menu's "no, and tell Claude what to do" choice and puts the keyboard in the field
   (`Tell Claude what to do instead…`), whose message goes to that chat.
 

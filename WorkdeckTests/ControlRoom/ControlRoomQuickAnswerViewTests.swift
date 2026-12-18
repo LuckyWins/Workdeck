@@ -408,6 +408,9 @@ struct ControlRoomQuickAnswerViewTests {
         #expect(NeedsYouOption(number: 0, label: "Yes", detail: nil, isNumbered: false).capsule == "Yes")
         #expect(ControlRoomText.permissionAlways(rule: nil) == "Always")
         #expect(ControlRoomText.permissionAlways(rule: "git push *") == "Always: git push *")
+        // A rule is screen text: a direction override or another invisible format mark in it is not drawn.
+        #expect(ControlRoomText.permissionAlways(rule: "echo a\u{202E}b\u{200B}c *") == "Always: echo abc *")
+        #expect(ControlRoomText.permissionAutoMode == "Yes + auto mode")
 
         // A message adds them under its bubble, or the link where nothing can be marked; nothing while its menu is read.
         func height(_ offer: QuickAnswerOffer?) -> CGFloat {

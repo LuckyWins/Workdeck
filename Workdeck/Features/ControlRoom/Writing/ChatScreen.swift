@@ -92,10 +92,13 @@ nonisolated struct QuestionReview: Equatable, Sendable, CustomStringConvertible,
 /// A permission menu's choices by the numbers it shows them with; a digit picks its choice and confirms at once.
 nonisolated struct PermissionMenu: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     var yes: Int
-    /// What the "don't ask again" choice would save, as the menu shows it: a command rule (`git push *`) or a folder.
-    /// `nil`, and `always` with it, when the menu has no such choice or its wrapped text cannot be read for sure.
+    /// What the "don't ask again" choice would save, as the menu shows it: a command rule (`git push *`) or a folder,
+    /// its wrapped lines joined as the screen most likely means them (`readWrapped`, C50). `nil`, and `always` with it,
+    /// when the menu has no such choice or two of them.
     var alwaysRule: String?
     var always: Int?
+    /// `Yes, and switch to auto mode` (Claude Code 2.1.352): allows the call and puts the chat in auto mode.
+    var autoMode: Int? = nil
     /// Rejects the call; Claude Code then waits at an empty prompt box for what to do instead.
     var no: Int
     /// The menu's lines from its title (`Bash command`, `Edit file`, `Create file`…) to its `Do you want to …?`, as
@@ -128,7 +131,19 @@ nonisolated struct PermissionMenu: Equatable, Sendable, CustomStringConvertible,
         }
     }
 
-    var description: String { "PermissionMenu(yes \(yes), always \(always.map(String.init) ?? "none"), no \(no))" }
+    /// The digit of `choice`; `nil` when the menu does not have it.
+    func number(for choice: PermissionChoice) -> Int? {
+        switch choice {
+        case .yes: yes
+        case .always: always
+        case .autoMode: autoMode
+        case .no: no
+        }
+    }
+
+    var description: String {
+        "PermissionMenu(yes \(yes), always \(always.map(String.init) ?? "none"), auto mode \(autoMode.map(String.init) ?? "none"), no \(no))"
+    }
     var customMirror: Mirror { Mirror(self, children: []) }
 }
 
@@ -673,44 +688,60 @@ private nonisolated enum ClaudeScreen {
         guard labels.first == "Yes", labels.last == "No", labels.dropFirst().dropLast().allSatisfy({ $0.hasPrefix("Yes, ") })
         else { return .unknown }
         let candidates = labels.indices.dropFirst().dropLast().filter { alwaysRule(labels[$0]) != nil }
-        // Two "don't ask again" choices, or one whose wrapped text is uncertain: no choice is offered.
+        // Two "don't ask again" choices: no choice is offered.
         let always = candidates.count == 1 ? candidates[0] : nil
-        let saved = always.flatMap { readWrapped(pieces[$0], width: width) }.flatMap(alwaysRule)
+        let saved = always.flatMap { alwaysRule(readWrapped(pieces[$0], width: width)) }
+        let switches = labels.indices.dropFirst().dropLast().filter { labels[$0].hasPrefix(autoModeChoice) }
         let shown = lines[(rule + 1)...ask].map { String($0.text.dropFirst($0.text.hasPrefix(" ") ? 1 : 0)) }
         return .permission(PermissionMenu(yes: 1, alwaysRule: saved, always: saved == nil ? nil : always.map { $0 + 1 },
-                                          no: labels.count, shown: shown))
+                                          autoMode: switches.count == 1 ? switches[0] + 1 : nil, no: labels.count,
+                                          shown: shown))
     }
 
-    /// A choice's lines as one text, or `nil` when where a line broke cannot be told for sure. Claude Code wraps a
-    /// menu's text one column short of the pane and cuts a word only when it is longer than the text's width (the
-    /// pane less seven columns): a line ending short of that broke at a space; a full one broke at a space too when
-    /// the words on either side fit that width together; otherwise it is either, so `nil`.
-    private static func readWrapped(_ pieces: [(text: String, prefix: Int)], width: Int) -> String? {
+    /// Claude Code 2.1.352's choice that allows the call and switches the chat to auto mode; ` · auto mode handles
+    /// these prompts for you` follows it.
+    private static let autoModeChoice = "Yes, and switch to auto mode"
+
+    /// A choice's lines as one text, as the screen most likely means it (C50). Claude Code wraps a menu's text one
+    /// column short of the pane and cuts a word only when it is longer than the text's width (the pane less seven
+    /// columns): a line ending short of that broke at a space; a full one broke at a space too when the words on
+    /// either side fit that width together; a full one whose words do not was cut inside one long word (a path, a long
+    /// command), joined without a space: in the rare case of a word that ended at the very edge, a space is lost. The
+    /// choice's own words before and after its rule always end at a space, and so does a line whose width is not
+    /// certain (wide or invisible characters), as most lines do.
+    private static func readWrapped(_ pieces: [(text: String, prefix: Int)], width: Int) -> String {
         let full = width - 1
         let columns = full - 6
         var text = pieces[0].text
         for index in pieces.indices.dropFirst() {
             let previous = pieces[index - 1]
-            guard let used = displayColumns(previous.text).map({ $0 + previous.prefix }) else { return nil }
             let next = pieces[index].text
-            if used >= full {
-                guard let end = displayColumns(String(previous.text.reversed().prefix { $0 != " " })),
-                      let start = displayColumns(next.prefix { $0 != " " }), end + start <= columns else { return nil }
+            let rest = pieces[index...].map(\.text).joined(separator: " ")
+            var isCut = false
+            if !ruleOpenings.contains(text), rest != ruleClosing,
+               let used = displayColumns(previous.text).map({ $0 + previous.prefix }), used >= full,
+               let end = displayColumns(String(previous.text.reversed().prefix { $0 != " " })),
+               let start = displayColumns(next.prefix { $0 != " " }) {
+                isCut = end + start > columns
             }
-            text += " " + next
+            text += (isCut ? "" : " ") + next
         }
         return text
     }
+
+    /// The words before a "don't ask again" choice's rule, and after a folder's.
+    private static let ruleOpenings = ["Yes, and don’t ask again for:", "Yes, and don't ask again for:", "Yes, and always allow access to"]
+    private static let ruleClosing = "from this project"
 
     /// The rule a "don't ask again" choice would save: `Yes, and don’t ask again for: <rule>` or
     /// `Yes, and always allow access to <folder> from this project`.
     private static func alwaysRule(_ label: String) -> String? {
         var rule: Substring?
-        for prefix in ["Yes, and don’t ask again for: ", "Yes, and don't ask again for: "] where label.hasPrefix(prefix) {
+        for prefix in ruleOpenings.prefix(2).map({ $0 + " " }) where label.hasPrefix(prefix) {
             rule = label.dropFirst(prefix.count)
         }
-        let access = "Yes, and always allow access to "
-        let project = " from this project"
+        let access = ruleOpenings[2] + " "
+        let project = " " + ruleClosing
         if label.hasPrefix(access), label.hasSuffix(project), label.count > access.count + project.count {
             rule = label.dropFirst(access.count).dropLast(project.count)
         }

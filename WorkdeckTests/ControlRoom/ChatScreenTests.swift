@@ -180,8 +180,9 @@ import Foundation
     // MARK: Permission menus
 
     private func permission(title: String, detail: [String], question: String, options: [String],
-                            footer: String = " \u{1B}[38;5;248mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel\u{1B}[39m") -> [String] {
-        history + ["\u{1B}[38;5;153m" + String(repeating: "─", count: 60), " " + bold(title)] + detail
+                            footer: String = " \u{1B}[38;5;248mtab to amend · ctrl+x r to report unwanted prompt · esc to cancel\u{1B}[39m",
+                            width: Int = 60) -> [String] {
+        history + ["\u{1B}[38;5;153m" + String(repeating: "─", count: width), " " + bold(title)] + detail
             + ["", " \u{1B}[39m" + question] + options + ["", footer] + padding
     }
 
@@ -207,7 +208,7 @@ import Foundation
             "   \u{1B}[38;5;248m3. \u{1B}[39mYes, and switch to auto mode \u{1B}[38;5;248m· auto mode handles these prompts for you\u{1B}[39m",
             "\u{1B}[38;5;248m   4. \u{1B}[39mNo",
         ])
-        #expect(numbers(claude(menu)) == PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 4))
+        #expect(numbers(claude(menu)) == PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, autoMode: 3, no: 4))
 
         // The highlight may be anywhere: a digit picks its option wherever it is.
         let onNo = permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?", options: [
@@ -217,35 +218,67 @@ import Foundation
 
         // A folder access rule on one line.
         let access = bashMenu(["   2. Yes, and always allow access to /srv/garden from this project"])
-        #expect(numbers(claude(access)) == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, no: 4))
+        #expect(numbers(claude(access)) == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, autoMode: 3, no: 4))
     }
 
-    @Test func aWrappedRuleIsReadOnlyWhenTheWrapIsCertain() throws {
+    @Test func aWrappedRuleIsReadAsTheScreenMostLikelyMeansIt() throws {
         // The menu's text ends a column short of the pane (59 of 60) and spans 53 columns after `   2. `.
         // A line ending short of that broke at a space.
         let short = "   2. Yes, and always allow access to /srv/garden from"
         try #require(short.count < 59)
         #expect(numbers(claude(bashMenu([short, "      this project"])))
-                == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, no: 4))
+                == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, autoMode: 3, no: 4))
         // A full line whose last word and the next line's first fit the width together broke at a space too.
         let full = "   2. Yes, and always allow access to /srv/garden from this"
         try #require(full.count == 59)
         #expect(numbers(claude(bashMenu([full, "      project"])))
-                == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, no: 4))
-        // A long path cut at the edge could be a cut word or two words: no rule, no choice offered.
+                == PermissionMenu(yes: 1, alwaysRule: "/srv/garden", always: 2, autoMode: 3, no: 4))
+        // A full line whose words do not fit together was cut inside one long word (C50): glued back.
         let cut = "   2. Yes, and always allow access to /Users/someone/projec"
         try #require(cut.count == 59)
         let long = bashMenu([cut, "      ts/a-very-long-folder-name-for-the-garden-planner from", "      this project"])
-        #expect(numbers(claude(long)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
-        // Characters whose width is not certain (wide East Asian ones) on a wrapped line: no rule either.
+        #expect(numbers(claude(long)) == PermissionMenu(
+            yes: 1, alwaysRule: "/Users/someone/projects/a-very-long-folder-name-for-the-garden-planner", always: 2, autoMode: 3, no: 4))
+        // The choice's own words before the rule end at a space, even on a full line before a long word (a pane 36
+        // columns wide: lines end at 35, 29 columns after `   2. `).
+        let edge = "   2. Yes, and don’t ask again for:"
+        try #require(edge.count == 35)
+        let narrow = permission(title: "Bash command", detail: bashDetail, question: "Do you want to proceed?", options: [
+            " ❯ 1. Yes", edge, "      " + String(repeating: "x", count: 29), "      yyyy *", "   3. No",
+        ], width: 36)
+        #expect(numbers(claude(narrow)) == PermissionMenu(
+            yes: 1, alwaysRule: String(repeating: "x", count: 29) + "yyyy *", always: 2, no: 3))
+        // Characters whose width is not certain (wide East Asian ones) on a wrapped line: a break at a space, as most are.
         let wide = bashMenu(["   2. Yes, and don’t ask again for: echo 花園の計画 and then", "      some more *"])
-        #expect(numbers(claude(wide)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
-        // A direction mark or a line separator may take no column: no rule when such a line wrapped.
-        let marked = bashMenu(["   2. Yes, and don’t ask again for: echo a\u{202E}b and then", "      some more *"])
-        #expect(numbers(claude(marked)) == PermissionMenu(yes: 1, alwaysRule: nil, always: nil, no: 4))
+        #expect(numbers(claude(wide)) == PermissionMenu(
+            yes: 1, alwaysRule: "echo 花園の計画 and then some more *", always: 2, autoMode: 3, no: 4))
         // On one line nothing is joined: the rule is read as it is.
         let oneLine = bashMenu(["   2. Yes, and don’t ask again for: echo 花園 *"])
-        #expect(numbers(claude(oneLine)) == PermissionMenu(yes: 1, alwaysRule: "echo 花園 *", always: 2, no: 4))
+        #expect(numbers(claude(oneLine)) == PermissionMenu(yes: 1, alwaysRule: "echo 花園 *", always: 2, autoMode: 3, no: 4))
+    }
+
+    /// Claude Code 2.1.352 in a pane 53 columns wide (a scratch chat, 2026-12-18; the path made up, as long as the real
+    /// one): the folder's path is cut inside a word over two lines, the auto mode choice wraps too.
+    @Test func aNarrowPanesCutFolderIsGluedBack() throws {
+        let command = "touch /Users/person/Development/xcodeProjects/Workdeck/.superpowers/permission-test-2.txt"
+        let detail = [" \u{1B}[0m\u{1B}[38;2;168;168;168mMake a test file\u{1B}[39m", "", "\u{1B}[38;2;80;80;80m" + String(repeating: "╌", count: 53),
+                      " \u{1B}[2m\u{1B}[39m│ \u{1B}[0mtouch /Users/person/Development/xcodeProjects/Wor",
+                      " \u{1B}[2m│ \u{1B}[0mkdeck/.superpowers/permission-test-2.txt",
+                      "\u{1B}[38;2;80;80;80m" + String(repeating: "╌", count: 53)]
+        let menu = permission(title: "Bash command", detail: detail, question: "Do you want to proceed?", options: [
+            " \u{1B}[38;2;177;185;249m❯ \u{1B}[38;2;168;168;168m1. \u{1B}[38;2;177;185;249mYes\u{1B}[39m",
+            "\u{1B}[38;2;177;185;249m   \u{1B}[38;2;168;168;168m2. \u{1B}[39mYes, and always allow access to",
+            "      \u{1B}[1m/Users/person/Development/xcodeProjects/Workde\u{1B}[0m",
+            "      \u{1B}[1mck/.superpowers \u{1B}[0mfrom this project",
+            "   \u{1B}[38;2;168;168;168m3. \u{1B}[39mYes, and switch to auto mode \u{1B}[38;2;168;168;168m· auto mode\u{1B}[39m",
+            "      \u{1B}[38;2;168;168;168mhandles these prompts for you\u{1B}[39m",
+            "\u{1B}[38;2;168;168;168m   4. \u{1B}[39mNo",
+        ], footer: " \u{1B}[38;2;168;168;168mtab to amend · esc to cancel\u{1B}[39m", width: 53)
+        try #require(("      /Users/person/Development/xcodeProjects/Workde").count == 52)
+        guard case .permission(let read) = claude(menu) else { Issue.record("not a permission"); return }
+        #expect(read.alwaysRule == "/Users/person/Development/xcodeProjects/Workdeck/.superpowers")
+        #expect(read.always == 2 && read.autoMode == 3 && read.no == 4)
+        #expect(read.shows(tool: "Bash", command: command, fileName: nil))
     }
 
     @Test func anEditPermissionWithoutAlwaysHasNone() {

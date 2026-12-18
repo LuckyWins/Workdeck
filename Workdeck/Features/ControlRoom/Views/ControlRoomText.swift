@@ -73,10 +73,15 @@ nonisolated enum ControlRoomText {
     /// A permission menu's choices as capsules (C38).
     static let permissionYes = "Yes"
     static let permissionNo = "No…"
+    /// Yes, and switch the chat to auto mode (Claude Code 2.1.352's choice).
+    static let permissionAutoMode = "Yes + auto mode"
 
     /// The "don't ask again" choice with the rule it would save, on one line: "Always: git push *"; "Always" without one.
+    /// The rule is screen text: invisible format marks in it (a direction override, a zero-width space) are left out, so
+    /// it cannot be drawn in another order than the terminal's.
     static func permissionAlways(rule: String?) -> String {
-        let rule = rule.map(oneLine) ?? ""
+        let visible = rule.map { String(String.UnicodeScalarView($0.unicodeScalars.filter { $0.properties.generalCategory != .format })) }
+        let rule = visible.map(oneLine) ?? ""
         return rule.isEmpty ? "Always" : "Always: \(rule)"
     }
 

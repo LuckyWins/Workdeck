@@ -120,7 +120,8 @@ nonisolated enum ChatStep: Equatable, Sendable, CustomStringConvertible, CustomR
 }
 
 nonisolated enum PermissionChoice: Equatable, Sendable {
-    case yes, always, no
+    /// `autoMode`: yes, and switch the chat to auto mode (Claude Code 2.1.352).
+    case yes, always, autoMode, no
 }
 
 /// The keys that answer a menu, from the behavior verified on Claude Code 2.1.349 (Task 1's report): digits are
@@ -165,19 +166,12 @@ nonisolated enum AnswerPlan {
         return steps
     }
 
-    /// `[]` for "don't ask again" when the menu has none. `.no` presses No only: the words go to the empty box after.
+    /// `[]` for a choice the menu does not have ("don't ask again", auto mode). `.no` presses No only: the words go to
+    /// the empty box after.
     static func permission(_ menu: PermissionMenu, choice: PermissionChoice) -> [ChatStep] {
-        let digit: Int
         // A digit is one key: nothing above 9 goes out.
-        guard (1...9).contains(menu.yes), (1...9).contains(menu.no), menu.always.map({ (1...9).contains($0) }) ?? true
-        else { return [] }
-        switch choice {
-        case .yes: digit = menu.yes
-        case .always:
-            guard let always = menu.always else { return [] }
-            digit = always
-        case .no: digit = menu.no
-        }
+        guard [menu.yes, menu.always, menu.autoMode, menu.no].allSatisfy({ $0.map { (1...9).contains($0) } ?? true }),
+              let digit = menu.number(for: choice) else { return [] }
         return [.expect(.permission(menu)), .keys([String(digit)])]
     }
 }

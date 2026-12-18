@@ -2329,8 +2329,9 @@ struct ControlRoomControllerTests {
             return
         }
         // The menu's own digits; capsule 2 with the rule it would save.
-        #expect(PermissionCapsule.capsules(menu).map(\.option.capsule) == ["1 · Yes", "2 · Always: npm run build *", "4 · No…"])
-        #expect(PermissionCapsule.capsules(menu).map(\.choice) == [.yes, .always, .no])
+        #expect(PermissionCapsule.capsules(menu).map(\.option.capsule)
+                == ["1 · Yes", "2 · Always: npm run build *", "3 · Yes + auto mode", "4 · No…"])
+        #expect(PermissionCapsule.capsules(menu).map(\.choice) == [.yes, .always, .autoMode, .no])
         // Reading the menu typed nothing.
         #expect(terminal.keyPresses.isEmpty && terminal.pastes.isEmpty)
         #expect(controller.waitingTool(sessionID: "w", call: "call-w") == "Bash")
@@ -2342,6 +2343,8 @@ struct ControlRoomControllerTests {
         controller.toggleQuickAnswer(.permission(.always), for: item)
         #expect(controller.quickAnswer(for: waitingKey).permission == nil)
         #expect(!controller.quickAnswer(for: waitingKey).canSubmit(offer))
+        controller.toggleQuickAnswer(.permission(.autoMode), for: item)
+        #expect(controller.quickAnswer(for: waitingKey).steps(for: offer) == [.expect(.permission(menu)), .keys(["3"]), .expect(.notPermission(menu))])
         controller.toggleQuickAnswer(.permission(.yes), for: item)
         controller.toggleQuickAnswer(.permission(.no), for: item)
         #expect(controller.quickAnswer(for: waitingKey).permission == .no)
@@ -2377,6 +2380,8 @@ struct ControlRoomControllerTests {
         }
         #expect(PermissionCapsule.capsules(plain).map(\.option.capsule) == ["1 · Yes", "2 · No…"])
         plainRoom.toggleQuickAnswer(.permission(.always), for: plainItem)
+        #expect(plainRoom.quickAnswer(for: key("y", 5)).permission == nil)
+        plainRoom.toggleQuickAnswer(.permission(.autoMode), for: plainItem)
         #expect(plainRoom.quickAnswer(for: key("y", 5)).permission == nil)
 
         // A screen that shows no menu for this call: read four times, a second apart, then no capsules and the link.
