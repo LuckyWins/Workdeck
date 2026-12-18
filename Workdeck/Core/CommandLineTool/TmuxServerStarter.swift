@@ -190,6 +190,9 @@ nonisolated final class TmuxServerStarter: Sendable {
     private let loggedFallbacks = Mutex<Set<String>>([])
     /// Whether the server that answers is known to be the job's or not: looked at until it is, then never again.
     private let ownerIsKnown = Mutex(false)
+    /// The job this starter last bootstrapped was bootstrapped here, not by the separate instance: launchd counts it
+    /// as the app's, and loginwindow removes it when the app quits or crashes in front.
+    private let bootstrappedHere = Mutex(false)
     /// The end of a log line for a server that is not the job's.
     private static let unprotected = "its chats end if Workdeck quits or crashes while in front"
 
@@ -233,12 +236,15 @@ nonisolated final class TmuxServerStarter: Sendable {
 
     /// Whether Workdeck's tmux server runs as its launchd job.
     enum ServerState: Equatable, Sendable {
-        case job, notJob, noServer
+        /// The job's, which this starter had bootstrapped here (`unprotectedJob`): its chats end when Workdeck quits or
+        /// crashes in front.
+        case job, unprotectedJob, notJob, noServer
     }
 
-    /// The server's process (`display-message -p '#{pid}'`) is the job's (`launchctl print`): `.job`; a server that
-    /// answers otherwise: `.notJob`; none: `.noServer`. `nil` when it cannot be told (tmux or launchd did not answer in
-    /// time, or launchd answered with an error that says nothing of the job). Only reads; off the main actor.
+    /// The server's process (`display-message -p '#{pid}'`) is the job's (`launchctl print`): `.job`, or
+    /// `.unprotectedJob` when this starter bootstrapped the job itself; a server that answers otherwise: `.notJob`;
+    /// none: `.noServer`. `nil` when it cannot be told (tmux or launchd did not answer in time, or launchd answered with
+    /// an error that says nothing of the job). Only reads; off the main actor.
     func serverState() -> ServerState? {
         guard let tmux = WorkdeckTmux.binary(path: environment["PATH"], isExecutable: isExecutable) else { return .noServer }
         guard let shown = call(WorkdeckTmux.clientArguments(tmux, ["display-message", "-p", "#{pid}"], socketName: socketName))
@@ -246,7 +252,9 @@ nonisolated final class TmuxServerStarter: Sendable {
         guard shown.status == 0 else { return .noServer }
         guard let serverPID = Int32(shown.output.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
         switch jobState("gui/\(userID)/\(label)") {
-        case .running(let pid?): return pid == serverPID ? .job : .notJob
+        case .running(let pid?):
+            guard pid == serverPID else { return .notJob }
+            return bootstrappedHere.withLock { $0 } ? .unprotectedJob : .job
         case .notLoaded, .loaded: return .notJob
         case .running(nil), .unknown: return nil
         }
@@ -256,6 +264,7 @@ nonisolated final class TmuxServerStarter: Sendable {
     static func diagnosticsLine(_ state: ServerState?) -> String {
         let answer = switch state {
         case .job: "yes"
+        case .unprotectedJob: "yes, bootstrapped by Workdeck itself (\(unprotected))"
         case .notJob: "no"
         case .noServer: "no server"
         case nil: "unknown"
@@ -369,12 +378,13 @@ nonisolated final class TmuxServerStarter: Sendable {
         if state == .loaded {
             _ = runner.run(["/bin/launchctl", "bootout", service], environment: environment)
         }
-        let instance = instance()
-        guard let byInstance = bootstrap(file, by: instance, domain: domain, service: service, environment: environment) else {
+        let byInstance = bootstrap(file, by: instance(), domain: domain, service: service, environment: environment)
+        unlink(file.path)
+        guard let byInstance else {
             logOnce("launchctl bootstrap failed")
             return false
         }
-        unlink(file.path)
+        bootstrappedHere.withLock { $0 = !byInstance }
         guard waitUntilAnswers(tmux, environment: environment) else {
             logOnce("the job's server did not answer")
             return false
@@ -389,13 +399,15 @@ nonisolated final class TmuxServerStarter: Sendable {
         return true
     }
 
-    /// How long the separate instance has to start, bootstrap the job and end.
-    static let instanceTimeout: Duration = .seconds(15)
+    /// How long the separate instance has to start, bootstrap the job and end (it takes well under a second), short
+    /// enough that a start stays within the time the command waits for one (`AppLinkClient.tmuxTimeout`).
+    static let instanceTimeout: Duration = .seconds(5)
 
     /// Bootstraps the job in `file`: by the separate instance when there is one, and here when there is none or launchd
     /// holds no job after the instance ended (it did not start, or refused the file). `true` when the instance did (or
     /// launchd did not say: then the job's server answering decides), `false` when it was done here, `nil` when neither
-    /// did.
+    /// did. A bootstrap here that fails because launchd holds the job by then is the instance's, late (`open` ended at
+    /// its timeout).
     private func bootstrap(_ file: URL, by instance: TmuxJobInstance?, domain: String, service: String,
                            environment: [String: String]) -> Bool? {
         if let instance {
@@ -403,7 +415,12 @@ nonisolated final class TmuxServerStarter: Sendable {
             guard jobState(service) == .notLoaded else { return true }
             logOnce("the separate Workdeck did not bootstrap the job")
         }
-        return runner.run(["/bin/launchctl", "bootstrap", domain, file.path], environment: environment) == 0 ? false : nil
+        if runner.run(["/bin/launchctl", "bootstrap", domain, file.path], environment: environment) == 0 { return false }
+        guard instance != nil else { return nil }
+        switch jobState(service) {
+        case .loaded, .running: return true
+        case .notLoaded, .unknown: return nil
+        }
     }
 
     /// `pid` may be signalled as the job's server: never 0 or 1, nor a negative number (`kill` would signal a process
@@ -441,7 +458,7 @@ nonisolated final class TmuxServerStarter: Sendable {
     private func noteWhoseServer() {
         guard !ownerIsKnown.withLock({ $0 }) else { return }
         switch serverState() {
-        case .job:
+        case .job, .unprotectedJob:
             ownerIsKnown.withLock { $0 = true }
         case .notJob:
             ownerIsKnown.withLock { $0 = true }

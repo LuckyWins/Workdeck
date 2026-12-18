@@ -26,35 +26,61 @@ nonisolated struct TmuxJobInstance: Equatable, Sendable {
         ["/usr/bin/open", "-n", "-g", "-j", "-W", bundle.path, "--args", Self.argument]
     }
 
-    /// This app's bundle, when the executable on disk is still the one running: a bundle replaced since (an update or an
+    /// What a launch with `arguments` (the process's, the executable's path first) is: the app; the instance, opened
+    /// with `argument` alone; or neither, `argument` among others, which ends at once: a launch that names the
+    /// instance never goes on as the app.
+    enum Launch: Equatable, Sendable {
+        case app, instance, refused
+    }
+
+    static func launch(_ arguments: [String]) -> Launch {
+        guard arguments.dropFirst().contains(argument) else { return .app }
+        return arguments.count == 2 ? .instance : .refused
+    }
+
+    /// This app's bundle, when the build on disk is still the one running: a bundle replaced since (an update or an
     /// install waiting for the restart) may be an older build that does not know `argument` and would run as a second
     /// Workdeck. `nil` too when the app does not run from a bundle or its launch was not noted.
     static func current(bundle: Bundle = .main) -> TmuxJobInstance? {
         guard bundle.bundleURL.pathExtension == "app", let executable = bundle.executableURL,
-              let launched = launchedExecutable.withLock({ $0 }), launched == FileIdentity(executable.path) else {
+              let launched = launchedBuild.withLock({ $0 }), launched == build(of: executable) else {
             return nil
         }
         return TmuxJobInstance(bundle: bundle.bundleURL)
     }
 
-    /// The running executable's file, noted as the app starts (`WorkdeckMain`), before anything can replace it.
+    /// The running build's files, noted as the app starts (`WorkdeckMain`), before anything can replace them.
     static func noteLaunch(executable: URL? = Bundle.main.executableURL) {
-        let identity = executable.flatMap { FileIdentity($0.path) }
-        launchedExecutable.withLock { $0 = identity }
+        let build = executable.flatMap(build(of:))
+        launchedBuild.withLock { $0 = build }
     }
 
-    private static let launchedExecutable = Mutex<FileIdentity?>(nil)
+    private static let launchedBuild = Mutex<[FileIdentity]?>(nil)
 
-    /// A file as the file system knows it: a file replaced at the same path has another.
+    /// The build's files: the executable, and the `<executable>.debug.dylib` beside it that holds the code of an Xcode
+    /// debug build (whose executable is a stub that may not change between builds). `nil` without the executable.
+    static func build(of executable: URL) -> [FileIdentity]? {
+        guard let main = FileIdentity(executable.path) else { return nil }
+        return [main] + [FileIdentity(executable.path + ".debug.dylib")].compactMap { $0 }
+    }
+
+    /// A file as the file system knows it: a file replaced at the same path has another inode, and one rewritten in
+    /// place (a copy over it) another size or time.
     struct FileIdentity: Equatable, Sendable {
         let device: dev_t
         let inode: ino_t
+        let size: off_t
+        let seconds: Int
+        let nanoseconds: Int
 
         init?(_ path: String) {
             var info = stat()
             guard stat(path, &info) == 0 else { return nil }
             device = info.st_dev
             inode = info.st_ino
+            size = info.st_size
+            seconds = info.st_mtimespec.tv_sec
+            nanoseconds = info.st_mtimespec.tv_nsec
         }
     }
 

@@ -39,7 +39,8 @@ struct TmuxServerJobTests {
         #expect(printed.status == 0)
         #expect(Self.jobPID(in: printed.output) == serverPID)
         #expect(CodexProcess.parentPID(serverPID) == 1)
-        #expect(starter.serverState() == .job)
+        // Bootstrapped by the test host itself (tests give no separate instance): counted as the host's.
+        #expect(starter.serverState() == .unprotectedJob)
         // The process the starter would signal runs the job's tmux, as `proc_pidpath` reads it.
         let executable = try #require(TmuxServerStarter.executablePath(of: serverPID))
         #expect(URL(filePath: executable).resolvingSymlinksInPath().path == tmux.resolvingSymlinksInPath().path)

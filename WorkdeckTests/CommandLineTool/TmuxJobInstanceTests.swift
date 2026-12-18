@@ -40,6 +40,15 @@ struct TmuxJobInstanceTests {
         #expect(TmuxJobInstance.argument == "--bootstrap-tmux-job")
     }
 
+    /// Only the argument alone makes the instance; among others it ends the launch, which never goes on as the app.
+    @Test func whatALaunchIs() {
+        #expect(TmuxJobInstance.launch(["/A/Workdeck"]) == .app)
+        #expect(TmuxJobInstance.launch(["/A/Workdeck", "-NSDocumentRevisionsDebugMode", "YES"]) == .app)
+        #expect(TmuxJobInstance.launch(["/A/Workdeck", "--bootstrap-tmux-job"]) == .instance)
+        #expect(TmuxJobInstance.launch(["/A/Workdeck", "--bootstrap-tmux-job", "extra"]) == .refused)
+        #expect(TmuxJobInstance.launch(["/A/Workdeck", "-psn_0_1", "--bootstrap-tmux-job"]) == .refused)
+    }
+
     /// The file Workdeck wrote is bootstrapped into the user's GUI domain, and `launchctl`'s status is the instance's.
     @Test func theJobsFileIsBootstrapped() throws {
         let folder = makeTemporaryDirectory()
@@ -108,6 +117,22 @@ struct TmuxJobInstanceTests {
         let replacement = macOS.appending(path: ".MadeUp.new")
         try Data("two".utf8).write(to: replacement)
         #expect(rename(replacement.path, executable.path) == 0)
+        #expect(TmuxJobInstance.current(bundle: bundle) == nil)
+        // Copied over in place: the same file, another size.
+        TmuxJobInstance.noteLaunch(executable: executable)
+        #expect(TmuxJobInstance.current(bundle: bundle) != nil)
+        try Data("three!".utf8).write(to: executable, options: [])
+        #expect(TmuxJobInstance.current(bundle: bundle) == nil)
+        // A debug build's code beside a stub that stays: its dylib is part of the build.
+        TmuxJobInstance.noteLaunch(executable: executable)
+        let dylib = URL(filePath: executable.path + ".debug.dylib")
+        try Data("code".utf8).write(to: dylib)
+        #expect(TmuxJobInstance.current(bundle: bundle) == nil)
+        TmuxJobInstance.noteLaunch(executable: executable)
+        #expect(TmuxJobInstance.build(of: executable)?.count == 2)
+        #expect(TmuxJobInstance.current(bundle: bundle) != nil)
+        try FileManager.default.removeItem(at: dylib)
+        try Data("new code".utf8).write(to: dylib)
         #expect(TmuxJobInstance.current(bundle: bundle) == nil)
     }
 }
