@@ -272,7 +272,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
+    /// A separate instance of Workdeck bootstraps the server's job (`TmuxJobInstance`): one Workdeck bootstrapped itself
+    /// is removed by loginwindow, with every chat, when Workdeck quits or crashes in front.
     let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory,
+                                        instance: { TmuxJobInstance.current() },
                                         call: TmuxSessions.runProcess)
 
     /// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6).

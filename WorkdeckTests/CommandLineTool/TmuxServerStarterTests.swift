@@ -24,7 +24,7 @@ private final class RecordingRunner: ProgramRunning, @unchecked Sendable {
 /// reads it then.
 private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     enum Call: Equatable {
-        case answers, serverPID, print, bootout, bootstrap, signal, startServer, other
+        case answers, serverPID, print, bootout, bootstrap, openInstance, signal, startServer, other
     }
 
     /// The process of a job that runs, as `launchctl print` gives it.
@@ -55,11 +55,17 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
     let answersAfterSignal: Bool
     /// The answer check at which a running job's process ends (launchd still holds the job).
     let jobEndsAtCheck: Int?
+    /// `open`'s status for the separate instance, and whether that instance bootstraps the job.
+    let openStatus: Int32?
+    let instanceBootstraps: Bool
 
     init(serverRuns: Bool = false, serverIsTheJobs: Bool = false, loaded: Bool? = nil, jobRuns: Bool = false,
          answersFromCheck: Int? = nil, printFails: Bool = false, printStatus: Int32 = 0, answersAfterSignal: Bool = false,
-         jobEndsAtCheck: Int? = nil, bootstrapStatus: Int32? = 0, jobServes: Bool = true, spawnStatus: Int32? = 0) {
+         jobEndsAtCheck: Int? = nil, bootstrapStatus: Int32? = 0, jobServes: Bool = true, spawnStatus: Int32? = 0,
+         openStatus: Int32? = 0, instanceBootstraps: Bool = true) {
         self.jobEndsAtCheck = jobEndsAtCheck
+        self.openStatus = openStatus
+        self.instanceBootstraps = instanceBootstraps
         self.printFails = printFails
         self.printStatus = printStatus
         self.answersAfterSignal = answersAfterSignal
@@ -93,6 +99,7 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
         if arguments.contains("list-sessions") { return .answers }
         if arguments.contains("display-message") { return .serverPID }
         if arguments.first == "kill" { return .signal }
+        if arguments.first == "/usr/bin/open", arguments.last == TmuxJobInstance.argument { return .openInstance }
         if arguments.first == "/bin/launchctl", arguments.count > 1 {
             switch arguments[1] {
             case "print": return .print
@@ -132,12 +139,13 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
             case .bootstrap:
                 if let file = arguments.last, let data = FileManager.default.contents(atPath: file) { jobFiles.append(data) }
                 guard bootstrapStatus == 0, !loaded else { return bootstrapStatus == 0 ? 5 : bootstrapStatus }
-                loaded = true
-                if jobServes {
-                    jobRuns = true
-                    serverAnswers = true
-                    serverIsTheJobs = true
-                }
+                load()
+                return 0
+            case .openInstance:
+                // The instance reads the job's file from the support folder, as the starter wrote it.
+                guard openStatus == 0, instanceBootstraps, !loaded else { return openStatus }
+                if let file = instanceJobFile, let data = FileManager.default.contents(atPath: file.path) { jobFiles.append(data) }
+                load()
                 return 0
             case .startServer:
                 if spawnStatus == 0 {
@@ -147,6 +155,19 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
                 return spawnStatus
             case .serverPID, .print, .signal, .other: return 0
             }
+        }
+    }
+
+    /// The job's file the separate instance reads (the starter's support folder's).
+    var instanceJobFile: URL?
+
+    /// A bootstrapped job: launchd holds it, and its server comes up when `jobServes`.
+    private func load() {
+        loaded = true
+        if jobServes {
+            jobRuns = true
+            serverAnswers = true
+            serverIsTheJobs = true
         }
     }
 
@@ -178,6 +199,13 @@ private final class FakeLaunchd: ProgramRunning, @unchecked Sendable {
             return 0
         }
     }
+}
+
+/// Counts calls, from any thread: the first is 1.
+private final class CallCount: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func next() -> Int { lock.withLock { count += 1; return count } }
 }
 
 /// Collects the lines a starter logs.
@@ -228,10 +256,11 @@ struct TmuxServerStarterTests {
     private func starter(_ support: URL, _ launchd: FakeLaunchd, environment: [String: String] = ["PATH": "/usr/bin"],
                          socketName: String = WorkdeckTmux.socketName,
                          label: String = TmuxServerStarter.standardLabel, log: LogLines? = nil,
-                         executable: String = "/opt/homebrew/bin/tmux") -> TmuxServerStarter {
-        TmuxServerStarter(supportDirectory: support, runner: launchd, environment: environment,
+                         executable: String = "/opt/homebrew/bin/tmux", instance: TmuxJobInstance? = nil) -> TmuxServerStarter {
+        launchd.instanceJobFile = jobFile(support)
+        return TmuxServerStarter(supportDirectory: support, runner: launchd, environment: environment,
                           isExecutable: { $0 == "/opt/homebrew/bin/tmux" }, socketName: socketName, label: label,
-                          answerTimeout: .milliseconds(300), call: { launchd.read($0) },
+                          instance: { instance }, answerTimeout: .milliseconds(300), call: { launchd.read($0) },
                           signal: { launchd.send($0, $1) }, executablePath: { _ in executable }, logged: { log?.append($0) })
     }
 
@@ -301,7 +330,63 @@ struct TmuxServerStarterTests {
         #expect(!FileManager.default.fileExists(atPath: jobFile(support).path))
         // Nothing in Library/LaunchAgents: the server never starts at login.
         #expect(!jobFile(support).path.contains("LaunchAgents"))
+        // Bootstrapped here, the job is counted as the app's.
+        #expect(log.lines == ["tmux server: started as the launchd job com.appcreators.workdeck.tmux, bootstrapped by "
+                              + "Workdeck itself; its chats end if Workdeck quits or crashes while in front"])
+    }
+
+    /// The app's starter has a separate instance of Workdeck bootstrap the job (`open -n -g -j -W`), so launchd does not
+    /// count the job as the app's; the instance reads the job's file, then it is removed.
+    @Test func aSeparateInstanceBootstrapsTheJob() throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd()
+        let log = LogLines()
+        let instance = TmuxJobInstance(bundle: URL(filePath: "/Applications/Workdeck.app"))
+        #expect(starter(support, launchd, log: log, instance: instance).start() == nil)
+        #expect(launchd.sequence == [.answers, .print, .openInstance, .print, .answers])
+        let open = try #require(launchd.recorded.map(\.arguments).first { FakeLaunchd.kind(of: $0) == .openInstance })
+        #expect(open == ["/usr/bin/open", "-n", "-g", "-j", "-W", "/Applications/Workdeck.app", "--args", "--bootstrap-tmux-job"])
+        let index = try #require(launchd.recorded.firstIndex { FakeLaunchd.kind(of: $0.arguments) == .openInstance })
+        #expect(launchd.recordedTimeouts[index] == TmuxServerStarter.instanceTimeout)
+        #expect(try bootstrappedJob(launchd)["Label"] as? String == "com.appcreators.workdeck.tmux")
+        #expect(!FileManager.default.fileExists(atPath: jobFile(support).path))
         #expect(log.lines == ["tmux server: started as the launchd job com.appcreators.workdeck.tmux"])
+    }
+
+    /// An instance that did not bootstrap the job (it did not start, or refused the file): the starter bootstraps it
+    /// itself, and says the chats are not protected.
+    @Test(arguments: [(Int32?(0), false), (Int32?(1), true), (nil, true)])
+    func anInstanceThatDidNotBootstrapIsReplacedByLaunchctl(open: Int32?, bootstraps: Bool) throws {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd(openStatus: open, instanceBootstraps: bootstraps)
+        let log = LogLines()
+        let instance = TmuxJobInstance(bundle: URL(filePath: "/Applications/Workdeck.app"))
+        #expect(starter(support, launchd, log: log, instance: instance).start() == nil)
+        #expect(launchd.sequence == [.answers, .print, .openInstance, .print, .bootstrap, .answers])
+        #expect(!FileManager.default.fileExists(atPath: jobFile(support).path))
+        #expect(log.lines == ["tmux server: the separate Workdeck did not bootstrap the job",
+                              "tmux server: started as the launchd job com.appcreators.workdeck.tmux, bootstrapped by "
+                              + "Workdeck itself; its chats end if Workdeck quits or crashes while in front"])
+    }
+
+    /// launchd does not say whether the instance bootstrapped the job: the job's server answering decides, and nothing is
+    /// bootstrapped twice.
+    @Test func anInstanceLaunchdSaysNothingOfIsWaitedFor() {
+        let support = makeSupport()
+        defer { cleanUp(support) }
+        let launchd = FakeLaunchd()
+        let printed = CallCount()
+        let instance = TmuxJobInstance(bundle: URL(filePath: "/Applications/Workdeck.app"))
+        launchd.instanceJobFile = jobFile(support)
+        // The first print (before) says there is no job, the one after the instance does not answer.
+        let starter = TmuxServerStarter(supportDirectory: support, runner: launchd, environment: ["PATH": "/usr/bin"],
+                                        isExecutable: { $0 == "/opt/homebrew/bin/tmux" }, instance: { instance },
+                                        answerTimeout: .milliseconds(300),
+                                        call: { printed.next() == 1 ? launchd.read($0) : nil })
+        #expect(starter.start() == nil)
+        #expect(launchd.sequence == [.answers, .print, .openInstance, .answers])
     }
 
     /// A job's file left from an earlier start is written fresh, with mode 0600 from the start.

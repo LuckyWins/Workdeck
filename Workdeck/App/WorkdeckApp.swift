@@ -1,6 +1,6 @@
 import SwiftUI
 
-@main
+/// The app; `WorkdeckMain` runs it.
 struct WorkdeckApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 

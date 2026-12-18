@@ -141,8 +141,10 @@ nonisolated enum ResponsibilityDisclaim {
 /// Starts Workdeck's tmux server in the app's login session, as a launchd job of its own in the user's GUI domain
 /// (`com.appcreators.workdeck.tmux`), not as the app's child. A server the app starts belongs to the app's coalition:
 /// when the app quits or crashes while it is in front, loginwindow ends the processes of that coalition, and with the
-/// server every chat in it. The job's file lives in the support folder, never in `~/Library/LaunchAgents`, so nothing
-/// starts it at login; launchd never starts it again by itself.
+/// server every chat in it. It also removes the launchd jobs counted as the app's, which a job the app bootstraps
+/// itself is: so the app's own starter has the job bootstrapped by a separate instance of Workdeck (`instance`,
+/// `TmuxJobInstance`), and bootstraps it itself only when that instance cannot. The job's file lives in the support
+/// folder, never in `~/Library/LaunchAgents`, so nothing starts it at login; launchd never starts it again by itself.
 ///
 /// The server's environment, the job's and the fallback's, is an allowlist of the app's (`serverEnvironment`).
 ///
@@ -161,6 +163,10 @@ nonisolated final class TmuxServerStarter: Sendable {
     let socketName: String
     /// The launchd job's label; only tests give another.
     let label: String
+    /// The separate instance that bootstraps the job, so it is not counted as this app's, asked for at each bootstrap
+    /// (the bundle may be replaced while the app runs): the app's own starter gives `TmuxJobInstance.current()`; tests
+    /// give none, and their jobs are bootstrapped by `launchctl` here.
+    private let instance: @Sendable () -> TmuxJobInstance?
     /// How long the job's server has to answer once bootstrapped, or while its process runs.
     private let answerTimeout: Duration
     private let supportDirectory: URL
@@ -195,6 +201,7 @@ nonisolated final class TmuxServerStarter: Sendable {
         isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         socketName: String = WorkdeckTmux.socketName,
         label: String = TmuxServerStarter.standardLabel,
+        instance: @escaping @Sendable () -> TmuxJobInstance? = { nil },
         answerTimeout: Duration = .seconds(5),
         userID: uid_t = getuid(),
         call: @escaping TmuxCall,
@@ -204,6 +211,7 @@ nonisolated final class TmuxServerStarter: Sendable {
     ) {
         self.socketName = socketName
         self.label = label
+        self.instance = instance
         self.answerTimeout = answerTimeout
         self.supportDirectory = supportDirectory
         self.runner = runner
@@ -361,7 +369,8 @@ nonisolated final class TmuxServerStarter: Sendable {
         if state == .loaded {
             _ = runner.run(["/bin/launchctl", "bootout", service], environment: environment)
         }
-        guard runner.run(["/bin/launchctl", "bootstrap", domain, file.path], environment: environment) == 0 else {
+        let instance = instance()
+        guard let byInstance = bootstrap(file, by: instance, domain: domain, service: service, environment: environment) else {
             logOnce("launchctl bootstrap failed")
             return false
         }
@@ -371,8 +380,30 @@ nonisolated final class TmuxServerStarter: Sendable {
             return false
         }
         ownerIsKnown.withLock { $0 = true }
-        log("tmux server: started as the launchd job \(label)", isError: false)
+        if byInstance {
+            log("tmux server: started as the launchd job \(label)", isError: false)
+        } else {
+            log("tmux server: started as the launchd job \(label), bootstrapped by Workdeck itself; \(Self.unprotected)",
+                isError: true)
+        }
         return true
+    }
+
+    /// How long the separate instance has to start, bootstrap the job and end.
+    static let instanceTimeout: Duration = .seconds(15)
+
+    /// Bootstraps the job in `file`: by the separate instance when there is one, and here when there is none or launchd
+    /// holds no job after the instance ended (it did not start, or refused the file). `true` when the instance did (or
+    /// launchd did not say: then the job's server answering decides), `false` when it was done here, `nil` when neither
+    /// did.
+    private func bootstrap(_ file: URL, by instance: TmuxJobInstance?, domain: String, service: String,
+                           environment: [String: String]) -> Bool? {
+        if let instance {
+            _ = runner.run(instance.openArguments, environment: environment, timeout: Self.instanceTimeout)
+            guard jobState(service) == .notLoaded else { return true }
+            logOnce("the separate Workdeck did not bootstrap the job")
+        }
+        return runner.run(["/bin/launchctl", "bootstrap", domain, file.path], environment: environment) == 0 ? false : nil
     }
 
     /// `pid` may be signalled as the job's server: never 0 or 1, nor a negative number (`kill` would signal a process
