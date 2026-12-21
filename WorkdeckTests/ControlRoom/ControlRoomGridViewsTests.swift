@@ -193,6 +193,21 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomPinButton.symbol(isPinned: false) == "pin")
     }
 
+    /// The header buttons' hover (CR56): no fill at rest, a soft one under the pointer, a deeper one pressed; the
+    /// symbol goes primary, and red for the ×.
+    @Test func theHeaderButtonsShowHoverAndPress() {
+        typealias Style = ControlRoomHeaderButtonStyle
+        #expect(Style.fill(isHovered: false, isPressed: false, dark: true) == nil)
+        #expect(Style.fill(isHovered: false, isPressed: false, dark: false) == nil)
+        #expect(Style.fill(isHovered: true, isPressed: false, dark: true) == Color.white.opacity(0.10))
+        #expect(Style.fill(isHovered: true, isPressed: false, dark: false) == Color.black.opacity(0.06))
+        #expect(Style.fill(isHovered: true, isPressed: true, dark: true) == Color.white.opacity(0.16))
+        #expect(Style.fill(isHovered: true, isPressed: true, dark: false) == Color.black.opacity(0.10))
+        #expect(Style.symbolColor(isHovered: false, isDestructive: true, base: .secondary) == .secondary)
+        #expect(Style.symbolColor(isHovered: true, isDestructive: false, base: .secondary) == .primary)
+        #expect(Style.symbolColor(isHovered: true, isDestructive: true, base: .secondary) == Color(nsColor: .systemRed))
+    }
+
     /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
     /// when it alone does not fit; the account and the state never are.
     @Test func theHeaderCutsTheTitleFirstAndTheProjectLast() {

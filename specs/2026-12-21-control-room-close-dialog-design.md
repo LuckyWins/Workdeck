@@ -1,6 +1,6 @@
 # Workdeck — Control Room: The Close Dialog in Control Room's Style, and Hover on Pane Buttons
 
-**Status:** Design, 2026-12-21. Follows `specs/2026-12-21-control-room-pane-close-design.md` (implemented). Branch
+**Status:** Implemented, 2026-12-21. Follows `specs/2026-12-21-control-room-pane-close-design.md` (implemented). Branch
 `feature/control-room`.
 
 ## Intent
@@ -45,9 +45,10 @@ no hover, so they do not feel clickable. Both confirmed as proposed below ("да
   (`labelColor` on the red reads poorly; ruling, 2026-12-21); the dark values above are used in dark appearance.
 - **The scrim:** the list, the grid and the chat panel are dimmed as for the picker; a click on the dim cancels
   (the failure card: dismisses) *(my call: as the picker's scrim closes the picker)*.
-- **Keys:** while the card shows, no key reaches a pane or the composer: Return is End Chat (OK on the failure),
-  Esc is Cancel (OK), every other key does nothing; ⌥1–6, ⌥Z, ⌥N do nothing either. The pane that had the keyboard
-  has it again once the card is gone (unless the close emptied it).
+- **Keys:** while the card shows, keys without ⌘ are taken: Return is End Chat (OK on the failure), Esc is Cancel
+  (OK), the rest do nothing, ⌥1–6, ⌥Z and ⌥N included. ⌘ key equivalents (⌘Q, ⌘W, ⌘H, ⌘M, ⌘, ⌘0, ⌥⌘0) act as
+  usual, except that none reaches a pane or the composer. The pane that had the keyboard has it again once the card
+  is gone (unless the close emptied it).
 - **Accessibility:** the card is one modal group labelled by its title; its buttons are buttons with their titles.
 
 ## Hover on the pane header's buttons

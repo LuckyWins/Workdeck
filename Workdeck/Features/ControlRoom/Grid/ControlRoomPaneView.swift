@@ -418,10 +418,11 @@ struct ControlRoomPaneHeader: View {
                 )
                 .labelStyle(.iconOnly)
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(.secondary)
                 .frame(width: Self.zoomWidth)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(ControlRoomHeaderButtonStyle())
+            .focusable(false)
             .help(isZoomed ? "Show all panes (⌥Z)" : "Zoom (⌥Z)")
             .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             if let onClose {
@@ -430,13 +431,12 @@ struct ControlRoomPaneHeader: View {
                     Label(ControlRoomText.paneCloseHelp, systemImage: "xmark")
                         .labelStyle(.iconOnly)
                         .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(.secondary)
                         .frame(width: Self.closeWidth)
                         .contentShape(Rectangle())
                 }
                 // Drawn by SwiftUI, not an AppKit button: a click leaves the keyboard where it is, so the close card gives
                 // it back to the pane that had it.
-                .buttonStyle(.plain)
+                .buttonStyle(ControlRoomHeaderButtonStyle(isDestructive: true))
                 .focusable(false)
                 .help(ControlRoomText.paneCloseHelp)
                 .accessibilityLabel(ControlRoomText.paneCloseHelp)
@@ -447,10 +447,10 @@ struct ControlRoomPaneHeader: View {
                 Button(action: onPick) {
                     Text(verbatim: ControlRoomText.pickerChevron)
                         .font(.system(size: 12))
-                        .foregroundStyle(.primary)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(ControlRoomHeaderButtonStyle(base: .primary))
+                .focusable(false)
                 .help(pick)
                 .accessibilityLabel(pick)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
@@ -491,11 +491,11 @@ struct ControlRoomPinButton: View {
         Button(action: action) {
             Image(systemName: Self.symbol(isPinned: isPinned))
                 .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(isPinned ? .primary : .secondary)
                 .frame(width: Self.width)
                 .contentShape(Rectangle())
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(ControlRoomHeaderButtonStyle(base: isPinned ? .primary : .secondary))
+        .focusable(false)
         .help(ControlRoomText.pinHelp(isPinned: isPinned))
         .accessibilityLabel(ControlRoomText.pinLabel(isPinned: isPinned, number: number))
     }
