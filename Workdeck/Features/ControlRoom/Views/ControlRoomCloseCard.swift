@@ -339,12 +339,14 @@ private struct ControlRoomCloseCardButton: View {
     }
 }
 
-/// The close card's hold on the keyboard, as the picker's field holds it (close dialog spec): once in the window it is
-/// the first responder, so no pane's terminal, the composer or the list has the keyboard while the card shows, and no
-/// menu's Paste reaches one; a key that still comes to it types nothing (the window's key monitor answers the card's
-/// keys before any view sees them). Given back, the keyboard goes to what had it before when that was not a pane (the
-/// list, the composer), and only while nothing else took it since: the panes are the grid controller's to give it back
-/// to. Laid out as the card's background and never under the mouse; tests find the card by it.
+/// The close card's hold on the keyboard, as the picker's field holds it (close dialog spec). The window takes the
+/// keyboard as the card comes up (`Holder.hold(in:by:)` with no holder: no view has it then); once the card is drawn
+/// its `Holder` is the first responder, and takes the keyboard back whenever something else takes it while the card
+/// shows. So no pane's terminal, the composer or the list has it under the card, and no ⌘V or menu's Paste reaches one;
+/// a key that still comes to it types nothing (the window's key monitor answers the card's keys before any view sees
+/// them). Given back, the keyboard goes to what had it before when that was not a pane (the list, the composer), and
+/// only while the card's holder or the window still has it: the panes are the grid controller's to give it back to.
+/// The holder is laid out as the card's background, never under the mouse; tests find the card by it.
 struct ControlRoomCloseCardKeyboard: NSViewRepresentable {
     let onTakeKeyboard: (ControlRoomPickerKeyboard) -> Void
 
@@ -352,6 +354,9 @@ struct ControlRoomCloseCardKeyboard: NSViewRepresentable {
         var onTakeKeyboard: ((ControlRoomPickerKeyboard) -> Void)?
         /// Let go: it takes the keyboard no more.
         private var isDone = false
+        /// Whether it took the keyboard once and handed its hold on.
+        private var hasHeld = false
+        private var watch: NSKeyValueObservation?
 
         override var acceptsFirstResponder: Bool {
             true
@@ -366,28 +371,62 @@ struct ControlRoomCloseCardKeyboard: NSViewRepresentable {
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            guard window != nil else { return }
-            // After the current update: the picker the card closed lets go of the keyboard in it.
-            DispatchQueue.main.async { [weak self] in
-                self?.takeKeyboard()
+            watch = nil
+            guard let window else { return }
+            takeKeyboardSoon()
+            watch = window.observe(\.firstResponder, options: [.new]) { [weak self] window, _ in
+                MainActor.assumeIsolated {
+                    self?.firstResponderChanged(in: window)
+                }
             }
         }
 
-        private func takeKeyboard() {
-            guard !isDone, let window, window.firstResponder !== self else { return }
-            let previous = Self.giveBackTarget(window.firstResponder)
-            window.makeFirstResponder(self)
-            onTakeKeyboard?(ControlRoomPickerKeyboard(
-                release: { [weak self] in self?.isDone = true },
-                giveBack: { [weak self, weak window, weak previous] in
-                    self?.isDone = true
-                    guard let window, let previous, previous.window === window else { return }
-                    // The holder has it, or the window once the card left it: nothing else took it since.
-                    let current = window.firstResponder
-                    guard current == nil || current === window || current === self else { return }
+        /// Something took the keyboard while the card shows (a list's focus coming back after an update of its own, a
+        /// terminal's late focus request): the card takes it back.
+        private func firstResponderChanged(in window: NSWindow) {
+            guard !isDone, self.window === window, window.firstResponder !== self else { return }
+            takeKeyboardSoon()
+        }
+
+        /// After the current update: the picker the card closed lets go of the keyboard in it, and a view the window
+        /// is updating is not taken from midway.
+        private func takeKeyboardSoon() {
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !self.isDone, let window = self.window, window.firstResponder !== self else { return }
+                if self.hasHeld {
+                    window.makeFirstResponder(self)
+                } else {
+                    self.hasHeld = true
+                    self.onTakeKeyboard?(Self.hold(in: window, by: self))
+                }
+            }
+        }
+
+        /// Takes `window`'s keyboard for the card: `holder` becomes the first responder, or, without one, nothing (the
+        /// window itself) does. The hold lets go, or gives the keyboard back to what had it (a view that is not a pane's
+        /// terminal; a field's editor stands for its field) while a card's holder or the window still has it.
+        static func hold(in window: NSWindow, by holder: Holder?) -> ControlRoomPickerKeyboard {
+            let previous = giveBackTarget(window.firstResponder)
+            if let holder {
+                window.makeFirstResponder(holder)
+            } else if !holdsKeyboard(window.firstResponder, in: window) {
+                window.makeFirstResponder(nil)
+            }
+            return ControlRoomPickerKeyboard(
+                release: { [weak holder] in holder?.isDone = true },
+                giveBack: { [weak holder, weak window, weak previous] in
+                    holder?.isDone = true
+                    guard let window, let previous, previous.window === window,
+                          holdsKeyboard(window.firstResponder, in: window) else { return }
                     window.makeFirstResponder(previous)
                 }
-            ))
+            )
+        }
+
+        /// Whether `responder` is the card's (a holder, or the window itself with no view first responder): nothing a
+        /// key or a menu's command reaches there types into a chat, the composer or the list.
+        static func holdsKeyboard(_ responder: NSResponder?, in window: NSWindow) -> Bool {
+            responder == nil || responder === window || responder is Holder
         }
 
         /// What the keyboard goes back to: a view that is not a pane's terminal; a field's editor stands for its field.

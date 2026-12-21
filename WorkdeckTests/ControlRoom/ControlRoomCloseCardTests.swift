@@ -1,6 +1,8 @@
 import AppKit
 import Carbon.HIToolbox
+import SwiftUI
 import Testing
+import Vision
 @testable import Workdeck
 
 /// The card a pane's × asks with (close dialog spec, artboard 0H): its words, its width, its keys and its colors. The
@@ -122,10 +124,12 @@ struct ControlRoomCloseCardTests {
     @Test func theCardsColorsAre0HsOnADarkWindowAndTheSystemsOnALightOne() throws {
         let dark = try #require(NSAppearance(named: .darkAqua))
         let light = try #require(NSAppearance(named: .aqua))
+        struct Unresolved: Error {}
         func resolved(_ color: NSColor, in appearance: NSAppearance) throws -> NSColor {
             var result: NSColor?
             appearance.performAsCurrentDrawingAppearance { result = color.usingColorSpace(.sRGB) }
-            return try #require(result)
+            guard let result else { throw Unresolved() }
+            return result
         }
         func hex(_ color: NSColor, in appearance: NSAppearance) throws -> String {
             let srgb = try resolved(color, in: appearance)
@@ -146,7 +150,7 @@ struct ControlRoomCloseCardTests {
         for (color, system) in [
             (Metrics.background, NSColor.windowBackgroundColor), (Metrics.border, .separatorColor),
             (Metrics.message, .secondaryLabelColor), (Metrics.box, .quaternarySystemFill), (Metrics.destructive, .systemRed),
-            (Metrics.buttonText, .labelColor),
+            (Metrics.buttonText, .labelColor), (Metrics.destructiveText, .white),
         ] {
             let drawn = try resolved(color, in: light)
             let expected = try resolved(system, in: light)
@@ -155,8 +159,45 @@ struct ControlRoomCloseCardTests {
             #expect(abs(drawn.blueComponent - expected.blueComponent) < 0.002)
             #expect(abs(drawn.alphaComponent - expected.alphaComponent) < 0.002)
         }
+        // End Chat's title is white on its red in both appearances (the label color reads poorly on the red).
+        #expect(try hex(Metrics.destructiveText, in: dark) == "ECECEE")
         #expect(Metrics.cornerRadius == 16)
         #expect(Metrics.rowSpacing == 16)
         #expect(Metrics.tileSize == 36)
+    }
+
+    /// The words the card draws, read from its pixels: the offscreen accessibility tree is empty, so the card is drawn
+    /// alone and its text recognized (Vision's text recognition, which reads it whole at twice the size). A question
+    /// draws its title, its message, the chat it ends, the footnote and both buttons; the failure its title and OK.
+    @Test func theCardDrawsItsWords() throws {
+        let asked = ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .draft)
+        let question = try drawnLines(.confirm(asked, chat: chat(title: "Review screen polish")))
+        let joined = question.joined(separator: " ")
+        #expect(question.contains("End this chat?"))
+        #expect(joined.contains(ControlRoomText.paneCloseCardMessage(.draft)), "drawn: \(question)")
+        #expect(question.contains("Workdeck › Review screen polish"), "drawn: \(question)")
+        #expect(question.contains("working 22 min"))
+        #expect(question.contains(ControlRoomText.paneCloseFootnote))
+        #expect(question.contains("Cancel") && question.contains("End Chat"))
+        #expect(!joined.contains("OK"))
+        let failure = try drawnLines(.failed)
+        #expect(failure == ["Workdeck could not end this chat.", "OK"], "drawn: \(failure)")
+    }
+
+    /// The lines of text the card draws for `content`, top to bottom, on a light window.
+    private func drawnLines(_ content: ControlRoomCloseCard.Content) throws -> [String] {
+        let card = ControlRoomCloseCard(content: content, now: fixedNow, onConfirm: {}, onCancel: {})
+            .frame(width: ControlRoomCloseCardMetrics.width)
+            .padding(40)
+            .environment(\.colorScheme, .light)
+        let renderer = ImageRenderer(content: card)
+        renderer.scale = 2
+        let image = try #require(renderer.cgImage)
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: image).perform([request])
+        // The tile's initial is a letter on a colored square, not a line of text.
+        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.filter { $0.count > 1 }
     }
 }

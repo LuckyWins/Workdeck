@@ -47,13 +47,15 @@ nonisolated enum ControlRoomWindowKey: Equatable, Sendable {
 /// key again) until it leaves the window or the window closes; one per window. A `keyboardShortcut` matches the typed
 /// character and misses them on a layout like Russian's (R16); this matches the key. Any other key goes on, ⌥ ones
 /// included (Meta for the agents). While a pane's close card shows, every key of the window is the card's first
-/// (close dialog spec): none goes further.
+/// (close dialog spec): only ⌘ keys go further (the menu's ⌘Q, ⌘W, ⌘H, ⌘,), and only once the card has the keyboard.
 struct ControlRoomWindowKeys: NSViewRepresentable {
     /// Handles a shortcut; `true` when it was taken.
     let onKey: (ControlRoomWindowKey) -> Bool
     /// Every key of the window, first: the card's answer it is (`nil` for any other key and for a held key's repeats);
-    /// `true` when a card showed, and the key goes no further.
+    /// `true` when a card showed.
     var onCardKey: (ControlRoomCloseCardAnswer?) -> Bool = { _ in false }
+    /// Hands over the window's take of the keyboard for a close card (`ControlRoomGridController.takeKeyboardForCard`).
+    var onCardKeyboard: (@escaping () -> ControlRoomPickerKeyboard?) -> Void = { _ in }
 
     func makeNSView(context: Context) -> KeyView {
         KeyView()
@@ -62,6 +64,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
     func updateNSView(_ view: KeyView, context: Context) {
         view.onKey = onKey
         view.onCardKey = onCardKey
+        onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
     }
 
     final class KeyView: NSView {
@@ -96,15 +99,19 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             ]
         }
 
-        /// The monitor's handler: `nil` when `event` is a key of this view's window that a close card took (any key
-        /// while one shows), or one of the window's shortcuts that was taken; else `event`, which goes on to the first
-        /// responder. A held key acts once: its auto-repeats are taken without acting (no zoom toggling over and over, no
-        /// Meta for the agent, no second answer to a card).
+        /// The monitor's handler: `nil` when `event` is a key of this view's window that a close card took, or one of
+        /// the window's shortcuts that was taken; else `event`, which goes on to the menu and the first responder. While
+        /// a card shows it takes every key but a ⌘ one, which goes on to the menu (⌘Q, ⌘W) only while the card has the
+        /// keyboard: with a pane's terminal or the composer first responder, ⌘V would paste into it and ⌘Return send.
+        /// A held key acts once: its auto-repeats are taken without acting (no zoom toggling over and over, no Meta for
+        /// the agent, no second answer to a card).
         func take(_ event: NSEvent) -> NSEvent? {
             guard event.type == .keyDown, let window, event.window === window else { return event }
             let answer = event.isARepeat ? nil : ControlRoomCloseCardAnswer.matching(keyCode: event.keyCode, modifiers: event.modifierFlags)
             if let onCardKey, onCardKey(answer) {
-                return nil
+                let passes = event.modifierFlags.contains(.command)
+                    && ControlRoomCloseCardKeyboard.Holder.holdsKeyboard(window.firstResponder, in: window)
+                return passes ? event : nil
             }
             guard let key = ControlRoomWindowKey.matching(
                       keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
@@ -116,6 +123,12 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
                 return nil
             }
             return onKey(key) ? nil : event
+        }
+
+        /// The window's keyboard for a close card, taken at once: no view of the window keeps it.
+        func takeCardKeyboard() -> ControlRoomPickerKeyboard? {
+            guard let window else { return nil }
+            return ControlRoomCloseCardKeyboard.Holder.hold(in: window, by: nil)
         }
 
         private func startMonitoring() {

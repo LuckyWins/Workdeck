@@ -153,7 +153,7 @@ struct ControlRoomWindow: View {
             }
         }
         .background {
-            ControlRoomWindowKeys(onKey: take, onCardKey: takeCardKey)
+            ControlRoomWindowKeys(onKey: take, onCardKey: takeCardKey, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 })
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
         }
@@ -181,8 +181,9 @@ struct ControlRoomWindow: View {
     }
 
     /// A key while a close card shows (close dialog spec), before any view or shortcut sees it: Return is End Chat (OK
-    /// on a failure), Esc Cancel (OK); every other key, the window's shortcuts included, does nothing, so none reaches a
-    /// pane, the composer or the list. `false` while no card shows.
+    /// on a failure), Esc Cancel (OK); every other key, the window's ⌥ shortcuts included, does nothing, so none reaches
+    /// a pane, the composer or the list (⌘ keys go on to the menu once the card has the keyboard). `false` while no card
+    /// shows.
     private func takeCardKey(_ answer: ControlRoomCloseCardAnswer?) -> Bool {
         guard grid.showsCloseCard else { return false }
         if let answer {

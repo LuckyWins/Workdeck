@@ -64,6 +64,10 @@ final class ControlRoomGridController {
     /// The card's hold on the keyboard while it has it, set by the card (`closeCardTookKeyboard`): let go when the card
     /// is done, and handed back to whoever had it before (the list, the composer) when no pane did.
     @ObservationIgnored private var closeCardKeyboard: ControlRoomPickerKeyboard?
+    /// Takes the window's keyboard for a close card at once, as the card comes up and before any key can answer it, so
+    /// no pane's terminal or the composer keeps it under the card (a Return after the card is gone, or a ⌘V, would
+    /// reach it); set by the window. The card's own hold takes it once the card is drawn.
+    @ObservationIgnored var takeKeyboardForCard: (() -> ControlRoomPickerKeyboard?)?
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
     /// protected, so the chat the × was about is still there to end. One that is done may fill.
     @ObservationIgnored private var closing: Set<Int> = [] {
@@ -519,35 +523,49 @@ final class ControlRoomGridController {
         }
     }
 
-    /// The card took the keyboard: its hold is kept until the card is done. A card shown again before its keyboard went
-    /// back (a failure right after End Chat) keeps the first hold, which knows what had the keyboard before either; a
-    /// hold that comes once no card shows gives the keyboard straight back.
+    /// The card took the keyboard (the window's hold as it comes up, the card's once drawn): its hold is kept until the
+    /// card is done. Holds taken while one is kept (the card's after the window's; a card shown again before End Chat's
+    /// end gave the keyboard back) join it: the newer gives the keyboard back first, the older only when the newer had
+    /// nothing to give it to, and both let go. A hold that comes once no card shows gives the keyboard straight back.
     func closeCardTookKeyboard(_ keyboard: ControlRoomPickerKeyboard) {
         guard showsCloseCard else {
             keyboard.giveBack()
             return
         }
-        if closeCardKeyboard == nil {
+        guard let older = closeCardKeyboard else {
             closeCardKeyboard = keyboard
+            return
         }
+        closeCardKeyboard = ControlRoomPickerKeyboard(
+            release: {
+                older.release()
+                keyboard.release()
+            },
+            giveBack: {
+                keyboard.giveBack()
+                older.giveBack()
+            }
+        )
     }
 
     /// Runs `change` to the question or the failure. A card that comes up takes the keyboard: the pane about to have it
-    /// (a focus request no pane acted on yet), else the one that has it, is noted, unless a pane is noted already (End
-    /// Chat's, whose end is not over), and an open picker closes, the keyboard it gives back noted too. One that goes
-    /// gives it back, unless `holdingKeyboard` (End Chat, until the end is over).
+    /// (a focus request no pane acted on yet), else the one that has it, else the one End Chat's end still holds it for,
+    /// is noted; an open picker closes, the keyboard it gives back noted too; then the window's keyboard is taken at
+    /// once. One that goes gives it back, unless `holdingKeyboard` (End Chat, until the end is over).
     private func changingCard(holdingKeyboard: Bool = false, _ change: () -> Void) {
         step {
             let before = showsCloseCard
             change()
             if !before, showsCloseCard {
-                if keyboardBeforeCard == nil {
-                    keyboardBeforeCard = focusRequest ?? keyboardSlot
-                }
+                keyboardBeforeCard = focusRequest ?? keyboardSlot ?? keyboardBeforeCard
                 focusRequest = nil
                 keyboardSlot = nil
-                // Its `focus` of the pane it gives the keyboard back to finds the card showing, and notes the pane.
+                // Its `focus` of the pane it gives the keyboard back to finds the card showing, and notes the pane; it
+                // gives the list back its keyboard, which the card then takes.
                 if pickerSlot != nil { finishPicker() }
+                if let taken = takeKeyboardForCard?() {
+                    closeCardTookKeyboard(taken)
+                }
             } else if before, !showsCloseCard, !holdingKeyboard {
                 giveCardKeyboardBack()
             }

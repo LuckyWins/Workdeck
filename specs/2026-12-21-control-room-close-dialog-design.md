@@ -39,8 +39,10 @@ no hover, so they do not feel clickable. Both confirmed as proposed below ("да
 - **The failure:** the same card, its tile the same, title "Workdeck could not end this chat.", no box, one button
   "OK" (the Cancel look). No footnote.
 - **Light appearance** *(my call; the canvas draws dark only)*: the same layout with the system's colors: card
-  `windowBackgroundColor`, border `separatorColor`, message `secondaryLabelColor`, box `quaternarySystemFill`,
-  buttons as above with `labelColor` text, End Chat `systemRed`; the dark values above are used in dark appearance.
+  `windowBackgroundColor`, border `separatorColor`, message and footnote `secondaryLabelColor`, box
+  `quaternarySystemFill`, tile `systemRed` at 14 % with a `systemRed` ×; Cancel and OK with `labelColor` text on the
+  picker's light button (black 5 % fill, 12 % line); End Chat `systemRed` with its title white in both appearances
+  (`labelColor` on the red reads poorly; ruling, 2026-12-21); the dark values above are used in dark appearance.
 - **The scrim:** the list, the grid and the chat panel are dimmed as for the picker; a click on the dim cancels
   (the failure card: dismisses) *(my call: as the picker's scrim closes the picker)*.
 - **Keys:** while the card shows, no key reaches a pane or the composer: Return is End Chat (OK on the failure),

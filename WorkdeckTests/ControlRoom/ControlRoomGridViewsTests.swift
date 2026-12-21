@@ -1721,8 +1721,10 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// While the card shows it has the keyboard: typing, the window's ⌥ shortcuts, ⌘0, ⌘V and ⌥Return reach no pane,
-    /// the composer or the grid; Esc gives the pane its keyboard back. Return, End Chat, reaches no pane either.
+    /// While the card shows it has the keyboard: typing, the window's ⌥ shortcuts, ⌥Return, ⌘V and ⌘Return reach no
+    /// pane, the composer or the grid, while ⌘ keys go on to the menu (⌘Q, ⌘W) once no pane's terminal has the keyboard;
+    /// one that takes it back meanwhile loses it to the card again. Esc gives the pane its keyboard back. Return, End
+    /// Chat, reaches no pane either.
     @Test func aCardKeepsEveryKeyFromThePanes() async throws {
         let (fixture, room, grid) = await closable(status: .working)
         try await showClosable(room, grid, client: Self.echoingClient) { window, review in
@@ -1734,7 +1736,6 @@ struct ControlRoomGridViewsTests {
                 Self.closeCard(in: window).map { window.firstResponder === $0 } ?? false
             }
             #expect(grid.keyboardSlot == nil)
-            let listWidth = Self.sidebarWidth(in: window)
             let composer = room.composer.text(in: .everyone)
             Self.press("a", characters: "a", modifiers: [], keyCode: UInt16(kVK_ANSI_A), in: window)
             Self.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
@@ -1742,16 +1743,29 @@ struct ControlRoomGridViewsTests {
             Self.press("n", characters: "", modifiers: .option, keyCode: UInt16(kVK_ANSI_N), in: window)
             Self.press("я", characters: "я", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
             Self.press("x", characters: "≈", modifiers: .option, keyCode: UInt16(kVK_ANSI_X), in: window)
-            Self.press("0", characters: "0", modifiers: .command, keyCode: UInt16(kVK_ANSI_0), in: window)
-            Self.press("v", characters: "v", modifiers: .command, keyCode: UInt16(kVK_ANSI_V), in: window)
             Self.press("\r", characters: "\r", modifiers: .option, keyCode: UInt16(kVK_Return), in: window)
             Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), isARepeat: true, in: window)
+            Self.press("v", characters: "v", modifiers: .command, keyCode: UInt16(kVK_ANSI_V), in: window)
+            Self.press("\r", characters: "\r", modifiers: .command, keyCode: UInt16(kVK_Return), in: window)
+            // ⌘Q and ⌘W go on to the menu: the monitor hands them back (they are not sent here, which would quit).
+            let quit = try #require(Self.commandKey("q", keyCode: kVK_ANSI_Q, in: window))
+            let close = try #require(Self.commandKey("w", keyCode: kVK_ANSI_W, in: window))
+            #expect(Self.localKeyMonitors(quit) === quit, "the card took ⌘Q")
+            #expect(Self.localKeyMonitors(close) === close, "the card took ⌘W")
             await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
             #expect(grid.closeConfirmation?.slot == 0, "a key answered the card")
             #expect(grid.zoomedSlot == nil && grid.focusRequest == nil && grid.pickerSlot == nil && grid.keyboardSlot == nil)
-            #expect(abs(Self.sidebarWidth(in: window) - listWidth) < 1, "⌘0 reached the window")
             #expect(room.composer.text(in: .everyone) == composer)
             #expect(fixture.tmux.endRequests.isEmpty)
+            // A terminal that takes the keyboard back while the card shows: ⌘V would paste into its chat, so the card
+            // keeps it, and the card soon has the keyboard again.
+            window.makeFirstResponder(review)
+            let paste = try #require(Self.commandKey("v", keyCode: kVK_ANSI_V, in: window))
+            #expect(Self.localKeyMonitors(paste) == nil, "⌘V went on while a pane's terminal had the keyboard")
+            await Self.expectSoon("the card did not take the keyboard back") {
+                Self.closeCard(in: window).map { window.firstResponder === $0 } ?? false
+            }
+            await Self.expectSoon { grid.keyboardSlot == nil }
 
             Self.pressEscape(in: window)
             #expect(grid.closeConfirmation == nil)
@@ -1766,25 +1780,26 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// Return twice ends the chat once. Until tmux has ended it the keyboard waits: a Return meanwhile reaches no pane,
-    /// so it never sends what the chat's box holds.
+    /// Return twice in a row, as soon as the card shows, ends the chat once, and the second reaches no pane: the card
+    /// took the keyboard as it came up. Until tmux has ended the chat the keyboard waits: a Return meanwhile reaches no
+    /// pane either, so it never sends what the chat's box holds.
     @Test func returnTwiceEndsOnce() async throws {
         let (fixture, room, grid) = await closable(status: .working)
         try await showClosable(room, grid, client: Self.echoingClient) { window, review in
             Self.click(review, in: window)
             await Self.expectSoon { grid.keyboardSlot == 0 }
             await Self.expectSoon("the echoing client did not start") { Self.screen(of: review).contains("ready") }
-            try await Self.askToClose(review, in: window)
-            // As a person answers it: once it shows, with the keyboard.
-            await Self.expectSoon("the card did not take the keyboard") {
-                Self.closeCard(in: window).map { window.firstResponder === $0 } ?? false
-            }
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the × did not ask") { grid.closeConfirmation != nil }
+            #expect(!(window.firstResponder is ControlRoomTerminal), "the pane kept the keyboard under the card")
             let gate = AsyncStream<Void>.makeStream()
             fixture.tmux.endGate = { for await _ in gate.stream { break } }
             Self.pressReturn(in: window)
             Self.pressReturn(in: window)
             await Self.expectSoon("Return did not end the chat") { fixture.tmux.endRequests == ["review"] }
             await Self.expectSoon("the card stayed") { Self.closeCard(in: window) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(!Self.screen(of: review).contains("<"), "the second Return reached the pane being ended")
             Self.pressReturn(in: window)
             await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
             #expect(grid.keyboardSlot == nil, "the keyboard went back before the end")
@@ -1900,9 +1915,10 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    /// The window is as narrow as it goes, with the chat panel: the card is never wider than the area it lies over
-    /// less 40 pt, and stays centered in it.
-    @Test func aNarrowAreaNarrowsTheCard() async throws {
+    /// The window is as narrow as it goes, with the chat panel: the card stays centered over the grid and the panel,
+    /// and within the area less 40 pt. The area is still about 850 pt there, so the card keeps its 560 pt: the clamp
+    /// itself is `ControlRoomCloseCardTests.theCardIs560WideAtMostTheAreaLess40`.
+    @Test func theCardStaysCenteredAtTheNarrowestWindow() async throws {
         let (_, room, grid) = await closable(status: .working)
         try await showClosable(room, grid, width: ControlRoomWindow.minWidth) { window, review in
             #expect(!grid.isChatPanelHidden)
@@ -1976,6 +1992,15 @@ struct ControlRoomGridViewsTests {
     /// of an offscreen hosting view is empty.
     static func closeCard(in window: NSWindow) -> ControlRoomCloseCardKeyboard.Holder? {
         window.contentView.flatMap { views(ControlRoomCloseCardKeyboard.Holder.self, in: $0).first }
+    }
+
+    /// A ⌘ key of `window` as AppKit hands it to the key monitors, for checks only: never sent.
+    static func commandKey(_ key: String, keyCode: Int, in window: NSWindow) -> NSEvent? {
+        NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
+            windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key,
+            isARepeat: false, keyCode: UInt16(keyCode)
+        )
     }
 
     /// The close card's frame, in the content view's coordinates.

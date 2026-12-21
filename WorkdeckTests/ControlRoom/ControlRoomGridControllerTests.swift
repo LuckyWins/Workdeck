@@ -1683,6 +1683,84 @@ struct ControlRoomGridControllerTests {
         events = []
         controller.closeCardTookKeyboard(hold)
         #expect(events == ["giveBack"])
+        // Two holds (the window's at once, the card's when it is drawn): the newer gives the keyboard back first, and
+        // the older only when the newer had nothing to give it to; both let go.
+        events = []
+        let newer = ControlRoomPickerKeyboard(release: { events.append("release newer") }, giveBack: { events.append("giveBack newer") })
+        // No pane has the keyboard or is about to.
+        controller.focusHandled()
+        controller.keyboardSlot = nil
+        await controller.close(0, session: "s1")
+        controller.closeCardTookKeyboard(hold)
+        controller.closeCardTookKeyboard(newer)
+        controller.cancelClose()
+        #expect(events == ["giveBack newer", "giveBack"])
+        events = []
+        controller.keyboardSlot = 0
+        await controller.close(0, session: "s1")
+        controller.closeCardTookKeyboard(hold)
+        controller.closeCardTookKeyboard(newer)
+        controller.cancelClose()
+        #expect(events == ["release", "release newer"])
+        room.isOpen = false
+    }
+
+    /// The window takes the keyboard for the card as it comes up, before any key can answer it, so no pane's terminal
+    /// keeps it under the card; the card gives it back through that hold.
+    @Test func theCardTakesTheKeyboardAsItComesUp() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        var events: [String] = []
+        controller.takeKeyboardForCard = {
+            events.append("take")
+            return ControlRoomPickerKeyboard(release: { events.append("release") }, giveBack: { events.append("giveBack") })
+        }
+        await controller.close(0, session: "s1")
+        #expect(events == ["take"])
+        controller.cancelClose()
+        #expect(events == ["take", "giveBack"])
+        // A failure's card takes it too.
+        events = []
+        fixture.tmux.endSucceeds = false
+        await controller.close(0, session: "s1")
+        await controller.confirmClose()
+        #expect(controller.showsCloseFailure)
+        #expect(events == ["take", "take"])
+        controller.dismissCloseFailure()
+        #expect(events == ["take", "take", "giveBack", "giveBack"])
+        room.isOpen = false
+    }
+
+    /// A card that comes up while End Chat's end still holds the keyboard for a pane notes where the keyboard is now
+    /// when a pane has it (`moved`); else the pane the end holds it for.
+    @Test(arguments: [false, true]) func aCardDuringAnEndNotesWhereTheKeyboardIsNow(moved: Bool) async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(
+            chats: ["s1": .working, "s2": .working, "s3": .idle, "s4": .idle], terminal: terminal
+        )
+        let held = try #require(controller.grid.slot(of: "s3"))
+        let now = try #require(controller.grid.slot(of: "s4"))
+        let ended = try #require(controller.grid.slot(of: "s1"))
+        let asked = try #require(controller.grid.slot(of: "s2"))
+        controller.keyboardSlot = held
+        await controller.close(ended, session: "s1")
+        let gate = AsyncStream<Void>.makeStream()
+        fixture.tmux.endGate = { for await _ in gate.stream { break } }
+        let ending = try #require(controller.beginConfirmedClose())
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil)
+        // While the end runs, another chat's × asks.
+        if moved {
+            controller.keyboardSlot = now
+        }
+        await controller.close(asked, session: "s2")
+        #expect(controller.closeConfirmation?.slot == asked)
+        controller.cancelClose()
+        #expect(controller.focusRequest == (moved ? now : held))
+        fixture.tmux.endGate = nil
+        gate.continuation.yield()
+        await ending.value
+        // The end gives nothing back over the pane that has it now.
+        #expect(controller.focusRequest == (moved ? now : held))
         room.isOpen = false
     }
 
