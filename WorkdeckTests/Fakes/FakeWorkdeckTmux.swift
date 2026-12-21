@@ -28,11 +28,17 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
 
     /// What `refresh` answers: `false` as when tmux's listing failed.
     var refreshSucceeds = true
+    /// The sessions the last `refresh()` that succeeded listed: `names` then. What `isListed` answers from, as the real
+    /// list is the last listing's.
+    private(set) var listed: Set<String> = []
 
     @discardableResult
     func refresh() async -> Bool {
         refreshes += 1
         await refreshGate?()
+        if refreshSucceeds {
+            listed = Set(names.values)
+        }
         return refreshSucceeds
     }
 
@@ -56,18 +62,18 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     var endGate: (() async -> Void)?
 
     /// A session not in `names` is not in tmux, and ending it fails as `kill-session -t =<name>` does. A session it ends
-    /// leaves `names`, as it leaves tmux's list.
+    /// leaves `names` and `listed`, as it leaves tmux and the real list.
     func endSession(name: String) async -> Bool {
         endRequests.append(name)
         await endGate?()
         guard endSucceeds, names.values.contains(name) else { return false }
         names = names.filter { $0.value != name }
+        listed.remove(name)
         return true
     }
 
-    /// `names` is the list: a session is listed while a chat is named into it.
     func isListed(_ name: String) -> Bool {
-        names.values.contains(name)
+        listed.contains(name)
     }
 
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session

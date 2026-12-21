@@ -422,22 +422,21 @@ final class ControlRoomGridController {
         closeConfirmation = nil
     }
 
-    /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in,
-    /// `slot` still shows the session, and tmux's newest listing still has it. One that is gone already is not ended:
-    /// its pane is emptied as an ended pane's ×. Once tmux ended it (`endTmuxSession` has read tmux again, so the fill
-    /// no longer knows it) the pane is emptied too, unless it shows another chat by then. A failed end changes nothing.
+    /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in, and
+    /// `slot` still shows the session. tmux decides whether it is there: no listing does, which may be older than a
+    /// chat just started. When tmux refuses, a fresh listing that no longer has the session says it is gone already,
+    /// and the pane is emptied as an ended pane's ×; a listing that failed or still has it changes nothing. Once tmux
+    /// ended it (`endTmuxSession` has read tmux again, so the fill no longer knows it) the pane is emptied too.
     private func end(_ session: String, in slot: Int, opening: Int) async {
         guard openings == opening, controlRoom.isOpen, shownSession(in: slot) == session else { return }
-        guard controlRoom.tmuxMayRun(session) else {
+        if await controlRoom.endTmuxSession(session) {
+            WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) ended its chat")
+        } else if await controlRoom.tmuxSessionIsGone(session) {
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) had its chat gone already")
-            emptyClosedPane(slot)
-            return
-        }
-        guard await controlRoom.endTmuxSession(session) else {
+        } else {
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) could not end its chat")
             return
         }
-        WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) ended its chat")
         // The session is gone whatever happened meanwhile: the pane is emptied, or let go of when it was emptied
         // meanwhile; one that shows another chat now keeps it.
         guard grid.session(in: slot).map({ $0 == session }) ?? true else { return }

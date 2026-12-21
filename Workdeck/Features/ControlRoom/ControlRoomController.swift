@@ -965,10 +965,13 @@ final class ControlRoomController {
         return true
     }
 
-    /// Whether Workdeck's tmux may still run the session `name` (pane close spec: nothing is ended when it is gone
-    /// already): `false` only once tmux was read this opening and its newest listing has no such session.
-    func tmuxMayRun(_ name: String) -> Bool {
-        !hasReadTmux || tmux.isListed(name)
+    /// After tmux refused to end the session `name`: reads tmux again, and `true` only when that listing succeeded
+    /// and no longer has the session, which is then gone already (pane close spec). A listing that failed, one that
+    /// still has it, or a window that closed meanwhile says nothing is gone.
+    func tmuxSessionIsGone(_ name: String) async -> Bool {
+        guard isOpen else { return false }
+        guard await readTmux(showing: showing) else { return false }
+        return !tmux.isListed(name)
     }
 
     /// Builds the feed from the chats active in the days shown; "Needs you" and a range with no message in it (which

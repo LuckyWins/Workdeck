@@ -1242,11 +1242,48 @@ struct ControlRoomGridControllerTests {
         endChat("s1", in: room)
         await room.settle()
         #expect(controller.grid.session(in: 0) == "s1")
+        let reads = fixture.tmux.refreshes
         await controller.confirmClose()
-        // Handled as an ended pane: emptied, with no tmux call.
-        #expect(fixture.tmux.endRequests.isEmpty)
+        // tmux refuses to end it, and a fresh listing has it no more: handled as an ended pane.
+        #expect(fixture.tmux.endRequests == ["s1"])
+        #expect(fixture.tmux.refreshes == reads + 1)
         #expect(controller.grid.session(in: 0) == nil)
         #expect(controller.keyboardSlot == nil)
+        room.isOpen = false
+    }
+
+    @Test func aRefusedEndChangesNothingWithoutAFreshListing() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        controller.keyboardSlot = 0
+        await controller.close(0)
+        endChat("s1", in: room)
+        await room.settle()
+        // tmux refuses to end it, and cannot be listed again: nothing says it is gone.
+        fixture.tmux.refreshSucceeds = false
+        await controller.confirmClose()
+        #expect(fixture.tmux.endRequests == ["s1"])
+        #expect(controller.grid.session(in: 0) == "s1")
+        #expect(controller.keyboardSlot == 0)
+        room.isOpen = false
+    }
+
+    /// A chat Workdeck just started runs in tmux before tmux is listed again (its agent has not reported): the last
+    /// listing does not have it, and it is still ended.
+    @Test func aSessionMissingFromTheLastListingIsStillEnded() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(terminal: terminal)
+        fixture.tmux.names["new-chat"] = "fresh"
+        #expect(controller.show(session: "fresh", isNew: true))
+        let slot = try #require(controller.grid.slot(of: "fresh"))
+        #expect(!fixture.tmux.isListed("fresh"))
+        await controller.close(slot)
+        // No chat is known in it yet: it asks.
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: slot, session: "fresh", reason: .unreadable))
+        await controller.confirmClose()
+        #expect(fixture.tmux.endRequests == ["fresh"])
+        #expect(fixture.tmux.names["new-chat"] == nil)
+        #expect(controller.grid.session(in: slot) == nil)
         room.isOpen = false
     }
 
