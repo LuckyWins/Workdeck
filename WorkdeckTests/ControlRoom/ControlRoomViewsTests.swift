@@ -2745,7 +2745,14 @@ struct ControlRoomPixels {
     init?(_ view: some View, width: CGFloat, dark: Bool = false) {
         let renderer = ImageRenderer(content: view.frame(width: width).environment(\.colorScheme, dark ? .dark : .light))
         renderer.scale = Self.scale
-        guard let image = renderer.cgImage, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let image = renderer.cgImage else { return nil }
+        self.init(image, dark: dark)
+    }
+
+    /// Reads back `image`, drawn at `scale`: a view with a scroll view in it, which SwiftUI's renderer leaves out, is
+    /// drawn in a window instead.
+    init?(_ image: CGImage, dark: Bool) {
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         let pixelWidth = image.width
         let pixelHeight = image.height
         var bytes = [UInt8](repeating: 0, count: pixelWidth * pixelHeight * 4)
