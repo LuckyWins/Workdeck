@@ -44,6 +44,9 @@ nonisolated enum ControlRoomText {
     static let paneCloseTitle = "End this chat?"
     static let paneCloseConfirm = "End Chat"
     static let paneCloseCancel = "Cancel"
+    /// When tmux did not end the chat (not when it was gone already).
+    static let paneCloseFailed = "Workdeck could not end this chat."
+    static let paneCloseFailedOK = "OK"
     static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         let lead = switch reason {
         case .working: "The agent is working."

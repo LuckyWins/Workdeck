@@ -41,6 +41,8 @@ struct ControlRoomPaneCloseTests {
         #expect(ControlRoomText.paneCloseTitle == "End this chat?")
         #expect(ControlRoomText.paneCloseConfirm == "End Chat")
         #expect(ControlRoomText.paneCloseCancel == "Cancel")
+        #expect(ControlRoomText.paneCloseFailed == "Workdeck could not end this chat.")
+        #expect(ControlRoomText.paneCloseFailedOK == "OK")
         #expect(ControlRoomText.paneCloseMessage(.working) == "The agent is working. Ending it stops the agent and closes its terminal. You can continue the chat later from Chats.")
         #expect(ControlRoomText.paneCloseMessage(.waitingForYou).hasPrefix("The chat is waiting for your answer. "))
         #expect(ControlRoomText.paneCloseMessage(.draft).hasPrefix("Text you typed in it has not been sent. "))

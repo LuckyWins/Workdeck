@@ -51,10 +51,15 @@ confirmation; losing the chat itself (its transcript stays, it can be continued 
   its terminal too." (a shared session, which comes first), "The agent is working.", "The chat is waiting for your
   answer.", "Text you typed in it has not been sent.", or for an unreadable screen "Workdeck could not read its
   screen."; then "Ending it stops the agent and closes its terminal. You can continue the chat later from Chats."
-  Buttons "End Chat" (destructive, default) and "Cancel".
-- **Ending:** `tmux kill-session -t =<name>` on Workdeck's tmux server, for the session the pane shows, checked again
-  right before (the pane still shows that session, and it is still in Workdeck's tmux); nothing happens when it is
-  gone already. The session name is the only argument; titles never are.
+  Buttons "End Chat" (destructive, default) and "Cancel". End Chat answers the question with the press, before the
+  session is ended; a dismissal without a button cancels *(final review)*. While the alert asks, and until its end is
+  done, the pane is kept from the fill and from Open, so End Chat finds the chat it asked about there.
+- **Ending:** `tmux kill-session -t =<name>` on Workdeck's tmux server, for the session the pane showed at the click,
+  checked again right before (the pane still shows that session); tmux decides whether it is still there, and nothing
+  happens when it is gone already. The session name is the only argument; titles never are.
+- **Failure:** when tmux did not end it and it is not gone, the pane keeps its chat and the window shows an alert
+  "Workdeck could not end this chat." with OK *(final review)*; never for a chat that was gone already. It waits
+  until no question shows, and × does nothing while it does.
 - **After:** the pane's client ends with the session; the pane becomes empty at once, not "ended". An automatic pane
   is filled again by the fill as usual; a pinned pane stays pinned and kept empty, as with "Leave pane N empty"
   *(my call)*. A pane that had the keyboard gives it up. The chat leaves the list as any ended chat does.

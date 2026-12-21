@@ -1663,9 +1663,9 @@ struct ControlRoomGridViewsTests {
             let sheet = try #require(window.attachedSheet?.contentView)
             let button = try #require(Self.views(NSButton.self, in: sheet).first { $0.title == title })
             button.performClick(nil)
+            // The question goes with the press, before the alert's binding is read again.
+            #expect(grid.closeConfirmation == nil)
             await Self.expectSoon("the alert stayed after \(title)") { window.attachedSheet == nil }
-            // The sheet leaves with the button's press; End Chat's task clears the question a moment later.
-            await Self.expectSoon("the question stayed") { grid.closeConfirmation == nil }
             if title == ControlRoomText.paneCloseConfirm {
                 await Self.expectSoon("End Chat did not end the chat") { fixture.tmux.endRequests == ["review"] }
                 await Self.expectSoon { grid.grid.session(in: 0) == nil }
@@ -1683,6 +1683,30 @@ struct ControlRoomGridViewsTests {
 
     @Test func theAlertsCancelButtonLeavesTheChat() async throws {
         try await pressAlertButton(ControlRoomText.paneCloseCancel)
+    }
+
+    /// tmux could not end the idle chat its × ended at once: the window says so in an alert with OK, which leaves
+    /// with the press.
+    @Test func anEndThatFailedShowsAnAlert() async throws {
+        let (fixture, room, grid) = await closable(status: .idle)
+        fixture.tmux.endSucceeds = false
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the end was not asked of tmux") { fixture.tmux.endRequests == ["review"] }
+            await Self.expectSoon("the window did not show the failure") { window.attachedSheet != nil }
+            let sheet = try #require(window.attachedSheet?.contentView)
+            #expect(Self.views(NSTextField.self, in: sheet).map(\.stringValue).contains(ControlRoomText.paneCloseFailed))
+            let ok = try #require(Self.views(NSButton.self, in: sheet).first { $0.title == ControlRoomText.paneCloseFailedOK })
+            #expect(grid.closeConfirmation == nil)
+            ok.performClick(nil)
+            #expect(!grid.closeFailed)
+            await Self.expectSoon("the failure's alert stayed after OK") { window.attachedSheet == nil }
+            #expect(grid.grid.session(in: 0) == "review")
+        }
     }
 
     @Test func theCloseButtonOfAnEndedPaneOnlyEmptiesIt() async throws {

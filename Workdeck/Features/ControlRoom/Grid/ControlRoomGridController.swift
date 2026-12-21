@@ -53,8 +53,15 @@ final class ControlRoomGridController {
     private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
         didSet { protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot) }
     }
-    /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing.
-    @ObservationIgnored private var closing: Set<Int> = []
+    /// tmux could not end the chat a pane's × ended (pane close spec): the window says so until its OK.
+    private(set) var closeFailed = false
+    /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
+    /// protected, so the chat the × was about is still there to end. One that is done may fill.
+    @ObservationIgnored private var closing: Set<Int> = [] {
+        didSet {
+            if !oldValue.isSubset(of: closing) { requestFill() }
+        }
+    }
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -102,8 +109,9 @@ final class ControlRoomGridController {
     func windowOpenChanged(_ isOpen: Bool) {
         step {
             openings += 1
-            // The question belongs to the window it was asked in.
+            // The question and a failure belong to the window they were raised in.
             closeConfirmation = nil
+            closeFailed = false
             endedClients = []
             attaches = [:]
             // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
@@ -376,11 +384,14 @@ final class ControlRoomGridController {
 
     /// A pane's ×: a chat idle with an empty prompt box, alone in its tmux session, ends at once, any other asks first
     /// (`closeConfirmation`); a pane whose chat ended is only emptied, with no tmux call. The screen is read only for an
-    /// idle chat alone in its session, and only to see what its box holds. `shown` is the session the pane showed when × was clicked: a pane that shows another
-    /// one by the time this runs is left alone. Nothing happens while the pane is being closed or a question waits: a
-    /// question is never swapped for another under the user.
+    /// idle chat alone in its session, and only to see what its box holds. `shown` is the session the pane showed when
+    /// × was clicked: a pane that shows another one by the time this runs is left alone. Nothing happens while the pane
+    /// is being closed or a question waits: a question is never swapped for another under the user, nor raised over a
+    /// failure the window shows.
     func close(_ slot: Int, session shown: String) async {
-        guard closeConfirmation == nil, !closing.contains(slot), shownSession(in: slot) == shown else { return }
+        guard closeConfirmation == nil, !closeFailed, !closing.contains(slot), shownSession(in: slot) == shown else {
+            return
+        }
         let session = shown
         if isEnded(session) {
             emptyClosedPane(slot)
@@ -414,27 +425,50 @@ final class ControlRoomGridController {
         }
     }
 
-    /// The alert's "End Chat": ends the session it asked about, only while its pane still shows it.
-    func confirmClose() async {
-        guard let confirmation = closeConfirmation else { return }
-        closeConfirmation = nil
+    /// The alert's "End Chat", from its button's action: takes the question at once, then ends the session it asked
+    /// about, only while its pane still shows it, in a task it returns. SwiftUI dismisses the alert through its binding
+    /// right after the action: the question is answered by then, and the dismissal's `cancelClose` finds nothing. The
+    /// pane is `closing` before the question goes, so it stays protected until the end is done.
+    @discardableResult
+    func beginConfirmedClose() -> Task<Void, Never>? {
+        guard let confirmation = closeConfirmation else { return nil }
         let slot = confirmation.slot
-        guard !closing.contains(slot) else { return }
-        closing.insert(slot)
-        defer { closing.remove(slot) }
-        await end(confirmation.session, in: slot, opening: openings)
+        let isFree = closing.insert(slot).inserted
+        closeConfirmation = nil
+        guard isFree else { return nil }
+        let opening = openings
+        return Task {
+            defer { closing.remove(slot) }
+            await end(confirmation.session, in: slot, opening: opening)
+        }
     }
 
-    /// The alert's Cancel: nothing changes.
+    /// `beginConfirmedClose`, waited for.
+    func confirmClose() async {
+        await beginConfirmedClose()?.value
+    }
+
+    /// The alert's Cancel, or its dismissal: nothing changes.
     func cancelClose() {
         closeConfirmation = nil
+    }
+
+    /// The failure's alert shows only while no question does: the window never has two alerts at once.
+    var showsCloseFailure: Bool {
+        closeFailed && closeConfirmation == nil
+    }
+
+    /// The failure's OK, or its dismissal.
+    func dismissCloseFailure() {
+        closeFailed = false
     }
 
     /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in, and
     /// `slot` still shows the session. tmux decides whether it is there: no listing does, which may be older than a
     /// chat just started. When tmux refuses, a fresh listing that no longer has the session says it is gone already,
-    /// and the pane is emptied as an ended pane's ×; a listing that failed or still has it changes nothing. Once tmux
-    /// ended it (`endTmuxSession` has read tmux again, so the fill no longer knows it) the pane is emptied too.
+    /// and the pane is emptied as an ended pane's ×; a listing that failed or still has it changes nothing but
+    /// `closeFailed`, in the opening the close began in. Once tmux ended it (`endTmuxSession` has read tmux again, so
+    /// the fill no longer knows it) the pane is emptied too.
     private func end(_ session: String, in slot: Int, opening: Int) async {
         guard openings == opening, controlRoom.isOpen, shownSession(in: slot) == session else { return }
         if await controlRoom.endTmuxSession(session) {
@@ -443,6 +477,9 @@ final class ControlRoomGridController {
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) had its chat gone already")
         } else {
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) could not end its chat")
+            if openings == opening {
+                closeFailed = true
+            }
             return
         }
         // The session is gone whatever happened meanwhile: the pane is emptied, or let go of when it was emptied
@@ -570,10 +607,11 @@ final class ControlRoomGridController {
 
     /// The panes in use, which never give way to the fill and which Open never takes (part 2b spec §4, §6): the
     /// keyboard's, the one the picker gives the keyboard back to, the one a focus request gives it to (`finishPicker`
-    /// asks for the pane back before its terminal takes the keyboard), the picker's own, and the one the close alert
-    /// asks about.
+    /// asks for the pane back before its terminal takes the keyboard), the picker's own, the one the close alert asks
+    /// about, and those being closed.
     private var protectedSlots: Set<Int> {
         Set([keyboardSlot, keyboardBeforePicker, focusRequest, pickerSlot, closeConfirmation?.slot].compactMap { $0 })
+            .union(closing)
     }
 
     private func setPinned(_ isPinned: Bool, _ slot: Int) {

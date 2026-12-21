@@ -1126,6 +1126,47 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// The alert's End Chat takes the question in its button's action, before the session is ended: SwiftUI runs the
+    /// action, then dismisses the alert through its binding, which must read the question as answered by then, and
+    /// whose `cancelClose` must leave the end going.
+    @Test func endChatTakesTheQuestionAtOnce() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation != nil)
+        let ending = try #require(controller.beginConfirmedClose())
+        #expect(controller.closeConfirmation == nil)
+        controller.cancelClose()
+        await ending.value
+        #expect(fixture.tmux.endRequests == ["s1"])
+        #expect(controller.grid.session(in: 0) == nil)
+        // Nothing is left to confirm.
+        #expect(controller.beginConfirmedClose() == nil)
+        room.isOpen = false
+    }
+
+    /// From End Chat to its end, the pane stays kept from the fill: a chat waiting for a pane does not take it first.
+    @Test func endChatEndsTheChatThoughAnotherWaitsForItsPane() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(
+            chats: ["s1": .idle, "s2": .working], grid: ControlRoomGrid(layout: .twoByOne), terminal: terminal,
+            screens: ["s1": Screens.draft]
+        )
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation?.reason == .draft)
+        fixture.lists.claude.append(session("w", status: .waiting))
+        fixture.tmux.names["w"] = "w"
+        await room.settle()
+        #expect(controller.grid.session(in: 0) == "s1")
+        let ending = try #require(controller.beginConfirmedClose())
+        #expect(controller.grid.session(in: 0) == "s1")
+        await ending.value
+        #expect(fixture.tmux.endRequests == ["s1"])
+        // Ended, its pane takes the chat that waited.
+        #expect(controller.grid.session(in: 0) == "w")
+        room.isOpen = false
+    }
+
     @Test func anEndedPanesCloseOnlyEmptiesIt() async {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
@@ -1231,6 +1272,7 @@ struct ControlRoomGridControllerTests {
         let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
         controller.keyboardSlot = 0
         fixture.tmux.endSucceeds = false
+        #expect(!controller.closeFailed)
         await controller.close(0, session: "s1")
         // Asked, and tmux did not end it.
         #expect(fixture.tmux.endRequests == ["s1"])
@@ -1238,7 +1280,40 @@ struct ControlRoomGridControllerTests {
         #expect(controller.keyboardSlot == 0)
         #expect(controller.closeConfirmation == nil)
         #expect(room.tmuxChats["s1"] != nil)
+        // The window says so, until its OK; meanwhile × does nothing.
+        #expect(controller.closeFailed && controller.showsCloseFailure)
+        await controller.close(0, session: "s1")
+        #expect(fixture.tmux.endRequests == ["s1"])
+        controller.dismissCloseFailure()
+        #expect(!controller.closeFailed && !controller.showsCloseFailure)
         room.isOpen = false
+    }
+
+    /// An end that fails while the alert asks about another pane waits for the question's answer before it shows: the
+    /// window never has two alerts at once. Closing the window forgets it.
+    @Test func aFailedEndShowsOnceTheOpenQuestionIsAnswered() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle, "s2": .working], terminal: terminal)
+        let idle = try #require(controller.grid.slot(of: "s1"))
+        let working = try #require(controller.grid.slot(of: "s2"))
+        fixture.tmux.endSucceeds = false
+        let gate = AsyncStream<Void>.makeStream()
+        fixture.tmux.endGate = { for await _ in gate.stream { break } }
+        let closing = Task { await controller.close(idle, session: "s1") }
+        for _ in 0..<10_000 where fixture.tmux.endRequests.isEmpty {
+            await Task.yield()
+        }
+        try #require(fixture.tmux.endRequests == ["s1"])
+        fixture.tmux.endGate = nil
+        await controller.close(working, session: "s2")
+        #expect(controller.closeConfirmation?.session == "s2")
+        gate.continuation.yield()
+        await closing.value
+        #expect(controller.closeFailed && !controller.showsCloseFailure)
+        controller.cancelClose()
+        #expect(controller.showsCloseFailure)
+        room.isOpen = false
+        #expect(!controller.closeFailed)
     }
 
     /// Starts `close(slot, session:)` and returns once its screen read is held at its first capture of `pane`;
@@ -1330,11 +1405,12 @@ struct ControlRoomGridControllerTests {
         #expect(controller.grid.session(in: 0) == "s1")
         let reads = fixture.tmux.refreshes
         await controller.confirmClose()
-        // tmux refuses to end it, and a fresh listing has it no more: handled as an ended pane.
+        // tmux refuses to end it, and a fresh listing has it no more: handled as an ended pane, with no failure.
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(fixture.tmux.refreshes == reads + 1)
         #expect(controller.grid.session(in: 0) == nil)
         #expect(controller.keyboardSlot == nil)
+        #expect(!controller.closeFailed)
         room.isOpen = false
     }
 
@@ -1345,12 +1421,13 @@ struct ControlRoomGridControllerTests {
         await controller.close(0, session: "s1")
         endChat("s1", in: room)
         await room.settle()
-        // tmux refuses to end it, and cannot be listed again: nothing says it is gone.
+        // tmux refuses to end it, and cannot be listed again: nothing says it is gone, and the end failed.
         fixture.tmux.refreshSucceeds = false
         await controller.confirmClose()
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.grid.session(in: 0) == "s1")
         #expect(controller.keyboardSlot == 0)
+        #expect(controller.closeFailed)
         room.isOpen = false
     }
 
