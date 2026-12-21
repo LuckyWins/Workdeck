@@ -40,21 +40,29 @@ nonisolated enum ControlRoomWindowKey: Equatable, Sendable {
     }
 }
 
+/// The card over the window, as its keys see it.
+struct ControlRoomShownCard {
+    /// It may hold fields, as every card but the close card may: ⌘↩ is its main button too, and Tab moves between its
+    /// controls.
+    let isDialog: Bool
+    let answer: (ControlRoomCloseCardAnswer) -> Void
+}
+
 /// Takes the window's ⌥ shortcuts before the first responder (a pane's terminal, the picker's field, the list) sees
 /// them, so none reaches an agent as Meta or types in a field (R24). AppKit offers a key to the window's key equivalents
 /// first only when it carries ⌘ or ⌃: an ⌥ key goes straight to the first responder. So a local key monitor takes them,
 /// installed while the window is in use and scoped to it: from when the view is in the window (or the window becomes
 /// key again) until it leaves the window or the window closes; one per window. A `keyboardShortcut` matches the typed
 /// character and misses them on a layout like Russian's (R16); this matches the key. Any other key goes on, ⌥ ones
-/// included (Meta for the agents). While a pane's close card shows, every key of the window is the card's first
-/// (close dialog spec): only ⌘ keys go further (the menu's ⌘Q, ⌘W, ⌘H, ⌘,), and only once the card has the keyboard.
+/// included (Meta for the agents). While a card shows, every key of the window is the card's first (close dialog spec,
+/// dialogs spec §3): what is typed goes further only to a field of the card, and ⌘ keys (the menu's ⌘Q, ⌘W, ⌘H, ⌘,)
+/// only once the card or its field has the keyboard.
 struct ControlRoomWindowKeys: NSViewRepresentable {
     /// Handles a shortcut; `true` when it was taken.
     let onKey: (ControlRoomWindowKey) -> Bool
-    /// Every key of the window, first: the card's answer it is (`nil` for any other key and for a held key's repeats);
-    /// `true` when a card showed.
-    var onCardKey: (ControlRoomCloseCardAnswer?) -> Bool = { _ in false }
-    /// Hands over the window's take of the keyboard for a close card (`ControlRoomGridController.takeKeyboardForCard`).
+    /// The card the window shows now, asked before every key; `nil` while none does.
+    var card: () -> ControlRoomShownCard? = { nil }
+    /// Hands over the window's take of the keyboard for a card (`ControlRoomGridController.takeKeyboardForCard`).
     var onCardKeyboard: (@escaping () -> ControlRoomPickerKeyboard?) -> Void = { _ in }
 
     func makeNSView(context: Context) -> KeyView {
@@ -63,13 +71,13 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
 
     func updateNSView(_ view: KeyView, context: Context) {
         view.onKey = onKey
-        view.onCardKey = onCardKey
+        view.card = card
         onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
     }
 
     final class KeyView: NSView {
         var onKey: ((ControlRoomWindowKey) -> Bool)?
-        var onCardKey: ((ControlRoomCloseCardAnswer?) -> Bool)?
+        var card: (() -> ControlRoomShownCard?)?
         /// The local key monitor, while the window is in use.
         private var monitor: Any?
         /// The window's closing and becoming key, while the view is in it.
@@ -99,19 +107,14 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             ]
         }
 
-        /// The monitor's handler: `nil` when `event` is a key of this view's window that a close card took, or one of
-        /// the window's shortcuts that was taken; else `event`, which goes on to the menu and the first responder. While
-        /// a card shows it takes every key but a ⌘ one, which goes on to the menu (⌘Q, ⌘W) only while the card has the
-        /// keyboard: with a pane's terminal or the composer first responder, ⌘V would paste into it and ⌘Return send.
-        /// A held key acts once: its auto-repeats are taken without acting (no zoom toggling over and over, no Meta for
-        /// the agent, no second answer to a card).
+        /// The monitor's handler: `nil` when `event` is a key of this view's window that a card took, or one of the
+        /// window's shortcuts that was taken; else `event`, which goes on to the menu and the first responder. A held key
+        /// acts once: its auto-repeats are taken without acting (no zoom toggling over and over, no Meta for the agent, no
+        /// second answer to a card).
         func take(_ event: NSEvent) -> NSEvent? {
             guard event.type == .keyDown, let window, event.window === window else { return event }
-            let answer = event.isARepeat ? nil : ControlRoomCloseCardAnswer.matching(keyCode: event.keyCode, modifiers: event.modifierFlags)
-            if let onCardKey, onCardKey(answer) {
-                let passes = event.modifierFlags.contains(.command)
-                    && ControlRoomCloseCardKeyboard.Holder.holdsKeyboard(window.firstResponder, in: window)
-                return passes ? event : nil
+            if let shown = card?() {
+                return take(event, for: shown, in: window)
             }
             guard let key = ControlRoomWindowKey.matching(
                       keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
@@ -125,7 +128,49 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             return onKey(key) ? nil : event
         }
 
-        /// The window's keyboard for a close card, taken at once: no view of the window keeps it.
+        /// A key while a card shows: one of its answers or, in a card with fields, a Tab, taken; else a key for the field
+        /// of the card that has the keyboard, held or not. With no field of the card first responder it takes every key but
+        /// a ⌘ one, which goes on to the menu (⌘Q, ⌘W) only while the card has the keyboard: with a pane's terminal or the
+        /// composer first responder, ⌘V would paste into it and ⌘Return send.
+        private func take(_ event: NSEvent, for card: ControlRoomShownCard, in window: NSWindow) -> NSEvent? {
+            typealias Holder = ControlRoomCloseCardKeyboard.Holder
+            let field = Holder.isInCard(window.firstResponder, of: window) ? window.firstResponder : nil
+            // An input method composing in the field has Return, Esc and Tab: they confirm, cancel or move in what it
+            // composes.
+            if let field = field as? NSTextInputClient, field.hasMarkedText() {
+                return event
+            }
+            if card.isDialog, Int(event.keyCode) == kVK_Tab, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+                Holder.moveKeyboard(in: window, forward: !event.modifierFlags.contains(.shift))
+                return nil
+            }
+            if let answer = answer(to: event, for: card, in: field) {
+                if !event.isARepeat {
+                    card.answer(answer)
+                }
+                return nil
+            }
+            if field != nil {
+                return event
+            }
+            let passes = event.modifierFlags.contains(.command) && Holder.holdsKeyboard(window.firstResponder, in: window)
+            return passes ? event : nil
+        }
+
+        /// The card's answer `event` is, typed in `field` (a view of the card, or none). Return in a multi-line field is
+        /// its line break: such a field is a text view of its own, while a one-line field's editor is the window's.
+        private func answer(to event: NSEvent, for card: ControlRoomShownCard, in field: NSResponder?) -> ControlRoomCloseCardAnswer? {
+            if card.isDialog, ControlRoomCloseCardAnswer.isCommandReturn(keyCode: event.keyCode, modifiers: event.modifierFlags) {
+                return .confirm
+            }
+            let answer = ControlRoomCloseCardAnswer.matching(keyCode: event.keyCode, modifiers: event.modifierFlags)
+            if answer == .confirm, let text = field as? NSTextView, !text.isFieldEditor {
+                return nil
+            }
+            return answer
+        }
+
+        /// The window's keyboard for a card, taken at once: no view of the window keeps it.
         func takeCardKeyboard() -> ControlRoomPickerKeyboard? {
             guard let window else { return nil }
             return ControlRoomCloseCardKeyboard.Holder.hold(in: window, by: nil)

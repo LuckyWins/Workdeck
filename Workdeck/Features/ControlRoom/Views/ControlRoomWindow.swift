@@ -44,7 +44,8 @@ struct ControlRoomWindowState: Equatable {
 /// Control Room (control room spec §3–§8, terminals spec §3): every chat on this Mac on the left, the terminals of the
 /// chats in Workdeck's tmux in the middle, what their agents did and said on the right. The window opens the
 /// controller's showing and closes it: nothing is read while it is closed. The window's shortcuts (⌥1–6, ⌥Z, ⌥N, ⌘0,
-/// ⌥⌘0) are taken before a pane's terminal sees them; while a pane's close card shows, every key is its own.
+/// ⌥⌘0) are taken before a pane's terminal sees them; while a card shows, a pane's close card or a dialog, every key is
+/// its own.
 struct ControlRoomWindow: View {
     static let id = "control-room"
     /// The list collapsed to its avatars; wide enough for the window's buttons above it.
@@ -81,7 +82,7 @@ struct ControlRoomWindow: View {
         NavigationSplitView(columnVisibility: $state.visibility) {
             ControlRoomSidebar(controller: controller, state: $state, grid: grid)
                 // While the pane picker is open 0G's scrim dims the list, and a click on it closes the picker; while a
-                // close card shows, it cancels.
+                // card shows, it cancels.
                 .overlay { ControlRoomPickerScrim(grid: grid) }
                 // Collapsing leaves the rail instead of hiding the list.
                 .toolbar(removing: .sidebarToggle)
@@ -95,17 +96,17 @@ struct ControlRoomWindow: View {
             HStack(spacing: 0) {
                 ControlRoomGridView(grid: grid, controlRoom: controller)
                     // The list's border, as wide to grab as the chat panel's; the rail's width is fixed, and the
-                    // picker's scrim, or the close card's, takes the click.
+                    // picker's scrim, or a card's, takes the click.
                     .overlay(alignment: .leading) {
-                        if !state.isRail && grid.pickerSlot == nil && !grid.showsCloseCard {
+                        if !state.isRail && grid.pickerSlot == nil && !grid.showsCard {
                             ControlRoomListBorderGrab()
                                 .frame(width: ControlRoomListBorder.grabWidth)
                                 .pointerStyle(.columnResize)
                         }
                     }
-                    // The close card's dim over the grid; the picker draws its own there, its pane's header lifted.
+                    // A card's dim over the grid; the picker draws its own there, its pane's header lifted.
                     .overlay {
-                        if grid.showsCloseCard {
+                        if grid.showsCard {
                             ControlRoomPickerScrim(grid: grid)
                         }
                     }
@@ -114,7 +115,7 @@ struct ControlRoomWindow: View {
                     HStack(spacing: 0) {
                         ControlRoomChatPanelHandle(
                             shownWidth: shown, storedWidth: grid.chatPanelWidth, room: chatPanelRoom,
-                            isEnabled: grid.pickerSlot == nil && !grid.showsCloseCard,
+                            isEnabled: grid.pickerSlot == nil && !grid.showsCard,
                             resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
                         )
                         ControlRoomFeedView(controller: controller)
@@ -123,9 +124,9 @@ struct ControlRoomWindow: View {
                     .overlay { ControlRoomPickerScrim(grid: grid) }
                 }
             }
-            // The close card (0H) over the grid and the chat panel.
+            // The card, a dialog or the close card (0H), over the grid and the chat panel.
             .overlay(alignment: .top) {
-                ControlRoomCloseCardLayer(grid: grid, controlRoom: controller)
+                ControlRoomCardLayer(grid: grid, controlRoom: controller)
             }
         }
         .toolbar {
@@ -153,7 +154,7 @@ struct ControlRoomWindow: View {
             }
         }
         .background {
-            ControlRoomWindowKeys(onKey: take, onCardKey: takeCardKey, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 })
+            ControlRoomWindowKeys(onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 })
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
         }
@@ -180,16 +181,14 @@ struct ControlRoomWindow: View {
         }
     }
 
-    /// A key while a close card shows (close dialog spec), before any view or shortcut sees it: Return is End Chat (OK
-    /// on a failure), Esc Cancel (OK); every other key, the window's ⌥ shortcuts included, does nothing, so none reaches
-    /// a pane, the composer or the list (⌘ keys go on to the menu once the card has the keyboard). `false` while no card
-    /// shows.
-    private func takeCardKey(_ answer: ControlRoomCloseCardAnswer?) -> Bool {
-        guard grid.showsCloseCard else { return false }
-        if let answer {
-            grid.answerCloseCard(answer)
+    /// The card over the window, whose keys come before any view or shortcut sees them (close dialog spec, dialogs spec
+    /// §3): Return is End Chat (OK on a failure) or a dialog's main button, Esc Cancel (OK); no other key reaches a pane,
+    /// the composer or the list, and none is a shortcut of the window's.
+    private var shownCard: ControlRoomShownCard? {
+        if grid.dialogs.open != nil {
+            return ControlRoomShownCard(isDialog: true, answer: grid.dialogs.answer)
         }
-        return true
+        return grid.showsCloseCard ? ControlRoomShownCard(isDialog: false, answer: grid.answerCloseCard) : nil
     }
 
     /// A window shortcut (spec §8): it moves the keyboard or the zoom only, never what the feed shows. While the grid
@@ -207,29 +206,62 @@ struct ControlRoomWindow: View {
     }
 }
 
-/// The close card (close dialog spec, 0H) where the window shows it: over the grid and the chat panel, 60 pt under
-/// their top and centered in them (0H centers it on the whole window; over the area it lies over it stays clear of the
-/// list), 560 pt wide or the area less 40 pt; nothing while no card shows. Only the card takes clicks here: the dim
-/// under it takes the others.
-private struct ControlRoomCloseCardLayer: View {
+/// Draws the card of an open dialog: the app's cards, unless a test of the shell they share draws its own.
+struct ControlRoomDialogDrawing {
+    let card: (ControlRoomDialogs.Kind, ControlRoomDialogs) -> AnyView
+
+    static let app = ControlRoomDialogDrawing { AnyView(ControlRoomOpenDialog(kind: $0, dialogs: $1)) }
+}
+
+extension EnvironmentValues {
+    @Entry var controlRoomDialogDrawing: ControlRoomDialogDrawing = .app
+}
+
+/// The card the window shows (dialogs spec §3): an open dialog's, else the close card (close dialog spec, 0H), over the
+/// grid and the chat panel and centered in them (the artboards center it on the whole window; over the area it lies over
+/// it stays clear of the list); nothing while no card shows. Only the card takes clicks here: the dim under it takes the
+/// others.
+private struct ControlRoomCardLayer: View {
     let grid: ControlRoomGridController
     let controlRoom: ControlRoomController
+    @Environment(\.controlRoomDialogDrawing) private var drawing
 
     var body: some View {
-        if let content = ControlRoomCloseCard.content(
+        if let dialog = grid.dialogs.open {
+            let opening = grid.dialogs.openings
+            drawing.card(dialog, grid.dialogs)
+                .id(opening)
+                .environment(\.controlRoomCardHost, ControlRoomCardHost(
+                    onTakeKeyboard: grid.closeCardTookKeyboard,
+                    onAnswers: { [dialogs = grid.dialogs] in dialogs.cardAnswers($0, opening: opening) }
+                ))
+        } else if let content = ControlRoomCloseCard.content(
             confirmation: grid.closeConfirmation, failed: grid.closeFailed, chats: controlRoom.tmuxChats
         ) {
-            GeometryReader { proxy in
-                TimelineView(.everyMinute) { _ in
-                    ControlRoomCloseCard(
-                        content: content, now: controlRoom.now(),
-                        onConfirm: { grid.answerCloseCard(.confirm) }, onCancel: { grid.answerCloseCard(.cancel) }
-                    )
-                }
-                .background { ControlRoomCloseCardKeyboard(onTakeKeyboard: grid.closeCardTookKeyboard) }
-                .frame(width: ControlRoomCloseCardMetrics.width(in: proxy.size.width))
-                .padding(.top, ControlRoomCloseCardMetrics.top)
-                .frame(maxWidth: .infinity, alignment: .top)
+            TimelineView(.everyMinute) { _ in
+                ControlRoomCloseCard(
+                    content: content, now: controlRoom.now(),
+                    onConfirm: { grid.answerCloseCard(.confirm) }, onCancel: { grid.answerCloseCard(.cancel) }
+                )
+            }
+            .environment(\.controlRoomCardHost, ControlRoomCardHost(onTakeKeyboard: grid.closeCardTookKeyboard))
+        }
+    }
+}
+
+/// An open dialog's card.
+private struct ControlRoomOpenDialog: View {
+    let kind: ControlRoomDialogs.Kind
+    let dialogs: ControlRoomDialogs
+
+    var body: some View {
+        switch kind {
+        case .welcome:
+            // First run's shell (0E: 720 pt wide, 40 pt under the top); what it says comes with first run.
+            ControlRoomDialogCard(width: 720, top: 40, canDismiss: true, onCancel: dialogs.close, onConfirm: dialogs.close) {
+                EmptyView()
+            } buttons: {
+                EmptyView()
             }
         }
     }

@@ -429,18 +429,18 @@ nonisolated struct ControlRoomPickerShape: Shape {
     }
 }
 
-/// 0G's scrim (R21) over the part of the window it covers while the picker is open, or while a pane's close card shows
-/// (0H dims the window the same way): dimmed, but for `lifted`, the picker's pane's header, which shows through with
-/// 0G's blue outline and keeps its controls (its ⌄ closes the picker, its ⤢ closes it and zooms). A click anywhere else
-/// on it closes the picker, as Esc does, or answers the card as Esc does (Cancel, or OK on a failure), and goes no
-/// further: none reaches a pane, the list or the feed.
+/// 0G's scrim (R21) over the part of the window it covers while the picker is open, or while a card shows (0H and the
+/// dialogs' artboards dim the window the same way): dimmed, but for `lifted`, the picker's pane's header, which shows
+/// through with 0G's blue outline and keeps its controls (its ⌄ closes the picker, its ⤢ closes it and zooms). A click
+/// anywhere else on it closes the picker, as Esc does, or answers the card as Esc does (Cancel, or OK on a failure;
+/// nothing in a dialog that keeps what was typed in it), and goes no further: none reaches a pane, the list or the feed.
 struct ControlRoomPickerScrim: View {
     let grid: ControlRoomGridController
     /// In this view's coordinates.
     var lifted: CGRect?
 
     var body: some View {
-        if grid.pickerSlot != nil || grid.showsCloseCard {
+        if grid.pickerSlot != nil || grid.showsCard {
             Button(action: dismiss) {
                 ZStack(alignment: .topLeading) {
                     ControlRoomScrimShape(hole: lifted)
@@ -462,7 +462,9 @@ struct ControlRoomPickerScrim: View {
     }
 
     private func dismiss() {
-        if grid.showsCloseCard {
+        if grid.dialogs.open != nil {
+            grid.dialogs.dimClicked()
+        } else if grid.showsCloseCard {
             grid.answerCloseCard(.cancel)
         } else {
             grid.finishPicker()
@@ -492,8 +494,8 @@ nonisolated struct ControlRoomLiftedHeaderShape: Shape {
     }
 }
 
-/// A hold on the keyboard, as the grid controller keeps it: the picker's field's while the picker shows, the close
-/// card's while it shows.
+/// A hold on the keyboard, as the grid controller keeps it: the picker's field's while the picker shows, a card's while
+/// it shows.
 struct ControlRoomPickerKeyboard {
     /// The picker (or the card) is done: the keyboard is let go.
     let release: () -> Void

@@ -2,7 +2,8 @@ import AppKit
 import Carbon.HIToolbox
 import SwiftUI
 
-/// How a close card is answered: End Chat (OK on the failure), or Cancel (OK too).
+/// How a card is answered: the close card with End Chat (OK on the failure) or Cancel (OK too), any other with its main
+/// button or its Cancel.
 nonisolated enum ControlRoomCloseCardAnswer: Equatable, Sendable {
     case confirm, cancel
 
@@ -16,30 +17,31 @@ nonisolated enum ControlRoomCloseCardAnswer: Equatable, Sendable {
         default: return nil
         }
     }
+
+    /// ⌘↩, the main button's key on a card with fields, from any of them, a multi-line one included: ⌘ alone, by key.
+    static func isCommandReturn(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        [kVK_Return, kVK_ANSI_KeypadEnter].contains(Int(keyCode))
+            && modifiers.intersection([.command, .option, .control, .shift]) == .command
+    }
 }
 
-/// The close card's shapes and colors (artboard 0H). Its colors are 0H's on a dark window; on a light one, the
-/// system's (the canvas draws dark only).
+/// The close card's shapes and colors (artboard 0H), its shell's from `ControlRoomDialogCardMetrics`. Its colors are 0H's
+/// on a dark window; on a light one, the system's (the canvas draws dark only).
 nonisolated enum ControlRoomCloseCardMetrics {
     static let width: CGFloat = 560
-    /// Kept free on either side of the card in the area it lies over: 0H's `max-width: calc(100% - 40px)`.
-    static let margin: CGFloat = 20
     /// From the top of the area it lies over to the card's.
     static let top: CGFloat = 60
-    static let cornerRadius: CGFloat = 16
-    static let verticalPadding: CGFloat = 20
-    static let horizontalPadding: CGFloat = 22
+    static let cornerRadius = ControlRoomDialogCardMetrics.cornerRadius
     /// Between the card's rows: the header, the chat's box, the footnote, the buttons.
-    static let rowSpacing: CGFloat = 16
+    static let rowSpacing = ControlRoomDialogCardMetrics.rowSpacing
     static let tileSize: CGFloat = 36
     static let tileRadius: CGFloat = 10
     static let boxRadius: CGFloat = 10
     static let buttonRadius: CGFloat = 8
-    static let buttonSpacing: CGFloat = 8
 
     /// The card's width over an area `area` pt wide.
     static func width(in area: CGFloat) -> CGFloat {
-        max(0, min(width, area - 2 * margin))
+        ControlRoomDialogCardMetrics.width(width, in: area)
     }
 
     /// The space between lines that makes a line of `size` pt text 1.5 times as tall as its size (0H's line height).
@@ -48,14 +50,8 @@ nonisolated enum ControlRoomCloseCardMetrics {
         return max(0, size * 1.5 - (font.ascender - font.descender + font.leading))
     }
 
-    /// `#1F2025`; the window's background.
-    static let background = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0x1F, 0x20, 0x25) : system(.windowBackgroundColor, in: appearance)
-    }
-    /// `#48484E`; the separator.
-    static let border = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0x48, 0x48, 0x4E) : system(.separatorColor, in: appearance)
-    }
+    static let background = ControlRoomDialogCardMetrics.background
+    static let border = ControlRoomDialogCardMetrics.border
     /// The header's tile: `#3A1E1E`; the system red at 14 %.
     static let tile = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x3A, 0x1E, 0x1E) : system(.systemRed, in: appearance).withAlphaComponent(0.14)
@@ -102,22 +98,16 @@ nonisolated enum ControlRoomCloseCardMetrics {
         ControlRoomPaneMetrics.rgb(red, green, blue)
     }
 
-    /// A system color as `appearance` draws it.
     private static func system(_ color: NSColor, in appearance: NSAppearance) -> NSColor {
-        var resolved = color
-        appearance.performAsCurrentDrawingAppearance {
-            resolved = color.usingColorSpace(.sRGB) ?? color
-        }
-        return resolved
+        ControlRoomDialogCardMetrics.system(color, in: appearance)
     }
 }
 
-/// The card a pane's × asks with (close dialog spec, artboard 0H), over the grid and the chat panel while the window is
-/// dimmed: its red tile, "End this chat?" with the reason and what ending does, the chat it ends in a box (its
-/// repository's tile, "repository › title", its state in its color), the footnote, then Cancel and End Chat; or, when
-/// tmux could not end a chat, the same card saying so with OK alone. Its keys (Return, Esc) are the window's key
-/// monitor's; its buttons take clicks only. VoiceOver finds one modal group named by its title. Titles are shown, never
-/// kept.
+/// The card a pane's × asks with (close dialog spec, artboard 0H), on the shell every card shares: its red tile, "End
+/// this chat?" with the reason and what ending does, the chat it ends in a box (its repository's tile, "repository ›
+/// title", its state in its color), the footnote, then Cancel and End Chat; or, when tmux could not end a chat, the same
+/// card saying so with OK alone. Its keys (Return, Esc) are the window's key monitor's; its buttons take clicks only.
+/// VoiceOver finds one modal group named by its title. Titles are shown, never kept.
 struct ControlRoomCloseCard: View {
     /// What the card is about.
     nonisolated enum Content: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
@@ -200,8 +190,6 @@ struct ControlRoomCloseCard: View {
     let onConfirm: () -> Void
     let onCancel: () -> Void
 
-    @Environment(\.colorScheme) private var colorScheme
-
     private typealias Metrics = ControlRoomCloseCardMetrics
 
     /// What the window shows: the question while one waits, else a failure; `nil` when neither (no card).
@@ -216,8 +204,9 @@ struct ControlRoomCloseCard: View {
 
     var body: some View {
         let words = Words(content, now: now)
-        let shape = RoundedRectangle(cornerRadius: Metrics.cornerRadius, style: .continuous)
-        VStack(alignment: .leading, spacing: Metrics.rowSpacing) {
+        ControlRoomDialogCard(
+            label: words.title, width: Metrics.width, top: Metrics.top, canDismiss: true, onCancel: onCancel, onConfirm: onConfirm
+        ) {
             HStack(alignment: .top, spacing: 12) {
                 tile
                 VStack(alignment: .leading, spacing: 4) {
@@ -249,27 +238,12 @@ struct ControlRoomCloseCard: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityHidden(true)
             }
-            HStack(spacing: Metrics.buttonSpacing) {
-                Spacer(minLength: 0)
-                if let cancel = words.cancel {
-                    ControlRoomCloseCardButton(title: cancel, isDestructive: false, action: onCancel)
-                }
-                ControlRoomCloseCardButton(title: words.confirm, isDestructive: words.isDestructive, action: onConfirm)
+        } buttons: {
+            if let cancel = words.cancel {
+                ControlRoomCloseCardButton(title: cancel, isDestructive: false, action: onCancel)
             }
+            ControlRoomCloseCardButton(title: words.confirm, isDestructive: words.isDestructive, action: onConfirm)
         }
-        .padding(.vertical, Metrics.verticalPadding)
-        .padding(.horizontal, Metrics.horizontalPadding)
-        .background {
-            shape
-                .fill(Color(nsColor: Metrics.background))
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.6 : 0.22), radius: 40, y: 30)
-            shape.strokeBorder(Color(nsColor: Metrics.border), lineWidth: 1)
-        }
-        // A click on the card stays on it: none reaches the dim behind it, which cancels.
-        .contentShape(shape)
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(words.title)
-        .accessibilityAddTraits(.isModal)
     }
 
     /// 0H's tile: the red × on a dark red square.
@@ -339,13 +313,14 @@ private struct ControlRoomCloseCardButton: View {
     }
 }
 
-/// The close card's hold on the keyboard, as the picker's field holds it (close dialog spec). The window takes the
-/// keyboard as the card comes up (`Holder.hold(in:by:)` with no holder: no view has it then); once the card is drawn
-/// its `Holder` is the first responder, and takes the keyboard back whenever something else takes it while the card
-/// shows. So no pane's terminal, the composer or the list has it under the card, and no ⌘V or menu's Paste reaches one;
-/// a key that still comes to it types nothing (the window's key monitor answers the card's keys before any view sees
+/// A card's hold on the keyboard, the close card's and every other's, as the picker's field holds it (close dialog spec,
+/// dialogs spec §3). The window takes the keyboard as the card comes up (`Holder.hold(in:by:)` with no holder: no view
+/// has it then); once the card is drawn its `Holder` is the first responder, or one of the card's own fields is
+/// (`isInCard`), and the holder takes the keyboard back whenever anything else takes it while the card shows. So no
+/// pane's terminal, the composer or the list has it under the card, and no ⌘V or menu's Paste reaches one; a key that
+/// still comes to the holder types nothing (the window's key monitor answers the card's keys before any view sees
 /// them). Given back, the keyboard goes to what had it before when that was not a pane (the list, the composer), and
-/// only while the card's holder or the window still has it: the panes are the grid controller's to give it back to.
+/// only while the card or the window still has it: the panes are the grid controller's to give it back to.
 /// The holder is laid out as the card's background, never under the mouse; tests find the card by it.
 struct ControlRoomCloseCardKeyboard: NSViewRepresentable {
     let onTakeKeyboard: (ControlRoomPickerKeyboard) -> Void
@@ -382,33 +357,35 @@ struct ControlRoomCloseCardKeyboard: NSViewRepresentable {
         }
 
         /// Something took the keyboard while the card shows (a list's focus coming back after an update of its own, a
-        /// terminal's late focus request): the card takes it back.
+        /// terminal's late focus request): the card takes it back, unless it was one of the card's own fields.
         private func firstResponderChanged(in window: NSWindow) {
             guard !isDone, self.window === window, window.firstResponder !== self else { return }
             takeKeyboardSoon()
         }
 
         /// After the current update: the picker the card closed lets go of the keyboard in it, and a view the window
-        /// is updating is not taken from midway.
+        /// is updating is not taken from midway. A field of the card that has the keyboard keeps it.
         private func takeKeyboardSoon() {
             DispatchQueue.main.async { [weak self] in
                 guard let self, !self.isDone, let window = self.window, window.firstResponder !== self else { return }
-                if self.hasHeld {
-                    window.makeFirstResponder(self)
-                } else {
+                if !self.hasHeld {
                     self.hasHeld = true
                     self.onTakeKeyboard?(Self.hold(in: window, by: self))
+                } else if !Self.isInCard(window.firstResponder, of: window) {
+                    window.makeFirstResponder(self)
                 }
             }
         }
 
-        /// Takes `window`'s keyboard for the card: `holder` becomes the first responder, or, without one, nothing (the
-        /// window itself) does. The hold lets go, or gives the keyboard back to what had it (a view that is not a pane's
-        /// terminal; a field's editor stands for its field) while a card's holder or the window still has it.
+        /// Takes `window`'s keyboard for the card: `holder` becomes the first responder unless a field of the card is, or,
+        /// without a holder, nothing (the window itself) does. The hold lets go, or gives the keyboard back to what had it
+        /// (a view that is not a pane's terminal; a field's editor stands for its field) while the card or the window still
+        /// has it.
         static func hold(in window: NSWindow, by holder: Holder?) -> ControlRoomPickerKeyboard {
-            let previous = giveBackTarget(window.firstResponder)
+            let isInCard = isInCard(window.firstResponder, of: window)
+            let previous = isInCard ? nil : giveBackTarget(window.firstResponder)
             if let holder {
-                window.makeFirstResponder(holder)
+                if !isInCard { window.makeFirstResponder(holder) }
             } else if !holdsKeyboard(window.firstResponder, in: window) {
                 window.makeFirstResponder(nil)
             }
@@ -423,18 +400,73 @@ struct ControlRoomCloseCardKeyboard: NSViewRepresentable {
             )
         }
 
-        /// Whether `responder` is the card's (a holder, or the window itself with no view first responder): nothing a
-        /// key or a menu's command reaches there types into a chat, the composer or the list.
+        /// Whether `responder` is the card's (a holder, a view of the card, or the window itself with no view first
+        /// responder): nothing a key or a menu's command reaches there types into a chat, the composer or the list.
         static func holdsKeyboard(_ responder: NSResponder?, in window: NSWindow) -> Bool {
-            responder == nil || responder === window || responder is Holder
+            responder == nil || responder === window || responder is Holder || isInCard(responder, of: window)
+        }
+
+        /// Whether `responder` is a view of the card `window` shows: a field, or a field's editor, which lies in its field.
+        /// SwiftUI keeps the card's views beside those under it, in the order they are drawn, so the card's are the ones
+        /// between its holder, drawn first, and its front marker, drawn last. Position says nothing: a pane can lie wholly
+        /// under a card. Neither does order alone: the list's column comes after the card's.
+        static func isInCard(_ responder: NSResponder?, of window: NSWindow) -> Bool {
+            guard let view = responder as? NSView, let content = window.contentView, view.isDescendant(of: content) else { return false }
+            var isInside = false
+            func visit(_ current: NSView) -> Bool? {
+                if current === view { return isInside }
+                if current is Holder { isInside = true }
+                if current is ControlRoomCardFront.Marker { isInside = false }
+                for subview in current.subviews {
+                    if let found = visit(subview) { return found }
+                }
+                return nil
+            }
+            return visit(content) ?? false
+        }
+
+        /// Tab in a card with fields: the keyboard goes to the next of the card's controls (the one before, with ⇧),
+        /// round from the last to the first, in the window's own key view loop with every view outside the card passed
+        /// over. From no control of the card, to its first (its last). In a card without any it stays.
+        static func moveKeyboard(in window: NSWindow, forward: Bool) {
+            let current = window.firstResponder
+            let start: NSView? = if isInCard(current, of: window) {
+                fieldView(current)
+            } else {
+                window.contentView.flatMap(holder)
+            }
+            // The loop is made only when AppKit next needs it: a card that just opened may not be in it yet.
+            window.recalculateKeyViewLoop()
+            var passed: Set<ObjectIdentifier> = []
+            var next = start
+            while let view = next, passed.insert(ObjectIdentifier(view)).inserted {
+                next = forward ? view.nextValidKeyView : view.previousValidKeyView
+                if let next, next !== start, isInCard(next, of: window) {
+                    window.makeFirstResponder(next)
+                    // Past the fold of a card that scrolls; a multi-line field with the scroll view of its own.
+                    let own = next.enclosingScrollView.flatMap { $0.documentView === next ? $0 : nil }
+                    let shown = own ?? next
+                    shown.scrollToVisible(shown.bounds)
+                    return
+                }
+            }
+        }
+
+        private static func holder(in view: NSView) -> Holder? {
+            view as? Holder ?? view.subviews.lazy.compactMap(holder).first
+        }
+
+        /// The view `responder` stands for: a field for its editor.
+        private static func fieldView(_ responder: NSResponder?) -> NSView? {
+            if let editor = responder as? NSTextView, editor.isFieldEditor {
+                return editor.delegate as? NSView
+            }
+            return responder as? NSView
         }
 
         /// What the keyboard goes back to: a view that is not a pane's terminal; a field's editor stands for its field.
         static func giveBackTarget(_ responder: NSResponder?) -> NSView? {
-            if let editor = responder as? NSTextView, editor.isFieldEditor {
-                return editor.delegate as? NSView
-            }
-            guard let view = responder as? NSView, !(view is ControlRoomTerminal), !(view is Holder) else { return nil }
+            guard let view = fieldView(responder), !(view is ControlRoomTerminal), !(view is Holder) else { return nil }
             return view
         }
     }
