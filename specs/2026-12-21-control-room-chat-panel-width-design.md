@@ -1,6 +1,6 @@
 # Workdeck — Control Room: A Wider Chat Panel
 
-**Status:** Design, 2026-12-21. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
+**Status:** Implemented, 2026-12-21 (the grab area is an AppKit view taking the press, drags and release, not a SwiftUI drag gesture, so a test can drive it). `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
 user's call). Changes part 2b's chat panel (`specs/2026-12-16-control-room-2b-grid-fill-design.md`, §7), which keeps
 its fixed width of 368 pt until now.
 

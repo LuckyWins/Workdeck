@@ -843,6 +843,72 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    @Test func aStoredWidthWidensTheFeed() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        ControlRoomGridStore(defaults: defaults).saveChatPanelWidth(520)
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let content = try #require(window.contentView)
+            await Self.expectSoon("the feed is \(Self.feedWidth(in: window)) pt wide") { abs(Self.feedWidth(in: window) - 520) < 1 }
+            let feed = try #require(Self.feedScrollView(in: window))
+            #expect(abs(feed.convert(feed.bounds, to: content).maxX - content.bounds.width) < 1)
+        }
+    }
+
+    @Test func aWidePanelShrinksBeforeTheListRails() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        ControlRoomGridStore(defaults: defaults).saveChatPanelWidth(640)
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1300, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            // 1300 pt: the panel gives up width first, the list stays open.
+            await Self.expectSoon("at 1300 pt the feed is \(Self.feedWidth(in: window)) pt wide") { abs(Self.feedWidth(in: window) - 538) < 1 }
+            #expect(Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1)
+            // Under 1130 pt: the panel at its narrowest, and the list goes to its rail as before.
+            window.setContentSize(CGSize(width: 1100, height: 900))
+            await Self.expectSoon("at 1100 pt the feed is \(Self.feedWidth(in: window)) pt wide") { abs(Self.feedWidth(in: window) - 368) < 1 }
+            await Self.expectSoon("the list is not a rail at 1100 pt") { abs(Self.sidebarWidth(in: window) - ControlRoomWindow.railWidth) < 1 }
+            // Wide again: the stored width and the list come back.
+            window.setContentSize(CGSize(width: 1600, height: 900))
+            await Self.expectSoon("at 1600 pt the feed is \(Self.feedWidth(in: window)) pt wide") { abs(Self.feedWidth(in: window) - 640) < 1 }
+            await Self.expectSoon { Self.sidebarWidth(in: window) > ControlRoomWindow.railWidth + 1 }
+        }
+    }
+
+    @Test func draggingThePanelsBorderWidensIt() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let content = try #require(window.contentView)
+            let feed = try #require(Self.feedScrollView(in: window))
+            let border = feed.convert(feed.bounds, to: content).minX - 0.5
+            // Pressed on the divider, dragged 120 pt to the left, released.
+            for (type, x) in [(NSEvent.EventType.leftMouseDown, border), (.leftMouseDragged, border - 60), (.leftMouseDragged, border - 120), (.leftMouseUp, border - 120)] {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: type, location: content.convert(CGPoint(x: x, y: content.bounds.midY), to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+                ))
+                window.sendEvent(event)
+                await ControlRoomHosting.poll(timeout: .milliseconds(50)) { false }
+            }
+            await Self.expectSoon("the panel is \(grid.chatPanelWidth) pt wide after the drag") { abs(grid.chatPanelWidth - 488) < 1 }
+            await Self.expectSoon("the feed is \(Self.feedWidth(in: window)) pt wide after the drag") { abs(Self.feedWidth(in: window) - 488) < 1 }
+            #expect(abs(ControlRoomGridStore(defaults: defaults).loadChatPanelWidth() - 488) < 1)
+        }
+    }
+
     @Test func withoutTmuxTheGridSaysSo() async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
@@ -1725,6 +1791,11 @@ struct ControlRoomGridViewsTests {
         guard let content = window.contentView, let split = views(NSSplitView.self, in: content).first,
               let first = split.arrangedSubviews.first ?? split.subviews.first else { return 0 }
         return first.frame.width
+    }
+
+    static func feedWidth(in window: NSWindow) -> CGFloat {
+        guard let content = window.contentView, let feed = feedScrollView(in: window) else { return 0 }
+        return feed.convert(feed.bounds, to: content).width
     }
 
     /// The feed's scroll view: the one whose right edge is the window's.

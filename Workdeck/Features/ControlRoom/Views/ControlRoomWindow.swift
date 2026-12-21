@@ -65,6 +65,8 @@ struct ControlRoomWindow: View {
     @Bindable var controller: ControlRoomController
     let grid: ControlRoomGridController
     @State private var state: ControlRoomWindowState
+    /// The window's width, for the chat panel's room; 0 until measured, which shows the panel at its narrowest.
+    @State private var windowWidth: CGFloat = 0
     @Environment(\.controlRoomPaneTmux) private var paneTmux
 
     /// `initialState` is for tests; the window starts from it once.
@@ -91,10 +93,16 @@ struct ControlRoomWindow: View {
             HStack(spacing: 0) {
                 ControlRoomGridView(grid: grid, controlRoom: controller)
                 if !grid.isChatPanelHidden {
+                    let shown = ControlRoomChatPanelWidth.shown(stored: grid.chatPanelWidth, windowWidth: windowWidth)
                     HStack(spacing: 0) {
-                        Divider()
+                        ControlRoomChatPanelHandle(
+                            shownWidth: shown, windowWidth: windowWidth,
+                            resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
+                        )
+                        // Over the feed's first points, which the grab area covers.
+                        .zIndex(1)
                         ControlRoomFeedView(controller: controller)
-                            .frame(width: Self.feedWidth)
+                            .frame(width: shown)
                     }
                     .overlay { ControlRoomPickerScrim(grid: grid) }
                 }
@@ -136,6 +144,7 @@ struct ControlRoomWindow: View {
         } action: { isNarrow in
             state.widthChanged(isNarrow: isNarrow)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
         .frame(minWidth: Self.minWidth, minHeight: 420)
         .onAppear {
             controller.isOpen = true
