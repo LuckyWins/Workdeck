@@ -82,8 +82,9 @@ selecting across blocks.
   mockup draws it); a bubble of text only hugs its text as today. A table or code block wider than that scrolls.
 - **Line breaks:** a single newline inside a paragraph stays a line break, as today's feed and the terminal show it
   (not CommonMark's soft break to a space); trailing double spaces and backslash breaks are line breaks too.
-- **Bare URLs:** `http(s)://…` written bare is a link like a written one (the parser does not autolink; the builder
-  does, outside code). A link whose text differs from its target shows the target as its help tooltip.
+- **Bare URLs:** `http(s)://…` and `www.…` written bare are links like written ones (Foundation's parser autolinks
+  them outside code; `www.` opens as `http://`); a bare email is drawn as an inert link. A link whose text differs from
+  its target shows the target in its block's help tooltip (SwiftUI has no per-link tooltip).
 - **Parse bound:** the whole text is parsed once (cached); a text over 100 000 characters is shown as today's plain
   text instead. A collapsed bubble draws blocks only until they pass the cut's height (from the parse of the whole, so
   a fence or a table is never read half).
