@@ -214,9 +214,12 @@ struct ControlRoomGridViewsTests {
         func fit(list: CGFloat, project: String, account: String, state: String, pin: Bool = false) -> (fit: ControlRoomHeaderWidths, project: CGFloat, room: CGFloat) {
             let grid = CGRect(x: 0, y: 0, width: 1400 - list - 1 - ControlRoomWindow.feedWidth - 16, height: 800)
             let pane = ControlRoomPaneArrangement.frame(of: 0, layout: .threeByTwo, in: grid).width
-            let fixed = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
-                + ControlRoomPaneHeader.zoomWidth + measured(ControlRoomText.pickerChevron, size: 12) + 5 * 7
-                + (pin ? ControlRoomPaneHeader.pinWidth + 7 : 0)
+            // The slot's number, the account, the state, ⤢, ×, ⌄ and the pin when it shows, each with its gap of 7 (the gap
+            // for × is the one this change added: × and its 7 are the "+ closeWidth + 7").
+            let words = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
+            let buttons = ControlRoomPaneHeader.zoomWidth + ControlRoomPaneHeader.closeWidth + measured(ControlRoomText.pickerChevron, size: 12)
+            let pinRoom: CGFloat = pin ? ControlRoomPaneHeader.pinWidth + 7 : 0
+            let fixed = words + buttons + 6 * 7 + pinRoom
             let available = pane - 2 * ControlRoomPaneHeader.horizontalPadding
             let width = measured(project, size: 12, weight: .bold)
             let fit = ControlRoomPaneHeaderLayout.widths(
@@ -225,8 +228,13 @@ struct ControlRoomGridViewsTests {
             return (fit, width, available - fixed)
         }
         let short = fit(list: 270, project: "api-server", account: "work", state: "needs you")
-        // An automatic pane's hidden pin takes no room: the project stays whole, as before the pin.
-        #expect(short.fit == ControlRoomHeaderWidths(project: short.project, title: 0))
+        // An automatic pane's hidden pin takes no room. With × in the header (21 pt with its gap) 3×2's pane with the list
+        // open no longer holds "api-server" whole (63 pt in 54): the title is gone and the project is cut by what is
+        // left, while a shorter name still stays whole.
+        #expect(short.fit == ControlRoomHeaderWidths(project: short.room, title: 0))
+        #expect(short.room == 54 && short.project == 63)
+        let brief = fit(list: 270, project: "api", account: "work", state: "needs you")
+        #expect(brief.fit == ControlRoomHeaderWidths(project: brief.project, title: 0))
         // With the pin in the header (pinned, or hovered) only the title gives way, and the project is cut after it.
         let pinned = fit(list: 270, project: "api-server", account: "work", state: "needs you", pin: true)
         #expect(pinned.fit.title == 0)
@@ -1477,7 +1485,7 @@ struct ControlRoomGridViewsTests {
             let chevron = ceil(NSAttributedString(
                 string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
             ).size().width)
-            let pin = chevron + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
+            let pin = chevron + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
             Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: pin, in: window)), in: window)
             await Self.expectSoon("the pin did not unpin the pane") { !grid.isPinned(0) }
             #expect(grid.isPinned(1))
@@ -1515,7 +1523,7 @@ struct ControlRoomGridViewsTests {
             // ⤢: the picker closes and the pane zooms.
             grid.openPicker(for: 0)
             await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
-            let zoom = chevron + 7 + ControlRoomPaneHeader.zoomWidth / 2
+            let zoom = chevron + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth / 2
             Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: zoom, in: window)), in: window)
             await Self.expectSoon("the lifted header's ⤢ did not close the picker and zoom") { grid.pickerSlot == nil && grid.zoomedSlot == 0 }
             await Self.expectSoon { grid.keyboardSlot == 0 }
@@ -1546,6 +1554,99 @@ struct ControlRoomGridViewsTests {
             old.onFirstResponder?(false)
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             #expect(grid.keyboardSlot == 0, "a replaced terminal's late report took the keyboard's blue")
+        }
+    }
+
+    // MARK: Ending a chat from its pane's × (pane close spec)
+
+    /// A window with chat "review" in pane 0 (process 101, its own pane `%101` showing an empty prompt box) and every
+    /// other pane empty and pinned.
+    private func closable(status: SessionStatus) async -> (ControlRoomFixture, ControlRoomController, ControlRoomGridController) {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let liveness = FakeLiveness()
+        liveness.startTimes[101] = fixedNow.addingTimeInterval(-3600)
+        let terminal = FakeChatTerminal()
+        terminal.add(pid: 101, pane: "%101", screens: [ChatScreenFixtures.empty])
+        fixture.lists.claude = [
+            ClaudeSession(id: "review", cwd: "/p/Workdeck", status: status, since: fixedNow, pid: 101, lastEventAt: fixedNow),
+        ]
+        fixture.tmux.names = ["review": "review"]
+        ControlRoomGridStore(defaults: defaults).save(Self.keptEmpty)
+        let room = fixture.makeController(terminal: terminal, liveness: liveness)
+        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        grid.place("review", in: 0)
+        return (fixture, room, grid)
+    }
+
+    /// The × is the header's button just before ⌄, ⤢ coming before it.
+    private static func closePoint(over terminal: ControlRoomTerminal, in window: NSWindow) -> CGPoint? {
+        let chevron = ceil(NSAttributedString(
+            string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
+        ).size().width)
+        return headerPoint(over: terminal, fromTrailing: chevron + 7 + ControlRoomPaneHeader.closeWidth / 2, in: window)
+    }
+
+    /// The accessibility tree of an offscreen hosting view is empty, so the × is found as the zoom tests find ⤢: by a
+    /// click at its place. Pane 0's click asks about its working chat. An empty pane draws its own header, which has
+    /// no × (`ControlRoomEmptyPane`): clicks along it, as far as the first pane's × is from its end, change nothing.
+    @Test func aPaneWithAChatHasACloseButtonAndAnEmptyPaneNone() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            #expect(grid.closeConfirmation == nil)
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("pane 0 has no ×") { grid.closeConfirmation?.slot == 0 }
+            grid.cancelClose()
+            // The empty pane 1 sits right of pane 0 in the 2×2 grid, as wide: its header is as far from the pane's end.
+            let content = try #require(window.contentView)
+            let rect = review.convert(review.bounds, to: content)
+            let step = rect.width + 2 * ControlRoomPaneMetrics.terminalHorizontal + ControlRoomPaneArrangement.spacing
+            for x in stride(from: CGFloat(10), through: 200, by: 10) {
+                let point = try #require(Self.headerPoint(over: review, fromTrailing: x, in: window))
+                Self.click(at: CGPoint(x: point.x + step, y: point.y), in: window)
+            }
+            #expect(grid.closeConfirmation == nil)
+            #expect(fixture.tmux.endRequests.isEmpty)
+        }
+    }
+
+    @Test func clickingTheCloseButtonOfAnIdleChatEndsIt() async throws {
+        let (fixture, room, grid) = await closable(status: .idle)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the × did not end the idle chat") { fixture.tmux.endRequests == ["review"] }
+            await Self.expectSoon { grid.grid.session(in: 0) == nil }
+            #expect(grid.closeConfirmation == nil)
+        }
+    }
+
+    @Test func clickingTheCloseButtonOfAWorkingChatShowsTheAlert() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the × did not ask about the working chat") { grid.closeConfirmation?.reason == .working }
+            #expect(fixture.tmux.endRequests.isEmpty)
+            // The window's alert is a sheet of the window (an NSAlert's own window carries its title as its message text).
+            await Self.expectSoon("the window did not show the alert") { window.attachedSheet != nil }
+            let sheet = try #require(window.attachedSheet?.contentView)
+            let texts = Self.views(NSTextField.self, in: sheet).map(\.stringValue)
+            #expect(texts.contains(ControlRoomText.paneCloseTitle))
+            #expect(texts.contains(ControlRoomText.paneCloseMessage(.working)))
+            let buttons = Self.views(NSButton.self, in: sheet).map(\.title)
+            #expect(buttons.contains(ControlRoomText.paneCloseConfirm) && buttons.contains(ControlRoomText.paneCloseCancel))
+            grid.cancelClose()
         }
     }
 

@@ -141,6 +141,19 @@ struct ControlRoomWindow: View {
                 .help(ControlRoomText.chatPanelHelp(hidden: grid.isChatPanelHidden))
             }
         }
+        // The setter ignores a dismissal: both buttons act on their own, and a cancel here could run before the
+        // confirming button's task reads the question. Esc is the Cancel button's.
+        .alert(
+            ControlRoomText.paneCloseTitle,
+            isPresented: Binding(get: { grid.closeConfirmation != nil }, set: { _ in }),
+            presenting: grid.closeConfirmation
+        ) { _ in
+            Button(ControlRoomText.paneCloseConfirm, role: .destructive) { Task { await grid.confirmClose() } }
+                .keyboardShortcut(.defaultAction)
+            Button(ControlRoomText.paneCloseCancel, role: .cancel) { grid.cancelClose() }
+        } message: { confirmation in
+            Text(ControlRoomText.paneCloseMessage(confirmation.reason))
+        }
         .background {
             ControlRoomWindowKeys(onKey: take)
             ControlRoomRailKey { state.toggleRail() }

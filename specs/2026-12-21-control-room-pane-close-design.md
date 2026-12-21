@@ -1,6 +1,6 @@
 # Workdeck — Control Room: Closing a Chat From Its Pane
 
-**Status:** Design, 2026-12-21. `TODO.md` item 22 (the close button, "to discuss" since 2026-12-17). Branch
+**Status:** Implemented, 2026-12-21. `TODO.md` item 22 (the close button, "to discuss" since 2026-12-17). Branch
 `feature/control-room` (the merge into `develop` is the user's call). Changes part 2's rule that the app never ends a
 chat's session (`specs/2026-12-16-control-room-2-terminals-design.md`): the user's explicit click on × now does.
 

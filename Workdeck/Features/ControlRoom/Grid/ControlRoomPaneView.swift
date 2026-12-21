@@ -179,7 +179,7 @@ struct ControlRoomSessionPane: View {
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
-                    onTogglePin: { grid.togglePin(slot) }
+                    onTogglePin: { grid.togglePin(slot) }, onClose: { Task { await grid.close(slot) } }
                 )
             }
             if grid.mayAttach(session) {
@@ -354,7 +354,7 @@ struct ControlRoomEmptyPane: View {
 }
 
 /// A pane's header (2A, at 0's sizes): the slot's number on its repository's color, the repository in bold, "› title",
-/// the account, then on the trailing side the state in its color, ⤢, and 0G's ⌄, which opens the picker as the names
+/// the account, then on the trailing side the state in its color, ⤢, ×, and 0G's ⌄, which opens the picker as the names
 /// do. The space between yields first, then the title, which hides with its "›" below its least width; the account and
 /// the state stay whole, and the project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`).
 struct ControlRoomPaneHeader: View {
@@ -364,9 +364,12 @@ struct ControlRoomPaneHeader: View {
     let onPick: () -> Void
     let onZoom: () -> Void
     let onTogglePin: () -> Void
+    /// Ends the pane's chat (pane close spec); `nil` draws no ×.
+    var onClose: (() -> Void)?
 
     static let horizontalPadding: CGFloat = 9
     static let zoomWidth: CGFloat = 14
+    static let closeWidth: CGFloat = 14
     static let pinWidth: CGFloat = ControlRoomPinButton.width
 
     @State private var isHovering = false
@@ -421,6 +424,20 @@ struct ControlRoomPaneHeader: View {
             .buttonStyle(.borderless)
             .help(isZoomed ? "Show all panes (⌥Z)" : "Zoom (⌥Z)")
             .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            if let onClose {
+                // After ⤢, at its size and color; ending a chat asks first unless it is idle with an empty box.
+                Button(action: onClose) {
+                    Label(ControlRoomText.paneCloseHelp, systemImage: "xmark")
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .frame(width: Self.closeWidth)
+                }
+                .buttonStyle(.borderless)
+                .help(ControlRoomText.paneCloseHelp)
+                .accessibilityLabel(ControlRoomText.paneCloseHelp)
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            }
             if !look.project.isEmpty {
                 // 0G: 12 pt in the primary color, at the header's trailing end.
                 Button(action: onPick) {
