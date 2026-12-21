@@ -179,7 +179,7 @@ struct ControlRoomSessionPane: View {
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
-                    onTogglePin: { grid.togglePin(slot) }, onClose: { Task { await grid.close(slot) } }
+                    onTogglePin: { grid.togglePin(slot) }, onClose: { [session] in Task { await grid.close(slot, session: session) } }
                 )
             }
             if grid.mayAttach(session) {

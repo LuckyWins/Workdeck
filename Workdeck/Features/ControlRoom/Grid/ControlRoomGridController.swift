@@ -48,8 +48,11 @@ final class ControlRoomGridController {
     /// The picker's field while it holds the keyboard: let go when the picker closes, and handed back to whoever had it
     /// before (the list) when no pane did. Set by the field.
     @ObservationIgnored var pickerKeyboard: ControlRoomPickerKeyboard?
-    /// A pane's × that asks before its chat ends (pane close spec): the window's alert shows while it is set.
-    private(set) var closeConfirmation: ControlRoomCloseConfirmation?
+    /// A pane's × that asks before its chat ends (pane close spec): the window's alert shows while it is set. Its pane
+    /// is protected meanwhile, so End Chat finds the chat it asked about there.
+    private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
+        didSet { protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot) }
+    }
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing.
     @ObservationIgnored private var closing: Set<Int> = []
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
@@ -373,10 +376,12 @@ final class ControlRoomGridController {
 
     /// A pane's ×: a chat idle with an empty prompt box ends at once, any other asks first (`closeConfirmation`); a
     /// pane whose chat ended is only emptied, with no tmux call. The screen is read only for an idle chat, and only to
-    /// see what its box holds. Nothing happens while the pane is being closed or a question waits: a question is never
-    /// swapped for another under the user.
-    func close(_ slot: Int) async {
-        guard closeConfirmation == nil, !closing.contains(slot), let session = shownSession(in: slot) else { return }
+    /// see what its box holds. `shown` is the session the pane showed when × was clicked: a pane that shows another
+    /// one by the time this runs is left alone. Nothing happens while the pane is being closed or a question waits: a
+    /// question is never swapped for another under the user.
+    func close(_ slot: Int, session shown: String) async {
+        guard closeConfirmation == nil, !closing.contains(slot), shownSession(in: slot) == shown else { return }
+        let session = shown
         if isEnded(session) {
             emptyClosedPane(slot)
             return
@@ -562,9 +567,10 @@ final class ControlRoomGridController {
 
     /// The panes in use, which never give way to the fill and which Open never takes (part 2b spec §4, §6): the
     /// keyboard's, the one the picker gives the keyboard back to, the one a focus request gives it to (`finishPicker`
-    /// asks for the pane back before its terminal takes the keyboard), and the picker's own.
+    /// asks for the pane back before its terminal takes the keyboard), the picker's own, and the one the close alert
+    /// asks about.
     private var protectedSlots: Set<Int> {
-        Set([keyboardSlot, keyboardBeforePicker, focusRequest, pickerSlot].compactMap { $0 })
+        Set([keyboardSlot, keyboardBeforePicker, focusRequest, pickerSlot, closeConfirmation?.slot].compactMap { $0 })
     }
 
     private func setPinned(_ isPinned: Bool, _ slot: Int) {

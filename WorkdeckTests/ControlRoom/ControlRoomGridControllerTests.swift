@@ -982,7 +982,7 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
         #expect(controller.grid.session(in: 0) == "s1")
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.closeConfirmation == nil)
         #expect(controller.grid.session(in: 0) != "s1")
@@ -996,7 +996,7 @@ struct ControlRoomGridControllerTests {
     @Test func aWorkingChatAsksAndEndsOnlyOnConfirm() async {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .working))
         #expect(fixture.tmux.endRequests.isEmpty)
         #expect(controller.grid.session(in: 0) == "s1")
@@ -1019,7 +1019,7 @@ struct ControlRoomGridControllerTests {
         let asked: [(String, ControlRoomPaneClose.Reason)] = [("s1", .waitingForYou), ("s2", .draft), ("s3", .unreadable)]
         for (name, reason) in asked {
             let slot = try #require(controller.grid.slot(of: name))
-            await controller.close(slot)
+            await controller.close(slot, session: name)
             #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: slot, session: name, reason: reason))
             controller.cancelClose()
         }
@@ -1032,7 +1032,7 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
         controller.keyboardSlot = 0
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         controller.cancelClose()
         #expect(controller.closeConfirmation == nil)
         #expect(fixture.tmux.endRequests.isEmpty)
@@ -1049,12 +1049,49 @@ struct ControlRoomGridControllerTests {
         let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["s1"], pinned: [0])
         let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], grid: saved, terminal: terminal)
         #expect(controller.grid.session(in: 1) == "s2")
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         // Kept empty, as "Leave pane N empty" keeps it: the chat in the automatic pane stays where it is.
         #expect(controller.grid.session(in: 0) == nil && controller.isPinned(0))
         #expect(controller.grid.session(in: 1) == "s2")
         #expect(stored().session(in: 0) == nil && stored().isPinned(0))
+        room.isOpen = false
+    }
+
+    /// The × acts on the chat its pane showed when it was clicked: a pane that shows another chat by the time the
+    /// close runs is left alone, neither asked about nor ended, and its screen is not read.
+    @Test func aCloseForAChatThePaneNoLongerShowsDoesNothing() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], terminal: terminal)
+        #expect(controller.grid.session(in: 0) == "s1")
+        controller.place("s2", in: 0)
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation == nil)
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(!terminal.calls.contains { if case .capture = $0 { true } else { false } })
+        #expect(controller.grid.session(in: 0) == "s2")
+        room.isOpen = false
+    }
+
+    /// While the alert asks about a pane, the fill neither replaces its chat nor fills it: End Chat would then find
+    /// another chat there and end nothing. Once the question is gone, the pane gives way again.
+    @Test func thePaneAskedAboutIsKeptFromTheFillWhileTheQuestionShows() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(
+            chats: ["s1": .idle, "s2": .working], grid: ControlRoomGrid(layout: .twoByOne), terminal: terminal,
+            screens: ["s1": Screens.draft]
+        )
+        #expect(controller.grid.onScreen == ["s1", "s2"])
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .draft))
+        // A chat off screen comes to wait for you: the idle automatic pane would give way to it.
+        fixture.lists.claude.append(session("w", status: .waiting))
+        fixture.tmux.names["w"] = "w"
+        await room.settle()
+        #expect(room.tmuxChats["w"] != nil)
+        #expect(controller.grid.session(in: 0) == "s1")
+        controller.cancelClose()
+        #expect(controller.grid.session(in: 0) == "w")
         room.isOpen = false
     }
 
@@ -1065,7 +1102,7 @@ struct ControlRoomGridControllerTests {
         await room.settle()
         controller.clientEnded("s1")
         #expect(controller.isEnded("s1"))
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(controller.grid.session(in: 0) == nil)
         #expect(controller.closeConfirmation == nil)
         #expect(fixture.tmux.endRequests.isEmpty)
@@ -1079,25 +1116,25 @@ struct ControlRoomGridControllerTests {
         let working = try #require(controller.grid.slot(of: "s1"))
         let idle = try #require(controller.grid.slot(of: "s2"))
         // Two clicks on a working chat: one question.
-        async let first: Void = controller.close(working)
-        async let second: Void = controller.close(working)
+        async let first: Void = controller.close(working, session: "s1")
+        async let second: Void = controller.close(working, session: "s1")
         _ = await (first, second)
         #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: working, session: "s1", reason: .working))
         // While it asks, a click on another pane changes nothing: the question stays about its own pane.
-        await controller.close(idle)
+        await controller.close(idle, session: "s2")
         #expect(controller.closeConfirmation?.slot == working)
         #expect(fixture.tmux.endRequests.isEmpty)
         controller.cancelClose()
         // A second click while the idle chat's session is being ended: it is ended once.
         let gate = AsyncStream<Void>.makeStream()
         fixture.tmux.endGate = { for await _ in gate.stream { break } }
-        let closing = Task { await controller.close(idle) }
+        let closing = Task { await controller.close(idle, session: "s2") }
         for _ in 0..<10_000 where fixture.tmux.endRequests.isEmpty {
             await Task.yield()
         }
         try #require(fixture.tmux.endRequests == ["s2"])
         fixture.tmux.endGate = nil
-        await controller.close(idle)
+        await controller.close(idle, session: "s2")
         gate.continuation.yield()
         await closing.value
         #expect(fixture.tmux.endRequests == ["s2"])
@@ -1109,7 +1146,7 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: terminal)
         #expect(controller.grid.session(in: 0) == "s1")
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(controller.closeConfirmation?.session == "s1")
         controller.place("s2", in: 0)
         await controller.confirmClose()
@@ -1122,7 +1159,7 @@ struct ControlRoomGridControllerTests {
     @Test func closingTheWindowDropsTheQuestion() async {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(controller.closeConfirmation != nil)
         room.isOpen = false
         #expect(controller.closeConfirmation == nil)
@@ -1136,7 +1173,7 @@ struct ControlRoomGridControllerTests {
         let kept = ControlRoomGrid(layout: .twoByOne, slots: [], pinned: [1])
         let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], grid: kept, terminal: terminal)
         #expect(controller.grid.session(in: 0) == "s1")
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.grid.session(in: 0) == "s2")
         await room.settle()
@@ -1151,7 +1188,7 @@ struct ControlRoomGridControllerTests {
         let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], grid: kept, terminal: terminal)
         #expect(controller.grid.session(in: 0) == "s1")
         fixture.tmux.refreshSucceeds = false
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(room.tmuxChats["s1"] == nil)
         #expect(controller.grid.session(in: 0) == "s2")
@@ -1163,7 +1200,7 @@ struct ControlRoomGridControllerTests {
         let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
         controller.keyboardSlot = 0
         fixture.tmux.endSucceeds = false
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         // Asked, and tmux did not end it.
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.grid.session(in: 0) == "s1")
@@ -1173,14 +1210,14 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
-    /// Starts `close(slot)` and returns once its screen read is held at its first capture of `pane`; yielding the
-    /// continuation lets the read go on. Later captures are not held.
+    /// Starts `close(slot, session:)` and returns once its screen read is held at its first capture of `pane`;
+    /// yielding the continuation lets the read go on. Later captures are not held.
     private func closeHeldAtTheScreenRead(
-        _ slot: Int, of controller: ControlRoomGridController, terminal: FakeChatTerminal, pane: String
+        _ slot: Int, session: String = "s1", of controller: ControlRoomGridController, terminal: FakeChatTerminal, pane: String
     ) async throws -> (Task<Void, Never>, AsyncStream<Void>.Continuation) {
         let gate = AsyncStream<Void>.makeStream()
         terminal.captureGate = { for await _ in gate.stream { break } }
-        let closing = Task { await controller.close(slot) }
+        let closing = Task { await controller.close(slot, session: session) }
         for _ in 0..<10_000 where !terminal.calls.contains(.capture(pane)) {
             await Task.yield()
         }
@@ -1236,7 +1273,7 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
         controller.keyboardSlot = 0
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(controller.closeConfirmation?.session == "s1")
         // The chat ends and its session leaves tmux before End Chat; the pane's client has not told yet.
         endChat("s1", in: room)
@@ -1256,7 +1293,7 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
         controller.keyboardSlot = 0
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         endChat("s1", in: room)
         await room.settle()
         // tmux refuses to end it, and cannot be listed again: nothing says it is gone.
@@ -1277,7 +1314,7 @@ struct ControlRoomGridControllerTests {
         #expect(controller.show(session: "fresh", isNew: true))
         let slot = try #require(controller.grid.slot(of: "fresh"))
         #expect(!fixture.tmux.isListed("fresh"))
-        await controller.close(slot)
+        await controller.close(slot, session: "fresh")
         // No chat is known in it yet: it asks.
         #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: slot, session: "fresh", reason: .unreadable))
         await controller.confirmClose()
@@ -1300,7 +1337,7 @@ struct ControlRoomGridControllerTests {
         controller.clientEnded("a")
         #expect(controller.isEnded("a"))
         #expect(controller.grid.session(in: 0) == "a")
-        await controller.close(0)
+        await controller.close(0, session: "a")
         #expect(controller.grid.session(in: 0) == "b")
         #expect(controller.zoomedSlot == nil && controller.focusRequest == nil)
         #expect(fixture.tmux.endRequests.isEmpty)
@@ -1313,7 +1350,7 @@ struct ControlRoomGridControllerTests {
         controller.keyboardSlot = 0
         let gate = AsyncStream<Void>.makeStream()
         fixture.tmux.endGate = { for await _ in gate.stream { break } }
-        let closing = Task { await controller.close(0) }
+        let closing = Task { await controller.close(0, session: "s1") }
         for _ in 0..<10_000 where fixture.tmux.endRequests.isEmpty {
             await Task.yield()
         }
@@ -1334,7 +1371,7 @@ struct ControlRoomGridControllerTests {
         controller.toggleZoom(of: 0)
         controller.keyboardSlot = 0
         #expect(controller.zoomedSlot == 0 && controller.focusRequest == 0)
-        await controller.close(0)
+        await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.zoomedSlot == nil)
         #expect(controller.keyboardSlot == nil)
