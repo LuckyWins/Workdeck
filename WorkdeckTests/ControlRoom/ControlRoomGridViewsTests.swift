@@ -1650,6 +1650,64 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// The working chat's × raises the alert; `title` is the sheet's button pressed (`performClick`, as a click on it).
+    private func pressAlertButton(_ title: String, status: SessionStatus = .working) async throws {
+        let (fixture, room, grid) = await closable(status: status)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the window did not show the alert") { window.attachedSheet != nil }
+            let sheet = try #require(window.attachedSheet?.contentView)
+            let button = try #require(Self.views(NSButton.self, in: sheet).first { $0.title == title })
+            button.performClick(nil)
+            await Self.expectSoon("the alert stayed after \(title)") { window.attachedSheet == nil }
+            // The sheet leaves with the button's press; End Chat's task clears the question a moment later.
+            await Self.expectSoon("the question stayed") { grid.closeConfirmation == nil }
+            if title == ControlRoomText.paneCloseConfirm {
+                await Self.expectSoon("End Chat did not end the chat") { fixture.tmux.endRequests == ["review"] }
+                await Self.expectSoon { grid.grid.session(in: 0) == nil }
+            } else {
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+                #expect(fixture.tmux.endRequests.isEmpty)
+                #expect(grid.grid.session(in: 0) == "review")
+            }
+        }
+    }
+
+    @Test func theAlertsEndChatButtonEndsTheChat() async throws {
+        try await pressAlertButton(ControlRoomText.paneCloseConfirm)
+    }
+
+    @Test func theAlertsCancelButtonLeavesTheChat() async throws {
+        try await pressAlertButton(ControlRoomText.paneCloseCancel)
+    }
+
+    @Test func theCloseButtonOfAnEndedPaneOnlyEmptiesIt() async throws {
+        let (fixture, room, grid) = await closable(status: .idle)
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
+        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+            // The chat ends on its own: it leaves Workdeck's tmux, then its client ends.
+            fixture.lists.claude.removeAll { $0.id == "review" }
+            fixture.tmux.names = [:]
+            room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "review")], from: .claudeCode)
+            await room.settle()
+            await Self.expectSoon { room.tmuxChats["review"] == nil }
+            review.terminate()
+            await Self.expectSoon("the pane did not end") { grid.isEnded("review") }
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the × did not empty the ended pane") { grid.grid.session(in: 0) == nil }
+            #expect(fixture.tmux.endRequests.isEmpty)
+            #expect(grid.closeConfirmation == nil)
+            #expect(window.attachedSheet == nil)
+        }
+    }
+
     // MARK: Helpers
 
     /// A point in the header of the pane `terminal` shows in, `fromTrailing` in from the end of the header's content, in
