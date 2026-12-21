@@ -21,34 +21,44 @@ nonisolated enum ControlRoomChatPanelWidth {
     }
 
     /// The width the panel shows: the stored one, narrowed when the window has no room for it.
-    static func shown(stored: CGFloat, windowWidth: CGFloat) -> CGFloat {
-        min(clamped(stored), room(windowWidth: windowWidth))
+    static func shown(stored: CGFloat, room: CGFloat) -> CGFloat {
+        min(clamped(stored), room)
     }
 
-    /// A drag of the panel's border that started at `shownWidth`: to the left (a negative translation) widens it, never
-    /// past the window's room.
-    static func dragged(from shownWidth: CGFloat, by translation: CGFloat, windowWidth: CGFloat) -> CGFloat {
-        min(max(shownWidth - translation, minimum), room(windowWidth: windowWidth))
+    /// The width a drag of the panel's border stores. It is counted from the width shown at the press (to the left, a
+    /// negative translation, widens) and never shows past the window's room; a drag that reaches the room keeps a wider
+    /// stored width, since the window, not the user, narrowed the panel, and a wider window shows it again.
+    static func dragged(from shownWidth: CGFloat, stored: CGFloat, by translation: CGFloat, room: CGFloat) -> CGFloat {
+        let proposed = min(max(shownWidth - translation, minimum), room)
+        return proposed >= room ? max(proposed, clamped(stored)) : proposed
     }
 }
 
-/// The chat panel's left border: the 1 pt divider as drawn, with an 8 pt grab area centred on it and the column-resize
-/// pointer. A drag follows the pointer live (`resize`) and ends with `ended`, where the width is stored. The grab area is
-/// an AppKit view, as AppKit's own dividers are: it gets the press, the drags and the release in order.
+/// The chat panel's left border: the 1 pt divider as drawn, with an 8 pt grab area over it and the grid's padding to its
+/// left (its right edge is the feed's, so the feed keeps every click and scroll) showing the column-resize pointer. A
+/// drag follows the pointer live (`resize`) and ends with `ended`, where the width is stored. While the pane picker
+/// shows there is no grab area: its scrim takes the click. The grab area is an AppKit view, as AppKit's own dividers
+/// are: it gets the press, the drags and the release in order.
 struct ControlRoomChatPanelHandle: View {
     static let grabWidth: CGFloat = 8
 
     let shownWidth: CGFloat
-    let windowWidth: CGFloat
+    let storedWidth: CGFloat
+    let room: CGFloat
+    let isEnabled: Bool
     let resize: (CGFloat) -> Void
     let ended: () -> Void
 
     var body: some View {
         Divider()
-            .overlay {
-                ControlRoomChatPanelGrab(shownWidth: shownWidth, windowWidth: windowWidth, resize: resize, ended: ended)
+            .overlay(alignment: .trailing) {
+                if isEnabled {
+                    ControlRoomChatPanelGrab(
+                        shownWidth: shownWidth, storedWidth: storedWidth, room: room, resize: resize, ended: ended
+                    )
                     .frame(width: Self.grabWidth)
                     .pointerStyle(.columnResize)
+                }
             }
             .accessibilityHidden(true)
     }
@@ -56,49 +66,72 @@ struct ControlRoomChatPanelHandle: View {
 
 private struct ControlRoomChatPanelGrab: NSViewRepresentable {
     let shownWidth: CGFloat
-    let windowWidth: CGFloat
+    let storedWidth: CGFloat
+    let room: CGFloat
     let resize: (CGFloat) -> Void
     let ended: () -> Void
 
-    func makeNSView(context: Context) -> GrabView {
-        let view = GrabView()
+    func makeNSView(context: Context) -> ControlRoomChatPanelGrabView {
+        let view = ControlRoomChatPanelGrabView()
         updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: GrabView, context: Context) {
+    func updateNSView(_ view: ControlRoomChatPanelGrabView, context: Context) {
         view.shownWidth = shownWidth
-        view.windowWidth = windowWidth
+        view.storedWidth = storedWidth
+        view.room = room
         view.resize = resize
         view.ended = ended
     }
+}
 
-    final class GrabView: NSView {
-        var shownWidth: CGFloat = ControlRoomChatPanelWidth.minimum
-        var windowWidth: CGFloat = 0
-        var resize: (CGFloat) -> Void = { _ in }
-        var ended: () -> Void = {}
-        /// Where the press was, in the window, and the width shown then; the drag is counted from them.
-        private var start: (x: CGFloat, width: CGFloat)?
+/// The border's grab area (`ControlRoomChatPanelHandle`).
+final class ControlRoomChatPanelGrabView: NSView {
+    var shownWidth: CGFloat = ControlRoomChatPanelWidth.minimum
+    var storedWidth: CGFloat = ControlRoomChatPanelWidth.minimum
+    var room: CGFloat = ControlRoomChatPanelWidth.minimum
+    var resize: (CGFloat) -> Void = { _ in }
+    var ended: () -> Void = {}
+    /// Where the press was, in the window, and the widths then; the drag is counted from them.
+    private var start: (x: CGFloat, shown: CGFloat, stored: CGFloat)?
 
-        override var mouseDownCanMoveWindow: Bool { false }
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var mouseDownCanMoveWindow: Bool { false }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-        override func mouseDown(with event: NSEvent) {
-            start = (event.locationInWindow.x, shownWidth)
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .columnResize)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        start = (event.locationInWindow.x, shownWidth, storedWidth)
+        // The pointer stays ↔ while the drag goes past a limit and over the feed, as with AppKit's dividers.
+        NSCursor.columnResize.push()
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let start else { return }
+        resize(ControlRoomChatPanelWidth.dragged(
+            from: start.shown, stored: start.stored, by: event.locationInWindow.x - start.x, room: room
+        ))
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        finishDrag()
+    }
+
+    /// Hidden mid-drag (⌥⌘0, the picker, the window closing): the release never comes, the drag ends here.
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        if newWindow == nil {
+            finishDrag()
         }
+    }
 
-        override func mouseDragged(with event: NSEvent) {
-            guard let start else { return }
-            resize(ControlRoomChatPanelWidth.dragged(
-                from: start.width, by: event.locationInWindow.x - start.x, windowWidth: windowWidth
-            ))
-        }
-
-        override func mouseUp(with event: NSEvent) {
-            guard start != nil else { return }
-            start = nil
-            ended()
-        }
+    private func finishDrag() {
+        guard start != nil else { return }
+        start = nil
+        NSCursor.pop()
+        ended()
     }
 }

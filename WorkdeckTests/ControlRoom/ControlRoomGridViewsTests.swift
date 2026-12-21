@@ -890,23 +890,95 @@ struct ControlRoomGridViewsTests {
         try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
             await room.settle()
-            let content = try #require(window.contentView)
-            let feed = try #require(Self.feedScrollView(in: window))
-            let border = feed.convert(feed.bounds, to: content).minX - 0.5
-            // Pressed on the divider, dragged 120 pt to the left, released.
-            for (type, x) in [(NSEvent.EventType.leftMouseDown, border), (.leftMouseDragged, border - 60), (.leftMouseDragged, border - 120), (.leftMouseUp, border - 120)] {
-                let event = try #require(NSEvent.mouseEvent(
-                    with: type, location: content.convert(CGPoint(x: x, y: content.bounds.midY), to: nil), modifierFlags: [],
-                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
-                    eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
-                ))
-                window.sendEvent(event)
-                await ControlRoomHosting.poll(timeout: .milliseconds(50)) { false }
-            }
+            let border = try Self.panelBorder(in: window)
+            // Pressed on the divider, dragged 120 pt to the left, released; the pointer is the column's while it drags.
+            Self.send(.leftMouseDown, at: border, in: window)
+            #expect(NSCursor.current == NSCursor.columnResize, "the pointer is not ↔ during the drag")
+            Self.send(.leftMouseDragged, at: border - 60, in: window)
+            Self.send(.leftMouseDragged, at: border - 120, in: window)
+            Self.send(.leftMouseUp, at: border - 120, in: window)
+            #expect(NSCursor.current != NSCursor.columnResize, "the pointer stayed ↔ after the drag")
             await Self.expectSoon("the panel is \(grid.chatPanelWidth) pt wide after the drag") { abs(grid.chatPanelWidth - 488) < 1 }
             await Self.expectSoon("the feed is \(Self.feedWidth(in: window)) pt wide after the drag") { abs(Self.feedWidth(in: window) - 488) < 1 }
             #expect(abs(ControlRoomGridStore(defaults: defaults).loadChatPanelWidth() - 488) < 1)
         }
+    }
+
+    @Test func theBordersGrabAreaLeavesTheFeedAlone() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let border = try Self.panelBorder(in: window)
+            // The divider and the grid's padding to its left take the press; the feed's first points keep their scrolls.
+            #expect(Self.hit(at: border, in: window) is ControlRoomChatPanelGrabView)
+            #expect(Self.hit(at: border - 6, in: window) is ControlRoomChatPanelGrabView)
+            #expect(!(Self.hit(at: border + 1.5, in: window) is ControlRoomChatPanelGrabView))
+        }
+    }
+
+    @Test func aDragCutShortByHidingThePanelIsKept() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let border = try Self.panelBorder(in: window)
+            Self.send(.leftMouseDown, at: border, in: window)
+            Self.send(.leftMouseDragged, at: border - 80, in: window)
+            await Self.expectSoon { abs(grid.chatPanelWidth - 448) < 1 }
+            // ⌥⌘0 mid-drag: the release never comes, the width is stored all the same.
+            grid.toggleChatPanel()
+            await Self.expectSoon("the cut drag was not stored") { abs(ControlRoomGridStore(defaults: defaults).loadChatPanelWidth() - 448) < 1 }
+            #expect(NSCursor.current != NSCursor.columnResize, "the pointer stayed ↔ after the cut drag")
+        }
+    }
+
+    @Test func theBorderStaysWhileThePickerShows() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let (room, grid) = await make(fixture, chats: nil, open: false)
+        grid.place("review", in: 0)
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
+            await room.settle()
+            let border = try Self.panelBorder(in: window)
+            grid.openPicker(for: 1)
+            await Self.expectSoon { !(Self.hit(at: border - 4, in: window) is ControlRoomChatPanelGrabView) }
+            #expect(!(Self.hit(at: border, in: window) is ControlRoomChatPanelGrabView))
+            grid.closePicker()
+            await Self.expectSoon("the border did not come back after the picker") { Self.hit(at: border - 4, in: window) is ControlRoomChatPanelGrabView }
+        }
+    }
+
+    /// Half a point left of the feed's edge, on the chat panel's divider, in the content view's coordinates.
+    static func panelBorder(in window: NSWindow) throws -> CGFloat {
+        let content = try #require(window.contentView)
+        let feed = try #require(feedScrollView(in: window))
+        return feed.convert(feed.bounds, to: content).minX - 0.5
+    }
+
+    /// The view a press at `x`, half way down the content view, reaches.
+    static func hit(at x: CGFloat, in window: NSWindow) -> NSView? {
+        guard let content = window.contentView, let frame = content.superview else { return nil }
+        let location = content.convert(CGPoint(x: x, y: content.bounds.midY), to: nil)
+        return frame.hitTest(frame.convert(location, from: nil))
+    }
+
+    /// A mouse event at `x`, half way down the content view, through the window as AppKit sends it. Synchronous: the
+    /// pointer is the process's, and another test's window may set it at the next suspension.
+    static func send(_ type: NSEvent.EventType, at x: CGFloat, in window: NSWindow) {
+        guard let content = window.contentView, let event = NSEvent.mouseEvent(
+            with: type, location: content.convert(CGPoint(x: x, y: content.bounds.midY), to: nil), modifierFlags: [],
+            timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1
+        ) else { return }
+        window.sendEvent(event)
     }
 
     @Test func withoutTmuxTheGridSaysSo() async throws {

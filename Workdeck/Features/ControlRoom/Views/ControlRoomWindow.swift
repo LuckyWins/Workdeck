@@ -65,8 +65,9 @@ struct ControlRoomWindow: View {
     @Bindable var controller: ControlRoomController
     let grid: ControlRoomGridController
     @State private var state: ControlRoomWindowState
-    /// The window's width, for the chat panel's room; 0 until measured, which shows the panel at its narrowest.
-    @State private var windowWidth: CGFloat = 0
+    /// The widest the chat panel may be in the window's width; its narrowest until the window is measured. Only this
+    /// is kept, so a live resize of the window redraws it only between 1130 and 1402 pt.
+    @State private var chatPanelRoom = ControlRoomChatPanelWidth.minimum
     @Environment(\.controlRoomPaneTmux) private var paneTmux
 
     /// `initialState` is for tests; the window starts from it once.
@@ -93,14 +94,13 @@ struct ControlRoomWindow: View {
             HStack(spacing: 0) {
                 ControlRoomGridView(grid: grid, controlRoom: controller)
                 if !grid.isChatPanelHidden {
-                    let shown = ControlRoomChatPanelWidth.shown(stored: grid.chatPanelWidth, windowWidth: windowWidth)
+                    let shown = ControlRoomChatPanelWidth.shown(stored: grid.chatPanelWidth, room: chatPanelRoom)
                     HStack(spacing: 0) {
                         ControlRoomChatPanelHandle(
-                            shownWidth: shown, windowWidth: windowWidth,
+                            shownWidth: shown, storedWidth: grid.chatPanelWidth, room: chatPanelRoom,
+                            isEnabled: grid.pickerSlot == nil,
                             resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
                         )
-                        // Over the feed's first points, which the grab area covers.
-                        .zIndex(1)
                         ControlRoomFeedView(controller: controller)
                             .frame(width: shown)
                     }
@@ -144,7 +144,11 @@ struct ControlRoomWindow: View {
         } action: { isNarrow in
             state.widthChanged(isNarrow: isNarrow)
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth = $0 }
+        .onGeometryChange(for: CGFloat.self) {
+            ControlRoomChatPanelWidth.room(windowWidth: $0.size.width)
+        } action: { room in
+            chatPanelRoom = room
+        }
         .frame(minWidth: Self.minWidth, minHeight: 420)
         .onAppear {
             controller.isOpen = true

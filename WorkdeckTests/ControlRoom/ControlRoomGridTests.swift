@@ -98,23 +98,36 @@ struct ControlRoomGridTests {
 
     @Test func theShownWidthLeavesTheGridItsRoom() {
         typealias W = ControlRoomChatPanelWidth
-        #expect(W.shown(stored: 640, windowWidth: 1600) == 640)
-        #expect(W.shown(stored: 640, windowWidth: 1402) == 640)
-        #expect(W.shown(stored: 640, windowWidth: 1300) == 538)
-        #expect(W.shown(stored: 640, windowWidth: 1130) == 368)
-        #expect(W.shown(stored: 640, windowWidth: 940) == 368)
-        #expect(W.shown(stored: 400, windowWidth: 1600) == 400)
-        #expect(W.shown(stored: 100, windowWidth: 1600) == 368)
+        #expect(W.listAndGrid == ControlRoomWindow.railBelow - ControlRoomWindow.feedWidth)
+        #expect(W.room(windowWidth: 1600) == 640)
+        #expect(W.room(windowWidth: 1402) == 640)
+        #expect(W.room(windowWidth: 1300) == 538)
+        #expect(W.room(windowWidth: 1130) == 368)
+        #expect(W.room(windowWidth: 940) == 368)
+        #expect(W.shown(stored: 640, room: 538) == 538)
+        #expect(W.shown(stored: 400, room: 640) == 400)
+        #expect(W.shown(stored: 100, room: 640) == 368)
+        #expect(W.shown(stored: .nan, room: 640) == 368)
     }
 
     @Test func aDragStartsFromTheShownWidth() {
         typealias W = ControlRoomChatPanelWidth
-        #expect(W.dragged(from: 368, by: -100, windowWidth: 1600) == 468)
-        #expect(W.dragged(from: 368, by: -400, windowWidth: 1600) == 640)
-        #expect(W.dragged(from: 500, by: 300, windowWidth: 1600) == 368)
-        // A narrow window caps the drag where the shown width is capped.
-        #expect(W.dragged(from: 438, by: -100, windowWidth: 1200) == 438)
-        #expect(W.dragged(from: 438, by: 20, windowWidth: 1200) == 418)
+        #expect(W.dragged(from: 368, stored: 368, by: -100, room: 640) == 468)
+        #expect(W.dragged(from: 368, stored: 368, by: -400, room: 640) == 640)
+        #expect(W.dragged(from: 500, stored: 500, by: 300, room: 640) == 368)
+        // A narrow window caps the drag where the shown width is capped; narrowing from there is stored.
+        #expect(W.dragged(from: 438, stored: 640, by: 20, room: 438) == 418)
+    }
+
+    @Test func aDragAtTheWindowsEdgeKeepsTheStoredWidth() {
+        typealias W = ControlRoomChatPanelWidth
+        // 1200 pt: the panel shows 438 of a stored 640; a drag to the left stops at 438 and keeps 640 for a wider window.
+        #expect(W.dragged(from: 438, stored: 640, by: -100, room: 438) == 640)
+        // Under 1130 pt any press, a jitter included, keeps it too.
+        #expect(W.dragged(from: 368, stored: 640, by: -1, room: 368) == 640)
+        #expect(W.dragged(from: 368, stored: 640, by: 1, room: 368) == 640)
+        // A stored width under the room is not raised by reaching it.
+        #expect(W.dragged(from: 400, stored: 400, by: -300, room: 538) == 538)
     }
 
     @Test func layoutsHaveTheirSlotsAndLabels() {

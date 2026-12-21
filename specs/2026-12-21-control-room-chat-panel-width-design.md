@@ -32,16 +32,21 @@ wide panel squeezing the terminals below what they have today.
 
 ## Behavior
 
-- **The handle:** the panel's left divider stays a 1 pt line as drawn; a grab area of about 8 pt centred on it takes
-  the drag and shows the column-resize pointer (`.pointerStyle(.columnResize)`, macOS 26 target). Dragging left
-  widens the panel. The width follows the pointer live; it is stored when the drag ends.
-- **Limits:** the stored width is 368…640 pt (`ControlRoomWindow.feedWidth` stays the minimum; a new
-  `feedMaxWidth = 640`). A missing or out-of-range stored value reads as 368, clamped.
+- **The handle:** the panel's left divider stays a 1 pt line as drawn; a grab area of 8 pt over it and the grid's
+  8 pt padding to its left (its right edge is the feed's, so the feed keeps every click and scroll) takes the drag and
+  shows the column-resize pointer (`.pointerStyle(.columnResize)` and an AppKit cursor rect, macOS 26 target), which
+  stays during the drag. Dragging left widens the panel. The width follows the pointer live; it is stored when the drag
+  ends, or when the panel is hidden mid-drag. While the pane picker shows there is no grab area (its scrim takes the
+  click).
+- **Limits:** the stored width is 368…640 pt (`ControlRoomWindow.feedWidth` stays the minimum;
+  `ControlRoomChatPanelWidth.maximum = 640`). A missing or unreadable stored value reads as 368; an out-of-range one is
+  clamped to 368…640.
 - **A narrow window:** the panel shown is `min(stored, max(368, windowWidth − 762))`, where 762 is today's room for
   the list and the grid at the rail threshold (`railBelow` 1130 − 368). Narrowing the window first shrinks the panel
   back toward 368; only below 1130 pt does the list go to its rail, as today. So `railBelow(chatPanelHidden:)` and
-  the window's minimum width (940 pt) do not change, and the grid never gets less room than it has today at the same
-  window width. A drag cannot go past that bound either; widening the window again brings the stored width back.
+  the window's minimum width (940 pt) do not change, and the list and the grid never get less than the 762 pt they
+  have at the rail threshold. A drag cannot go past that bound either, and a drag that reaches it keeps a wider stored
+  width; widening the window again brings the stored width back.
 - **Hidden panel:** hiding keeps the stored width; showing the panel again uses it.
 - **Stored:** `controlRoom.chatPanelWidth` (a number of points) in `UserDefaults`, beside `controlRoom.chatPanelHidden`,
   through `ControlRoomGridStore`. Nothing else is stored.
