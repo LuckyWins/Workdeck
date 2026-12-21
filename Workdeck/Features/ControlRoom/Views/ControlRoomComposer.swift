@@ -621,22 +621,42 @@ struct ControlRoomComposerText: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard !isApplying else { return }
             reportEdit()
+            applyPendingSync()
             field?.reportComposing()
         }
 
+        /// The caret of a rewrite reported while the field was still in its own edit, shown once that edit is over.
+        private var pendingSync: Int?
+
         /// Hands the composer the field's text when it is not what the model has; a rewrite the composer makes (a chip
-        /// for `@all `) shows at once.
-        private func reportEdit() {
+        /// for `@all `) shows at once, or, reported `inEdit`, once the field's edit is over.
+        private func reportEdit(inEdit: Bool = false) {
             // A composition is reported once confirmed: until then it is the input method's.
             guard let field, !field.hasMarkedText(), field.string != modelText else { return }
             modelText = field.string
             let caret = parent.onEdit(field.string, field.caret)
+            if inEdit {
+                pendingSync = caret
+                // `textDidChange` follows an edit; should none come, the next turn shows it.
+                DispatchQueue.main.async { [weak self] in self?.applyPendingSync() }
+            } else {
+                sync(caret: caret)
+            }
+        }
+
+        private func applyPendingSync() {
+            guard let caret = pendingSync else { return }
+            pendingSync = nil
             sync(caret: caret)
         }
 
+        /// The selection moves while the text view is still in its edit (a typed character's, before `textDidChange`):
+        /// the edit reaches the model, but a rewrite of the field's text waits for the edit's end. Replacing the text in
+        /// here left the layout manager on the text before it (a chip typed as `@all ` left its five glyphs behind: what
+        /// was typed next did not show, and the caret stood five places in).
         func textViewDidChangeSelection(_ notification: Notification) {
             guard !isApplying, let field else { return }
-            reportEdit()
+            reportEdit(inEdit: true)
             parent.onCaret(field.caret)
         }
 

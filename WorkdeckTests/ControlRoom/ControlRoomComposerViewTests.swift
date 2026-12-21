@@ -437,6 +437,49 @@ struct ControlRoomComposerViewTests {
         }
     }
 
+    /// Whether the field's layout matches its text: as many glyphs as characters (no ligatures in what these tests
+    /// type), and the line laid out from the field's leading edge.
+    static func layoutMatchesText(_ field: NSTextView) -> Bool {
+        guard let layout = field.layoutManager, let container = field.textContainer, let storage = field.textStorage,
+              layout.numberOfGlyphs == storage.length else { return false }
+        layout.ensureLayout(for: container)
+        return storage.length == 0 || layout.lineFragmentUsedRect(forGlyphAt: 0, effectiveRange: nil).minX == 0
+    }
+
+    /// The chip `@all ` makes is made while the text view is still in its own edit (the selection moves before the
+    /// edit ends): its layout must still follow the text, so what is typed next shows and the caret sits at the start
+    /// once the chip goes.
+    @Test func theChipTypedAtAllLeavesTheFieldsLayoutWhole() async throws {
+        let room = await make([("review", .idle, true)])
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: 300)
+        let view = ControlRoomComposer(controller: room).frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window) != nil }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            for character in ["@", "a", "l", "l", " "] {
+                Self.type(character, into: field)
+            }
+            #expect(room.composer.addresses(in: .everyone) == [.all])
+            #expect(Self.layoutMatchesText(field), "the chip left the field's layout behind its text")
+            for character in ["h", "i"] {
+                Self.type(character, into: field)
+            }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(field.string == "hi" && Self.layoutMatchesText(field), "typed text is not laid out")
+            // ⌫ twice, then ⌫ at the start takes the chip: the caret at the field's start, laid out there.
+            for _ in 0..<3 {
+                Self.press(kVK_Delete, "\u{7F}", in: window)
+            }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(room.composer.addresses(in: .everyone).isEmpty && field.string.isEmpty)
+            #expect(field.selectedRange() == NSRange(location: 0, length: 0))
+            #expect(Self.layoutMatchesText(field))
+            Self.type("h", into: field)
+            #expect(Self.layoutMatchesText(field), "typing after the chip went is not laid out")
+        }
+    }
+
     @Test func aClickOnAPickerLinePicksIt() async throws {
         let room = await make([("review", .idle, true)])
         let height: CGFloat = 400
