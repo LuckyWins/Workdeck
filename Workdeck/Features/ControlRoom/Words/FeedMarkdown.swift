@@ -22,13 +22,48 @@ nonisolated enum FeedMarkdown {
         let options = AttributedString.MarkdownParsingOptions(
             interpretedSyntax: .full, failurePolicy: .returnPartiallyParsedIfPossible
         )
-        guard let parsed = try? AttributedString(markdown: text, options: options) else { return nil }
+        guard let parsed = try? AttributedString(markdown: keepingFootnoteDefinitions(text), options: options) else {
+            return nil
+        }
         var builder = BlockBuilder()
         // The runs of one block share its intent, so each range here is one block or one table cell.
         for (intent, range) in parsed.runs[\.presentationIntent] {
             builder.add(AttributedString(parsed[range]), components: intent?.components ?? [])
         }
         return builder.finish()
+    }
+
+    /// The parser reads a footnote's definition, `[^label]: words` at a line's start, as a link reference and drops its
+    /// words; a backslash before it keeps it a paragraph as written. Fenced code is left as it is.
+    private static func keepingFootnoteDefinitions(_ text: String) -> String {
+        guard text.contains("[^") else { return text }
+        let definition = #/\[\^[^\]]+\]:/#
+        var fence: (mark: Character, length: Int)?
+        var lines = text.components(separatedBy: "\n")
+        for index in lines.indices {
+            let line = lines[index]
+            let body = line.drop { $0 == " " || $0 == "\t" }
+            if let open = fence {
+                // Closed by at least as many of its own marks and nothing else.
+                let marks = body.prefix { $0 == open.mark }
+                if marks.count >= open.length, body.dropFirst(marks.count).allSatisfy(\.isWhitespace) { fence = nil }
+                continue
+            }
+            if let first = body.first, first == "`" || first == "~" {
+                let marks = body.prefix { $0 == first }
+                if marks.count >= 3 {
+                    fence = (first, marks.count)
+                    continue
+                }
+            }
+            // Four spaces or a tab make it indented code.
+            let indent = line.prefix { $0 == " " }
+            let rest = line.dropFirst(indent.count)
+            if indent.count <= 3, rest.hasPrefix("[^"), rest.prefixMatch(of: definition) != nil {
+                lines[index] = indent + "\\" + rest
+            }
+        }
+        return lines.joined(separator: "\n")
     }
 
     /// A block's text with its inline styles. The parser turns a single newline into a soft break (a space), while the
@@ -155,8 +190,9 @@ private nonisolated struct BlockBuilder {
             if block.text.characters.isEmpty { return }
         }
         place(&block, in: components)
-        if block.kind == .paragraph, block.listMarker != nil, let box = Self.takeTaskBox(&block.text) {
-            block.listMarker = box
+        if block.kind == .paragraph, let marker = block.listMarker, let box = Self.takeTaskBox(&block.text) {
+            // An ordered item keeps its number before the box.
+            block.listMarker = marker == "•" ? box : "\(marker) \(box)"
         }
         blocks.append(block)
     }
@@ -186,7 +222,11 @@ private nonisolated struct BlockBuilder {
             let header = Array(repeating: AttributedString(), count: alignments.count)
             table = (identity, block, FeedMarkdownTable(alignments: alignments, header: header, rows: []))
         }
-        guard var current = table, column < current.table.alignments.count else { return }
+        guard var current = table else { return }
+        // Taken out while it changes, so the rows are changed in place rather than copied for every cell.
+        table = nil
+        defer { table = current }
+        guard column < current.table.alignments.count else { return }
         let cell = FeedMarkdown.inline(text)
         if components.contains(where: { $0.kind == .tableHeaderRow }) {
             current.table.header[column].append(cell)
@@ -197,7 +237,6 @@ private nonisolated struct BlockBuilder {
             while current.table.rows.count < row { current.table.rows.append(empty) }
             current.table.rows[row - 1][column].append(cell)
         }
-        table = current
     }
 
     private static func rowIndex(_ component: PresentationIntent.IntentType) -> Int? {
@@ -231,8 +270,8 @@ private nonisolated struct BlockBuilder {
         block.listMarker = list == .orderedList ? "\(ordinal)." : "•"
     }
 
-    /// A task item's box, "[ ]" or "[x]" before its text, which the parser leaves as text: taken off the text and
-    /// given as the marker.
+    /// A task item's box, "[ ]" or "[x]" before its text, which the parser leaves as text: taken off the text with the
+    /// spaces after it, and given for the marker.
     private static func takeTaskBox(_ text: inout AttributedString) -> String? {
         let characters = text.characters
         let box: String
@@ -241,9 +280,9 @@ private nonisolated struct BlockBuilder {
         case "[x]", "[X]": box = "☑"
         default: return nil
         }
-        let next = characters.dropFirst(3).first
-        guard next?.isWhitespace ?? true else { return nil }
-        let end = characters.index(characters.startIndex, offsetBy: next == nil ? 3 : 4)
+        let rest = characters.dropFirst(3)
+        guard rest.first?.isWhitespace ?? true else { return nil }
+        let end = rest.firstIndex { !$0.isWhitespace } ?? characters.endIndex
         text.removeSubrange(text.startIndex..<end)
         return box
     }

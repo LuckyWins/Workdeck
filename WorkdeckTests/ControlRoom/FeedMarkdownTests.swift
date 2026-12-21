@@ -91,6 +91,38 @@ import Foundation
         #expect(try blocks("3. x\n4. y").map(\.listMarker) == ["3.", "4."])
     }
 
+    @Test func anOrderedTaskItemKeepsItsNumber() throws {
+        let parsed = try blocks("1. [ ] g\n2. [x] h")
+        #expect(parsed.map(\.listMarker) == ["1. ☐", "2. ☑"])
+        #expect(parsed.map { characters($0.text) } == ["g", "h"])
+    }
+
+    @Test func theSpacesAfterATaskBoxAreTrimmed() throws {
+        let parsed = try blocks("- [ ]  two spaces\n- [x]\tafter a tab")
+        #expect(parsed.map(\.listMarker) == ["☐", "☑"])
+        #expect(parsed.map { characters($0.text) } == ["two spaces", "after a tab"])
+    }
+
+    @Test func footnoteDefinitionsKeepTheirWords() throws {
+        // The parser would read a definition as a link reference and drop it.
+        let parsed = try blocks("text[^1]\n\n[^1]: note\n\n   [^two words]: other")
+        #expect(parsed.map { characters($0.text) } == ["text[^1]", "[^1]: note", "[^two words]: other"])
+        #expect(parsed.allSatisfy { $0.text.runs.allSatisfy { $0.link == nil && $0[FeedMarkdown.InertLinkAttribute.self] == nil } })
+        // Inside a fence it stays code as written; a shorter fence inside a longer one does not close it.
+        let fenced = try blocks("````\n```\n[^1]: code\n````\n\n~~~\n[^2]: more\n~~~")
+        #expect(fenced.map(\.kind) == [.code, .code])
+        #expect(fenced.map(\.text) == [AttributedString("```\n[^1]: code"), AttributedString("[^2]: more")])
+    }
+
+    @Test func aLongTableParsesInLinearTime() throws {
+        // 45 000 rows (a row needs no pipes once the table has begun): copying the rows for every cell takes seconds.
+        let text = "| h |\n|---|\n" + String(repeating: "1\n", count: 45_000)
+        var parsed: [FeedMarkdownBlock] = []
+        let elapsed = try ContinuousClock().measure { parsed = try blocks(text) }
+        #expect(try table(parsed.first).rows.count == 45_000)
+        #expect(elapsed < .seconds(2))
+    }
+
     @Test func blocksInsideListsAndQuotesKeepTheirNesting() throws {
         let item = try blocks("- item\n\n  ```\n  let a = 1\n  ```\n- next")
         #expect(item.map(\.kind) == [.paragraph, .code, .paragraph])
