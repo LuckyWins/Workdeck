@@ -69,7 +69,7 @@ selecting across blocks.
   sideways inside it; the fence's language is not shown *(my call)*.
 - **Table:** header cells semibold 12 pt in `#C7C7CC` with a 1 pt `#45464D` line under them; body cells 12.5 pt with a
   1 pt `#34353B` line under each row but the last; cells padded 4 pt top and bottom, 10 pt after; each column aligned
-  as the Markdown says (left, center, right); cells never wrap; columns as wide as their widest cell; wider than the
+  as the Markdown says (left, center, right); cells never wrap; columns at least as wide as their widest cell, a narrower table stretched to the bubble; wider than the
   bubble the table scrolls sideways inside it. Cell text has the inline styles. No colors of their own for numbers
   like `+84 −21` *(the mockup's coloring was only an idea; the user agreed to leave it out)*.
 - **Images:** `![alt](…)` shows `[alt]` (`[image]` without alt) as text; nothing is fetched.
