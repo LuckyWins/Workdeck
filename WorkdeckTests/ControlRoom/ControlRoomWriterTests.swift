@@ -713,6 +713,14 @@ struct ControlRoomWriterTests {
         #expect(terminal.pastes == ["Ship it"])
     }
 
+    @Test func readComposerRefusesAPaneAnotherChatRunsIn() async {
+        place("nested", pid: 160, screens: [Screens.empty])
+        chats.byID["nested"]?.otherProcesses = [161]
+        terminal.addProcess(161, pane: "%160")
+        #expect(await writer.readComposer(sessionID: "nested") == nil)
+        #expect(!terminal.calls.contains { if case .capture = $0 { true } else { false } })
+    }
+
     // MARK: Privacy
 
     @Test func logsCarryNoText() async {

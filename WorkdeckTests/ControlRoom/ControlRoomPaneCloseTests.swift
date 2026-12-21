@@ -17,6 +17,8 @@ struct ControlRoomPaneCloseTests {
         #expect(ControlRoomPaneClose.decide(status: .idle, screen: nil) == .ask(.unreadable))
         #expect(ControlRoomPaneClose.decide(status: nil, screen: .promptEmpty) == .ask(.unreadable))
         let menu = ChatScreen.recognize(Screens.bash, agent: .claudeCode)
+        let question = ChatScreen.recognize(Screens.lunch, agent: .claudeCode)
+        #expect(ControlRoomPaneClose.decide(status: .idle, screen: question) == .ask(.unreadable))
         #expect(ControlRoomPaneClose.decide(status: .idle, screen: menu) == .ask(.unreadable))
     }
 
