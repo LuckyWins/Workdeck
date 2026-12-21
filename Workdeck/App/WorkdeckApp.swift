@@ -4,6 +4,8 @@ import SwiftUI
 struct WorkdeckApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
 
+    /// The windows' restoration is off, so that none opens by itself at login; `WindowFrameKeeper` keeps where and how
+    /// large each was instead.
     var body: some Scene {
         MenuBarExtra {
             PopoverView(controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, codex: appDelegate.codex, notes: appDelegate.notes, recap: appDelegate.recap, demo: appDelegate.demo, updates: appDelegate.updates)
@@ -18,6 +20,7 @@ struct WorkdeckApp: App {
 
         Window(ControlRoomText.title, id: ControlRoomWindow.id) {
             ControlRoomWindow(controller: appDelegate.controlRoom, grid: appDelegate.controlRoomGrid)
+                .background(WindowFrameKeeper(key: WindowFrameKeeper.key(forWindow: ControlRoomWindow.id)))
         }
         .defaultSize(width: 1400, height: 900)
         .defaultLaunchBehavior(.suppressed)
@@ -25,6 +28,7 @@ struct WorkdeckApp: App {
 
         Window("Claude Code Chats", id: ChatsWindow.id) {
             ChatsWindow(controller: appDelegate.chats)
+                .background(WindowFrameKeeper(key: WindowFrameKeeper.key(forWindow: ChatsWindow.id)))
         }
         .defaultSize(width: 640, height: 520)
         .defaultLaunchBehavior(.suppressed)
@@ -32,6 +36,7 @@ struct WorkdeckApp: App {
 
         Window("Instances", id: InstancesWindow.id) {
             InstancesWindow(controller: appDelegate.instancesCompare)
+                .background(WindowFrameKeeper(key: WindowFrameKeeper.key(forWindow: InstancesWindow.id)))
         }
         .defaultSize(width: 900, height: 600)
         .defaultLaunchBehavior(.suppressed)
@@ -39,6 +44,7 @@ struct WorkdeckApp: App {
 
         Window("Statistics", id: StatisticsWindow.id) {
             StatisticsWindow(controller: appDelegate.recap.statistics)
+                .background(WindowFrameKeeper(key: WindowFrameKeeper.key(forWindow: StatisticsWindow.id)))
         }
         .defaultSize(width: 460, height: 680)
         .defaultLaunchBehavior(.suppressed)
@@ -46,6 +52,7 @@ struct WorkdeckApp: App {
 
         Window("Release Notes", id: ReleaseNotesWindow.id) {
             ReleaseNotesWindow(updates: appDelegate.updates)
+                .background(WindowFrameKeeper(key: WindowFrameKeeper.key(forWindow: ReleaseNotesWindow.id)))
         }
         .defaultSize(width: 560, height: 420)
         .defaultLaunchBehavior(.suppressed)

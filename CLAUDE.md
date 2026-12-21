@@ -18,7 +18,7 @@ Workdeck is a macOS menu bar toolbox for developers. Each tool is one row in the
 ## Architecture
 
 - `Workdeck/` — the menu bar app: SwiftUI, unsandboxed, `MainActor` default actor isolation.
-  - `App/` scenes and top-level views; `Core/` helper client, helper installer, settings; `Features/<Tool>/` per-tool logic and views.
+  - `App/` scenes and top-level views (the scenes' restoration is off, so no window opens by itself at login; `WindowFrameKeeper` keeps each window's frame instead, AppKit's frame descriptor under `windowFrame.<scene id>` in `UserDefaults`, given back when the window gets its content and kept only once the window has been key, so SwiftUI's placement before it shows replaces nothing; it sits in the scenes' content, never in a view tests show, as tests run in the app's own defaults); `Core/` helper client, helper installer, settings; `Features/<Tool>/` per-tool logic and views.
 - `WorkdeckHelper/` — privileged launchd daemon running as root (no default actor isolation). Registered with `SMAppService.daemon`, reached over XPC.
 - `Shared/` — compiled into both targets: the XPC protocol and constants. Types here must be explicitly `nonisolated`.
 - `LaunchDaemons/` — launchd job copied into `Workdeck.app/Contents/Library/LaunchDaemons`.
