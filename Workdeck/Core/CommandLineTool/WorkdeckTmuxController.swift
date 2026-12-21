@@ -9,7 +9,8 @@ protocol WorkdeckTmuxing: AnyObject {
     var isAvailable: Bool { get }
     /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, the server
     /// runs no session, no server runs (no socket) or tmux is not installed. After a listing tmux did not answer in time
-    /// or answered with another error the last list stays, and it is `false`.
+    /// or answered with another error the last list stays, and it is `false`; so it is for a listing a newer one or an
+    /// `endSession` superseded, of which nothing is stored.
     @discardableResult
     func refresh() async -> Bool
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
@@ -102,11 +103,11 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         refreshes += 1
         let generation = refreshes
         guard let listed = await listPanes() else { return false }
-        // A list stored meanwhile by a newer refresh is at least as new as this one.
-        if generation > storedRefresh {
-            storedRefresh = generation
-            panes = listed
-        }
+        // A list stored meanwhile by a newer refresh, or an end since this listing began, is newer than it: nothing of
+        // it is stored, and it is no listing to act on (a first read would prune by panes older than it).
+        guard generation > storedRefresh else { return false }
+        storedRefresh = generation
+        panes = listed
         return true
     }
 

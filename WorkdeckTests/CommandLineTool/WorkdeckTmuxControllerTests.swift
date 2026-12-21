@@ -408,7 +408,8 @@ final class WorkdeckTmuxControllerTests {
         }
         #expect(await workdeckTmux.endSession(name: "abc"))
         ended.signal()
-        #expect(await refresh.value)
+        // Nothing of it was stored: it does not count as a listing (a first read would prune by the older panes).
+        #expect(await refresh.value == false)
         #expect(workdeckTmux.sessionName(for: session(pid: 100)) == nil)
         // A listing started after the end is stored.
         tmux.onCall = nil
