@@ -248,4 +248,17 @@ import Foundation
             }
         }
     }
+
+    @Test func aTableKnowsItsLongestCells() throws {
+        let block = try #require(FeedMarkdown.parse("| a long header | b |\n|---|---|\n| one | two |\n| three | **fourth** |\n| x |  |")?.first)
+        guard case let .table(table) = block.kind else {
+            Issue.record("not a table")
+            return
+        }
+        // Of the rows; the header is always drawn. With their styles, as they are drawn.
+        #expect(table.longest == [AttributedString("three"), table.rows[1][1]])
+        let bare = try #require(FeedMarkdown.parse("| a | b |\n|---|---|")?.first)
+        guard case let .table(empty) = bare.kind else { return }
+        #expect(empty.longest == [AttributedString(), AttributedString()])
+    }
 }

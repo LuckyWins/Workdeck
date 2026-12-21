@@ -31,8 +31,8 @@ through it, cut at six lines' height, with parses cached by the controller while
   breaks (also two trailing spaces and `\`).
 - A text over 100 000 characters, or one the parser throws on, shows as `ControlRoomText.plain` (today's look).
 - Collapsed: six lines' height of the body text (`ControlRoomText.collapsedLines`); cut wherever it falls; Show more /
-  Show less as today. A collapsed bubble draws only blocks starting within the first `collapsedCharacterLimit`
-  (4 000) characters.
+  Show less as today. A collapsed bubble draws only what can reach the cut: about 1 500 characters
+  (`startCharacterLimit`), 8 lines of code, 7 table rows or 14 blocks; its text is selectable once open.
 - A bubble holding a table, code block or rule takes the full width `ControlRoomSideLayout` allows; text-only bubbles
   hug as today.
 - `.prompt` (your prompt and the sent bubble) shows the text as typed (trimmed), no stripping; `.command` unchanged;
@@ -189,8 +189,8 @@ Run: `xcodebuild -skipPackagePluginValidation -scheme Workdeck -destination 'pla
 Expected: the new tests fail.
 
 - [ ] **Step 3: Implement.** `ControlRoomWords`: `.words` draws `ControlRoomMarkdownView` (blocks from the
-  environment's parser; `nil` → today's plain path); collapsed: only blocks starting within the first
-  `collapsedCharacterLimit` characters, clipped to `collapsedHeight`, isCut when the whole's measured height is more
+  environment's parser; `nil` → today's plain path); collapsed: only the blocks that can reach the cut
+  (`startCharacterLimit`), clipped to `collapsedHeight`, isCut when the whole's measured height is more
   than `collapsedHeight + 1`; Show more / Show less and their animation and hold as today. `.prompt`: `shown` returns
   the text trimmed, no `plain`. `.command` unchanged. Full width per `takesFullWidth`.
 

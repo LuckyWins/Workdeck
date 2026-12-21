@@ -101,16 +101,21 @@ selecting across blocks.
   height with its spacing) and cuts there, through whatever block falls there, a table or a code block included (the
   user, 2026-12-21: "the cut is fine"); "Show more" opens it with today's animation, "Show less" closes it as today.
 - A message is "cut" when its drawn height is more than that height; otherwise no Show more.
-- A collapsed long message does not lay out all its blocks: only as many as can reach the cut, as today's
-  `collapsedCharacterLimit` keeps a collapsed text from laying out in full.
+- A collapsed long message does not lay out all its blocks: only as many as can reach the cut, as
+  `collapsedCharacterLimit` keeps a collapsed text as written from laying out in full. For drawn words the start is
+  about 1 500 characters of text, 8 lines of code, 7 table rows or 14 blocks (`startCharacterLimit`), so a feed scrolls
+  past long replies without dropping frames; a cut table's columns are as wide as the whole's (by each column's longest
+  cell).
 
 ### Interaction
 
 - Text is selectable within each paragraph, heading, list item, quote, code block and table cell (`.textSelection`),
-  as today within the whole text; copying gives the characters as drawn.
+  as today within the whole text; copying gives the characters as drawn. A cut message's text only once Show more opened
+  it (after the review, 2026-12-22: text that can be selected is most of what a cut reply costs a feed that scrolls).
 - A sideways-scrolling table or code block scrolls with a trackpad's horizontal swipe or a mouse with Shift; it never
   takes the feed's vertical scroll.
-- VoiceOver reads the blocks in order; a heading is a header; a table reads row by row.
+- VoiceOver reads the blocks in order; a heading is a header; a table reads row by row. Of a cut message it reads what
+  shows, then Show more.
 
 ### Performance and privacy
 

@@ -158,6 +158,13 @@ extension FeedMarkdownBlock.Kind {
 /// inside it. Each block's text is selected on its own, a list item's without its marker.
 struct ControlRoomMarkdownView: View {
     let blocks: [FeedMarkdownBlock]
+    /// How far down the bubble shows the blocks, `nil` when it shows them all. Cut, their text cannot be selected: most of
+    /// it cannot be reached, and a view for each text that can be is most of what a reply costs a feed that scrolls. And
+    /// VoiceOver passes over what lies under the cut.
+    var cut: CGFloat?
+
+    /// The blocks' own space, from the top of the first.
+    fileprivate nonisolated static let space = "ControlRoomMarkdown"
 
     var body: some View {
         let placements = ControlRoomMarkdownPlacement.placements(of: blocks)
@@ -167,6 +174,8 @@ struct ControlRoomMarkdownView: View {
                 ControlRoomMarkdownBlockView(block: blocks[index], placement: placements[index])
             }
         }
+        .coordinateSpace(.named(Self.space))
+        .environment(\.controlRoomMarkdownCut, cut)
     }
 
     /// Whether the blocks fill the width a bubble may take: a table, a code block or a rule is among them.
@@ -251,10 +260,19 @@ struct ControlRoomMarkdownView: View {
     }
 }
 
+private extension EnvironmentValues {
+    /// `ControlRoomMarkdownView.cut`, for its blocks.
+    @Entry var controlRoomMarkdownCut: CGFloat?
+}
+
 /// One block in its place: its quotes' bars, its item's marker at its first line, then the block itself.
 private struct ControlRoomMarkdownBlockView: View {
     let block: FeedMarkdownBlock
     let placement: ControlRoomMarkdownPlacement
+
+    /// The whole block lies under the cut.
+    @State private var isUnderCut = false
+    @Environment(\.controlRoomMarkdownCut) private var cut
 
     private typealias Metrics = ControlRoomMarkdownMetrics
 
@@ -271,6 +289,10 @@ private struct ControlRoomMarkdownBlockView: View {
                     }
                 }
             }
+            .onGeometryChange(for: Bool.self) { [cut] block in
+                cut.map { block.frame(in: .named(ControlRoomMarkdownView.space)).minY >= $0 } ?? false
+            } action: { isUnderCut = $0 }
+            .accessibilityHidden(isUnderCut)
             .padding(.top, placement.spaceAbove)
     }
 
@@ -338,11 +360,24 @@ private struct ControlRoomMarkdownText: View {
     var body: some View {
         let targets = ControlRoomMarkdownView.hiddenTargets(text)
         let styled = Text(ControlRoomMarkdownView.styled(text, dark: colorScheme == .dark, look: look))
-            .textSelection(.enabled)
+            .modifier(ControlRoomMarkdownSelection())
         if targets.isEmpty {
             styled
         } else {
             styled.help(targets.joined(separator: "\n"))
+        }
+    }
+}
+
+/// Lets a text be selected once all of the reply shows.
+private struct ControlRoomMarkdownSelection: ViewModifier {
+    @Environment(\.controlRoomMarkdownCut) private var cut
+
+    func body(content: Content) -> some View {
+        if cut == nil {
+            content.textSelection(.enabled)
+        } else {
+            content
         }
     }
 }
@@ -360,7 +395,7 @@ private struct ControlRoomMarkdownCode: View {
                 .font(.system(size: Metrics.codeBlockSize, design: .monospaced))
                 .lineSpacing(ControlRoomWordsText.lineSpacing)
                 .fixedSize()
-                .textSelection(.enabled)
+                .modifier(ControlRoomMarkdownSelection())
                 .padding(.horizontal, Metrics.codeBlockPadding.width)
                 .padding(.vertical, Metrics.codeBlockPadding.height)
         }
@@ -375,21 +410,35 @@ private struct ControlRoomMarkdownCode: View {
 
 /// A table: each column at least as wide as its widest cell and aligned as the Markdown says, a line under every row but
 /// the last. Its cells never wrap: narrower than the room it has, its columns share the rest; wider, it scrolls sideways.
+/// A cut table's columns are as wide as the whole's, so they stay where they are as it opens.
 private struct ControlRoomMarkdownTableView: View {
     let table: FeedMarkdownTable
+
+    /// How many rows, the header the first, lie over the cut or across it.
+    @State private var shownRows = Int.max
+    @Environment(\.controlRoomMarkdownCut) private var cut
 
     private typealias Metrics = ControlRoomMarkdownMetrics
 
     var body: some View {
         ScrollView(.horizontal) {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                row(table.header, look: .tableHeader)
+                row(table.header, look: .tableHeader, isShown: shownRows > 0)
                     .foregroundStyle(Color(nsColor: Metrics.tableHeader))
                 line(Metrics.tableHeaderLine)
                 ForEach(table.rows.indices, id: \.self) { index in
-                    row(table.rows[index], look: .tableCell)
+                    row(table.rows[index], look: .tableCell, isShown: shownRows > index + 1)
                     if index < table.rows.count - 1 {
                         line(Metrics.tableRowLine)
+                    }
+                }
+                if table.isCut {
+                    GridRow {
+                        ForEach(table.longest.indices, id: \.self) { column in
+                            cell(table.longest[column], look: .tableCell)
+                                .frame(height: 0)
+                                .hidden()
+                        }
                     }
                 }
                 // As wide as the scroll view, across all columns: the grid shares among them what they leave.
@@ -397,20 +446,32 @@ private struct ControlRoomMarkdownTableView: View {
                     .containerRelativeFrame(.horizontal)
                     .frame(height: 0)
             }
+            // The rows are alike tall, each with a line under it but the last.
+            .onGeometryChange(for: Int.self) { [cut, rows = table.rows.count + 1] grid in
+                guard let cut else { return .max }
+                let frame = grid.frame(in: .named(ControlRoomMarkdownView.space))
+                let row = (frame.height + Metrics.lineWidth) / CGFloat(rows)
+                return Int(min(max((cut - frame.minY) / row, 0), CGFloat(rows)).rounded(.up))
+            } action: { shownRows = $0 }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
-    private func row(_ cells: [AttributedString], look: ControlRoomMarkdownView.Look) -> some View {
+    private func row(_ cells: [AttributedString], look: ControlRoomMarkdownView.Look, isShown: Bool) -> some View {
         GridRow {
             ForEach(cells.indices, id: \.self) { column in
-                ControlRoomMarkdownText(text: cells[column], look: look)
-                    .fixedSize()
-                    .padding(.vertical, Metrics.cellVertical)
-                    .padding(.trailing, Metrics.cellTrailing)
+                cell(cells[column], look: look)
                     .gridColumnAlignment(alignment(of: column))
+                    .accessibilityHidden(!isShown)
             }
         }
+    }
+
+    private func cell(_ text: AttributedString, look: ControlRoomMarkdownView.Look) -> some View {
+        ControlRoomMarkdownText(text: text, look: look)
+            .fixedSize()
+            .padding(.vertical, Metrics.cellVertical)
+            .padding(.trailing, Metrics.cellTrailing)
     }
 
     private func line(_ color: NSColor) -> some View {

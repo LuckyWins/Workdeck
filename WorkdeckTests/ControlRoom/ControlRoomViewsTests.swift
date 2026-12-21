@@ -908,7 +908,7 @@ struct ControlRoomViewsTests {
         #expect(first.text == "Which database should the migration target?")
         #expect(second.text == "Which checks should run after it?")
         // Its options are capsules, "1 · label"; a description is the capsule's hint on hover and part of what VoiceOver
-        // reads for it: a label, which the message's combined element keeps (an accessibility hint would be lost there).
+        // reads for it, in its label.
         #expect(first.options.map(\.capsule) == ["1 · Postgres", "2 · SQLite"])
         #expect(second.options.map(\.capsule) == ["1 · Lint", "2 · Tests"])
         #expect(first.options.map(\.shownDetail) == ["The production database.", nil])

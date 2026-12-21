@@ -110,6 +110,20 @@ import Testing
     /// that tree only for an assistive client, which it is told is there while this runs; nothing else runs on the main
     /// actor meanwhile.
     static func spoken(_ view: some View) -> [(role: NSAccessibility.Role?, words: String)] {
+        spoken {
+            let host = NSHostingView(rootView: view)
+            host.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
+            host.layoutSubtreeIfNeeded()
+            return host
+        }
+    }
+
+    /// The same for a view a window shows already.
+    static func spoken(in host: NSView) -> [(role: NSAccessibility.Role?, words: String)] {
+        spoken { host }
+    }
+
+    private static func spoken(_ makeHost: () -> NSView) -> [(role: NSAccessibility.Role?, words: String)] {
         func tellApp(_ isAssisted: Bool) {
             NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: isAssisted), with: "AXEnhancedUserInterface")
         }
@@ -125,9 +139,7 @@ import Testing
         }
         tellApp(true)
         defer { tellApp(false) }
-        let host = NSHostingView(rootView: view)
-        host.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
-        host.layoutSubtreeIfNeeded()
+        let host = makeHost()
         return ((value("accessibilityChildren", of: host) as? [NSObject]) ?? []).flatMap(read)
     }
 
@@ -373,7 +385,7 @@ import Testing
     private struct NotDrawn: Error {}
 
     /// `host` as drawn in its window.
-    private func pixels(of host: NSView, dark: Bool) throws -> ControlRoomPixels {
+    static func pixels(of host: NSView, dark: Bool) throws -> ControlRoomPixels {
         let scale = ControlRoomPixels.scale
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * scale), pixelsHigh: Int(host.bounds.height * scale),
@@ -398,7 +410,7 @@ import Testing
                 let height = scrolls[0].contentView.frame.height
                 #expect(abs(height - 31) <= 1, "\(height)")
 
-                let pixels = try pixels(of: host, dark: dark)
+                let pixels = try Self.pixels(of: host, dark: dark)
                 // Between the border and the text, at both ends of the box, and its border.
                 for x in [CGFloat(5), 200, Self.width - 5] {
                     let fill = CGPoint(x: x, y: 4)
@@ -429,7 +441,7 @@ import Testing
     }
 
     /// The runs of `xs` with ink in the points `ys`: words, whose letters are less than `gap` apart.
-    private func words(in pixels: ControlRoomPixels, ys: ClosedRange<CGFloat>, page: Color, gap: CGFloat = 8) -> [ClosedRange<CGFloat>] {
+    static func words(in pixels: ControlRoomPixels, ys: ClosedRange<CGFloat>, page: Color, gap: CGFloat = 8) -> [ClosedRange<CGFloat>] {
         var found: [ClosedRange<CGFloat>] = []
         for x in stride(from: CGFloat(0), to: pixels.size.width, by: 0.5) {
             let inked = stride(from: ys.lowerBound, through: ys.upperBound, by: 0.5).contains { !pixels.matches(page, at: CGPoint(x: x, y: $0), tolerance: 0.3) }
@@ -452,7 +464,7 @@ import Testing
             """
         // "HH" and "HHH…" start with the same letter, so a column's words start (or end) at the same x.
         try await show(try view(table).background(Color.black), size: CGSize(width: Self.width, height: 100)) { host in
-            let pixels = try pixels(of: host, dark: true)
+            let pixels = try Self.pixels(of: host, dark: true)
             @MainActor func isLine(_ color: Int, _ y: CGFloat) -> Bool {
                 [CGFloat(1), 60, 120].allSatisfy { pixels.matches(rgb(color), at: CGPoint(x: $0, y: y), tolerance: 0.02) }
             }
@@ -466,9 +478,9 @@ import Testing
             #expect(rows[1] < bottom - 15 && bottom < 90)
 
             let lines = [
-                words(in: pixels, ys: 0...(header[0] - 1), page: .black),
-                words(in: pixels, ys: (header[1] + 1)...(rows[0] - 1), page: .black),
-                words(in: pixels, ys: (rows[1] + 1)...(bottom - 1), page: .black),
+                Self.words(in: pixels, ys: 0...(header[0] - 1), page: .black),
+                Self.words(in: pixels, ys: (header[1] + 1)...(rows[0] - 1), page: .black),
+                Self.words(in: pixels, ys: (rows[1] + 1)...(bottom - 1), page: .black),
             ]
             try #require(lines.allSatisfy { $0.count == 3 }, "\(lines)")
             // The columns share what the table leaves, so its lines and its last column reach the right edge.
@@ -488,12 +500,12 @@ import Testing
         // A leading second column starts at one x in every row.
         let leading = "| HH | HH |\n|---|---|\n| HHHHHHHHHH | HHHH |\n| HHH | HHHHHHHH |\n| H | H |"
         try await show(try view(leading).background(Color.white), size: CGSize(width: Self.width, height: 130), dark: false) { host in
-            let pixels = try pixels(of: host, dark: false)
+            let pixels = try Self.pixels(of: host, dark: false)
             let height = try #require(Self.sideways(in: host).first).contentView.frame.height
             // Four rows about as tall as one another.
             let starts: [CGFloat] = (0..<4).compactMap { row -> CGFloat? in
                 let top = height / 4 * CGFloat(row)
-                return words(in: pixels, ys: (top + 7)...(top + 15), page: .white).last?.lowerBound
+                return Self.words(in: pixels, ys: (top + 7)...(top + 15), page: .white).last?.lowerBound
             }
             #expect(starts.count == 4 && (starts.max() ?? 0) - (starts.min() ?? 0) <= 0.5, "\(starts)")
             #expect((starts.first ?? 0) > 60)
@@ -526,7 +538,7 @@ import Testing
                 // SwiftUI's first pass gives the table the window's width.
                 let fills = await ControlRoomHosting.poll { abs((scroll.documentView?.frame.width ?? 0) - scroll.frame.width) <= 0.5 }
                 #expect(fills, "the table is \(scroll.documentView?.frame.width ?? 0) wide in \(scroll.frame.width)")
-                let pixels = try pixels(of: host, dark: true)
+                let pixels = try Self.pixels(of: host, dark: true)
                 let line = stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).filter { y in
                     [start + 1, 150, 239.5].allSatisfy { pixels.matches(rgb(0x45464D), at: CGPoint(x: $0, y: y), tolerance: 0.02) }
                 }
@@ -547,7 +559,7 @@ import Testing
     @Test func aMarkerStandsAtTheFirstLineOfCodeAndTables() async throws {
         for (text, letterX) in [("1. ```\n   HHH\n   HHH\n   ```", CGFloat(30)), ("1. | HH | HH |\n   |---|---|\n   | HH | HH |", 18)] {
             try await show(try view(text).background(Color.white), size: CGSize(width: 200, height: 60), dark: false) { host in
-                let pixels = try pixels(of: host, dark: false)
+                let pixels = try Self.pixels(of: host, dark: false)
                 /// Where the ink of the first line in `xs` ends: the line both stand on.
                 @MainActor func bottom(_ xs: ClosedRange<CGFloat>) -> CGFloat? {
                     let inked = stride(from: CGFloat(3), to: 24, by: 0.5).filter { y in

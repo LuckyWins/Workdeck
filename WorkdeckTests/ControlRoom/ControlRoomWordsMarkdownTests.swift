@@ -99,7 +99,7 @@ import Testing
         }
     }
 
-    @Test func voiceOverReadsAReplyBlockByBlock() async throws {
+    @Test func voiceOverReadsEveryMessagesText() async throws {
         let controller = await open(words: "# Done\n\nBoth **tests** pass.\n\n- one")
         defer { controller.isOpen = false }
         // Combined into one element, as a message was, its selectable texts are left out: only the header line was read.
@@ -117,6 +117,42 @@ import Testing
         let needs = read(.item(.needsYou(migrate, request: "Bash · Run npm run migrate", key: asked, call: "migrate-3.05", answered: false)))
         #expect(needs.dropFirst().first == "The model and the migration are ready. May I run npm run migrate now?", "\(needs)")
         #expect(needs.contains("Bash · Run npm run migrate"))
+
+        // What you wrote, typed in the chat or sent from here.
+        let start = fixture.now.addingTimeInterval(-130 * 60)
+        let prompt = try #require(controller.prompt(for: PromptKey(sessionID: "cx1", at: start))).text
+        #expect(read(.item(.you(chat, at: start))).dropFirst() == [prompt])
+        let sent = SentMessage(id: 1, text: "Commit it.", to: .chat, feed: .chat("cx1"), sessionIDs: ["cx1"], at: start)
+        #expect(read(.item(.sent(sent))).dropFirst() == ["Commit it."])
+        // A "needs you" without words: an answered question before its options, and a waiting command, whole.
+        let review = FeedChat(sessionID: "review", agent: .claudeCode, project: "Workdeck", account: nil)
+        let question = TurnKey(sessionID: "review", end: fixture.now.addingTimeInterval(-(24 * 60 + 47.9) * 60))
+        #expect(controller.words(for: question) == nil && controller.call(for: question) != nil)
+        let answered = read(.item(.needsYou(review, request: "AskUserQuestion", key: question, call: "review-ask", answered: true)))
+        #expect(answered.dropFirst().first == "Where should a long hunk fold?", "\(answered)")
+        #expect(answered.contains("Which checks should run when it is done?"))
+        #expect(answered.contains { $0.hasPrefix("Option 1, After 40 lines") })
+    }
+
+    @Test func voiceOverReadsAWaitingCommandWithoutWords() async throws {
+        await fixture.fill()
+        let asked = TurnKey(sessionID: "migrate", end: fixture.now.addingTimeInterval(-3 * 60))
+        // The chat said nothing before it asked.
+        await fixture.source.script("", at: asked.end, fromAttempt: 100)
+        let controller = fixture.makeController()
+        controller.isOpen = true
+        await controller.settle()
+        defer { controller.isOpen = false }
+        #expect(controller.words(for: asked) == nil)
+        guard case let .command(command)? = controller.call(for: asked) else { throw NotDrawn() }
+        let migrate = FeedChat(sessionID: "migrate", agent: .claudeCode, project: "api-server", account: "work")
+        for answered in [false, true] {
+            let item = FeedItem.needsYou(migrate, request: "Bash · Run npm run migrate", key: asked, call: "migrate-3.05", answered: answered)
+            let read = ControlRoomMarkdownViewTests.spoken(
+                ControlRoomMessage(row: .item(item), controller: controller, chats: [:], showsChat: false).frame(width: 300)
+            ).map(\.words)
+            #expect(read.dropFirst().prefix(2) == ["Bash · Run npm run migrate", command], "\(read)")
+        }
     }
 
     // MARK: The cut
@@ -141,6 +177,8 @@ import Testing
             Spacer(minLength: 0)
         }
         .frame(width: 400, alignment: .leading)
+        .background(Color.white)
+        .environment(\.colorScheme, .light)
         try await ControlRoomGridViewsTests.show(view, size: CGSize(width: 400, height: 1_200)) { window in
             await ControlRoomHosting.poll { place.frame.height > 0 }
             try await body(place, window, holds)
@@ -225,24 +263,22 @@ import Testing
             #expect(try start(text) == blocks(text))
         }
         // A table's rows and a code block's lines: enough to pass the cut, whatever they hold.
-        guard case let .table(rows)? = try start(table(rows: 1_000)).first?.kind else { throw NotDrawn() }
-        #expect(rows.rows.count >= ControlRoomText.collapsedLines && rows.rows.count <= 2 * ControlRoomText.collapsedLines)
-        #expect(rows.rows.last?.first.map { String($0.characters) } == "step \(rows.rows.count)")
+        guard case let .table(table)? = try start(table(rows: 1_000)).first?.kind else { throw NotDrawn() }
+        #expect(table.rows.count == 7 && table.rows.last?.first.map { String($0.characters) } == "step 7")
         let code = try #require(try start("```\n" + (1...5_000).map { "line \($0)" }.joined(separator: "\n") + "\n```").first)
-        let lines = String(code.text.characters).components(separatedBy: "\n")
-        #expect(lines.count <= 14 && lines.last == "line \(lines.count)")
+        #expect(String(code.text.characters) == (1...8).map { "line \($0)" }.joined(separator: "\n"))
         // A paragraph's first characters, with their styles.
         let prose = try start(String(repeating: "some **bold** words ", count: 1_000))
-        #expect(prose.count == 1 && prose[0].text.characters.count == ControlRoomWords.collapsedCharacterLimit)
+        #expect(prose.count == 1 && prose[0].text.characters.count == ControlRoomWords.startCharacterLimit)
         #expect(prose[0].text.runs.contains { $0.inlinePresentationIntent == .stronglyEmphasized })
         // Blocks that hold little: each has its own height.
-        #expect(try start(String(repeating: "- a\n", count: 5_000)).count <= 40)
-        #expect(try start(String(repeating: "---\n\n", count: 5_000)).count <= 40)
+        #expect(try start(String(repeating: "- a\n", count: 5_000)).count == 14)
+        #expect(try start(String(repeating: "---\n\n", count: 5_000)).count == 14)
         // Whatever is left out, the start alone is taller than the cut: the message still reads as cut.
         for text in [
-            table(rows: 1_000), String(repeating: "- a\n", count: 5_000), String(repeating: "---\n\n", count: 5_000),
-            "```\n" + String(repeating: "\n", count: 5_000) + "x\n```", String(repeating: "i", count: 5_000),
-        ] {
+            self.table(rows: 1_000), String(repeating: "- a\n", count: 5_000), String(repeating: "---\n\n", count: 5_000),
+            "```\n" + String(repeating: "\n", count: 5_000) + "x\n```", "\(self.table(rows: 1))\n\n" + String(repeating: "---\n\n", count: 100),
+        ] + ["i", "l", ".", "'", "|", "j", "I", ":"].map({ String(repeating: $0, count: 5_000) }) {
             #expect(height(of: try start(text), width: ControlRoomSideLayout.maxWidth) > ControlRoomWords.collapsedHeight + 1, "\(text.prefix(4))")
         }
         // One line of code or one row as long as the limit takes no height, so what follows it is not lost.
@@ -253,9 +289,57 @@ import Testing
 
     private struct NotDrawn: Error {}
 
+    @Test func aRichCutReplyLaysOutLittle() throws {
+        // A reply as agents write them, with something of everything, several times over: a feed lays out a screenful of
+        // these again and again as it scrolls.
+        let section = """
+            ## Findings
+
+            The limiter **drops** a request when `reset()` runs first, see [the docs](https://example.com).
+
+            - It holds the lock while it waits
+              - and the timer needs the same one
+            - Nothing logs it
+
+            ```swift
+            let limiter = RateLimiter()
+            limiter.reset()
+            ```
+
+            | File | Lines | State |
+            |---|--:|---|
+            | RateLimiter.swift | 12 | done |
+            | Clock.swift | 3 | done |
+
+            """
+        for text in [String(repeating: section + "\n", count: 6), table(rows: 30) + "\n\n" + section] {
+            let start = ControlRoomWords.start(of: try blocks(text))
+            var rows = 0
+            var characters = 0
+            for block in start {
+                characters += block.text.characters.count
+                if case let .table(table) = block.kind { rows += table.rows.count }
+            }
+            #expect(start.count <= 14 && rows <= 7 && characters <= ControlRoomWords.startCharacterLimit, "\(start)")
+            #expect(height(of: start, width: 400) > ControlRoomWords.collapsedHeight + 1)
+        }
+    }
+
+    @Test func whatIsLeftOutIsAlwaysOffered() async throws {
+        // Characters that take no room fill the start without its reaching the cut: Show more is there all the same.
+        let text = "Start" + String(repeating: "\u{200B}", count: 2_000) + "\n\nEnd"
+        #expect(height(of: ControlRoomWords.start(of: try blocks(text)), width: 400) < ControlRoomWords.collapsedHeight)
+        let whole = height(of: try blocks(text), width: 400)
+        try await show(text) { place, window, _ in
+            try await clickToggle(place, in: window)
+            let opens = await ControlRoomHosting.poll { abs(place.frame.height - whole - toggleHeight) <= 1 }
+            #expect(opens, "\(place.frame.height), not \(whole + toggleHeight)")
+        }
+    }
+
     @Test func aReplyLongerThanTheLimitOpensWhenItsHeightStays() async throws {
         // One character past the limit, on the last line of what the cut bubble lays out: the whole is as tall.
-        let text = String(repeating: "word ", count: 800) + "."
+        let text = String(repeating: "word ", count: ControlRoomWords.startCharacterLimit / 5) + "."
         let whole = height(of: try blocks(text), width: 400)
         #expect(height(of: ControlRoomWords.start(of: try blocks(text)), width: 400) == whole)
         #expect(ControlRoomWords.start(of: try blocks(text)) != (try blocks(text)))
@@ -267,22 +351,95 @@ import Testing
         }
     }
 
-    @Test func whatTheCutHidesTakesNoClicks() async throws {
-        let text = (1...12).map { "Paragraph \($0), with a [link](https://example.com)." }.joined(separator: "\n\n") + "\n\n" + table(rows: 4)
+    /// Whether the point `y` down the reply belongs to a view of its own, SwiftUI's for text that can be selected or a
+    /// block's scroll view, rather than to what holds the reply.
+    private func hasOwnView(_ y: CGFloat, _ place: Place, in window: NSWindow) -> Bool {
+        guard let content = window.contentView, let frame = content.superview else { return false }
+        let point = content.convert(CGPoint(x: place.frame.minX + 40, y: place.frame.minY + y), to: nil)
+        return frame.hitTest(frame.convert(point, from: nil)).map { $0 !== content } ?? false
+    }
+
+    @Test func aRepliesTextIsSelectedOnceAllOfItShows() async throws {
+        let text = (1...12).map { "Paragraph \($0) of a reply" }.joined(separator: "\n\n")
+        let whole = height(of: try blocks(text), width: 400)
         try await show(text) { place, window, _ in
             await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
-            let content = try #require(window.contentView)
-            let frame = try #require(content.superview)
-            func isText(_ y: CGFloat) -> Bool {
-                let hit = frame.hitTest(frame.convert(content.convert(CGPoint(x: place.frame.minX + 40, y: y), to: nil), from: nil))
-                // SwiftUI's own view for text that can be selected, or a table's scroll view.
-                return hit.map { $0 !== content } ?? false
-            }
-            #expect(isText(place.frame.minY + 8))
-            for y in stride(from: place.frame.maxY + 1, to: place.frame.maxY + 400, by: 4) {
-                #expect(!isText(y), "\(y - place.frame.maxY) pt under the reply")
+            // Text that can be selected has a view of its own: what costs the most as the feed scrolls.
+            #expect(!hasOwnView(8, place, in: window))
+            try await clickToggle(place, in: window)
+            let selects = await ControlRoomHosting.poll { hasOwnView(8, place, in: window) && hasOwnView(whole - 8, place, in: window) }
+            #expect(selects)
+            try await clickToggle(place, in: window)
+            let closes = await ControlRoomHosting.poll { !hasOwnView(8, place, in: window) }
+            #expect(closes)
+        }
+        // Nothing is cut: at once.
+        try await show("A short reply\n\n- with a list") { place, window, _ in
+            let selects = await ControlRoomHosting.poll { hasOwnView(8, place, in: window) }
+            #expect(selects)
+        }
+    }
+
+    @Test func whatTheCutHidesTakesNoClicks() async throws {
+        // Tables at the top and under the cut, whose scroll views would take the wheel.
+        let text = table(rows: 1) + "\n\n" + (1...4).map { "Paragraph \($0), with a [link](https://example.com)." }.joined(separator: "\n\n")
+            + "\n\n" + table(rows: 2)
+        #expect(ControlRoomWords.start(of: try blocks(text)).last?.kind.isWide == true)
+        try await show(text) { place, window, _ in
+            await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+            #expect(hasOwnView(8, place, in: window))
+            for y in stride(from: place.frame.height + 1, to: place.frame.height + 300, by: 4) {
+                #expect(!hasOwnView(y, place, in: window), "\(y - place.frame.height) pt under the reply")
             }
         }
+    }
+
+    @Test func voiceOverReadsWhatACutReplyShows() async throws {
+        func read(_ window: NSWindow) throws -> [String] {
+            ControlRoomMarkdownViewTests.spoken(in: try #require(window.contentView)).map(\.words).filter { !$0.isEmpty }
+        }
+        // Paragraphs 24 pt apart, five of them over the cut at 111 pt; a table's rows as far apart, its header with four.
+        let paragraphs = (1...12).map { "Paragraph \($0)" }
+        let cells = ["Step", "State"] + (1...20).flatMap { ["step \($0)", "done"] }
+        for (text, all, shown) in [(paragraphs.joined(separator: "\n\n"), paragraphs, 5), (table(rows: 20), cells, 10)] {
+            let whole = height(of: try blocks(text), width: 400)
+            try await show(text) { place, window, _ in
+                await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+                try await Task.sleep(for: .milliseconds(50))
+                #expect(try read(window) == Array(all.prefix(shown)) + [ControlRoomText.showMore])
+                try await clickToggle(place, in: window)
+                await ControlRoomHosting.poll { abs(place.frame.height - whole - toggleHeight) <= 1 }
+                try await Task.sleep(for: .milliseconds(50))
+                #expect(try read(window) == all + [ControlRoomText.showLess])
+            }
+        }
+    }
+
+    @Test func aCutTablesColumnsStayAsItOpens() async throws {
+        // The widest cell far under the cut, in a row a cut table leaves out.
+        let text = "| HH | HH |\n|---|---|\n" + (1...20).map { "| \($0 == 16 ? "a much wider cell than all the others" : "HHH") | HH |" }.joined(separator: "\n")
+        let whole = height(of: try blocks(text), width: 400)
+        try await show(text) { place, window, _ in
+            let content = try #require(window.contentView)
+            /// Where each column's words start in the first body row.
+            @MainActor func columns() throws -> [CGFloat] {
+                let pixels = try ControlRoomMarkdownViewTests.pixels(of: content, dark: false)
+                return ControlRoomMarkdownViewTests.words(
+                    in: pixels, ys: (place.frame.minY + 29)...(place.frame.minY + 42), page: .white
+                ).map(\.lowerBound)
+            }
+            await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+            let cut = try columns()
+            try #require(cut.count == 2, "\(cut)")
+            #expect(cut[1] > 210, "\(cut)")
+            try await clickToggle(place, in: window)
+            await ControlRoomHosting.poll { abs(place.frame.height - whole - toggleHeight) <= 1 }
+            try await Task.sleep(for: .seconds(ControlRoomMotion.changeDuration + 0.1))
+            #expect(try columns() == cut)
+        }
+        // The row that holds the width takes no height.
+        guard case let .table(start)? = ControlRoomWords.start(of: try blocks(text)).first?.kind else { throw NotDrawn() }
+        #expect(height(of: ControlRoomWords.start(of: try blocks(text)), width: 400) == height(of: try blocks(table(rows: start.rows.count)), width: 400))
     }
 
     // MARK: The parse

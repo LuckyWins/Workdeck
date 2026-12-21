@@ -381,14 +381,6 @@ struct ControlRoomAnswering {
         if case let .questions(questions) = offer { questions } else { nil }
     }
 
-    /// Something in the message takes a click: VoiceOver reads its parts one by one.
-    var hasControls: Bool {
-        switch offer {
-        case .questions, .permission, .terminal: true
-        case .none, .readOnly, .reading: state.failed
-        }
-    }
-
     /// The options' look while the answer is on its way: dimmed as 0K's faded capsules.
     var opacity: Double {
         state.isSending ? ControlRoomAnswerLook.dimmed : 1

@@ -163,6 +163,20 @@ nonisolated struct FeedMarkdownTable: Equatable, Sendable, CustomStringConvertib
     var alignments: [Alignment]
     var header: [AttributedString]
     var rows: [[AttributedString]]
+    /// Each column's longest cell among the rows, by characters: found once, as the table is parsed, so one drawn with its
+    /// first rows only can be as wide as the whole.
+    fileprivate(set) var longest: [AttributedString] = []
+    /// Only the first rows are left: `longest` stands for the others' width.
+    private(set) var isCut = false
+
+    /// The table with at most its first `count` rows.
+    func start(rows count: Int) -> FeedMarkdownTable {
+        guard rows.count > count else { return self }
+        var start = self
+        start.rows = Array(rows.prefix(count))
+        start.isCut = true
+        return start
+    }
 
     var description: String { "FeedMarkdownTable(\(alignments.count) columns, \(rows.count) rows)" }
     var customMirror: Mirror { Mirror(self, children: []) }
@@ -257,6 +271,9 @@ private nonisolated struct BlockBuilder {
 
     private mutating func finishTable() {
         guard var current = table else { return }
+        current.table.longest = current.table.header.indices.map { column in
+            current.table.rows.lazy.map { $0[column] }.max { $0.characters.count < $1.characters.count } ?? AttributedString()
+        }
         current.block.kind = .table(current.table)
         blocks.append(current.block)
         table = nil

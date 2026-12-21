@@ -113,9 +113,12 @@ struct ControlRoomWords: View {
         case command
     }
 
-    /// The most characters a cut text lays out, its measures too: far more than six lines hold, so a long one is laid out
-    /// in full only when shown in full.
+    /// The most characters a cut text as written lays out, its measures too: far more than six lines hold, so a long one is
+    /// laid out in full only when shown in full.
     static let collapsedCharacterLimit = 4_000
+    /// The same for words drawn from their Markdown (`start(of:)`), fewer: each block is a view of its own, and a feed that
+    /// scrolls lays them out as they come into view. More than six lines hold of the narrowest letters in the widest bubble.
+    static let startCharacterLimit = 1_500
 
     /// How tall words drawn from their Markdown show at most before Show more: six lines of their text.
     static let collapsedHeight: CGFloat = {
@@ -146,17 +149,21 @@ struct ControlRoomWords: View {
 
     var body: some View {
         let blocks = blocks
+        let start = blocks.map(Self.start)
         let collapsedHeight = blocks == nil ? cutHeight : Self.collapsedHeight
+        // What the start leaves out is always there to open, also when what it holds takes no room.
+        let isCut = Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight)
+            || start?.count != blocks?.count || start?.last != blocks?.last
         VStack(alignment: .leading, spacing: 4) {
             Group {
-                if let blocks {
-                    drawn(blocks)
+                if let blocks, let start {
+                    drawn(blocks, start: start, isCut: isCut)
                 } else {
                     written
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [shown] in shown.height = $0 }
-            if Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight) {
+            if isCut {
                 toggle {
                     if isExpanded {
                         close(to: collapsedHeight)
@@ -187,9 +194,11 @@ struct ControlRoomWords: View {
     }
 
     /// Clipped at the cut's height; below it the clipped blocks take no clicks from the rows after.
-    private func drawn(_ blocks: [FeedMarkdownBlock]) -> some View {
+    private func drawn(_ blocks: [FeedMarkdownBlock], start: [FeedMarkdownBlock], isCut: Bool) -> some View {
         let isWhole = showsAll
-        return ControlRoomMarkdownView(blocks: isWhole ? blocks : Self.start(of: blocks))
+        // Cut until its measure says it is not: a short reply is quickly drawn again, a long one is not.
+        let showsWhole = isWhole || (!isCut && fullHeight > 0)
+        return ControlRoomMarkdownView(blocks: isWhole ? blocks : start, cut: showsWhole ? nil : Self.collapsedHeight)
             .onGeometryChange(for: Measure.self) { Measure(height: $0.size.height, isWhole: isWhole) } action: { measure in
                 fullHeight = measure.height
                 guard isOpening, measure.isWhole else { return }
@@ -204,15 +213,15 @@ struct ControlRoomWords: View {
             .contentShape(Rectangle())
     }
 
-    /// The start of `blocks` a cut bubble lays out: enough to pass the cut whatever they hold, so its height still tells
-    /// that they are cut, and no more, as a table of a thousand rows takes about a second. A text counts by its characters,
-    /// up to `collapsedCharacterLimit`. A table's rows and a code block's lines never wrap, so each counts alike however
-    /// long it is: twice the lines the cut shows make up the limit. A block that says little counts for the height it
-    /// takes all the same.
+    /// The start of `blocks` a cut bubble lays out: enough to pass the cut, and little more, as a feed that scrolls past
+    /// long replies drops frames otherwise. A text counts by its characters, up to `startCharacterLimit`. A table's rows and
+    /// a code block's lines never wrap, so each counts alike however long it is: 8 make up the limit, a table's header and 7
+    /// rows. A block that says little counts for the height it takes all the same: 14 make it up, of rules as of words.
+    /// Only the last block may be cut short.
     static func start(of blocks: [FeedMarkdownBlock]) -> [FeedMarkdownBlock] {
-        let line = collapsedCharacterLimit / (2 * ControlRoomText.collapsedLines)
-        let least = collapsedCharacterLimit / 40
-        var left = collapsedCharacterLimit
+        let line = (startCharacterLimit + 7) / 8
+        let least = (startCharacterLimit + 13) / 14
+        var left = startCharacterLimit
         var start: [FeedMarkdownBlock] = []
         for var block in blocks {
             guard left > 0 else { break }
@@ -238,11 +247,11 @@ struct ControlRoomWords: View {
                     lineStart = characters.index(after: end)
                 }
                 left -= line * count
-            case var .table(table):
+            case let .table(table):
                 // Its header is a row too.
-                table.rows = Array(table.rows.prefix(lines - 1))
-                block.kind = .table(table)
-                left -= line * (table.rows.count + 1)
+                let start = table.start(rows: lines - 1)
+                block.kind = .table(start)
+                left -= line * (start.rows.count + 1)
             case .rule:
                 left -= least
             }
@@ -427,10 +436,7 @@ struct ControlRoomMessage: View {
         switch row {
         case let .words(chat, key, finished):
             if let words = controller.words(for: key) {
-                agent(
-                    ControlRoomMessageLine(place: place(chat), tag: finished.map(ControlRoomTag.finished), time: clock(key.end)),
-                    combines: false
-                ) {
+                agent(ControlRoomMessageLine(place: place(chat), tag: finished.map(ControlRoomTag.finished), time: clock(key.end))) {
                     ControlRoomWords(text: words.text)
                         .bubble()
                 }
@@ -443,16 +449,12 @@ struct ControlRoomMessage: View {
                 ControlRoomStepsRow(steps: steps, isExpanded: expandsSteps, isRunning: isRunning)
             case let .needsYou(chat, request, key, _, answered):
                 let motion = ControlRoomMotion(reduceMotion: reduceMotion)
-                let words = controller.words(for: key)
                 let answering = ControlRoomAnswering(controller, item: item, key: key)
                 // A permission answered from here shows so at once: Claude Code writes nothing until the call ends.
                 let isAnswered = answered || answering.answeredPermission != nil
-                agent(
-                    ControlRoomMessageLine(place: place(chat), tag: .needs(answered: isAnswered), time: clock(key.end)),
-                    combines: !answering.hasControls && words == nil
-                ) {
+                agent(ControlRoomMessageLine(place: place(chat), tag: .needs(answered: isAnswered), time: clock(key.end))) {
                     ControlRoomNeedsYou(
-                        request: request, words: words, call: controller.call(for: key), answered: isAnswered,
+                        request: request, words: controller.words(for: key), call: controller.call(for: key), answered: isAnswered,
                         answering: answering, glows: isArriving && !isAnswered && motion.glow != nil
                     )
                 }
@@ -486,16 +488,15 @@ struct ControlRoomMessage: View {
         ControlRoomText.clock(date, calendar: .current)
     }
 
-    /// The agent's side: the header line over the message, one element for VoiceOver unless something in it takes a
-    /// click or it has the agent's words (`combines` false), whose parts are then read one by one: combined, text that can
-    /// be selected is left out, so only the header line would be read.
-    private func agent(_ line: ControlRoomMessageLine, combines: Bool, @ViewBuilder content: () -> some View) -> some View {
+    /// The agent's side: the header line over the message. VoiceOver reads its parts one by one, here and on the user's
+    /// side: combined into one element, text that can be selected is left out, and only the line over it was read.
+    private func agent(_ line: ControlRoomMessageLine, @ViewBuilder content: () -> some View) -> some View {
         ControlRoomSideLayout {
             VStack(alignment: .leading, spacing: Self.captionSpacing) {
                 ControlRoomMessageHeader(line: line)
                 content()
             }
-            .accessibilityElement(children: combines ? .combine : .contain)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -506,7 +507,7 @@ struct ControlRoomMessage: View {
                 ControlRoomYouCaptionView(caption: ControlRoomYouCaption(place: place(chat), time: clock(time)))
                 ControlRoomYouBubble(prompt: controller.prompt(for: PromptKey(sessionID: chat.sessionID, at: time)))
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -523,7 +524,7 @@ struct ControlRoomMessage: View {
                     ControlRoomNotSentView(line: line)
                 }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .contain)
         }
     }
 }
