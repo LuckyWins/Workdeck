@@ -46,10 +46,14 @@ nonisolated enum ControlRoomWindowKey: Equatable, Sendable {
 /// installed while the window is in use and scoped to it: from when the view is in the window (or the window becomes
 /// key again) until it leaves the window or the window closes; one per window. A `keyboardShortcut` matches the typed
 /// character and misses them on a layout like Russian's (R16); this matches the key. Any other key goes on, ⌥ ones
-/// included (Meta for the agents).
+/// included (Meta for the agents). While a pane's close card shows, every key of the window is the card's first
+/// (close dialog spec): none goes further.
 struct ControlRoomWindowKeys: NSViewRepresentable {
     /// Handles a shortcut; `true` when it was taken.
     let onKey: (ControlRoomWindowKey) -> Bool
+    /// Every key of the window, first: the card's answer it is (`nil` for any other key and for a held key's repeats);
+    /// `true` when a card showed, and the key goes no further.
+    var onCardKey: (ControlRoomCloseCardAnswer?) -> Bool = { _ in false }
 
     func makeNSView(context: Context) -> KeyView {
         KeyView()
@@ -57,10 +61,12 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
 
     func updateNSView(_ view: KeyView, context: Context) {
         view.onKey = onKey
+        view.onCardKey = onCardKey
     }
 
     final class KeyView: NSView {
         var onKey: ((ControlRoomWindowKey) -> Bool)?
+        var onCardKey: ((ControlRoomCloseCardAnswer?) -> Bool)?
         /// The local key monitor, while the window is in use.
         private var monitor: Any?
         /// The window's closing and becoming key, while the view is in it.
@@ -90,12 +96,17 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             ]
         }
 
-        /// The monitor's handler: `nil` when `event` is one of the window's shortcuts in this view's window and was
-        /// taken, else `event`, which goes on to the first responder. A held shortcut acts once: its auto-repeats are
-        /// taken without acting (no zoom toggling over and over, no Meta for the agent).
+        /// The monitor's handler: `nil` when `event` is a key of this view's window that a close card took (any key
+        /// while one shows), or one of the window's shortcuts that was taken; else `event`, which goes on to the first
+        /// responder. A held key acts once: its auto-repeats are taken without acting (no zoom toggling over and over, no
+        /// Meta for the agent, no second answer to a card).
         func take(_ event: NSEvent) -> NSEvent? {
-            guard event.type == .keyDown, let window, event.window === window,
-                  let key = ControlRoomWindowKey.matching(
+            guard event.type == .keyDown, let window, event.window === window else { return event }
+            let answer = event.isARepeat ? nil : ControlRoomCloseCardAnswer.matching(keyCode: event.keyCode, modifiers: event.modifierFlags)
+            if let onCardKey, onCardKey(answer) {
+                return nil
+            }
+            guard let key = ControlRoomWindowKey.matching(
                       keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
                       modifiers: event.modifierFlags
                   ),

@@ -432,8 +432,12 @@ struct ControlRoomPaneHeader: View {
                         .font(.system(size: 10.5, weight: .medium))
                         .foregroundStyle(.secondary)
                         .frame(width: Self.closeWidth)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
+                // Drawn by SwiftUI, not an AppKit button: a click leaves the keyboard where it is, so the close card gives
+                // it back to the pane that had it.
+                .buttonStyle(.plain)
+                .focusable(false)
                 .help(ControlRoomText.paneCloseHelp)
                 .accessibilityLabel(ControlRoomText.paneCloseHelp)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)

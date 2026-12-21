@@ -49,4 +49,14 @@ struct ControlRoomPaneCloseTests {
         #expect(ControlRoomText.paneCloseMessage(.unreadable).hasPrefix("Workdeck could not read its screen. "))
         #expect(ControlRoomText.paneCloseMessage(.sharedTerminal) == "Another program runs in its terminal too. Ending it stops the agent and closes its terminal. You can continue the chat later from Chats.")
     }
+
+    /// The card (artboard 0H) says the reason and what ending does, and the rest in a footnote of its own; the whole
+    /// message stays what VoiceOver reads.
+    @Test func theCardsWords() {
+        #expect(ControlRoomText.paneCloseCardMessage(.working) == "The agent is working. Ending it stops the agent and closes its terminal.")
+        #expect(ControlRoomText.paneCloseFootnote == "You can continue the chat later from Chats.")
+        for reason: ControlRoomPaneClose.Reason in [.working, .waitingForYou, .draft, .unreadable, .sharedTerminal] {
+            #expect(ControlRoomText.paneCloseMessage(reason) == ControlRoomText.paneCloseCardMessage(reason) + " " + ControlRoomText.paneCloseFootnote)
+        }
+    }
 }

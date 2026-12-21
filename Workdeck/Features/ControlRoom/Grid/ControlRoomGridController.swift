@@ -48,13 +48,22 @@ final class ControlRoomGridController {
     /// The picker's field while it holds the keyboard: let go when the picker closes, and handed back to whoever had it
     /// before (the list) when no pane did. Set by the field.
     @ObservationIgnored var pickerKeyboard: ControlRoomPickerKeyboard?
-    /// A pane's × that asks before its chat ends (pane close spec): the window's alert shows while it is set. Its pane
-    /// is protected meanwhile, so End Chat finds the chat it asked about there.
+    /// A pane's × that asks before its chat ends (pane close spec): the window's close card shows while it is set. Its
+    /// pane is protected meanwhile, so End Chat finds the chat it asked about there.
     private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
         didSet { protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot) }
     }
-    /// tmux could not end the chat a pane's × ended (pane close spec): the window says so until its OK.
+    /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK.
     private(set) var closeFailed = false
+    /// The pane that had the keyboard when the close card came up (close dialog spec): the card holds the keyboard while
+    /// it shows, as the picker's field does, and this pane gets it back when the card goes, after End Chat once the end
+    /// is over, unless the close emptied it. Protected meanwhile.
+    @ObservationIgnored private var keyboardBeforeCard: Int? {
+        didSet { protectionChanged(from: oldValue, to: keyboardBeforeCard) }
+    }
+    /// The card's hold on the keyboard while it has it, set by the card (`closeCardTookKeyboard`): let go when the card
+    /// is done, and handed back to whoever had it before (the list, the composer) when no pane did.
+    @ObservationIgnored private var closeCardKeyboard: ControlRoomPickerKeyboard?
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
     /// protected, so the chat the × was about is still there to end. One that is done may fill.
     @ObservationIgnored private var closing: Set<Int> = [] {
@@ -109,9 +118,13 @@ final class ControlRoomGridController {
     func windowOpenChanged(_ isOpen: Bool) {
         step {
             openings += 1
-            // The question and a failure belong to the window they were raised in.
+            // The question and a failure belong to the window they were raised in, and so does the card's keyboard.
             closeConfirmation = nil
             closeFailed = false
+            keyboardBeforeCard = nil
+            let cardKeyboard = closeCardKeyboard
+            closeCardKeyboard = nil
+            cardKeyboard?.release()
             endedClients = []
             attaches = [:]
             // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
@@ -132,9 +145,10 @@ final class ControlRoomGridController {
     // MARK: Picker
 
     /// "Show a chat…", the title's ⌄. The picker's field takes the keyboard, so no pane has it while it shows; moving an
-    /// open picker to another pane keeps the pane to give it back to.
+    /// open picker to another pane keeps the pane to give it back to. None opens while a close card shows.
     func openPicker(for slot: Int) {
         step {
+            guard !showsCloseCard else { return }
             if pickerSlot == nil {
                 keyboardBeforePicker = keyboardSlot
                 keyboardSlot = nil
@@ -328,14 +342,19 @@ final class ControlRoomGridController {
         grid.isPinned(slot)
     }
 
-    /// Gives `slot` the keyboard. An open picker closes: it has the keyboard, which goes to the pane instead.
+    /// Gives `slot` the keyboard. An open picker closes: it has the keyboard, which goes to the pane instead. While a
+    /// close card shows the card keeps it, and the pane gets it when the card goes.
     func focus(_ slot: Int) {
         step {
             guard grid.visibleSlots.contains(slot) else { return }
             closePicker()
             // A zoomed grid shows one pane: the zoom follows the focus.
             if zoomedSlot != nil { zoomedSlot = slot }
-            focusRequest = slot
+            if showsCloseCard {
+                keyboardBeforeCard = slot
+            } else {
+                focusRequest = slot
+            }
         }
     }
 
@@ -386,10 +405,10 @@ final class ControlRoomGridController {
     /// (`closeConfirmation`); a pane whose chat ended is only emptied, with no tmux call. The screen is read only for an
     /// idle chat alone in its session, and only to see what its box holds. `shown` is the session the pane showed when
     /// × was clicked: a pane that shows another one by the time this runs is left alone. Nothing happens while the pane
-    /// is being closed or a question waits: a question is never swapped for another under the user, nor raised over a
+    /// is being closed or a card shows: a question is never swapped for another under the user, nor raised over a
     /// failure the window shows.
     func close(_ slot: Int, session shown: String) async {
-        guard closeConfirmation == nil, !closeFailed, !closing.contains(slot), shownSession(in: slot) == shown else {
+        guard !showsCloseCard, !closing.contains(slot), shownSession(in: slot) == shown else {
             return
         }
         let session = shown
@@ -423,24 +442,34 @@ final class ControlRoomGridController {
         case let .ask(reason):
             // A question that came up while the screen was read is about another pane: it stays.
             guard closeConfirmation == nil else { return }
-            closeConfirmation = ControlRoomCloseConfirmation(slot: slot, session: session, reason: reason)
+            changingCard {
+                closeConfirmation = ControlRoomCloseConfirmation(slot: slot, session: session, reason: reason)
+            }
         }
     }
 
-    /// The alert's "End Chat", from its button's action: takes the question at once, then ends the session it asked
-    /// about, only while its pane still shows it, in a task it returns. SwiftUI dismisses the alert through its binding
-    /// right after the action: the question is answered by then, and the dismissal's `cancelClose` finds nothing. The
-    /// pane is `closing` before the question goes, so it stays protected until the end is done.
+    /// The card's "End Chat" (Return, its button): takes the question at once, then ends the session it asked about,
+    /// only while its pane still shows it, in a task it returns; a second answer finds no question. The pane is
+    /// `closing` before the question goes, so it stays protected until the end is done. The keyboard waits for the end
+    /// (a Return pressed again meanwhile reaches no chat, so none sends what its box holds), then goes back.
     @discardableResult
     func beginConfirmedClose() -> Task<Void, Never>? {
         guard let confirmation = closeConfirmation else { return nil }
         let slot = confirmation.slot
         let isFree = closing.insert(slot).inserted
-        closeConfirmation = nil
-        guard isFree else { return nil }
+        changingCard(holdingKeyboard: true) {
+            closeConfirmation = nil
+        }
+        guard isFree else {
+            giveCardKeyboardBackAfterEnd()
+            return nil
+        }
         let opening = openings
         return Task {
-            defer { closing.remove(slot) }
+            defer {
+                closing.remove(slot)
+                giveCardKeyboardBackAfterEnd()
+            }
             await end(confirmation.session, in: slot, opening: opening)
         }
     }
@@ -450,19 +479,107 @@ final class ControlRoomGridController {
         await beginConfirmedClose()?.value
     }
 
-    /// The alert's Cancel, or its dismissal: nothing changes.
+    /// The card's Cancel: nothing changes, and the keyboard goes back.
     func cancelClose() {
-        closeConfirmation = nil
+        guard closeConfirmation != nil else { return }
+        changingCard {
+            closeConfirmation = nil
+        }
     }
 
-    /// The failure's alert shows only while no question does: the window never has two alerts at once.
+    /// The failure's card shows only while no question does: the window never has two cards at once.
     var showsCloseFailure: Bool {
         closeFailed && closeConfirmation == nil
     }
 
-    /// The failure's OK, or its dismissal.
+    /// The failure's OK.
     func dismissCloseFailure() {
-        closeFailed = false
+        guard closeFailed else { return }
+        changingCard {
+            closeFailed = false
+        }
+    }
+
+    /// A close card shows: the question, or a failure. It holds the keyboard meanwhile, the window's keys are its own,
+    /// and no picker opens.
+    var showsCloseCard: Bool {
+        closeConfirmation != nil || closeFailed
+    }
+
+    /// The card's answer, from its keys, its buttons and a click on the dim: on the question End Chat or Cancel, on a
+    /// failure OK either way. Without a card it does nothing.
+    func answerCloseCard(_ answer: ControlRoomCloseCardAnswer) {
+        if closeConfirmation != nil {
+            switch answer {
+            case .confirm: beginConfirmedClose()
+            case .cancel: cancelClose()
+            }
+        } else if closeFailed {
+            dismissCloseFailure()
+        }
+    }
+
+    /// The card took the keyboard: its hold is kept until the card is done. A card shown again before its keyboard went
+    /// back (a failure right after End Chat) keeps the first hold, which knows what had the keyboard before either; a
+    /// hold that comes once no card shows gives the keyboard straight back.
+    func closeCardTookKeyboard(_ keyboard: ControlRoomPickerKeyboard) {
+        guard showsCloseCard else {
+            keyboard.giveBack()
+            return
+        }
+        if closeCardKeyboard == nil {
+            closeCardKeyboard = keyboard
+        }
+    }
+
+    /// Runs `change` to the question or the failure. A card that comes up takes the keyboard: the pane about to have it
+    /// (a focus request no pane acted on yet), else the one that has it, is noted, unless a pane is noted already (End
+    /// Chat's, whose end is not over), and an open picker closes, the keyboard it gives back noted too. One that goes
+    /// gives it back, unless `holdingKeyboard` (End Chat, until the end is over).
+    private func changingCard(holdingKeyboard: Bool = false, _ change: () -> Void) {
+        step {
+            let before = showsCloseCard
+            change()
+            if !before, showsCloseCard {
+                if keyboardBeforeCard == nil {
+                    keyboardBeforeCard = focusRequest ?? keyboardSlot
+                }
+                focusRequest = nil
+                keyboardSlot = nil
+                // Its `focus` of the pane it gives the keyboard back to finds the card showing, and notes the pane.
+                if pickerSlot != nil { finishPicker() }
+            } else if before, !showsCloseCard, !holdingKeyboard {
+                giveCardKeyboardBack()
+            }
+        }
+    }
+
+    /// The keyboard goes back from the card: to the pane that had it (unless the zoom now hides it), else to what the
+    /// card took it from (the list, the composer). Only while nothing took it since: no pane has it or is about to, and
+    /// no picker is open; otherwise the card only lets go.
+    private func giveCardKeyboardBack() {
+        let back = keyboardBeforeCard
+        let keyboard = closeCardKeyboard
+        keyboardBeforeCard = nil
+        closeCardKeyboard = nil
+        guard keyboardSlot == nil, focusRequest == nil, pickerSlot == nil else {
+            keyboard?.release()
+            return
+        }
+        if let back {
+            keyboard?.release()
+            if zoomedSlot == nil || zoomedSlot == back {
+                focus(back)
+            }
+        } else {
+            keyboard?.giveBack()
+        }
+    }
+
+    /// End Chat's end is over: the keyboard goes back, unless a card shows again (a failure, whose OK gives it back).
+    private func giveCardKeyboardBackAfterEnd() {
+        guard !showsCloseCard else { return }
+        giveCardKeyboardBack()
     }
 
     /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in, and
@@ -480,7 +597,9 @@ final class ControlRoomGridController {
         } else {
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) could not end its chat")
             if openings == opening {
-                closeFailed = true
+                changingCard {
+                    closeFailed = true
+                }
             }
             return
         }
@@ -491,12 +610,14 @@ final class ControlRoomGridController {
     }
 
     /// A pane its × closed: it empties, a pinned one staying pinned and left empty, the keyboard and a focus request on
-    /// it go (an empty pane takes neither, and either would keep the fill out of it), and the fill runs.
+    /// it go, and so does the card's keyboard to give back to it (an empty pane takes none, and each would keep the
+    /// fill out of it), and the fill runs.
     private func emptyClosedPane(_ slot: Int) {
         step {
             clear(slot)
             if keyboardSlot == slot { keyboardSlot = nil }
             if focusRequest == slot { focusRequest = nil }
+            if keyboardBeforeCard == slot { keyboardBeforeCard = nil }
             requestFill()
         }
     }
@@ -615,11 +736,11 @@ final class ControlRoomGridController {
     }
 
     /// The panes in use, which never give way to the fill and which Open never takes (part 2b spec §4, §6): the
-    /// keyboard's, the one the picker gives the keyboard back to, the one a focus request gives it to (`finishPicker`
-    /// asks for the pane back before its terminal takes the keyboard), the picker's own, the one the close alert asks
-    /// about, and those being closed.
+    /// keyboard's, the one the picker or the close card gives the keyboard back to, the one a focus request gives it to
+    /// (`finishPicker` asks for the pane back before its terminal takes the keyboard), the picker's own, the one the close
+    /// card asks about, and those being closed.
     private var protectedSlots: Set<Int> {
-        Set([keyboardSlot, keyboardBeforePicker, focusRequest, pickerSlot, closeConfirmation?.slot].compactMap { $0 })
+        Set([keyboardSlot, keyboardBeforePicker, keyboardBeforeCard, focusRequest, pickerSlot, closeConfirmation?.slot].compactMap { $0 })
             .union(closing)
     }
 
@@ -702,8 +823,8 @@ final class ControlRoomGridController {
     }
 }
 
-/// A pane's × waiting on the alert's answer: the pane, the session it showed when asked, and why it asks. "End Chat"
-/// ends that session only while the pane still shows it.
+/// A pane's × waiting on the close card's answer: the pane, the session it showed when asked, and why it asks. "End
+/// Chat" ends that session only while the pane still shows it.
 nonisolated struct ControlRoomCloseConfirmation: Equatable, Sendable {
     let slot: Int
     let session: String

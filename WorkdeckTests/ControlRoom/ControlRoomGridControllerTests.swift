@@ -1113,11 +1113,14 @@ struct ControlRoomGridControllerTests {
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
         controller.keyboardSlot = 0
         await controller.close(0, session: "s1")
+        // The card holds the keyboard while it shows, as the picker's field does.
+        #expect(controller.keyboardSlot == nil)
         controller.cancelClose()
         #expect(controller.closeConfirmation == nil)
         #expect(fixture.tmux.endRequests.isEmpty)
         #expect(controller.grid.session(in: 0) == "s1")
-        #expect(controller.keyboardSlot == 0)
+        // The pane that had it is asked to take it back.
+        #expect(controller.focusRequest == 0)
         // Nothing is left to confirm.
         await controller.confirmClose()
         #expect(fixture.tmux.endRequests.isEmpty)
@@ -1328,15 +1331,16 @@ struct ControlRoomGridControllerTests {
         // Asked, and tmux did not end it.
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.grid.session(in: 0) == "s1")
-        #expect(controller.keyboardSlot == 0)
         #expect(controller.closeConfirmation == nil)
         #expect(room.tmuxChats["s1"] != nil)
-        // The window says so, until its OK; meanwhile × does nothing.
+        // The window says so, until its OK; meanwhile × does nothing, and the card holds the keyboard.
         #expect(controller.closeFailed && controller.showsCloseFailure)
+        #expect(controller.keyboardSlot == nil)
         await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         controller.dismissCloseFailure()
         #expect(!controller.closeFailed && !controller.showsCloseFailure)
+        #expect(controller.focusRequest == 0)
         room.isOpen = false
     }
 
@@ -1477,8 +1481,11 @@ struct ControlRoomGridControllerTests {
         await controller.confirmClose()
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(controller.grid.session(in: 0) == "s1")
-        #expect(controller.keyboardSlot == 0)
         #expect(controller.closeFailed)
+        // The failure's card holds the keyboard; its OK gives it back to the pane.
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil)
+        controller.dismissCloseFailure()
+        #expect(controller.focusRequest == 0)
         room.isOpen = false
     }
 
@@ -1498,6 +1505,184 @@ struct ControlRoomGridControllerTests {
         #expect(fixture.tmux.endRequests == ["fresh"])
         #expect(fixture.tmux.names["new-chat"] == nil)
         #expect(controller.grid.session(in: slot) == nil)
+        room.isOpen = false
+    }
+
+    // MARK: The close card's keyboard (close dialog spec)
+
+    /// The card answers Return and End Chat, Esc, Cancel and a click on the dim; on the failure each is OK. Without a
+    /// card nothing happens.
+    @Test func theCardsAnswers() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        controller.answerCloseCard(.confirm)
+        controller.answerCloseCard(.cancel)
+        #expect(fixture.tmux.endRequests.isEmpty && !controller.showsCloseCard)
+        await controller.close(0, session: "s1")
+        #expect(controller.showsCloseCard)
+        controller.answerCloseCard(.cancel)
+        #expect(!controller.showsCloseCard && fixture.tmux.endRequests.isEmpty)
+        await controller.close(0, session: "s1")
+        fixture.tmux.endSucceeds = false
+        controller.answerCloseCard(.confirm)
+        // Answered at once: a second answer meanwhile ends nothing more.
+        controller.answerCloseCard(.confirm)
+        #expect(controller.closeConfirmation == nil)
+        for _ in 0..<10_000 where !controller.closeFailed {
+            await Task.yield()
+        }
+        #expect(fixture.tmux.endRequests == ["s1"])
+        #expect(controller.showsCloseCard && controller.showsCloseFailure)
+        controller.answerCloseCard(.cancel)
+        #expect(!controller.showsCloseCard)
+        room.isOpen = false
+    }
+
+    /// A card closes the picker (its keyboard goes back with the card's), and no picker opens while one shows.
+    @Test func theCardClosesThePickerAndNoneOpensUnderIt() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: terminal)
+        controller.keyboardSlot = 0
+        controller.openPicker(for: 1)
+        #expect(controller.pickerSlot == 1 && controller.keyboardSlot == nil)
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation?.slot == 0)
+        #expect(controller.pickerSlot == nil)
+        #expect(controller.focusRequest == nil, "the keyboard went to a pane under the card")
+        controller.openPicker(for: 1)
+        controller.togglePicker(for: 1)
+        #expect(controller.pickerSlot == nil)
+        controller.cancelClose()
+        #expect(controller.focusRequest == 0)
+        controller.openPicker(for: 1)
+        #expect(controller.pickerSlot == 1)
+        room.isOpen = false
+    }
+
+    /// A pane given the keyboard while the card shows (Open from the notch) takes it once the card is gone, not before.
+    @Test func aFocusWhileTheCardShowsWaitsForIt() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: terminal)
+        controller.keyboardSlot = 0
+        await controller.close(0, session: "s1")
+        controller.focus(1)
+        #expect(controller.focusRequest == nil)
+        controller.cancelClose()
+        #expect(controller.focusRequest == 1)
+        room.isOpen = false
+    }
+
+    /// After End Chat the keyboard waits for the end: then the pane that had it gets it back.
+    @Test func endChatGivesTheKeyboardBackOnceTheEndIsOver() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: terminal)
+        let ended = try #require(controller.grid.slot(of: "s1"))
+        let other = try #require(controller.grid.slot(of: "s2"))
+        controller.keyboardSlot = other
+        await controller.close(ended, session: "s1")
+        let gate = AsyncStream<Void>.makeStream()
+        fixture.tmux.endGate = { for await _ in gate.stream { break } }
+        let ending = try #require(controller.beginConfirmedClose())
+        #expect(!controller.showsCloseCard)
+        #expect(controller.focusRequest == nil && controller.keyboardSlot == nil)
+        fixture.tmux.endGate = nil
+        gate.continuation.yield()
+        await ending.value
+        #expect(controller.grid.session(in: ended) == nil)
+        #expect(controller.focusRequest == other)
+        room.isOpen = false
+    }
+
+    /// The pane End Chat ended had the keyboard: emptied, it gets none back.
+    @Test func endChatGivesNoKeyboardToThePaneItEmptied() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        controller.keyboardSlot = 0
+        await controller.close(0, session: "s1")
+        await controller.confirmClose()
+        #expect(fixture.tmux.endRequests == ["s1"])
+        #expect(controller.grid.session(in: 0) == nil)
+        #expect(controller.focusRequest == nil && controller.keyboardSlot == nil)
+        room.isOpen = false
+    }
+
+    /// End Chat whose end fails: the failure's card holds the keyboard, and its OK gives it back.
+    @Test func aFailedEndChatGivesTheKeyboardBackAtItsOK() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        controller.keyboardSlot = 0
+        await controller.close(0, session: "s1")
+        fixture.tmux.endSucceeds = false
+        await controller.confirmClose()
+        #expect(controller.showsCloseFailure)
+        #expect(controller.focusRequest == nil && controller.keyboardSlot == nil)
+        controller.dismissCloseFailure()
+        #expect(controller.focusRequest == 0)
+        room.isOpen = false
+    }
+
+    /// The pane the card gives the keyboard back to is kept from the fill while the card shows.
+    @Test func thePaneTheCardGivesTheKeyboardBackToIsKeptFromTheFill() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(
+            chats: ["s1": .working, "s2": .idle], grid: ControlRoomGrid(layout: .twoByOne), terminal: terminal
+        )
+        let idle = try #require(controller.grid.slot(of: "s2"))
+        let working = try #require(controller.grid.slot(of: "s1"))
+        controller.keyboardSlot = idle
+        await controller.close(working, session: "s1")
+        #expect(controller.keyboardSlot == nil)
+        // A chat off screen comes to wait for you: the idle automatic pane would give way to it.
+        fixture.lists.claude.append(session("w", status: .waiting))
+        fixture.tmux.names["w"] = "w"
+        await room.settle()
+        #expect(room.tmuxChats["w"] != nil)
+        #expect(controller.grid.session(in: idle) == "s2")
+        controller.cancelClose()
+        #expect(controller.focusRequest == idle)
+        room.isOpen = false
+    }
+
+    /// Closing the window drops the card's hold on the keyboard: nothing is given back to the next showing.
+    @Test func closingTheWindowDropsTheCardsKeyboard() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        controller.keyboardSlot = 0
+        await controller.close(0, session: "s1")
+        var released = 0
+        var givenBack = 0
+        controller.closeCardTookKeyboard(ControlRoomPickerKeyboard(release: { released += 1 }, giveBack: { givenBack += 1 }))
+        room.isOpen = false
+        #expect(!controller.showsCloseCard)
+        #expect(released == 1 && givenBack == 0)
+        room.isOpen = true
+        await room.settle()
+        #expect(controller.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    /// The card's hold on the keyboard: given back when the card goes and no pane had the keyboard, only released when
+    /// one did; a hold that comes after its card went gives the keyboard straight back.
+    @Test func theCardsHoldGivesTheKeyboardBackWhenNoPaneHadIt() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
+        var events: [String] = []
+        let hold = ControlRoomPickerKeyboard(release: { events.append("release") }, giveBack: { events.append("giveBack") })
+        await controller.close(0, session: "s1")
+        controller.closeCardTookKeyboard(hold)
+        controller.cancelClose()
+        #expect(events == ["giveBack"])
+        #expect(controller.focusRequest == nil)
+        events = []
+        controller.keyboardSlot = 0
+        await controller.close(0, session: "s1")
+        controller.closeCardTookKeyboard(hold)
+        controller.cancelClose()
+        #expect(events == ["release"])
+        #expect(controller.focusRequest == 0)
+        events = []
+        controller.closeCardTookKeyboard(hold)
+        #expect(events == ["giveBack"])
         room.isOpen = false
     }
 

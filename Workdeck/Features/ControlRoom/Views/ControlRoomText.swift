@@ -39,7 +39,8 @@ nonisolated enum ControlRoomText {
     static let terminals = "Terminals"
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
-    /// The × in a pane's header and the alert it may raise (pane close spec): the reason, then what ending does.
+    /// The × in a pane's header and the card it may raise (pane close spec, close dialog spec): the reason, then what
+    /// ending does, then the footnote.
     static let paneCloseHelp = "End this chat"
     static let paneCloseTitle = "End this chat?"
     static let paneCloseConfirm = "End Chat"
@@ -47,7 +48,10 @@ nonisolated enum ControlRoomText {
     /// When tmux did not end the chat (not when it was gone already).
     static let paneCloseFailed = "Workdeck could not end this chat."
     static let paneCloseFailedOK = "OK"
-    static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
+    /// The card's footnote, under the chat it ends (0H).
+    static let paneCloseFootnote = "You can continue the chat later from Chats."
+    /// The card's message under its title (0H): the reason's sentence and what ending does.
+    static func paneCloseCardMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         let lead = switch reason {
         case .working: "The agent is working."
         case .waitingForYou: "The chat is waiting for your answer."
@@ -55,7 +59,11 @@ nonisolated enum ControlRoomText {
         case .unreadable: "Workdeck could not read its screen."
         case .sharedTerminal: "Another program runs in its terminal too."
         }
-        return lead + " Ending it stops the agent and closes its terminal. You can continue the chat later from Chats."
+        return lead + " Ending it stops the agent and closes its terminal."
+    }
+    /// The whole message, the footnote included, as VoiceOver reads the card's.
+    static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
+        paneCloseCardMessage(reason) + " " + paneCloseFootnote
     }
     /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
     /// off, and the `@` picker's notes.

@@ -1628,83 +1628,321 @@ struct ControlRoomGridViewsTests {
         }
     }
 
-    @Test func clickingTheCloseButtonOfAWorkingChatShowsTheAlert() async throws {
-        let (fixture, room, grid) = await closable(status: .working)
-        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
-        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
+    /// Shows the window over `room` and `grid`, its panes running `client`, and runs `body` once pane 0's terminal is
+    /// there and tmux was read.
+    private func showClosable(
+        _ room: ControlRoomController, _ grid: ControlRoomGridController,
+        client: ControlRoomPaneTmux = ControlRoomGridViewsTests.sleepingClient, width: CGFloat = 1400,
+        _ body: (NSWindow, ControlRoomTerminal) async throws -> Void
+    ) async throws {
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, client)
+        try await Self.show(view, size: CGSize(width: width, height: 900)) { window in
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
             await room.settle()
             let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
-            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
-            await Self.expectSoon("the × did not ask about the working chat") { grid.closeConfirmation?.reason == .working }
+            try await body(window, review)
+        }
+    }
+
+    /// A click on the × of `terminal`'s pane, whose chat asks: the card shows.
+    private static func askToClose(_ terminal: ControlRoomTerminal, in window: NSWindow) async throws {
+        click(at: try #require(closePoint(over: terminal, in: window)), in: window)
+        await expectSoon("the × did not show the card") { closeCard(in: window) != nil }
+    }
+
+    private static func pressReturn(in window: NSWindow) {
+        press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+    }
+
+    private static func pressEscape(in window: NSWindow) {
+        press("\u{1b}", characters: "\u{1b}", modifiers: [], keyCode: UInt16(kVK_Escape), in: window)
+    }
+
+    /// The words the card draws for the grid's state now.
+    private static func cardWords(_ grid: ControlRoomGridController, _ room: ControlRoomController) -> ControlRoomCloseCard.Words? {
+        ControlRoomCloseCard.content(confirmation: grid.closeConfirmation, failed: grid.closeFailed, chats: room.tmuxChats)
+            .map { ControlRoomCloseCard.Words($0, now: room.now()) }
+    }
+
+    /// A working chat's × shows Control Room's own card (artboard 0H), never the system's alert: the question, the
+    /// reason, the footnote and the chat it ends, with Cancel and End Chat; 560 pt wide, 60 pt under the top of the grid
+    /// and the chat panel, centered over them. The offscreen hosting view's accessibility tree is empty: the card is
+    /// found by its hold on the keyboard, laid out as its background, and its words are those it draws for the grid's
+    /// state.
+    @Test func aCardShowsForAQuestionWithItsWordsAndChat() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid) { window, review in
+            await Self.expectSoon { room.tmuxChats["review"]?.title == "Review screen polish" }
+            #expect(Self.closeCard(in: window) == nil)
+            try await Self.askToClose(review, in: window)
+            #expect(grid.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "review", reason: .working))
+            #expect(window.attachedSheet == nil, "the window showed the system's alert")
             #expect(fixture.tmux.endRequests.isEmpty)
-            // The window's alert is a sheet of the window (an NSAlert's own window carries its title as its message text).
-            await Self.expectSoon("the window did not show the alert") { window.attachedSheet != nil }
-            let sheet = try #require(window.attachedSheet?.contentView)
-            let texts = Self.views(NSTextField.self, in: sheet).map(\.stringValue)
-            #expect(texts.contains(ControlRoomText.paneCloseTitle))
-            #expect(texts.contains(ControlRoomText.paneCloseMessage(.working)))
-            let buttons = Self.views(NSButton.self, in: sheet).map(\.title)
-            #expect(buttons.contains(ControlRoomText.paneCloseConfirm) && buttons.contains(ControlRoomText.paneCloseCancel))
+            let words = try #require(Self.cardWords(grid, room))
+            #expect(words.title == ControlRoomText.paneCloseTitle)
+            #expect(words.message == ControlRoomText.paneCloseCardMessage(.working))
+            #expect(words.footnote == ControlRoomText.paneCloseFootnote)
+            #expect(words.chat?.project == "Workdeck")
+            #expect(words.chat?.title == "Review screen polish")
+            #expect(words.confirm == ControlRoomText.paneCloseConfirm && words.cancel == ControlRoomText.paneCloseCancel)
+            // Over the grid and the chat panel: centered in them, 60 pt under their top.
+            let content = try #require(window.contentView)
+            let card = try #require(Self.closeCardFrame(in: window))
+            let area = try #require(Self.detailFrame(in: window))
+            #expect(abs(card.width - ControlRoomCloseCardMetrics.width) < 1, "the card is \(card.width) pt wide")
+            #expect(abs(card.midX - area.midX) < 1, "the card's middle \(card.midX) is not the area's \(area.midX)")
+            let fromTop = content.isFlipped ? card.minY - area.minY : area.maxY - card.maxY
+            #expect(abs(fromTop - ControlRoomCloseCardMetrics.top) < 1, "the card is \(fromTop) pt under the area's top")
+            #expect(card.minX > area.minX)
+            grid.cancelClose()
+            await Self.expectSoon("the card stayed after Cancel") { Self.closeCard(in: window) == nil }
+        }
+    }
+
+    /// Esc is Cancel: the chat stays in its pane. Return is End Chat: the chat ends and its pane empties.
+    @Test func returnEndsAndEscCancels() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid) { window, review in
+            try await Self.askToClose(review, in: window)
+            Self.pressEscape(in: window)
+            #expect(grid.closeConfirmation == nil)
+            await Self.expectSoon("Esc left the card") { Self.closeCard(in: window) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(fixture.tmux.endRequests.isEmpty)
+            #expect(grid.grid.session(in: 0) == "review")
+            #expect(Self.terminals(in: window).first === review)
+
+            try await Self.askToClose(review, in: window)
+            Self.pressReturn(in: window)
+            #expect(grid.closeConfirmation == nil)
+            await Self.expectSoon("Return did not end the chat") { fixture.tmux.endRequests == ["review"] }
+            await Self.expectSoon("Return left the card") { Self.closeCard(in: window) == nil }
+            await Self.expectSoon("the ended chat's pane did not empty") { grid.grid.session(in: 0) == nil }
+        }
+    }
+
+    /// While the card shows it has the keyboard: typing, the window's ⌥ shortcuts, ⌘0, ⌘V and ⌥Return reach no pane,
+    /// the composer or the grid; Esc gives the pane its keyboard back. Return, End Chat, reaches no pane either.
+    @Test func aCardKeepsEveryKeyFromThePanes() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid, client: Self.echoingClient) { window, review in
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            await Self.expectSoon("the echoing client did not start") { Self.screen(of: review).contains("ready") }
+            try await Self.askToClose(review, in: window)
+            await Self.expectSoon("the card did not take the keyboard") {
+                Self.closeCard(in: window).map { window.firstResponder === $0 } ?? false
+            }
+            #expect(grid.keyboardSlot == nil)
+            let listWidth = Self.sidebarWidth(in: window)
+            let composer = room.composer.text(in: .everyone)
+            Self.press("a", characters: "a", modifiers: [], keyCode: UInt16(kVK_ANSI_A), in: window)
+            Self.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+            Self.press("z", characters: "Ω", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            Self.press("n", characters: "", modifiers: .option, keyCode: UInt16(kVK_ANSI_N), in: window)
+            Self.press("я", characters: "я", modifiers: .option, keyCode: UInt16(kVK_ANSI_Z), in: window)
+            Self.press("x", characters: "≈", modifiers: .option, keyCode: UInt16(kVK_ANSI_X), in: window)
+            Self.press("0", characters: "0", modifiers: .command, keyCode: UInt16(kVK_ANSI_0), in: window)
+            Self.press("v", characters: "v", modifiers: .command, keyCode: UInt16(kVK_ANSI_V), in: window)
+            Self.press("\r", characters: "\r", modifiers: .option, keyCode: UInt16(kVK_Return), in: window)
+            Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), isARepeat: true, in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(grid.closeConfirmation?.slot == 0, "a key answered the card")
+            #expect(grid.zoomedSlot == nil && grid.focusRequest == nil && grid.pickerSlot == nil && grid.keyboardSlot == nil)
+            #expect(abs(Self.sidebarWidth(in: window) - listWidth) < 1, "⌘0 reached the window")
+            #expect(room.composer.text(in: .everyone) == composer)
+            #expect(fixture.tmux.endRequests.isEmpty)
+
+            Self.pressEscape(in: window)
+            #expect(grid.closeConfirmation == nil)
+            await Self.expectSoon("the pane did not get the keyboard back") { grid.keyboardSlot == 0 && window.firstResponder === review }
+
+            try await Self.askToClose(review, in: window)
+            Self.pressReturn(in: window)
+            await Self.expectSoon("Return did not end the chat") { fixture.tmux.endRequests == ["review"] }
+            await Self.expectSoon { grid.grid.session(in: 0) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(!Self.screen(of: review).contains("<"), "a key reached the pane while the card showed")
+        }
+    }
+
+    /// Return twice ends the chat once. Until tmux has ended it the keyboard waits: a Return meanwhile reaches no pane,
+    /// so it never sends what the chat's box holds.
+    @Test func returnTwiceEndsOnce() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid, client: Self.echoingClient) { window, review in
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            await Self.expectSoon("the echoing client did not start") { Self.screen(of: review).contains("ready") }
+            try await Self.askToClose(review, in: window)
+            // As a person answers it: once it shows, with the keyboard.
+            await Self.expectSoon("the card did not take the keyboard") {
+                Self.closeCard(in: window).map { window.firstResponder === $0 } ?? false
+            }
+            let gate = AsyncStream<Void>.makeStream()
+            fixture.tmux.endGate = { for await _ in gate.stream { break } }
+            Self.pressReturn(in: window)
+            Self.pressReturn(in: window)
+            await Self.expectSoon("Return did not end the chat") { fixture.tmux.endRequests == ["review"] }
+            await Self.expectSoon("the card stayed") { Self.closeCard(in: window) == nil }
+            Self.pressReturn(in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(grid.keyboardSlot == nil, "the keyboard went back before the end")
+            #expect(!Self.screen(of: review).contains("<"), "a Return reached the pane being ended")
+            fixture.tmux.endGate = nil
+            gate.continuation.yield()
+            await Self.expectSoon("the ended chat's pane did not empty") { grid.grid.session(in: 0) == nil }
+            #expect(fixture.tmux.endRequests == ["review"])
+            #expect(grid.keyboardSlot == nil && grid.focusRequest == nil)
+        }
+    }
+
+    /// A click on the dim, on the list, beside the card over a pane, or on the chat panel, is Cancel, and reaches
+    /// nothing under it.
+    @Test func aClickOnTheDimCancels() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid) { window, review in
+            let list = try #require(window.contentView.flatMap { Self.views(NSTableView.self, in: $0).first }, "no list")
+            let feed = try #require(Self.feedScrollView(in: window))
+            let content = try #require(window.contentView)
+            for target in [list, review, feed] as [NSView] {
+                try await Self.askToClose(review, in: window)
+                let card = try #require(Self.closeCardFrame(in: window))
+                let middle = target.convert(CGPoint(x: target.bounds.midX, y: target.bounds.midY), to: content)
+                try #require(!card.contains(middle), "the card covers the middle of \(target)")
+                #expect(!Self.reaches(target, in: window), "a click reaches \(target) under the dim")
+                Self.click(target, in: window)
+                await Self.expectSoon("a click on the dim over \(target) did not cancel") { grid.closeConfirmation == nil }
+                await Self.expectSoon { Self.closeCard(in: window) == nil }
+            }
+            #expect(fixture.tmux.endRequests.isEmpty)
+            #expect(grid.grid.session(in: 0) == "review")
+        }
+    }
+
+    /// The card's buttons: Cancel leaves the chat, End Chat ends it.
+    @Test func theCardsButtonsAnswerIt() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        let titles = [ControlRoomText.paneCloseConfirm, ControlRoomText.paneCloseCancel]
+        try await showClosable(room, grid) { window, review in
+            try await Self.askToClose(review, in: window)
+            Self.click(at: try #require(Self.closeCardButton(titles, index: 1, in: window)), in: window)
+            await Self.expectSoon("Cancel did not answer the card") { grid.closeConfirmation == nil }
+            await Self.expectSoon { Self.closeCard(in: window) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(fixture.tmux.endRequests.isEmpty)
+            #expect(grid.grid.session(in: 0) == "review")
+
+            try await Self.askToClose(review, in: window)
+            Self.click(at: try #require(Self.closeCardButton(titles, index: 0, in: window)), in: window)
+            await Self.expectSoon("End Chat did not end the chat") { fixture.tmux.endRequests == ["review"] }
+            await Self.expectSoon { Self.closeCard(in: window) == nil }
+            await Self.expectSoon { grid.grid.session(in: 0) == nil }
+        }
+    }
+
+    /// The card closes an open picker, and while it shows no picker opens. The picker's pane's lifted header keeps its
+    /// ×, which asks too. Cancel gives the keyboard back to the pane that had it before the picker.
+    @Test func theCardClosesThePicker() async throws {
+        let (_, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid) { window, review in
+            Self.click(review, in: window)
+            await Self.expectSoon { grid.keyboardSlot == 0 }
+            // The picker on pane 2; pane 1's × (under the dim, so here as its action) asks.
+            grid.openPicker(for: 1)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            await grid.close(0, session: "review")
+            #expect(grid.closeConfirmation?.slot == 0)
+            #expect(grid.pickerSlot == nil)
+            await Self.expectSoon("the card did not show") { Self.closeCard(in: window) != nil && Self.pickerField(in: window) == nil }
+            grid.openPicker(for: 1)
+            grid.togglePicker(for: 2)
+            grid.nextNeedingYou()
+            #expect(grid.pickerSlot == nil, "a picker opened under the card")
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(Self.pickerField(in: window) == nil)
+            Self.pressEscape(in: window)
+            await Self.expectSoon("the pane did not get the keyboard back") { grid.keyboardSlot == 0 && window.firstResponder === review }
+
+            // The picker on pane 1: its lifted header's × asks.
+            grid.openPicker(for: 0)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon("the lifted header's × did not ask") { grid.closeConfirmation?.slot == 0 }
+            #expect(grid.pickerSlot == nil)
+            await Self.expectSoon { Self.closeCard(in: window) != nil && Self.pickerField(in: window) == nil }
+            Self.pressEscape(in: window)
+            await Self.expectSoon("the pane did not get the keyboard back") { grid.keyboardSlot == 0 && window.firstResponder === review }
+        }
+    }
+
+    /// The list had the keyboard, or the composer: Esc gives it back to it.
+    @Test func theCardGivesTheKeyboardBackToTheListOrTheComposer() async throws {
+        let (fixture, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid) { window, _ in
+            let list = try #require(window.contentView.flatMap { Self.views(NSTableView.self, in: $0).first }, "no list")
+            let field = try #require(ControlRoomComposerViewTests.field(in: window))
+            for responder in [list, field] as [NSView] {
+                window.makeFirstResponder(responder)
+                try #require(window.firstResponder === responder)
+                await grid.close(0, session: "review")
+                await Self.expectSoon("the card did not take the keyboard from \(responder)") {
+                    Self.closeCard(in: window).map { window.firstResponder === $0 } ?? false
+                }
+                Self.press("a", characters: "a", modifiers: [], keyCode: UInt16(kVK_ANSI_A), in: window)
+                Self.pressEscape(in: window)
+                await Self.expectSoon("\(responder) did not get the keyboard back") { window.firstResponder === responder }
+                await Self.expectSoon { Self.closeCard(in: window) == nil }
+                #expect(grid.keyboardSlot == nil)
+            }
+            #expect(field.string.isEmpty && room.composer.text(in: .everyone).isEmpty)
+            #expect(fixture.tmux.endRequests.isEmpty)
+        }
+    }
+
+    /// The window is as narrow as it goes, with the chat panel: the card is never wider than the area it lies over
+    /// less 40 pt, and stays centered in it.
+    @Test func aNarrowAreaNarrowsTheCard() async throws {
+        let (_, room, grid) = await closable(status: .working)
+        try await showClosable(room, grid, width: ControlRoomWindow.minWidth) { window, review in
+            #expect(!grid.isChatPanelHidden)
+            try await Self.askToClose(review, in: window)
+            let card = try #require(Self.closeCardFrame(in: window))
+            let area = try #require(Self.detailFrame(in: window))
+            #expect(card.width <= area.width - 40 + 0.5, "the card is \(card.width) pt wide in \(area.width) pt")
+            #expect(abs(card.width - ControlRoomCloseCardMetrics.width(in: area.width)) < 1)
+            #expect(abs(card.midX - area.midX) < 1)
             grid.cancelClose()
         }
     }
 
-    /// The working chat's × raises the alert; `title` is the sheet's button pressed (`performClick`, as a click on it).
-    private func pressAlertButton(_ title: String, status: SessionStatus = .working) async throws {
-        let (fixture, room, grid) = await closable(status: status)
-        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
-        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
-            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
-            await room.settle()
-            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
-            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
-            await Self.expectSoon("the window did not show the alert") { window.attachedSheet != nil }
-            let sheet = try #require(window.attachedSheet?.contentView)
-            let button = try #require(Self.views(NSButton.self, in: sheet).first { $0.title == title })
-            button.performClick(nil)
-            // The question goes with the press, before the alert's binding is read again.
-            #expect(grid.closeConfirmation == nil)
-            await Self.expectSoon("the alert stayed after \(title)") { window.attachedSheet == nil }
-            if title == ControlRoomText.paneCloseConfirm {
-                await Self.expectSoon("End Chat did not end the chat") { fixture.tmux.endRequests == ["review"] }
-                await Self.expectSoon { grid.grid.session(in: 0) == nil }
-            } else {
-                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
-                #expect(fixture.tmux.endRequests.isEmpty)
-                #expect(grid.grid.session(in: 0) == "review")
-            }
-        }
-    }
-
-    @Test func theAlertsEndChatButtonEndsTheChat() async throws {
-        try await pressAlertButton(ControlRoomText.paneCloseConfirm)
-    }
-
-    @Test func theAlertsCancelButtonLeavesTheChat() async throws {
-        try await pressAlertButton(ControlRoomText.paneCloseCancel)
-    }
-
-    /// tmux could not end the idle chat its × ended at once: the window says so in an alert with OK, which leaves
-    /// with the press.
-    @Test func anEndThatFailedShowsAnAlert() async throws {
+    /// tmux could not end the idle chat its × ended at once: the card says so with OK alone, no chat and no footnote;
+    /// Return dismisses it, and so does its OK.
+    @Test func theFailureCardHasOneButton() async throws {
         let (fixture, room, grid) = await closable(status: .idle)
         fixture.tmux.endSucceeds = false
-        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Self.sleepingClient)
-        try await Self.show(view, size: CGSize(width: 1400, height: 900)) { window in
-            await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 1 }
-            await room.settle()
-            let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
+        try await showClosable(room, grid) { window, review in
             Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
             await Self.expectSoon("the end was not asked of tmux") { fixture.tmux.endRequests == ["review"] }
-            await Self.expectSoon("the window did not show the failure") { window.attachedSheet != nil }
-            let sheet = try #require(window.attachedSheet?.contentView)
-            #expect(Self.views(NSTextField.self, in: sheet).map(\.stringValue).contains(ControlRoomText.paneCloseFailed))
-            let ok = try #require(Self.views(NSButton.self, in: sheet).first { $0.title == ControlRoomText.paneCloseFailedOK })
-            #expect(grid.closeConfirmation == nil)
-            ok.performClick(nil)
+            await Self.expectSoon("the window did not show the failure") { Self.closeCard(in: window) != nil }
+            #expect(window.attachedSheet == nil, "the window showed the system's alert")
+            #expect(grid.closeConfirmation == nil && grid.showsCloseFailure)
+            let words = try #require(Self.cardWords(grid, room))
+            #expect(words == ControlRoomCloseCard.Words(.failed, now: room.now()))
+            #expect(words.title == ControlRoomText.paneCloseFailed && words.confirm == ControlRoomText.paneCloseFailedOK)
+            #expect(words.cancel == nil && words.chat == nil && words.footnote == nil)
+            Self.pressReturn(in: window)
             #expect(!grid.closeFailed)
-            await Self.expectSoon("the failure's alert stayed after OK") { window.attachedSheet == nil }
+            await Self.expectSoon("the failure stayed after Return") { Self.closeCard(in: window) == nil }
+            #expect(grid.grid.session(in: 0) == "review")
+
+            // Again, and its OK.
+            Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
+            await Self.expectSoon { fixture.tmux.endRequests.count == 2 }
+            await Self.expectSoon("the window did not show the failure") { Self.closeCard(in: window) != nil }
+            Self.click(at: try #require(Self.closeCardButton([ControlRoomText.paneCloseFailedOK], index: 0, in: window)), in: window)
+            await Self.expectSoon("OK did not dismiss the failure") { !grid.closeFailed }
+            await Self.expectSoon { Self.closeCard(in: window) == nil }
             #expect(grid.grid.session(in: 0) == "review")
         }
     }
@@ -1728,11 +1966,46 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon("the × did not empty the ended pane") { grid.grid.session(in: 0) == nil }
             #expect(fixture.tmux.endRequests.isEmpty)
             #expect(grid.closeConfirmation == nil)
-            #expect(window.attachedSheet == nil)
+            #expect(Self.closeCard(in: window) == nil && window.attachedSheet == nil)
         }
     }
 
     // MARK: Helpers
+
+    /// The close card while it shows, by its hold on the keyboard, laid out as its background: the accessibility tree
+    /// of an offscreen hosting view is empty.
+    static func closeCard(in window: NSWindow) -> ControlRoomCloseCardKeyboard.Holder? {
+        window.contentView.flatMap { views(ControlRoomCloseCardKeyboard.Holder.self, in: $0).first }
+    }
+
+    /// The close card's frame, in the content view's coordinates.
+    static func closeCardFrame(in window: NSWindow) -> CGRect? {
+        guard let content = window.contentView, let card = closeCard(in: window) else { return nil }
+        return card.convert(card.bounds, to: content)
+    }
+
+    /// The middle of the card's button `index` counted from its trailing end, `titles` in that order, as 0H lays them
+    /// out: 13 pt titles padded 6 × 14 in a 1 pt border, 8 pt apart, inside the card's 20 × 22 padding.
+    static func closeCardButton(_ titles: [String], index: Int, in window: NSWindow) -> CGPoint? {
+        guard let content = window.contentView, let card = closeCardFrame(in: window), titles.indices.contains(index) else { return nil }
+        let font = NSFont.systemFont(ofSize: 13)
+        let widths = titles.map { ceil(NSAttributedString(string: $0, attributes: [.font: font]).size().width) + 28 }
+        let trailing = card.maxX - 22 - widths[..<index].reduce(0, +) - 8 * CGFloat(index)
+        let fromBottom = 20 + (ceil(font.ascender - font.descender + font.leading) + 12) / 2
+        return CGPoint(x: trailing - widths[index] / 2, y: content.isFlipped ? card.maxY - fromBottom : card.minY + fromBottom)
+    }
+
+    /// Where the grid and the chat panel are, in the content view's coordinates: from the list's edge to the window's,
+    /// under the toolbar. The split view's second item reaches under the list's floating glass, so the list's edge is
+    /// read from the first.
+    static func detailFrame(in window: NSWindow) -> CGRect? {
+        guard let content = window.contentView, let split = views(NSSplitView.self, in: content).first,
+              split.arrangedSubviews.count > 1 else { return nil }
+        let list = split.arrangedSubviews[0].convert(split.arrangedSubviews[0].bounds, to: content)
+        let detail = split.arrangedSubviews[1].convert(split.arrangedSubviews[1].bounds, to: content)
+        let unobscured = content.convert(window.contentLayoutRect, from: nil)
+        return CGRect(x: list.maxX, y: detail.minY, width: detail.maxX - list.maxX, height: detail.height).intersection(unobscured)
+    }
 
     /// A point in the header of the pane `terminal` shows in, `fromTrailing` in from the end of the header's content, in
     /// the content view's coordinates: the header is above the terminal, past the body's padding.

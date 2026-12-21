@@ -1,0 +1,162 @@
+import AppKit
+import Carbon.HIToolbox
+import Testing
+@testable import Workdeck
+
+/// The card a pane's × asks with (close dialog spec, artboard 0H): its words, its width, its keys and its colors. The
+/// card in the window is tested in `ControlRoomGridViewsTests`.
+@MainActor
+struct ControlRoomCloseCardTests {
+    private func chat(title: String? = "Review screen", status: SessionStatus = .working, isBlank: Bool = false) -> ControlRoomTmuxChat {
+        let since = fixedNow.addingTimeInterval(-22 * 60)
+        return ControlRoomTmuxChat(
+            sessionName: "s1", chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil), title: title,
+            status: status, since: since, lastActivity: since, isBlank: isBlank
+        )
+    }
+
+    private let question = ControlRoomCloseConfirmation(slot: 1, session: "s1", reason: .working)
+
+    @Test func aQuestionsWordsNameItsChat() {
+        let words = ControlRoomCloseCard.Words(.confirm(question, chat: chat()), now: fixedNow)
+        #expect(words.title == "End this chat?")
+        #expect(words.message == "The agent is working. Ending it stops the agent and closes its terminal.")
+        // VoiceOver reads the message with the footnote, as the alert said it.
+        #expect(words.spokenMessage == ControlRoomText.paneCloseMessage(.working))
+        #expect(words.footnote == "You can continue the chat later from Chats.")
+        #expect(words.chat?.project == "Workdeck")
+        #expect(words.chat?.title == "Review screen")
+        #expect(words.chat?.state == "working 22 min")
+        #expect(words.chat?.stateTint == .blue)
+        #expect(words.confirm == "End Chat")
+        #expect(words.cancel == "Cancel")
+        #expect(words.isDestructive)
+    }
+
+    @Test func eachReasonHasItsMessage() {
+        for reason: ControlRoomPaneClose.Reason in [.working, .waitingForYou, .draft, .unreadable, .sharedTerminal] {
+            let asked = ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: reason)
+            let words = ControlRoomCloseCard.Words(.confirm(asked, chat: chat()), now: fixedNow)
+            #expect(words.message == ControlRoomText.paneCloseCardMessage(reason))
+            #expect(words.spokenMessage == ControlRoomText.paneCloseMessage(reason))
+        }
+    }
+
+    /// A chat without a title is "new chat", in its state's color; a chat tmux no longer lists has no box.
+    @Test func aChatWithoutATitleIsANewChatAndAnUnknownOneHasNoBox() {
+        let waiting = ControlRoomCloseCard.Words(.confirm(question, chat: chat(title: nil, status: .waiting)), now: fixedNow)
+        #expect(waiting.chat?.title == "new chat")
+        #expect(waiting.chat?.state == "needs you")
+        #expect(waiting.chat?.stateTint == .orange)
+        let blank = ControlRoomCloseCard.Words(.confirm(question, chat: chat(isBlank: true)), now: fixedNow)
+        #expect(blank.chat?.title == "new chat")
+        let unknown = ControlRoomCloseCard.Words(.confirm(question, chat: nil), now: fixedNow)
+        #expect(unknown.chat == nil)
+        #expect(unknown.message == ControlRoomText.paneCloseCardMessage(.working))
+        #expect(unknown.footnote == ControlRoomText.paneCloseFootnote)
+    }
+
+    @Test func theFailureHasOneButtonAndNoBox() {
+        let words = ControlRoomCloseCard.Words(.failed, now: fixedNow)
+        #expect(words.title == "Workdeck could not end this chat.")
+        #expect(words.message == nil && words.spokenMessage == nil)
+        #expect(words.chat == nil)
+        #expect(words.footnote == nil)
+        #expect(words.confirm == "OK")
+        #expect(words.cancel == nil)
+        #expect(!words.isDestructive)
+    }
+
+    /// What the window shows: the question first, then a failure; nothing without either.
+    @Test func theContentIsTheQuestionThenTheFailure() {
+        let chats = ["s1": chat()]
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: false, chats: chats) == nil)
+        #expect(ControlRoomCloseCard.content(confirmation: question, failed: false, chats: chats) == .confirm(question, chat: chat()))
+        #expect(ControlRoomCloseCard.content(confirmation: question, failed: true, chats: chats) == .confirm(question, chat: chat()))
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, chats: chats) == .failed)
+        let elsewhere = ControlRoomCloseConfirmation(slot: 0, session: "gone", reason: .unreadable)
+        #expect(ControlRoomCloseCard.content(confirmation: elsewhere, failed: false, chats: chats) == .confirm(elsewhere, chat: nil))
+    }
+
+    /// Titles are display-only: the words' description and mirror leave the chat's title out.
+    @Test func theWordsKeepTheTitleOutOfTheirDescription() {
+        let words = ControlRoomCloseCard.Words(.confirm(question, chat: chat(title: "Secret plan")), now: fixedNow)
+        #expect(words.chat?.title == "Secret plan")
+        #expect(!String(describing: words).contains("Secret"))
+        #expect(!String(reflecting: words).contains("Secret"))
+        #expect(!Mirror(reflecting: words).children.contains { "\($0.value)".contains("Secret") })
+        let content = ControlRoomCloseCard.Content.confirm(question, chat: chat(title: "Secret plan"))
+        #expect(!String(describing: content).contains("Secret"))
+        #expect(!String(reflecting: content).contains("Secret"))
+    }
+
+    /// 0H: 560 pt, never wider than the area it lies over less 40 pt.
+    @Test func theCardIs560WideAtMostTheAreaLess40() {
+        #expect(ControlRoomCloseCardMetrics.width(in: 1000) == 560)
+        #expect(ControlRoomCloseCardMetrics.width(in: 600) == 560)
+        #expect(ControlRoomCloseCardMetrics.width(in: 580) == 540)
+        #expect(ControlRoomCloseCardMetrics.width(in: 30) == 0)
+        #expect(ControlRoomCloseCardMetrics.top == 60)
+    }
+
+    /// Return (and the keypad's Enter) ends, Esc cancels, by key on every layout; held with ⌘, ⌥ or ⌃ neither, nor any
+    /// other key.
+    @Test func returnConfirmsAndEscCancels() {
+        func answer(_ code: Int, _ modifiers: NSEvent.ModifierFlags = []) -> ControlRoomCloseCardAnswer? {
+            ControlRoomCloseCardAnswer.matching(keyCode: UInt16(code), modifiers: modifiers)
+        }
+        #expect(answer(kVK_Return) == .confirm)
+        #expect(answer(kVK_ANSI_KeypadEnter, [.numericPad]) == .confirm)
+        #expect(answer(kVK_Return, [.capsLock]) == .confirm)
+        #expect(answer(kVK_Return, .shift) == .confirm)
+        #expect(answer(kVK_Escape) == .cancel)
+        #expect(answer(kVK_Return, .command) == nil)
+        #expect(answer(kVK_Return, .option) == nil)
+        #expect(answer(kVK_Escape, .control) == nil)
+        #expect(answer(kVK_ANSI_A) == nil)
+        #expect(answer(kVK_ANSI_Z, .option) == nil)
+        #expect(answer(kVK_Space) == nil)
+    }
+
+    /// 0H's colors on a dark window; the system's on a light one.
+    @Test func theCardsColorsAre0HsOnADarkWindowAndTheSystemsOnALightOne() throws {
+        let dark = try #require(NSAppearance(named: .darkAqua))
+        let light = try #require(NSAppearance(named: .aqua))
+        func resolved(_ color: NSColor, in appearance: NSAppearance) throws -> NSColor {
+            var result: NSColor?
+            appearance.performAsCurrentDrawingAppearance { result = color.usingColorSpace(.sRGB) }
+            return try #require(result)
+        }
+        func hex(_ color: NSColor, in appearance: NSAppearance) throws -> String {
+            let srgb = try resolved(color, in: appearance)
+            let parts = [srgb.redComponent, srgb.greenComponent, srgb.blueComponent].map { Int(($0 * 255).rounded()) }
+            return parts.map { String(format: "%02X", $0) }.joined()
+        }
+        typealias Metrics = ControlRoomCloseCardMetrics
+        #expect(try hex(Metrics.background, in: dark) == "1F2025")
+        #expect(try hex(Metrics.border, in: dark) == "48484E")
+        #expect(try hex(Metrics.tile, in: dark) == "3A1E1E")
+        #expect(try hex(Metrics.tileSymbol, in: dark) == "FF6961")
+        #expect(try hex(Metrics.message, in: dark) == "C7C7CC")
+        #expect(try hex(Metrics.box, in: dark) == "26272D")
+        #expect(try hex(Metrics.footnote, in: dark) == "98989D")
+        #expect(try hex(Metrics.destructive, in: dark) == "C9342C")
+        #expect(abs(try resolved(Metrics.cancelFill, in: dark).alphaComponent - 0.10) < 0.001)
+        #expect(abs(try resolved(Metrics.cancelBorder, in: dark).alphaComponent - 0.14) < 0.001)
+        for (color, system) in [
+            (Metrics.background, NSColor.windowBackgroundColor), (Metrics.border, .separatorColor),
+            (Metrics.message, .secondaryLabelColor), (Metrics.box, .quaternarySystemFill), (Metrics.destructive, .systemRed),
+            (Metrics.buttonText, .labelColor),
+        ] {
+            let drawn = try resolved(color, in: light)
+            let expected = try resolved(system, in: light)
+            #expect(abs(drawn.redComponent - expected.redComponent) < 0.002)
+            #expect(abs(drawn.greenComponent - expected.greenComponent) < 0.002)
+            #expect(abs(drawn.blueComponent - expected.blueComponent) < 0.002)
+            #expect(abs(drawn.alphaComponent - expected.alphaComponent) < 0.002)
+        }
+        #expect(Metrics.cornerRadius == 16)
+        #expect(Metrics.rowSpacing == 16)
+        #expect(Metrics.tileSize == 36)
+    }
+}
