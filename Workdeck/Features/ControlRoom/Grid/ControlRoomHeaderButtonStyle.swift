@@ -45,7 +45,8 @@ struct ControlRoomHeaderButtonStyle: ButtonStyle {
                     if let fill = ControlRoomHeaderButtonStyle.fill(
                         isHovered: isHovered, isPressed: configuration.isPressed, dark: scheme == .dark
                     ) {
-                        RoundedRectangle(cornerRadius: 5).fill(fill)
+                        // One size for all four buttons, centered behind the symbol: a background's frame moves no layout.
+                        RoundedRectangle(cornerRadius: 5).fill(fill).frame(width: 18, height: 18)
                     }
                 }
                 .onHover { isHovered = $0 }
