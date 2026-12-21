@@ -488,6 +488,41 @@ struct ControlRoomWriterTests {
         #expect(terminal.keyPresses == [["1"]])
     }
 
+    @Test func readComposerReadsTheBoxAndNeverWrites() async {
+        place("empty", pid: 21, screens: [Screens.empty])
+        place("draft", pid: 22, screens: [Screens.draft])
+        #expect(await writer.readComposer(sessionID: "empty") == .promptEmpty)
+        #expect(await writer.readComposer(sessionID: "draft") == .promptWithDraft)
+        #expect(await writer.readComposer(sessionID: "gone") == nil)
+        #expect(terminal.pastes.isEmpty)
+        #expect(terminal.keyPresses.isEmpty)
+    }
+
+    @Test func readComposerGivesNothingInCopyModeOrOutsideTmux() async {
+        place("copying", pid: 23, screens: [Screens.empty])
+        terminal.setMode(true, pane: "%23")
+        #expect(await writer.readComposer(sessionID: "copying") == nil)
+        place("unsure", pid: 24, screens: [Screens.empty])
+        terminal.setMode(nil, pane: "%24")
+        #expect(await writer.readComposer(sessionID: "unsure") == nil)
+        chats.byID["outside"] = WritableChat(agent: .claudeCode, pid: 25, isWaiting: false, isInTmux: false)
+        terminal.add(pid: 25, pane: "%25", screens: [Screens.empty])
+        #expect(await writer.readComposer(sessionID: "outside") == nil)
+        #expect(await makeWriter(terminal: nil).readComposer(sessionID: "outside") == nil)
+        #expect(terminal.calls(for: "%25").isEmpty)
+        #expect(terminal.pastes.isEmpty)
+        #expect(terminal.keyPresses.isEmpty)
+    }
+
+    @Test func readComposerNeedsTwoAgreeingCaptures() async {
+        place("changing", pid: 26, screens: [Screens.empty])
+        terminal.queue([Screens.empty, Screens.draft], pane: "%26")
+        #expect(await writer.readComposer(sessionID: "changing") == .unknown)
+        place("failing", pid: 27, screens: [Screens.empty])
+        terminal.queue([nil], pane: "%27")
+        #expect(await writer.readComposer(sessionID: "failing") == nil)
+    }
+
     @Test func readPermissionReadsTheWaitingCallsMenu() async {
         place("asking", pid: 93, waiting: true, screens: [Screens.bash])
 

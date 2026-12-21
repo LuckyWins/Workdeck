@@ -340,6 +340,17 @@ final class ControlRoomWriter {
         return menu
     }
 
+    /// The prompt screen a chat in Workdeck's tmux shows now (two captures that agree, `.unknown` when they differ);
+    /// `nil` on any doubt, a pane in copy mode included. Reads only, and not one at a time with the writes: a reading
+    /// during a paste sees a draft, which only makes closing ask.
+    func readComposer(sessionID: String) async -> ChatScreen? {
+        guard let chat = chat(sessionID), chat.isInTmux, let pid = chat.pid,
+              let terminal = terminal(), let pane = await terminal.pane(forProcess: pid),
+              await !sharesPane(pane, chat, terminal),
+              await terminal.isInMode(pane: pane) == .some(false) else { return nil }
+        return await steadyScreen(pane, agent: chat.agent, terminal)
+    }
+
     // MARK: Reading the screen
 
     /// Whether another live chat's process runs in `pane` too (`WritableChat.otherProcesses`: a nested agent, or the

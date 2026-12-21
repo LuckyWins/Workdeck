@@ -39,6 +39,20 @@ nonisolated enum ControlRoomText {
     static let terminals = "Terminals"
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
+    /// The × in a pane's header and the alert it may raise (pane close spec): the reason, then what ending does.
+    static let paneCloseHelp = "End this chat"
+    static let paneCloseTitle = "End this chat?"
+    static let paneCloseConfirm = "End Chat"
+    static let paneCloseCancel = "Cancel"
+    static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
+        let lead = switch reason {
+        case .working: "The agent is working."
+        case .waitingForYou: "The chat is waiting for your answer."
+        case .draft: "Text you typed in it has not been sent."
+        case .unreadable: "Workdeck could not read its screen."
+        }
+        return lead + " Ending it stops the agent and closes its terminal. You can continue the chat later from Chats."
+    }
     /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
     /// off, and the `@` picker's notes.
     static let composerChat = "Message this chat…"
