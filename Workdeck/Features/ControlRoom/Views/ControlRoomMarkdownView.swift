@@ -69,51 +69,70 @@ nonisolated enum ControlRoomMarkdownMetrics {
     }
 }
 
-/// Where a block sits in the bubble. A quote's bars come first, then the lists' indents: the blocks do not tell a list
-/// in a quote from a quote in a list.
+/// Where a block sits in the bubble: each list and quote that holds it, from the outermost in, takes its room at the
+/// left, a list its marker's column, a quote its bar and the space after it.
 nonisolated struct ControlRoomMarkdownPlacement: Equatable {
+    nonisolated struct Bar: Equatable {
+        /// Its left edge.
+        var x: CGFloat
+        /// The block above is in the quote too: the bar runs on through the space between.
+        var runsOn: Bool
+    }
+
     /// Above the block: 2 pt between list items, 8 pt between other blocks, none over the first.
     var spaceAbove: CGFloat = 0
-    /// The quotes the block above is in too: their bars run on through the space between.
-    var continuedQuotes = 0
-    /// Where the text starts after the quotes' bars; its marker ends right before it.
+    /// Where the block itself starts.
     var textIndent: CGFloat = 0
+    /// Where the innermost list's column ends: the marker's text or the bar of a quote in the item follows.
+    var markerEnd: CGFloat = 0
+    /// The marker is in a quote, not only the text after it.
+    var isMarkerQuoted = false
+    var bars: [Bar] = []
 
-    /// A list's column is as wide as its widest marker needs, so "10." or "1. ☐" keeps its text in line with its
-    /// siblings'; 18 pt for the others.
     static func placements(of blocks: [FeedMarkdownBlock]) -> [ControlRoomMarkdownPlacement] {
-        // The columns of all lists, and which of them each block is in, the outermost first: a list goes on for as long
-        // as blocks are at least as deep.
-        var columns: [CGFloat] = []
-        var open: [Int] = []
-        let lists = blocks.map { block in
-            open.removeLast(max(0, open.count - block.listDepth))
-            while open.count < block.listDepth {
-                open.append(columns.count)
-                columns.append(ControlRoomMarkdownMetrics.listIndent)
-            }
-            if let marker = block.listMarker, let list = open.last {
-                columns[list] = max(columns[list], width(of: marker))
-            }
-            return open
-        }
+        let columns = columns(of: blocks)
         return blocks.indices.map { index in
+            let block = blocks[index]
+            let above = index > 0 ? blocks[index - 1] : nil
             var placement = ControlRoomMarkdownPlacement()
-            placement.textIndent = lists[index].reduce(0) { $0 + columns[$1] }
-            if index > 0 {
-                let above = blocks[index - 1]
-                placement.spaceAbove = isNextItem(blocks[index], after: above)
+            if let above {
+                placement.spaceAbove = isNextItem(block, after: above)
                     ? ControlRoomMarkdownMetrics.itemSpacing : ControlRoomMarkdownMetrics.blockSpacing
-                placement.continuedQuotes = min(above.quoteDepth, blocks[index].quoteDepth)
+            }
+            for container in block.containers {
+                switch container {
+                case .list:
+                    placement.textIndent += columns[container] ?? ControlRoomMarkdownMetrics.listIndent
+                    placement.markerEnd = placement.textIndent
+                    placement.isMarkerQuoted = !placement.bars.isEmpty
+                case .quote:
+                    placement.bars.append(Bar(x: placement.textIndent, runsOn: above?.containers.contains(container) == true))
+                    placement.textIndent += ControlRoomMarkdownMetrics.quoteIndent
+                }
             }
             return placement
         }
     }
 
-    /// Whether `block` is a list item's text right under another's; a code block or a table keeps its room.
+    /// Each list's column: as wide as its widest marker needs, so "10." or "1. ☐" keeps its text in line with its
+    /// siblings', 18 pt for the others.
+    private static func columns(of blocks: [FeedMarkdownBlock]) -> [FeedMarkdownBlock.Container: CGFloat] {
+        var columns: [FeedMarkdownBlock.Container: CGFloat] = [:]
+        for block in blocks {
+            guard let marker = block.listMarker, let list = block.containers.last(where: \.isList) else { continue }
+            columns[list] = max(columns[list] ?? 0, width(of: marker))
+        }
+        return columns
+    }
+
+    /// Whether `block` starts a list item right under one of the same list, or a list right under its item's text; a list
+    /// after another, a code block or a table keeps its room.
     private static func isNextItem(_ block: FeedMarkdownBlock, after above: FeedMarkdownBlock) -> Bool {
-        guard block.listMarker != nil, above.listDepth > 0, block.quoteDepth == above.quoteDepth else { return false }
-        return !block.kind.isWide && !above.kind.isWide
+        guard block.listMarker != nil, !block.kind.isWide, !above.kind.isWide,
+              let list = block.containers.last(where: \.isList) else { return false }
+        if above.containers.contains(list) { return true }
+        return above.listDepth > 0 && block.containers.starts(with: above.containers)
+            && block.containers.dropFirst(above.containers.count).allSatisfy(\.isList)
     }
 
     /// A marker's column: the marker as drawn and the gap after it. A bullet, a box and a one-digit number fit in 18 pt.
@@ -232,7 +251,7 @@ struct ControlRoomMarkdownView: View {
     }
 }
 
-/// One block: the quotes' bars, the lists' indent with the marker at the text's first line, then the block itself.
+/// One block in its place: its quotes' bars, its item's marker at its first line, then the block itself.
 private struct ControlRoomMarkdownBlockView: View {
     let block: FeedMarkdownBlock
     let placement: ControlRoomMarkdownPlacement
@@ -240,40 +259,43 @@ private struct ControlRoomMarkdownBlockView: View {
     private typealias Metrics = ControlRoomMarkdownMetrics
 
     var body: some View {
-        indented
-            .foregroundStyle(block.quoteDepth > 0 ? .secondary : .primary)
-            .padding(.leading, CGFloat(block.quoteDepth) * Metrics.quoteIndent)
-            .overlay(alignment: .leading) {
-                if block.quoteDepth > 0 { quoteBars }
+        marked
+            .overlay(alignment: .topLeading) {
+                ZStack(alignment: .topLeading) {
+                    ForEach(placement.bars.indices, id: \.self) { index in
+                        let bar = placement.bars[index]
+                        Color(nsColor: Metrics.quoteBar)
+                            .frame(width: Metrics.quoteBarWidth)
+                            .padding(.leading, bar.x)
+                            .padding(.top, bar.runsOn ? -placement.spaceAbove : 0)
+                    }
+                }
             }
             .padding(.top, placement.spaceAbove)
     }
 
     @ViewBuilder
-    private var indented: some View {
+    private var marked: some View {
         if let marker = block.listMarker {
             HStack(alignment: .firstTextBaseline, spacing: 0) {
                 Text(verbatim: marker)
                     .font(.system(size: Metrics.textSize).monospacedDigit())
+                    .foregroundStyle(placement.isMarkerQuoted ? .secondary : .primary)
                     .fixedSize()
                     .padding(.trailing, Metrics.markerGap)
-                    .frame(width: placement.textIndent, alignment: .trailing)
-                content
+                    .frame(width: placement.markerEnd, alignment: .trailing)
+                quoted
+                    .padding(.leading, placement.textIndent - placement.markerEnd)
             }
         } else {
-            content
+            quoted
                 .padding(.leading, placement.textIndent)
         }
     }
 
-    private var quoteBars: some View {
-        HStack(spacing: Metrics.quoteBarGap) {
-            ForEach(0..<block.quoteDepth, id: \.self) { quote in
-                Color(nsColor: Metrics.quoteBar)
-                    .frame(width: Metrics.quoteBarWidth)
-                    .padding(.top, quote < placement.continuedQuotes ? -placement.spaceAbove : 0)
-            }
-        }
+    private var quoted: some View {
+        content
+            .foregroundStyle(placement.bars.isEmpty ? .primary : .secondary)
     }
 
     @ViewBuilder
@@ -285,6 +307,8 @@ private struct ControlRoomMarkdownBlockView: View {
                 .lineSpacing(isTitle ? 0 : ControlRoomWordsText.lineSpacing)
                 .lineHeight(isTitle ? .multiple(factor: Metrics.titleLineHeight) : nil)
                 .fixedSize(horizontal: false, vertical: true)
+                // Combined first: on selectable text itself the trait only changes how the role is described.
+                .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isHeader)
         case .paragraph:
             ControlRoomMarkdownText(text: block.text, look: .text)
@@ -340,6 +364,7 @@ private struct ControlRoomMarkdownCode: View {
                 .padding(.horizontal, Metrics.codeBlockPadding.width)
                 .padding(.vertical, Metrics.codeBlockPadding.height)
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
         .background(Color(nsColor: Metrics.codeFill))
         .clipShape(shape)
         .overlay {
@@ -348,8 +373,8 @@ private struct ControlRoomMarkdownCode: View {
     }
 }
 
-/// A table: each column as wide as its widest cell and aligned as the Markdown says, a line under every row but the
-/// last; its cells never wrap, and it scrolls sideways when wider than the bubble.
+/// A table: each column at least as wide as its widest cell and aligned as the Markdown says, a line under every row but
+/// the last. Its cells never wrap: narrower than the room it has, its columns share the rest; wider, it scrolls sideways.
 private struct ControlRoomMarkdownTableView: View {
     let table: FeedMarkdownTable
 
@@ -367,8 +392,13 @@ private struct ControlRoomMarkdownTableView: View {
                         line(Metrics.tableRowLine)
                     }
                 }
+                // As wide as the scroll view, across all columns: the grid shares among them what they leave.
+                Color.clear
+                    .containerRelativeFrame(.horizontal)
+                    .frame(height: 0)
             }
         }
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
     }
 
     private func row(_ cells: [AttributedString], look: ControlRoomMarkdownView.Look) -> some View {

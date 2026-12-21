@@ -1,8 +1,8 @@
 import Foundation
 
 /// An agent's words as blocks to draw in a feed bubble (feed markdown spec): Foundation's Markdown parser with full
-/// syntax reads them, and its block structure is laid flat, in reading order, each block with its list and quote
-/// nesting. The blocks are words, for display only: never stored or logged.
+/// syntax reads them, and its block structure is laid flat, in reading order, each block with the lists and
+/// quotes that hold it. The blocks are words, for display only: never stored or logged.
 nonisolated enum FeedMarkdown {
     /// A longer text is shown as plain text (`ControlRoomText.plain`) instead.
     static let characterLimit = 100_000
@@ -100,7 +100,7 @@ nonisolated enum FeedMarkdown {
 }
 
 /// One block of an agent's words (`FeedMarkdown.parse`). A list item's first block carries its marker, its later
-/// blocks only its depth. Display-only: the description and the mirror leave the text out.
+/// blocks only its containers. Display-only: the description and the mirror leave the text out.
 nonisolated struct FeedMarkdownBlock: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     nonisolated enum Kind: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
         case heading(level: Int)
@@ -122,17 +122,29 @@ nonisolated struct FeedMarkdownBlock: Equatable, Sendable, CustomStringConvertib
         var customMirror: Mirror { Mirror(self, children: []) }
     }
 
+    /// A list or a quote that holds the block. `id` is the same for all blocks of one and differs between two, also when
+    /// one follows the other.
+    nonisolated enum Container: Hashable, Sendable {
+        case list(id: Int)
+        case quote(id: Int)
+
+        var isList: Bool {
+            if case .list = self { true } else { false }
+        }
+    }
+
     var kind: Kind
     /// A heading's or a paragraph's text with its inline styles (`inlinePresentationIntent`; `.link` only for `http`
     /// and `https`, other links `FeedMarkdown.InertLinkAttribute`), a code block's code as plain text, empty for a
     /// table or a rule.
     var text = AttributedString()
-    /// How many lists hold the block, at most `FeedMarkdown.nestingLimit`; 0 outside lists.
-    var listDepth = 0
-    /// "•", "N." (the item's number) or ☐/☑ for a task: on the first block of a list item only.
+    /// The lists and quotes that hold the block, the outermost first; at most `FeedMarkdown.nestingLimit` of each.
+    var containers: [Container] = []
+    /// "•", "N." (the item's number) or ☐/☑ for a task: on the first block of an item of the innermost list only.
     var listMarker: String? = nil
-    /// How many quotes hold the block, at most `FeedMarkdown.nestingLimit`.
-    var quoteDepth = 0
+
+    var listDepth: Int { containers.count(where: \.isList) }
+    var quoteDepth: Int { containers.count - listDepth }
 
     var description: String {
         "FeedMarkdownBlock(\(kind), \(text.characters.count) characters, list \(listDepth), quote \(quoteDepth))"
@@ -161,7 +173,7 @@ private nonisolated struct BlockBuilder {
     private var blocks: [FeedMarkdownBlock] = []
     /// The list items whose marker is given: an item's first block carries it.
     private var markedItems: Set<Int> = []
-    /// The table being read, whose cells come one by one; `block` holds its place (depths, marker) until it is done.
+    /// The table being read, whose cells come one by one; `block` holds its place (containers, marker) until it is done.
     private var table: (identity: Int, block: FeedMarkdownBlock, table: FeedMarkdownTable)?
 
     mutating func add(_ text: AttributedString, components: [PresentationIntent.IntentType]) {
@@ -250,19 +262,21 @@ private nonisolated struct BlockBuilder {
         table = nil
     }
 
-    /// Sets the block's list and quote depth, and its list item's marker when it is the item's first block.
+    /// Sets the block's containers, and its list item's marker when it is the item's first block.
     private mutating func place(_ block: inout FeedMarkdownBlock, in components: [PresentationIntent.IntentType]) {
-        var listDepth = 0
-        var quoteDepth = 0
-        for component in components {
+        var lists = 0
+        var quotes = 0
+        for component in components.reversed() {
             switch component.kind {
-            case .listItem: listDepth += 1
-            case .blockQuote: quoteDepth += 1
+            case .orderedList, .unorderedList:
+                lists += 1
+                if lists <= FeedMarkdown.nestingLimit { block.containers.append(.list(id: component.identity)) }
+            case .blockQuote:
+                quotes += 1
+                if quotes <= FeedMarkdown.nestingLimit { block.containers.append(.quote(id: component.identity)) }
             default: break
             }
         }
-        block.listDepth = min(listDepth, FeedMarkdown.nestingLimit)
-        block.quoteDepth = min(quoteDepth, FeedMarkdown.nestingLimit)
         guard let itemIndex = components.firstIndex(where: { if case .listItem = $0.kind { true } else { false } }),
               case let .listItem(ordinal) = components[itemIndex].kind,
               markedItems.insert(components[itemIndex].identity).inserted else { return }

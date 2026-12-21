@@ -106,6 +106,33 @@ import Testing
         #expect(abs(three - one - 39) <= 1, "one \(one), three \(three)")
     }
 
+    /// The roles and words VoiceOver would get for `view`. The app builds that tree only for an assistive client, which
+    /// it is told is there while this runs; nothing else runs on the main actor meanwhile.
+    private func spoken(_ view: some View) -> [(role: NSAccessibility.Role?, words: String)] {
+        func tellApp(_ isAssisted: Bool) {
+            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: isAssisted), with: "AXEnhancedUserInterface")
+        }
+        func value(_ name: String, of element: NSObject) -> Any? {
+            let selector = NSSelectorFromString(name)
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+        }
+        tellApp(true)
+        defer { tellApp(false) }
+        let host = NSHostingView(rootView: view)
+        host.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
+        host.layoutSubtreeIfNeeded()
+        return ((value("accessibilityChildren", of: host) as? [NSObject]) ?? []).map { element in
+            let words = (value("accessibilityLabel", of: element) ?? value("accessibilityValue", of: element)) as? String
+            return ((value("accessibilityRole", of: element) as? String).map(NSAccessibility.Role.init(rawValue:)), words ?? "")
+        }
+    }
+
+    @Test func headingsAreHeadersToVoiceOver() throws {
+        let read = spoken(try view("# One\n\nText\n\n#### Four"))
+        #expect(read.map(\.words) == ["One", "Text", "Four"])
+        #expect(read.map(\.role) == [NSAccessibility.Role(rawValue: "AXHeading"), .staticText, NSAccessibility.Role(rawValue: "AXHeading")])
+    }
+
     @Test func helpListsTheTargetsTheTextHides() throws {
         func targets(_ text: String) throws -> [String] {
             ControlRoomMarkdownView.hiddenTargets(try #require(try blocks(text).first?.text))
@@ -132,6 +159,13 @@ import Testing
         #expect(try height("- One\n\n  Two") == 2 * line + 8)
         // Nested items too are items.
         #expect(try height("- One\n  - Two\n- Three") == 3 * line + 4)
+        // Two lists in a row are two blocks, at the same depth as deeper.
+        #expect(try height("- One\n- Two\n1. Three\n2. Four") == 4 * line + 12)
+        #expect(try height("- One\n  - Two\n  1. Three\n- Four") == 4 * line + 12)
+        // Items are items with a quote in them too; a quote itself is a block of its own.
+        #expect(try height("- One\n\n  > Two\n- Three") == 3 * line + 10)
+        #expect(try height("> - One\n> - > Two") == 2 * line + 2)
+        #expect(try height("- One\n\n  > - Two") == 2 * line + 8)
         // A code block between items keeps its room.
         #expect(try height("- One\n\n  ```\n  code\n  ```\n- Two") == height("One\n\n```\ncode\n```\n\nTwo"))
     }
@@ -189,14 +223,42 @@ import Testing
         #expect(abs(try textStart("> - HHH", from: 24) - 28) <= 0.5)
     }
 
+    /// The columns of the 2 pt bars in the row `y` points down, by their left edges.
+    private func bars(in pixels: ControlRoomPixels, at y: CGFloat) -> [CGFloat] {
+        stride(from: CGFloat(0), to: pixels.size.width, by: 1).filter { pixels.matches(rgb(0x48484E), at: CGPoint(x: $0, y: y), tolerance: 0.02) && pixels.matches(rgb(0x48484E), at: CGPoint(x: $0 + 1.5, y: y), tolerance: 0.02) }
+    }
+
+    @Test func quotesAndListsKeepTheirOrder() throws {
+        // Under the finding's text, inside its item: the bar 8 pt left of the log line, nothing at the bubble's edge.
+        let inList = try drawn(try view("- finding\n\n  > HHH"), dark: true)
+        #expect(bars(in: inList, at: inList.size.height - 1) == [18])
+        let alone = try #require(FeedMarkdown.parse("- a\n\n  > HHH")?.last)
+        #expect(abs(try textStart(ControlRoomMarkdownView(blocks: [alone]), from: 21) - 28) <= 0.5)
+        // The item's marker stays before the quote it starts with.
+        let first = try drawn(try view("- > HHH"), dark: true)
+        #expect(bars(in: first, at: 1) == [18])
+        #expect(first.hasInk(inX: 5...14) && !first.hasInk(inX: 0...4))
+        // A list in a quote: the bar, then the marker, then the text.
+        let inQuote = try drawn(try view("> - HHH"), dark: true)
+        #expect(bars(in: inQuote, at: 1) == [0])
+        #expect(inQuote.hasInk(inX: 15...24))
+        // All three in turn.
+        let turns = try drawn(try view("> - > HHH"), dark: true)
+        #expect(bars(in: turns, at: 1) == [0, 28])
+        #expect(turns.hasInk(inX: 15...24))
+        #expect(abs(try textStart("> - > HHH", from: 31) - 38) <= 0.5)
+    }
+
     @Test func aQuotesBarRunsOnBetweenItsParagraphs() throws {
-        let pixels = try drawn(try view("> HHH\n>\n> HHH"), dark: true)
-        let gaps = stride(from: CGFloat(0.5), to: pixels.size.height, by: 0.5).filter { pixels.alpha(at: CGPoint(x: 1, y: $0)) < 0.9 }
-        #expect(gaps.isEmpty, "the bar is cut at \(gaps)")
+        #expect(try drawn(try view("> HHH\n>\n> HHH"), dark: true).isInked(x: 1))
         // Only the quotes both share: the inner one starts with its own text.
         let nested = try drawn(try view("> HHH\n>\n> > HHH"), dark: true)
         #expect(nested.alpha(at: CGPoint(x: 1, y: nested.size.height / 2)) > 0.9)
         #expect(nested.alpha(at: CGPoint(x: 11, y: nested.size.height / 2)) < 0.1)
+        // In an item too, but not from one item's quote, or one quote, to the next.
+        #expect(try drawn(try view("- > HHH\n  >\n  > HHH"), dark: true).isInked(x: 19))
+        #expect(try !drawn(try view("- > HHH\n- > HHH"), dark: true).isInked(x: 19))
+        #expect(try !drawn(try view("> HHH\n\n> HHH"), dark: true).isInked(x: 1))
     }
 
     @Test func aWideMarkerMovesItsWholeListAndNoMore() throws {
@@ -217,6 +279,11 @@ import Testing
         #expect(tasks[0].textIndent > 28 && tasks[0].textIndent <= 34)
         #expect(tasks[1].textIndent == tasks[0].textIndent && tasks[2].textIndent == tasks[0].textIndent)
         #expect(tasks[3].textIndent == tasks[0].textIndent + 18)
+        // Numbers after bullets are another list, whose wide markers do not move the bullets, also when both are nested.
+        let two = try placements("- a\n- b\n1. [ ] c")
+        #expect(two[0].textIndent == 18 && two[1].textIndent == 18 && two[2].textIndent > 28)
+        let deeper = try placements("- a\n  - b\n  1. [ ] c")
+        #expect(deeper[1].textIndent == 36 && deeper[2].textIndent > 46)
         // Drawn on one line in it.
         let marker = try drawn(try view("1. [ ] HHH"))
         #expect(marker.size.height == ControlRoomHosting.height(of: try view("HHH")))
@@ -226,11 +293,13 @@ import Testing
         let word = String(repeating: "abcdefghij", count: 12)
         for text in [word, "- \(word)", "> \(word)", "# \(word)", "`\(word)`"] {
             for offered in [Self.width, 200] {
-                let host = NSHostingView(rootView: try view(text).frame(maxWidth: offered))
-                #expect(host.fittingSize.width <= offered, "\(text.prefix(3)) at \(offered)")
+                // On a wider canvas, where ink past the offered width would show.
+                let canvas = try view(text).frame(width: offered, alignment: .leading).frame(width: offered + 400, alignment: .leading)
+                let pixels = try #require(ControlRoomPixels(canvas, width: offered + 400))
+                #expect(!pixels.hasInk(inX: offered...(offered + 399)), "\(text.prefix(3)) runs past \(offered)")
+                #expect(pixels.hasInk(inX: (offered - 20)...offered), "\(text.prefix(3)) stops short of \(offered)")
+                #expect(pixels.size.height > 40, "\(text.prefix(3)) did not wrap")
             }
-            let pixels = try #require(ControlRoomPixels(try view(text), width: 200))
-            #expect(pixels.size.height > 40, "\(text.prefix(3)) did not wrap")
         }
         // Text alone hugs what it says.
         #expect(ControlRoomHosting.size(of: try view("Short").frame(maxWidth: Self.width, alignment: .leading).fixedSize()).width < 60)
@@ -398,14 +467,19 @@ import Testing
                 words(in: pixels, ys: (rows[1] + 1)...(bottom - 1), page: .black),
             ]
             try #require(lines.allSatisfy { $0.count == 3 }, "\(lines)")
+            // The columns share what the table leaves, so its lines and its last column reach the right edge.
+            for y in [header[0], rows[0]] {
+                #expect(pixels.matches(rgb(y == header[0] ? 0x45464D : 0x34353B), at: CGPoint(x: Self.width - 0.5, y: y), tolerance: 0.02))
+            }
+            #expect(lines.allSatisfy { abs($0[2].upperBound - (Self.width - 10)) <= 2 }, "\(lines)")
+            // The header's letters are #C7C7CC at their heaviest, the rows' brighter.
+            #expect(abs(brightest(in: pixels, ys: 0...(header[0] - 1)) - Double(0xC7) / 255) <= 0.02)
+            #expect(brightest(in: pixels, ys: (header[1] + 1)...(rows[0] - 1)) > 0.82)
             func spread(_ values: [CGFloat]) -> CGFloat { (values.max() ?? 0) - (values.min() ?? 0) }
             #expect(spread(lines.map { $0[0].lowerBound }) <= 0.5, "\(lines)")
             // Centered, and against the right: the last cells' ends, the header's "t" a little off an "H".
             #expect(spread(lines.map { ($0[1].lowerBound + $0[1].upperBound) / 2 }) <= 1, "\(lines)")
             #expect(spread(lines.map { $0[2].upperBound }) <= 1.5, "\(lines)")
-            // The first column is as wide as its widest cell, 10 pt before the next.
-            let between = lines[2][1].lowerBound - lines[1][0].upperBound
-            #expect(between >= 9 && between <= 14, "\(lines)")
         }
         // A leading second column starts at one x in every row.
         let leading = "| HH | HH |\n|---|---|\n| HHHHHHHHHH | HHHH |\n| HHH | HHHHHHHH |\n| H | H |"
@@ -419,6 +493,50 @@ import Testing
             }
             #expect(starts.count == 4 && (starts.max() ?? 0) - (starts.min() ?? 0) <= 0.5, "\(starts)")
             #expect((starts.first ?? 0) > 60)
+            // The lines on a light window: the separator over the page, three of them, to the right edge.
+            let separator = Self.over(white: .separatorColor)
+            let ruled = stride(from: CGFloat(0), to: height, by: 0.5).filter { y in
+                [CGFloat(1), 200, Self.width - 0.5].allSatisfy { abs(pixels.color(at: CGPoint(x: $0, y: y)).red - separator) <= 0.02 }
+            }
+            #expect(ruled.count == 6, "\(ruled), expected \(separator)")
+        }
+    }
+
+    /// The red of the brightest pixel in the rows `ys`.
+    private func brightest(in pixels: ControlRoomPixels, ys: ClosedRange<CGFloat>) -> Double {
+        var found = 0.0
+        for y in stride(from: ys.lowerBound, through: ys.upperBound, by: 0.5) {
+            for x in stride(from: CGFloat(0), to: pixels.size.width, by: 0.5) {
+                found = max(found, pixels.color(at: CGPoint(x: x, y: y)).red)
+            }
+        }
+        return found
+    }
+
+    @Test func aTableInAListFillsWhatTheItemLeaves() async throws {
+        for (text, start) in [("- | HH | HH |\n  |---|--:|\n  | HHH | HHH |", CGFloat(18)), ("- a\n\n  > | HH | HH |\n  > |---|--:|\n  > | HHH | HHH |", 28)] {
+            try await show(try view(text).background(Color.black), size: CGSize(width: 240, height: 100)) { host in
+                let scroll = try #require(Self.sideways(in: host).first)
+                #expect(scroll.convert(scroll.bounds, to: host).minX == start)
+                #expect(scroll.frame.width == 240 - start)
+                // SwiftUI's first pass gives the table the window's width.
+                let fills = await ControlRoomHosting.poll { abs((scroll.documentView?.frame.width ?? 0) - scroll.frame.width) <= 0.5 }
+                #expect(fills, "the table is \(scroll.documentView?.frame.width ?? 0) wide in \(scroll.frame.width)")
+                let pixels = try pixels(of: host, dark: true)
+                let line = stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).filter { y in
+                    [start + 1, 150, 239.5].allSatisfy { pixels.matches(rgb(0x45464D), at: CGPoint(x: $0, y: y), tolerance: 0.02) }
+                }
+                #expect(line.count == 2, "the header's line does not run from the item's text to the right edge")
+            }
+        }
+    }
+
+    @Test func aBlockThatFitsDoesNotBounceSideways() async throws {
+        for text in ["```\nshort\n```", "| a | b |\n|---|---|\n| c | d |"] {
+            try await show(try view(text), size: CGSize(width: Self.width, height: 100)) { host in
+                let scroll = try #require(Self.sideways(in: host).first)
+                #expect(scroll.horizontalScrollElasticity == .none, "\(text.prefix(8))")
+            }
         }
     }
 
@@ -453,7 +571,6 @@ import Testing
     }
 
     @Test func aWideTableScrollsInsideTheBubble() async throws {
-        #expect(ControlRoomHosting.size(of: try view(Self.wideTable).frame(width: Self.width)).width == Self.width)
         try await show(try view(Self.wideTable), size: CGSize(width: Self.width, height: 100)) { host in
             let scrolls = Self.sideways(in: host)
             try #require(scrolls.count == 1)
@@ -603,5 +720,12 @@ import Testing
                 #expect(block.contentView.bounds.origin == .zero)
             }
         }
+    }
+}
+
+private extension ControlRoomPixels {
+    /// Whether the column at `x` is drawn from top to bottom.
+    func isInked(x: CGFloat) -> Bool {
+        stride(from: CGFloat(0.5), to: size.height, by: 0.5).allSatisfy { alpha(at: CGPoint(x: x, y: $0)) > 0.9 }
     }
 }

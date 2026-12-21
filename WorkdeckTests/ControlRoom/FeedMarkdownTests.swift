@@ -143,6 +143,38 @@ import Foundation
         #expect(try blocks(deepList).map(\.listDepth) == [1, 2, 3, 4, 5, 6, 6, 6])
     }
 
+    /// The containers of each block, outermost first: "q" a quote, "l" a list.
+    private func containers(_ text: String) throws -> [String] {
+        try blocks(text).map { block in
+            block.containers.map { container in
+                switch container {
+                case .quote: "q"
+                case .list: "l"
+                }
+            }.joined()
+        }
+    }
+
+    @Test func containersKeepTheirOrder() throws {
+        #expect(try containers("- finding\n\n  > log line") == ["l", "lq"])
+        #expect(try containers("> - item") == ["ql"])
+        #expect(try containers("> - > x") == ["qlq"])
+        #expect(try containers("- a\n  > - b\n\nText") == ["l", "lql", ""])
+        #expect(try containers("- a\n\n  > | b |\n  > |---|\n  > | c |") == ["l", "lq"])
+        // The outer six of each stay.
+        #expect(try containers("> > > > > > > - x") == ["qqqqqql"])
+        // The depths follow from them.
+        let both = try #require(try blocks("> - > x").first)
+        #expect(both.listDepth == 1 && both.quoteDepth == 2 && both.listMarker == "•")
+    }
+
+    @Test func containersTellListsAndQuotesApart() throws {
+        let lists = try blocks("- a\n- b\n1. c\n2. d").map(\.containers)
+        #expect(lists[0] == lists[1] && lists[2] == lists[3] && lists[1] != lists[2])
+        let quotes = try blocks("> a\n>\n> b\n\n> c").map(\.containers)
+        #expect(quotes[0] == quotes[1] && quotes[1] != quotes[2])
+    }
+
     @Test func codeBlocks() throws {
         let fenced = try blocks("```swift\nlet a = 1\n\nlet b = 2\n```")
         #expect(fenced.map(\.kind) == [.code])
