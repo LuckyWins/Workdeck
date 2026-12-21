@@ -965,6 +965,19 @@ final class ControlRoomController {
         return true
     }
 
+    /// Whether ending the tmux session `name` would end more than its chat (pane close spec): tmux's last listing has
+    /// another pane in it (a split window, another window), or another live chat of either agent runs there (a nested
+    /// agent, Codex's app-server running several). `nil` when the listing has no pane in it, so it cannot tell.
+    func tmuxSessionIsShared(_ name: String) -> Bool? {
+        let chats = (claudeSessions() + codexSessions()).count { tmux.sessionName(for: $0) == name }
+        if chats > 1 { return true }
+        switch tmux.paneCount(inSession: name) {
+        case 0: return nil
+        case 1: return false
+        default: return true
+        }
+    }
+
     /// After tmux refused to end the session `name`: reads tmux again, and `true` only when that listing succeeded
     /// and no longer has the session, which is then gone already (pane close spec). A listing that failed, one that
     /// still has it, or a window that closed meanwhile says nothing is gone.

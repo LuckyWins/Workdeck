@@ -374,9 +374,9 @@ final class ControlRoomGridController {
 
     // MARK: Closing a pane (pane close spec)
 
-    /// A pane's ×: a chat idle with an empty prompt box ends at once, any other asks first (`closeConfirmation`); a
-    /// pane whose chat ended is only emptied, with no tmux call. The screen is read only for an idle chat, and only to
-    /// see what its box holds. `shown` is the session the pane showed when × was clicked: a pane that shows another
+    /// A pane's ×: a chat idle with an empty prompt box, alone in its tmux session, ends at once, any other asks first
+    /// (`closeConfirmation`); a pane whose chat ended is only emptied, with no tmux call. The screen is read only for an
+    /// idle chat alone in its session, and only to see what its box holds. `shown` is the session the pane showed when × was clicked: a pane that shows another
     /// one by the time this runs is left alone. Nothing happens while the pane is being closed or a question waits: a
     /// question is never swapped for another under the user.
     func close(_ slot: Int, session shown: String) async {
@@ -390,18 +390,21 @@ final class ControlRoomGridController {
         defer { closing.remove(slot) }
         let opening = openings
         var chat = controlRoom.tmuxChats[session]
+        // `kill-session` ends every pane and chat of the session, not only the one the pane is about.
+        var shared = controlRoom.tmuxSessionIsShared(session)
         var screen: ChatScreen?
-        if let read = chat, read.status == .idle {
+        if let read = chat, read.status == .idle, shared == false {
             screen = await controlRoom.writer.readComposer(sessionID: read.chat.sessionID)
             guard openings == opening, shownSession(in: slot) == session else { return }
-            // The chat may have moved on while its screen was read: its state now counts, and the screen only while it
-            // is still the session's chat.
+            // The chat may have moved on while its screen was read: its state and its session's now count, and the
+            // screen only while it is still the session's chat.
             chat = controlRoom.tmuxChats[session]
+            shared = controlRoom.tmuxSessionIsShared(session)
             if chat?.chat.sessionID != read.chat.sessionID {
                 screen = nil
             }
         }
-        switch ControlRoomPaneClose.decide(status: chat?.status, screen: screen) {
+        switch ControlRoomPaneClose.decide(status: chat?.status, shared: shared, screen: screen) {
         case .now:
             await end(session, in: slot, opening: opening)
         case let .ask(reason):

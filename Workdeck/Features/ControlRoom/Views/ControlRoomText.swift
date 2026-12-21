@@ -50,6 +50,7 @@ nonisolated enum ControlRoomText {
         case .waitingForYou: "The chat is waiting for your answer."
         case .draft: "Text you typed in it has not been sent."
         case .unreadable: "Workdeck could not read its screen."
+        case .sharedTerminal: "Another program runs in its terminal too."
         }
         return lead + " Ending it stops the agent and closes its terminal. You can continue the chat later from Chats."
     }

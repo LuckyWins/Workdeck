@@ -1028,6 +1028,37 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// `kill-session` ends every pane of the session: an idle chat with an empty box in a split window asks, and its
+    /// screen is not read; End Chat then ends the session.
+    @Test func aChatWhoseTerminalIsSplitAsks() async {
+        let terminal = FakeChatTerminal()
+        fixture.tmux.morePanes = ["s1": 1]
+        let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .sharedTerminal))
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(!terminal.calls.contains(.capture("%101")))
+        await controller.confirmClose()
+        #expect(fixture.tmux.endRequests == ["s1"])
+        #expect(controller.grid.session(in: 0) == nil)
+        room.isOpen = false
+    }
+
+    /// Another live chat in the chat's session (a nested `claude -p`, Codex's app-server running several) asks too.
+    @Test func aChatSharingItsSessionWithAnotherAsks() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
+        fixture.lists.claude.append(session("nested", minutesAgo: 1))
+        fixture.tmux.names["nested"] = "s1"
+        await room.settle()
+        #expect(room.tmuxChats["s1"]?.chat.sessionID == "s1")
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .sharedTerminal))
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(!terminal.calls.contains(.capture("%101")))
+        room.isOpen = false
+    }
+
     @Test func cancelLeavesEverything() async {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working], terminal: terminal)
@@ -1246,14 +1277,32 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
         let (closing, gate) = try await closeHeldAtTheScreenRead(0, of: controller, terminal: terminal, pane: "%101")
-        // `/clear` in the same tmux session: a newer chat runs there now, and the box read was the older one's.
-        fixture.lists.claude.append(session("s1-new", minutesAgo: -1))
+        // `/clear` in the same tmux session: a newer chat runs there now, and the box read was the older one's. The
+        // store keeps one chat per Claude Code process: the newer replaces the older.
+        var cleared = session("s1-new", minutesAgo: -1)
+        cleared.pid = 101
+        fixture.lists.claude = [cleared]
         fixture.tmux.names["s1-new"] = "s1"
         await room.settle()
         #expect(room.tmuxChats["s1"]?.chat.sessionID == "s1-new")
         gate.yield()
         await closing.value
         #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .unreadable))
+        #expect(fixture.tmux.endRequests.isEmpty)
+        room.isOpen = false
+    }
+
+    /// A chat that started in the session while its screen was read (a nested agent) is looked at too: it asks.
+    @Test func aChatThatJoinsTheSessionWhileItsScreenIsReadAsks() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
+        let (closing, gate) = try await closeHeldAtTheScreenRead(0, of: controller, terminal: terminal, pane: "%101")
+        fixture.lists.claude.append(session("nested", minutesAgo: 1))
+        fixture.tmux.names["nested"] = "s1"
+        await room.settle()
+        gate.yield()
+        await closing.value
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .sharedTerminal))
         #expect(fixture.tmux.endRequests.isEmpty)
         room.isOpen = false
     }

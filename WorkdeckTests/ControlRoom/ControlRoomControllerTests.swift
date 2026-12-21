@@ -1253,6 +1253,29 @@ struct ControlRoomControllerTests {
         #expect(controller.tmuxChats["s1"]?.lastActivity == fixedNow.addingTimeInterval(20))
     }
 
+    /// What ending a tmux session would end besides its chat (pane close spec): another pane (a split window) or
+    /// another live chat of either agent there (a nested agent, Codex's app-server running several) makes it shared; a
+    /// session the last listing has no pane of cannot be told.
+    @Test func aTmuxSessionIsSharedWithAnotherPaneOrChat() async {
+        lists.claude = [session("a"), session("b"), session("c"), session("d")]
+        lists.codex = [session("x", agent: .codex), session("y", agent: .codex)]
+        tmux.names = ["a": "s1", "b": "s2", "c": "s2", "x": "s3", "y": "s3", "d": "s4"]
+        tmux.morePanes = ["s4": 1]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.tmuxSessionIsShared("s1") == false)
+        #expect(controller.tmuxSessionIsShared("s2") == true)
+        #expect(controller.tmuxSessionIsShared("s3") == true)
+        #expect(controller.tmuxSessionIsShared("s4") == true)
+        #expect(controller.tmuxSessionIsShared("gone") == nil)
+        // A chat whose session is not listed (started since the last listing) cannot be told alone either.
+        lists.claude.append(session("e"))
+        tmux.names["e"] = "s5"
+        #expect(controller.tmuxSessionIsShared("s5") == nil)
+    }
+
     // MARK: Writing
 
     @Test func writableChatsFollowTheStoresAndTmux() {

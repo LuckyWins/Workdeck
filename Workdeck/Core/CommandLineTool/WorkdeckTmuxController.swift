@@ -17,6 +17,8 @@ protocol WorkdeckTmuxing: AnyObject {
     func sessionName(for session: ClaudeSession) -> String?
     /// Whether the panes `refresh()` listed last have one in the session `name`.
     func isListed(_ name: String) -> Bool
+    /// How many of the panes `refresh()` listed last are in the session `name` (every window's); 0 when none is.
+    func paneCount(inSession name: String) -> Int
     /// Brings forward a Terminal or iTerm2 tab attached to the session, else opens a Terminal window attaching to it.
     /// `false` when the session has ended or Terminal could not be opened.
     func attach(name: String) async -> Bool
@@ -119,6 +121,10 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
 
     func isListed(_ name: String) -> Bool {
         panes.contains { $0.name == name }
+    }
+
+    func paneCount(inSession name: String) -> Int {
+        panes.count { $0.name == name }
     }
 
     func attach(name: String) async -> Bool {

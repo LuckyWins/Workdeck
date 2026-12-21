@@ -373,6 +373,23 @@ final class WorkdeckTmuxControllerTests {
         #expect(!workdeckTmux.isListed("abc") && workdeckTmux.isListed("def"))
     }
 
+    /// `kill-session` ends every pane of a session: the panes of a split window or another window are counted from the
+    /// newest listing, and an ended session has none.
+    @Test func paneCountCountsTheListedPanesOfASession() async {
+        serverRuns(["abc", "def"])
+        tmux.panePIDs = ["abc": 100, "def": 200]
+        tmux.morePanes = ["abc": [101, 102]]
+        let workdeckTmux = controller()
+        #expect(workdeckTmux.paneCount(inSession: "abc") == 0)
+        await workdeckTmux.refresh()
+        #expect(workdeckTmux.paneCount(inSession: "abc") == 3)
+        #expect(workdeckTmux.paneCount(inSession: "def") == 1)
+        #expect(workdeckTmux.paneCount(inSession: "ghi") == 0)
+        #expect(await workdeckTmux.endSession(name: "abc"))
+        #expect(workdeckTmux.paneCount(inSession: "abc") == 0)
+        #expect(workdeckTmux.paneCount(inSession: "def") == 1)
+    }
+
     @Test func endSessionNeedsASafeNameAndAServer() async {
         let workdeckTmux = controller()
         // No server: nothing to end.

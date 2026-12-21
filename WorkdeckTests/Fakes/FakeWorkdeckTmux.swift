@@ -31,6 +31,10 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     /// The sessions the last `refresh()` that succeeded listed: `names` then. What `isListed` answers from, as the real
     /// list is the last listing's.
     private(set) var listed: Set<String> = []
+    /// The panes a session has besides its chat's (a split window, another window), by name; a listed session has one
+    /// pane plus these. The next `refresh()` that succeeds lists them, as it does `names`.
+    var morePanes: [String: Int] = [:]
+    private var listedMorePanes: [String: Int] = [:]
 
     @discardableResult
     func refresh() async -> Bool {
@@ -38,6 +42,7 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         await refreshGate?()
         if refreshSucceeds {
             listed = Set(names.values)
+            listedMorePanes = morePanes
         }
         return refreshSucceeds
     }
@@ -74,6 +79,10 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
 
     func isListed(_ name: String) -> Bool {
         listed.contains(name)
+    }
+
+    func paneCount(inSession name: String) -> Int {
+        listed.contains(name) ? 1 + (listedMorePanes[name] ?? 0) : 0
     }
 
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session

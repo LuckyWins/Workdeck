@@ -38,15 +38,20 @@ confirmation; losing the chat itself (its transcript stays, it can be continued 
   closed by mistake loses nothing, it can be continued)*. Help: "End this chat". On a pane whose chat ended (dimmed,
   "ended") × empties the pane without a question *(my call)*. An empty pane has none.
 - **Active or not**, decided at the click:
+  - active: the chat's tmux session holds more than the chat, since `kill-session` ends all of it: tmux's last listing
+    has another pane in it (a split window, another window), or another live chat runs there (a nested agent, Codex's
+    app-server running several); a session that listing has no pane of cannot be told alone, and asks too
+    *(final review)*;
   - active: the chat's state is working or needs you (a question or a permission prompt);
   - otherwise the pane's screen is read twice about 100 ms apart, as the writer does (`ChatScreen`): both
     `promptEmpty` → inactive; `promptWithDraft`, `unknown`, a pane in tmux's copy mode, or no capture → active (fails
     toward asking).
 - **Inactive:** the session ends at once.
-- **Active:** a modal alert on the window: title "End this chat?"; message by the reason: "The agent is working.",
-  "The chat is waiting for your answer.", "Text you typed in it has not been sent.", or for an unreadable screen
-  "Workdeck could not read its screen."; then "Ending it stops the agent and closes its terminal. You can continue
-  the chat later from Chats." Buttons "End Chat" (destructive, default) and "Cancel".
+- **Active:** a modal alert on the window: title "End this chat?"; message by the reason: "Another program runs in
+  its terminal too." (a shared session, which comes first), "The agent is working.", "The chat is waiting for your
+  answer.", "Text you typed in it has not been sent.", or for an unreadable screen "Workdeck could not read its
+  screen."; then "Ending it stops the agent and closes its terminal. You can continue the chat later from Chats."
+  Buttons "End Chat" (destructive, default) and "Cancel".
 - **Ending:** `tmux kill-session -t =<name>` on Workdeck's tmux server, for the session the pane shows, checked again
   right before (the pane still shows that session, and it is still in Workdeck's tmux); nothing happens when it is
   gone already. The session name is the only argument; titles never are.
