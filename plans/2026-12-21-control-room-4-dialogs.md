@@ -21,7 +21,7 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
 - A chat's old process is confirmed gone before `claude --resume` runs elsewhere.
 - First messages, titles and branches: never logged, stored, in `description`/`customMirror`, or in tmux's arguments.
 - git runs only through `GitCheckout`: `/usr/bin/git -C <folder>`, arguments as an array, no shell, `GIT_TERMINAL_PROMPT=0`,
-  10 s timeout; it changes nothing but a new worktree, its branch and one line of the common `.git/info/exclude`.
+  10 s timeout (120 s for `worktree add`), Homebrew's folders on its `PATH` for `git-lfs`; it changes nothing but a new worktree, its branch and one line of the common `.git/info/exclude`.
 - Tests use temporary folders and repositories, fakes for tmux, `makeTestDefaults()`, `OffscreenWindow`; never the real
   tmux socket, home folder, `claude` or `codex`.
 - Targeted suites per task with `-skipPackagePluginValidation`; the full suite once, at the end.
@@ -54,6 +54,12 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
 - `struct ControlRoomDialogCard<Content, Buttons>: View` — `init(width:top:canDismiss:onCancel:onConfirm:content:buttons:)`.
 - The key rule in `ControlRoomWindowKeys`: a card with fields passes a key when the first responder is inside the card.
 
+**Settled (builder check):** the close card's `Holder` takes the keyboard back from everything
+(`ControlRoomCloseCard.swift:386`): for a card with fields it leaves alone a first responder inside the card, field
+editors included. `take` drops auto-repeats and swallows keys without ⌘: a card with fields gets repeats, and Return and
+Esc while an input method composes. ⌘↩ gets its own match. Whatever reads `showsCloseCard` (dims, the picker, focus
+requests) must hold for an open dialog too.
+
 - [ ] **Step 1: Failing tests:** `aCardWithFieldsTakesTypingAndThePaneNone` (a field in the card gets "a", ⌘V and Tab;
   the pane's echo client nothing), `escCancelsAndCommandReturnConfirms`, `returnInAMultiLineFieldIsALineBreak`,
   `oneCardAtATime` (a close question waits for an open dialog and shows after it), `openingACardClosesThePicker`,
@@ -83,14 +89,21 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
   `build-the-review-screen-for-settings`; Cyrillic and emoji only → `""`; 40 characters at most, no trailing dash),
   `folderNames` (`feature/a-b` → `feature-a-b`).
 - [ ] **Step 2: Run**, build errors. **Step 3: Implement.** A folder name already taken gets `-2`, `-3`…
+
+**Settled (builder check):** from inside a worktree, the new one goes under the main repository's root. A failure or a
+timeout removes only what this call made. A suggested branch name that exists gets `-2`, `-3`…, since checking out an
+old branch would not start from the commit the card promises; for a typed name that exists `state`'s companion
+`func branchExists(_:in:)` lets the card say "Uses the existing branch `<name>`." Add `suggestedNamesAvoidExistingBranches`,
+`aWorktreeFromAWorktreeGoesUnderTheMainRepository`, `aTimeoutRemovesWhatItMade`.
 - [ ] **Step 4: Run**, pass. **Step 5: Commit** `feat(app): make git worktrees for new chats`
 
 ### Task 3: The new chat's model and its start
 
 **Files:** Create `Dialogs/NewChatModel.swift`, `Dialogs/AccountChoice.swift`, `Dialogs/ChatStarter.swift`; Modify
 `AgentCore/Instances/ShellCommand.swift` (a new ID with a prompt; `--resume` with a prompt), `App/AppDelegate.swift`
-(wiring), `Workdeck/Features/Notes/NotesFolderSource.swift` only if sharing it needs it; Test `NewChatModelTests.swift`,
-`ChatStarterTests.swift`, the ShellCommand suite
+(wiring), `Grid/ControlRoomGridController.swift` (a reserved pane), `Core/CommandLineTool/WorkdeckTmuxController.swift`,
+`WorkdeckTests/Fakes/FakeWorkdeckTmux.swift`, `Workdeck/Features/Notes/NotesFolderSource.swift` if sharing it needs it;
+Test `NewChatModelTests.swift`, `ChatStarterTests.swift`, the ShellCommand and grid suites
 
 **Interfaces — Consumes:** Task 2. **Produces:**
 - `struct AccountChoice { name; usedPercent: Double?; resetsAt: Date?; isMostLeft: Bool; level: normal|high|full }`,
@@ -109,6 +122,19 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
   `aGoneFolderIsSaidInTheCard`, `twoStartsAreOne`, `logsNameNoMessageOrBranch`).
 - [ ] **Step 2: Run**, build errors. **Step 3: Implement.** The chat goes to the pane through the grid controller:
   a given slot is placed there and keeps its pin; else `paneForNew`, else `paneForOpen`.
+
+**Settled (builder check):**
+- `WorkdeckTmuxController.run` asks `showsInControlRoom(name, true)` itself, which places by `paneForNew` and otherwise
+  opens Terminal. So the grid reserves the target before `run`, by the session's base name:
+  `ControlRoomGridController.reserve(_ target: PaneTarget, for baseName: String)` / `release(_:)`; `show(isNew:)`
+  honours a reservation for `<base>` or `<base>-N`, then `paneForNew`, then `paneForOpen`. A failed start releases it.
+  `FakeWorkdeckTmux.run` calls the hook as the real one does.
+- Projects: a repository header knows only its name, so `+` uses its newest live chat's folder. The folder source's first
+  answer holds live folders only: the model awaits its scan. The Default Account is found by `CLIResume.defaultAccount`'s
+  rule (the project directory's name).
+- A path under `<repo>/.claude/worktrees/<x>` belongs to its repository in Control Room: list, feed, pane headers and the
+  project rows (one pure helper; the notch, Chats and Statistics are left as they are). Test `aWorktreesChatIsUnderItsRepository`.
+- "this Mac · N chats" counts live chats. `ShellCommand.codex` gets a form without a prompt.
 - [ ] **Step 4: Run** with `ControlRoomGridControllerTests`, the Notes and Chats controllers' suites. Pass.
 - [ ] **Step 5: Commit** `feat(app): start chats from control room`
 
@@ -143,6 +169,16 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
   `aRateLimitFailureMarksItsChat`, `aPromptOrAnEventAfterItEndsTheMark`, `workingMeansStoppedMidTask`,
   `theScreenIsReadOnlyWhenSilentAndNearlyFull` (30 s, 90 %, tmux, working), `codexAndOutsideTmuxAreLeftOut`,
   `theLineIsFoundUnderColorsAndNotInAReplyAbove`.
+
+**Settled (builder check):**
+- `errorKind` is an optional `String` holding `rate_limit` or nothing: an unknown enum value would drop the whole event
+  line, and old lines must decode.
+- `StopFailure` sets the chat idle, so a `rate_limit` failure always counts as stopped mid-task.
+- Only a prompt, a main agent's tool call, `Stop` or `SessionStart` ends the mark, never a notification (`idle_prompt`
+  comes about a minute after). Test `anIdlePromptKeepsTheMark`.
+- The controller has no usage and refreshes on events only: inject `usage: (String?) -> [UsageWindow]`, check every 30 s
+  while the window is open, and give `ControlRoomWriter` `func showsUsageLimit(sessionID:) async -> Bool` (never lines).
+  `AppDelegate.swift` and `Writing/ControlRoomWriter.swift` are part of this task.
 - [ ] **Step 2: Run**, fail. **Step 3: Implement.** **Step 4: Run**, pass.
 - [ ] **Step 5: Commit** `feat(app): tell which chats a plan limit stopped`
 
@@ -154,7 +190,7 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
 
 **Interfaces — Consumes:** Tasks 3, 5; the × path's end and its checks. **Produces:**
 `protocol AccountSwitching { func move(_ chat: ChatToMove, to account: String) async -> Result<Void, SwitchError> }`,
-`enum SwitchError { case notLinked(String), notEnded, notStarted(command: String) }`; `LimitSwitchModel` (choices, `picked`,
+`enum SwitchError { case notLinked(String), notEnded, stillRunning(command: String), notStarted(command: String) }`; `LimitSwitchModel` (choices, `picked`,
 `setsDefault`, `error`, `isMoving`, `caution: ControlRoomPaneClose.Reason?`, `continue() async -> Bool`).
 
 - [ ] **Step 1: Failing tests:** `theOrderIsLinkEndResume` (recorded calls), `aFailedLinkEndsNothing`,
@@ -162,6 +198,24 @@ holds the one open. Pure models decide (`NewChatModel`, `ChatLimit`, `LimitSwitc
   `midTaskSaysContinueAndIdleSaysNothing`, `anAlreadyLinkedChatIsNotLinkedAgain`, `aFailedResumeOffersTheCommand`,
   `aSecondContinueDoesNothing`, `aFullAccountCannotBePicked`, `theCheckboxSetsTheProjectsDefault`,
   `aDraftOrASharedTerminalIsSaidFirst`.
+
+**Settled (builder check):**
+- **Gone means the process, not the session:** `kill-session` answers before `claude` has left. A chat without a known
+  PID cannot be moved. After the end, poll `ProcessLiveness` for that PID and its start time up to 10 s; still alive:
+  start nothing, `stillRunning` with the command to copy. Never SIGKILL. Tests `aProcessThatOutlivesItsSessionStartsNothing`,
+  `aChatWithoutAProcessCannotBeMoved`.
+- The × path's `end` is private, returns nothing, raises the failure card and refills the pane: split out a version that
+  returns its result and shows no card. The slot stays in `closing` until the new session is placed (that blocks the
+  fill); then the slot is cleared and the session placed with `pins: false`, which keeps a pin. Task 3's reservation
+  covers the slot for `run`.
+- The chat may have no pane (offered from the list or the feed): `ChatToMove.slot` is optional; without one it ends
+  through `controlRoom.endTmuxSession` and is placed as Open would, and the card names that pane.
+- Finding the chat: a `ChatsController` method scans every instance with the recorded links and gives the summary whose
+  owner or `linkedInto` holds `session.instance ?? "main"`. `ChatLaunch.prepare` runs first for its folder, ID and
+  transcript checks and the link (its arguments are dropped, `run` takes a command); the summary's `cwd` is used, never
+  the session's, since resume looks under the project directory's name. The default goes through `setDefaultAccount`.
+- A resumed chat is blank until its first prompt and would leave the list: a moved chat stays listed under its title.
+  Test `aMovedIdleChatStaysListed`.
 - [ ] **Step 2: Run**, fail. **Step 3: Implement.** **Step 4: Run** with the Chats, tmux and grid suites. Pass.
 - [ ] **Step 5: Commit** `feat(app): move a chat to another account in its pane`
 
@@ -186,6 +240,9 @@ or the window (when it shows), `AppDelegate.swift`; Test `WelcomeModelTests.swif
 - [ ] **Step 1: Failing tests:** `itShowsOnceAndNeverAgain`, `aLoginLaunchDoesNotSpendIt`, `itWaitsForAnotherCard`,
   `theCountsAreThisMacs`, `turnOnTurnsTheSettingOnAndChecksTheRow`, `withoutTmuxItSaysHowToInstall`,
   `hooksShowOnlyWhenNotConnected`, `theRunsCardIsComingSoon`, `hostedTestsNeverSeeIt` (the default is off outside the app).
+
+**Settled (builder check):** whether to greet is injected, off by default, and turned on by `AppDelegate` after its test
+guard. "9 chats found in 5 repositories" counts live and ended chats once they are loaded.
 - [ ] **Step 2: Run**, fail. **Step 3: Implement.** **Step 4: Run** with every ControlRoom suite. Pass.
 - [ ] **Step 5: Docs** (CR62; `TODO.md` item 22: part 4 done, `.worktreeinclude` and removing worktrees noted; the
   spec's status). **Step 6: Commit** `feat(app): greet control room's first run`

@@ -1,6 +1,6 @@
 # Workdeck — Control Room, Part 4: New Chat, a Reached Limit, First Run
 
-**Status:** Design, 2026-12-21. `TODO.md` item 22, part 4. Branch `feature/control-room` (the merge into `develop` is
+**Status:** Approved by the user 2026-12-21. `TODO.md` item 22, part 4. Branch `feature/control-room` (the merge into `develop` is
 the user's call). Drawn on the private design canvas: artboards 0C (new chat), 0F (limit reached), 0E (first run), 0G
 (pane picker). The canvas's link stays out of the repository.
 
@@ -82,14 +82,15 @@ a log. While starting the button shows progress and the card stays; an error sho
 
 **Worktree:** Workdeck runs git itself: `git worktree add -b <branch> <repo>/.claude/worktrees/<folder> HEAD`, the
 folder being the branch with `/` as `-`; for a branch that exists and is checked out nowhere, the same without `-b`. The
-name is checked with `git check-ref-format --branch`. `.claude/worktrees/` is added once to the repository's
+name is checked with `git check-ref-format --branch`; a suggested one that exists gets a number, a typed one that
+exists is used and the card says so. A chat in such a worktree is listed under its repository. `.claude/worktrees/` is added once to the repository's
 `.git/info/exclude`, so it never shows as untracked and no file of the repository changes. A failure shows git's own
 message in the card, and no chat starts. If the chat then fails to start, the worktree stays and the card says where.
 
 ## 5. Limit reached (0F)
 
 **A chat is at its limit** while its account's 5-hour or weekly window reads 100 % and has not reset, or once one of
-these said so, until the reset, the next prompt or an agent event after it:
+these said so, until the reset, the next prompt, tool call, stop or start of the chat:
 - a `StopFailure` with `error` `rate_limit` (the hook keeps this one field, from its documented values only);
 - the line `Usage limit reached` among its screen's last lines, read only for a chat in Workdeck's tmux that reads as
   working, has been silent for 30 s, and whose account is at 90 % or more.
@@ -111,9 +112,10 @@ the same pane (1). Its history stays; nothing is copied." The checkbox "Open Wor
 (the project's name) sets that project's Default Account. "Wait for the reset" closes the card; "Continue on work".
 
 **Continue**, in this order, each step only after the one before:
-1. The chat is linked into the account (`ChatLaunch`, as the Chats window does). A failure changes nothing else.
-2. Its tmux session ends through the pane's own close path, which checks it is the session shown, and is confirmed
-   gone. A failure stops here: the chat goes on where it was.
+1. The chat is linked into the account (`ChatLaunch`, as the Chats window does; its folder and transcript are checked here too). A failure changes nothing else.
+2. Its tmux session ends through the pane's own close path, which checks it is the session shown. A refusal stops here:
+   the chat goes on where it was. Then its process is watched until it is gone, 10 s at most: `kill-session` answers
+   before `claude` has left. Still running: nothing starts, and the card gives the command to copy.
 3. `claude --resume <id>` starts on the account in a new session of Workdeck's tmux, placed in the same pane, pinned if
    it was; the pane is kept from the fill meanwhile. A chat stopped mid-task gets the prompt "Continue."; an idle one
    gets none.
