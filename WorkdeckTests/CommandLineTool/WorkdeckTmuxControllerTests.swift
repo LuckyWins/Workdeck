@@ -361,13 +361,16 @@ final class WorkdeckTmuxControllerTests {
         serverRuns(["abc", "def"])
         tmux.panePIDs = ["abc": 100, "def": 200]
         let workdeckTmux = controller()
+        #expect(!workdeckTmux.isListed("abc"))
         await workdeckTmux.refresh()
+        #expect(workdeckTmux.isListed("abc") && workdeckTmux.isListed("def"))
         #expect(await workdeckTmux.endSession(name: "abc"))
         // The session's name is the only argument, matched exactly.
         #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "kill-session", "-t", "=abc"])
         // Its panes leave the list at once, before any listing.
         #expect(workdeckTmux.sessionName(for: session(pid: 100)) == nil)
         #expect(workdeckTmux.sessionName(for: session(pid: 200)) == "def")
+        #expect(!workdeckTmux.isListed("abc") && workdeckTmux.isListed("def"))
     }
 
     @Test func endSessionNeedsASafeNameAndAServer() async {

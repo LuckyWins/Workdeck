@@ -49,19 +49,25 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     }
 
     /// Every name `endSession` was asked to end, in order, whether tmux ended it or not.
-    private(set) var endedSessions: [String] = []
-    /// `endSession` ends the session; when `false` it answers `false`, as when tmux could not.
+    private(set) var endRequests: [String] = []
+    /// `endSession` ends a session `names` holds; when `false` it answers `false`, as when tmux could not.
     var endSucceeds = true
     /// Set to hold `endSession`, after it is recorded, until the test resumes it.
     var endGate: (() async -> Void)?
 
-    /// A session it ends leaves `names`, as it leaves tmux's list.
+    /// A session not in `names` is not in tmux, and ending it fails as `kill-session -t =<name>` does. A session it ends
+    /// leaves `names`, as it leaves tmux's list.
     func endSession(name: String) async -> Bool {
-        endedSessions.append(name)
+        endRequests.append(name)
         await endGate?()
-        guard endSucceeds else { return false }
+        guard endSucceeds, names.values.contains(name) else { return false }
         names = names.filter { $0.value != name }
         return true
+    }
+
+    /// `names` is the list: a session is listed while a chat is named into it.
+    func isListed(_ name: String) -> Bool {
+        names.values.contains(name)
     }
 
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session

@@ -42,6 +42,7 @@ final class FakeChatTerminal: ChatTerminal {
         var pasteOutcomes: [String: PasteOutcome] = [:]
         var failingKeys: Set<String> = []
         var panesFail = false
+        var captureGate: (@Sendable () async -> Void)?
     }
 
     private let state = Mutex(State())
@@ -88,6 +89,12 @@ final class FakeChatTerminal: ChatTerminal {
         _ = state.withLock { $0.failingKeys.insert(pane) }
     }
 
+    /// Set to hold each capture, after it is recorded and before it is answered, until the test resumes it.
+    var captureGate: (@Sendable () async -> Void)? {
+        get { state.withLock { $0.captureGate } }
+        set { state.withLock { $0.captureGate = newValue } }
+    }
+
     var calls: [Call] {
         state.withLock { $0.calls }
     }
@@ -107,8 +114,12 @@ final class FakeChatTerminal: ChatTerminal {
     // MARK: ChatTerminal
 
     func capture(pane: String) async -> [String]? {
-        state.withLock { state in
+        let gate = state.withLock { state in
             state.calls.append(.capture(pane))
+            return state.captureGate
+        }
+        await gate?()
+        return state.withLock { state in
             let written = state.writes[pane, default: 0]
             if var waiting = state.queued[pane]?[written], !waiting.isEmpty {
                 let next = waiting.removeFirst()

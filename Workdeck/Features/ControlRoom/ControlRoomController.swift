@@ -932,20 +932,23 @@ final class ControlRoomController {
     }
 
     /// Lists Workdeck's tmux again for the opening `showing`, and takes the list while it is still that opening.
-    private func readTmux(showing: Int) async {
+    /// `true` when it took it (the rows were built from it).
+    @discardableResult
+    private func readTmux(showing: Int) async -> Bool {
         let isKnown = await tmux.refresh()
-        guard self.showing == showing else { return }
+        guard self.showing == showing else { return false }
         guard isKnown else {
             // A listing that failed says nothing of the sessions: the grid is left as it is, and tmux is asked
             // again at a refresh after `tmuxRetryInterval`.
             tmuxIsRequested = false
             tmuxRetryAt = clock().addingTimeInterval(Self.tmuxRetryInterval)
-            return
+            return false
         }
         tmuxRetryAt = nil
         hasReadTmux = true
         rebuildRows()
         onTmuxRead?()
+        return true
     }
 
     /// Ends the tmux session `name` (a pane's ×, pane close spec): `true` when tmux ended it. tmux is then read again,
@@ -954,12 +957,18 @@ final class ControlRoomController {
         let showing = showing
         guard await tmux.endSession(name: name) else { return false }
         guard isOpen, self.showing == showing else { return true }
-        await readTmux(showing: showing)
-        // Also after a listing that failed: tmux's own list dropped the session it ended.
-        if self.showing == showing {
+        let tookList = await readTmux(showing: showing)
+        // After a listing that failed too: tmux's own list dropped the session it ended.
+        if !tookList, self.showing == showing {
             rebuildRows()
         }
         return true
+    }
+
+    /// Whether Workdeck's tmux may still run the session `name` (pane close spec: nothing is ended when it is gone
+    /// already): `false` only once tmux was read this opening and its newest listing has no such session.
+    func tmuxMayRun(_ name: String) -> Bool {
+        !hasReadTmux || tmux.isListed(name)
     }
 
     /// Builds the feed from the chats active in the days shown; "Needs you" and a range with no message in it (which

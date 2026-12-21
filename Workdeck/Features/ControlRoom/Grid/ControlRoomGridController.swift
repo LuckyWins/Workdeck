@@ -378,7 +378,7 @@ final class ControlRoomGridController {
     func close(_ slot: Int) async {
         guard closeConfirmation == nil, !closing.contains(slot), let session = shownSession(in: slot) else { return }
         if isEnded(session) {
-            clear(slot)
+            emptyClosedPane(slot)
             return
         }
         closing.insert(slot)
@@ -422,19 +422,31 @@ final class ControlRoomGridController {
         closeConfirmation = nil
     }
 
-    /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in, and
-    /// `slot` still shows the session. Once tmux ended it (`endTmuxSession` has read tmux again, so the fill no longer
-    /// knows it) the pane empties, a pinned one staying pinned and left empty, and gives up the keyboard; the fill
-    /// runs. A failed end changes nothing.
+    /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in,
+    /// `slot` still shows the session, and tmux's newest listing still has it. One that is gone already is not ended:
+    /// its pane is emptied as an ended pane's ×. Once tmux ended it (`endTmuxSession` has read tmux again, so the fill
+    /// no longer knows it) the pane is emptied too, unless it shows another chat by then. A failed end changes nothing.
     private func end(_ session: String, in slot: Int, opening: Int) async {
         guard openings == opening, controlRoom.isOpen, shownSession(in: slot) == session else { return }
+        guard controlRoom.tmuxMayRun(session) else {
+            WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) had its chat gone already")
+            emptyClosedPane(slot)
+            return
+        }
         guard await controlRoom.endTmuxSession(session) else {
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) could not end its chat")
             return
         }
         WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) ended its chat")
-        // The session is gone whatever happened meanwhile; a pane that shows another chat now keeps it.
-        guard grid.session(in: slot) == session else { return }
+        // The session is gone whatever happened meanwhile: the pane is emptied, or let go of when it was emptied
+        // meanwhile; one that shows another chat now keeps it.
+        guard grid.session(in: slot).map({ $0 == session }) ?? true else { return }
+        emptyClosedPane(slot)
+    }
+
+    /// A pane its × closed: it empties, a pinned one staying pinned and left empty, the keyboard and a focus request on
+    /// it go (an empty pane takes neither, and either would keep the fill out of it), and the fill runs.
+    private func emptyClosedPane(_ slot: Int) {
         step {
             clear(slot)
             if keyboardSlot == slot { keyboardSlot = nil }

@@ -14,6 +14,8 @@ protocol WorkdeckTmuxing: AnyObject {
     func refresh() async -> Bool
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
     func sessionName(for session: ClaudeSession) -> String?
+    /// Whether the panes `refresh()` listed last have one in the session `name`.
+    func isListed(_ name: String) -> Bool
     /// Brings forward a Terminal or iTerm2 tab attached to the session, else opens a Terminal window attaching to it.
     /// `false` when the session has ended or Terminal could not be opened.
     func attach(name: String) async -> Bool
@@ -112,6 +114,10 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         // Without panes nothing can match: no process lookup (a Chats row asks several times per draw).
         guard !panes.isEmpty else { return nil }
         return WorkdeckTmux.sessionName(runningProcess: session.pid, parent: parentPID, in: panes)
+    }
+
+    func isListed(_ name: String) -> Bool {
+        panes.contains { $0.name == name }
     }
 
     func attach(name: String) async -> Bool {
