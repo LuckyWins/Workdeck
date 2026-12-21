@@ -86,13 +86,22 @@ struct ControlRoomWindow: View {
                 .toolbar(removing: .sidebarToggle)
                 // Outermost: inside `toolbar(removing:)` the column ignores it.
                 .navigationSplitViewColumnWidth(
-                    min: state.isRail ? Self.railWidth : 220,
-                    ideal: state.isRail ? Self.railWidth : 270,
-                    max: state.isRail ? Self.railWidth : 420
+                    min: state.isRail ? Self.railWidth : ControlRoomListBorder.minimum,
+                    ideal: state.isRail ? Self.railWidth : ControlRoomListBorder.ideal,
+                    max: state.isRail ? Self.railWidth : ControlRoomListBorder.maximum
                 )
         } detail: {
             HStack(spacing: 0) {
                 ControlRoomGridView(grid: grid, controlRoom: controller)
+                    // The list's border, as wide to grab as the chat panel's; the rail's width is fixed, and the
+                    // picker's scrim takes the click.
+                    .overlay(alignment: .leading) {
+                        if !state.isRail && grid.pickerSlot == nil {
+                            ControlRoomListBorderGrab()
+                                .frame(width: ControlRoomListBorder.grabWidth)
+                                .pointerStyle(.columnResize)
+                        }
+                    }
                 if !grid.isChatPanelHidden {
                     let shown = ControlRoomChatPanelWidth.shown(stored: grid.chatPanelWidth, room: chatPanelRoom)
                     HStack(spacing: 0) {

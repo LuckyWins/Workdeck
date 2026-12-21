@@ -37,8 +37,7 @@ nonisolated enum ControlRoomChatPanelWidth {
 /// The chat panel's left border: the 1 pt divider as drawn, with an 8 pt grab area over it and the grid's padding to its
 /// left (its right edge is the feed's, so the feed keeps every click and scroll) showing the column-resize pointer. A
 /// drag follows the pointer live (`resize`) and ends with `ended`, where the width is stored. While the pane picker
-/// shows there is no grab area: its scrim takes the click. The grab area is an AppKit view, as AppKit's own dividers
-/// are: it gets the press, the drags and the release in order.
+/// shows there is no grab area: its scrim takes the click. The grab area is a `ControlRoomBorderGrabView`.
 struct ControlRoomChatPanelHandle: View {
     static let grabWidth: CGFloat = 8
 
@@ -71,67 +70,31 @@ private struct ControlRoomChatPanelGrab: NSViewRepresentable {
     let resize: (CGFloat) -> Void
     let ended: () -> Void
 
-    func makeNSView(context: Context) -> ControlRoomChatPanelGrabView {
-        let view = ControlRoomChatPanelGrabView()
+    /// The widths at the press; the drag is counted from them.
+    final class Coordinator {
+        var start: (shown: CGFloat, stored: CGFloat)?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> ControlRoomBorderGrabView {
+        let view = ControlRoomBorderGrabView()
         updateNSView(view, context: context)
         return view
     }
 
-    func updateNSView(_ view: ControlRoomChatPanelGrabView, context: Context) {
-        view.shownWidth = shownWidth
-        view.storedWidth = storedWidth
-        view.room = room
-        view.resize = resize
-        view.ended = ended
-    }
-}
-
-/// The border's grab area (`ControlRoomChatPanelHandle`).
-final class ControlRoomChatPanelGrabView: NSView {
-    var shownWidth: CGFloat = ControlRoomChatPanelWidth.minimum
-    var storedWidth: CGFloat = ControlRoomChatPanelWidth.minimum
-    var room: CGFloat = ControlRoomChatPanelWidth.minimum
-    var resize: (CGFloat) -> Void = { _ in }
-    var ended: () -> Void = {}
-    /// Where the press was, in the window, and the widths then; the drag is counted from them.
-    private var start: (x: CGFloat, shown: CGFloat, stored: CGFloat)?
-
-    override var mouseDownCanMoveWindow: Bool { false }
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .columnResize)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        start = (event.locationInWindow.x, shownWidth, storedWidth)
-        // The pointer stays ↔ while the drag goes past a limit and over the feed, as with AppKit's dividers.
-        NSCursor.columnResize.push()
-    }
-
-    override func mouseDragged(with event: NSEvent) {
-        guard let start else { return }
-        resize(ControlRoomChatPanelWidth.dragged(
-            from: start.shown, stored: start.stored, by: event.locationInWindow.x - start.x, room: room
-        ))
-    }
-
-    override func mouseUp(with event: NSEvent) {
-        finishDrag()
-    }
-
-    /// Hidden mid-drag (⌥⌘0, the picker, the window closing): the release never comes, the drag ends here.
-    override func viewWillMove(toWindow newWindow: NSWindow?) {
-        super.viewWillMove(toWindow: newWindow)
-        if newWindow == nil {
-            finishDrag()
+    func updateNSView(_ view: ControlRoomBorderGrabView, context: Context) {
+        let drag = context.coordinator
+        let (shownWidth, storedWidth, room, resize, ended) = (shownWidth, storedWidth, room, resize, ended)
+        view.began = { _ in drag.start = (shownWidth, storedWidth) }
+        view.moved = { translation in
+            guard let start = drag.start else { return }
+            resize(ControlRoomChatPanelWidth.dragged(from: start.shown, stored: start.stored, by: translation, room: room))
         }
-    }
-
-    private func finishDrag() {
-        guard start != nil else { return }
-        start = nil
-        NSCursor.pop()
-        ended()
+        view.ended = {
+            guard drag.start != nil else { return }
+            drag.start = nil
+            ended()
+        }
     }
 }

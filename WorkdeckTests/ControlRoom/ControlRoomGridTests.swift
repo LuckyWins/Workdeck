@@ -130,6 +130,13 @@ struct ControlRoomGridTests {
         #expect(W.dragged(from: 400, stored: 400, by: -300, room: 538) == 538)
     }
 
+    @Test func aListDragStaysWithinItsWidths() {
+        typealias L = ControlRoomListBorder
+        #expect(L.dragged(from: 270, by: 60) == 330)
+        #expect(L.dragged(from: 270, by: 400) == 420)
+        #expect(L.dragged(from: 270, by: -200) == 220)
+    }
+
     @Test func layoutsHaveTheirSlotsAndLabels() {
         #expect(ControlRoomGridLayout.twoByTwo.slotCount == 4)
         #expect(ControlRoomGridLayout.oneAndTwo.slotCount == 3)
