@@ -54,6 +54,32 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    @Test func theChatPanelsWidthFollowsADragAndIsStoredWhenItEnds() async {
+        let (controller, room) = await make()
+        #expect(controller.chatPanelWidth == 368)
+        controller.resizeChatPanel(to: 500)
+        #expect(controller.chatPanelWidth == 500)
+        // Live only until the drag ends.
+        #expect(ControlRoomGridStore(defaults: defaults).loadChatPanelWidth() == 368)
+        controller.resizeChatPanel(to: 2000)
+        #expect(controller.chatPanelWidth == 640)
+        controller.chatPanelResizeEnded()
+        #expect(ControlRoomGridStore(defaults: defaults).loadChatPanelWidth() == 640)
+        room.isOpen = false
+    }
+
+    @Test func theWidthOutlivesHidingThePanel() async {
+        let (controller, room) = await make()
+        controller.resizeChatPanel(to: 480)
+        controller.chatPanelResizeEnded()
+        controller.toggleChatPanel()
+        controller.toggleChatPanel()
+        #expect(controller.chatPanelWidth == 480)
+        room.isOpen = false
+        let next = ControlRoomGridController(controlRoom: fixture.makeController(), store: ControlRoomGridStore(defaults: defaults), bringForward: {})
+        #expect(next.chatPanelWidth == 480)
+    }
+
     @Test func goneSessionsLeaveEmptySlotsOnOpening() async {
         let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone", nil, nil], pinned: [0, 1])
         let (controller, room) = await make(chats: ["s1": .idle], grid: saved)

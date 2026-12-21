@@ -76,6 +76,47 @@ struct ControlRoomGridTests {
         #expect(store.loadChatPanelHidden())
     }
 
+    @Test func theChatPanelsWidthIsKept() {
+        let store = ControlRoomGridStore(defaults: makeTestDefaults())
+        #expect(store.loadChatPanelWidth() == 368)
+        store.saveChatPanelWidth(520)
+        #expect(store.loadChatPanelWidth() == 520)
+    }
+
+    @Test func aStoredWidthIsClamped() {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        for (stored, read) in [(-5.0, 368.0), (10_000, 640), (.nan, 368), (.infinity, 368)] as [(Double, CGFloat)] {
+            defaults.set(stored, forKey: "controlRoom.chatPanelWidth")
+            #expect(store.loadChatPanelWidth() == read, "stored \(stored)")
+        }
+        defaults.set("wide", forKey: "controlRoom.chatPanelWidth")
+        #expect(store.loadChatPanelWidth() == 368)
+        store.saveChatPanelWidth(900)
+        #expect(store.loadChatPanelWidth() == 640)
+    }
+
+    @Test func theShownWidthLeavesTheGridItsRoom() {
+        typealias W = ControlRoomChatPanelWidth
+        #expect(W.shown(stored: 640, windowWidth: 1600) == 640)
+        #expect(W.shown(stored: 640, windowWidth: 1402) == 640)
+        #expect(W.shown(stored: 640, windowWidth: 1300) == 538)
+        #expect(W.shown(stored: 640, windowWidth: 1130) == 368)
+        #expect(W.shown(stored: 640, windowWidth: 940) == 368)
+        #expect(W.shown(stored: 400, windowWidth: 1600) == 400)
+        #expect(W.shown(stored: 100, windowWidth: 1600) == 368)
+    }
+
+    @Test func aDragStartsFromTheShownWidth() {
+        typealias W = ControlRoomChatPanelWidth
+        #expect(W.dragged(from: 368, by: -100, windowWidth: 1600) == 468)
+        #expect(W.dragged(from: 368, by: -400, windowWidth: 1600) == 640)
+        #expect(W.dragged(from: 500, by: 300, windowWidth: 1600) == 368)
+        // A narrow window caps the drag where the shown width is capped.
+        #expect(W.dragged(from: 438, by: -100, windowWidth: 1200) == 438)
+        #expect(W.dragged(from: 438, by: 20, windowWidth: 1200) == 418)
+    }
+
     @Test func layoutsHaveTheirSlotsAndLabels() {
         #expect(ControlRoomGridLayout.twoByTwo.slotCount == 4)
         #expect(ControlRoomGridLayout.oneAndTwo.slotCount == 3)

@@ -49,8 +49,8 @@ struct ControlRoomWindow: View {
     static let id = "control-room"
     /// The list collapsed to its avatars; wide enough for the window's buttons above it.
     static let railWidth: CGFloat = 88
-    /// The feed's column, artboard 0's.
-    static let feedWidth: CGFloat = 368
+    /// The feed's column, artboard 0's: its narrowest (`ControlRoomChatPanelWidth`).
+    static let feedWidth: CGFloat = ControlRoomChatPanelWidth.minimum
     /// Narrower than this the list is a rail (terminals spec §3).
     static let railBelow: CGFloat = 1130
 

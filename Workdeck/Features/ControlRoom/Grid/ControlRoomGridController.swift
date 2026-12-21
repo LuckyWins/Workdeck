@@ -29,6 +29,9 @@ final class ControlRoomGridController {
     }
     /// The feed's column is hidden (⌥⌘0, the toolbar's button); remembered. Nothing to do with the fill.
     private(set) var isChatPanelHidden: Bool
+    /// The feed's column's width, 368–640 pt: live while its border is dragged, stored when the drag ends; hiding the
+    /// panel keeps it.
+    private(set) var chatPanelWidth: CGFloat
     /// The pane whose picker shows.
     var pickerSlot: Int? {
         didSet { protectionChanged(from: oldValue, to: pickerSlot) }
@@ -63,6 +66,7 @@ final class ControlRoomGridController {
         self.bringForward = bringForward
         grid = store.load()
         isChatPanelHidden = store.loadChatPanelHidden()
+        chatPanelWidth = store.loadChatPanelWidth()
         // The controller tells each finished tmux refresh; the first one of an opening prunes. Each read and each change
         // of the chats in tmux (a chat came, went or changed its state) fills the automatic panes.
         controlRoom.onTmuxRead = { [weak self] in self?.tmuxWasRead() }
@@ -73,6 +77,16 @@ final class ControlRoomGridController {
     func toggleChatPanel() {
         isChatPanelHidden.toggle()
         store.saveChatPanelHidden(isChatPanelHidden)
+    }
+
+    /// The panel's border is being dragged: the width follows, in memory only.
+    func resizeChatPanel(to width: CGFloat) {
+        chatPanelWidth = ControlRoomChatPanelWidth.clamped(width)
+    }
+
+    /// The drag ended: the width is kept for the next showing and launch.
+    func chatPanelResizeEnded() {
+        store.saveChatPanelWidth(chatPanelWidth)
     }
 
     func windowOpenChanged(_ isOpen: Bool) {

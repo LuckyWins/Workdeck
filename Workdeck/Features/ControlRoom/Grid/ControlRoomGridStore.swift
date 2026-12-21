@@ -1,7 +1,7 @@
 import Foundation
 
 /// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text), the
-/// pinned slots, and among them the ones the user left empty.
+/// pinned slots, and among them the ones the user left empty; and the chat panel's state and width.
 @MainActor final class ControlRoomGridStore {
     private enum Keys {
         static let layout = "controlRoom.grid.layout"
@@ -9,6 +9,7 @@ import Foundation
         static let pinned = "controlRoom.grid.pinned"
         static let keptEmpty = "controlRoom.grid.keptEmpty"
         static let chatPanelHidden = "controlRoom.chatPanelHidden"
+        static let chatPanelWidth = "controlRoom.chatPanelWidth"
     }
 
     private let defaults: UserDefaults
@@ -46,6 +47,18 @@ import Foundation
 
     func saveChatPanelHidden(_ hidden: Bool) {
         defaults.set(hidden, forKey: Keys.chatPanelHidden)
+    }
+
+    /// The chat panel's width in points, 368–640; a missing or unreadable value is 368.
+    func loadChatPanelWidth() -> CGFloat {
+        guard let stored = defaults.object(forKey: Keys.chatPanelWidth) as? Double else {
+            return ControlRoomChatPanelWidth.minimum
+        }
+        return ControlRoomChatPanelWidth.clamped(CGFloat(stored))
+    }
+
+    func saveChatPanelWidth(_ width: CGFloat) {
+        defaults.set(Double(ControlRoomChatPanelWidth.clamped(width)), forKey: Keys.chatPanelWidth)
     }
 
     func save(_ grid: ControlRoomGrid) {
