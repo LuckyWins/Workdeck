@@ -48,6 +48,22 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         return attachResult
     }
 
+    /// Every name `endSession` was asked to end, in order, whether tmux ended it or not.
+    private(set) var endedSessions: [String] = []
+    /// `endSession` ends the session; when `false` it answers `false`, as when tmux could not.
+    var endSucceeds = true
+    /// Set to hold `endSession`, after it is recorded, until the test resumes it.
+    var endGate: (() async -> Void)?
+
+    /// A session it ends leaves `names`, as it leaves tmux's list.
+    func endSession(name: String) async -> Bool {
+        endedSessions.append(name)
+        await endGate?()
+        guard endSucceeds else { return false }
+        names = names.filter { $0.value != name }
+        return true
+    }
+
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session
     /// has it.
     func run(_ command: String, baseName: String, in directory: URL) async -> String? {

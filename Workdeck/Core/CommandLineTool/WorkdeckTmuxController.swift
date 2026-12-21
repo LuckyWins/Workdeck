@@ -20,6 +20,9 @@ protocol WorkdeckTmuxing: AnyObject {
     /// Runs `command` in a new session named `baseName` or the first free `<baseName>-N`, then attaches to it.
     /// The session's name, or `nil` when it could not be started or attached.
     func run(_ command: String, baseName: String, in directory: URL) async -> String?
+    /// Ends the session `name` (Control Room's ×, pane close spec), off the main actor. `true` when tmux ended it; it is
+    /// no longer listed from then on.
+    func endSession(name: String) async -> Bool
 }
 
 /// The app's handle on Workdeck's tmux server: which live sessions run there (by pane process, never by name),
@@ -196,6 +199,27 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
         WorkdeckLog.cli.notice("tmux run: started a session")
         return name
+    }
+
+    /// `kill-session -t =<name>`, the name its only argument and matched exactly; a name tmux would read as another
+    /// target (a `:` or `.` in it) or as an option is refused. Without a server nothing is asked. Once tmux ended it,
+    /// its panes leave `panes`, and a listing that was under way, which may still list it, is not stored.
+    func endSession(name: String) async -> Bool {
+        guard WorkdeckTmux.sessionName(forChat: name) == name else {
+            WorkdeckLog.cli.notice("tmux end: refused a session name")
+            return false
+        }
+        guard let tmux = tmux() else { return false }
+        let call = self.call
+        let socket = self.socket
+        let ended = await Self.offThePool {
+            guard FileManager.default.fileExists(atPath: socket.path) else { return false }
+            return call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.killSession(name: name)))?.status == 0
+        }
+        guard ended else { return false }
+        storedRefresh = refreshes
+        panes.removeAll { $0.name == name }
+        return true
     }
 
     /// Ends the session `name` that `run` created. With the process of its pane known (`panePID`), only while that pane

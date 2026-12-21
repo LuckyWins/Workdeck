@@ -927,21 +927,39 @@ final class ControlRoomController {
         guard tmux.isAvailable else { return }
         let showing = showing
         track { [weak self] in
-            guard let self else { return }
-            let isKnown = await tmux.refresh()
-            guard self.showing == showing else { return }
-            guard isKnown else {
-                // A listing that failed says nothing of the sessions: the grid is left as it is, and tmux is asked
-                // again at a refresh after `tmuxRetryInterval`.
-                tmuxIsRequested = false
-                tmuxRetryAt = clock().addingTimeInterval(Self.tmuxRetryInterval)
-                return
-            }
-            tmuxRetryAt = nil
-            hasReadTmux = true
-            rebuildRows()
-            onTmuxRead?()
+            await self?.readTmux(showing: showing)
         }
+    }
+
+    /// Lists Workdeck's tmux again for the opening `showing`, and takes the list while it is still that opening.
+    private func readTmux(showing: Int) async {
+        let isKnown = await tmux.refresh()
+        guard self.showing == showing else { return }
+        guard isKnown else {
+            // A listing that failed says nothing of the sessions: the grid is left as it is, and tmux is asked
+            // again at a refresh after `tmuxRetryInterval`.
+            tmuxIsRequested = false
+            tmuxRetryAt = clock().addingTimeInterval(Self.tmuxRetryInterval)
+            return
+        }
+        tmuxRetryAt = nil
+        hasReadTmux = true
+        rebuildRows()
+        onTmuxRead?()
+    }
+
+    /// Ends the tmux session `name` (a pane's ×, pane close spec): `true` when tmux ended it. tmux is then read again,
+    /// as a refresh does, so `tmuxChats` no longer holds the session once this returns and the fill never puts it back.
+    func endTmuxSession(_ name: String) async -> Bool {
+        let showing = showing
+        guard await tmux.endSession(name: name) else { return false }
+        guard isOpen, self.showing == showing else { return true }
+        await readTmux(showing: showing)
+        // Also after a listing that failed: tmux's own list dropped the session it ended.
+        if self.showing == showing {
+            rebuildRows()
+        }
+        return true
     }
 
     /// Builds the feed from the chats active in the days shown; "Needs you" and a range with no message in it (which

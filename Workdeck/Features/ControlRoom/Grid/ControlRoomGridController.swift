@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 
 /// The state the terminal grid's window, panes and picker share (control room terminals spec §4, §7, §7a, §8): the
 /// grid, which pane has the keyboard, the zoom, the picker, and the rules for placing a chat. The panes the user set are
@@ -47,6 +48,12 @@ final class ControlRoomGridController {
     /// The picker's field while it holds the keyboard: let go when the picker closes, and handed back to whoever had it
     /// before (the list) when no pane did. Set by the field.
     @ObservationIgnored var pickerKeyboard: ControlRoomPickerKeyboard?
+    /// A pane's × that asks before its chat ends (pane close spec): the window's alert shows while it is set.
+    private(set) var closeConfirmation: ControlRoomCloseConfirmation?
+    /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing.
+    @ObservationIgnored private var closing: Set<Int> = []
+    /// Counts the window's openings and closings: a close that waited across one does nothing more.
+    @ObservationIgnored private var openings = 0
 
     @ObservationIgnored private let controlRoom: ControlRoomController
     @ObservationIgnored private let store: ControlRoomGridStore
@@ -91,6 +98,9 @@ final class ControlRoomGridController {
 
     func windowOpenChanged(_ isOpen: Bool) {
         step {
+            openings += 1
+            // The question belongs to the window it was asked in.
+            closeConfirmation = nil
             endedClients = []
             attaches = [:]
             // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
@@ -359,6 +369,85 @@ final class ControlRoomGridController {
         endedClients.contains(session) && !isEnded(session)
     }
 
+    // MARK: Closing a pane (pane close spec)
+
+    /// A pane's ×: a chat idle with an empty prompt box ends at once, any other asks first (`closeConfirmation`); a
+    /// pane whose chat ended is only emptied, with no tmux call. The screen is read only for an idle chat, and only to
+    /// see what its box holds. Nothing happens while the pane is being closed or a question waits: a question is never
+    /// swapped for another under the user.
+    func close(_ slot: Int) async {
+        guard closeConfirmation == nil, !closing.contains(slot), let session = shownSession(in: slot) else { return }
+        if isEnded(session) {
+            clear(slot)
+            return
+        }
+        closing.insert(slot)
+        defer { closing.remove(slot) }
+        let opening = openings
+        var chat = controlRoom.tmuxChats[session]
+        var screen: ChatScreen?
+        if let read = chat, read.status == .idle {
+            screen = await controlRoom.writer.readComposer(sessionID: read.chat.sessionID)
+            guard openings == opening, shownSession(in: slot) == session else { return }
+            // The chat may have moved on while its screen was read: its state now counts, and the screen only while it
+            // is still the session's chat.
+            chat = controlRoom.tmuxChats[session]
+            if chat?.chat.sessionID != read.chat.sessionID {
+                screen = nil
+            }
+        }
+        switch ControlRoomPaneClose.decide(status: chat?.status, screen: screen) {
+        case .now:
+            await end(session, in: slot, opening: opening)
+        case let .ask(reason):
+            // A question that came up while the screen was read is about another pane: it stays.
+            guard closeConfirmation == nil else { return }
+            closeConfirmation = ControlRoomCloseConfirmation(slot: slot, session: session, reason: reason)
+        }
+    }
+
+    /// The alert's "End Chat": ends the session it asked about, only while its pane still shows it.
+    func confirmClose() async {
+        guard let confirmation = closeConfirmation else { return }
+        closeConfirmation = nil
+        let slot = confirmation.slot
+        guard !closing.contains(slot) else { return }
+        closing.insert(slot)
+        defer { closing.remove(slot) }
+        await end(confirmation.session, in: slot, opening: openings)
+    }
+
+    /// The alert's Cancel: nothing changes.
+    func cancelClose() {
+        closeConfirmation = nil
+    }
+
+    /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in, and
+    /// `slot` still shows the session. Once tmux ended it (`endTmuxSession` has read tmux again, so the fill no longer
+    /// knows it) the pane empties, a pinned one staying pinned and left empty, and gives up the keyboard; the fill
+    /// runs. A failed end changes nothing.
+    private func end(_ session: String, in slot: Int, opening: Int) async {
+        guard openings == opening, controlRoom.isOpen, shownSession(in: slot) == session else { return }
+        guard await controlRoom.endTmuxSession(session) else {
+            WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) could not end its chat")
+            return
+        }
+        WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) ended its chat")
+        // The session is gone whatever happened meanwhile; a pane that shows another chat now keeps it.
+        guard grid.session(in: slot) == session else { return }
+        step {
+            clear(slot)
+            if keyboardSlot == slot { keyboardSlot = nil }
+            if focusRequest == slot { focusRequest = nil }
+            requestFill()
+        }
+    }
+
+    /// The session a pane the layout shows holds.
+    private func shownSession(in slot: Int) -> String? {
+        grid.visibleSlots.contains(slot) ? grid.session(in: slot) : nil
+    }
+
     /// Zooms the pane with the keyboard (or the first), or leaves the zoom.
     func toggleZoom() {
         if zoomedSlot != nil {
@@ -544,4 +633,12 @@ final class ControlRoomGridController {
     private func save() {
         store.save(grid)
     }
+}
+
+/// A pane's × waiting on the alert's answer: the pane, the session it showed when asked, and why it asks. "End Chat"
+/// ends that session only while the pane still shows it.
+nonisolated struct ControlRoomCloseConfirmation: Equatable, Sendable {
+    let slot: Int
+    let session: String
+    let reason: ControlRoomPaneClose.Reason
 }

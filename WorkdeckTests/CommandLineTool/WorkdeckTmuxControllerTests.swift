@@ -357,6 +357,64 @@ final class WorkdeckTmuxControllerTests {
         #expect(scriptFiles.isEmpty)
     }
 
+    @Test func endSessionEndsTheNamedSessionOnly() async {
+        serverRuns(["abc", "def"])
+        tmux.panePIDs = ["abc": 100, "def": 200]
+        let workdeckTmux = controller()
+        await workdeckTmux.refresh()
+        #expect(await workdeckTmux.endSession(name: "abc"))
+        // The session's name is the only argument, matched exactly.
+        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "kill-session", "-t", "=abc"])
+        // Its panes leave the list at once, before any listing.
+        #expect(workdeckTmux.sessionName(for: session(pid: 100)) == nil)
+        #expect(workdeckTmux.sessionName(for: session(pid: 200)) == "def")
+    }
+
+    @Test func endSessionNeedsASafeNameAndAServer() async {
+        let workdeckTmux = controller()
+        // No server: nothing to end.
+        #expect(await workdeckTmux.endSession(name: "abc") == false)
+        serverRuns(["abc"])
+        // tmux would read `=a:b` and `=a.b` as another target, and a leading `-` as an option.
+        #expect(await workdeckTmux.endSession(name: "a:b") == false)
+        #expect(await workdeckTmux.endSession(name: "a.b") == false)
+        #expect(await workdeckTmux.endSession(name: "-abc") == false)
+        #expect(await controller(installed: false).endSession(name: "abc") == false)
+        #expect(tmux.calls.isEmpty)
+    }
+
+    /// A listing that tmux answered before the end, stored after it, would list the ended session again.
+    @Test func aListingStartedBeforeAnEndDoesNotBringItsSessionBack() async {
+        serverRuns(["abc"])
+        tmux.panePIDs = ["abc": 100]
+        let workdeckTmux = controller()
+        await workdeckTmux.refresh()
+        let listing = DispatchSemaphore(value: 0)
+        let ended = DispatchSemaphore(value: 0)
+        tmux.onCall = { arguments in
+            guard arguments.count > 4, arguments[4] == "list-panes" else { return }
+            listing.signal()
+            ended.wait()
+        }
+        let refresh = Task { await workdeckTmux.refresh() }
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                listing.wait()
+                continuation.resume()
+            }
+        }
+        #expect(await workdeckTmux.endSession(name: "abc"))
+        ended.signal()
+        #expect(await refresh.value)
+        #expect(workdeckTmux.sessionName(for: session(pid: 100)) == nil)
+        // A listing started after the end is stored.
+        tmux.onCall = nil
+        tmux.panePIDs = ["abc": 100, "def": 200]
+        tmux.sessions = ["def"]
+        await workdeckTmux.refresh()
+        #expect(workdeckTmux.sessionName(for: session(pid: 200)) == "def")
+    }
+
     @Test func unavailableWithoutTmux() async {
         serverRuns(["abc"])
         tmux.panePIDs = ["abc": 100]
