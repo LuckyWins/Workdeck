@@ -400,17 +400,19 @@ final class ControlRoomGridController {
         closing.insert(slot)
         defer { closing.remove(slot) }
         let opening = openings
+        // `kill-session` ends every pane and chat of the session, not only the one the pane is about: told from a
+        // listing made now, as Control Room lists tmux again only when its chats change, not when a pane is split.
+        var shared = await sharedByListingNow(session)
+        guard openings == opening, shownSession(in: slot) == session else { return }
         var chat = controlRoom.tmuxChats[session]
-        // `kill-session` ends every pane and chat of the session, not only the one the pane is about.
-        var shared = controlRoom.tmuxSessionIsShared(session)
         var screen: ChatScreen?
         if let read = chat, read.status == .idle, shared == false {
             screen = await controlRoom.writer.readComposer(sessionID: read.chat.sessionID)
+            shared = await sharedByListingNow(session)
             guard openings == opening, shownSession(in: slot) == session else { return }
             // The chat may have moved on while its screen was read: its state and its session's now count, and the
             // screen only while it is still the session's chat.
             chat = controlRoom.tmuxChats[session]
-            shared = controlRoom.tmuxSessionIsShared(session)
             if chat?.chat.sessionID != read.chat.sessionID {
                 screen = nil
             }
@@ -497,6 +499,13 @@ final class ControlRoomGridController {
             if focusRequest == slot { focusRequest = nil }
             requestFill()
         }
+    }
+
+    /// Whether `session` holds more than its chat, from a tmux listing made now (`tmuxChats` is rebuilt from it too);
+    /// `nil` when that listing was not taken, which tells nothing.
+    private func sharedByListingNow(_ session: String) async -> Bool? {
+        guard await controlRoom.readTmuxNow() else { return nil }
+        return controlRoom.tmuxSessionIsShared(session)
     }
 
     /// The session a pane the layout shows holds.

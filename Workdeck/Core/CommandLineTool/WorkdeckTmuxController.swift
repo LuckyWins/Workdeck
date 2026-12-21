@@ -9,8 +9,9 @@ protocol WorkdeckTmuxing: AnyObject {
     var isAvailable: Bool { get }
     /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, the server
     /// runs no session, no server runs (no socket) or tmux is not installed. After a listing tmux did not answer in time
-    /// or answered with another error the last list stays, and it is `false`; so it is for a listing a newer one or an
-    /// `endSession` superseded, of which nothing is stored.
+    /// or answered with another error the last list stays, and it is `false`. A listing a newer one or an `endSession`
+    /// superseded is not stored: it is `true` when a listing begun after it was stored since (the fresher one), and
+    /// `false` when none was (an end since it began left panes no listing vouches for).
     @discardableResult
     func refresh() async -> Bool
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
@@ -56,8 +57,11 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
     /// Counts refreshes, so an older one that ends late never replaces a newer list.
     @ObservationIgnored private var refreshes = 0
-    /// The refresh whose list `panes` holds.
+    /// The refresh whose list `panes` holds, or the refreshes begun when an end last changed it: no listing begun
+    /// before that end is stored.
     @ObservationIgnored private var storedRefresh = 0
+    /// The newest refresh whose list was stored, an end since or not.
+    @ObservationIgnored private var newestStoredListing = 0
 
     /// `tmux` finds the binary when called (`installedTmux()`); `workdeck` is the bundled command a Terminal window
     /// attaches with; `scriptFolder` holds the scripts `run` writes. `socket` is the server's socket: without it no
@@ -105,10 +109,14 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         refreshes += 1
         let generation = refreshes
         guard let listed = await listPanes() else { return false }
-        // A list stored meanwhile by a newer refresh, or an end since this listing began, is newer than it: nothing of
-        // it is stored, and it is no listing to act on (a first read would prune by panes older than it).
-        guard generation > storedRefresh else { return false }
+        guard generation > storedRefresh else {
+            // A list stored meanwhile by a newer refresh, or an end since this listing began, is newer than it, and
+            // nothing of it is stored. A listing begun after it and stored since vouches for the panes; without one
+            // they are the older panes an end changed, which a first read must not prune by.
+            return newestStoredListing > generation
+        }
         storedRefresh = generation
+        newestStoredListing = generation
         panes = listed
         return true
     }

@@ -207,6 +207,37 @@ final class FakeTmux: @unchecked Sendable {
         """
 }
 
+/// Holds the first `list-panes` call `tmux` gets after it is made until `release()`, as a tmux that is slow to answer;
+/// later calls go through. It replaces `tmux.onCall`.
+final class HeldTmuxListing: @unchecked Sendable {
+    private let isFirst = LockedValue(true)
+    private let listing = DispatchSemaphore(value: 0)
+    private let released = DispatchSemaphore(value: 0)
+
+    init(_ tmux: FakeTmux) {
+        tmux.onCall = { [isFirst, listing, released] arguments in
+            guard arguments.count > 4, arguments[4] == "list-panes", isFirst.value else { return }
+            isFirst.value = false
+            listing.signal()
+            released.wait()
+        }
+    }
+
+    /// Returns once the held call has begun.
+    func waitUntilHeld() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global().async { [listing] in
+                listing.wait()
+                continuation.resume()
+            }
+        }
+    }
+
+    func release() {
+        released.signal()
+    }
+}
+
 /// A value a fake's callback sets from wherever it runs.
 final class LockedValue<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()

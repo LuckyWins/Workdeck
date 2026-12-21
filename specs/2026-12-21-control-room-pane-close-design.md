@@ -38,10 +38,10 @@ confirmation; losing the chat itself (its transcript stays, it can be continued 
   closed by mistake loses nothing, it can be continued)*. Help: "End this chat". On a pane whose chat ended (dimmed,
   "ended") × empties the pane without a question *(my call)*. An empty pane has none.
 - **Active or not**, decided at the click:
-  - active: the chat's tmux session holds more than the chat, since `kill-session` ends all of it: tmux's last listing
-    has another pane in it (a split window, another window), or another live chat runs there (a nested agent, Codex's
-    app-server running several); a session that listing has no pane of cannot be told alone, and asks too
-    *(final review)*;
+  - active: the chat's tmux session holds more than the chat, since `kill-session` ends all of it: a tmux listing
+    made at the click (and again after the screen read) has another pane in it (a split window, another window), or
+    another live chat runs there (a nested agent, Codex's app-server running several); a listing that failed, or that
+    has no pane of the session, cannot tell, and asks too *(final review)*;
   - active: the chat's state is working or needs you (a question or a permission prompt);
   - otherwise the pane's screen is read twice about 100 ms apart, as the writer does (`ChatScreen`): both
     `promptEmpty` → inactive; `promptWithDraft`, `unknown`, a pane in tmux's copy mode, or no capture → active (fails

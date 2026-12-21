@@ -951,6 +951,14 @@ final class ControlRoomController {
         return true
     }
 
+    /// Lists Workdeck's tmux again now, as a refresh does (a pane's ×, pane close spec, which must not decide from a
+    /// listing made before a split or a new window): `true` when the list was taken, `false` while the window is
+    /// closed, when the listing failed, or when an end superseded it with no listing since.
+    func readTmuxNow() async -> Bool {
+        guard isOpen else { return false }
+        return await readTmux(showing: showing)
+    }
+
     /// Ends the tmux session `name` (a pane's ×, pane close spec): `true` when tmux ended it. tmux is then read again,
     /// as a refresh does, so `tmuxChats` no longer holds the session once this returns and the fill never puts it back.
     func endTmuxSession(_ name: String) async -> Bool {
@@ -967,7 +975,8 @@ final class ControlRoomController {
 
     /// Whether ending the tmux session `name` would end more than its chat (pane close spec): tmux's last listing has
     /// another pane in it (a split window, another window), or another live chat of either agent runs there (a nested
-    /// agent, Codex's app-server running several). `nil` when the listing has no pane in it, so it cannot tell.
+    /// agent, Codex's app-server running several). `nil` when the listing has no pane in it, so it cannot tell. The
+    /// listing is the last one taken: `readTmuxNow` first for one made now.
     func tmuxSessionIsShared(_ name: String) -> Bool? {
         let chats = (claudeSessions() + codexSessions()).count { tmux.sessionName(for: $0) == name }
         if chats > 1 { return true }

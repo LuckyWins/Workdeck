@@ -1044,6 +1044,55 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// A split made since Control Room last listed tmux (no chat came or went, so nothing listed it again): the close
+    /// lists tmux afresh, sees the second pane and asks; the screen is not read and nothing ends.
+    @Test func aSplitMadeSinceTheLastListingAsks() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
+        fixture.tmux.morePanes = ["s1": 1]
+        #expect(fixture.tmux.paneCount(inSession: "s1") == 1)
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .sharedTerminal))
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(!terminal.calls.contains(.capture("%101")))
+        room.isOpen = false
+    }
+
+    /// The listing made at the click failed: nothing says the session holds the chat alone, so an idle chat with an
+    /// empty box asks, its screen not read.
+    @Test func aListingThatFailsAtTheClickAsks() async {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle], terminal: terminal)
+        fixture.tmux.refreshSucceeds = false
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation == ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .unreadable))
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(!terminal.calls.contains(.capture("%101")))
+        room.isOpen = false
+    }
+
+    /// A pane given another chat while tmux is listed for its × is left alone.
+    @Test func aPaneGivenAnotherChatWhileTmuxIsListedIsLeftAlone() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], terminal: terminal)
+        let reads = fixture.tmux.refreshes
+        let gate = AsyncStream<Void>.makeStream()
+        fixture.tmux.refreshGate = { for await _ in gate.stream { break } }
+        let closing = Task { await controller.close(0, session: "s1") }
+        for _ in 0..<10_000 where fixture.tmux.refreshes == reads {
+            await Task.yield()
+        }
+        try #require(fixture.tmux.refreshes == reads + 1)
+        fixture.tmux.refreshGate = nil
+        controller.place("s2", in: 0)
+        gate.continuation.yield()
+        await closing.value
+        #expect(controller.closeConfirmation == nil)
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(controller.grid.session(in: 0) == "s2")
+        room.isOpen = false
+    }
+
     /// Another live chat in the chat's session (a nested `claude -p`, Codex's app-server running several) asks too.
     @Test func aChatSharingItsSessionWithAnotherAsks() async {
         let terminal = FakeChatTerminal()
@@ -1259,7 +1308,9 @@ struct ControlRoomGridControllerTests {
         let kept = ControlRoomGrid(layout: .twoByOne, slots: [], pinned: [1])
         let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], grid: kept, terminal: terminal)
         #expect(controller.grid.session(in: 0) == "s1")
-        fixture.tmux.refreshSucceeds = false
+        // tmux lists for the click's decision, then fails from the end on.
+        let tmux = fixture.tmux
+        tmux.endGate = { tmux.refreshSucceeds = false }
         await controller.close(0, session: "s1")
         #expect(fixture.tmux.endRequests == ["s1"])
         #expect(room.tmuxChats["s1"] == nil)

@@ -204,10 +204,12 @@ struct ControlRoomControllerTests {
         return calendar
     }
 
+    /// `workdeckTmux` replaces the fake `tmux`.
     private func makeController(
         sleep: @escaping @Sendable (Duration) async -> Void = { _ in },
         liveness: any ProcessLiveness = FakeLiveness(),
-        terminal: (any ChatTerminal)? = nil
+        terminal: (any ChatTerminal)? = nil,
+        workdeckTmux: (any WorkdeckTmuxing)? = nil
     ) -> ControlRoomController {
         let lists = lists
         let activated = activated
@@ -218,7 +220,7 @@ struct ControlRoomControllerTests {
             codexSessions: { lists.codex },
             historyDirectories: [.claudeCode: [claudeLive, claudeArchive], .codex: [codexLive, codexArchive]],
             words: source,
-            tmux: tmux,
+            tmux: workdeckTmux ?? tmux,
             activateClaude: { activated.claude.append($0) },
             activateCodex: { activated.codex.append($0) },
             clock: { clock.now },
@@ -1274,6 +1276,44 @@ struct ControlRoomControllerTests {
         lists.claude.append(session("e"))
         tmux.names["e"] = "s5"
         #expect(controller.tmuxSessionIsShared("s5") == nil)
+    }
+
+    /// After tmux refused to end a session, the check that it is gone reads tmux again; when a newer listing was
+    /// stored while that one ran, the newer tells: a session it no longer has is gone already (no "could not end").
+    @Test func aSessionIsGoneByANewerListingStoredWhileTheCheckRan() async throws {
+        let fakeTmux = try FakeTmux()
+        let socket = root.appending(path: "tmux-socket")
+        FileManager.default.createFile(atPath: socket.path, contents: Data())
+        fakeTmux.sessions = ["abc"]
+        fakeTmux.panePIDs = ["abc": 100]
+        let binary = fakeTmux.binary
+        let workdeckTmux = WorkdeckTmuxController(
+            tmux: { binary },
+            starter: TmuxServerStarter(supportDirectory: root.appending(path: "Support"), runner: NothingStarts(),
+                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true },
+                                       call: { _ in TmuxCallResult(status: 113, output: "") }),
+            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
+            launcher: FakeTerminalLauncher(),
+            scripts: FakeScriptRunner(),
+            scriptFolder: root.appending(path: "Scripts"),
+            call: fakeTmux.call,
+            parentPID: { _ in nil },
+            workspace: FakeWorkspace(),
+            socket: socket
+        )
+        let controller = makeController(workdeckTmux: workdeckTmux)
+        controller.isOpen = true
+        await controller.settle()
+        #expect(workdeckTmux.isListed("abc"))
+        // The check's listing is slow; meanwhile the session ends and a newer listing is stored.
+        let held = HeldTmuxListing(fakeTmux)
+        let check = Task { await controller.tmuxSessionIsGone("abc") }
+        await held.waitUntilHeld()
+        fakeTmux.sessions = []
+        #expect(await workdeckTmux.refresh())
+        held.release()
+        #expect(await check.value)
+        controller.isOpen = false
     }
 
     // MARK: Writing
@@ -2664,5 +2704,12 @@ struct ControlRoomControllerTests {
             "k", pid: 105, on: "AskUserQuestion", call: .questions([Screens.lunchAsked]), screens: [Screens.lunch], terminal: terminal
         )
         #expect(cold.quickAnswerOffer(for: coldItem) == .none)
+    }
+}
+
+/// Starts no tmux server and runs nothing.
+private struct NothingStarts: ProgramRunning {
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? {
+        nil
     }
 }

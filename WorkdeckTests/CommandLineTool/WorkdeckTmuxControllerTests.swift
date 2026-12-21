@@ -436,6 +436,34 @@ final class WorkdeckTmuxControllerTests {
         #expect(workdeckTmux.sessionName(for: session(pid: 200)) == "def")
     }
 
+    /// A listing that a newer one, stored while it ran, superseded still counts as read: the newer list is the
+    /// fresher, and the older one is not stored over it. So does one an end superseded once a listing begun after the
+    /// end was stored.
+    @Test func aListingSupersededByANewerStoredOneCountsAsRead() async {
+        serverRuns(["abc"])
+        tmux.panePIDs = ["abc": 100, "def": 200]
+        let workdeckTmux = controller()
+        let held = HeldTmuxListing(tmux)
+        let older = Task { await workdeckTmux.refresh() }
+        await held.waitUntilHeld()
+        tmux.sessions = ["abc", "def"]
+        #expect(await workdeckTmux.refresh())
+        // The older one, answered now, would list without def.
+        tmux.sessions = ["abc"]
+        held.release()
+        #expect(await older.value)
+        #expect(workdeckTmux.isListed("def"))
+
+        let heldAgain = HeldTmuxListing(tmux)
+        let beforeTheEnd = Task { await workdeckTmux.refresh() }
+        await heldAgain.waitUntilHeld()
+        #expect(await workdeckTmux.endSession(name: "def"))
+        #expect(await workdeckTmux.refresh())
+        heldAgain.release()
+        #expect(await beforeTheEnd.value)
+        #expect(!workdeckTmux.isListed("def") && workdeckTmux.isListed("abc"))
+    }
+
     @Test func unavailableWithoutTmux() async {
         serverRuns(["abc"])
         tmux.panePIDs = ["abc": 100]
