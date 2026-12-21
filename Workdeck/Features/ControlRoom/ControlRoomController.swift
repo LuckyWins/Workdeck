@@ -159,6 +159,13 @@ final class ControlRoomController {
         reader.words[key]
     }
 
+    /// The blocks to draw of an agent's words, parsed once, as they were read; `nil` for a text shown as plain text. Kept
+    /// with the words while the window is open and dropped with them: a view that asks as it closes leaves nothing.
+    func markdown(for text: String) -> [FeedMarkdownBlock]? {
+        markdownLookups += 1
+        return isOpen ? reader.markdown(for: text) : FeedMarkdown.parse(text)
+    }
+
     /// What the user typed to start the turn; `nil` until read or when not found ("You" alone).
     func prompt(for key: PromptKey) -> AgentWords? {
         reader.prompts[key]
@@ -696,6 +703,14 @@ final class ControlRoomController {
 
     /// How many times the feed's items were built.
     @ObservationIgnored private(set) var itemRebuilds = 0
+
+    /// Texts whose Markdown blocks are held now.
+    var heldMarkdownCount: Int {
+        reader.markdownCount
+    }
+
+    /// How many times a view asked for a text's blocks.
+    @ObservationIgnored private(set) var markdownLookups = 0
 
     // MARK: Opening and closing
 

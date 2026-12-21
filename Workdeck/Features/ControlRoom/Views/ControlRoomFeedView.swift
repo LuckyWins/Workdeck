@@ -460,6 +460,7 @@ struct ControlRoomFeedView: View {
             .padding(.vertical, 14)
             // The same feed's hold each pass, so the rows that read it do not run again on every refresh.
             .environment(\.controlRoomHold, ControlRoomHold(owner: ObjectIdentifier(arrivals)) { hold(rising: $0) })
+            .environment(\.controlRoomMarkdown, ControlRoomMarkdown(controller))
             .environment(\.controlRoomFeedTopInset, topInset)
         }
         // A long feed opens on its newest; a short one starts at the top, like a page.

@@ -1,6 +1,6 @@
 # Workdeck — Control Room: Markdown Drawn in the Feed
 
-**Status:** Design, 2026-12-21. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
+**Status:** Implemented, 2026-12-21. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
 user's call). Changes control room part 1's "Markdown shows as plain text" (`specs/2026-12-15-control-room-1-window-design.md`
 §5, the long words bullet, and the prompt's "Drawn like the agent's words" line) for agents' words and for prompts.
 

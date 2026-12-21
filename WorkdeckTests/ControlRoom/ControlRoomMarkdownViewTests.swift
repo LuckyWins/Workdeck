@@ -106,9 +106,10 @@ import Testing
         #expect(abs(three - one - 39) <= 1, "one \(one), three \(three)")
     }
 
-    /// The roles and words VoiceOver would get for `view`. The app builds that tree only for an assistive client, which
-    /// it is told is there while this runs; nothing else runs on the main actor meanwhile.
-    private func spoken(_ view: some View) -> [(role: NSAccessibility.Role?, words: String)] {
+    /// The roles and words VoiceOver would get for `view`, in order, groups left out for what they hold. The app builds
+    /// that tree only for an assistive client, which it is told is there while this runs; nothing else runs on the main
+    /// actor meanwhile.
+    static func spoken(_ view: some View) -> [(role: NSAccessibility.Role?, words: String)] {
         func tellApp(_ isAssisted: Bool) {
             NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: isAssisted), with: "AXEnhancedUserInterface")
         }
@@ -116,19 +117,22 @@ import Testing
             let selector = NSSelectorFromString(name)
             return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
         }
+        func read(_ element: NSObject) -> [(role: NSAccessibility.Role?, words: String)] {
+            let words = (value("accessibilityLabel", of: element) ?? value("accessibilityValue", of: element)) as? String
+            let children = (value("accessibilityChildren", of: element) as? [NSObject]) ?? []
+            if words == nil, !children.isEmpty { return children.flatMap(read) }
+            return [((value("accessibilityRole", of: element) as? String).map(NSAccessibility.Role.init(rawValue:)), words ?? "")]
+        }
         tellApp(true)
         defer { tellApp(false) }
         let host = NSHostingView(rootView: view)
         host.frame = CGRect(x: 0, y: 0, width: 300, height: 600)
         host.layoutSubtreeIfNeeded()
-        return ((value("accessibilityChildren", of: host) as? [NSObject]) ?? []).map { element in
-            let words = (value("accessibilityLabel", of: element) ?? value("accessibilityValue", of: element)) as? String
-            return ((value("accessibilityRole", of: element) as? String).map(NSAccessibility.Role.init(rawValue:)), words ?? "")
-        }
+        return ((value("accessibilityChildren", of: host) as? [NSObject]) ?? []).flatMap(read)
     }
 
     @Test func headingsAreHeadersToVoiceOver() throws {
-        let read = spoken(try view("# One\n\nText\n\n#### Four"))
+        let read = Self.spoken(try view("# One\n\nText\n\n#### Four"))
         #expect(read.map(\.words) == ["One", "Text", "Four"])
         #expect(read.map(\.role) == [NSAccessibility.Role(rawValue: "AXHeading"), .staticText, NSAccessibility.Role(rawValue: "AXHeading")])
     }

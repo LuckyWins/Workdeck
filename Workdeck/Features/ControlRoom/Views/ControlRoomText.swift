@@ -413,8 +413,9 @@ nonisolated enum ControlRoomText {
         }
     }
 
-    /// The agent's words as plain text (spec §5): fences, heading marks and inline markup (bold, italics, code, links)
-    /// are dropped, list marks become bullets, and code inside fences is kept as written.
+    /// The agent's words as plain text, for the list's previews and for words not drawn from their Markdown
+    /// (`ControlRoomWords`): fences, heading marks and inline markup (bold, italics, code, links) are dropped, list marks
+    /// become bullets, and code inside fences is kept as written.
     static func plain(_ markdown: String) -> String {
         var lines: [String] = []
         var inFence = false

@@ -4,8 +4,9 @@ import Observation
 /// Reads the agents' words, the prompts, the waiting calls and the chats' titles for Control Room (control room spec
 /// §6, §7a, §12.4, §12.5): one read at a time, off the main actor inside the source; each turn's words and prompt once,
 /// each waiting call once per ID, and each title once and again after each new `Stop` (a new chat gets its title after
-/// its first turn, a renamed one its new title). What it read is held in memory only, never stored or logged; `prune`
-/// drops what is past the kept days and `reset()` drops all of it.
+/// its first turn, a renamed one its new title). The words' Markdown is parsed with them, off the main actor too. What it
+/// read is held in memory only, never stored or logged; `prune` drops what is past the kept days and `reset()` drops all
+/// of it.
 @Observable
 final class ControlRoomReader {
     /// A turn that just ended, a "needs you" or a prompt that just came, whose words, call or prompt were not found, is
@@ -36,6 +37,9 @@ final class ControlRoomReader {
     /// read, so none of them loses its line to it. Without it a retry reads the starts of its first read.
     @ObservationIgnored var heldEvents: ((String) -> [HookEvent])?
 
+    /// The blocks to draw of each text in `words`, `nil` for one shown as plain text: parsed once, as it was read. Not
+    /// observed: a text's blocks never change, and the views see the text itself come.
+    @ObservationIgnored private var markdown: [String: [FeedMarkdownBlock]?] = [:]
     @ObservationIgnored private let source: any AgentWordsSource
     @ObservationIgnored private let sleep: @Sendable (Duration) async -> Void
     @ObservationIgnored private let clock: () -> Date
@@ -87,6 +91,19 @@ final class ControlRoomReader {
     /// on (a key not asked for yet is awaited: the next request asks for it).
     func isAwaitingPrompt(_ key: PromptKey) -> Bool {
         prompts[key] == nil && !notYours.contains(key) && !missedPrompts.contains(key)
+    }
+
+    /// What `FeedMarkdown.parse` gives for `text`: held for the words read, else parsed here and held with them.
+    func markdown(for text: String) -> [FeedMarkdownBlock]? {
+        if let held = markdown[text] { return held }
+        let blocks = FeedMarkdown.parse(text)
+        markdown.updateValue(blocks, forKey: text)
+        return blocks
+    }
+
+    /// For tests only: how many texts' blocks are held.
+    var markdownCount: Int {
+        markdown.count
     }
 
     /// A `Stop` or "needs you" that just came, by the tap or the history load: read once more if its words, or the
@@ -211,6 +228,8 @@ final class ControlRoomReader {
     func prune(before cutoff: Date, keeping sessions: Set<String>) {
         if words.keys.contains(where: { $0.end < cutoff }) {
             words = words.filter { $0.key.end >= cutoff }
+            let texts = Set(words.values.map(\.text))
+            markdown = markdown.filter { texts.contains($0.key) }
         }
         if askedWords.contains(where: { $0.end < cutoff }) {
             askedWords = askedWords.filter { $0.end >= cutoff }
@@ -256,6 +275,7 @@ final class ControlRoomReader {
     func reset() {
         generation += 1
         words = [:]
+        markdown = [:]
         titles = [:]
         prompts = [:]
         notYours = []
@@ -310,6 +330,14 @@ final class ControlRoomReader {
             let activeAt = isRetry ? clock() : turnEnds.max() ?? clock()
             let found = await source.words(for: chat, turnEnds: turnEnds, activeAt: activeAt)
             guard self.generation == generation else { return }
+            // Parsed before they land, so no view ever parses a long text on the main actor.
+            let parsed = await Self.parse(Set(found.values.map(\.text)).subtracting(markdown.keys))
+            guard self.generation == generation else { return }
+            for key in keys where askedWords.contains(key) {
+                if let text = found[key.end]?.text, let blocks = parsed[text] {
+                    markdown.updateValue(blocks, forKey: text)
+                }
+            }
             let missing = hold(keys, into: \.words, isAsked: askedWords.contains, fresh: fresh, isRetry: isRetry) {
                 found[$0.end]
             }
@@ -411,6 +439,11 @@ final class ControlRoomReader {
             onRead?()
         }
         return missing
+    }
+
+    @concurrent
+    private nonisolated static func parse(_ texts: Set<String>) async -> [String: [FeedMarkdownBlock]?] {
+        Dictionary(uniqueKeysWithValues: texts.map { ($0, FeedMarkdown.parse($0)) })
     }
 
     private static func lacksAnswers(_ call: PendingCall) -> Bool {

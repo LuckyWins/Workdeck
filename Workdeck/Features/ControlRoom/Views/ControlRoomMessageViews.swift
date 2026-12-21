@@ -38,8 +38,8 @@ struct ControlRoomAvatar: View {
     }
 }
 
-/// An agent's words, already plain text (`ControlRoomText.plain`), cut at `ControlRoomText.collapsedLines` unless
-/// expanded; a command in a monospaced font.
+/// A text as it is, with no Markdown drawn: a prompt as typed, an agent's words made plain (`ControlRoomText.plain`), cut
+/// at `ControlRoomText.collapsedLines` unless expanded; a command in a monospaced font.
 struct ControlRoomWordsText: View {
     let plain: String
     var isExpanded: Bool
@@ -63,91 +63,241 @@ struct ControlRoomWordsText: View {
     }
 }
 
-/// The words with "Show more" when they are longer than the cut: an agent's words, a prompt in the blue bubble, or a
-/// waiting command. Opening animates the height (the user, 2026-12-16: the block jumped): the whole text is laid out
-/// and drawn clipped to a height going from the cut's measure to the whole's. Words longer than the measures take open
+/// Where the views get the blocks of an agent's words: in the feed from the controller, which parses each text once;
+/// outside one they are parsed on each call.
+///
+/// Equal by whose it is, not by its closure, as `ControlRoomHold` is: the rows that read it run again only for another
+/// feed.
+struct ControlRoomMarkdown: Equatable {
+    static var uncached: ControlRoomMarkdown {
+        ControlRoomMarkdown(owner: ObjectIdentifier(ControlRoomMarkdown.self)) { FeedMarkdown.parse($0) }
+    }
+
+    private let owner: ObjectIdentifier
+    private let blocks: (String) -> [FeedMarkdownBlock]?
+
+    init(_ controller: ControlRoomController) {
+        self.init(owner: ObjectIdentifier(controller)) { controller.markdown(for: $0) }
+    }
+
+    private init(owner: ObjectIdentifier, _ blocks: @escaping (String) -> [FeedMarkdownBlock]?) {
+        self.owner = owner
+        self.blocks = blocks
+    }
+
+    static func == (lhs: ControlRoomMarkdown, rhs: ControlRoomMarkdown) -> Bool {
+        lhs.owner == rhs.owner
+    }
+
+    func callAsFunction(_ text: String) -> [FeedMarkdownBlock]? {
+        blocks(text)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var controlRoomMarkdown = ControlRoomMarkdown.uncached
+}
+
+/// The words with "Show more" when they are longer than the cut: an agent's words drawn from their Markdown, cut at six
+/// lines' height through whatever block falls there, and a prompt in the blue bubble or a waiting command as written, cut
+/// after six lines. Opening animates the height (the user, 2026-12-16: the block jumped): the whole is laid out and drawn
+/// clipped to a height going from the cut's to the whole's. A text as written that is longer than its measures take opens
 /// at once. Closing is at once, with the feed scrolled so Show more comes where Show less was.
 struct ControlRoomWords: View {
     enum Look {
-        /// An agent's words: Markdown as plain text, a link to show more.
+        /// An agent's words: drawn from their Markdown, or plain where they cannot be; a link to show more.
         case words
-        /// The user's prompt, white on blue: Markdown as plain text, a white underlined link.
+        /// The user's prompt, white on blue: as typed, a white underlined link.
         case prompt
         /// A shell command: as written, monospaced.
         case command
     }
 
-    /// The most characters the cut text and the two measures lay out: far more than six lines hold, so a long prompt
-    /// is laid out in full only when shown in full.
+    /// The most characters a cut text lays out, its measures too: far more than six lines hold, so a long one is laid out
+    /// in full only when shown in full.
     static let collapsedCharacterLimit = 4_000
 
-    /// The words as shown, made once per bubble; `collapsed` is their start, for the cut text and the measures.
-    let plain: String
-    let collapsed: String
-    private let look: Look
-    /// The measures take the whole text: its height can animate.
-    private let isMeasuredWhole: Bool
+    /// How tall words drawn from their Markdown show at most before Show more: six lines of their text.
+    static let collapsedHeight: CGFloat = {
+        let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: ControlRoomMarkdownMetrics.textSize))
+        let lines = CGFloat(ControlRoomText.collapsedLines)
+        return lines * line + (lines - 1) * ControlRoomWordsText.lineSpacing
+    }()
+
+    let text: String
+    var look: Look = .words
 
     /// Open, or opening.
     @State private var isExpanded = false
     /// The whole text is laid out: from the start of opening until closed.
     @State private var showsAll = false
+    /// Show more was clicked on drawn words, whose whole height is not measured yet.
+    @State private var isOpening = false
     /// How tall the text shows, kept where a change does not draw the words again: what closing takes away.
     @State private var shown = ControlRoomWordsHeight()
-    @State private var collapsedHeight: CGFloat = 0
+    /// The height of the cut text as written, measured; drawn words are cut at `collapsedHeight`.
+    @State private var cutHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlRoomHold) private var hold
+    @Environment(\.controlRoomMarkdown) private var markdown
 
     static let animation = Animation.easeInOut(duration: ControlRoomMotion.changeDuration)
 
-    init(text: String, look: Look = .words) {
-        plain = Self.shown(text, look: look)
-        collapsed = Self.collapsed(plain)
-        isMeasuredWhole = collapsed.endIndex == plain.endIndex
-        self.look = look
+    var body: some View {
+        let blocks = blocks
+        let collapsedHeight = blocks == nil ? cutHeight : Self.collapsedHeight
+        VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if let blocks {
+                    drawn(blocks)
+                } else {
+                    written
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [shown] in shown.height = $0 }
+            if Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight) {
+                toggle {
+                    if isExpanded {
+                        close(to: collapsedHeight)
+                    } else {
+                        open(isMeasured: blocks == nil)
+                    }
+                }
+                .font(.subheadline)
+            }
+        }
+        // A table, a code block or a rule runs across the bubble, also while the cut hides it.
+        .frame(maxWidth: blocks.map(ControlRoomMarkdownView.takesFullWidth) == true ? .infinity : nil, alignment: .leading)
     }
 
-    var body: some View {
+    /// What to draw of an agent's words; `nil` where the text shows as it is: a prompt, a command, words too long to parse,
+    /// and words Markdown shows nothing of (a link's definition alone).
+    private var blocks: [FeedMarkdownBlock]? {
+        guard look == .words, let blocks = markdown(text), !blocks.isEmpty else { return nil }
+        return blocks
+    }
+
+    // MARK: Drawn from Markdown
+
+    private nonisolated struct Measure: Equatable, Sendable {
+        var height: CGFloat
+        /// Of the whole, not of the start a cut bubble lays out.
+        var isWhole: Bool
+    }
+
+    /// Clipped at the cut's height; below it the clipped blocks take no clicks from the rows after.
+    private func drawn(_ blocks: [FeedMarkdownBlock]) -> some View {
+        let isWhole = showsAll
+        return ControlRoomMarkdownView(blocks: isWhole ? blocks : Self.start(of: blocks))
+            .onGeometryChange(for: Measure.self) { Measure(height: $0.size.height, isWhole: isWhole) } action: { measure in
+                fullHeight = measure.height
+                guard isOpening, measure.isWhole else { return }
+                isOpening = false
+                // Held again: laying out a very long reply may outlast the hold its click began.
+                hold()
+                expand()
+            }
+            .frame(maxHeight: isExpanded ? fullHeight : Self.collapsedHeight, alignment: .top)
+            .fixedSize(horizontal: false, vertical: true)
+            .clipped()
+            .contentShape(Rectangle())
+    }
+
+    /// The start of `blocks` a cut bubble lays out: enough to pass the cut whatever they hold, so its height still tells
+    /// that they are cut, and no more, as a table of a thousand rows takes about a second. A text counts by its characters,
+    /// up to `collapsedCharacterLimit`. A table's rows and a code block's lines never wrap, so each counts alike however
+    /// long it is: twice the lines the cut shows make up the limit. A block that says little counts for the height it
+    /// takes all the same.
+    static func start(of blocks: [FeedMarkdownBlock]) -> [FeedMarkdownBlock] {
+        let line = collapsedCharacterLimit / (2 * ControlRoomText.collapsedLines)
+        let least = collapsedCharacterLimit / 40
+        var left = collapsedCharacterLimit
+        var start: [FeedMarkdownBlock] = []
+        for var block in blocks {
+            guard left > 0 else { break }
+            let characters = block.text.characters
+            let lines = (left + line - 1) / line
+            switch block.kind {
+            case .heading, .paragraph:
+                if let end = characters.index(characters.startIndex, offsetBy: left, limitedBy: characters.endIndex) {
+                    block.text = AttributedString(block.text[..<end])
+                    left = 0
+                } else {
+                    left -= max(characters.count, least)
+                }
+            case .code:
+                var count = 1
+                var lineStart = characters.startIndex
+                while let end = characters[lineStart...].firstIndex(where: \.isNewline) {
+                    if count == lines {
+                        block.text = AttributedString(block.text[..<end])
+                        break
+                    }
+                    count += 1
+                    lineStart = characters.index(after: end)
+                }
+                left -= line * count
+            case var .table(table):
+                // Its header is a row too.
+                table.rows = Array(table.rows.prefix(lines - 1))
+                block.kind = .table(table)
+                left -= line * (table.rows.count + 1)
+            case .rule:
+                left -= least
+            }
+            start.append(block)
+        }
+        return start
+    }
+
+    // MARK: As written
+
+    private var written: some View {
         let texts = layout(isExpanded: showsAll)
-        let isCut = Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight)
-        VStack(alignment: .leading, spacing: 4) {
-            // Both heights are measured hidden, so "Show less" stays while the words are open. The measures lie beside
-            // the shown text, not in its background, so they take the width the words are offered rather than the cut
-            // text's (as wide as its widest six lines). Zero points tall, they add no height; the whole text's measure
-            // sets the words' width, which stays as they open.
-            ZStack(alignment: .topLeading) {
-                measured(text(texts.measured, isExpanded: true)) { fullHeight = $0 }
-                    .frame(height: 0, alignment: .top)
-                    .hidden()
-                measured(text(texts.measured, isExpanded: false)) { collapsedHeight = $0 }
-                    .frame(height: 0, alignment: .top)
-                    .hidden()
-                text(texts.shown, isExpanded: showsAll)
-                    .frame(height: isCut && isMeasuredWhole ? (isExpanded ? fullHeight : collapsedHeight) : nil, alignment: .top)
-                    .clipped()
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [shown] in shown.height = $0 }
-                    .textSelection(.enabled)
-            }
-            if isCut {
-                toggle
-                    .font(.subheadline)
-            }
+        let isCut = Self.isCut(collapsedHeight: cutHeight, fullHeight: fullHeight)
+        // Both heights are measured hidden, so "Show less" stays while the words are open. The measures lie beside the
+        // shown text, not in its background, so they take the width the words are offered rather than the cut text's (as
+        // wide as its widest six lines). Zero points tall, they add no height; the whole text's measure sets the words'
+        // width, which stays as they open.
+        return ZStack(alignment: .topLeading) {
+            measured(text(texts.measured, isExpanded: true)) { fullHeight = $0 }
+                .frame(height: 0, alignment: .top)
+                .hidden()
+            measured(text(texts.measured, isExpanded: false)) { cutHeight = $0 }
+                .frame(height: 0, alignment: .top)
+                .hidden()
+            text(texts.shown, isExpanded: showsAll)
+                .frame(height: isCut && texts.isMeasuredWhole ? (isExpanded ? fullHeight : cutHeight) : nil, alignment: .top)
+                .clipped()
+                .textSelection(.enabled)
         }
     }
 
-    /// The text as shown: Markdown as plain text, a command as written.
+    /// The text as shown where no Markdown is drawn: an agent's words made plain, a prompt and a command as written.
     static func shown(_ text: String, look: Look) -> String {
         switch look {
-        case .words, .prompt: ControlRoomText.plain(text)
-        case .command: text.trimmingCharacters(in: .whitespacesAndNewlines)
+        case .words: ControlRoomText.plain(text)
+        case .prompt, .command: text.trimmingCharacters(in: .whitespacesAndNewlines)
         }
+    }
+
+    /// The text as shown, whole.
+    var plain: String {
+        Self.shown(text, look: look)
+    }
+
+    /// Its start, for the cut text and the measures.
+    var collapsed: String {
+        Self.collapsed(plain)
     }
 
     /// What is laid out: the words shown, whole only when open, and the text both measures take. Past the limit the
-    /// start is still longer than the cut, which is all the measures tell.
-    func layout(isExpanded: Bool) -> (shown: String, measured: String) {
-        (isExpanded ? plain : collapsed, collapsed)
+    /// start is still longer than the cut, which is all the measures tell; a height they took of the whole can animate.
+    func layout(isExpanded: Bool) -> (shown: String, measured: String, isMeasuredWhole: Bool) {
+        let plain = plain
+        let collapsed = Self.collapsed(plain)
+        return (isExpanded ? plain : collapsed, collapsed, collapsed.endIndex == plain.endIndex)
     }
 
     /// The start of `plain` the cut text shows: at most `collapsedCharacterLimit` characters.
@@ -156,23 +306,27 @@ struct ControlRoomWords: View {
         return String(plain[..<end])
     }
 
+    private func text(_ text: String, isExpanded: Bool) -> ControlRoomWordsText {
+        ControlRoomWordsText(plain: text, isExpanded: isExpanded, isCode: look == .command)
+    }
+
+    private func measured(_ view: some View, _ action: @escaping (CGFloat) -> Void) -> some View {
+        view.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { action($0) }
+    }
+
+    // MARK: Show more
+
     /// "Show more" only for words longer than the cut.
     static func isCut(collapsedHeight: CGFloat, fullHeight: CGFloat) -> Bool {
         fullHeight > collapsedHeight + 1
     }
 
-    private func text(_ text: String, isExpanded: Bool) -> ControlRoomWordsText {
-        ControlRoomWordsText(plain: text, isExpanded: isExpanded, isCode: look == .command)
-    }
-
     @ViewBuilder
-    private var toggle: some View {
+    private func toggle(_ action: @escaping () -> Void) -> some View {
         let title = isExpanded ? ControlRoomText.showLess : ControlRoomText.showMore
         if look == .prompt {
             // The link color would vanish on the blue bubble.
-            Button {
-                toggleExpansion()
-            } label: {
+            Button(action: action) {
                 Text(title)
                     .underline()
                     .foregroundStyle(.white)
@@ -180,36 +334,35 @@ struct ControlRoomWords: View {
             .buttonStyle(.plain)
             .pointerStyle(.link)
         } else {
-            Button(title) {
-                toggleExpansion()
-            }
-            .buttonStyle(.link)
+            Button(title, action: action)
+                .buttonStyle(.link)
         }
     }
 
-    private func toggleExpansion() {
-        if isExpanded {
-            // At once: animated, the rows coming into view above were made only as the height went, and showed blank
-            // or over one another (the user, 2026-12-16).
-            hold(rising: max(0, shown.height - collapsedHeight))
-            isExpanded = false
-            showsAll = false
-            return
-        }
+    /// At once: animated, the rows coming into view above were made only as the height went, and showed blank or over one
+    /// another (the user, 2026-12-16).
+    private func close(to collapsedHeight: CGFloat) {
+        hold(rising: max(0, shown.height - collapsedHeight))
+        isExpanded = false
+        showsAll = false
+    }
+
+    /// `isMeasured`: the whole's height is known already; else the whole is laid out first, still cut, and opens from its
+    /// measure.
+    private func open(isMeasured: Bool) {
         hold()
-        if reduceMotion {
-            isExpanded = true
-            showsAll = true
+        showsAll = true
+        if isMeasured {
+            expand()
         } else {
-            showsAll = true
-            withAnimation(Self.animation) {
-                isExpanded = true
-            }
+            isOpening = true
         }
     }
 
-    private func measured(_ view: some View, _ action: @escaping (CGFloat) -> Void) -> some View {
-        view.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { action($0) }
+    private func expand() {
+        withAnimation(reduceMotion ? nil : Self.animation) {
+            isExpanded = true
+        }
     }
 }
 
@@ -274,7 +427,10 @@ struct ControlRoomMessage: View {
         switch row {
         case let .words(chat, key, finished):
             if let words = controller.words(for: key) {
-                agent(ControlRoomMessageLine(place: place(chat), tag: finished.map(ControlRoomTag.finished), time: clock(key.end))) {
+                agent(
+                    ControlRoomMessageLine(place: place(chat), tag: finished.map(ControlRoomTag.finished), time: clock(key.end)),
+                    combines: false
+                ) {
                     ControlRoomWords(text: words.text)
                         .bubble()
                 }
@@ -287,15 +443,16 @@ struct ControlRoomMessage: View {
                 ControlRoomStepsRow(steps: steps, isExpanded: expandsSteps, isRunning: isRunning)
             case let .needsYou(chat, request, key, _, answered):
                 let motion = ControlRoomMotion(reduceMotion: reduceMotion)
+                let words = controller.words(for: key)
                 let answering = ControlRoomAnswering(controller, item: item, key: key)
                 // A permission answered from here shows so at once: Claude Code writes nothing until the call ends.
                 let isAnswered = answered || answering.answeredPermission != nil
                 agent(
                     ControlRoomMessageLine(place: place(chat), tag: .needs(answered: isAnswered), time: clock(key.end)),
-                    combines: !answering.hasControls
+                    combines: !answering.hasControls && words == nil
                 ) {
                     ControlRoomNeedsYou(
-                        request: request, words: controller.words(for: key), call: controller.call(for: key), answered: isAnswered,
+                        request: request, words: words, call: controller.call(for: key), answered: isAnswered,
                         answering: answering, glows: isArriving && !isAnswered && motion.glow != nil
                     )
                 }
@@ -330,8 +487,9 @@ struct ControlRoomMessage: View {
     }
 
     /// The agent's side: the header line over the message, one element for VoiceOver unless something in it takes a
-    /// click (`combines` false), whose parts are then read one by one.
-    private func agent(_ line: ControlRoomMessageLine, combines: Bool = true, @ViewBuilder content: () -> some View) -> some View {
+    /// click or it has the agent's words (`combines` false), whose parts are then read one by one: combined, text that can
+    /// be selected is left out, so only the header line would be read.
+    private func agent(_ line: ControlRoomMessageLine, combines: Bool, @ViewBuilder content: () -> some View) -> some View {
         ControlRoomSideLayout {
             VStack(alignment: .leading, spacing: Self.captionSpacing) {
                 ControlRoomMessageHeader(line: line)

@@ -388,7 +388,8 @@ struct ControlRoomViewsTests {
         // Short lines, then one far wider past the cut: the measures take the width the words are offered, not the
         // cut text's, so the whole text is measured as it opens and the bubble keeps its width.
         let text = (1...6).map { "Line \($0)" }.joined(separator: "\n") + "\nA line much wider than any of the six before it."
-        let cut = ControlRoomHosting.size(of: ControlRoomWords(text: text)).width
+        // Text as written, a prompt's here; a reply drawn from its Markdown has its own test.
+        let cut = ControlRoomHosting.size(of: ControlRoomWords(text: text, look: .prompt)).width
         let whole = ControlRoomHosting.size(of: ControlRoomWordsText(plain: text, isExpanded: true)).width
         let six = ControlRoomHosting.size(of: ControlRoomWordsText(plain: text, isExpanded: false)).width
         #expect(six < whole - 100)
@@ -783,10 +784,10 @@ struct ControlRoomViewsTests {
         func width(_ view: some View) -> CGFloat {
             ControlRoomHosting.size(of: view).width
         }
-        // The bubble: the prompt as plain text, else "You"; 11 points on each side.
+        // The bubble: the prompt as typed, its Markdown's marks too, else "You"; 11 points on each side.
         let bubblePadding = width(ControlRoomYouBubble(prompt: nil)) - width(Text(ControlRoomText.you))
         #expect(bubblePadding == 22)
-        #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "Fix the **flaky** limiter test"))) == width(Text(verbatim: "Fix the flaky limiter test")) + bubblePadding)
+        #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "Fix the **flaky** limiter test"))) == width(Text(verbatim: "Fix the **flaky** limiter test")) + bubblePadding)
         #expect(width(ControlRoomYouBubble(prompt: AgentWords(text: "  \n"))) == width(ControlRoomYouBubble(prompt: nil)))
 
         // In the feed: each "You" shows the prompt the controller holds for its turn.
@@ -1009,9 +1010,10 @@ struct ControlRoomViewsTests {
         let command = "npm run migrate -- --only `date +%F`_users *.sql"
         #expect(NeedsYouLine.lines(request: request, call: .command(command)) == [.request(request), .command(command)])
         #expect(NeedsYouLine.lines(request: request, call: .command(" \n")) == [.request(request)])
-        // The command as written: Markdown marks stay; words and prompts drop them.
+        // The command as written: Markdown marks stay, as in a prompt; words shown as plain text drop them.
         #expect(ControlRoomWords.shown(command, look: .command) == command)
-        #expect(ControlRoomWords.shown("**Fix** it", look: .prompt) == "Fix it")
+        #expect(ControlRoomWords.shown("**Fix** it\n", look: .prompt) == "**Fix** it")
+        #expect(ControlRoomWords.shown("**Fix** it", look: .words) == "Fix it")
         // Monospaced: every character takes the same width.
         func width(_ text: String, code: Bool) -> CGFloat {
             ControlRoomHosting.size(of: ControlRoomWordsText(plain: text, isExpanded: false, isCode: code)).width
