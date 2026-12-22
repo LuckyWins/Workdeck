@@ -762,6 +762,21 @@ struct ControlRoomWriterTests {
         #expect(!terminal.calls.contains { if case .capture = $0 { true } else { false } })
     }
 
+    @Test func aReadingNotWantedAnyMoreMakesNoFurtherCall() async {
+        chats.byID["limited"] = WritableChat(agent: .claudeCode, pid: 182, isWaiting: false, isInTmux: true, otherProcesses: [183])
+        // Its pane, the other chats' panes, the mode and two captures.
+        for wanted in 0...4 {
+            let terminal = FakeChatTerminal()
+            terminal.add(pid: 182, pane: "%182", screens: [Screens.limitReached])
+            let shown = await makeWriter(terminal: terminal).showsUsageLimit(sessionID: "limited") { terminal.calls.count < wanted }
+            #expect(!shown)
+            #expect(terminal.calls.count == wanted)
+        }
+        terminal.add(pid: 182, pane: "%182", screens: [Screens.limitReached])
+        #expect(await writer.showsUsageLimit(sessionID: "limited") { true })
+        #expect(terminal.calls == [.pane(182), .panes([183]), .mode("%182"), .capture("%182"), .capture("%182")])
+    }
+
     @Test(.timeLimit(.minutes(1))) func readingForALimitHoldsNoWriteUp() async {
         place("limited", pid: 180, screens: [Screens.limitReached])
         place("open", pid: 181, screens: [Screens.empty, Screens.pasted])

@@ -344,15 +344,17 @@ final class ControlRoomWriter {
     /// `nil` on any doubt, a pane in copy mode included. Reads only, and not one at a time with the writes: a reading
     /// during a paste sees a draft, which only makes closing ask.
     func readComposer(sessionID: String) async -> ChatScreen? {
-        guard let chat = chat(sessionID), let (pane, terminal) = await paneToRead(chat) else { return nil }
+        guard let chat = chat(sessionID), let (pane, terminal) = await paneToRead(chat, while: { true }) else { return nil }
         return await steadyScreen(pane, agent: chat.agent, terminal)
     }
 
-    /// The pane of a chat in Workdeck's tmux that runs no other chat and is in no mode; `nil` on any doubt.
-    private func paneToRead(_ chat: WritableChat) async -> (pane: String, terminal: any ChatTerminal)? {
-        guard chat.isInTmux, let pid = chat.pid, let terminal = terminal(), let pane = await terminal.pane(forProcess: pid),
-              await !sharesPane(pane, chat, terminal),
-              await terminal.isInMode(pane: pane) == .some(false) else { return nil }
+    /// The pane of a chat in Workdeck's tmux that runs no other chat and is in no mode; `nil` on any doubt, and as soon
+    /// as it is not wanted any more, asked before each call.
+    private func paneToRead(_ chat: WritableChat, while isWanted: () -> Bool) async -> (pane: String, terminal: any ChatTerminal)? {
+        guard chat.isInTmux, let pid = chat.pid, let terminal = terminal(),
+              isWanted(), let pane = await terminal.pane(forProcess: pid),
+              isWanted(), await !sharesPane(pane, chat, terminal),
+              isWanted(), await terminal.isInMode(pane: pane) == .some(false) else { return nil }
         return (pane, terminal)
     }
 
@@ -360,12 +362,14 @@ final class ControlRoomWriter {
 
     /// Whether a Claude Code chat in Workdeck's tmux shows that it waits at its plan limit (`UsageLimitLine`; dialogs
     /// spec §5): two captures `captureGap` apart both show the line; `false` on any doubt. Reads only, and like
-    /// `readComposer` not one at a time with the writes, so it never holds one up. The screen's lines stay here.
-    func showsUsageLimit(sessionID: String) async -> Bool {
-        guard let chat = chat(sessionID), chat.agent == .claudeCode, let (pane, terminal) = await paneToRead(chat),
-              let first = await terminal.capture(pane: pane), UsageLimitLine.isShown(in: first) else { return false }
+    /// `readComposer` not one at a time with the writes, so it never holds one up. Once `isWanted` says no (the window
+    /// closed) no further call is made. The screen's lines stay here.
+    func showsUsageLimit(sessionID: String, while isWanted: () -> Bool = { true }) async -> Bool {
+        guard let chat = chat(sessionID), chat.agent == .claudeCode,
+              let (pane, terminal) = await paneToRead(chat, while: isWanted),
+              isWanted(), let first = await terminal.capture(pane: pane), UsageLimitLine.isShown(in: first) else { return false }
         await sleep(Self.captureGap)
-        guard let second = await terminal.capture(pane: pane) else { return false }
+        guard isWanted(), let second = await terminal.capture(pane: pane) else { return false }
         return UsageLimitLine.isShown(in: second)
     }
 

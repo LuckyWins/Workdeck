@@ -186,7 +186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) },
             // Workdeck's tmux, found at each write; without tmux nothing is written.
             terminal: { WorkdeckTmuxController.installedTmux().map { TmuxChatTerminal(tmux: $0) } },
-            usage: { limits.account(named: $0)?.store.allWindows ?? [] }
+            usage: { limits.account(named: $0)?.store.snapshot }
         )
     }()
 

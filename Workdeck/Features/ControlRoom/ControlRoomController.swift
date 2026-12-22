@@ -4,8 +4,8 @@ import Observation
 /// Control Room's model (control room spec §4–§7a, §12): the live and ended chats, the feed's items, the agents' words,
 /// the prompts and the calls that wait. Live chats are the session stores' own, as the notch shows them; the feed's
 /// events come from the stores' tap and, once when the window opens, from the kept days' event files and archive.
-/// Nothing is read while the window is closed, and closing drops everything but the limit alerts. Titles, words,
-/// prompts and calls are display-only: never stored, logged or passed on.
+/// Nothing is read while the window is closed, and closing drops everything but the limit alerts and which accounts work
+/// on past a full window. Titles, words, prompts and calls are display-only: never stored, logged or passed on.
 @Observable
 final class ControlRoomController {
     /// The feed opens on today and yesterday; `loadEarlierDays()` reaches back a day at a time.
@@ -77,13 +77,15 @@ final class ControlRoomController {
     /// Writes messages and answers into the chats in Workdeck's tmux (part 3 spec §6).
     @ObservationIgnored let writer: ControlRoomWriter
     @ObservationIgnored private let liveness: any ProcessLiveness
-    /// An account's usage windows as last read, by its instance's name (`nil`: the main one).
-    @ObservationIgnored private let usage: (String?) -> [UsageWindow]
+    /// An account's usage as last read, by its instance's name (`nil`: the main one).
+    @ObservationIgnored private let usage: (String?) -> UsageSnapshot?
     @ObservationIgnored private let limitPause: @Sendable () async -> Void
 
-    // Kept while closed: limit alerts (in no file) and the interrupts the store adds (in no file either).
+    // Kept while closed, as they are in no file: limit alerts, the interrupts the store adds, and each account's full
+    // windows by its instance's name, since working on past one counts until its reset.
     @ObservationIgnored private var limits: [(Date, String)] = []
     @ObservationIgnored private var interrupts: [(AgentKind, HookEvent)] = []
+    @ObservationIgnored private var fullWindows: [String?: FullWindows] = [:]
 
     // Held while open.
     @ObservationIgnored private var held = HeldEvents()
@@ -117,7 +119,7 @@ final class ControlRoomController {
 
     /// `historyDirectories`: each agent's live event folder and its archive. `terminal`: Workdeck's tmux for the writer,
     /// `nil` without tmux. `liveness` tells a chat's own process from a later one that took its PID. `usage`: an
-    /// account's windows by its instance's name, `nil` for the main one; `limitPause` ends when the plan limits are to be
+    /// account's usage by its instance's name, `nil` for the main one; `limitPause` ends when the plan limits are to be
     /// looked at again. `dayChanges` calls its handler when the calendar day changes.
     init(
         claudeSessions: @escaping () -> [ClaudeSession],
@@ -132,7 +134,7 @@ final class ControlRoomController {
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         terminal: @escaping () -> (any ChatTerminal)? = { nil },
         liveness: any ProcessLiveness = SystemProcessLiveness(),
-        usage: @escaping (String?) -> [UsageWindow] = { _ in [] },
+        usage: @escaping (String?) -> UsageSnapshot? = { _ in nil },
         limitPause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: limitCheckInterval) },
         dayChanges: (@escaping @MainActor @Sendable () -> Void) -> Void = { ControlRoomController.observeDayChanges($0) }
     ) {
@@ -714,10 +716,10 @@ final class ControlRoomController {
         for session in currentSessionList where mayWaitAtLimit(session.id) {
             // A prompt that comes while the screen is read is after the mark, and ends it.
             let at = clock()
-            let isShown = await writer.showsUsageLimit(sessionID: session.id)
+            let isShown = await writer.showsUsageLimit(sessionID: session.id) { self.showing == showing }
             guard self.showing == showing else { return }
             if isShown {
-                limitMarks[session.id] = LimitMark(at: at)
+                limitMarks[session.id] = LimitMark(at: at, sign: .screen)
                 rebuildChatLimits()
             }
         }
@@ -733,20 +735,24 @@ final class ControlRoomController {
     }
 
     /// Works out each chat's limit from its account's usage and its mark. A mark goes once the chat moved or left, and one
-    /// that ended at a reset is kept until then, so that later usage does not bring it back.
+    /// that ended is kept until then, so that later usage does not bring it back.
     private func rebuildChatLimits() {
         let now = clock()
+        // Any chat tells that its account works on, also one outside Workdeck's tmux.
+        for (instance, sessions) in Dictionary(grouping: currentSessionList.filter { $0.agent == .claudeCode }, by: \.instance) {
+            fullWindows[instance, default: FullWindows()]
+                .update(usage: usage(instance), lastWorkAt: sessions.compactMap(\.lastWorkAt).max(), now: now)
+        }
         var marks: [String: LimitMark] = [:]
         var atLimit: [String: ChatLimit] = [:]
         for session in tmuxClaudeSessions {
-            let windows = usage(session.instance)
             var mark = limitMarks[session.id].flatMap { session.hasMoved(since: $0.at) ? nil : $0 }
             if let failed = session.rateLimitedAt, failed > mark?.at ?? .distantPast {
-                mark = LimitMark(at: failed)
+                mark = LimitMark(at: failed, sign: .failure)
             }
-            mark?.update(windows: windows, now: now)
+            mark?.update(usage: usage(session.instance), now: now)
             marks[session.id] = mark
-            atLimit[session.id] = ChatLimit.of(session, windows: windows, mark: mark, now: now)
+            atLimit[session.id] = ChatLimit.of(session, full: fullWindows[session.instance]?.stopping, mark: mark)
         }
         limitMarks = marks
         if atLimit != chatLimits {

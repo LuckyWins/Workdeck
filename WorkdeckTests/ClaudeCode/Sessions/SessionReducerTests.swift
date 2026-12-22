@@ -587,4 +587,36 @@ struct SessionReducerTests {
         let moved = SessionReducer.apply(hookEvent(.userPromptSubmit, at: 200), to: session)
         #expect(SessionReducer.apply(limited, to: moved).rateLimitedAt == nil)
     }
+
+    /// A subagent that ran into the limit is not the chat's turn, least of all once the main agent has stopped.
+    @Test func aSubagentsRateLimitFailureDoesNotMarkTheChat() throws {
+        let subagents = hookEvent(.stopFailure, at: 100) { $0.errorKind = "rate_limit"; $0.agentID = "a1" }
+        let begin = [start, hookEvent(.userPromptSubmit, at: 1), hookEvent(.subagentStart, at: 2) { $0.agentID = "a1" }]
+        #expect(try #require(SessionReducer.reduce(begin + [subagents])).rateLimitedAt == nil)
+        #expect(try #require(SessionReducer.reduce(begin + [hookEvent(.stop, at: 50), subagents])).rateLimitedAt == nil)
+        // Nor does it hide the main agent's own.
+        #expect(try #require(SessionReducer.reduce(begin + [hookEvent(.stopFailure, at: 90) { $0.errorKind = "rate_limit" }, subagents])).rateLimitedAt
+                == fixedNow.addingTimeInterval(90))
+    }
+
+    @Test func aChatWorksWithAPromptACallOrAStop() throws {
+        func lastWork(_ event: HookEvent) throws -> Date? {
+            try #require(SessionReducer.reduce([start, event])).lastWorkAt
+        }
+        for name in [HookEventName.userPromptSubmit, .preToolUse, .stop] {
+            #expect(try lastWork(hookEvent(name, at: 10)) == fixedNow.addingTimeInterval(10), "\(name)")
+            #expect(try lastWork(hookEvent(name, at: 10) { $0.agentID = "a1" }) == nil, "\(name) of a subagent")
+        }
+        // The end of a call may come long after it was made; a start and a notification are no work.
+        for name in [HookEventName.postToolUse, .notification, .stopFailure, .preCompact] {
+            #expect(try lastWork(hookEvent(name, at: 10)) == nil, "\(name)")
+        }
+        #expect(try #require(SessionReducer.reduce([start])).lastWorkAt == nil)
+        // A start begins afresh, on another account perhaps, but not the one after compacting; the newest counts,
+        // whatever order the events come in.
+        let working = try #require(SessionReducer.reduce([start, hookEvent(.preToolUse, at: 10)]))
+        #expect(SessionReducer.apply(hookEvent(.sessionStart, at: 20) { $0.source = "resume" }, to: working).lastWorkAt == nil)
+        #expect(SessionReducer.apply(hookEvent(.sessionStart, at: 20) { $0.source = "compact" }, to: working).lastWorkAt == fixedNow.addingTimeInterval(10))
+        #expect(SessionReducer.apply(hookEvent(.stop, at: 5), to: working).lastWorkAt == fixedNow.addingTimeInterval(10))
+    }
 }

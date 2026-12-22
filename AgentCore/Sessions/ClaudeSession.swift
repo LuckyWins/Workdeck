@@ -112,10 +112,13 @@ nonisolated struct ClaudeSession: Equatable, Sendable, Identifiable {
     /// The agent the session belongs to (Codex spec §3.3).
     var agent: AgentKind = .claudeCode
 
-    /// The last `StopFailure` that named a plan limit, and the last time the chat itself moved: a prompt, the main
-    /// agent's tool call, a `Stop` or a start. Kept as times, since async hooks come out of order.
+    /// The main agent's last `StopFailure` that named a plan limit, and the last time the chat itself moved: a prompt,
+    /// the main agent's tool call, a `Stop` or a start. Kept as times, since async hooks come out of order.
     var rateLimitFailureAt: Date?
     var lastMoveAt: Date?
+    /// The last time the chat's account let it work: the main agent's prompt, a call it made or its `Stop`. A call's end
+    /// is not one: a long call may have been made before the account's window filled.
+    var lastWorkAt: Date?
 
     /// When a plan limit cut the chat's turn short, until the chat moves again. A notification or a subagent does not
     /// move it: the idle prompt comes about a minute later.

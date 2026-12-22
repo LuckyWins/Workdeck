@@ -81,6 +81,9 @@ nonisolated enum SessionReducer {
         if isMove(event) {
             session.lastMoveAt = max(session.lastMoveAt ?? event.time, event.time)
         }
+        if isWork(event) {
+            session.lastWorkAt = max(session.lastWorkAt ?? event.time, event.time)
+        }
 
         switch event.name {
         case .sessionStart:
@@ -164,7 +167,8 @@ nonisolated enum SessionReducer {
         case .stopFailure:
             // The turn was cut short (a plan limit, an API error): no Stop follows, and it did not finish, so
             // `lastStopAt` stays and no "finished" alert shows. Foreground agents ended with it.
-            if event.isRateLimitFailure {
+            // A subagent's failure is not the chat's: its main agent goes on, or stopped before.
+            if event.isRateLimitFailure, event.agentID == nil {
                 session.rateLimitFailureAt = max(session.rateLimitFailureAt ?? event.time, event.time)
             }
             session.action = nil
@@ -199,6 +203,11 @@ nonisolated enum SessionReducer {
         case .userPromptSubmit, .preToolUse, .postToolUse, .stop, .sessionStart: true
         default: false
         }
+    }
+
+    /// The chat's account let it work (`ClaudeSession.lastWorkAt`).
+    private static func isWork(_ event: HookEvent) -> Bool {
+        event.agentID == nil && [.userPromptSubmit, .preToolUse, .stop].contains(event.name)
     }
 
     /// An agent's own tool call updates that agent; a call without an agent ID is the main agent's and joins the ticker.
