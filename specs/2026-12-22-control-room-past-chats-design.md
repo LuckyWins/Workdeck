@@ -1,0 +1,141 @@
+# Workdeck — Control Room: Past Chats, Even Cards, Folder or Worktree
+
+**Status:** Draft 2026-12-22, for the user's approval. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
+whose §4 "Branch" it replaces. Branch `feature/control-room`. Drawn on the private design canvas: artboards 0L and 0L′
+(the pane's picker with past chats), 0M (an ended chat), 0N and 0N′ (the New chat card). The canvas's link stays out of
+the repository. *My call* marks what neither the user nor an artboard decided.
+
+## 1. Intent
+
+The user tried part 4 and named three things (2026-12-22):
+1. A chat that has ended cannot be started from Control Room: only a new one, or one that runs.
+2. In the New chat card the agents' cards are lower than the accounts' beside them.
+3. The card proposed a new branch at once. The current one should come first, with a list of the others and a name for a
+   new one. The first drawing folded "with or without a worktree" into that list; the user missed the choice, so it is
+   explicit.
+
+**Non-goals:** past Codex chats (later: the Chats index has Claude Code's only); dragging an ended chat onto a pane;
+switching the branch of the project folder; removing worktrees; pruning git's list of them.
+
+**Anti-goals:** two `claude` processes writing one transcript; a chat continued on an account the user did not expect; a
+branch or a file of the user's changed without being asked.
+
+## 2. Approaches
+
+**Past chats.** (A, picked) In the picker people already open to fill a pane, plus the Ended list and the ended chat's
+own feed. (B) A "Past chats" section in the left list: always in sight, but it doubles the list and says nothing of the
+pane. (C) A button that opens the Chats window: least work, and it leaves Control Room for what the user wants there.
+
+**Where a chat works.** (A, picked) Two cards, "Project folder" and "Worktree"; the branch only for a worktree. (B) One
+list of branches where the current one means the folder: shorter, but it hides the choice, which is what the user missed.
+(C) Part 4's two radio lines with another default: no way to an existing branch but typing its name.
+
+## 3. Past chats
+
+### In the pane's picker (0L, 0L′)
+- A section **"PAST CHATS · CONTINUE HERE"** between "NOT ON SCREEN" and "ON SCREEN · SWAPS PLACES": the latest five by
+  last change, then a line "34 older ones: type to find one". Typing searches all of them by repository and title, along
+  with the live chats; at most 30 matches show, then "More match: keep typing" *(my call)*.
+- **Which:** every Claude Code chat on disk, however old, that the Chats window would list (an account that has it is
+  on), whose folder exists, and that does not run or start now. A worktree's chat is listed under its repository. One
+  without a title reads "Untitled chat", as in Chats.
+- **A row:** the repository's tile, "**repository** › title", and on the right the account it continues on and its age,
+  "work · 40 min" ("2 h", "yesterday", "Dec 9"). With one account on, only the age. An account at its limit reads
+  "work · limit" in orange *(my call)*: the chat can still be continued there, and its `limit` then offers another
+  account, as for any chat.
+- With nothing typed, the picker starts on its first live chat, never on a past one, so Return alone continues nothing.
+  With something typed it starts on the first match *(my call)*.
+- The list is read as the picker opens, off the main actor, through the Chats window's index (it reads only files that
+  changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section.
+- **A click or Return** closes the picker, continues the chat in that pane and pins the pane, as picking a live chat
+  does. The keyboard stays where it was. The chat the pane showed leaves it and keeps running.
+
+### In the list and the chat's feed (0M)
+- A double click or Return on an **Ended** Claude Code chat continues it as Open does for a live one: in the pane Open
+  would take (pinned, as Open pins it), else in Terminal. Its pane gets the keyboard, but only if Control Room is the key
+  window and the keyboard has not moved since *(my call)*: words typed elsewhere meanwhile must not reach the agent.
+- At the foot of its feed, in the message field's place, a bar: "This chat ended", under it "Goes on in pane 4, on work"
+  ("…in Terminal"; without the account when one is on), and the blue button **Continue**, which does the same. Without
+  tmux the button is off and the second line says how to install it. An ended Codex chat keeps today's field.
+
+### Its account
+The one the chat last ran on, when Control Room still knows it (its 7 days) and that account is on and has the chat;
+else its owner; else the first account on that it is linked into *(my call; the user: "on its own account")*. This
+matters after a move at a limit: the transcript's owner is then the account that ran out. No other account is linked.
+
+### Continuing
+One service, `ChatContinuer`, for all three ways, in this order:
+1. A chat that runs by now is opened instead. One that is being started, moved or opened by the Chats window is refused.
+2. Its pane is kept, as for a new chat. An empty one says "Continuing…" in place of its buttons.
+3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`).
+4. `claude --resume <id>`, without a prompt, starts in a new session of Workdeck's tmux, whatever Run Terminal chats in
+   tmux says, through the private script. The command names the folder the transcript is filed under.
+5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
+   reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
+   move to another account, which has it today.
+
+**A failure** shows in Control Room's own card, the one that says a chat could not be ended: "The chat could not be
+continued", the reason ("This chat's project folder no longer exists."), OK. The picker is closed by then and the chat
+panel may be hidden, so a line in either could go unseen *(my call)*. When tmux does not say whether the chat started,
+the card says so and to look in the list first.
+
+With the window closed meanwhile, the chat waits in its pane, as a new one does.
+
+## 4. Even cards (0N)
+
+Beside each other, Agent's and Account's cards are all as tall as the tallest of them, their text at the top. Under each
+other (a narrow card) each row keeps its own height. The Codex note keeps its place.
+
+## 5. New chat: the project folder or a worktree (0N, 0N′)
+
+In a git repository, in place of part 4's Branch row:
+
+**WORKS IN**, two cards:
+- **Project folder** — "on `feature/cli`, the files as they are" ("on a detached HEAD, …"). Always picked at first.
+  Workdeck never switches the folder's branch: that would change it for every chat there.
+- **Worktree** — "on another branch, with files of its own".
+
+When another live chat works in the folder, under the picked Project folder in orange: "Docs pass for the CLI works in
+this folder too: both would change the same files." and a link "Use a worktree", which picks the other card. Several:
+"3 chats work in this folder too: they would change the same files." One without a title is "A new chat". *(The artboard
+says "is working"; an idle chat is not.)*
+
+**BRANCH**, only for a worktree: `[New branch ⌄] [review-screen] from [feature/cli ⌄]`.
+- **New branch**, picked at first. Its name is suggested from the first message as today. "from" is the current branch at
+  first; its list has every local branch. Note: "Starts from feature/cli's last commit. Uncommitted changes stay in the
+  project folder." (the second sentence only while "from" is the current branch *(my call)*). A typed name that exists
+  turns the note orange, "review-screen exists already. Pick it in the list to work on it.", and Start is off.
+- **A branch you have:** the name and "from" go; the list's button takes the width. Note: "Workdeck makes a worktree for
+  this branch.", or "This branch already has a worktree: the chat opens there." When a live chat works in that worktree:
+  "`<name>` works in this worktree too: both would change the same files.", in orange.
+
+**The list** opens over the card, its buttons included, as wide as the row, under it or over it where there is more
+room: "Find a branch", "New branch", a line, "BRANCHES YOU HAVE", at most 8 rows, then it scrolls. Local branches, newest
+commit first; on the right "2 h", "yesterday", "Dec 12", and "has a worktree · " before it. The current branch is first,
+dimmed, "open in the project folder": git has a branch checked out in one place only, so "New branch from it" is the
+way. A branch whose worktree's folder is gone is dimmed, "its worktree is missing" *(my call)*: git refuses it, and
+Workdeck prunes nothing. ↑↓ move, Return picks, Esc or a click elsewhere closes the list only, never the card. The
+branches are read when Worktree is picked and again as a list opens.
+
+**Start:** a new branch is made with `git branch -- <name> <commit of "from">`, then `git worktree add`, as today. An
+existing one is looked up once more at Start: its worktree is used while its folder is there, else one is made. A
+suggested name taken meanwhile gets a number, as today; a typed one fails with a sentence, and nothing is reused
+silently. A worktree whose chat then did not start stays, the card says where, and its branch is picked, so another try
+opens it there.
+
+A folder outside git has neither section, as today.
+
+## 6. Privacy and safety
+
+- Titles, the names of chats, branches, folders and "from" are for the window only: never logged, stored, in
+  `description` or `customMirror`, or in tmux's arguments. The log says "continued a chat on `<account>`" and why one
+  stopped, by the error's case name.
+- The past chats' titles are held while the window is open and dropped as it closes.
+- No transcript is changed or removed. A link is made by none of these (§3, Its account).
+- git runs only in `SystemGitCheckouts`, as today; one more read, `for-each-ref`.
+
+## 7. Verification
+
+Unit tests on fakes and temporary repositories; the views in offscreen windows. By hand, new rows in `docs/testing.md`:
+CR63 past chats in the picker, CR64 an ended chat from the list and its feed, CR65 folder or worktree. CR59 is brought up
+to date. Docs: `docs/control-room.md`, `CLAUDE.md`, `CHANGELOG.md`, `TODO.md` (past Codex chats).
