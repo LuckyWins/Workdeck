@@ -1,6 +1,7 @@
 # Workdeck — Control Room: Markdown Drawn in the Feed
 
-**Status:** Implemented, 2026-12-21. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
+**Status:** Implemented, 2026-12-21; changed 2026-12-22 after the user tried it (see "Changed 2026-12-22" at the end, which wins
+over what stands before it). `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
 user's call). Changes control room part 1's "Markdown shows as plain text" (`specs/2026-12-15-control-room-1-window-design.md`
 §5, the long words bullet, and the prompt's "Drawn like the agent's words" line) for agents' words and for prompts.
 
@@ -18,7 +19,7 @@ strikethrough, inline code and links, lists (nested, ordered, unordered), block 
 blocks, and tables.
 
 **Non-goals:** the user's own prompts drawn as Markdown (they show as typed, see Behavior); a chat row's preview line in
-the list (stays plain, one line); syntax highlighting in code blocks; images (never loaded); raw HTML (shown as text);
+the list (stays plain, one line); images (never loaded); raw HTML (shown as text);
 selecting across blocks.
 
 **Anti-goals:** a long feed that renders slower than today; a reply that looks unlike the canvas's bubble (artboard
@@ -137,3 +138,25 @@ selecting across blocks.
   descriptions (`ControlRoomText.plain` now serves previews and the fallback only), `docs/testing.md` (a manual row for
   a reply with a table, code and a long collapsed table), part 1's spec gets a "changed 2026-12-21" note at its
   Markdown lines, `CHANGELOG.md`'s Control Room entry if it mentions plain text.
+
+## Changed 2026-12-22
+
+The user tried it in the installed app: a reply was cut through the middle of its sixth line, a web link gave no sign that
+it can be clicked, code had one color, and tables "lack borders, which help when there is much data".
+
+- **The cut** falls after the sixth line, midway to the seventh, whatever the blocks: a heading, a wrapped line, a line of
+  code (an empty one too) and a table's row are a line each, what stands side by side is one. A reply of six lines or fewer
+  has no Show more, however tall. The lines are read from the texts' own layouts; until then the old height stands in.
+- **Links that open** get a hand, an underline and a tooltip with their address (when their words are not the address), and
+  open on the first click also while another app is in front. SwiftUI gives a link in a text none of that, so a button lies
+  over its words; a selection therefore starts beside a link, not in it. Links that do not open stay as they were, their
+  targets in their text's tooltip.
+- **Code colors**, by the language the fence names: keywords, strings, numbers, comments, types (also keys, attributes and
+  shell variables), calls (also shell commands) in the colors of Xcode's default themes, a diff's lines green and red *(my
+  call)*. A one-pass lexer of our own, as a library would be a new dependency: it knows words by their shape, not the
+  grammar. No language, or an unknown one, stays in one color, as output and logs are; so does a block over 20,000 bytes.
+- **Tables** stand in a box like a code block's (radius 8) with a 1 pt line between every two rows and columns, all
+  `#4A4B53` (light: the separator): the rows' `#34353B` was nearly the bubble's `#2A2B31`. The header is filled `#34353B`
+  (light: the quaternary fill); cells are padded 5 pt top and bottom, 10 pt at both sides *(my call)*.
+- **Speed:** measured on 120 long replies with a table, code and lists each, 40 pt a step: 14–15 ms at the 95th percentile
+  before, 15–16 ms after; the usual step 3.5 and 4 ms.

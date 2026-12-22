@@ -217,13 +217,13 @@ struct ControlRoomWords: View {
             .contentShape(Rectangle())
     }
 
-    /// The start of `blocks` a cut bubble lays out: enough to pass the cut, and little more, as a feed that scrolls past
-    /// long replies drops frames otherwise. A text counts by its characters, up to `startCharacterLimit`. A table's rows and
-    /// a code block's lines never wrap, so each counts alike however long it is: 8 make up the limit, a table's header and 7
-    /// rows. A block that says little counts for the height it takes all the same: 14 make it up, of rules as of words.
-    /// Only the last block may be cut short.
+    /// The start of `blocks` a cut bubble lays out: enough to pass its six lines, and little more, as a feed that scrolls
+    /// past long replies drops frames otherwise. A text counts by its characters, up to `startCharacterLimit`. A table's rows
+    /// and a code block's lines never wrap, so each counts alike however long it is: 7 make up the limit, a table's header
+    /// and 6 rows. A block that says little counts all the same: 14 make it up, twice what the cut needs, as a wide text
+    /// after a short list sets the bubble's width before it opens. Only the last block may be cut short.
     static func start(of blocks: [FeedMarkdownBlock]) -> [FeedMarkdownBlock] {
-        let line = (startCharacterLimit + 7) / 8
+        let line = (startCharacterLimit + 6) / 7
         let least = (startCharacterLimit + 13) / 14
         var left = startCharacterLimit
         var start: [FeedMarkdownBlock] = []

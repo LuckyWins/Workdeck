@@ -52,6 +52,21 @@ nonisolated enum ControlRoomMarkdownMetrics {
     static let codeBorder = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x34, 0x35, 0x3B) : .separatorColor
     }
+    /// A part of a code block: Xcode's own colors, of its default themes; a diff's lines green and red.
+    static func code(_ role: FeedCodeRole, dark: Bool) -> Color {
+        let color = switch role {
+        case .keyword: dark ? rgb(0xFF, 0x7A, 0xB2) : rgb(0x9B, 0x23, 0x93)
+        case .string: dark ? rgb(0xFF, 0x81, 0x70) : rgb(0xC4, 0x1A, 0x16)
+        case .number: dark ? rgb(0xD9, 0xC9, 0x7C) : rgb(0x1C, 0x00, 0xCF)
+        case .comment: dark ? rgb(0x7F, 0x8C, 0x98) : rgb(0x5D, 0x6C, 0x79)
+        case .type: dark ? rgb(0xDA, 0xBA, 0xFF) : rgb(0x6C, 0x36, 0xA9)
+        case .call: dark ? rgb(0x78, 0xC2, 0xB3) : rgb(0x32, 0x6D, 0x74)
+        case .added: dark ? rgb(0x7E, 0xD6, 0x91) : rgb(0x1A, 0x7F, 0x37)
+        case .removed: dark ? rgb(0xFF, 0x8A, 0x84) : rgb(0xC4, 0x1A, 0x16)
+        }
+        return Color(nsColor: color)
+    }
+
     /// A table's header: `#C7C7CC` on `#34353B`; the secondary label on the quaternary fill.
     static let tableHeader = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0xC7, 0xC7, 0xCC) : .secondaryLabelColor
@@ -171,16 +186,21 @@ struct ControlRoomMarkdownView: View {
     /// The blocks' own space, from the top of the first.
     fileprivate nonisolated static let space = "ControlRoomMarkdown"
 
+    /// `cut`, where a block can follow it without the others being drawn again.
+    @State private var place = ControlRoomMarkdownCut()
+
     var body: some View {
         let placements = ControlRoomMarkdownPlacement.placements(of: blocks)
         // The space between is each block's own: it is not the same everywhere, and a quote's bars run through it.
         VStack(alignment: .leading, spacing: 0) {
             ForEach(blocks.indices, id: \.self) { index in
-                ControlRoomMarkdownBlockView(block: blocks[index], placement: placements[index])
+                ControlRoomMarkdownBlockView(block: blocks[index], placement: placements[index]).equatable()
             }
         }
         .coordinateSpace(.named(Self.space))
-        .environment(\.controlRoomMarkdownCut, cut)
+        .environment(\.controlRoomMarkdownIsCut, cut != nil)
+        .environment(\.controlRoomMarkdownCut, place)
+        .onChange(of: cut, initial: true) { place.height = $1 }
     }
 
     /// Whether the blocks fill the width a bubble may take: a table, a code block or a rule is among them.
@@ -242,6 +262,16 @@ struct ControlRoomMarkdownView: View {
             // SwiftUI would style the text by it once more.
             piece.inlinePresentationIntent = nil
             result.append(piece)
+        }
+        return result
+    }
+
+    /// `code` with the color of each part of it.
+    static func colored(_ code: AttributedString, dark: Bool) -> AttributedString {
+        var result = code
+        for run in code.runs {
+            guard let role = run[FeedCodeHighlighter.RoleAttribute.self] else { continue }
+            result[run.range].foregroundColor = ControlRoomMarkdownMetrics.code(role, dark: dark)
         }
         return result
     }
@@ -324,35 +354,53 @@ extension View {
     /// height when it has no more; again whenever that changes, while `isMeasured`.
     func controlRoomMarkdownCut(after count: Int, isMeasured: Bool, _ action: @escaping (CGFloat) -> Void) -> some View {
         backgroundPreferenceValue(Text.LayoutKey.self) { texts in
-            GeometryReader { proxy in
-                let cut: CGFloat? = isMeasured ? ControlRoomMarkdownLines.cut(after: count, lines: texts.flatMap { text in
+            // Not a geometry reader: that would run on every step of a feed that scrolls.
+            Color.clear.onGeometryChange(for: CGFloat?.self) { proxy in
+                guard isMeasured else { return nil }
+                return ControlRoomMarkdownLines.cut(after: count, lines: texts.flatMap { text in
                     let top = proxy[text.origin].y
                     return text.layout.map { line in
                         let bounds = line.typographicBounds.rect
                         return (top + bounds.minY)...(top + bounds.maxY)
                     }
-                }) ?? proxy.size.height : nil
-                Color.clear.onChange(of: cut, initial: true) { _, cut in
-                    if let cut { action(cut) }
-                }
+                }) ?? proxy.size.height
+            } action: { cut in
+                if let cut { action(cut) }
             }
         }
     }
 }
 
+/// How far down the bubble shows its blocks, measured once they are laid out: only what is hidden under the cut reads it,
+/// as a reply drawn again for it is what a feed that scrolls pays twice for.
+@Observable
+private final class ControlRoomMarkdownCut {
+    /// `nil` when they all show.
+    var height: CGFloat?
+}
+
 private extension EnvironmentValues {
-    /// `ControlRoomMarkdownView.cut`, for its blocks.
-    @Entry var controlRoomMarkdownCut: CGFloat?
+    @Entry var controlRoomMarkdownCut: ControlRoomMarkdownCut?
+    /// Not all of the reply shows.
+    @Entry var controlRoomMarkdownIsCut = false
+}
+
+/// Hides from VoiceOver a view that lies wholly under the cut.
+private struct ControlRoomMarkdownUnderCut: ViewModifier {
+    @State private var top: CGFloat = 0
+    @Environment(\.controlRoomMarkdownCut) private var cut
+
+    func body(content: Content) -> some View {
+        content
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(ControlRoomMarkdownView.space)).minY } action: { top = $0 }
+            .accessibilityHidden(cut?.height.map { top >= $0 } ?? false)
+    }
 }
 
 /// One block in its place: its quotes' bars, its item's marker at its first line, then the block itself.
-private struct ControlRoomMarkdownBlockView: View {
+private struct ControlRoomMarkdownBlockView: View, Equatable {
     let block: FeedMarkdownBlock
     let placement: ControlRoomMarkdownPlacement
-
-    /// The whole block lies under the cut.
-    @State private var isUnderCut = false
-    @Environment(\.controlRoomMarkdownCut) private var cut
 
     private typealias Metrics = ControlRoomMarkdownMetrics
 
@@ -369,10 +417,7 @@ private struct ControlRoomMarkdownBlockView: View {
                     }
                 }
             }
-            .onGeometryChange(for: Bool.self) { [cut] block in
-                cut.map { block.frame(in: .named(ControlRoomMarkdownView.space)).minY >= $0 } ?? false
-            } action: { isUnderCut = $0 }
-            .accessibilityHidden(isUnderCut)
+            .modifier(ControlRoomMarkdownUnderCut())
             .padding(.top, placement.spaceAbove)
     }
 
@@ -446,18 +491,30 @@ private struct ControlRoomMarkdownText: View {
         let targets = ControlRoomMarkdownView.inertTargets(text)
         let styled = Text(ControlRoomMarkdownView.styled(text, dark: colorScheme == .dark, look: look, underlined: hovered))
             .modifier(ControlRoomMarkdownSelection())
-        if links.isEmpty, targets.isEmpty {
-            styled
-        } else {
-            styled
-                .help(targets.joined(separator: "\n"))
-                .overlayPreferenceValue(Text.LayoutKey.self) { texts in
-                    if !links.isEmpty, let text = texts.first {
-                        GeometryReader { proxy in
-                            ControlRoomMarkdownLinks(links: links, layout: text.layout, origin: proxy[text.origin], hovered: $hovered)
-                        }
+        if !links.isEmpty {
+            styled.overlayPreferenceValue(Text.LayoutKey.self) { texts in
+                if let text = texts.first {
+                    GeometryReader { proxy in
+                        ControlRoomMarkdownLinks(links: links, layout: text.layout, origin: proxy[text.origin], hovered: $hovered)
                     }
                 }
+            }
+            .modifier(ControlRoomMarkdownHelp(targets: targets))
+        } else {
+            styled.modifier(ControlRoomMarkdownHelp(targets: targets))
+        }
+    }
+}
+
+/// A tooltip with each target on its line; none without targets.
+private struct ControlRoomMarkdownHelp: ViewModifier {
+    let targets: [String]
+
+    func body(content: Content) -> some View {
+        if targets.isEmpty {
+            content
+        } else {
+            content.help(targets.joined(separator: "\n"))
         }
     }
 }
@@ -487,7 +544,7 @@ private struct ControlRoomMarkdownLinks: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .pointerStyle(.link)
-                .help(link.help ?? "")
+                .modifier(ControlRoomMarkdownHelp(targets: link.help.map { [$0] } ?? []))
                 .onHover { isOver in
                     if isOver {
                         hovered = link
@@ -524,27 +581,29 @@ private struct ControlRoomMarkdownLinks: View {
 
 /// Lets a text be selected once all of the reply shows.
 private struct ControlRoomMarkdownSelection: ViewModifier {
-    @Environment(\.controlRoomMarkdownCut) private var cut
+    @Environment(\.controlRoomMarkdownIsCut) private var isCut
 
     func body(content: Content) -> some View {
-        if cut == nil {
-            content.textSelection(.enabled)
-        } else {
+        if isCut {
             content
+        } else {
+            content.textSelection(.enabled)
         }
     }
 }
 
-/// A code block in its box: its lines never wrap, and scroll sideways when wider than the bubble.
+/// A code block in its box, its parts in their colors: its lines never wrap, and scroll sideways when wider than the bubble.
 private struct ControlRoomMarkdownCode: View {
     let code: AttributedString
+
+    @Environment(\.colorScheme) private var colorScheme
 
     private typealias Metrics = ControlRoomMarkdownMetrics
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Metrics.codeBlockRadius)
         ScrollView(.horizontal) {
-            Text(code)
+            Text(ControlRoomMarkdownView.colored(code, dark: colorScheme == .dark))
                 .font(.system(size: Metrics.codeBlockSize, design: .monospaced))
                 .lineSpacing(ControlRoomWordsText.lineSpacing)
                 .fixedSize()
@@ -568,9 +627,7 @@ private struct ControlRoomMarkdownCode: View {
 private struct ControlRoomMarkdownTableView: View {
     let table: FeedMarkdownTable
 
-    /// How many rows, the header the first, lie over the cut or across it.
-    @State private var shownRows = Int.max
-    @Environment(\.controlRoomMarkdownCut) private var cut
+    @State private var place = ControlRoomMarkdownTablePlace()
 
     private typealias Metrics = ControlRoomMarkdownMetrics
 
@@ -578,12 +635,12 @@ private struct ControlRoomMarkdownTableView: View {
         let shape = RoundedRectangle(cornerRadius: Metrics.tableRadius)
         ScrollView(.horizontal) {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
-                row(table.header, look: .tableHeader, isShown: shownRows > 0)
+                row(table.header, index: 0, look: .tableHeader)
                     .foregroundStyle(Color(nsColor: Metrics.tableHeader))
                 line
                     .anchorPreference(key: ControlRoomMarkdownTableEdges.self, value: .bounds) { .init(header: $0) }
                 ForEach(table.rows.indices, id: \.self) { index in
-                    row(table.rows[index], look: .tableCell, isShown: shownRows > index + 1)
+                    row(table.rows[index], index: index + 1, look: .tableCell)
                     if index < table.rows.count - 1 {
                         line
                     }
@@ -613,13 +670,7 @@ private struct ControlRoomMarkdownTableView: View {
                     .containerRelativeFrame(.horizontal)
                     .frame(height: 0)
             }
-            // The rows are alike tall, each with a line under it but the last.
-            .onGeometryChange(for: Int.self) { [cut, rows = table.rows.count + 1] grid in
-                guard let cut else { return .max }
-                let frame = grid.frame(in: .named(ControlRoomMarkdownView.space))
-                let row = (frame.height + Metrics.lineWidth) / CGFloat(rows)
-                return Int(min(max((cut - frame.minY) / row, 0), CGFloat(rows)).rounded(.up))
-            } action: { shownRows = $0 }
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(ControlRoomMarkdownView.space)) } action: { place.frame = $0 }
             .backgroundPreferenceValue(ControlRoomMarkdownTableEdges.self) { edges in
                 GeometryReader { proxy in
                     if let header = edges.header {
@@ -641,12 +692,12 @@ private struct ControlRoomMarkdownTableView: View {
         }
     }
 
-    private func row(_ cells: [AttributedString], look: ControlRoomMarkdownView.Look, isShown: Bool) -> some View {
+    private func row(_ cells: [AttributedString], index: Int, look: ControlRoomMarkdownView.Look) -> some View {
         GridRow {
             ForEach(cells.indices, id: \.self) { column in
                 cell(cells[column], look: look)
                     .gridColumnAlignment(alignment(of: column))
-                    .accessibilityHidden(!isShown)
+                    .modifier(ControlRoomMarkdownRowUnderCut(row: index, rows: table.rows.count + 1, place: place))
             }
         }
     }
@@ -670,6 +721,28 @@ private struct ControlRoomMarkdownTableView: View {
         case .center: .center
         case .trailing: .trailing
         }
+    }
+}
+
+/// Where a table lies among the blocks: read by its cells alone, as the cut is.
+@Observable
+private final class ControlRoomMarkdownTablePlace {
+    var frame = CGRect.zero
+}
+
+/// Hides from VoiceOver a cell of a row that lies wholly under the cut. The rows are alike tall, each with a line under it
+/// but the last.
+private struct ControlRoomMarkdownRowUnderCut: ViewModifier {
+    /// The header is the first.
+    let row: Int
+    let rows: Int
+    let place: ControlRoomMarkdownTablePlace
+
+    @Environment(\.controlRoomMarkdownCut) private var cut
+
+    func body(content: Content) -> some View {
+        let height = (place.frame.height + ControlRoomMarkdownMetrics.lineWidth) / CGFloat(rows)
+        content.accessibilityHidden(cut?.height.map { place.frame.minY + height * CGFloat(row) >= $0 } ?? false)
     }
 }
 

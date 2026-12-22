@@ -178,8 +178,10 @@ import Foundation
     @Test func codeBlocks() throws {
         let fenced = try blocks("```swift\nlet a = 1\n\nlet b = 2\n```")
         #expect(fenced.map(\.kind) == [.code])
-        // The code exactly, with no attributes: no language, no fence.
-        #expect(fenced.first?.text == AttributedString("let a = 1\n\nlet b = 2"))
+        // The code exactly: no language, no fence; what its parts are, by the language.
+        #expect(fenced.first?.text == FeedCodeHighlighter.marked("let a = 1\n\nlet b = 2", language: "swift"))
+        #expect(fenced.first.map { String($0.text.characters) } == "let a = 1\n\nlet b = 2")
+        #expect(fenced.first?.text.runs.contains { $0[FeedCodeHighlighter.RoleAttribute.self] == .keyword } == true)
 
         let indented = try blocks("Text\n\n    indented\n      more")
         #expect(indented.map(\.kind) == [.paragraph, .code])

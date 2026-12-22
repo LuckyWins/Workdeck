@@ -502,6 +502,27 @@ import Testing
         }
     }
 
+    @Test func codeHasItsColors() throws {
+        let code = try #require(try blocks("```swift\nlet a = \"b\" // c\n```").first?.text)
+        for dark in [true, false] {
+            let colored = ControlRoomMarkdownView.colored(code, dark: dark)
+            #expect(String(colored.characters) == String(code.characters))
+            for (part, role) in [("let", FeedCodeRole.keyword), ("\"b\"", .string), ("// c", .comment)] {
+                let range = try #require(colored.range(of: part))
+                #expect(colored[range].runs.map(\.foregroundColor) == [ControlRoomMarkdownMetrics.code(role, dark: dark)], "\(part)")
+            }
+            // The rest is the text's own color.
+            let rest = try #require(colored.range(of: "a ="))
+            #expect(colored[rest].runs.allSatisfy { $0.foregroundColor == nil })
+        }
+        // Without a language nothing has a color, and a cut block keeps what it has.
+        let plain = try #require(try blocks("```\nlet a = 1\n```").first?.text)
+        #expect(ControlRoomMarkdownView.colored(plain, dark: true) == plain)
+        let long = try blocks("```swift\n" + String(repeating: "let a = 1\n", count: 50) + "```")
+        let start = try #require(ControlRoomWords.start(of: long).first?.text)
+        #expect(start.runs.filter { $0[FeedCodeHighlighter.RoleAttribute.self] == .keyword }.count == 7)
+    }
+
     /// The red of `color` drawn on white in the light appearance.
     private static func over(white color: NSColor) -> Double {
         var parts = (red: 0.0, alpha: 0.0)

@@ -135,8 +135,8 @@ nonisolated struct FeedMarkdownBlock: Equatable, Sendable, CustomStringConvertib
 
     var kind: Kind
     /// A heading's or a paragraph's text with its inline styles (`inlinePresentationIntent`; `.link` only for `http`
-    /// and `https`, other links `FeedMarkdown.InertLinkAttribute`), a code block's code as plain text, empty for a
-    /// table or a rule.
+    /// and `https`, other links `FeedMarkdown.InertLinkAttribute`), a code block's code with what each part of it is
+    /// (`FeedCodeHighlighter.RoleAttribute`), empty for a table or a rule.
     var text = AttributedString()
     /// The lists and quotes that hold the block, the outermost first; at most `FeedMarkdown.nestingLimit` of each.
     var containers: [Container] = []
@@ -201,11 +201,11 @@ private nonisolated struct BlockBuilder {
         case let .header(level):
             block.kind = .heading(level: level)
             block.text = FeedMarkdown.inline(text)
-        case .codeBlock:
+        case let .codeBlock(language):
             block.kind = .code
             var code = String(text.characters)
             if code.hasSuffix("\n") { code.removeLast() }
-            block.text = AttributedString(code)
+            block.text = FeedCodeHighlighter.marked(code, language: language)
         case .thematicBreak:
             block.kind = .rule
         default:

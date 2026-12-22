@@ -325,9 +325,9 @@ import Testing
         }
         // A table's rows and a code block's lines: enough to pass the cut, whatever they hold.
         guard case let .table(table)? = try start(table(rows: 1_000)).first?.kind else { throw NotDrawn() }
-        #expect(table.rows.count == 7 && table.rows.last?.first.map { String($0.characters) } == "step 7")
+        #expect(table.rows.count == 6 && table.rows.last?.first.map { String($0.characters) } == "step 6")
         let code = try #require(try start("```\n" + (1...5_000).map { "line \($0)" }.joined(separator: "\n") + "\n```").first)
-        #expect(String(code.text.characters) == (1...8).map { "line \($0)" }.joined(separator: "\n"))
+        #expect(String(code.text.characters) == (1...7).map { "line \($0)" }.joined(separator: "\n"))
         // A paragraph's first characters, with their styles.
         let prose = try start(String(repeating: "some **bold** words ", count: 1_000))
         #expect(prose.count == 1 && prose[0].text.characters.count == ControlRoomWords.startCharacterLimit)
@@ -383,7 +383,7 @@ import Testing
                 characters += block.text.characters.count
                 if case let .table(table) = block.kind { rows += table.rows.count }
             }
-            #expect(start.count <= 14 && rows <= 7 && characters <= ControlRoomWords.startCharacterLimit, "\(start)")
+            #expect(start.count <= 14 && rows <= 6 && characters <= ControlRoomWords.startCharacterLimit, "\(start)")
             let cut = try await cut(text)
             #expect(height(of: start, width: 400) > cut + 1)
         }
