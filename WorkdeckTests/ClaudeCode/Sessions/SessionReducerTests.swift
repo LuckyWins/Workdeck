@@ -599,16 +599,17 @@ struct SessionReducerTests {
                 == fixedNow.addingTimeInterval(90))
     }
 
-    @Test func aChatWorksWithAPromptACallOrAStop() throws {
+    @Test func aChatWorksWithACallOrAStop() throws {
         func lastWork(_ event: HookEvent) throws -> Date? {
             try #require(SessionReducer.reduce([start, event])).lastWorkAt
         }
-        for name in [HookEventName.userPromptSubmit, .preToolUse, .stop] {
+        for name in [HookEventName.preToolUse, .stop] {
             #expect(try lastWork(hookEvent(name, at: 10)) == fixedNow.addingTimeInterval(10), "\(name)")
             #expect(try lastWork(hookEvent(name, at: 10) { $0.agentID = "a1" }) == nil, "\(name) of a subagent")
         }
-        // The end of a call may come long after it was made; a start and a notification are no work.
-        for name in [HookEventName.postToolUse, .notification, .stopFailure, .preCompact] {
+        // A prompt may fail at once, at the limit; the end of a call may come long after it was made; a start and a
+        // notification are no work.
+        for name in [HookEventName.userPromptSubmit, .postToolUse, .notification, .stopFailure, .preCompact] {
             #expect(try lastWork(hookEvent(name, at: 10)) == nil, "\(name)")
         }
         #expect(try #require(SessionReducer.reduce([start])).lastWorkAt == nil)

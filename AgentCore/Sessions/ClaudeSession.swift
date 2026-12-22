@@ -116,8 +116,8 @@ nonisolated struct ClaudeSession: Equatable, Sendable, Identifiable {
     /// the main agent's tool call, a `Stop` or a start. Kept as times, since async hooks come out of order.
     var rateLimitFailureAt: Date?
     var lastMoveAt: Date?
-    /// The last time the chat's account let it work: the main agent's prompt, a call it made or its `Stop`. A call's end
-    /// is not one: a long call may have been made before the account's window filled.
+    /// The last time the chat's account let it work: a call the main agent made, or its `Stop`. A prompt is not one: at
+    /// the limit it fails at once. Nor is a call's end: a long call may have been made before the account's window filled.
     var lastWorkAt: Date?
 
     /// When a plan limit cut the chat's turn short, until the chat moves again. A notification or a subagent does not

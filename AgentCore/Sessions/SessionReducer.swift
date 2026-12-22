@@ -205,9 +205,9 @@ nonisolated enum SessionReducer {
         }
     }
 
-    /// The chat's account let it work (`ClaudeSession.lastWorkAt`).
+    /// The chat's account let it work (`ClaudeSession.lastWorkAt`): the main agent called a tool or finished its turn.
     private static func isWork(_ event: HookEvent) -> Bool {
-        event.agentID == nil && [.userPromptSubmit, .preToolUse, .stop].contains(event.name)
+        event.agentID == nil && [.preToolUse, .stop].contains(event.name)
     }
 
     /// An agent's own tool call updates that agent; a call without an agent ID is the main agent's and joins the ticker.

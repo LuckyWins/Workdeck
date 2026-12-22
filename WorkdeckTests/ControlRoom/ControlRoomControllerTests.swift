@@ -3154,6 +3154,31 @@ struct ControlRoomControllerTests {
         #expect(controller.limit(of: "idle") != nil)
     }
 
+    /// At the limit a prompt fails at once, which says nothing of the account's other chats.
+    @Test func aPromptRetriedAtTheLimitKeepsTheOtherChatsMarks() async throws {
+        usage.windows = ["main": [used(.fiveHour, 100)]]
+        lists.claude = [session("idle"), try limited("failed")]
+        tmux.names = ["idle": "s1", "failed": "s2"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.limit(of: "idle") != nil)
+
+        clock.now = clock.now.addingTimeInterval(120)
+        let retried = try limited("failed", (.userPromptSubmit, -118, { _ in }))
+        for chat in [retried, SessionReducer.apply(hookEvent(.stopFailure, at: 3719) { $0.sessionID = "failed"; $0.errorKind = "rate_limit" }, to: retried)] {
+            lists.claude[1] = chat
+            await controller.settle()
+            await controller.checkLimits()
+            #expect(controller.limit(of: "idle") != nil)
+            #expect(controller.limit(of: "failed") != nil)
+        }
+        // A call it makes is the account working on.
+        lists.claude[1] = try limited("failed", (.userPromptSubmit, -118, { _ in }), (.preToolUse, -119, { $0.action = "Read a.swift" }))
+        await controller.settle()
+        #expect(controller.limit(of: "idle") == nil)
+    }
+
     @Test func theLineStillMarksAChatOfAnAccountThatWorksOn() async {
         let terminal = FakeChatTerminal()
         let liveness = FakeLiveness()
