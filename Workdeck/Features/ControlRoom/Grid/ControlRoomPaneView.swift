@@ -429,6 +429,7 @@ struct ControlRoomPaneHeader: View {
     static let zoomWidth: CGFloat = 14
     static let closeWidth: CGFloat = 14
     static let pinWidth: CGFloat = ControlRoomPinButton.width
+    static let pickWidth: CGFloat = 14
 
     /// The pointer is over the header; tests begin with it there.
     @State var isHovering = false
@@ -513,13 +514,14 @@ struct ControlRoomPaneHeader: View {
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             }
             if !look.project.isEmpty {
-                // 0G: 12 pt in the primary color, at the header's trailing end.
+                // 0G's ⌄, at the header's trailing end, drawn as the buttons before it (the user, 2026-12-22).
                 Button(action: onPick) {
-                    Text(verbatim: ControlRoomText.pickerChevron)
-                        .font(.system(size: 12))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .frame(width: Self.pickWidth)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ControlRoomHeaderButtonStyle(base: .primary))
+                .buttonStyle(ControlRoomHeaderButtonStyle())
                 .focusable(false)
                 .help(pick)
                 .accessibilityLabel(pick)

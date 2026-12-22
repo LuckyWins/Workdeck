@@ -210,6 +210,31 @@ struct ControlRoomGridViewsTests {
         #expect(Style.symbolColor(isHovered: true, isDestructive: false, isWord: true, base: .orange) == .orange)
     }
 
+    /// The user, 2026-12-22: the arrow sat much lower than the buttons beside it, and brighter.
+    @Test(arguments: [true, false]) func theHeadersArrowIsDrawnAsItsNeighbours(dark: Bool) throws {
+        let look = ControlRoomPaneLook(slot: 0, project: "website", title: "Checkout copy", account: "work", state: "idle", stateTint: .secondary, border: .plain, isEnded: false)
+        let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: true, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
+        let pixels = try #require(ControlRoomPixels(header, width: 460, dark: dark))
+        let ground = pixels.color(at: CGPoint(x: 458, y: 4)).red
+        // The symbols' ink from the trailing end, each by its columns: the arrow, then ×.
+        var symbols: [(top: CGFloat, bottom: CGFloat, strength: Double)] = []
+        var lastInked = CGFloat.infinity
+        for x in stride(from: CGFloat(455), to: 400, by: -0.5) {
+            for y in stride(from: CGFloat(2), to: pixels.size.height - 2, by: 0.5) {
+                let strength = abs(pixels.color(at: CGPoint(x: x, y: y)).red - ground)
+                guard strength > 0.1 else { continue }
+                if lastInked - x > 3 { symbols.append((y, y, 0)) }
+                lastInked = x
+                let (top, bottom, strongest) = symbols[symbols.count - 1]
+                symbols[symbols.count - 1] = (min(top, y), max(bottom, y), max(strongest, strength))
+            }
+        }
+        try #require(symbols.count > 2)
+        let (arrow, close) = (symbols[0], symbols[1])
+        #expect(abs((arrow.top + arrow.bottom) - (close.top + close.bottom)) / 2 <= 1, "\(arrow) beside \(close)")
+        #expect(abs(arrow.strength - close.strength) < 0.1, "\(arrow) beside \(close)")
+    }
+
     /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
     /// when it alone does not fit; the account and the state never are.
     @Test func theHeaderCutsTheTitleFirstAndTheProjectLast() {
@@ -234,7 +259,7 @@ struct ControlRoomGridViewsTests {
             // The slot's number, the account, the state, ⤢, ×, ⌄ and the pin when it shows, each with its gap of 7 (the gap
             // for × is the one this change added: × and its 7 are the "+ closeWidth + 7").
             let words = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
-            let buttons = ControlRoomPaneHeader.zoomWidth + ControlRoomPaneHeader.closeWidth + measured(ControlRoomText.pickerChevron, size: 12)
+            let buttons = ControlRoomPaneHeader.zoomWidth + ControlRoomPaneHeader.closeWidth + ControlRoomPaneHeader.pickWidth
             let pinRoom: CGFloat = pin ? ControlRoomPaneHeader.pinWidth + 7 : 0
             let fixed = words + buttons + 6 * 7 + pinRoom
             let available = pane - 2 * ControlRoomPaneHeader.horizontalPadding
@@ -246,10 +271,10 @@ struct ControlRoomGridViewsTests {
         }
         let short = fit(list: 270, project: "api-server", account: "work", state: "needs you")
         // An automatic pane's hidden pin takes no room. With × in the header (21 pt with its gap) 3×2's pane with the list
-        // open no longer holds "api-server" whole (63 pt in 54): the title is gone and the project is cut by what is
+        // open no longer holds "api-server" whole (63 pt in 48): the title is gone and the project is cut by what is
         // left, while a shorter name still stays whole.
         #expect(short.fit == ControlRoomHeaderWidths(project: short.room, title: 0))
-        #expect(short.room == 54 && short.project == 63)
+        #expect(short.room == 48 && short.project == 63)
         let brief = fit(list: 270, project: "api", account: "work", state: "needs you")
         #expect(brief.fit == ControlRoomHeaderWidths(project: brief.project, title: 0))
         // With the pin in the header (pinned, or hovered) only the title gives way, and the project is cut after it.
@@ -1738,10 +1763,7 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
             await room.settle()
             let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
-            let chevron = ceil(NSAttributedString(
-                string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
-            ).size().width)
-            let pin = chevron + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
+            let pin = ControlRoomPaneHeader.pickWidth + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
             Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: pin, in: window)), in: window)
             await Self.expectSoon("the pin did not unpin the pane") { !grid.isPinned(0) }
             #expect(grid.isPinned(1))
@@ -1764,14 +1786,11 @@ struct ControlRoomGridViewsTests {
             let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
             Self.click(review, in: window)
             await Self.expectSoon { grid.keyboardSlot == 0 }
-            let chevron = ceil(NSAttributedString(
-                string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
-            ).size().width)
 
             // ⌄: the picker closes; nothing zooms.
             grid.openPicker(for: 0)
             await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
-            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: chevron / 2, in: window)), in: window)
+            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: ControlRoomPaneHeader.pickWidth / 2, in: window)), in: window)
             await Self.expectSoon("the lifted header's ⌄ did not close the picker") { grid.pickerSlot == nil }
             #expect(grid.zoomedSlot == nil)
             await Self.expectSoon { grid.keyboardSlot == 0 }
@@ -1779,7 +1798,7 @@ struct ControlRoomGridViewsTests {
             // ⤢: the picker closes and the pane zooms.
             grid.openPicker(for: 0)
             await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
-            let zoom = chevron + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth / 2
+            let zoom = ControlRoomPaneHeader.pickWidth + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth / 2
             Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: zoom, in: window)), in: window)
             await Self.expectSoon("the lifted header's ⤢ did not close the picker and zoom") { grid.pickerSlot == nil && grid.zoomedSlot == 0 }
             await Self.expectSoon { grid.keyboardSlot == 0 }
@@ -1839,10 +1858,7 @@ struct ControlRoomGridViewsTests {
 
     /// The × is the header's button just before ⌄, ⤢ coming before it.
     private static func closePoint(over terminal: ControlRoomTerminal, in window: NSWindow) -> CGPoint? {
-        let chevron = ceil(NSAttributedString(
-            string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
-        ).size().width)
-        return headerPoint(over: terminal, fromTrailing: chevron + 7 + ControlRoomPaneHeader.closeWidth / 2, in: window)
+        headerPoint(over: terminal, fromTrailing: ControlRoomPaneHeader.pickWidth + 7 + ControlRoomPaneHeader.closeWidth / 2, in: window)
     }
 
     /// The accessibility tree of an offscreen hosting view is empty, so the × is found as the zoom tests find ⤢: by a
