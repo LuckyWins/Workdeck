@@ -123,14 +123,29 @@ import Testing
         spoken { host }
     }
 
+    /// Presses the button `label` in a view a window shows, as VoiceOver does; whether there is one.
+    static func press(_ label: String, in host: NSView) -> Bool {
+        func find(_ element: NSObject) -> NSObject? {
+            if value("accessibilityLabel", of: element) as? String == label { return element }
+            return ((value("accessibilityChildren", of: element) as? [NSObject]) ?? []).lazy.compactMap(find).first
+        }
+        tellApp(true)
+        defer { tellApp(false) }
+        guard let button = find(host) else { return false }
+        button.perform(NSSelectorFromString("accessibilityPerformPress"))
+        return true
+    }
+
+    private static func tellApp(_ isAssisted: Bool) {
+        NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: isAssisted), with: "AXEnhancedUserInterface")
+    }
+
+    private static func value(_ name: String, of element: NSObject) -> Any? {
+        let selector = NSSelectorFromString(name)
+        return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
+    }
+
     private static func spoken(_ makeHost: () -> NSView) -> [(role: NSAccessibility.Role?, words: String)] {
-        func tellApp(_ isAssisted: Bool) {
-            NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: isAssisted), with: "AXEnhancedUserInterface")
-        }
-        func value(_ name: String, of element: NSObject) -> Any? {
-            let selector = NSSelectorFromString(name)
-            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() : nil
-        }
         func read(_ element: NSObject) -> [(role: NSAccessibility.Role?, words: String)] {
             let words = (value("accessibilityLabel", of: element) ?? value("accessibilityValue", of: element)) as? String
             let children = (value("accessibilityChildren", of: element) as? [NSObject]) ?? []

@@ -1,6 +1,6 @@
 # Workdeck — Control Room: Past Chats, Even Cards, Folder or Worktree
 
-**Status:** Draft 2026-12-22, for the user's approval. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
+**Status:** Approved by the user 2026-12-22. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
 whose §4 "Branch" it replaces. Branch `feature/control-room`. Drawn on the private design canvas: artboards 0L and 0L′
 (the pane's picker with past chats), 0M (an ended chat), 0N and 0N′ (the New chat card). The canvas's link stays out of
 the repository. *My call* marks what neither the user nor an artboard decided.
@@ -46,7 +46,9 @@ list of branches where the current one means the folder: shorter, but it hides t
 - With nothing typed, the picker starts on its first live chat, never on a past one, so Return alone continues nothing.
   With something typed it starts on the first match *(my call)*.
 - The list is read as the picker opens, off the main actor, through the Chats window's index (it reads only files that
-  changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section.
+  changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section, and none
+  without session hooks: Workdeck could not tell that a chat still runs *(my call)*. A chat that any
+  account without them has, on or off, is left out too *(my call)*.
 - **A click or Return** closes the picker, continues the chat in that pane and pins the pane, as picking a live chat
   does. The keyboard stays where it was. The chat the pane showed leaves it and keeps running.
 
@@ -65,11 +67,26 @@ matters after a move at a limit: the transcript's owner is then the account that
 
 ### Continuing
 One service, `ChatContinuer`, for all three ways, in this order:
-1. A chat that runs by now is opened instead. One that is being started, moved or opened by the Chats window is refused.
+1. A chat that runs by now is opened instead. One that is being started or moved is refused, and so is one the Chats
+   window opened in Terminal, until its process reports or 30 s have passed *(my call)*.
 2. Its pane is kept, as for a new chat. An empty one says "Continuing…" in place of its buttons.
-3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`).
+3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`), and the session hooks are read
+   anew. An account that has the chat and is without them refuses it: "Workdeck cannot tell whether this chat runs on
+   <account>: its session hooks are not connected. You can continue it from the Chats window."
 4. `claude --resume <id>`, without a prompt, starts in a new session of Workdeck's tmux, whatever Run Terminal chats in
    tmux says, through the private script. The command names the folder the transcript is filed under.
+   Right before that tmux is listed anew, its server started when it does not answer: a session named for the chat that no
+   known chat runs in may be this one, from before Workdeck started or opened by `workdeck resume`. Then nothing starts,
+   and the card says how to see it: "This chat may still run in Workdeck's tmux, so it was not started again. To see it:
+   workdeck attach --session <name>". A chat that has just ended is waited for, up to 10 s, until its old process has
+   left: it still writes the last of its transcript *(my calls)*.
+   Last before the start, whatever made a chat unknown (one that ran before its session hooks were connected says nothing
+   until its next prompt), Workdeck looks for a `claude` of this user's that none of its known chats runs in. One that
+   works in the chat's folder, or was started with the chat's ID, starts nothing: "A Claude Code that Workdeck does not
+   know runs in this chat's folder and may be this chat. Quit it there, then try again." What cannot be read of one is a
+   doubt too. It gets 3 s to leave or to report, as another chat just started or ended there does. Claude Code's own
+   searches, and the service and terminal hosts of its background chats, are no chats. A process's arguments can hold a
+   prompt: they are compared where they are read and never kept or logged.
 5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
    reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
    move to another account, which has it today.
@@ -114,11 +131,12 @@ room: "Find a branch", "New branch", a line, "BRANCHES YOU HAVE", at most 8 rows
 commit first; on the right "2 h", "yesterday", "Dec 12", and "has a worktree · " before it. The current branch is first,
 dimmed, "open in the project folder": git has a branch checked out in one place only, so "New branch from it" is the
 way. When the project is itself a worktree, the branch of the repository's main folder is dimmed for the same reason,
-"open in the repository's main folder". A branch whose worktree's folder is gone is dimmed, "its worktree is missing"
-*(my call)*: git refuses it, and Workdeck prunes nothing. ↑↓ move, Return picks, and so does ⌘↩, which starts the chat
-only once the list is closed; Esc or a click elsewhere closes the list only, never the card. The branches, and the one
-the folder is on, are read when Worktree is picked and again as a list opens; an open list keeps its rows, so none moves
-under the pointer.
+"open in the repository's main folder". Asked for at Start all the same (the folder's branch was switched meanwhile), it
+fails: "The branch 'feature/cli' is open in the project folder." A branch whose worktree's folder is gone is dimmed,
+"its worktree is missing" *(my call)*: git refuses it, and Workdeck prunes nothing. ↑↓ move, Return picks, and so does
+⌘↩, which starts the chat only once the list is closed; Esc or a click elsewhere closes the list only, never the card.
+The branches, and the one the folder is on, are read when Worktree is picked and again as a list opens; an open list
+keeps its rows, so none moves under the pointer.
 
 **Start:** a new branch is made with `git branch -- <name> <commit of "from">`, then `git worktree add`, as today.
 "from" goes to git by its name, the current branch too, so a folder switched meanwhile changes nothing; only on a

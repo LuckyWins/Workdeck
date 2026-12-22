@@ -887,7 +887,8 @@ struct ControlRoomLimitCardTests {
         func width(_ text: String, _ size: CGFloat) -> CGFloat {
             ceil(NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: size)]).size().width)
         }
-        let after = width(ControlRoomText.pickerChevron, 12) + ControlRoomPaneHeader.closeWidth + ControlRoomPaneHeader.zoomWidth + ControlRoomPaneHeader.pinWidth + 4 * 7
+        let buttons = [ControlRoomPaneHeader.pickWidth, ControlRoomPaneHeader.closeWidth, ControlRoomPaneHeader.zoomWidth, ControlRoomPaneHeader.pinWidth]
+        let after = buttons.reduce(0, +) + 4 * 7
         let terminal = try #require(Views.terminal(in: window, slot: slot, grid: grid))
         return try #require(Views.headerPoint(over: terminal, fromTrailing: after + 4 + width(ControlRoomText.limitMark, 10.5) / 2, in: window))
     }

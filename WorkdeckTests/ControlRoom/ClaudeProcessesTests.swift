@@ -1,0 +1,132 @@
+import Darwin
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// Finding a `claude` that Workdeck does not know (past chats spec §3), on processes these tests start: copies of a small
+/// program in a temporary folder, stopped before they run anything. Nobody else's process is read.
+final class ClaudeProcessesTests {
+    private let home = makeTemporaryDirectory()
+    private let folder: String
+    private let id = "0f0e0d0c-1111-4222-8333-444455556666"
+    private var started: [Int32] = []
+
+    init() throws {
+        folder = home.appending(path: "project").path
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+    }
+
+    deinit {
+        for pid in started { Self.end(pid) }
+        try? FileManager.default.removeItem(at: home)
+    }
+
+    private static func end(_ pid: Int32) {
+        kill(pid, SIGKILL)
+        waitpid(pid, nil, 0)
+    }
+
+    /// A process of the program at `file` in the temporary folder, called `name`, that works in the folder, or in `directory`.
+    private func start(_ file: String, as name: String? = nil, _ arguments: [String] = [], in directory: String? = nil) throws -> Int32 {
+        let program = home.appending(path: file)
+        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(filePath: "/bin/bash"), to: program)
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addchdir(&actions, directory ?? folder)
+        var attributes: posix_spawnattr_t?
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED))
+        var words = ([name ?? program.path] + arguments).map { strdup($0) } + [nil]
+        defer { words.forEach { free($0) } }
+        var pid: Int32 = 0
+        try #require(posix_spawn(&pid, program.path, &actions, &attributes, &words, environ) == 0)
+        started.append(pid)
+        return pid
+    }
+
+    private func mayRun(_ pid: Int32, known: Set<Int32> = []) async -> Bool {
+        await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: folder, besides: known)
+    }
+
+    @Test func oneInTheChatsFolderMayRunIt() async throws {
+        let pid = try start("bin/claude")
+        #expect(await mayRun(pid))
+        #expect(await !mayRun(pid, known: [pid]), "Workdeck knows what it runs")
+        // The same folder by another way there.
+        let link = home.appending(path: "link").path
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: folder)
+        #expect(await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: link, besides: []))
+        #expect(await !SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: home.path, besides: []))
+    }
+
+    @Test(arguments: [["--resume", "ID"], ["--model", "opus", "--session-id=ID"], ["-r", "0f0e"], []])
+    func oneStartedWithTheChatsIDMayRunItAnywhere(arguments: [String]) async throws {
+        let pid = try start("bin/claude", arguments.map { $0.replacing("ID", with: id) }, in: home.path)
+        #expect(await mayRun(pid) == arguments.contains { $0.contains("ID") })
+    }
+
+    @Test(arguments: [
+        ("bin/claude", []), (".local/share/claude/versions/2.1.355", ["--resume"]),
+        ("lib/node_modules/@anthropic-ai/claude-code/bin/claude.exe", []),
+        ("bin/node", ["--max-old-space-size=8192", "/usr/local/bin/claude", "-c"]),
+        ("bin/bun", ["/lib/node_modules/@anthropic-ai/claude-code/cli.js"]),
+    ] as [(String, [String])])
+    func theWaysClaudeCodeRuns(file: String, arguments: [String]) async throws {
+        #expect(await mayRun(try start(file, arguments)))
+    }
+
+    /// Node gives a program's arguments up to the title it sets.
+    @Test func claudeCodeUnderNodeIsKnownByItsTitle() async throws {
+        #expect(await mayRun(try start("bin/node", as: "claude", ["", ""])))
+    }
+
+    @Test(arguments: [
+        ("Claude.app/Contents/MacOS/Claude", []), ("Claude.app/Contents/Frameworks/Claude Helper", []), ("bin/claude-monitor", []),
+        ("other/versions/2.1.355", []), ("bin/node", ["server.js", "--client", "claude"]), ("bin/node", []), ("bin/vim", ["ID"]),
+    ] as [(String, [String])])
+    func otherProgramsRunNoChat(file: String, arguments: [String]) async throws {
+        #expect(await !mayRun(try start(file, arguments.map { $0.replacing("ID", with: id) })))
+    }
+
+    /// A chat greps with Claude Code's own program, for a chat's ID too.
+    @Test(arguments: ["rg", "ugrep", "bfs"]) func itsSearchesRunNoChat(name: String) async throws {
+        #expect(await !mayRun(try start("claude/versions/2.1.355", as: name, [id, "."])))
+    }
+
+    /// The chat in the terminal is a process of its own; a host that was started for this chat is as good as it.
+    @Test(arguments: ["daemon", "--bg-pty-host"]) func whatHostsBackgroundChatsRunsNone(first: String) async throws {
+        #expect(await !mayRun(try start("one/claude", [first, "run"])))
+        #expect(await mayRun(try start("two/claude", [first, "run", "--session-id", id])))
+    }
+
+    /// An update removes the version that still runs: its file has no path any more. Not done here for real, as macOS ends a
+    /// program just started whose file goes.
+    @Test func oneWhoseFileIsGoneIsStillFound() async throws {
+        let (chat, other) = (try start("claude/versions/2.1.355"), try start("bin/vim"))
+        #expect(await SystemClaudeProcesses(processes: { [chat] }, file: { _ in nil }).mayRun(chat: id, in: folder, besides: []))
+        #expect(await !SystemClaudeProcesses(processes: { [other] }, file: { _ in nil }).mayRun(chat: id, in: folder, besides: []))
+    }
+
+    /// A doubt while it runs, and none once it has gone.
+    @Test func aFolderThatCannotBeRead() async throws {
+        let pid = try start("bin/claude", in: home.path)
+        #expect(await SystemClaudeProcesses(processes: { [pid] }, folder: { _ in nil }).mayRun(chat: id, in: folder, besides: []))
+        let leaves: @Sendable (Int32) -> String? = {
+            Self.end($0)
+            return nil
+        }
+        #expect(await !SystemClaudeProcesses(processes: { [pid] }, folder: leaves).mayRun(chat: id, in: folder, besides: []))
+        started = []
+        #expect(await !mayRun(pid))
+    }
+
+    @Test func theUsersProcessesAreListed() async throws {
+        let pid = try start("bin/claude")
+        let listed = SystemClaudeProcesses.processesOfThisUser()
+        #expect(listed.contains(pid) && listed.contains(getpid()) && !listed.contains(1))
+        #expect(await SystemClaudeProcesses(processes: { [] }).mayRun(chat: id, in: folder, besides: []), "a list that was not read")
+    }
+}

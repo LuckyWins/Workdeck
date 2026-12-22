@@ -43,18 +43,18 @@ struct ControlRoomPaneCloseTests {
         #expect(ControlRoomText.paneCloseCancel == "Cancel")
         #expect(ControlRoomText.paneCloseFailed == "Workdeck could not end this chat.")
         #expect(ControlRoomText.paneCloseFailedOK == "OK")
-        #expect(ControlRoomText.paneCloseMessage(.working) == "The agent is working. Ending it stops the agent and closes its terminal. You can continue the chat later from Chats.")
+        #expect(ControlRoomText.paneCloseMessage(.working) == "The agent is working. Ending it stops the agent and closes its terminal. You can continue it later, here or from Chats.")
         #expect(ControlRoomText.paneCloseMessage(.waitingForYou).hasPrefix("The chat is waiting for your answer. "))
         #expect(ControlRoomText.paneCloseMessage(.draft).hasPrefix("Text you typed in it has not been sent. "))
         #expect(ControlRoomText.paneCloseMessage(.unreadable).hasPrefix("Workdeck could not read its screen. "))
-        #expect(ControlRoomText.paneCloseMessage(.sharedTerminal) == "Another program runs in its terminal too. Ending it stops the agent and closes its terminal. You can continue the chat later from Chats.")
+        #expect(ControlRoomText.paneCloseMessage(.sharedTerminal) == "Another program runs in its terminal too. Ending it stops the agent and closes its terminal. You can continue it later, here or from Chats.")
     }
 
     /// The card (artboard 0H) says the reason and what ending does, and the rest in a footnote of its own; the whole
     /// message stays what VoiceOver reads.
     @Test func theCardsWords() {
         #expect(ControlRoomText.paneCloseCardMessage(.working) == "The agent is working. Ending it stops the agent and closes its terminal.")
-        #expect(ControlRoomText.paneCloseFootnote == "You can continue the chat later from Chats.")
+        #expect(ControlRoomText.paneCloseFootnote == "You can continue it later, here or from Chats.")
         for reason: ControlRoomPaneClose.Reason in [.working, .waitingForYou, .draft, .unreadable, .sharedTerminal, .stoppedAtLimit] {
             #expect(ControlRoomText.paneCloseMessage(reason) == ControlRoomText.paneCloseCardMessage(reason) + " " + ControlRoomText.paneCloseFootnote)
         }

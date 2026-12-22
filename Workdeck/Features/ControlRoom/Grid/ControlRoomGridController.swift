@@ -54,19 +54,25 @@ final class ControlRoomGridController {
     /// no dialog is open. Its pane is protected meanwhile, so End Chat finds the chat it asked about there.
     private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
         didSet {
-            returnEndsFrom = nil
+            returnCountsFrom = nil
             protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot)
         }
     }
-    /// From when Return is the question's End Chat, for one that waited for a dialog and shows in its place (`returnGrace`
-    /// after that); `nil` for any other, which takes Return at once.
-    @ObservationIgnored private var returnEndsFrom: ContinuousClock.Instant?
-    /// End Chat cannot be undone: a Return pressed twice on the dialog, or meant for it, must not reach the question that
-    /// takes its place.
+    /// From when Return answers the close card (`returnGrace` after it shows): for a question in the place of a dialog or a
+    /// failure, and for a failure, which comes by itself; `nil` for any other question, which takes Return at once.
+    @ObservationIgnored private var returnCountsFrom: ContinuousClock.Instant?
+    /// End Chat cannot be undone: a Return pressed twice on the card before, or meant for it, must not reach the question that
+    /// takes its place; and one meant for a pane must not answer a failure nobody has read.
     private static let returnGrace: Duration = .milliseconds(500)
     /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK, once no
     /// dialog is open.
     private(set) var closeFailed = false
+    /// Why a chat that ended did not go on (past chats spec §3): the same card says so until its OK, after a `closeFailed`.
+    private(set) var continueFailure: ChatContinueError?
+    /// How each chat was continued last (`continueChat`), by session ID.
+    private var continued: [String: Continuation] = [:]
+    /// Chats asked to go on (`continueEnded`) whose account is being read.
+    private var awaitingAccount: Set<String> = []
     /// The pane that had the keyboard when a card came up (close dialog spec): the card holds the keyboard while
     /// it shows, as the picker's field does, and this pane gets it back when the card goes, after End Chat once the end
     /// is over, unless the close emptied it. Protected meanwhile.
@@ -84,6 +90,8 @@ final class ControlRoomGridController {
     @ObservationIgnored var giveListKeyboard: (() -> Void)?
     /// Whether Control Room's window has the keyboard now; set by the window.
     @ObservationIgnored var isKeyWindow: () -> Bool = { false }
+    /// What has the keyboard in Control Room's window, a field or another view; set by the window.
+    @ObservationIgnored var keyboardOwner: () -> ObjectIdentifier? = { nil }
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
     /// protected, so the chat the × was about is still there to end; so are the panes of chats that move to another
     /// account (`moves`). One that is done may fill.
@@ -92,13 +100,18 @@ final class ControlRoomGridController {
             if !oldValue.isSubset(of: closing) { requestFill() }
         }
     }
+    /// Those of the `closing` panes whose chat End Chat is ending: a card's keyboard goes back once that is over.
+    @ObservationIgnored private var confirmedEnds: Set<Int> = []
     /// Chats that go on on another account (`beginMove`), by the tmux session that ends, each with the pane that showed it.
     @ObservationIgnored private var moves: [String: Move] = [:]
     /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
-    @ObservationIgnored private var reservations: [String: Reservation] = [:]
+    private var reservations: [String: Reservation] = [:]
     /// Chats that came to the pane kept for them while the window was closed, by tmux session, until the first tmux read
     /// of the next opening: an automatic pane is not stored, and their agents may not have reported yet.
     @ObservationIgnored private var arrivals: [String: Int] = [:]
+    /// The chats that ended, for the picker, and what continues them; set by the app.
+    @ObservationIgnored var pastChats: PastChats?
+    @ObservationIgnored var continuer: (any ChatContinuing)?
     /// What the New chat card reads and starts with; set by the app.
     @ObservationIgnored var newChatSources: (() -> NewChatSources)?
     /// What the limit card of a chat reads and moves it with, by the chat's session ID; set by the app.
@@ -175,6 +188,7 @@ final class ControlRoomGridController {
             // keyboard.
             closeConfirmation = nil
             closeFailed = false
+            continueFailure = nil
             dialogs.discard()
             keyboardBeforeCard = nil
             let held = cardKeyboard
@@ -198,6 +212,7 @@ final class ControlRoomGridController {
                 focusRequest = nil
                 zoomedSlot = nil
                 closePicker()
+                pastChats?.forget()
             }
         }
         if isOpen { greet() }
@@ -229,6 +244,7 @@ final class ControlRoomGridController {
                 keyboardBeforePicker = keyboardSlot
                 keyboardSlot = nil
                 pickerOpenings += 1
+                pastChats?.refresh()
             }
             pickerSlot = slot
         }
@@ -274,10 +290,10 @@ final class ControlRoomGridController {
         }
     }
 
-    /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places), or
-    /// "Leave pane N empty" empties it; either pins the pane (part 2b spec §3). "New chat here…" opens the New chat card
-    /// for the pane. A chat that left Workdeck's tmux meanwhile is not placed. A chat the pick pushed out of the pane may
-    /// go into a free automatic one.
+    /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places, one that
+    /// ended is continued there), or "Leave pane N empty" empties it; each pins the pane (part 2b spec §3), a chat that ended
+    /// once it comes. "New chat here…" opens the New chat card for the pane. A chat that left Workdeck's tmux meanwhile is not
+    /// placed. A chat the pick pushed out of the pane may go into a free automatic one.
     func choose(_ item: ControlRoomPickerItem) {
         step {
             guard let slot = pickerSlot else { return }
@@ -286,12 +302,18 @@ final class ControlRoomGridController {
                 if accepts([name], in: slot) {
                     put(name, in: slot)
                 }
+            case let .past(id):
+                // The picker gives the pane its keyboard back, and it stays there.
+                if let chat = pastChats?.chat(ofRow: id) {
+                    continueChat(chat, in: .picked(slot), takesKeyboard: false)
+                }
             case .newChat:
                 // The card closes the picker as it opens, and has the keyboard then.
                 openNewChat(target: .slot(slot))
             case .leaveEmpty:
                 clear(slot)
                 setPinned(true, slot)
+                sendElsewhere(from: slot)
             }
             finishPicker()
             requestFill()
@@ -316,19 +338,24 @@ final class ControlRoomGridController {
         }
     }
 
-    /// A chat the user put into `slot`, with the picker or a drop (R20). The pane that had the keyboard keeps it, now on
-    /// its new chat; otherwise the keyboard stays with its terminal, which a swap may move (`place`). Under the zoom the
-    /// zoom stays on `slot`: a terminal it now hides gets no keyboard back (`finishPicker`).
+    /// A chat the user put into `slot`, with the picker or a drop (R20). Under the zoom the zoom stays on `slot`: a terminal
+    /// it now hides gets no keyboard back (`finishPicker`).
     private func put(_ session: String, in slot: Int) {
-        let keyboard = keyboardSlot
-        let back = keyboardBeforePicker
-        place(session, in: slot)
-        if back == slot {
-            keyboardBeforePicker = slot
-        }
+        placeKeepingKeyboard(session, in: slot)
+        sendElsewhere(from: slot)
         if zoomedSlot != nil {
             zoomedSlot = slot
         }
+    }
+
+    /// `place` for a chat picked for `slot`: a pane that had the keyboard keeps it, now on its new chat; otherwise the
+    /// keyboard stays with its terminal, which a swap may move.
+    private func placeKeepingKeyboard(_ session: String, in slot: Int) {
+        let keyboard = keyboardSlot
+        let (picker, card) = (keyboardBeforePicker, keyboardBeforeCard)
+        place(session, in: slot)
+        if picker == slot { keyboardBeforePicker = slot }
+        if card == slot { keyboardBeforeCard = slot }
         if keyboard == slot {
             // The chat's terminal takes the keyboard from the one that left the pane.
             keyboardSlot = slot
@@ -382,10 +409,11 @@ final class ControlRoomGridController {
             placedThisOpening.insert(session)
             guard grid != before else { return }
             // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
-            // moves the blue border along, and the pane an open picker gives the keyboard back to.
+            // moves the blue border along, and the pane an open picker or a card gives the keyboard back to.
             if let from {
                 keyboardSlot = Self.carried(keyboardSlot, from: from, to: slot)
                 keyboardBeforePicker = Self.carried(keyboardBeforePicker, from: from, to: slot)
+                keyboardBeforeCard = Self.carried(keyboardBeforeCard, from: from, to: slot)
             }
             save()
         }
@@ -470,6 +498,15 @@ final class ControlRoomGridController {
     private func renewTerminal(of session: String) {
         endedClients.remove(session)
         attaches[session, default: 0] += 1
+        forgetOldTerminals { $0 == session }
+    }
+
+    /// Those panes' terminals are not the ones a start found there: a chat that starts under a name of theirs is not back in
+    /// an old one (`arrive`).
+    private func forgetOldTerminals(where isGone: (String) -> Bool) {
+        for (name, kept) in reservations where kept.onScreen.contains(where: isGone) {
+            reservations[name]?.onScreen = kept.onScreen.filter { !isGone($0) }
+        }
     }
 
     /// The pane's chat ended (spec §5, R17): its client ended, and tmux, read this opening, runs no chat in its
@@ -492,9 +529,8 @@ final class ControlRoomGridController {
     /// is being closed or a close card shows or waits: a question is never swapped for another under the user, nor raised
     /// over a failure the window shows. A question that comes while a dialog is open waits for it (`showsCloseCard`).
     func close(_ slot: Int, session shown: String) async {
-        guard closeConfirmation == nil, !closeFailed, !closing.contains(slot), shownSession(in: slot) == shown else {
-            return
-        }
+        guard closeConfirmation == nil, !closeFailed, continueFailure == nil, !closing.contains(slot),
+              shownSession(in: slot) == shown else { return }
         let session = shown
         if isEnded(session) {
             emptyClosedPane(slot)
@@ -541,18 +577,17 @@ final class ControlRoomGridController {
         guard let confirmation = closeConfirmation else { return nil }
         let slot = confirmation.slot
         let isFree = closing.insert(slot).inserted
-        changingCard(holdingKeyboard: true) {
+        if isFree { confirmedEnds.insert(slot) }
+        changingCard {
             closeConfirmation = nil
         }
-        guard isFree else {
-            giveCardKeyboardBackAfterEnd()
-            return nil
-        }
+        guard isFree else { return nil }
         let opening = openings
         return Task {
             defer {
                 closing.remove(slot)
-                giveCardKeyboardBackAfterEnd()
+                confirmedEnds.remove(slot)
+                giveCardKeyboardBack()
             }
             await end(confirmation.session, in: slot, opening: opening)
         }
@@ -563,7 +598,7 @@ final class ControlRoomGridController {
         await beginConfirmedClose()?.value
     }
 
-    /// The card's Cancel: nothing changes, and the keyboard goes back.
+    /// The card's Cancel: nothing changes.
     func cancelClose() {
         guard closeConfirmation != nil else { return }
         changingCard {
@@ -576,17 +611,31 @@ final class ControlRoomGridController {
         showsCloseCard && closeConfirmation == nil
     }
 
-    /// The failure's OK.
+    private enum Failure: Equatable {
+        case notEnded
+        case notContinued(ChatContinueError)
+    }
+
+    private var shownFailure: Failure? {
+        guard showsCloseFailure else { return nil }
+        return closeFailed ? .notEnded : continueFailure.map(Failure.notContinued)
+    }
+
+    /// The failure's OK: a second one shows after it.
     func dismissCloseFailure() {
-        guard closeFailed else { return }
+        guard closeFailed || continueFailure != nil else { return }
         changingCard {
-            closeFailed = false
+            if closeFailed {
+                closeFailed = false
+            } else {
+                continueFailure = nil
+            }
         }
     }
 
     /// The close card shows: the question, or a failure. Either waits while a dialog is open, and shows after it.
     var showsCloseCard: Bool {
-        dialogs.open == nil && (closeConfirmation != nil || closeFailed)
+        dialogs.open == nil && (closeConfirmation != nil || closeFailed || continueFailure != nil)
     }
 
     /// A card shows, a dialog or the close card. It holds the keyboard meanwhile, the window's keys are its own, and no
@@ -604,15 +653,15 @@ final class ControlRoomGridController {
             case .confirm: beginConfirmedClose()
             case .cancel: cancelClose()
             }
-        } else if closeFailed {
+        } else {
             dismissCloseFailure()
         }
     }
 
-    /// The close card's keys: Return and Esc answer as its buttons do, but a question that just took a dialog's place
-    /// (`returnEndsFrom`) ignores Return at first.
+    /// The close card's keys: Return and Esc answer as its buttons do, but a failure, and a question that just took another
+    /// card's place, ignore Return at first (`returnCountsFrom`).
     func answerCloseCardByKey(_ answer: ControlRoomCardAnswer) {
-        if answer == .confirm, let returnEndsFrom, clock() < returnEndsFrom { return }
+        if answer == .confirm, let returnCountsFrom, clock() < returnCountsFrom { return }
         answerCloseCard(answer)
     }
 
@@ -621,7 +670,7 @@ final class ControlRoomGridController {
     private func showWaitingQuestion() {
         guard dialogs.open == nil, let question = closeConfirmation else { return }
         if shownSession(in: question.slot) == question.session, !isEnded(question.session) {
-            returnEndsFrom = clock() + Self.returnGrace
+            returnCountsFrom = clock() + Self.returnGrace
         } else {
             closeConfirmation = nil
         }
@@ -655,12 +704,16 @@ final class ControlRoomGridController {
     /// Runs `change` to the question, the failure or the open dialog. A card that comes up takes the keyboard: the pane
     /// about to have it (a focus request no pane acted on yet), else the one that has it, else the one End Chat's end
     /// still holds it for, is noted; an open picker closes, the keyboard it gives back noted too; then the window's
-    /// keyboard is taken at once. One that goes gives it back, unless `holdingKeyboard` (End Chat, until the end is over)
-    /// or a close card that waited for a dialog shows now: the keyboard is that card's then.
-    private func changingCard(holdingKeyboard: Bool = false, _ change: () -> Void) {
+    /// keyboard is taken at once. One that goes gives it back (`giveCardKeyboardBack`).
+    private func changingCard(_ change: () -> Void) {
         step {
             let before = showsCard
+            let failureBefore = shownFailure
             change()
+            // A failure that comes by itself or after another one, or that trades places with a question.
+            if showsCloseCard, shownFailure != failureBefore {
+                returnCountsFrom = clock() + Self.returnGrace
+            }
             if !before, showsCard {
                 keyboardBeforeCard = focusRequest ?? keyboardSlot ?? keyboardBeforeCard
                 focusRequest = nil
@@ -671,7 +724,7 @@ final class ControlRoomGridController {
                 if let taken = takeKeyboardForCard?() {
                     cardTookKeyboard(taken)
                 }
-            } else if before, !showsCard, !holdingKeyboard {
+            } else if before {
                 giveCardKeyboardBack()
             }
         }
@@ -681,8 +734,10 @@ final class ControlRoomGridController {
     /// The keyboard goes back from the card: to the pane that had it, else to what the card took it from (the list, the
     /// composer), else, or when the zoom now hides that pane, to the list, as in a window that opens without a card. Only
     /// while nothing took it since: no pane has it or is about to, and no picker is open; otherwise the card only lets
-    /// go.
+    /// go. It waits while a card shows (a close card that waited for a dialog, the failure of an end), and while End Chat
+    /// is ending a chat, whichever card goes meanwhile.
     private func giveCardKeyboardBack() {
+        guard !showsCard, confirmedEnds.isEmpty else { return }
         let back = keyboardBeforeCard
         let keyboard = cardKeyboard
         keyboardBeforeCard = nil
@@ -703,13 +758,6 @@ final class ControlRoomGridController {
             // Nothing had it before the card, as on first run, or what had it is gone.
             giveListKeyboard?()
         }
-    }
-
-    /// End Chat's end is over: the keyboard goes back, unless a card shows again (a failure, whose OK gives it back, or a
-    /// dialog opened meanwhile).
-    private func giveCardKeyboardBackAfterEnd() {
-        guard !showsCard else { return }
-        giveCardKeyboardBack()
     }
 
     /// Ends `session`'s tmux session, checked right before: the window is still in the opening the close began in, and
@@ -872,33 +920,47 @@ final class ControlRoomGridController {
     }
 
     /// A chat that started or moved comes to the pane kept for it, whatever the person does by then: the window never comes
-    /// forward for it, and its pane gets the keyboard only while the card that waits for the chat shows in the key window.
-    /// What is typed elsewhere meanwhile, with its Return, would go to the agent. A closed window's grid takes it all the
-    /// same, for the next opening. `false` when no pane can take it: it opens in Terminal, as its card said.
+    /// forward for it, and its pane gets the keyboard only as `getsKeyboard` says: what is typed elsewhere meanwhile, with
+    /// its Return, would go to the agent. The pane it was picked for keeps the keyboard it has, as with any pick. A closed
+    /// window's grid takes it all the same, for the next opening. `false` when no pane can take it: it opens in Terminal, as
+    /// its card said.
     private func arrive(_ session: String, keptAs kept: Reservation) -> Bool {
         step {
             defer { requestFill() }
             let shown = grid.slot(of: session)
             let isAwaited = showsCard(ofChat: kept.baseName)
-            guard let slot = ownPane(kept, isAwaited: isAwaited) ?? shown ?? pane(keptAs: kept) else { return false }
-            // A chat that moved may be back under its session's name: the pane's client is the ended one's, whether it said
-            // so yet or not.
-            let isRenewed = endedClients.contains(session) || (slot == shown && moves[session] != nil)
-            if slot != shown {
+            guard let slot = ownPane(kept, isAwaited: isAwaited) ?? unreserved(shown) ?? pane(keptAs: kept) else { return false }
+            let isPicked = kept.target == .picked(slot)
+            if isPicked {
+                placeKeepingKeyboard(session, in: slot)
+            } else if slot != shown || kept.target == .open {
                 place(session, in: slot, pins: kept.target == .open)
             }
             // One that moved is where it was: the opening's prune must not count it among those that are gone.
             placedThisOpening.insert(session)
-            if isRenewed { renewTerminal(of: session) }
+            // Back under the name a pane showed already: the pane's client is the ended session's, whether it said so yet or
+            // not. A new chat the fill was quicker with has a client of its own there.
+            let isBack = shown != nil && (kept.onScreen.contains(session) || endedClients.contains(session))
+            if isBack { renewTerminal(of: session) }
             if !controlRoom.isOpen {
                 arrivals[session] = slot
-            } else if isAwaited, isKeyWindow() {
+            } else if getsKeyboard(kept, isAwaited: isAwaited) {
                 focus(slot)
-            } else if isRenewed || slot != shown {
+            } else if !isPicked, isBack || shown == nil {
                 takeKeyboard(from: slot)
             }
             return true
         }
+    }
+
+    /// Whether a chat that comes by itself gets the window's keyboard: while the card that waits for it shows, or, when it
+    /// was asked for with the keyboard, while nothing has taken that since or is about to. A window that closed meanwhile has
+    /// let go of what had it, and another view may be at its address.
+    private func getsKeyboard(_ kept: Reservation, isAwaited: Bool) -> Bool {
+        guard isKeyWindow() else { return false }
+        if isAwaited { return true }
+        guard let owner = kept.keyboardOwner, kept.opening == openings, focusRequest == nil, pickerSlot == nil else { return false }
+        return owner == keyboardOwner()
     }
 
     /// Whether the open card is the one that waits for the chat kept as `baseName`.
@@ -928,13 +990,23 @@ final class ControlRoomGridController {
         [keyboardSlot, focusRequest, keyboardBeforePicker, keyboardBeforeCard].contains(slot)
     }
 
-    // MARK: A pane for a new chat (dialogs spec §4)
+    // MARK: A pane for a chat that starts (dialogs spec §4, past chats spec §3)
 
     /// The pane a chat started for `target` would go to now: its own while the layout shows it, else a free one as any
     /// new chat takes, else the one Open would take, whose chat keeps running. `nil`: the chat opens in Terminal.
     func pane(for target: PaneTarget) -> Int? {
         if target == .open { return paneForOpen }
         return ownPane(target) ?? paneForNew ?? paneForOpen
+    }
+
+    /// `pane(for:)` for a chat that goes on: without a pane of its own to go to, the one that still shows it ended, while that
+    /// is kept for no other. A session of its name may run another chat, since `/clear`.
+    func pane(for target: PaneTarget, ofChat id: String) -> Int? {
+        if let own = ownPane(target) { return own }
+        let names = grid.onScreen.filter {
+            WorkdeckTmux.isSessionName($0, forChat: id) && (controlRoom.tmuxChats[$0]?.chat.sessionID ?? id) == id
+        }
+        return unreserved(names.min().flatMap(grid.slot(of:))) ?? pane(for: target)
     }
 
     /// `pane(for:)` as the card's footer says it, with the running chat it shows now.
@@ -981,12 +1053,28 @@ final class ControlRoomGridController {
 
     /// Keeps the pane `target` means for the chat about to start in the tmux session `baseName`, or `<baseName>-N` when
     /// tmux finds that name taken: until the session shows there (`show`) or `release`, the fill, Open and other new
-    /// chats leave it.
-    func reserve(_ target: PaneTarget, for baseName: String) {
-        let slot = pane(for: target)
+    /// chats leave it. With `takesKeyboard` the chat gets the keyboard as it comes, from what has it now (`getsKeyboard`).
+    func reserve(_ target: PaneTarget, for baseName: String, takesKeyboard: Bool) {
+        let slot = pane(for: target, ofChat: baseName)
         reservations[baseName] = Reservation(
-            baseName: baseName, target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) }
+            baseName: baseName, target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) },
+            onScreen: Set(grid.onScreen), keyboardOwner: takesKeyboard ? keyboardOwner() : nil, opening: openings
         )
+        if let own = ownPane(target) { sendElsewhere(from: own, except: baseName) }
+    }
+
+    /// `slot` was given something else by hand: the chats that ended and were to come there, and have not yet, get another
+    /// pane, one that was picked for it a free one as a new chat does. The last pick counts.
+    private func sendElsewhere(from slot: Int, except baseName: String? = nil) {
+        for (name, kept) in reservations
+        where name != baseName && (kept.target == .picked(slot) || isContinuing(name) && kept.slot == slot) {
+            reserve(kept.target == .open ? .open : .free, for: name)
+            // The old terminals, and the keyboard it was asked for with, are still the ones that count.
+            reservations[name]?.onScreen = kept.onScreen
+            reservations[name]?.keyboardOwner = kept.keyboardOwner
+            reservations[name]?.opening = kept.opening
+            continued[name]?.slot = reservations[name]?.slot
+        }
     }
 
     /// The start is over, whether its chat came or not. A pane still kept is one like any other again.
@@ -1002,25 +1090,29 @@ final class ControlRoomGridController {
         return reservations.removeValue(forKey: base)
     }
 
-    /// The pane found when the start began, while it is as it was then and the keyboard is not in it; else found anew.
+    /// The pane found when the start began, while it is as it was then, kept for no other since, and the keyboard is not in
+    /// it; else found anew.
     private func pane(keptAs kept: Reservation) -> Int? {
-        if let slot = kept.slot, grid.visibleSlots.contains(slot), grid.session(in: slot) == kept.session, !hasOrGetsKeyboard(slot) {
+        if let slot = unreserved(kept.slot), grid.visibleSlots.contains(slot), grid.session(in: slot) == kept.session, !hasOrGetsKeyboard(slot) {
             return slot
         }
         return pane(for: kept.target)
     }
 
     /// The pane the chat was asked for in, or moves in. In a window opened again meanwhile the person may type in that one:
-    /// another then, when there is one, unless the chat it shows is the one that moves.
+    /// another then, when there is one, unless the chat it shows is the one that moves. A chat picked for its pane goes
+    /// there all the same: the picker gave that pane its keyboard back.
     private func ownPane(_ kept: Reservation, isAwaited: Bool) -> Int? {
         guard let own = ownPane(kept.target) else { return nil }
-        guard !isAwaited, hasOrGetsKeyboard(own), !isMoving(own) else { return own }
+        guard !isAwaited, kept.target != .picked(own), hasOrGetsKeyboard(own), !isMoving(own) else { return own }
         return pane(for: .free) ?? own
     }
 
     private func ownPane(_ target: PaneTarget) -> Int? {
-        guard case let .slot(slot) = target, grid.visibleSlots.contains(slot) else { return nil }
-        return slot
+        switch target {
+        case let .slot(slot), let .picked(slot): grid.visibleSlots.contains(slot) ? slot : nil
+        case .free, .open: nil
+        }
     }
 
     private var paneForNew: Int? {
@@ -1033,6 +1125,84 @@ final class ControlRoomGridController {
 
     private var reservedSlots: Set<Int> {
         Set(reservations.values.compactMap(\.slot))
+    }
+
+    private func unreserved(_ slot: Int?) -> Int? {
+        slot.flatMap { reservedSlots.contains($0) ? nil : $0 }
+    }
+
+    // MARK: Continuing a chat that ended (past chats spec §3)
+
+    /// Continues the chat in Workdeck's tmux, in the pane `target` means; the window's card says why when it does not go on.
+    /// One that runs by now is opened instead.
+    func continueChat(_ chat: ChatToContinue, in target: PaneTarget, takesKeyboard: Bool) {
+        let id = chat.sessionID
+        guard !controlRoom.isRunning(chat: id) else { return controlRoom.open(id) }
+        guard let continuer, !isContinuing(id) else { return }
+        continued[id] = Continuation(slot: pane(for: target, ofChat: id), account: chat.account)
+        let opening = openings
+        // Begun at once: its pane is kept before the step this is part of ends with a fill.
+        Task.immediate {
+            let result = await continuer.continueChat(chat, in: target, takesKeyboard: takesKeyboard)
+            continued[id]?.isUnderWay = false
+            // The window it was asked for in is closed: its failure goes with it.
+            guard case let .failure(error) = result, openings == opening else { return }
+            changingCard { continueFailure = error }
+        }
+    }
+
+    /// Whether `continueChat` is at work on the chat: it is neither in its pane yet, nor known not to come.
+    func isContinuing(_ sessionID: String) -> Bool {
+        continued[sessionID]?.isUnderWay ?? false
+    }
+
+    /// Whether a chat that is being continued is to come to the pane.
+    func isContinuing(in slot: Int) -> Bool {
+        continued.values.contains { $0.isUnderWay && $0.slot == slot }
+    }
+
+    /// Continues a chat of the Ended list as Open opens a live one, on its own account, once that is read; its pane gets the
+    /// keyboard. A chat that is being started is left alone; Codex's are not continued.
+    func continueEnded(_ chat: ControlRoomChat) {
+        let id = chat.id
+        guard let pastChats, chat.status == nil, chat.chat.agent == .claudeCode, !awaitingAccount.contains(id), !isContinuing(id),
+              !pastChats.isStarting(id) else { return }
+        let (owner, opening) = (keyboardOwner(), openings)
+        awaitingAccount.insert(id)
+        Task.immediate {
+            let found = await pastChats.readAccount(ofEnded: chat)
+            awaitingAccount.remove(id)
+            switch found {
+            case let .success(account):
+                let keyboardStayed = opening == openings && owner == keyboardOwner()
+                continueChat(ChatToContinue(sessionID: id, account: account), in: .open, takesKeyboard: keyboardStayed)
+            case let .failure(error):
+                guard opening == openings else { return }
+                changingCard { continueFailure = error }
+            }
+        }
+    }
+
+    /// What stands in the message field's place in the feed of a chat that ended; `nil` for any other, for Codex's, and for a
+    /// chat that moves to another account, which has not ended. From Continue until the chat runs again, or is known not to,
+    /// it says where it went.
+    func endedBar(for chat: ControlRoomChat) -> ControlRoomEndedBar.Content? {
+        let id = chat.id
+        guard let pastChats, chat.status == nil, chat.chat.agent == .claudeCode else { return nil }
+        func content(slot: Int?, account: String?, isStarting: Bool) -> ControlRoomEndedBar.Content {
+            let note = ControlRoomText.endedNote(pane: slot, account: pastChats.namesAccounts ? account : nil)
+            return ControlRoomEndedBar.Content(note: note, isStarting: isStarting, isEnabled: true)
+        }
+        if isContinuing(id) || pastChats.isStarting(id) {
+            return continued[id].map { content(slot: $0.slot, account: $0.account, isStarting: true) }
+        }
+        let (slot, isAwaited) = (pane(for: .open, ofChat: id), awaitingAccount.contains(id))
+        switch pastChats.account(ofEnded: chat) {
+        case let .success(account): return content(slot: slot, account: account, isStarting: isAwaited)
+        // No account is known: Continue looks once more.
+        case nil, .failure(.chatMissing): return content(slot: slot, account: nil, isStarting: isAwaited)
+        case let .failure(error): return ControlRoomEndedBar.Content(note: error.message, isStarting: false, isEnabled: false)
+        }
     }
 
     // MARK: Continuing a chat on another account (dialogs spec §5)
@@ -1096,8 +1266,10 @@ final class ControlRoomGridController {
     func beginMove(of session: String, in slot: Int?, as baseName: String) -> MoveRefusal? {
         let shown = visibleSlot(of: session)
         guard moves[session] == nil, reservations[baseName] == nil, !closing.contains(where: { $0 == shown }) else { return .busy }
+        guard !reservedSlots.contains(where: { $0 == shown }) else { return .paneKept }
         guard slot == nil || slot == shown else { return .paneChanged }
         reserve(shown.map(PaneTarget.slot) ?? .open, for: baseName)
+        continued[baseName] = nil
         moves[session] = Move(slot: shown, baseName: baseName)
         if let shown { closing.insert(shown) }
         return nil
@@ -1211,6 +1383,7 @@ final class ControlRoomGridController {
         if attaches.keys.contains(where: { !shown.contains($0) }) {
             attaches = attaches.filter { shown.contains($0.key) }
         }
+        forgetOldTerminals { !shown.contains($0) }
     }
 
     private func tmuxWasRead() {
@@ -1236,22 +1409,37 @@ final class ControlRoomGridController {
 
 extension ControlRoomGridController: PaneReserving {}
 
-/// Which pane a new chat goes to.
+/// Which pane a chat that starts goes to.
 nonisolated enum PaneTarget: Equatable, Sendable {
     /// The pane it was asked for in; it keeps its pin.
     case slot(Int)
+    /// The pane a past chat was picked for, pinned as any pick pins it.
+    case picked(Int)
     /// A free one, else the one Open would take.
     case free
     /// The one Open would take, pinned as Open pins it: for a chat that goes on in a new session.
     case open
 }
 
-/// A pane kept for a chat that is starting: what was asked, the pane found, and the session it showed then.
+/// A pane kept for a chat that is starting: what was asked, the pane found, the session it showed then, those all panes
+/// showed, while their terminals are the same, and what had the window's keyboard, when the chat is to get it, in which of
+/// the window's openings.
 private nonisolated struct Reservation {
     var baseName: String
     var target: PaneTarget
     var slot: Int?
     var session: String?
+    var onScreen: Set<String>
+    var keyboardOwner: ObjectIdentifier?
+    var opening: Int
+}
+
+/// A chat continued from here: the pane it was to come to (`nil`: Terminal), its account, and whether `continueChat` is still
+/// at work on it.
+private nonisolated struct Continuation {
+    var slot: Int?
+    var account: String
+    var isUnderWay = true
 }
 
 /// A chat that moves to another account: the pane that showed it (`nil`: none did), and the name its new session asks for.
@@ -1262,8 +1450,10 @@ private nonisolated struct Move {
 
 /// Why a chat's move to another account cannot begin.
 nonisolated enum MoveRefusal: Equatable, Sendable {
-    /// It moves already, or its pane is being closed.
+    /// It moves or starts already, or its pane is being closed.
     case busy
+    /// Its pane is kept for another chat.
+    case paneKept
     /// The pane the card named does not show it any more.
     case paneChanged
 }
@@ -1272,10 +1462,16 @@ nonisolated enum MoveRefusal: Equatable, Sendable {
 /// controller; tests use fakes.
 @MainActor
 protocol PaneReserving: AnyObject {
-    func reserve(_ target: PaneTarget, for baseName: String)
+    func reserve(_ target: PaneTarget, for baseName: String, takesKeyboard: Bool)
     func release(_ baseName: String)
     /// `false` when no pane took it.
     func show(session: String, isNew: Bool) -> Bool
+}
+
+extension PaneReserving {
+    func reserve(_ target: PaneTarget, for baseName: String) {
+        reserve(target, for: baseName, takesKeyboard: false)
+    }
 }
 
 /// A pane's × waiting on the close card's answer: the pane, the session it showed when asked, and why it asks. "End

@@ -42,6 +42,8 @@ final class ChatsController {
     static let defaultAccountsKey = ChatDefaultAccounts.key
     /// A second open of the same chat sooner than this is a double click, not a request: two `claude --resume` would write to one transcript.
     static let repeatOpenInterval: TimeInterval = 2
+    /// How long a chat opened in Terminal is given to report before Control Room may start it all the same (`beginMoving`).
+    static let reportWait: TimeInterval = 30
 
     var search = ""
     var period = Period.lastMonth
@@ -85,7 +87,9 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
-    /// Chats Control Room moves to another account now: nothing here opens them (`beginMoving`).
+    /// When each chat was last opened in Terminal, in tmux or not, until it is seen live (`awaitsReport`).
+    @ObservationIgnored private var openedInTerminal: [String: Date] = [:]
+    /// Chats Control Room moves to another account or continues now: nothing here opens them (`beginMoving`).
     @ObservationIgnored private var moving: Set<String> = []
     /// Project directory names found by `knowsProject`'s own scans, by the instances scanned.
     @ObservationIgnored private var scannedProjects: (instances: Set<String>, projects: Set<String>) = ([], [])
@@ -423,7 +427,7 @@ final class ChatsController {
         await reload()
     }
 
-    // MARK: Control Room's move to another account (dialogs spec §5)
+    // MARK: Control Room's starts of a chat (dialogs spec §5, past chats spec §3)
 
     /// The chat `id` as the account `account` has it, its own or linked there; scanned now, and the window's list is left
     /// as it is.
@@ -441,12 +445,21 @@ final class ChatsController {
         }
     }
 
-    /// Between the end of its old terminal and the first word of its new process a chat that moves reads as not open: the
-    /// window must not continue it then, beside the move.
+    /// Until the first word of its new process a chat that moves or is continued reads as not open: the window must not
+    /// continue it then too, nor Control Room one the window has just opened.
     func beginMoving(_ id: String) -> Bool {
-        guard !opening.contains(id) else { return false }
+        guard !opening.contains(id), !awaitsReport(id) else { return false }
         moving.insert(id)
         return true
+    }
+
+    /// Whether the chat was opened in Terminal and its `claude` has not told of itself. One that never does (no login, no
+    /// hooks) is not waited for longer than `reportWait`.
+    private func awaitsReport(_ id: String) -> Bool {
+        guard let openedAt = openedInTerminal[id] else { return false }
+        if now().timeIntervalSince(openedAt) < Self.reportWait, !liveSessions().contains(where: { $0.id == id }) { return true }
+        openedInTerminal[id] = nil
+        return false
     }
 
     func finishMoving(_ id: String) {
@@ -462,7 +475,8 @@ final class ChatsController {
         setDefaultAccount(name, forProject: ChatDefaultAccounts.projectDirectoryName(of: repository, in: chats))
     }
 
-    private func scan() async -> [ChatSummary] {
+    /// Every account's chats as they are on disk now, newest first. The window's list stays as it is.
+    func scan() async -> [ChatSummary] {
         await index.scan(instances.instances, links: linkStore.links)
     }
 
@@ -499,9 +513,13 @@ final class ChatsController {
     private func launch(in folder: URL, on target: ClaudeInstance, destination: Destination, resuming sessionID: String?, subject: String) async {
         switch destination {
         case .terminal:
-            if await runInTmux(in: folder, on: target, resuming: sessionID, subject: subject) { return }
+            if await runInTmux(in: folder, on: target, resuming: sessionID, subject: subject) {
+                noteOpened(sessionID)
+                return
+            }
             guard let command = ShellCommand.claude(target, in: folder, resuming: sessionID) else { return }
             if await launcher.open(command) {
+                noteOpened(sessionID)
                 WorkdeckLog.chats.notice("Opened Terminal for \(subject, privacy: .public) in \(target.name, privacy: .public)")
             } else {
                 failedCommand = command
@@ -523,6 +541,11 @@ final class ChatsController {
                 WorkdeckLog.chats.error("Could not open VS Code for \(subject, privacy: .public)")
             }
         }
+    }
+
+    /// A new chat has no ID here, and nothing else could start it.
+    private func noteOpened(_ sessionID: String?) {
+        if let sessionID { openedInTerminal[sessionID] = now() }
     }
 
     /// Runs `claude` in a new session of Workdeck's tmux and attaches Terminal to it, when Run Terminal chats in tmux
@@ -547,7 +570,7 @@ final class ChatsController {
 
 extension ChatsController: ChatMoving {}
 
-private extension ChatSummary {
+nonisolated extension ChatSummary {
     /// Whether the account has the chat, its own or linked there.
     func isOn(_ account: String) -> Bool { owner == account || linkedInto.contains(account) }
 }

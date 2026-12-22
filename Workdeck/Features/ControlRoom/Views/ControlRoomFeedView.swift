@@ -50,6 +50,9 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     /// Between two event rows, which read as one list.
     static let eventSpacing: CGFloat = 6
 
+    /// How much of a message shows before it counts as seen: its header line and the first line of its words.
+    static let beginning: CGFloat = 40
+
     /// The space above `row`, after `previous` (none above the first).
     static func spacing(after previous: ControlRoomFeedRow?, before row: ControlRoomFeedRow) -> CGFloat {
         guard let previous else { return 0 }
@@ -95,9 +98,9 @@ nonisolated enum ControlRoomFeedRow: Identifiable, Equatable, Sendable {
     }
 }
 
-/// Tells the feed's live arrivals from what it loaded (spec §12.8), and counts the messages that came while the feed
-/// did not follow its bottom (`↓ N new`). Pure: the feed's body hands it the items' IDs on each pass, with the feed they
-/// belong to, and asks which rows rise in.
+/// Tells the feed's live arrivals from what it loaded (spec §12.8), and keeps the messages that came while the feed
+/// did not follow its bottom until they are seen (`↓ N new`). Pure: the feed's body hands it the items' IDs on each pass,
+/// with the feed they belong to, and asks which rows rise in; the rows that come into view as it scrolls come by `see`.
 ///
 /// A feed shown for the first time (the window opened, the kept days loaded, another chat or filter) is loaded: its
 /// items are known, none arrives. Within the same feed, an item not known before arrived live; it rises in once, when
@@ -128,7 +131,7 @@ nonisolated struct ControlRoomArrivals: Equatable, Sendable {
     private var known: Set<String> = []
     /// Live arrivals that have not risen in, by when they came.
     private var arrived: [String: Date] = [:]
-    /// Live arrivals while the feed did not follow its bottom, since it last did.
+    /// Live arrivals while the feed did not follow its bottom, since it last did, that were not seen.
     private var unseen: Set<String> = []
 
     /// The feed's items now; `isFollowing`: whether it follows its bottom.
@@ -171,34 +174,77 @@ nonisolated struct ControlRoomArrivals: Equatable, Sendable {
     }
 
     /// The feed jumps to its newest (`↓ N new`): what came while it was scrolled up is simply there, so no row rises in
-    /// as it shows (the user, 2026-12-16: old and new messages showed in one place).
+    /// as it shows (the user, 2026-12-16: old and new messages showed in one place). It stays new until it is seen.
     mutating func showNewest() {
         arrived = [:]
-        unseen = []
     }
 
-    /// The first message among `rows` that came while the feed did not follow its bottom: where `↓ N new` goes.
-    func firstNew(in rows: [ControlRoomFeedRow]) -> String? {
-        guard !unseen.isEmpty else { return nil }
-        return rows.first { $0.isMessage && unseen.contains($0.id) }?.id
+    /// The rows in view now, by ID: the messages among `rows` down to the lowest of them are seen, for good (the user,
+    /// 2026-12-22: the number stayed while they read on). So a jump past messages leaves none of them new.
+    mutating func see(_ inView: Set<String>, in rows: [ControlRoomFeedRow]) {
+        guard !unseen.isEmpty, let lowest = rows.lastIndex(where: { inView.contains($0.id) }) else { return }
+        for row in rows[...lowest] {
+            unseen.remove(row.id)
+        }
     }
 
-    /// The messages among `rows` that came while the feed did not follow its bottom.
-    func newBelow(_ rows: [ControlRoomFeedRow]) -> Int {
-        guard !unseen.isEmpty else { return 0 }
-        return rows.count(where: { $0.isMessage && unseen.contains($0.id) })
+    /// The messages among `rows` not seen yet, by ID and oldest first: `↓ N new` counts them and goes to the first.
+    func newBelow(_ rows: [ControlRoomFeedRow]) -> [String] {
+        guard !unseen.isEmpty else { return [] }
+        return rows.filter { $0.isMessage && unseen.contains($0.id) }.map(\.id)
     }
 }
 
-/// Where the feed keeps its `ControlRoomArrivals`: a reference held in `@State` and not `Observable`, which the body
-/// updates as it runs and the rows' arrivals mark played without running it again.
-final class ControlRoomFeedArrivals {
-    var state = ControlRoomArrivals()
+/// Where the feed keeps its `ControlRoomArrivals`: a reference held in `@State`, which the body updates as it runs and
+/// the rows change without running it again. Only `newBelow` is observed, by the capsule alone.
+@Observable final class ControlRoomFeedArrivals {
+    @ObservationIgnored var state = ControlRoomArrivals()
+    /// The rows from the first new message on, as of the body's last pass.
+    @ObservationIgnored var rows: [ControlRoomFeedRow] = []
+    /// Those of them that can be read now, as their `ControlRoomReadMark`s say.
+    @ObservationIgnored var inView: Set<String> = []
+    /// A count waits for the layout to be done (`recount`).
+    @ObservationIgnored var isCounting = false
+    /// The number of `↓ N new`; 0 while the feed follows its bottom.
+    private(set) var newBelow = 0
+
+    /// Counts what is new below, without what is in view by now. `isAway`: the feed does not follow its bottom.
+    func count(isAway: Bool) {
+        state.see(inView, in: rows)
+        show(isAway ? state.newBelow(rows).count : 0)
+    }
+
+    /// The feed follows its bottom.
+    func caughtUp() {
+        state.caughtUp()
+        show(0)
+    }
+
+    private func show(_ count: Int) {
+        guard newBelow != count else { return }
+        newBelow = count
+    }
 }
 
-/// Where the feed's scroll view stands: at its top, at its bottom (both within a slack), on the content's very end
-/// (`atEnd`, the bottom without the slack), how far down it shows (`offset`, the visible top in content points) and how
-/// tall the content is.
+/// Lies behind a row and tells when it can be read, not merely when the lazy stack made it: when anything of a message
+/// under its first `beginning` points, or of an event row, shows between the header and the message field. A share of the
+/// whole row, as SwiftUI's thresholds are, would be far too much of a tall message or nothing but the space over a short
+/// one. Only the rows from the first new message on have one, so a scroll with nothing new asks nothing.
+private struct ControlRoomReadMark: View {
+    let row: ControlRoomFeedRow
+    let onChange: (Bool) -> Void
+
+    var body: some View {
+        Color.clear
+            .onScrollVisibilityChange(threshold: 0.001, onChange)
+            .onDisappear { onChange(false) }
+            .padding(.top, row.isMessage ? ControlRoomFeedRow.beginning : 0)
+    }
+}
+
+/// Where the feed's scroll view stands: at its top, at its bottom (both within a slack; the bottom is where the content
+/// ends over the message field, not under it), on the content's very end (`atEnd`, the bottom without the slack), how far
+/// down it shows (`offset`, the visible top in content points) and how tall the content is.
 nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
     var top: Bool
     var bottom: Bool
@@ -363,15 +409,12 @@ struct ControlRoomFeedView: View {
     /// The following's `atTop` and `fits`, copied only when they change: the parts of it the body reads.
     @State private var atTop = false
     @State private var fits = false
-    /// The feed does not follow its bottom (the user scrolled up): copied from the following when it changes.
-    @State private var isAway = false
     /// The header's height over the scroll view's top (its top content inset).
     @State private var topInset: CGFloat = 0
     @State private var arrivals = ControlRoomFeedArrivals()
     /// Moves when a prompt not read yet stops standing for a sent bubble (`SentFold.Hidden.relooksAt`): the feed looks
     /// again, and its "You" shows.
     @State private var foldLook = 0
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let chats = Dictionary((controller.live + controller.ended).map { ($0.id, $0) }) { first, _ in first }
@@ -400,9 +443,9 @@ struct ControlRoomFeedView: View {
         .safeAreaInset(edge: .top, spacing: 0) {
             ControlRoomFeedHeader(controller: controller, chats: chats)
         }
-        // The message field (part 3 spec §3), also under a placeholder; the panel goes with it when hidden.
+        // The message field (part 3 spec §3) or an ended chat's bar, also under a placeholder; the panel goes with it when hidden.
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ControlRoomComposer(controller: controller)
+            ControlRoomFeedFoot(controller: controller)
         }
         // Here rather than on the scroll view, so a filter changed while a placeholder shows also starts the next feed
         // fresh, on its bottom.
@@ -429,7 +472,9 @@ struct ControlRoomFeedView: View {
         for key in hidden.replacing {
             arrivals.state.played(FeedItem.youID(key))
         }
-        let newBelow = isAway ? arrivals.state.newBelow(rows) : 0
+        let new = arrivals.state.newBelow(rows)
+        let firstNew = new.first.flatMap { id in rows.firstIndex { $0.id == id } } ?? rows.count
+        arrivals.rows = Array(rows[firstNew...])
         return ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
@@ -444,6 +489,11 @@ struct ControlRoomFeedView: View {
                     .modifier(ControlRoomArrival(isArriving: isArriving) {
                         arrivals.state.played(row.id)
                     })
+                    .background {
+                        if index >= firstNew {
+                            ControlRoomReadMark(row: row) { read(row.id, isInView: $0) }
+                        }
+                    }
                         .padding(.top, ControlRoomFeedRow.spacing(after: index > 0 ? rows[index - 1] : nil, before: row))
                         // An option's hint below its capsule goes over the rows after it.
                         .modifier(ControlRoomRaisedForHint())
@@ -468,10 +518,12 @@ struct ControlRoomFeedView: View {
         .defaultScrollAnchor(.bottom, for: .initialOffset)
         .scrollPosition($position)
         .onScrollGeometryChange(for: ControlRoomScrollEdges.self) { geometry in
-            ControlRoomScrollEdges(
+            // The visible rectangle runs on under the message field, where nothing can be read.
+            let bottom = geometry.visibleRect.maxY - geometry.contentInsets.bottom
+            return ControlRoomScrollEdges(
                 top: geometry.visibleRect.minY <= Self.edgeSlack,
-                bottom: geometry.visibleRect.maxY >= geometry.contentSize.height - Self.edgeSlack,
-                atEnd: geometry.visibleRect.maxY >= geometry.contentSize.height - 1,
+                bottom: bottom >= geometry.contentSize.height - Self.edgeSlack,
+                atEnd: bottom >= geometry.contentSize.height - 1,
                 offset: geometry.visibleRect.minY,
                 contentHeight: geometry.contentSize.height
             )
@@ -507,25 +559,40 @@ struct ControlRoomFeedView: View {
                 controller.loadEarlierDays()
             }
         }
+        .onChange(of: new) { recount() }
         .overlay(alignment: .bottom) {
-            ZStack {
-                if newBelow > 0 {
-                    ControlRoomNewBelowButton(count: newBelow) {
-                        showNewest(from: arrivals.state.firstNew(in: rows))
-                    }
-                    .transition(.opacity)
-                }
-            }
-            .padding(.bottom, 12)
-            .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: newBelow)
+            ControlRoomNewBelow(arrivals: arrivals, action: showNewest)
         }
     }
 
-    /// `↓ N new`: the feed shows the first new message at its top at once, or its bottom when what came fits there; the
-    /// capsule fades out. Not a scroll: over the rows the lazy feed has not made, it aimed at a height estimated too
-    /// tall, overshot the end and came back, the newest message showing alone first (the user, 2026-12-16). A row's
-    /// place is known once it is made, so the jump lands where it should. A hold under way stays.
-    private func showNewest(from first: String?) {
+    /// Row `id` can be read now, or no more.
+    private func read(_ id: String, isInView: Bool) {
+        if isInView {
+            arrivals.inView.insert(id)
+            recount()
+        } else {
+            arrivals.inView.remove(id)
+        }
+    }
+
+    /// Counts `↓ N new` once the layout under way is done, however many rows ask: until then a message that comes into view
+    /// at once has not said so, and rows may stand where they do not stay.
+    private func recount() {
+        guard !arrivals.isCounting else { return }
+        arrivals.isCounting = true
+        Task {
+            arrivals.isCounting = false
+            arrivals.count(isAway: scroll.map { !$0.follow.isFollowing } ?? false)
+        }
+    }
+
+    /// `↓ N new`: the feed shows the first new message at its top at once, or its bottom when what came fits there; what
+    /// still lies under the view stays new, and without any the capsule fades out. Not a scroll: over the rows the lazy
+    /// feed has not made, it aimed at a height estimated too tall, overshot the end and came back, the newest message
+    /// showing alone first (the user, 2026-12-16). A row's place is known once it is made, so the jump lands where it
+    /// should. A hold under way stays.
+    private func showNewest() {
+        let first = arrivals.state.newBelow(arrivals.rows).first
         arrivals.state.showNewest()
         let scroll = scrollStorage()
         scroll.follow.showNewest()
@@ -553,11 +620,9 @@ struct ControlRoomFeedView: View {
             try? await Task.sleep(for: ControlRoomFeedScroll.holdDuration)
             guard scroll.holds == hold else { return }
             scroll.follow.release()
-            // Following again, what arrived during the hold is not new below (`publish` says so only when it flips).
-            if scroll.follow.isFollowing {
-                arrivals.state.caughtUp()
-            }
             publish(scroll)
+            // What arrived during the hold is new below unless the feed follows again.
+            recount()
         }
     }
 
@@ -570,8 +635,8 @@ struct ControlRoomFeedView: View {
         return made
     }
 
-    /// Copies the top edge, whether the feed fits and whether it follows its bottom into observed state when they
-    /// changed; a frame that leaves them as they were invalidates nothing. Back on the bottom, nothing is new below.
+    /// Copies the top edge and whether the feed fits into observed state when they changed; a frame that leaves them as
+    /// they were invalidates nothing. Back on the bottom, nothing is new below.
     private func publish(_ scroll: ControlRoomFeedScroll) {
         if atTop != scroll.follow.atTop {
             atTop = scroll.follow.atTop
@@ -579,12 +644,8 @@ struct ControlRoomFeedView: View {
         if fits != scroll.follow.fits {
             fits = scroll.follow.fits
         }
-        let away = !scroll.follow.isFollowing
-        if isAway != away {
-            isAway = away
-            if !away {
-                arrivals.state.caughtUp()
-            }
+        if scroll.follow.isFollowing, !scroll.follow.isHeld {
+            arrivals.caughtUp()
         }
     }
 

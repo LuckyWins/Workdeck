@@ -19,11 +19,11 @@ private final class FakePanes: PaneReserving {
         return takesChats
     }
 
-    func reserve(_ target: PaneTarget, for baseName: String) {
+    func reserve(_ target: PaneTarget, for baseName: String, takesKeyboard: Bool) {
         switch target {
         case .free: events.append("keep free \(baseName)")
         case .open: events.append("keep open \(baseName)")
-        case let .slot(slot): events.append("keep \(slot) \(baseName)")
+        case let .slot(slot), let .picked(slot): events.append("keep \(slot) \(baseName)")
         }
     }
 

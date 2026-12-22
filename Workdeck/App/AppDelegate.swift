@@ -132,14 +132,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexBinary: { [unowned self] in offeredCodex }
     )
 
+    /// Keeps a chat from being started twice: one for all that starts a chat again in Control Room, or they would not see
+    /// each other's starts.
+    private lazy var chatStarts = ChatStartGuard(tmux: workdeckTmux, controlRoom: controlRoom, chats: chats)
+
     /// Continues Control Room's chats on another account.
     private(set) lazy var accountSwitcher = AccountSwitcher(
         tmux: workdeckTmux,
         controlRoom: controlRoom,
         grid: controlRoomGrid,
         chats: chats,
+        starts: chatStarts,
         accounts: { [unowned self] in instances.enabledInstances }
     )
+
+    /// Continues chats that ended, always in Workdeck's tmux.
+    private(set) lazy var chatContinuer = ChatContinuer(
+        tmux: workdeckTmux,
+        controlRoom: controlRoom,
+        panes: controlRoomGrid,
+        chats: chats,
+        starts: chatStarts,
+        accounts: { [unowned self] in instances.enabledInstances },
+        accountsWithoutHooks: { [unowned self] in await claudeCode.sessions.accountsWithoutHooks() },
+        processes: SystemClaudeProcesses()
+    )
+
+    /// The chats that ended, for Control Room's pane picker and an ended chat's feed.
+    private lazy var pastChats: PastChats = {
+        let (chats, sessions, controlRoom, starts) = (chats, claudeCode.sessions, controlRoom, chatStarts)
+        return PastChats(
+            scan: { await chats.scan() },
+            liveIDs: { controlRoom.liveClaudeIDs },
+            startingIDs: { starts.startingIDs },
+            lastAccounts: {
+                let ended = controlRoom.ended.filter { $0.chat.agent == .claudeCode }
+                return Dictionary(ended.map { ($0.id, $0.chat.account ?? ClaudeInstance.mainName) }) { newer, _ in newer }
+            },
+            accounts: { [unowned self] in AccountChoice.all(accounts: accountUsages, now: Date()) },
+            isTmuxAvailable: { controlRoom.tmuxIsAvailable },
+            hasHooks: { sessions.isHooksConnected },
+            accountsWithoutHooks: { await sessions.accountsWithoutHooks() }
+        )
+    }()
 
     /// The accounts that are on, with their limits as last known.
     private var accountUsages: [AccountUsage] {
@@ -441,6 +476,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await instances.refreshAccounts() }
             return newChatSources
         }
+        controlRoomGrid.pastChats = pastChats
+        controlRoomGrid.continuer = chatContinuer
         controlRoomGrid.accountsOn = { [unowned self] in instances.enabledInstances.map(\.name) }
         controlRoomGrid.limitSwitchSources = { [unowned self] in
             Task { await instances.refreshAccounts() }

@@ -25,7 +25,7 @@ struct ControlRoomCloseCardTests {
         #expect(words.message == "The agent is working. Ending it stops the agent and closes its terminal.")
         // VoiceOver reads the message with the footnote, as the alert said it.
         #expect(words.spokenMessage == ControlRoomText.paneCloseMessage(.working))
-        #expect(words.footnote == "You can continue the chat later from Chats.")
+        #expect(words.footnote == "You can continue it later, here or from Chats.")
         #expect(words.chat?.project == "Workdeck")
         #expect(words.chat?.title == "Review screen")
         #expect(words.chat?.state == "working 22 min")
@@ -76,6 +76,8 @@ struct ControlRoomCloseCardTests {
         #expect(ControlRoomCloseCard.content(confirmation: question, failed: false, chats: chats) == .confirm(question, chat: chat()))
         #expect(ControlRoomCloseCard.content(confirmation: question, failed: true, chats: chats) == .confirm(question, chat: chat()))
         #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, chats: chats) == .failed)
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, notContinued: .notStarted, chats: chats) == .failed)
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: false, notContinued: .notStarted, chats: chats) == .notContinued(.notStarted))
         let elsewhere = ControlRoomCloseConfirmation(slot: 0, session: "gone", reason: .unreadable)
         #expect(ControlRoomCloseCard.content(confirmation: elsewhere, failed: false, chats: chats) == .confirm(elsewhere, chat: nil))
     }

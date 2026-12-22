@@ -78,6 +78,18 @@ struct SessionInstancesTests {
         #expect(extraHooks.status == .connected)
     }
 
+    /// Read as the settings are now, not as they were at launch.
+    @Test func theAccountsWithoutHooksAreReadAgain() async {
+        mainHooks.status = .connected
+        let controller = makeController()
+        controller.start()
+        #expect(await controller.accountsWithoutHooks() == [])
+        extraHooks.status = .notConnected
+        #expect(await controller.accountsWithoutHooks() == ["personal"])
+        (mainHooks.status, extraHooks.status) = (.notConnected, .connected)
+        #expect(await controller.accountsWithoutHooks() == ["main"])
+    }
+
     @Test func aMissingFolderIsNotCreated() {
         mainHooks.status = .connected
         let controller = makeController(createFolder: false)
@@ -86,7 +98,7 @@ struct SessionInstancesTests {
         #expect(extraHooks.status == .notConnected)
     }
 
-    @Test func anInstanceSharingMainsSettingsIsLeftAlone() throws {
+    @Test func anInstanceSharingMainsSettingsIsLeftAlone() async throws {
         let mainSettings = root.appending(path: ".claude/settings.json")
         try FileManager.default.createDirectory(at: mainSettings.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{}".utf8).write(to: mainSettings)
@@ -98,6 +110,10 @@ struct SessionInstancesTests {
         #expect(controller.instanceHooks["personal"]?.error == "Shares settings.json with main")
         #expect(extraHooks.status == .notConnected)
         #expect(extraHooks.repairs.isEmpty)
+        // Its chats report through main's hooks, while main has them.
+        #expect(await controller.accountsWithoutHooks() == [])
+        mainHooks.status = .notConnected
+        #expect(await controller.accountsWithoutHooks() == ["main", "personal"])
     }
 
     @Test func removeInstanceDisconnectsIt() {

@@ -309,6 +309,8 @@ struct ControlRoomSessionPane: View {
 struct ControlRoomEmptyPane: View {
     enum Content: Equatable {
         case empty, startInTmux
+        /// A chat that ended is about to go on here (past chats spec §3).
+        case continuing
     }
 
     let slot: Int
@@ -330,9 +332,15 @@ struct ControlRoomEmptyPane: View {
     @State private var isDropTarget = false
     @State private var isHovering = false
 
-    /// What an empty pane says: where to start a chat once tmux was read and runs none.
-    static func content(hasReadTmux: Bool, tmuxChats: Int) -> Content {
-        hasReadTmux && tmuxChats == 0 ? .startInTmux : .empty
+    /// What an empty pane says: where to start a chat once tmux was read and runs none, unless one is on its way.
+    static func content(hasReadTmux: Bool, tmuxChats: Int, isContinuing: Bool = false) -> Content {
+        isContinuing ? .continuing : hasReadTmux && tmuxChats == 0 ? .startInTmux : .empty
+    }
+
+    /// What VoiceOver calls the pane.
+    static func label(slot: Int, isPinned: Bool, content: Content) -> String {
+        let isEmpty = isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty
+        return "Pane \(slot + 1), \(content == .continuing ? ControlRoomText.paneContinuing : isEmpty)"
     }
 
     var body: some View {
@@ -364,6 +372,10 @@ struct ControlRoomEmptyPane: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     Button(ControlRoomText.newChatHere, action: onNewChat)
+                case .continuing:
+                    Text(ControlRoomText.paneContinuing)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(16)
@@ -377,7 +389,7 @@ struct ControlRoomEmptyPane: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Pane \(slot + 1), \(isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty)")
+        .accessibilityLabel(Self.label(slot: slot, isPinned: isPinned, content: content))
     }
 
     @ViewBuilder
@@ -417,6 +429,7 @@ struct ControlRoomPaneHeader: View {
     static let zoomWidth: CGFloat = 14
     static let closeWidth: CGFloat = 14
     static let pinWidth: CGFloat = ControlRoomPinButton.width
+    static let pickWidth: CGFloat = 14
 
     /// The pointer is over the header; tests begin with it there.
     @State var isHovering = false
@@ -501,13 +514,14 @@ struct ControlRoomPaneHeader: View {
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             }
             if !look.project.isEmpty {
-                // 0G: 12 pt in the primary color, at the header's trailing end.
+                // 0G's ⌄, at the header's trailing end, drawn as the buttons before it (the user, 2026-12-22).
                 Button(action: onPick) {
-                    Text(verbatim: ControlRoomText.pickerChevron)
-                        .font(.system(size: 12))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .frame(width: Self.pickWidth)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(ControlRoomHeaderButtonStyle(base: .primary))
+                .buttonStyle(ControlRoomHeaderButtonStyle())
                 .focusable(false)
                 .help(pick)
                 .accessibilityLabel(pick)

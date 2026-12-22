@@ -33,7 +33,7 @@ no hover, so they do not feel clickable. Both confirmed as proposed below ("да
   - The chat's line in a box (background `#26272D`, radius 10, padding 10 × 12, 12.5 pt): the project's tile
     (`RepositoryColor`), "project › title" ("new chat" without a title), and its state word in its status color
     *(my call: 0H's box lists what removing changes; here it names which chat ends)*. Display-only, as everywhere.
-  - A footnote, 12 pt `#98989D`: "You can continue the chat later from Chats."
+  - A footnote, 12 pt `#98989D`: "You can continue it later, here or from Chats."
   - Buttons trailing, 8 pt apart: "Cancel" (13 pt, background white 10 %, border white 14 %, radius 8, padding
     6 × 14) and "End Chat" (the same, background and border `#C9342C`).
 - **The failure:** the same card, its tile the same, title "Workdeck could not end this chat.", no box, one button

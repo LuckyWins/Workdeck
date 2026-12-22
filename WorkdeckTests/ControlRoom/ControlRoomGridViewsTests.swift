@@ -210,6 +210,31 @@ struct ControlRoomGridViewsTests {
         #expect(Style.symbolColor(isHovered: true, isDestructive: false, isWord: true, base: .orange) == .orange)
     }
 
+    /// The user, 2026-12-22: the arrow sat much lower than the buttons beside it, and brighter.
+    @Test(arguments: [true, false]) func theHeadersArrowIsDrawnAsItsNeighbours(dark: Bool) throws {
+        let look = ControlRoomPaneLook(slot: 0, project: "website", title: "Checkout copy", account: "work", state: "idle", stateTint: .secondary, border: .plain, isEnded: false)
+        let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: true, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
+        let pixels = try #require(ControlRoomPixels(header, width: 460, dark: dark))
+        let ground = pixels.color(at: CGPoint(x: 458, y: 4)).red
+        // The symbols' ink from the trailing end, each by its columns: the arrow, then ×.
+        var symbols: [(top: CGFloat, bottom: CGFloat, strength: Double)] = []
+        var lastInked = CGFloat.infinity
+        for x in stride(from: CGFloat(455), to: 400, by: -0.5) {
+            for y in stride(from: CGFloat(2), to: pixels.size.height - 2, by: 0.5) {
+                let strength = abs(pixels.color(at: CGPoint(x: x, y: y)).red - ground)
+                guard strength > 0.1 else { continue }
+                if lastInked - x > 3 { symbols.append((y, y, 0)) }
+                lastInked = x
+                let (top, bottom, strongest) = symbols[symbols.count - 1]
+                symbols[symbols.count - 1] = (min(top, y), max(bottom, y), max(strongest, strength))
+            }
+        }
+        try #require(symbols.count > 2)
+        let (arrow, close) = (symbols[0], symbols[1])
+        #expect(abs((arrow.top + arrow.bottom) - (close.top + close.bottom)) / 2 <= 1, "\(arrow) beside \(close)")
+        #expect(abs(arrow.strength - close.strength) < 0.1, "\(arrow) beside \(close)")
+    }
+
     /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
     /// when it alone does not fit; the account and the state never are.
     @Test func theHeaderCutsTheTitleFirstAndTheProjectLast() {
@@ -234,7 +259,7 @@ struct ControlRoomGridViewsTests {
             // The slot's number, the account, the state, ⤢, ×, ⌄ and the pin when it shows, each with its gap of 7 (the gap
             // for × is the one this change added: × and its 7 are the "+ closeWidth + 7").
             let words = ControlRoomPaneMetrics.slotSquare + measured(account, size: 10.5) + measured(state, size: 10.5)
-            let buttons = ControlRoomPaneHeader.zoomWidth + ControlRoomPaneHeader.closeWidth + measured(ControlRoomText.pickerChevron, size: 12)
+            let buttons = ControlRoomPaneHeader.zoomWidth + ControlRoomPaneHeader.closeWidth + ControlRoomPaneHeader.pickWidth
             let pinRoom: CGFloat = pin ? ControlRoomPaneHeader.pinWidth + 7 : 0
             let fixed = words + buttons + 6 * 7 + pinRoom
             let available = pane - 2 * ControlRoomPaneHeader.horizontalPadding
@@ -246,10 +271,10 @@ struct ControlRoomGridViewsTests {
         }
         let short = fit(list: 270, project: "api-server", account: "work", state: "needs you")
         // An automatic pane's hidden pin takes no room. With × in the header (21 pt with its gap) 3×2's pane with the list
-        // open no longer holds "api-server" whole (63 pt in 54): the title is gone and the project is cut by what is
+        // open no longer holds "api-server" whole (63 pt in 48): the title is gone and the project is cut by what is
         // left, while a shorter name still stays whole.
         #expect(short.fit == ControlRoomHeaderWidths(project: short.room, title: 0))
-        #expect(short.room == 54 && short.project == 63)
+        #expect(short.room == 48 && short.project == 63)
         let brief = fit(list: 270, project: "api", account: "work", state: "needs you")
         #expect(brief.fit == ControlRoomHeaderWidths(project: brief.project, title: 0))
         // With the pin in the header (pinned, or hovered) only the title gives way, and the project is cut after it.
@@ -332,8 +357,10 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomText.pickerFind == "Find a chat")
         #expect(ControlRoomText.pickerLeaveEmpty(number: 3) == "Leave pane 3 empty")
         #expect(ControlRoomText.pickerKeys == "↑↓ ⏎ · esc")
-        // "now:" names the chat the pane shows, "new chat" while it has no title, and nothing for an empty pane or a
-        // session that runs no chat.
+        #expect(ControlRoomText.pickerNoMatch == "No chat matches")
+        #expect(ControlRoomText.pastChatsReading == "Reading past chats…")
+        // "now:" names the chat the pane shows, "new chat" while it has no title, and nothing for a session that runs no
+        // chat.
         let chats = [
             "s1": tmuxChat("s1", project: "landing", title: "Hero variants"),
             "s2": tmuxChat("s2", title: nil),
@@ -342,7 +369,7 @@ struct ControlRoomGridViewsTests {
         #expect(ControlRoomPanePickerView.nowLine(session: "s1", chats: chats) == "now: landing › Hero variants")
         #expect(ControlRoomPanePickerView.nowLine(session: "s2", chats: chats) == "now: Workdeck › new chat")
         #expect(ControlRoomPanePickerView.nowLine(session: "s3", chats: chats) == "now: Workdeck › new chat")
-        #expect(ControlRoomPanePickerView.nowLine(session: nil, chats: chats) == nil)
+        #expect(ControlRoomPanePickerView.nowLine(session: nil, chats: chats) == "now: empty")
         #expect(ControlRoomPanePickerView.nowLine(session: "gone", chats: chats) == nil)
     }
 
@@ -364,10 +391,13 @@ struct ControlRoomGridViewsTests {
         // Held at both ends.
         #expect(list.step(from: .leaveEmpty, by: 1) == .leaveEmpty)
         #expect(list.step(from: .chat("a"), by: -1) == .chat("a"))
-        // What ↑↓ picked stays while it is listed; a line that went (a search, a chat that ended) gives the first.
+        // What was picked stays while it is listed; once it went no other is: Return would take one nobody chose.
         #expect(list.resolve(.chat("c")) == .chat("c"))
-        #expect(list.resolve(.chat("gone")) == .chat("a"))
+        #expect(list.resolve(.chat("gone")) == nil)
         #expect(list.resolve(nil) == .chat("a"))
+        // From there ↑↓ go to the line the picker starts on: an end may be "Leave pane N empty".
+        #expect(list.step(from: .chat("gone"), by: 1) == .chat("a"))
+        #expect(list.step(from: .chat("gone"), by: -1) == .chat("a"))
 
         // No chat to show: nothing is picked until ↑↓, so Return alone neither starts a chat nor empties the pane.
         let empty = ControlRoomPickerList(sections: [])
@@ -375,6 +405,7 @@ struct ControlRoomGridViewsTests {
         #expect(empty.initial == nil)
         #expect(empty.step(from: nil, by: 1) == .newChat)
         #expect(empty.step(from: nil, by: -1) == .leaveEmpty)
+        #expect(empty.step(from: .chat("gone"), by: 1) == .newChat)
     }
 
     /// 0G: the picker hangs 420 pt wide under the pane's header, its arrow over the repository's name, inside the grid.
@@ -417,6 +448,236 @@ struct ControlRoomGridViewsTests {
         #expect(grid.pickerSlot == nil)
         #expect(grid.focusRequest == 1)
         room.isOpen = false
+    }
+
+    // MARK: Chats that ended (past chats spec §3)
+
+    /// `chats` on disk, read, for the picker of a grid that shows s1 with the keyboard in pane 1 and nothing in the others.
+    private func makePast(
+        _ chats: [ChatSummary], scanGate: TestGate? = nil, clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) async -> (ControlRoomController, ControlRoomGridController, PastChatsFixture, FakeChatContinuer) {
+        let (room, grid) = await make(ControlRoomFixture(), chats: ["s1": .idle], grid: Self.keptEmpty, clock: clock)
+        grid.place("s1", in: 0)
+        grid.keyboardSlot = 0
+        let (past, continuer) = (PastChatsFixture(), FakeChatContinuer())
+        past.chats = chats
+        past.gate = scanGate
+        grid.pastChats = past.past
+        grid.continuer = continuer
+        return (room, grid, past, continuer)
+    }
+
+    @Test func aPickClosesThePickerAndPinsThePane() async throws {
+        let (room, grid, past, continuer) = await makePast([PastChatsFixture.chat("old")])
+        grid.togglePin(1)
+        grid.openPicker(for: 1)
+        await past.past.refresh()?.value
+        let gate = TestGate()
+        continuer.gate = {
+            grid.reserve(.picked(1), for: "old", takesKeyboard: false)
+            await gate.wait()
+        }
+        #expect(ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 1, query: "", now: fixedNow).items.first == .past("main/old"))
+        grid.choose(.past("main/old"))
+        #expect(grid.pickerSlot == nil && grid.focusRequest == 0, "the keyboard did not go back to pane 1")
+        let asked = try #require(continuer.asked.first)
+        #expect(asked.chat == ChatToContinue(sessionID: "old", account: "main") && asked.target == .picked(1) && !asked.takesKeyboard)
+        grid.focusHandled()
+        // It comes, and pins the pane; the keyboard stays.
+        #expect(grid.show(session: "old", isNew: true))
+        #expect(grid.grid.session(in: 1) == "old" && grid.isPinned(1) && grid.focusRequest == nil)
+        gate.open()
+        // A row that is gone by the time it is picked starts nothing.
+        grid.openPicker(for: 1)
+        grid.choose(.past("gone"))
+        #expect(grid.pickerSlot == nil && continuer.asked.count == 1)
+        room.isOpen = false
+    }
+
+    @Test func aChatThatRunsByNowIsOpened() async {
+        let (fixture, opened, continuer) = (ControlRoomFixture(), OpenedChats(), FakeChatContinuer())
+        fixture.lists.claude = [ClaudeSession(id: "s1", cwd: "/p/Workdeck", status: .idle, since: fixedNow, lastEventAt: fixedNow)]
+        let room = fixture.makeController(activate: { opened.ids.append($0) })
+        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        grid.continuer = continuer
+        room.isOpen = true
+        await room.settle()
+        grid.continueChat(ChatToContinue(sessionID: "s1", account: "main"), in: .free, takesKeyboard: true)
+        #expect(opened.ids == ["s1"] && continuer.asked.isEmpty && !grid.isContinuing("s1"))
+        room.isOpen = false
+    }
+
+    @Test func anEmptyPaneSaysContinuing() async {
+        let (room, grid, _, continuer) = await makePast([])
+        let gate = TestGate()
+        continuer.gate = { await gate.wait() }
+        let chat = ChatToContinue(sessionID: "old", account: "main")
+        grid.continueChat(chat, in: .picked(2), takesKeyboard: false)
+        #expect(grid.isContinuing("old") && grid.isContinuing(in: 2) && !grid.isContinuing(in: 1))
+        #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 0, isContinuing: true) == .continuing)
+        #expect(ControlRoomEmptyPane.label(slot: 2, isPinned: true, content: .continuing) == "Pane 3, Continuing…")
+        #expect(ControlRoomEmptyPane.label(slot: 2, isPinned: false, content: .empty) == "Pane 3, Empty")
+        // A second click starts nothing.
+        grid.continueChat(chat, in: .picked(1), takesKeyboard: false)
+        #expect(continuer.asked.count == 1 && !grid.isContinuing(in: 1))
+        gate.open()
+        for _ in 0..<10_000 where grid.isContinuing("old") { await Task.yield() }
+        #expect(!grid.isContinuing("old") && !grid.isContinuing(in: 2) && grid.continueFailure == nil)
+        room.isOpen = false
+    }
+
+    /// Left empty by hand meanwhile, the pane has nothing coming; the one the chat comes to now says so.
+    @Test func aPaneLeftEmptyNoLongerSaysContinuing() async {
+        let (room, grid, _, continuer) = await makePast([])
+        let gate = TestGate()
+        continuer.gate = {
+            grid.reserve(.picked(1), for: "old", takesKeyboard: false)
+            await gate.wait()
+        }
+        grid.continueChat(ChatToContinue(sessionID: "old", account: "main"), in: .picked(1), takesKeyboard: false)
+        #expect(grid.isContinuing(in: 1))
+        grid.openPicker(for: 1)
+        grid.choose(.leaveEmpty)
+        #expect(!grid.isContinuing(in: 1) && grid.isContinuing(in: 2))
+        gate.open()
+        room.isOpen = false
+    }
+
+    @Test func aFailureShowsItsCard() async throws {
+        var time = ContinuousClock.now
+        let (room, grid, _, continuer) = await makePast([], clock: { time })
+        room.isOpen = false
+        let chat = ChatToContinue(sessionID: "old", account: "main")
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && room.hasReadTmux }
+            continuer.results = [.failure(.notStarted), .failure(.notStarted)]
+            grid.continueChat(chat, in: .picked(1), takesKeyboard: false)
+            await Self.expectSoon("the window did not say so") { Self.shownCard(in: window) != nil }
+            let words = try #require(Self.cardWords(grid, room))
+            #expect(words.title == "The chat could not be continued" && words.message == ChatContinueError.notStarted.message)
+            #expect(words.confirm == "OK" && words.cancel == nil && words.chat == nil && !words.isDestructive)
+            time += .milliseconds(500)
+            Self.pressReturn(in: window)
+            await Self.expectSoon("the card stayed after Return") { Self.shownCard(in: window) == nil }
+            #expect(grid.continueFailure == nil)
+
+            // One that comes when the window it was asked for in is closed shows nowhere.
+            let gate = TestGate()
+            continuer.gate = { await gate.wait() }
+            grid.continueChat(chat, in: .picked(1), takesKeyboard: false)
+            grid.windowOpenChanged(false)
+            grid.windowOpenChanged(true)
+            gate.open()
+            for _ in 0..<10_000 where grid.isContinuing("old") { await Task.yield() }
+            #expect(!grid.isContinuing("old") && grid.continueFailure == nil)
+        }
+    }
+
+    @Test func closingTheWindowForgetsTheTitles() async {
+        let gate = TestGate()
+        let (room, grid, past, _) = await makePast([PastChatsFixture.chat("old")], scanGate: gate)
+        grid.openPicker(for: 1)
+        let read = past.past.refresh()
+        #expect(past.past.isReading)
+        // A read that ends once the window is closed lands nowhere.
+        room.isOpen = false
+        gate.open()
+        await read?.value
+        #expect(!past.past.isReading && past.past.rows(query: "").rows.isEmpty)
+        room.isOpen = true
+        await room.settle()
+        grid.openPicker(for: 1)
+        await past.past.refresh()?.value
+        #expect(past.past.rows(query: "").rows.count == 1)
+        room.isOpen = false
+        #expect(past.past.rows(query: "").rows.isEmpty)
+    }
+
+    /// The first match of what is typed stays picked when the past chats, read by then, come above it, and typing finds one
+    /// of them.
+    @Test func thePastChatsComingInMoveNoPick() async throws {
+        let gate = TestGate()
+        let (room, grid, past, continuer) = await makePast([PastChatsFixture.chat("old", title: "Workdeck's older plan")], scanGate: gate)
+        room.isOpen = false
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && room.hasReadTmux && grid.grid.session(in: 0) == "s1" }
+            grid.openPicker(for: 1)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            Self.press("w", characters: "w", modifiers: [], keyCode: UInt16(kVK_ANSI_W), in: window)
+            await Self.expectSoon { Self.pickerField(in: window)?.stringValue == "w" }
+            gate.open()
+            await past.past.refresh()?.value
+            #expect(ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 1, query: "w", now: fixedNow).initial == .past("main/old"))
+            Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+            await Self.expectSoon("Return did not take the line picked before") { grid.grid.session(in: 1) == "s1" }
+            #expect(continuer.asked.isEmpty)
+
+            grid.openPicker(for: 0)
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            for (key, code) in [("o", kVK_ANSI_O), ("l", kVK_ANSI_L), ("d", kVK_ANSI_D)] {
+                Self.press(key, characters: key, modifiers: [], keyCode: UInt16(code), in: window)
+            }
+            await Self.expectSoon { Self.pickerField(in: window)?.stringValue == "old" }
+            Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+            await Self.expectSoon("Return did not continue the match") { continuer.asked.map(\.target) == [.picked(0)] }
+        }
+    }
+
+    /// The chats that ended are there from the second opening on, above the line the picker starts on.
+    @Test func theLineThePickerStartsOnIsInSight() async throws {
+        let (room, grid, past, _) = await makePast((0..<5).map { PastChatsFixture.chat("c\($0)", title: "Chat \($0)") })
+        room.isOpen = false
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 420)) { window in
+            await Self.expectSoon { room.isOpen && room.hasReadTmux && grid.grid.session(in: 0) == "s1" }
+            for opening in ["first", "second"] {
+                grid.openPicker(for: 1)
+                await past.past.refresh()?.value
+                let list = ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 1, query: "", now: fixedNow)
+                #expect(list.initial == .chat("s1") && list.items.firstIndex(of: .chat("s1")) == 5)
+                // Its line is the last of those that scroll.
+                await Self.expectSoon("the \(opening) opening hides it") {
+                    guard let rows = Self.pickerRows(in: window), let lines = rows.documentView else { return false }
+                    return lines.frame.height > rows.documentVisibleRect.height + 40 && rows.documentVisibleRect.maxY > lines.frame.height - 8
+                }
+                grid.finishPicker()
+                await Self.expectSoon { Self.pickerField(in: window) == nil }
+            }
+        }
+    }
+
+    /// The scroll view of the picker's lines, right under its search field.
+    private static func pickerRows(in window: NSWindow) -> NSScrollView? {
+        guard let content = window.contentView, let field = pickerField(in: window) else { return nil }
+        let search = field.convert(field.bounds, to: content)
+        return views(NSScrollView.self, in: content).first {
+            let frame = $0.convert($0.bounds, to: content)
+            return frame.minX < search.minX && frame.maxX > search.maxX && frame.width <= ControlRoomPickerPlacement.width
+        }
+    }
+
+    /// The match runs by now, and leaves the list: Return is not for the next one, until that is picked.
+    @Test(arguments: [(NSDownArrowFunctionKey, kVK_DownArrow), (NSUpArrowFunctionKey, kVK_UpArrow)])
+    func aPickThatIsGoneIsNoOther(arrow: Int, code: Int) async throws {
+        let (room, grid, past, continuer) = await makePast(["old", "older"].map { PastChatsFixture.chat($0, title: "An \($0) plan") })
+        room.isOpen = false
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && room.hasReadTmux && grid.grid.session(in: 0) == "s1" }
+            grid.openPicker(for: 1)
+            await past.past.refresh()?.value
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            for (key, code) in [("o", kVK_ANSI_O), ("l", kVK_ANSI_L), ("d", kVK_ANSI_D)] {
+                Self.press(key, characters: key, modifiers: [], keyCode: UInt16(code), in: window)
+            }
+            await Self.expectSoon { Self.pickerField(in: window)?.stringValue == "old" }
+            past.live = ["old"]
+            #expect(past.past.rows(query: "old").rows.map(\.sessionID) == ["older"])
+            Self.pressReturn(in: window)
+            #expect(continuer.asked.isEmpty && grid.pickerSlot == 1)
+            let arrow = String(UnicodeScalar(arrow)!)
+            Self.press(arrow, characters: arrow, modifiers: [.numericPad, .function], keyCode: UInt16(code), in: window)
+            Self.pressReturn(in: window)
+            #expect(continuer.asked.map(\.chat.sessionID) == ["older"])
+        }
     }
 
     @Test func leavingAPaneEmptyClearsIt() async {
@@ -1188,6 +1449,8 @@ struct ControlRoomGridViewsTests {
             #expect(monitoring.count == 1, "\(monitoring.count) key monitors for one window")
             let keys = try #require(monitoring.first)
             closed = keys
+            // The grid asks the window what has its keyboard.
+            #expect(keys.keyboardOwner != nil && grid.keyboardOwner() == keys.keyboardOwner)
             // ⌥Z in another of the app's windows is not this window's.
             let other = OffscreenWindow(contentRect: CGRect(x: -20_000, y: -19_000, width: 200, height: 100), styleMask: [.titled],
                                  backing: .buffered, defer: false)
@@ -1500,10 +1763,7 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon { room.isOpen && Self.terminals(in: window).count == 2 }
             await room.settle()
             let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
-            let chevron = ceil(NSAttributedString(
-                string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
-            ).size().width)
-            let pin = chevron + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
+            let pin = ControlRoomPaneHeader.pickWidth + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth + 7 + ControlRoomPaneHeader.pinWidth / 2
             Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: pin, in: window)), in: window)
             await Self.expectSoon("the pin did not unpin the pane") { !grid.isPinned(0) }
             #expect(grid.isPinned(1))
@@ -1526,14 +1786,11 @@ struct ControlRoomGridViewsTests {
             let review = try #require(Self.terminal(in: window, slot: 0, grid: grid))
             Self.click(review, in: window)
             await Self.expectSoon { grid.keyboardSlot == 0 }
-            let chevron = ceil(NSAttributedString(
-                string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
-            ).size().width)
 
             // ⌄: the picker closes; nothing zooms.
             grid.openPicker(for: 0)
             await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
-            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: chevron / 2, in: window)), in: window)
+            Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: ControlRoomPaneHeader.pickWidth / 2, in: window)), in: window)
             await Self.expectSoon("the lifted header's ⌄ did not close the picker") { grid.pickerSlot == nil }
             #expect(grid.zoomedSlot == nil)
             await Self.expectSoon { grid.keyboardSlot == 0 }
@@ -1541,7 +1798,7 @@ struct ControlRoomGridViewsTests {
             // ⤢: the picker closes and the pane zooms.
             grid.openPicker(for: 0)
             await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
-            let zoom = chevron + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth / 2
+            let zoom = ControlRoomPaneHeader.pickWidth + 7 + ControlRoomPaneHeader.closeWidth + 7 + ControlRoomPaneHeader.zoomWidth / 2
             Self.click(at: try #require(Self.headerPoint(over: review, fromTrailing: zoom, in: window)), in: window)
             await Self.expectSoon("the lifted header's ⤢ did not close the picker and zoom") { grid.pickerSlot == nil && grid.zoomedSlot == 0 }
             await Self.expectSoon { grid.keyboardSlot == 0 }
@@ -1579,7 +1836,9 @@ struct ControlRoomGridViewsTests {
 
     /// A window with chat "review" in pane 0 (process 101, its own pane `%101` showing an empty prompt box) and every
     /// other pane empty and pinned.
-    private func closable(status: SessionStatus) async -> (ControlRoomFixture, ControlRoomController, ControlRoomGridController) {
+    private func closable(
+        status: SessionStatus, clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) async -> (ControlRoomFixture, ControlRoomController, ControlRoomGridController) {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         let liveness = FakeLiveness()
@@ -1592,17 +1851,14 @@ struct ControlRoomGridViewsTests {
         fixture.tmux.names = ["review": "review"]
         ControlRoomGridStore(defaults: defaults).save(Self.keptEmpty)
         let room = fixture.makeController(terminal: terminal, liveness: liveness)
-        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        let grid = fixture.makeGrid(for: room, defaults: defaults, clock: clock)
         grid.place("review", in: 0)
         return (fixture, room, grid)
     }
 
     /// The × is the header's button just before ⌄, ⤢ coming before it.
     private static func closePoint(over terminal: ControlRoomTerminal, in window: NSWindow) -> CGPoint? {
-        let chevron = ceil(NSAttributedString(
-            string: ControlRoomText.pickerChevron, attributes: [.font: NSFont.systemFont(ofSize: 12)]
-        ).size().width)
-        return headerPoint(over: terminal, fromTrailing: chevron + 7 + ControlRoomPaneHeader.closeWidth / 2, in: window)
+        headerPoint(over: terminal, fromTrailing: ControlRoomPaneHeader.pickWidth + 7 + ControlRoomPaneHeader.closeWidth / 2, in: window)
     }
 
     /// The accessibility tree of an offscreen hosting view is empty, so the × is found as the zoom tests find ⤢: by a
@@ -1678,7 +1934,9 @@ struct ControlRoomGridViewsTests {
 
     /// The words the card draws for the grid's state now.
     private static func cardWords(_ grid: ControlRoomGridController, _ room: ControlRoomController) -> ControlRoomCloseCard.Words? {
-        ControlRoomCloseCard.content(confirmation: grid.closeConfirmation, failed: grid.closeFailed, chats: room.tmuxChats)
+        ControlRoomCloseCard.content(
+            confirmation: grid.closeConfirmation, failed: grid.closeFailed, notContinued: grid.continueFailure, chats: room.tmuxChats
+        )
             .map { ControlRoomCloseCard.Words($0, now: room.now()) }
     }
 
@@ -1953,7 +2211,8 @@ struct ControlRoomGridViewsTests {
     /// tmux could not end the idle chat its × ended at once: the card says so with OK alone, no chat and no footnote;
     /// Return dismisses it, and so does its OK.
     @Test func theFailureCardHasOneButton() async throws {
-        let (fixture, room, grid) = await closable(status: .idle)
+        var time = ContinuousClock.now
+        let (fixture, room, grid) = await closable(status: .idle, clock: { time })
         fixture.tmux.endSucceeds = false
         try await showClosable(room, grid) { window, review in
             Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
@@ -1965,6 +2224,7 @@ struct ControlRoomGridViewsTests {
             #expect(words == ControlRoomCloseCard.Words(.failed, now: room.now()))
             #expect(words.title == ControlRoomText.paneCloseFailed && words.confirm == ControlRoomText.paneCloseFailedOK)
             #expect(words.cancel == nil && words.chat == nil && words.footnote == nil)
+            time += .milliseconds(500)
             Self.pressReturn(in: window)
             #expect(!grid.closeFailed)
             await Self.expectSoon("the failure stayed after Return") { Self.shownCard(in: window) == nil }
@@ -2150,7 +2410,8 @@ struct ControlRoomGridViewsTests {
     /// names and statuses in tmux under the same names, replacing the fixture's lists; `nil` keeps the fixture's.
     /// `grid`: a setup grid, stored first (the store keeps its pinned panes only); the opening fills the others.
     private func make(
-        _ fixture: ControlRoomFixture, chats: [String: SessionStatus]?, grid setup: ControlRoomGrid? = nil, open: Bool = true
+        _ fixture: ControlRoomFixture, chats: [String: SessionStatus]?, grid setup: ControlRoomGrid? = nil, open: Bool = true,
+        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) async -> (ControlRoomController, ControlRoomGridController) {
         if let chats {
             fixture.lists.claude = chats.keys.sorted().map {
@@ -2160,7 +2421,7 @@ struct ControlRoomGridViewsTests {
         }
         if let setup { ControlRoomGridStore(defaults: defaults).save(setup) }
         let room = fixture.makeController()
-        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        let grid = fixture.makeGrid(for: room, defaults: defaults, clock: clock)
         if open {
             room.isOpen = true
             await room.settle()

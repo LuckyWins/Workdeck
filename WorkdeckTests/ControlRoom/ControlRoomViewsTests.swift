@@ -1294,16 +1294,15 @@ struct ControlRoomViewsTests {
         arrivals.take(items, feed: feed, isFollowing: false, now: fixedNow)
         let rows = [you1, steps1, words1, you2, steps2, needs, compacting]
         // Messages only: the "needs you"; the words count once they are read and show.
-        #expect(arrivals.newBelow(rows) == 1)
         // `↓ N new` goes to the first of them: the "needs you", not the steps before it.
-        #expect(arrivals.firstNew(in: rows) == needs.id)
-        #expect(arrivals.newBelow(rows + [words2]) == 2)
+        #expect(arrivals.newBelow(rows) == [needs.id])
+        #expect(arrivals.newBelow(rows + [words2]) == [needs.id, words2.id])
         // Still scrolled up, an earlier day loads: what it brings is history, and the two still count.
         let earlier = [ControlRoomFeedRow.item(.day(time(-1440))), .item(.you(chat, at: time(-1430)))]
         let moreDays = ControlRoomArrivals.Feed(isOpen: true, isLoading: false, filter: feed.filter, shownDays: feed.shownDays + 1)
         arrivals.take(earlier.map(\.id) + items, feed: moreDays, isFollowing: false, now: fixedNow.addingTimeInterval(1))
         #expect(!arrivals.isNewFeed)
-        #expect(arrivals.newBelow(earlier + rows + [words2]) == 2)
+        #expect(arrivals.newBelow(earlier + rows + [words2]) == [needs.id, words2.id])
         #expect(!earlier.contains { arrivals.arrives($0.id, now: fixedNow.addingTimeInterval(1)) })
         // A message that came live just before the day loaded still rises in.
         #expect(arrivals.arrives(needs.id, now: fixedNow.addingTimeInterval(1)))
@@ -1314,22 +1313,21 @@ struct ControlRoomViewsTests {
         arrivals.take((earlier2 + earlier).map(\.id) + items + [you4.id], feed: evenMoreDays, isFollowing: false, now: fixedNow.addingTimeInterval(1.5))
         #expect(!earlier2.contains { arrivals.arrives($0.id, now: fixedNow.addingTimeInterval(1.5)) })
         #expect(arrivals.arrives(you4.id, now: fixedNow.addingTimeInterval(1.5)))
-        #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4]) == 3)
+        #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4]) == [needs.id, words2.id, you4.id])
         // And what comes after it still counts.
         let you3 = ControlRoomFeedRow.item(.you(chat, at: time(8)))
         arrivals.take((earlier2 + earlier).map(\.id) + items + [you4.id, you3.id], feed: evenMoreDays, isFollowing: false, now: fixedNow.addingTimeInterval(2))
-        #expect(arrivals.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 4)
-        // A click on the capsule: what came is simply there, none of it rises in, nothing is new below.
-        #expect(arrivals.firstNew(in: earlier2 + earlier + rows + [words2, you4, you3]) == needs.id)
+        let all = earlier2 + earlier + rows + [words2, you4, you3]
+        #expect(arrivals.newBelow(all) == [needs.id, words2.id, you4.id, you3.id])
+        // A click on the capsule: what came is simply there and none of it rises in; it is new until it is seen.
         var clicked = arrivals
         clicked.showNewest()
-        #expect(clicked.newBelow(earlier2 + earlier + rows + [words2, you4, you3]) == 0)
-        #expect(clicked.firstNew(in: earlier2 + earlier + rows + [words2, you4, you3]) == nil)
+        #expect(clicked.newBelow(all) == arrivals.newBelow(all))
         #expect(arrivals.arrives(you3.id, now: fixedNow.addingTimeInterval(2)))
         #expect(!clicked.arrives(you3.id, now: fixedNow.addingTimeInterval(2)))
         // Back at the bottom: nothing is new below.
         arrivals.caughtUp()
-        #expect(arrivals.newBelow(rows + [words2]) == 0)
+        #expect(arrivals.newBelow(all) == [])
         // What counts as a message.
         #expect([you1, words1, needs].allSatisfy { $0.isMessage })
         #expect(![steps1, compacting, ControlRoomFeedRow.item(.day(fixedNow))].contains { $0.isMessage })
@@ -1337,6 +1335,166 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.newBelow(3) == "↓ 3 new")
         #expect(ControlRoomText.newBelowSpoken(1) == "1 new message below")
         #expect(ControlRoomText.newBelowSpoken(3) == "3 new messages below")
+    }
+
+    @Test func aMessageIsSeenOnceTheLowestRowInViewReachesIt() {
+        let chat = FeedChat(sessionID: "a", agent: .claudeCode, project: "Workdeck", account: nil)
+        func time(_ minute: TimeInterval) -> Date {
+            fixedNow.addingTimeInterval(minute * 60)
+        }
+        func you(_ minute: TimeInterval) -> ControlRoomFeedRow {
+            .item(.you(chat, at: time(minute)))
+        }
+        func steps(_ minute: TimeInterval) -> ControlRoomFeedRow {
+            .item(.steps(chat, steps: [step("Read a.swift")], since: time(minute), at: time(minute)))
+        }
+        let day = ControlRoomFeedRow.item(.day(time(4)))
+        let rows = [you(0), you(1), steps(2), you(3), day, you(5), you(6), steps(7), you(8)]
+        var arrivals = ControlRoomArrivals()
+        arrivals.take([rows[0].id], feed: shown(), isFollowing: true, now: fixedNow)
+        arrivals.take(rows.map(\.id), feed: shown(), isFollowing: false, now: fixedNow)
+        func new(_ minutes: TimeInterval...) -> [String] {
+            minutes.map { you($0).id }
+        }
+        #expect(arrivals.newBelow(rows) == new(1, 3, 5, 6, 8))
+        // Nothing new in view: an old message, or no row yet.
+        arrivals.see([rows[0].id], in: rows)
+        arrivals.see([], in: rows)
+        #expect(arrivals.newBelow(rows) == new(1, 3, 5, 6, 8))
+        arrivals.see([rows[0].id, you(1).id], in: rows)
+        #expect(arrivals.newBelow(rows) == new(3, 5, 6, 8))
+        // The lowest row in view may be steps or a day, which never count themselves.
+        arrivals.see([steps(2).id], in: rows)
+        #expect(arrivals.newBelow(rows) == new(3, 5, 6, 8))
+        arrivals.see([day.id], in: rows)
+        #expect(arrivals.newBelow(rows) == new(5, 6, 8))
+        // Seen for good: scrolled up again, nothing counts anew.
+        arrivals.see([rows[0].id], in: rows)
+        #expect(arrivals.newBelow(rows) == new(5, 6, 8))
+        // Dragged past two of them at once: what is above is seen too.
+        arrivals.see([steps(7).id], in: rows)
+        #expect(arrivals.newBelow(rows) == new(8))
+        arrivals.see([you(8).id], in: rows)
+        #expect(arrivals.newBelow(rows) == [])
+        // The next one counts again.
+        arrivals.take((rows + [you(9)]).map(\.id), feed: shown(), isFollowing: false, now: fixedNow)
+        #expect(arrivals.newBelow(rows + [you(9)]) == new(9))
+        // A turn's words read late show above rows that were seen: they have not been.
+        let late = ControlRoomFeedRow.words(chat, key: TurnKey(sessionID: "a", end: time(8.5)), finished: 60)
+        arrivals.take(rows.map(\.id) + [late.id, you(9).id], feed: shown(), isFollowing: false, now: fixedNow)
+        arrivals.see([you(9).id], in: rows + [you(9)])
+        #expect(arrivals.newBelow(rows + [late, you(9)]) == [late.id])
+        arrivals.see([you(9).id], in: rows + [late, you(9)])
+        #expect(arrivals.newBelow(rows + [late, you(9)]) == [])
+    }
+
+    @Test func theNewCountGoesDownAsMessagesAreSeen() async throws {
+        try await ScrolledFeed().show { feed in
+            await feed.scroll(by: -500)
+            for number in 1...3 {
+                await feed.message("Message \(number)")
+                #expect(feed.new == number)
+            }
+            // Down in small steps: each message counts until its beginning is above the message field.
+            var counts: [Int] = []
+            while !feed.isAtEnd {
+                await feed.scroll(by: 15)
+                #expect(feed.new == feed.unread(of: 3), "\(feed.below) pt from the end")
+                if feed.new != counts.last { counts.append(feed.new) }
+            }
+            #expect(counts == [3, 2, 1, 0])
+            // Seen for good.
+            await feed.scroll(by: -500)
+            #expect(feed.new == 0)
+            await feed.message("Message 4")
+            #expect(feed.new == 1)
+            await feed.scroll(by: feed.below)
+            #expect(feed.new == 0)
+            // Part of a message up, the feed no longer follows.
+            await feed.scroll(by: -40)
+            await feed.message("Message 5")
+            #expect(feed.new == 1)
+        }
+    }
+
+    @Test func aScrollPastNewMessagesLeavesOnlyThoseBelow() async throws {
+        try await ScrolledFeed().show { feed in
+            await feed.scroll(by: -500)
+            for number in 1...12 {
+                await feed.message("Message \(number)")
+            }
+            #expect(feed.new == 12)
+            // The scroll bar's jump: most of them never were in view.
+            await feed.scroll(by: feed.below - 200)
+            #expect(feed.unread(of: 12) == 3)
+            #expect(feed.new == 3)
+            // Another chat or filter starts fresh.
+            feed.controller.filter.chat = nil
+            await feed.settle()
+            #expect(feed.new == 0)
+        }
+    }
+
+    @Test func aClickOnNewBelowShowsTheFirstAndCountsTheRest() async throws {
+        try await ScrolledFeed().show { feed in
+            await feed.scroll(by: -500)
+            for number in 1...12 {
+                await feed.message("Message \(number)")
+            }
+            await feed.clickNew()
+            // The first at the top of the clear view; those under it still count.
+            #expect(abs(feed.top(ofMessage: 1, of: 12)) < 4, "\(feed.top(ofMessage: 1, of: 12)) pt from the header")
+            #expect(feed.new == feed.unread(of: 12))
+            #expect((1..<12).contains(feed.new))
+            // Again, on to the first of those; what is left fits, so the capsule goes.
+            await feed.clickNew()
+            #expect(feed.isAtEnd)
+            #expect(feed.new == 0)
+        }
+    }
+
+    /// A message in view as it comes is never counted, and the number waits while the feed is held (it follows).
+    @Test func theNumberLeavesOutWhatIsInView() {
+        let chat = FeedChat(sessionID: "a", agent: .claudeCode, project: "Workdeck", account: nil)
+        let rows = [1, 2, 3].map { (minute: TimeInterval) in ControlRoomFeedRow.item(.you(chat, at: fixedNow.addingTimeInterval(minute * 60))) }
+        let arrivals = ControlRoomFeedArrivals()
+        arrivals.state.take([], feed: shown(), isFollowing: true, now: fixedNow)
+        arrivals.state.take(rows.map(\.id), feed: shown(), isFollowing: false, now: fixedNow)
+        arrivals.rows = rows
+        arrivals.count(isAway: false)
+        #expect(arrivals.newBelow == 0)
+        arrivals.inView = [rows[0].id]
+        arrivals.count(isAway: true)
+        #expect(arrivals.newBelow == 2)
+        arrivals.caughtUp()
+        #expect(arrivals.newBelow == 0)
+        arrivals.count(isAway: true)
+        #expect(arrivals.newBelow == 0)
+    }
+
+    @Test func showMoreOnANewMessageLeavesTheOthersCounted() async throws {
+        try await ScrolledFeed().show { feed in
+            await feed.scroll(by: -500)
+            await feed.message((1...14).map { "Line \($0)" }.joined(separator: "\n\n"))
+            for number in 1...8 {
+                await feed.message("Message \(number)")
+            }
+            await feed.clickNew()
+            let unread = feed.new
+            #expect((1..<8).contains(unread))
+            // Those it pushes out of view were seen; one that comes while the feed is held counts at once.
+            let height = feed.below
+            #expect(feed.press(ControlRoomText.showMore))
+            await feed.message("Message 9")
+            #expect(feed.new == unread + 1)
+            #expect(await ControlRoomHosting.poll { feed.below > height + 100 })
+            // The hold's end leaves it as it is.
+            ControlRoomHosting.spin(0.6)
+            await feed.settle()
+            #expect(feed.new == unread + 1)
+            await feed.scroll(by: feed.below)
+            #expect(feed.new == 0)
+        }
     }
 
     @Test func theWorkingLineNamesTheChatsAtWork() {
@@ -1543,7 +1701,7 @@ struct ControlRoomViewsTests {
         // Waiting with nothing read yet: it still says so in orange.
         let unread = ControlRoomRowText(chat(.waiting), waitingLine: nil, preview: "The model is ready.")
         #expect(unread.line == SessionsText.statusText(.waiting) && unread.isWaiting)
-        // Otherwise the last words' preview in gray, else what it is doing, else that it ended.
+        // Otherwise the last words' preview in gray, else what it is doing.
         let working = ControlRoomRowText(chat(.working), waitingLine: "stale", preview: "The model is ready.")
         #expect(working.line == "The model is ready." && !working.isWaiting)
         // The title is gray only while idle (artboard 0); a live chat's is primary, an ended one's too (dimmed with
@@ -1553,7 +1711,6 @@ struct ControlRoomViewsTests {
         #expect(!ControlRoomRowText(chat(.compacting), waitingLine: nil, preview: nil).isQuiet)
         #expect(!ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).isQuiet)
         #expect(ControlRoomRowText(chat(.idle), waitingLine: nil, preview: "").line == "idle")
-        #expect(ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).line == ControlRoomText.ended)
         // At its limit (dialogs spec §5) the line says so in orange; what the chat asks goes first, as it can be answered.
         let limited = ControlRoomRowText(chat(.working), waitingLine: nil, limitLine: "limit · resets 21:40", preview: "The model is ready.")
         #expect(limited.line == "limit · resets 21:40" && limited.isOrange && !limited.isWaiting && !limited.isQuiet)
@@ -1569,6 +1726,36 @@ struct ControlRoomViewsTests {
             dump(text, to: &dumped)
             #expect(!dumped.contains("migrate") && !dumped.contains("ready"))
         }
+    }
+
+    /// 0M, 2026-12-22: the ended rows are not under their repositories, so each says its project, whatever was said last.
+    @Test func anEndedRowNamesItsProject() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        for (id, cwd, folder) in [
+            ("codex", "/p/landing", fixture.codexLive), ("worktree", "/p/api-server/.claude/worktrees/fix-login", fixture.claudeLive),
+        ] {
+            for (name, minutesAgo) in [(HookEventName.userPromptSubmit, 45.0), (.stop, 42), (.sessionEnd, 40)] {
+                var event = HookEvent(time: fixture.now.addingTimeInterval(-minutesAgo * 60), name: name, sessionID: id)
+                event.cwd = cwd
+                writeSessionEvent(event, to: folder)
+            }
+        }
+        let controller = fixture.makeController()
+        controller.isOpen = true
+        await controller.settle()
+        let rows = Dictionary(uniqueKeysWithValues: (controller.live + controller.ended).map { ($0.id, ControlRoomSidebar.text(of: $0, in: controller)) })
+        #expect(rows["settings"]?.line == "Workdeck" && rows["settings"]?.title == "Settings over the CLI")
+        #expect(rows["codex"]?.line == "landing" && rows["worktree"]?.line == "api-server")
+        // A live row keeps the last words.
+        #expect(rows["cx1"]?.line.hasPrefix("Done: the composer") == true)
+        // VoiceOver reads the project where it read the last words.
+        let ended = try #require(controller.ended.first { $0.id == "settings" })
+        #expect(controller.words(for: try #require(ended.preview)) != nil)
+        let row = ControlRoomChatRow(chat: ended, text: try #require(rows["settings"]), isRail: false, now: { fixedNow }, onOpen: nil)
+        let read = ControlRoomMarkdownViewTests.spoken(row.accessibilityElement(children: .combine)).map(\.words).joined(separator: " ")
+        #expect(read.contains("Settings over the CLI") && read.contains("Workdeck") && !read.contains("Finished"), "\(read)")
+        controller.isOpen = false
     }
 
     @Test func aChatRowHasItsStripeOnItsLeadingEdge() throws {
@@ -1690,13 +1877,16 @@ struct ControlRoomViewsTests {
         #expect(selected("gone") == [])
     }
 
-    @Test func aLiveRowOffersOpenToVoiceOver() {
+    @Test func aRowOffersOpenOrContinueToVoiceOver() {
         // The offscreen host builds no accessibility tree; this checks the actions the row's element is given.
         let opened = OpenedChats()
         let live = ControlRoomPickedRow(pick: .chat("migrate"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: { opened.ids.append("migrate") })
         #expect(live.namedActions.map(\.name) == [ControlRoomText.open])
         live.namedActions.first?.perform()
         #expect(opened.ids == ["migrate"])
+        let ended = ControlRoomPickedRow(pick: .chat("settings"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: {},
+                                         openTitle: ControlRoomText.continueEnded)
+        #expect(ended.namedActions.map(\.name) == ["Continue"])
         for row in [
             ControlRoomPickedRow(pick: .everyone, picked: .everyone, combinesChildren: true, onPick: {}, onOpen: nil),
             ControlRoomPickedRow(pick: .chat("settings"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: nil),
@@ -2242,6 +2432,121 @@ private struct ControlRoomCallCards: View {
             ControlRoomMessageHeader(line: ControlRoomMessageLine(place: nil, tag: .needs(answered: answered), time: "16:17"))
             content()
         }
+    }
+}
+
+/// One chat's own feed, its history taller than the window, in a window off every screen, scrolled as a wheel does it.
+@MainActor
+final class ScrolledFeed {
+    let controller: ControlRoomController
+    private let fixture = ControlRoomFixture()
+    private var window = NSWindow()
+    private var scroll = NSScrollView()
+
+    init() async throws {
+        let start = fixture.now.addingTimeInterval(-3_600)
+        for turn in 0..<15 {
+            let at = start.addingTimeInterval(Double(turn) * 120)
+            await fixture.source.scriptPrompt("Prompt \(turn)", at: at)
+            await fixture.source.script("Answer \(turn)", at: at.addingTimeInterval(60))
+            writeSessionEvent(Self.event(.userPromptSubmit, at), to: fixture.claudeLive)
+            writeSessionEvent(Self.event(.stop, at.addingTimeInterval(60)), to: fixture.claudeLive)
+        }
+        fixture.lists.claude = [ClaudeSession(id: "a", cwd: "/p/Workdeck", status: .idle, since: start, lastEventAt: fixture.now)]
+        controller = fixture.makeController()
+        controller.isOpen = true
+        controller.filter.chat = "a"
+        await controller.settle()
+    }
+
+    private static func event(_ name: HookEventName, _ at: Date) -> HookEvent {
+        var event = HookEvent(time: at, name: name, sessionID: "a")
+        event.cwd = "/p/Workdeck"
+        return event
+    }
+
+    func show(_ body: (ScrolledFeed) async throws -> Void) async throws {
+        defer { controller.isOpen = false }
+        try await ControlRoomGridViewsTests.show(ControlRoomFeedView(controller: controller), size: CGSize(width: 420, height: 600)) { window in
+            self.window = window
+            await ControlRoomGridViewsTests.expectSoon { ControlRoomGridViewsTests.feedScrollView(in: window) != nil }
+            scroll = try #require(ControlRoomGridViewsTests.feedScrollView(in: window))
+            await ControlRoomGridViewsTests.expectSoon("the feed did not open on its bottom") { isAtEnd }
+            try await body(self)
+        }
+    }
+
+    /// The agent's words come in, one line long.
+    func message(_ text: String) async {
+        fixture.now += 60
+        await fixture.source.script(text, at: fixture.now)
+        controller.receive([Self.event(.stop, fixture.now)], from: .claudeCode)
+        await controller.settle()
+        await settle()
+    }
+
+    /// The user moves the feed `distance` down and lets go. An offscreen window gets no display refresh, which SwiftUI's
+    /// scroll views need to answer a wheel: the clip view is moved, with the notifications AppKit posts around a scroll.
+    func scroll(by distance: CGFloat) async {
+        let center = NotificationCenter.default
+        let clip = scroll.contentView
+        center.post(name: NSScrollView.willStartLiveScrollNotification, object: scroll)
+        clip.scroll(to: CGPoint(x: clip.bounds.minX, y: clip.bounds.minY + min(distance, below)))
+        scroll.reflectScrolledClipView(clip)
+        center.post(name: NSScrollView.didLiveScrollNotification, object: scroll)
+        ControlRoomHosting.spin(0.02)
+        center.post(name: NSScrollView.didEndLiveScrollNotification, object: scroll)
+        await settle()
+    }
+
+    func settle() async {
+        for _ in 0..<3 {
+            ControlRoomHosting.spin(0.01)
+            await Task.yield()
+        }
+    }
+
+    /// The number of `↓ N new` as VoiceOver reads it; 0 without the capsule.
+    var new: Int {
+        guard let content = window.contentView else { return 0 }
+        let words = ControlRoomMarkdownViewTests.spoken(in: content).map(\.words).first { $0.hasSuffix(" below") }
+        return words.flatMap { $0.split(separator: " ").first }.flatMap { Int($0) } ?? 0
+    }
+
+    func clickNew() async {
+        guard let content = window.contentView else { return }
+        // The capsule's middle: 12 pt over the message field and about 13 pt more.
+        ControlRoomGridViewsTests.click(at: CGPoint(x: content.bounds.midX, y: content.bounds.height - scroll.contentInsets.bottom - 25), in: window)
+        await settle()
+    }
+
+    func press(_ button: String) -> Bool {
+        window.contentView.map { ControlRoomMarkdownViewTests.press(button, in: $0) } ?? false
+    }
+
+    /// How far the feed can still scroll down.
+    var below: CGFloat {
+        (scroll.documentView?.frame.height ?? 0) + scroll.contentInsets.bottom - scroll.contentView.bounds.maxY
+    }
+
+    var isAtEnd: Bool {
+        scroll.contentView.bounds.height > 0 && below < 1
+    }
+
+    /// A one-line message with the space before it.
+    private static let messageHeight: CGFloat = 60
+
+    /// Where message `number` of the last `count` begins, from the clear view's top under the header.
+    func top(ofMessage number: Int, of count: Int) -> CGFloat {
+        let contentEnd = (scroll.documentView?.frame.height ?? 0) - 14
+        return contentEnd - CGFloat(count - number + 1) * Self.messageHeight - scroll.contentView.bounds.minY - scroll.contentInsets.top
+    }
+
+    /// How many of the last `count` messages have their header line and first line under the clear view's bottom, over the
+    /// message field.
+    func unread(of count: Int) -> Int {
+        let height = scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
+        return (1...count).filter { top(ofMessage: $0, of: count) + 12 + ControlRoomFeedRow.beginning > height }.count
     }
 }
 

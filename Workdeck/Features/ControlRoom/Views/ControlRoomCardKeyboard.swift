@@ -183,7 +183,7 @@ struct ControlRoomCardKeyboard: NSViewRepresentable {
         }
 
         /// The view `responder` stands for: a field for its editor.
-        private static func fieldView(_ responder: NSResponder?) -> NSView? {
+        static func fieldView(_ responder: NSResponder?) -> NSView? {
             if let editor = responder as? NSTextView, editor.isFieldEditor {
                 return editor.delegate as? NSView
             }

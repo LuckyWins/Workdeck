@@ -431,6 +431,7 @@ final class WorkdeckTmuxControllerTests {
         // The server does not start: nothing is written and tmux is not asked.
         serverRuns()
         #expect(await controller(starts: StartRecorder(status: 1)).run("claude", baseName: "abc", in: directory) == nil)
+        #expect(await controller(starts: StartRecorder(status: 1)).startServer() == false)
         #expect(scriptFiles.isEmpty)
         #expect(tmux.calls.isEmpty)
 

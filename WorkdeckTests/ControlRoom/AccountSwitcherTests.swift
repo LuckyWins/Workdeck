@@ -73,22 +73,23 @@ final class AccountSwitcherTests {
         tmux.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
         room.isOpen = true
         await room.settle()
+        let sleep: (Duration) async -> Void = { [weak self, forever] in
+            guard $0 == AccountSwitcher.endCheckInterval else {
+                // A chat that never reports is still looked for when its test is over.
+                guard let pause = $0 < .seconds(1) ? self?.betweenLooks : self?.betweenChecks else { return await forever.wait() }
+                return await pause()
+            }
+            guard let self else { return }
+            steps.append("wait")
+            waited += $0
+            await whileWaiting()
+            leavesAfter -= 1
+            if leavesAfter == 0 { liveness.startTimes[pid] = nil }
+        }
         return AccountSwitcher(
-            tmux: tmux, controlRoom: room, grid: grid, chats: chats, accounts: { [unowned self] in accounts },
-            sleep: { [weak self, forever] in
-                guard $0 == AccountSwitcher.endCheckInterval else {
-                    // A chat that never reports is still looked for when its test is over.
-                    guard let pause = $0 < .seconds(1) ? self?.betweenLooks : self?.betweenChecks else { return await forever.wait() }
-                    return await pause()
-                }
-                guard let self else { return }
-                steps.append("wait")
-                waited += $0
-                await whileWaiting()
-                leavesAfter -= 1
-                if leavesAfter == 0 { liveness.startTimes[pid] = nil }
-            },
-            log: { [unowned self] in log.append($0) }
+            tmux: tmux, controlRoom: room, grid: grid, chats: chats,
+            starts: ChatStartGuard(tmux: tmux, controlRoom: room, chats: chats, sleep: sleep),
+            accounts: { [unowned self] in accounts }, sleep: sleep, log: { [unowned self] in log.append($0) }
         )
     }
 
@@ -663,6 +664,14 @@ final class AccountSwitcherTests {
         gate.open()
         await closing.value
         #expect(tmux.endRequests.isEmpty && grid.closeConfirmation != nil, "its × asks as ever")
+        room.isOpen = false
+    }
+
+    @Test func aChatWhosePaneIsKeptForAnotherIsNotMoved() async {
+        let switcher = await open()
+        grid.reserve(.slot(1), for: "n")
+        #expect(await switcher.move(chat(), to: "work").failure == .notLinked("This chat's pane is kept for another chat that is starting."))
+        #expect(steps.isEmpty && tmux.endRequests.isEmpty)
         room.isOpen = false
     }
 

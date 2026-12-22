@@ -1,11 +1,11 @@
 import Foundation
 
-enum ClaudeConnectionStatus: Equatable {
+nonisolated enum ClaudeConnectionStatus: Equatable {
     case connected
     case notConnected
 }
 
-enum ClaudeConnectorError: LocalizedError, Equatable {
+nonisolated enum ClaudeConnectorError: LocalizedError, Equatable {
     case invalidSettings
     case binaryMissing
     /// The file changed after the user reviewed its diff (settings diff spec §2.3).
@@ -200,7 +200,7 @@ struct ClaudeCodeConnector: ClaudeCodeConnecting {
     }
 
     /// The program at the start of a command line, without its arguments; a quoted path may hold spaces.
-    static func executablePath(of command: String) -> String {
+    nonisolated static func executablePath(of command: String) -> String {
         let trimmed = command.trimmingCharacters(in: .whitespaces)
         if trimmed.first == "'" {
             // `command(for:)` writes an apostrophe in the path as '\'' (close, escaped quote, reopen).

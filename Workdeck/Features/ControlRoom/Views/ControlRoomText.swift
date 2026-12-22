@@ -7,12 +7,33 @@ nonisolated enum ControlRoomText {
     /// The pane picker's section titles and the title of a chat that has none yet (part 2 spec §7).
     static let pickerWaitingOffScreen = "WAITING FOR YOU, NOT ON SCREEN"
     static let pickerOffScreen = "NOT ON SCREEN"
+    static let pickerPast = "PAST CHATS · CONTINUE HERE"
     static let pickerOnScreen = "ON SCREEN · SWAPS PLACES"
     static let pickerNewChat = "new chat"
     /// The pane picker's search field (0G); it matches the repository and the title.
     static let pickerFind = "Find a chat"
+    static let pickerNoMatch = "No chat matches"
     /// At the picker's foot, trailing: its keys.
     static let pickerKeys = "↑↓ ⏎ · esc"
+    /// The picker's past chats (past chats spec §3): one without a title, and the line under them.
+    static let pastChatUntitled = "Untitled chat"
+    static let pastChatsReading = "Reading past chats…"
+    static func pastChatsMore(_ count: Int, isSearching: Bool) -> String? {
+        if count == 0 { return nil }
+        if isSearching { return "More match: keep typing" }
+        return count == 1 ? "1 older one: type to find it" : "\(count) older ones: type to find one"
+    }
+    /// At the end of a past chat's row: "work · 40 min", "work · limit", or only its age.
+    static func pastChatNote(_ row: PastChatRow, namesAccount: Bool, now: Date, calendar: Calendar = .current) -> String {
+        let age = Self.age(row.lastChange, now: now, calendar: calendar)
+        return namesAccount ? "\(row.account) · \(row.isAtLimit ? limitMark : age)" : age
+    }
+    /// A chat that ended goes on (past chats spec §3): its row's action and its bar's button, and the bar's second line, "Goes
+    /// on in pane 4, on work"; `pane` counts from 0, and none is Terminal.
+    static let continueEnded = "Continue"
+    static func endedNote(pane: Int?, account: String?) -> String {
+        "Goes on in " + (pane.map { "pane \($0 + 1)" } ?? "Terminal") + (account.map { ", on \($0)" } ?? "")
+    }
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"
@@ -39,6 +60,8 @@ nonisolated enum ControlRoomText {
     static let terminals = "Terminals"
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
+    /// An empty pane kept for a chat that is being continued.
+    static let paneContinuing = "Continuing…"
     /// The × in a pane's header and the card it may raise (pane close spec, close dialog spec): the reason, then what
     /// ending does, then the footnote.
     static let paneCloseHelp = "End this chat"
@@ -48,8 +71,10 @@ nonisolated enum ControlRoomText {
     /// When tmux did not end the chat (not when it was gone already).
     static let paneCloseFailed = "Workdeck could not end this chat."
     static let paneCloseFailedOK = "OK"
+    /// Over the reason a chat that ended did not go on (past chats spec §3).
+    static let notContinued = "The chat could not be continued"
     /// The card's footnote, under the chat it ends (0H).
-    static let paneCloseFootnote = "You can continue the chat later from Chats."
+    static let paneCloseFootnote = "You can continue it later, here or from Chats."
     /// The card's message under its title (0H): the reason's sentence and what ending does.
     static func paneCloseCardMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         paneCloseLead(reason) + " Ending it stops the agent and closes its terminal."
@@ -377,6 +402,7 @@ nonisolated enum ControlRoomText {
     static func limitRefusal(_ refusal: MoveRefusal) -> String {
         switch refusal {
         case .busy: "This chat is being closed or moved already."
+        case .paneKept: "This chat's pane is kept for another chat that is starting."
         case .paneChanged: "This chat's pane changed just now."
         }
     }
@@ -518,8 +544,6 @@ nonisolated enum ControlRoomText {
     /// An empty pane's text while no chat runs in Workdeck's tmux.
     static let startInTmux = "Start chats in Workdeck's tmux: Settings → Run Terminal chats in tmux"
     static let zoom = "Zoom"
-    /// After a pane header's names, opening the picker (0G).
-    static let pickerChevron = "⌄"
     static let unzoom = "Show All Panes"
 
     /// The pane picker's title (0G): "Show in pane 3".
@@ -527,6 +551,7 @@ nonisolated enum ControlRoomText {
         "Show in pane \(number)"
     }
 
+    static let pickerNowEmpty = "now: empty"
     /// After the picker's title, the chat the pane shows now: "now: landing › Hero variants".
     static func pickerNow(project: String, title: String) -> String {
         "now: " + chat(project: project, title: title)
@@ -816,8 +841,9 @@ nonisolated enum ControlRoomText {
 
 /// What a chat's row says (spec §12.7): its title, bold while it waits and gray while idle; under it what it asks, in
 /// orange, while it waits, else its plan limit in orange when it is at one (dialogs spec §5), else the last words'
-/// preview in gray (what it is doing when none was read); and its help tag, the title with the agent and the account,
-/// which the row leaves out. Display-only: the description and the mirror leave the text out.
+/// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
+/// repositories; and its help tag, the title with the agent and the account, which the row leaves out. Display-only:
+/// the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
@@ -840,14 +866,16 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         isQuiet = chat.status == .idle
         isOrange = isWaiting || limitLine != nil
         limit = limitLine
-        if isWaiting {
+        if chat.status == nil {
+            line = chat.chat.project
+        } else if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
         } else if let limitLine {
             line = limitLine
         } else if let preview, !preview.isEmpty {
             line = preview
         } else {
-            line = chat.status == nil ? ControlRoomText.ended : chat.state.word
+            line = chat.state.word
         }
         help = [title, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
     }

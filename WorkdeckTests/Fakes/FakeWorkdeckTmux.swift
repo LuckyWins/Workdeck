@@ -57,6 +57,16 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         return refreshSucceeds
     }
 
+    /// The server starts `startServer` was asked for.
+    private(set) var serverStarts = 0
+    /// Whether a server answers after `startServer`.
+    var serverStart: () -> Bool = { true }
+
+    func startServer() async -> Bool {
+        serverStarts += 1
+        return serverStart()
+    }
+
     func sessionName(for session: ClaudeSession) -> String? { names[session.id] }
     /// Set to hold `attach` until the test resumes it.
     var attachGate: (() async -> Void)?

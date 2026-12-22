@@ -14,7 +14,7 @@ final class FakeLiveSessions {
 
 /// Answers words by turn end, prompts by turn start and waiting calls by ID, each from a given attempt on, and records
 /// every call.
-actor FakeWordsSource: AgentWordsSource {
+actor FakeWordsSource {
     struct Call: Equatable, Sendable {
         let sessionID: String
         let turnEnds: [Date]
@@ -125,6 +125,10 @@ actor FakeWordsSource: AgentWordsSource {
         return titles[chat.sessionID]
     }
 }
+
+/// Apart from the actor itself: there the compiler may take the protocol's `nonisolated` for the actor's own, by the files it
+/// compiles together, and refuses it.
+extension FakeWordsSource: AgentWordsSource {}
 
 /// The controller's clock, moved by the test.
 @MainActor

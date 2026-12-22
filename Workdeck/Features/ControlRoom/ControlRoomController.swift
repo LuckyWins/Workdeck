@@ -114,8 +114,8 @@ final class ControlRoomController {
     /// What said each chat reached its plan limit, beside its account's usage.
     @ObservationIgnored private var limitMarks: [String: LimitMark] = [:]
     @ObservationIgnored private var limitChecks: Task<Void, Never>?
-    /// The new tmux session of each chat that moved to another account, by the chat's ID, until it says something there
-    /// (`listed`). Kept while the window is closed; no title is.
+    /// The new tmux session of each chat that moved to another account or was continued, by the chat's ID, until it says
+    /// something there (`listed`). Kept while the window is closed; no title is.
     @ObservationIgnored private var movedChats: [String: String] = [:]
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
@@ -1133,7 +1133,7 @@ final class ControlRoomController {
     }
 
     /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, and blank ones have no row; one
-    /// that moved to another account is the chat it was, so it is not blank in the session it moved to.
+    /// that moved to another account or was continued is the chat it was, so it is not blank in its new session.
     private func listed(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
         guard !movedChats.isEmpty else { return sessions }
         return sessions.map { session in
@@ -1217,6 +1217,14 @@ final class ControlRoomController {
         }
     }
 
+    /// A session of tmux's last listing with one of the chat's names (`WorkdeckTmux.isSessionName`) in which no live chat of
+    /// either agent is known to run: the chat may, with no hooks or before it reports. After `/clear` such a session runs
+    /// another chat, which is known.
+    func unknownTmuxSession(ofChat sessionID: String) -> String? {
+        let known = Set((claudeSessions() + codexSessions()).compactMap(tmux.sessionName(for:)))
+        return tmux.panes.first { WorkdeckTmux.isSessionName($0.name, forChat: sessionID) && !known.contains($0.name) }?.name
+    }
+
     /// Whether tmux's last listing has the session `name`, whatever runs in it.
     func tmuxLists(_ name: String) -> Bool {
         tmux.isListed(name)
@@ -1246,6 +1254,26 @@ final class ControlRoomController {
         liveness.startTime(of: process.pid) == process.startedAt
     }
 
+    /// The process that sent the last of a chat's events, while it runs; also of a chat that ended, which the store has let
+    /// go of. `nil` when no event is held, as with the window closed.
+    func lastProcess(ofChat sessionID: String) -> ChatProcess? {
+        guard let last = held.events[sessionID]?.filter({ $0.pid != nil }).max(by: { $0.time < $1.time }), let pid = last.pid,
+              let started = liveness.startTime(of: pid), ClaudeSessionStore.isOwnProcess(startedAt: started, reportedAt: last.time)
+        else { return nil }
+        return ChatProcess(pid: pid, startedAt: started)
+    }
+
+    /// Whether the process of a chat that ended still runs, and no other chat since (`/clear`).
+    func isLeaving(_ process: ChatProcess) -> Bool {
+        isRunning(process) && !claudeSessions().contains { $0.pid == process.pid }
+    }
+
+    /// Every Claude Code chat that runs, as far as the store knows; one without a prompt yet too, as a resumed chat is.
+    var liveClaudeIDs: Set<String> { Set(claudeSessions().map(\.id)) }
+
+    /// The processes of those chats; one that took such a PID since is none.
+    var claudeProcesses: Set<Int32> { Set(claudeSessions().compactMap { ownProcess(of: $0)?.pid }) }
+
     /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.
     func isRunning(chat sessionID: String) -> Bool {
         guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }
@@ -1263,7 +1291,8 @@ final class ControlRoomController {
         return ChatProcess(pid: pid, startedAt: started)
     }
 
-    /// The chat goes on in `tmuxSession`: it stays listed there under its title, though it has not said anything yet.
+    /// The chat goes on in `tmuxSession`, moved to another account or continued after it ended: it is listed there under
+    /// its title, though it has not said anything yet.
     func chatMoved(_ sessionID: String, to tmuxSession: String) async {
         movedChats[sessionID] = tmuxSession
         _ = await readTmuxNow()

@@ -50,7 +50,7 @@ confirmation; losing the chat itself (its transcript stays, it can be continued 
 - **Active:** a modal alert on the window: title "End this chat?"; message by the reason: "Another program runs in
   its terminal too." (a shared session, which comes first), "The agent is working.", "The chat is waiting for your
   answer.", "Text you typed in it has not been sent.", or for an unreadable screen "Workdeck could not read its
-  screen."; then "Ending it stops the agent and closes its terminal. You can continue the chat later from Chats."
+  screen."; then "Ending it stops the agent and closes its terminal. You can continue it later, here or from Chats."
   Buttons "End Chat" (destructive, default) and "Cancel". End Chat answers the question with the press, before the
   session is ended; a dismissal without a button cancels *(final review)*. While the alert asks, and until its end is
   done, the pane is kept from the fill and from Open, so End Chat finds the chat it asked about there.

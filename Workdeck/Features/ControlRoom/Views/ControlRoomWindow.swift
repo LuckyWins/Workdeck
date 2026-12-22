@@ -120,6 +120,7 @@ struct ControlRoomWindow: View {
                         )
                         ControlRoomFeedView(controller: controller)
                             .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
+                            .environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
                             .frame(width: shown)
                     }
                     .overlay { ControlRoomPickerScrim(grid: grid) }
@@ -157,7 +158,8 @@ struct ControlRoomWindow: View {
         .background {
             ControlRoomWindowKeys(
                 onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
-                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 }
+                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 },
+                onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }
             )
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
@@ -241,7 +243,7 @@ private struct ControlRoomCardLayer: View {
                     onActions: { [dialogs = grid.dialogs] in dialogs.cardActions($0, opening: opening) }
                 ))
         } else if let content = ControlRoomCloseCard.content(
-            confirmation: grid.closeConfirmation, failed: grid.closeFailed, chats: controlRoom.tmuxChats
+            confirmation: grid.closeConfirmation, failed: grid.closeFailed, notContinued: grid.continueFailure, chats: controlRoom.tmuxChats
         ) {
             TimelineView(.everyMinute) { _ in
                 ControlRoomCloseCard(

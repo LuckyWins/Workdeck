@@ -2,6 +2,8 @@ import Foundation
 
 protocol SessionHooksConnecting {
     var status: ClaudeConnectionStatus { get }
+    /// `status`, its file read off the main actor.
+    func readStatus() async -> ClaudeConnectionStatus
     var canConnect: Bool { get }
     /// `reviewed` is the change the user confirmed: the file is written only if it is still as reviewed.
     func connect(reviewed: SettingsChange?) throws
@@ -15,6 +17,8 @@ protocol SessionHooksConnecting {
 }
 
 extension SessionHooksConnecting {
+    func readStatus() async -> ClaudeConnectionStatus { status }
+
     func connect() throws {
         try connect(reviewed: nil)
     }
@@ -26,12 +30,12 @@ extension SessionHooksConnecting {
 
 /// Adds Workdeck's hook entries to Claude Code's user settings, and removes them again (spec §5.3).
 struct SessionHooksConnector: SessionHooksConnecting {
-    static let binarySuffix = "/Contents/Helpers/workdeck-hook"
-    static let events = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SubagentStart", "SubagentStop", "PreToolUse", "PreCompact", "StopFailure"]
+    nonisolated static let binarySuffix = "/Contents/Helpers/workdeck-hook"
+    nonisolated static let events = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PostToolUse", "Notification", "Stop", "SubagentStart", "SubagentStop", "PreToolUse", "PreCompact", "StopFailure"]
     /// Events added after the first version: without them sessions still work (no actions, no compacting),
     /// so a user may remove them and stay connected.
-    static let optionalEvents: Set<String> = [HookEventName.preToolUse.rawValue, HookEventName.preCompact.rawValue, HookEventName.stopFailure.rawValue]
-    static let requiredEvents = events.filter { !optionalEvents.contains($0) }
+    nonisolated static let optionalEvents: Set<String> = [HookEventName.preToolUse.rawValue, HookEventName.preCompact.rawValue, HookEventName.stopFailure.rawValue]
+    nonisolated static let requiredEvents = events.filter { !optionalEvents.contains($0) }
 
     let file: ClaudeSettingsFile
     let binaryPath: String
@@ -59,11 +63,14 @@ struct SessionHooksConnector: SessionHooksConnecting {
     }
 
     /// Connected when every required event has Workdeck's hook; a partial set is repaired by connecting again.
-    var status: ClaudeConnectionStatus {
+    nonisolated var status: ClaudeConnectionStatus {
         guard let hooks = (try? file.read())?["hooks"] as? [String: Any] else { return .notConnected }
         let complete = Self.requiredEvents.allSatisfy { !Self.workdeckCommands(in: hooks[$0]).isEmpty }
         return complete ? .connected : .notConnected
     }
+
+    @concurrent
+    func readStatus() async -> ClaudeConnectionStatus { status }
 
     func connect(reviewed: SettingsChange?) throws {
         try install(events: Self.events, backingUp: true, reviewed: reviewed)
@@ -134,7 +141,7 @@ struct SessionHooksConnector: SessionHooksConnecting {
         try file.write(installing(events, in: root))
     }
 
-    static func isWorkdeckCommand(_ command: String) -> Bool {
+    nonisolated static func isWorkdeckCommand(_ command: String) -> Bool {
         ClaudeCodeConnector.executablePath(of: command).hasSuffix(binarySuffix)
     }
 
@@ -143,7 +150,7 @@ struct SessionHooksConnector: SessionHooksConnecting {
     }
 
     /// Workdeck's commands among one event's matcher groups.
-    static func workdeckCommands(in groups: Any?) -> [String] {
+    nonisolated static func workdeckCommands(in groups: Any?) -> [String] {
         ((groups as? [[String: Any]]) ?? [])
             .flatMap { ($0["hooks"] as? [[String: Any]]) ?? [] }
             .compactMap { $0["command"] as? String }

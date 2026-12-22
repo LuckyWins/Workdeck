@@ -15,6 +15,8 @@ protocol WorkdeckTmuxing: AnyObject {
     /// panes no listing vouches for).
     @discardableResult
     func refresh() async -> Bool
+    /// Starts Workdeck's tmux server unless one answers, as `run` does first. `false` when none answers after that either.
+    func startServer() async -> Bool
     /// The panes `refresh()` listed last.
     var panes: [TmuxSession] { get }
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
@@ -208,12 +210,16 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         return true
     }
 
+    func startServer() async -> Bool {
+        await starter.startInBackground() == nil
+    }
+
     func run(_ command: String, baseName: String, in directory: URL) async -> String? {
         guard WorkdeckTmux.sessionName(forChat: baseName) != nil, let tmux = tmux() else {
             WorkdeckLog.cli.notice("tmux run: no tmux or no safe name")
             return nil
         }
-        if await starter.startInBackground() != nil {
+        guard await startServer() else {
             WorkdeckLog.cli.error("tmux run: the server did not start")
             return nil
         }

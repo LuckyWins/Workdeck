@@ -1,7 +1,7 @@
 import Foundation
 
 /// Claude Code's user settings file, read and written as a JSON object through a symlink if there is one.
-struct ClaudeSettingsFile {
+nonisolated struct ClaudeSettingsFile {
     let url: URL
 
     static func standard() -> ClaudeSettingsFile {

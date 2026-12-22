@@ -83,6 +83,18 @@ final class ClaudeSessionsController {
         hooksStatus == .connected
     }
 
+    /// The accounts, main and extra, on or off, whose session hooks are not connected as their settings are now: what runs
+    /// there reports nothing. One that shares main's file reports through main's hooks.
+    func accountsWithoutHooks() async -> Set<String> {
+        let isMainConnected = await hooksConnector.readStatus() == .connected
+        var names: Set<String> = isMainConnected ? [] : [ClaudeInstance.mainName]
+        for (name, entry) in extraConnectors {
+            let isConnected = sharesMainSettings(entry.directory) ? isMainConnected : await entry.connector.readStatus() == .connected
+            if !isConnected { names.insert(name) }
+        }
+        return names
+    }
+
     var canConnectHooks: Bool {
         hooksConnector.canConnect
     }

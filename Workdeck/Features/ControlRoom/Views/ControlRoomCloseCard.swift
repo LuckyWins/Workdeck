@@ -60,8 +60,9 @@ nonisolated enum ControlRoomCloseCardMetrics {
 
 /// The card a pane's × asks with (close dialog spec, artboard 0H), on the shell every card shares: its red tile, "End
 /// this chat?" with the reason and what ending does, the chat it ends in a box (its repository's tile, "repository ›
-/// title", its state in its color), the footnote, then Cancel and End Chat; or, when tmux could not end a chat, the same
-/// card saying so with OK alone. Its keys (Return, Esc) are the window's key monitor's; its buttons take clicks only.
+/// title", its state in its color), the footnote, then Cancel and End Chat; or, when tmux could not end a chat or a past one
+/// did not go on, the same card saying so with OK alone. Its keys (Return, Esc) are the window's key monitor's; its buttons
+/// take clicks only.
 /// VoiceOver finds one modal group named by its title. Titles are shown, never kept.
 struct ControlRoomCloseCard: View {
     /// What the card is about.
@@ -70,11 +71,14 @@ struct ControlRoomCloseCard: View {
         case confirm(ControlRoomCloseConfirmation, chat: ControlRoomTmuxChat?)
         /// tmux could not end the chat.
         case failed
+        /// A chat that ended could not be continued (past chats spec §3).
+        case notContinued(ChatContinueError)
 
         var description: String {
             switch self {
             case let .confirm(question, _): "confirm(pane \(question.slot + 1), \(question.reason))"
             case .failed: "failed"
+            case let .notContinued(error): "notContinued(\(error))"
             }
         }
 
@@ -84,6 +88,8 @@ struct ControlRoomCloseCard: View {
                 Mirror(self, children: ["question": question, "chat": chat as Any], displayStyle: .enum)
             case .failed:
                 Mirror(self, children: [], displayStyle: .enum)
+            case let .notContinued(error):
+                Mirror(self, children: ["error": error], displayStyle: .enum)
             }
         }
     }
@@ -91,7 +97,7 @@ struct ControlRoomCloseCard: View {
     /// The card's words, pure for tests. The chat's title is display-only: the description and the mirror leave it out.
     nonisolated struct Words: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
         let title: String
-        /// The reason's sentence and what ending does (none on the failure).
+        /// The reason's sentence and what ending does, or why the chat did not go on; none when it could not be ended.
         let message: String?
         /// The message with the footnote, as VoiceOver reads it.
         let spokenMessage: String?
@@ -116,10 +122,15 @@ struct ControlRoomCloseCard: View {
                 confirm = ControlRoomText.paneCloseConfirm
                 cancel = ControlRoomText.paneCloseCancel
                 isDestructive = true
-            case .failed:
-                title = ControlRoomText.paneCloseFailed
-                message = nil
-                spokenMessage = nil
+            case .failed, .notContinued:
+                if case let .notContinued(error) = content {
+                    title = ControlRoomText.notContinued
+                    message = error.message
+                } else {
+                    title = ControlRoomText.paneCloseFailed
+                    message = nil
+                }
+                spokenMessage = message
                 chat = nil
                 footnote = nil
                 confirm = ControlRoomText.paneCloseFailedOK
@@ -147,14 +158,14 @@ struct ControlRoomCloseCard: View {
 
     private typealias Metrics = ControlRoomCloseCardMetrics
 
-    /// What the window shows: the question while one waits, else a failure; `nil` when neither (no card).
+    /// What the window shows: the question while one waits, else a failure, `failed` first; `nil` when neither (no card).
     static func content(
-        confirmation: ControlRoomCloseConfirmation?, failed: Bool, chats: [String: ControlRoomTmuxChat]
+        confirmation: ControlRoomCloseConfirmation?, failed: Bool, notContinued: ChatContinueError? = nil, chats: [String: ControlRoomTmuxChat]
     ) -> Content? {
         if let confirmation {
             return .confirm(confirmation, chat: chats[confirmation.session])
         }
-        return failed ? .failed : nil
+        return failed ? .failed : notContinued.map(Content.notContinued)
     }
 
     var body: some View {

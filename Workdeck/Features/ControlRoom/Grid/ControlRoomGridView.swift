@@ -116,7 +116,9 @@ struct ControlRoomGridView: View {
         } else {
             ControlRoomEmptyPane(
                 slot: item.slot,
-                content: ControlRoomEmptyPane.content(hasReadTmux: controlRoom.hasReadTmux, tmuxChats: controlRoom.tmuxChats.count),
+                content: ControlRoomEmptyPane.content(
+                    hasReadTmux: controlRoom.hasReadTmux, tmuxChats: controlRoom.tmuxChats.count, isContinuing: grid.isContinuing(in: item.slot)
+                ),
                 isFocusRequested: grid.focusRequest == item.slot,
                 onShow: { grid.openPicker(for: item.slot) },
                 onNewChat: { grid.openNewChat(target: .slot(item.slot)) },
