@@ -208,7 +208,7 @@ final class ChatStarterTests {
     @Test func aWorktreeComesFirstAndItsFailureStartsNothing() async throws {
         let name = try await makeStarter().start(request(message: "Go", branch: "feature/review")).get()
         let worktree = project.appending(path: ".claude/worktrees/feature-review")
-        #expect(git.added == ["\(project.path) feature/review"])
+        #expect(git.added == ["\(project.path) new feature/review from HEAD"])
         #expect(tmux.runs.map(\.directory) == [project])
         #expect(tmux.runs.first?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
         #expect(tmux.runs.first?.baseName == name)
@@ -290,7 +290,7 @@ final class ChatStarterTests {
         #expect(tmux.runs.last?.directory == project)
         try FileManager.default.removeItem(at: made)
         _ = await makeStarter().start(request(branch: "review", worktree: made))
-        #expect(git.added == ["\(project.path) review"])
+        #expect(git.added == ["\(project.path) new review from HEAD"])
     }
 
     // MARK: What stops it before anything is made

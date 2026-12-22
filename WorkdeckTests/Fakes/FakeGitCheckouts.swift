@@ -6,6 +6,7 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
     private let lock = NSLock()
     private var storedStates: [String: GitState] = [:]
     private var storedBranches: [String]? = ["main"]
+    private var storedBranchList: [GitBranch]? = []
     private var storedFailure: GitError?
     private var storedAdded: [String] = []
     private var storedAsked: [String] = []
@@ -22,6 +23,12 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
     var branches: [String]? {
         get { lock.withLock { storedBranches } }
         set { lock.withLock { storedBranches = newValue } }
+    }
+
+    /// What `branches(in:)` answers, apart from `branches`; `nil` when git cannot list them.
+    var branchList: [GitBranch]? {
+        get { lock.withLock { storedBranchList } }
+        set { lock.withLock { storedBranchList = newValue } }
     }
 
     /// What `addWorktree` fails with.
@@ -42,7 +49,7 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
         set { lock.withLock { storedStateGate = newValue } }
     }
 
-    /// The worktrees asked for, `<folder> <branch>`, in order.
+    /// The worktrees asked for, `<folder> new <branch> from <from or HEAD>` or `<folder> existing <branch>`, in order.
     var added: [String] { lock.withLock { storedAdded } }
     /// The folders whose state was asked for, in order.
     var asked: [String] { lock.withLock { storedAsked } }
@@ -61,11 +68,20 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
         branches.map { GitCheckout.freeName(for: suggested, branches: $0) }
     }
 
-    /// The worktree is where the real one is made; the branch is the repository's from then on.
-    func addWorktree(branch: String, in folder: URL) async -> Result<URL, GitError> {
-        lock.withLock { storedAdded.append("\(folder.path) \(branch)") }
+    func branches(in folder: URL) async -> [GitBranch]? { branchList }
+
+    /// An existing branch's worktree is the one `branchList` has. Another one is where the real one is made, and the
+    /// branch is the repository's from then on.
+    func addWorktree(_ worktree: ChatWorktree, in folder: URL) async -> Result<URL, GitError> {
+        let (branch, request) = switch worktree {
+        case let .new(branch, from): (branch, "new \(branch) from \(from ?? "HEAD")")
+        case let .existing(branch): (branch, "existing \(branch)")
+        }
+        lock.withLock { storedAdded.append("\(folder.path) \(request)") }
         await addGate?()
         if let failure { return .failure(failure) }
+        if case .existing = worktree, let found = branchList?.first(where: { $0.name == branch }),
+           let checkout = found.worktree, !found.isWorktreeMissing { return .success(checkout) }
         lock.withLock {
             if storedBranches?.contains(branch) == false { storedBranches?.append(branch) }
         }
