@@ -548,7 +548,10 @@ struct ControlRoomLimitCardTests {
             await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
             shown = try Self.lines(inTheCardOf: window)
             let words = Self.plain(shown.map(\.text).joined())
-            #expect(words.contains(Self.plain("could not be started on work")) && words.contains(Self.plain("claude --resume 3f1c9a52")), "\(shown.map(\.text))")
+            #expect(words.contains(Self.plain("could not be started on work")), "\(shown.map(\.text))")
+            // The command wraps before the chat's ID: each part is looked for in a line, as what the recognizer finds
+            // between the two is not the same on every day.
+            #expect(shown.contains { $0.shows("claude --resume") } && shown.contains { $0.shows("3f1c9a52-1b7e") }, "\(shown.map(\.text))")
             #expect(!shown.contains { $0.shows("Continue on work") || $0.shows("Wait for the reset") || $0.shows("CONTINUE THIS") }, "\(shown.map(\.text))")
             #expect(desk.copied.isEmpty)
             grid.dialogs.dimClicked()
