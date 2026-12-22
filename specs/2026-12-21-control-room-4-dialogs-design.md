@@ -85,7 +85,9 @@ folder being the branch with `/` as `-`; for a branch that exists and is checked
 name is checked with `git check-ref-format --branch`; a suggested one that exists gets a number, a typed one that
 exists is used and the card says so. A chat in such a worktree is listed under its repository. `.claude/worktrees/` is added once to the repository's
 `.git/info/exclude`, so it never shows as untracked and no file of the repository changes. A failure shows git's own
-message in the card, and no chat starts. If the chat then fails to start, the worktree stays and the card says where.
+message in the card, and no chat starts. A worktree never goes inside another one, where git
+would delete it with the outer one: from inside a worktree it goes under the main checkout, and a repository without
+one (bare) is refused with a sentence that says so. A failure removes only what it made, and names what it could not. If the chat then fails to start, the worktree stays and the card says where.
 
 ## 5. Limit reached (0F)
 
