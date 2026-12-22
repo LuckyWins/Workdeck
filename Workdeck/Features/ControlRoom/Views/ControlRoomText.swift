@@ -615,6 +615,16 @@ nonisolated enum ControlRoomText {
         }
     }
 
+    /// How old a past chat or a branch is, where there is room for it: "now", "40 min", "2 h", "yesterday", "Dec 9".
+    static func age(_ date: Date, now: Date, calendar: Calendar = .current, locale: Locale = .autoupdatingCurrent) -> String {
+        switch RelativeAge(date, now: now, calendar: calendar) {
+        case let .minutes(minutes): "\(minutes) min"
+        case let .hours(hours): "\(hours) h"
+        case .yesterday: "yesterday"
+        case .now, .earlier: relativeTime(date, now: now, calendar: calendar, locale: locale)
+        }
+    }
+
     private enum RelativeAge {
         case now, minutes(Int), hours(Int), yesterday, earlier
 
