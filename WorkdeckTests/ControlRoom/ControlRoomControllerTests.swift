@@ -2844,6 +2844,56 @@ struct ControlRoomControllerTests {
         controller.isOpen = false
     }
 
+    /// Claude Code sends no event as it stops at a limit: 30 s of silence say it, at the next look, and everything that
+    /// shows the chat reads it from its rows. Its next event brings it back.
+    @Test func aSilentChatAtItsLimitReadsAsStopped() async {
+        var other = session("other", last: 1000, status: .working)
+        other.instance = "work"
+        lists.claude = [
+            session("quiet", last: 3590, status: .working), other, session("asks", last: 1000, status: .waiting),
+            session("idle", last: 1000), session("outside", last: 1000, status: .working),
+        ]
+        for id in ["quiet", "other", "asks", "idle"] { tmux.names[id] = "s-\(id)" }
+        usage.windows = ["main": [used(.fiveHour, 100)]]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        func states(_ id: String) -> [ControlRoomChatState?] {
+            let composer = controller.composerChats.first { $0.sessionID == id }
+            return [
+                controller.live.first { $0.id == id }?.state, controller.tmuxChats["s-\(id)"]?.state,
+                composer.map { ControlRoomChatState($0.status, isStopped: $0.isStopped) },
+            ]
+        }
+        func all(_ state: ControlRoomChatState) -> [ControlRoomChatState?] { [state, state, state] }
+        #expect(controller.limit(of: "quiet")?.stoppedMidTask == true)
+        #expect(states("quiet") == all(.live(.working)), "10 s after its last event")
+        clock.now = clock.now.addingTimeInterval(19)
+        await controller.checkLimits()
+        #expect(states("quiet") == all(.live(.working)), "29 s: a call may still run")
+        clock.now = clock.now.addingTimeInterval(1)
+        await controller.checkLimits()
+        #expect(states("quiet") == all(.stopped))
+        #expect(states("other") == all(.live(.working)), "at no limit")
+        #expect(states("asks") == all(.live(.waiting)) && controller.limit(of: "asks") != nil, "it can be answered")
+        #expect(states("idle") == all(.live(.idle)) && controller.limit(of: "idle") != nil)
+        #expect(controller.live.first { $0.id == "outside" }?.state == .live(.working), "outside tmux no limit is known")
+
+        // Its next event, and then another 30 s.
+        lists.claude[0].lastEventAt = clock.now
+        controller.receive([event(.preToolUse, clock.now.timeIntervalSince(fixedNow), session: "quiet")], from: .claudeCode)
+        await controller.settle()
+        #expect(states("quiet") == all(.live(.working)))
+        clock.now = clock.now.addingTimeInterval(30)
+        await controller.checkLimits()
+        #expect(states("quiet") == all(.stopped))
+        // The limit is over: it reads as its events left it.
+        usage.windows = ["main": [used(.fiveHour, 3)]]
+        await controller.checkLimits()
+        #expect(states("quiet") == all(.live(.working)))
+        controller.isOpen = false
+    }
+
     @Test func aFullWindowPutsItsAccountsChatsAtTheLimit() async {
         var work = session("work", status: .working)
         work.instance = "work"

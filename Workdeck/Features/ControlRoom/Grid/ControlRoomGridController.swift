@@ -505,7 +505,7 @@ final class ControlRoomGridController {
                 screen = nil
             }
         }
-        switch ControlRoomPaneClose.decide(status: chat?.status, shared: shared, screen: screen) {
+        switch ControlRoomPaneClose.decide(state: chat?.state, shared: shared, screen: screen) {
         case .now:
             await end(session, in: slot, opening: opening)
         case let .ask(reason):
@@ -985,23 +985,21 @@ final class ControlRoomGridController {
             sessionID: sessionID, tmuxSession: chat.sessionName, slot: visibleSlot(of: chat.sessionName),
             account: chat.chat.account ?? ClaudeInstance.mainName,
             isMidTask: controlRoom.limit(of: sessionID)?.stoppedMidTask ?? (chat.status != .idle),
-            project: chat.chat.project, title: chat.title
+            project: chat.chat.project, title: chat.title, isWaiting: chat.status == .waiting
         )
     }
 
     /// What × would ask about the chat before its terminal ends, read now, as far as it is news on the limit card. A chat
-    /// at its limit waits there, so only one that went on since is working or waits for an answer. A screen that is no
-    /// prompt box is most often the limit's own menu: nothing is said of it.
+    /// at its limit stopped there, so only one that went on since is working; one that waits for an answer waits at its
+    /// limit too. A screen that is no prompt box is most often the limit's own menu: nothing is said of it.
     func caution(forMoving chat: ChatToMove) async -> ControlRoomPaneClose.Reason? {
         // What tmux listed last counts when it lists nothing now.
         let shared = await sharedByListingNow(chat.tmuxSession) ?? controlRoom.tmuxSessionIsShared(chat.tmuxSession)
         if shared == true { return .sharedTerminal }
-        if controlRoom.limit(of: chat.sessionID) == nil {
-            switch controlRoom.tmuxChats[chat.tmuxSession]?.status {
-            case .working, .compacting: return .working
-            case .waiting: return .waitingForYou
-            case .idle, nil: break
-            }
+        switch controlRoom.tmuxChats[chat.tmuxSession]?.status {
+        case .waiting: return .waitingForYou
+        case .working, .compacting: if controlRoom.limit(of: chat.sessionID) == nil { return .working }
+        case .idle, nil: break
         }
         guard shared != nil else { return .unreadable }
         return await controlRoom.writer.readComposer(sessionID: chat.sessionID) == .promptWithDraft ? .draft : nil

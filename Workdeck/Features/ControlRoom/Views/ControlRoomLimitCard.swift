@@ -115,7 +115,7 @@ struct ControlRoomLimitCard: View {
                 }
                 HStack(spacing: Metrics.buttonSpacing) {
                     ControlRoomCardButton(
-                        title: model.hasEnded || model.hasReset ? Words.limitClose : Words.limitWait, isEnabled: !model.isMoving, action: cancel
+                        title: model.hasEnded || model.ending != nil ? Words.limitClose : Words.limitWait, isEnabled: !model.isMoving, action: cancel
                     )
                     if !model.hasEnded {
                         ControlRoomCardButton(
@@ -187,9 +187,8 @@ struct ControlRoomLimitCard: View {
     /// "**Workdeck › Review screen** stopped mid-task. The limit resets at 21:40 (in 1 h 20 min)."
     private func message(now: Date) -> some View {
         let chat = Words.chat(project: model.chat.project, title: Words.chatName(model.chat.title))
-        let reset = model.hasReset ? Words.limitReset(now, now: now) : Words.limitReset(model.limit.resetsAt, now: now)
-        let rest = [Words.limitState(isMidTask: model.limit.stoppedMidTask), reset].compactMap(\.self).joined(separator: " ")
-        return Text("\(strong(chat)) \(Text(verbatim: rest))")
+        let rest = Words.limitMessage(model.limit, of: model.chat, ending: model.ending, now: now)
+        return Text("\(strong(chat))\(Text(verbatim: rest))")
             .font(.system(size: 13))
             .lineSpacing(ControlRoomCloseCardMetrics.lineSpacing(size: 13))
             .foregroundStyle(Color(nsColor: ControlRoomCloseCardMetrics.message))
@@ -222,7 +221,7 @@ struct ControlRoomLimitCard: View {
 
     /// The chat's own account resets with the limit the card is about, not with whichever of its windows is fuller.
     private func shown(_ choice: AccountChoice, isOwn: Bool) -> AccountChoice {
-        guard isOwn, !model.hasReset, let resetsAt = model.limit.resetsAt else { return choice }
+        guard isOwn, model.ending == nil, let resetsAt = model.limit.resetsAt else { return choice }
         var choice = choice
         choice.resetsAt = resetsAt
         return choice

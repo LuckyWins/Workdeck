@@ -1134,6 +1134,10 @@ struct ControlRoomGridControllerTests {
         #expect(controller.chatToMove("off")?.tmuxSession == "off" && controller.chatToMove("off")?.slot == nil)
         #expect(room.tmuxChats["x"] != nil && controller.chatToMove("x") == nil, "Codex")
         #expect(controller.chatToMove("out") == nil && controller.chatToMove("gone") == nil)
+        #expect(controller.chatToMove("a")?.isWaiting == false)
+        fixture.lists.claude[0].status = .waiting
+        await room.settle()
+        #expect(controller.chatToMove("a")?.isWaiting == true && controller.chatToMove("a")?.isMidTask == true)
         room.isOpen = false
     }
 
@@ -1156,6 +1160,20 @@ struct ControlRoomGridControllerTests {
         fixture.tmux.morePanes = ["split": 1]
         #expect(try await caution("split") == .sharedTerminal)
         #expect(fixture.tmux.endRequests.isEmpty && controller.closeConfirmation == nil)
+        room.isOpen = false
+    }
+
+    /// At its limit a chat may still wait for an answer: its question goes with the terminal, as × says. That it works is no
+    /// news there.
+    @Test func aQuestionIsSaidBeforeItsChatMoves() async throws {
+        fixture.usage.windows["main"] = [UsageWindow(kind: .fiveHour, usedPercent: 100, resetsAt: fixture.now.addingTimeInterval(4800))]
+        let (controller, room) = await make(chats: ["q": .waiting, "w": .working, "c": .compacting], terminal: FakeChatTerminal())
+        #expect(room.chatLimits.count == 3)
+        for (id, reason) in [("q", ControlRoomPaneClose.Reason.waitingForYou), ("w", nil), ("c", nil)] {
+            #expect(await controller.caution(forMoving: try #require(controller.chatToMove(id))) == reason, "\(id)")
+        }
+        fixture.tmux.morePanes = ["q": 1]
+        #expect(await controller.caution(forMoving: try #require(controller.chatToMove("q"))) == .sharedTerminal)
         room.isOpen = false
     }
 

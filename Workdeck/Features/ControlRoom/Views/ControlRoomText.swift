@@ -61,6 +61,7 @@ nonisolated enum ControlRoomText {
         case .draft: "Text you typed in it has not been sent."
         case .unreadable: "Workdeck could not read its screen."
         case .sharedTerminal: "Another program runs in its terminal too."
+        case .stoppedAtLimit: "The agent stopped at its plan limit."
         }
     }
     /// The whole message, the footnote included, as VoiceOver reads the card's.
@@ -212,9 +213,32 @@ nonisolated enum ControlRoomText {
         return "\(limit.account) reached its \(window)limit"
     }
 
-    /// After the chat's name under the title.
-    static func limitState(isMidTask: Bool) -> String {
-        isMidTask ? "stopped mid-task." : "is at its limit."
+    /// How a chat's limit ended while its card is open.
+    enum LimitEnding: Equatable, Sendable {
+        /// Its reset passed.
+        case reset
+        /// Before that: the account works past it, or was not at it.
+        case lifted
+    }
+
+    /// After the chat's name under the title: what it does at its limit, and when that resets or how it ended. Once it is
+    /// over an idle chat is at nothing any more.
+    static func limitMessage(
+        _ limit: ChatLimit, of chat: ChatToMove, ending: LimitEnding?, now: Date, calendar: Calendar = .current
+    ) -> String {
+        let state: String? = if chat.isWaiting {
+            "waits for your answer."
+        } else if chat.isMidTask {
+            "stopped mid-task."
+        } else {
+            ending == nil ? "is at its limit." : nil
+        }
+        let reset = switch ending {
+        case nil: limitReset(limit.resetsAt, now: now, calendar: calendar)
+        case .reset?: "The limit has reset."
+        case .lifted?: "\(limit.account) can work again."
+        }
+        return " " + [state ?? "·", reset].compactMap(\.self).joined(separator: " ")
     }
 
     /// "The limit resets at 21:40 (in 1 h 20 min)."; `nil` when that is not known.
@@ -267,16 +291,18 @@ nonisolated enum ControlRoomText {
         )
     }
 
-    /// What ends or is lost with the chat's terminal beside it, as × says it.
+    /// What ends or is lost with the chat's terminal beside it, as × says it, but naming the chat: over the buttons "it"
+    /// would be the account of the checkbox above.
     static func limitCaution(_ reason: ControlRoomPaneClose.Reason) -> String {
-        let end = switch reason {
-        case .working: "Continuing stops it."
-        case .waitingForYou: "Continuing drops the question."
-        case .draft: "Continuing loses it."
-        case .unreadable: "Text typed in it is lost."
-        case .sharedTerminal: "Continuing ends that too."
+        switch reason {
+        case .working: paneCloseLead(reason) + " Continuing stops it."
+        case .waitingForYou: paneCloseLead(reason) + " Continuing drops the question."
+        case .draft: "Text you typed in the chat's box has not been sent. Continuing loses it."
+        case .unreadable: "Workdeck could not read the chat's screen. Text typed in it is lost."
+        case .sharedTerminal: "Another program runs in the chat's terminal too. Continuing ends that too."
+        // What the card is about: its title says it.
+        case .stoppedAtLimit: paneCloseLead(reason)
         }
-        return paneCloseLead(reason) + " " + end
     }
 
     static func limitDefault(project: String, account: String) -> String {
@@ -613,8 +639,8 @@ nonisolated enum ControlRoomText {
 
     /// A chat's subtitle: "api-server · Claude Code · work · waiting for you"; the account only when it is not the main
     /// one, "ended" once the chat ended.
-    static func chatSubtitle(_ chat: FeedChat, status: SessionStatus?) -> String {
-        [chat.project, chat.agent.name, chat.account, status.map(SessionsText.statusText) ?? ended.lowercased()]
+    static func chatSubtitle(_ chat: FeedChat, state: ControlRoomChatState) -> String {
+        [chat.project, chat.agent.name, chat.account, state.word]
             .compactMap(\.self)
             .joined(separator: " · ")
     }
@@ -736,6 +762,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     let isWaiting: Bool
     /// The line in orange.
     let isOrange: Bool
+    /// The plan limit it is at, also while the line says what it asks; the rail, which has no line, reads it.
+    let limit: String?
     /// The title in gray: the chat is idle, as artboard 0 draws a chat that neither works nor waits. Any other live
     /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
     let isQuiet: Bool
@@ -748,6 +776,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         isWaiting = chat.status == .waiting
         isQuiet = chat.status == .idle
         isOrange = isWaiting || limitLine != nil
+        limit = limitLine
         if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
         } else if let limitLine {
@@ -755,7 +784,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         } else if let preview, !preview.isEmpty {
             line = preview
         } else {
-            line = chat.status.map(SessionsText.statusText) ?? ControlRoomText.ended
+            line = chat.status == nil ? ControlRoomText.ended : chat.state.word
         }
         help = [title, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
     }

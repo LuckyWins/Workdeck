@@ -423,7 +423,7 @@ struct ControlRoomFeedView: View {
         let rows = ControlRoomFeedRow.rows(controller.items, everyone: showsChat, hasWords: { controller.words(for: $0) != nil },
                                          isNotYours: controller.isNotYours, hidden: hidden)
         let working = ControlRoomWorking.shown(filter: controller.filter, live: controller.live)
-        let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter { $0.status == .working }.map(\.id)))
+        let running = ControlRoomFeedRow.runningSteps(rows, working: Set(controller.live.filter(\.state.isWorking).map(\.id)))
         let arrivals = arrivals
         // A chat's own "You" that took its sent bubble's place (C31) is the same message: it shows there, not rising in.
         for key in hidden.replacing {
@@ -668,7 +668,7 @@ struct ControlRoomFeedHeader: View {
         let chat = row?.chat ?? controller.items.lazy.compactMap(\.chat).first { $0.sessionID == id }
         if let chat {
             ControlRoomTile(kind: .repository(chat.project))
-            titles(row.map(ControlRoomText.rowTitle) ?? chat.project, subtitle: ControlRoomText.chatSubtitle(chat, status: row?.status))
+            titles(row.map(ControlRoomText.rowTitle) ?? chat.project, subtitle: ControlRoomText.chatSubtitle(chat, state: row?.state ?? .ended))
             Spacer(minLength: 0)
             ForEach(Self.actions(filter: controller.filter, isLive: row?.status != nil), id: \.self) { action in
                 switch action {

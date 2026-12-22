@@ -13,8 +13,8 @@ extension SessionStatus {
 /// ring of a chat at work has an arc running around it, a waiting chat's breathes (`ControlRoomRing`, spec §12.8).
 struct ControlRoomAvatar: View {
     let agent: AgentKind
-    /// `nil` once the chat ended: no ring.
-    let status: SessionStatus?
+    /// Once the chat ended there is no ring.
+    let state: ControlRoomChatState
     var size: CGFloat = 26
 
     /// Room for the ring around the circle, on every side.
@@ -29,12 +29,12 @@ struct ControlRoomAvatar: View {
         .frame(width: size, height: size)
         .padding(Self.ringInset)
         .overlay {
-            if let status {
+            if let status = state.ring {
                 ControlRoomRing(status: status, lineWidth: max(1.5, size / 13))
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(status.map { "\(agent.name), \(SessionsText.statusText($0))" } ?? agent.name)
+        .accessibilityLabel(state == .ended ? agent.name : "\(agent.name), \(state.word)")
     }
 }
 

@@ -327,7 +327,7 @@ final class ControlRoomController {
             guard let status = row.status else { return nil }
             return ComposerChat(
                 sessionID: row.id, project: row.chat.project, name: ControlRoomText.chatName(row.title),
-                status: status, isInTmux: inTmux.contains(row.id), lastActivity: row.lastActivity
+                status: status, isInTmux: inTmux.contains(row.id), lastActivity: row.lastActivity, isStopped: row.isStopped
             )
         }
     }
@@ -696,13 +696,13 @@ final class ControlRoomController {
     /// The usage is looked at again this often while the window is open, since a window fills and resets with no event of
     /// a chat, and so are the screens that may show a reached limit: a chat's own at most once in that time.
     nonisolated static let limitCheckInterval: Duration = .seconds(30)
-    /// A working chat silent this long may be waiting at its limit.
-    static let limitSilence: TimeInterval = 30
 
     /// The live Claude Code chats in Workdeck's tmux that are at their limit, by session ID.
     private(set) var chatLimits: [String: ChatLimit] = [:]
     /// Since when, as far as is known: the mark, or the usage that showed the window full.
     @ObservationIgnored private var chatLimitsSince: [String: Date] = [:]
+    /// The chats their limit stopped, by session ID (`ControlRoomChatState.stops`): their rows say so.
+    @ObservationIgnored private var stoppedChats: Set<String> = []
 
     /// The plan limit a chat is at; `nil` when it is at none, for a Codex chat or one outside Workdeck's tmux, and while
     /// the window is closed.
@@ -713,7 +713,7 @@ final class ControlRoomController {
     /// Looks at the accounts' usage again, then at the screen of each chat that may wait at its limit, one after another.
     func checkLimits() async {
         guard isOpen else { return }
-        rebuildChatLimits()
+        lookAtLimits()
         let showing = showing
         for session in currentSessionList where mayWaitAtLimit(session.id) {
             // A prompt that comes while the screen is read is after the mark, and ends it.
@@ -722,23 +722,52 @@ final class ControlRoomController {
             guard self.showing == showing else { return }
             if isShown {
                 limitMarks[session.id] = LimitMark(at: at, sign: .screen)
-                rebuildChatLimits()
+                lookAtLimits()
             }
+        }
+    }
+
+    /// Between two refreshes: a chat's limit comes and goes, and stops the chat, with no event of it.
+    private func lookAtLimits() {
+        rebuildChatLimits(in: tmuxChats)
+        let (tmuxRows, liveRows) = (marked(tmuxChats), marked(live))
+        if tmuxRows != tmuxChats {
+            tmuxChats = tmuxRows
+        }
+        if liveRows != live {
+            live = liveRows
+        }
+    }
+
+    private func marked(_ rows: [ControlRoomChat]) -> [ControlRoomChat] {
+        rows.map { row in
+            var row = row
+            row.isStopped = stoppedChats.contains(row.id)
+            return row
+        }
+    }
+
+    private func marked(_ rows: [String: ControlRoomTmuxChat]) -> [String: ControlRoomTmuxChat] {
+        rows.mapValues { row in
+            var row = row
+            row.isStopped = stoppedChats.contains(row.chat.sessionID)
+            return row
         }
     }
 
     /// Whether a chat's screen is worth reading for the line of a reached limit: nothing else said so yet, it reads as
     /// working but has been silent, and its account is nearly out. Asked right before each, as the ones before took time.
     private func mayWaitAtLimit(_ sessionID: String) -> Bool {
-        guard let session = tmuxClaudeSessions.first(where: { $0.id == sessionID }), session.status == .working,
+        guard let session = claudeSessions(in: tmuxChats).first(where: { $0.id == sessionID }), session.status == .working,
               limitMarks[sessionID]?.hasEnded != false else { return false }
         let now = clock()
-        return now.timeIntervalSince(session.lastEventAt) >= Self.limitSilence && ChatLimit.isNear(usage(session.instance), now: now)
+        return now.timeIntervalSince(session.lastEventAt) >= ControlRoomChatState.silence && ChatLimit.isNear(usage(session.instance), now: now)
     }
 
-    /// Works out each chat's limit from its account's usage and its mark. A mark goes once the chat moved or left, and one
-    /// that ended is kept until then, so that later usage does not bring it back.
-    private func rebuildChatLimits() {
+    /// Works out the limit of each chat in `rows` from its account's usage and its mark, and whether it stopped the chat.
+    /// A mark goes once the chat moved or left, and one that ended is kept until then, so that later usage does not bring
+    /// it back.
+    private func rebuildChatLimits(in rows: [String: ControlRoomTmuxChat]) {
         let now = clock()
         // Any chat tells that its account works on, also one outside Workdeck's tmux.
         for (instance, sessions) in Dictionary(grouping: currentSessionList.filter { $0.agent == .claudeCode }, by: \.instance) {
@@ -748,7 +777,8 @@ final class ControlRoomController {
         var marks: [String: LimitMark] = [:]
         var atLimit: [String: ChatLimit] = [:]
         var since: [String: Date] = [:]
-        for session in tmuxClaudeSessions {
+        var stopped: Set<String> = []
+        for session in claudeSessions(in: rows) {
             var mark = limitMarks[session.id].flatMap { session.hasMoved(since: $0.at) ? nil : $0 }
             if let failed = session.rateLimitedAt, failed > mark?.at ?? .distantPast {
                 mark = LimitMark(at: failed, sign: .failure)
@@ -758,8 +788,12 @@ final class ControlRoomController {
             let full = fullWindows[session.instance]
             atLimit[session.id] = ChatLimit.of(session, full: full?.stopping, mark: mark)
             since[session.id] = atLimit[session.id].map { _ in mark?.at ?? full?.stoppingSince ?? now }
+            if ControlRoomChatState.stops(session, at: atLimit[session.id], now: now) {
+                stopped.insert(session.id)
+            }
         }
         limitMarks = marks
+        stoppedChats = stopped
         let feedChanged = filter.chat.map { atLimit[$0] != chatLimits[$0] || since[$0] != chatLimitsSince[$0] } ?? false
         chatLimitsSince = since
         if atLimit != chatLimits {
@@ -774,8 +808,8 @@ final class ControlRoomController {
     }
 
     /// The Claude Code chats Workdeck's tmux sessions show now, blank ones included.
-    private var tmuxClaudeSessions: [ClaudeSession] {
-        let shown = Set(tmuxChats.values.map(\.chat.sessionID))
+    private func claudeSessions(in rows: [String: ControlRoomTmuxChat]) -> [ClaudeSession] {
+        let shown = Set(rows.values.map(\.chat.sessionID))
         return currentSessionList.filter { $0.agent == .claudeCode && shown.contains($0.id) }
     }
 
@@ -896,6 +930,7 @@ final class ControlRoomController {
         limitMarks = [:]
         chatLimits = [:]
         chatLimitsSince = [:]
+        stoppedChats = []
         pendingTaps = nil
         isLoading = false
         held = HeldEvents()
@@ -1291,11 +1326,12 @@ final class ControlRoomController {
         let tmuxRows = ControlRoomTmuxChat.bySession(currentSessionList, titles: titles) { [tmux] in
             tmux.sessionName(for: $0)
         }
-        if tmuxRows != tmuxChats {
-            tmuxChats = tmuxRows
+        rebuildChatLimits(in: tmuxRows)
+        let (markedTmuxRows, markedLiveRows) = (marked(tmuxRows), marked(liveRows))
+        if markedTmuxRows != tmuxChats {
+            tmuxChats = markedTmuxRows
             onTmuxChatsChange?()
         }
-        rebuildChatLimits()
         let endedRows = ControlRoomChat.ended(
             held.summaries,
             live: liveIDs,
@@ -1304,8 +1340,8 @@ final class ControlRoomController {
             previews: previews,
             since: clock().addingTimeInterval(-FeedBuilder.history)
         )
-        if liveRows != live {
-            live = liveRows
+        if markedLiveRows != live {
+            live = markedLiveRows
         }
         if endedRows != ended {
             ended = endedRows

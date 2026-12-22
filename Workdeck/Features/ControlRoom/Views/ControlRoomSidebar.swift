@@ -475,17 +475,17 @@ struct ControlRoomChatRow: View {
     var body: some View {
         let isEnded = chat.status == nil
         if isRail {
-            ControlRoomAvatar(agent: chat.chat.agent, status: chat.status, size: Self.avatarSize)
+            ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .leading) { stripe }
                 .opacity(isEnded ? 0.55 : 1)
-                .help(text.title)
+                .help(Self.railHelp(text))
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Self.railLabel(title: text.title, agent: chat.chat.agent, status: chat.status))
+                .accessibilityLabel(Self.railLabel(text, agent: chat.chat.agent, state: chat.state))
         } else {
             HStack(spacing: 8) {
-                ControlRoomAvatar(agent: chat.chat.agent, status: chat.status, size: Self.avatarSize)
+                ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(verbatim: text.title)
@@ -548,9 +548,16 @@ struct ControlRoomChatRow: View {
         return event.clickCount <= 1
     }
 
-    /// A rail row has its avatar only; its label keeps what the full row shows: "Fix the limiter, Claude Code, working".
-    static func railLabel(title: String, agent: AgentKind, status: SessionStatus?) -> String {
-        "\(title), \(agent.name), \(status.map(SessionsText.statusText) ?? ControlRoomText.ended.lowercased())"
+    /// A rail row has its avatar only; its label keeps what the full row shows: "Fix the limiter, Claude Code, idle,
+    /// limit · resets 17:40". A chat its limit stopped has no other state.
+    static func railLabel(_ text: ControlRoomRowText, agent: AgentKind, state: ControlRoomChatState) -> String {
+        let states = state == .stopped ? [text.limit ?? state.word] : [state.word, text.limit].compactMap(\.self)
+        return ([text.title, agent.name] + states).joined(separator: ", ")
+    }
+
+    /// "Fix the limiter · limit · resets 17:40"
+    static func railHelp(_ text: ControlRoomRowText) -> String {
+        [text.title, text.limit].compactMap(\.self).joined(separator: " · ")
     }
 }
 

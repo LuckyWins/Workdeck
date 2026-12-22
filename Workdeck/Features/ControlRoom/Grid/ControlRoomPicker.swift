@@ -15,7 +15,7 @@ nonisolated enum ControlRoomPickerSection: CaseIterable, Sendable {
 
 /// What a picker row says about its chat.
 nonisolated enum ControlRoomPickerState: Equatable, Sendable {
-    case asksQuestion(since: Date), needsYou(since: Date), working, finished, idle(since: Date)
+    case asksQuestion(since: Date), needsYou(since: Date), working, stopped, finished, idle(since: Date)
 
     /// How long an idle chat still counts as finished.
     static let finishedWindow: TimeInterval = 10 * 60
@@ -28,6 +28,8 @@ nonisolated enum ControlRoomPickerState: Equatable, Sendable {
             "needs you · \(ControlRoomText.relativeTime(since, now: now, calendar: calendar))"
         case .working:
             "working"
+        case .stopped:
+            ControlRoomText.limitMark
         case .finished:
             "✓ finished"
         case .idle(let since):
@@ -37,7 +39,7 @@ nonisolated enum ControlRoomPickerState: Equatable, Sendable {
 
     var isOrange: Bool {
         switch self {
-        case .asksQuestion, .needsYou: true
+        case .asksQuestion, .needsYou, .stopped: true
         case .working, .finished, .idle: false
         }
     }
@@ -102,13 +104,15 @@ nonisolated enum ControlRoomPicker {
     }
 
     private static func state(of chat: ControlRoomTmuxChat, call: (String) -> PendingCall?, now: Date) -> ControlRoomPickerState {
-        switch chat.status {
-        case .waiting:
+        switch chat.state {
+        case .live(.waiting):
             if case .questions = call(chat.chat.sessionID) { return .asksQuestion(since: chat.since) }
             return .needsYou(since: chat.since)
-        case .working, .compacting:
+        case .live(.working), .live(.compacting):
             return .working
-        case .idle:
+        case .stopped:
+            return .stopped
+        case .live(.idle), .ended:
             if now.timeIntervalSince(chat.lastActivity) <= ControlRoomPickerState.finishedWindow { return .finished }
             return .idle(since: chat.lastActivity)
         }

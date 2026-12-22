@@ -256,9 +256,9 @@ nonisolated enum ControlRoomWorking: Equatable, Sendable {
     static func shown(filter: FeedFilter, live: [ControlRoomChat]) -> ControlRoomWorking? {
         guard !filter.needsYouOnly else { return nil }
         if let id = filter.chat {
-            return live.contains { $0.id == id && $0.status == .working } ? .dots : nil
+            return live.contains { $0.id == id && $0.state.isWorking } ? .dots : nil
         }
-        return ControlRoomWorkingLine(live.filter { $0.status == .working }).map(ControlRoomWorking.line)
+        return ControlRoomWorkingLine(live.filter(\.state.isWorking)).map(ControlRoomWorking.line)
     }
 }
 

@@ -15,10 +15,12 @@ nonisolated struct ChatToMove: Equatable, Sendable, CustomStringConvertible, Cus
     var isMidTask: Bool
     var project: String
     var title: String?
+    /// It waits for an answer, which its terminal takes along.
+    var isWaiting = false
 
     var description: String { "ChatToMove(\(sessionID))" }
     var customMirror: Mirror {
-        Mirror(self, children: ["sessionID": sessionID, "slot": slot as Any, "account": account, "isMidTask": isMidTask],
+        Mirror(self, children: ["sessionID": sessionID, "slot": slot as Any, "account": account, "isMidTask": isMidTask, "isWaiting": isWaiting],
                displayStyle: .struct)
     }
 }

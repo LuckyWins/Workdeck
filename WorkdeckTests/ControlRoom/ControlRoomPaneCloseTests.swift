@@ -5,35 +5,35 @@ struct ControlRoomPaneCloseTests {
     private typealias Screens = ChatScreenFixtures
 
     @Test func aWorkingOrWaitingChatAsks() {
-        #expect(ControlRoomPaneClose.decide(status: .working, shared: false, screen: .promptEmpty) == .ask(.working))
-        #expect(ControlRoomPaneClose.decide(status: .compacting, shared: false, screen: .promptEmpty) == .ask(.working))
-        #expect(ControlRoomPaneClose.decide(status: .waiting, shared: false, screen: .promptEmpty) == .ask(.waitingForYou))
+        #expect(ControlRoomPaneClose.decide(state: .live(.working), shared: false, screen: .promptEmpty) == .ask(.working))
+        #expect(ControlRoomPaneClose.decide(state: .live(.compacting), shared: false, screen: .promptEmpty) == .ask(.working))
+        #expect(ControlRoomPaneClose.decide(state: .live(.waiting), shared: false, screen: .promptEmpty) == .ask(.waitingForYou))
     }
 
     @Test func anIdleChatClosesOnlyWithAnEmptyBox() {
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: false, screen: .promptEmpty) == .now)
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: false, screen: .promptWithDraft) == .ask(.draft))
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: false, screen: .unknown) == .ask(.unreadable))
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: false, screen: nil) == .ask(.unreadable))
-        #expect(ControlRoomPaneClose.decide(status: nil, shared: false, screen: .promptEmpty) == .ask(.unreadable))
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: false, screen: .promptEmpty) == .now)
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: false, screen: .promptWithDraft) == .ask(.draft))
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: false, screen: .unknown) == .ask(.unreadable))
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: false, screen: nil) == .ask(.unreadable))
+        #expect(ControlRoomPaneClose.decide(state: nil, shared: false, screen: .promptEmpty) == .ask(.unreadable))
         let menu = ChatScreen.recognize(Screens.bash, agent: .claudeCode)
         let question = ChatScreen.recognize(Screens.lunch, agent: .claudeCode)
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: false, screen: question) == .ask(.unreadable))
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: false, screen: menu) == .ask(.unreadable))
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: false, screen: question) == .ask(.unreadable))
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: false, screen: menu) == .ask(.unreadable))
     }
 
     /// Ending the session ends every pane and chat in it: another one there always asks, whatever the chat does.
     @Test func aSharedTerminalAlwaysAsks() {
-        for status: SessionStatus? in [.idle, .working, .compacting, .waiting, nil] {
-            #expect(ControlRoomPaneClose.decide(status: status, shared: true, screen: .promptEmpty) == .ask(.sharedTerminal))
+        for state: ControlRoomChatState? in [.live(.idle), .live(.working), .live(.compacting), .live(.waiting), .stopped, nil] {
+            #expect(ControlRoomPaneClose.decide(state: state, shared: true, screen: .promptEmpty) == .ask(.sharedTerminal))
         }
     }
 
     /// When tmux's listing cannot tell whether the session holds more than the chat, an idle chat asks too.
     @Test func aTerminalNotKnownToBeTheChatsAloneAsks() {
-        #expect(ControlRoomPaneClose.decide(status: .idle, shared: nil, screen: .promptEmpty) == .ask(.unreadable))
-        #expect(ControlRoomPaneClose.decide(status: .working, shared: nil, screen: .promptEmpty) == .ask(.working))
-        #expect(ControlRoomPaneClose.decide(status: .waiting, shared: nil, screen: .promptEmpty) == .ask(.waitingForYou))
+        #expect(ControlRoomPaneClose.decide(state: .live(.idle), shared: nil, screen: .promptEmpty) == .ask(.unreadable))
+        #expect(ControlRoomPaneClose.decide(state: .live(.working), shared: nil, screen: .promptEmpty) == .ask(.working))
+        #expect(ControlRoomPaneClose.decide(state: .live(.waiting), shared: nil, screen: .promptEmpty) == .ask(.waitingForYou))
     }
 
     @Test func theAlertsWords() {
@@ -55,7 +55,7 @@ struct ControlRoomPaneCloseTests {
     @Test func theCardsWords() {
         #expect(ControlRoomText.paneCloseCardMessage(.working) == "The agent is working. Ending it stops the agent and closes its terminal.")
         #expect(ControlRoomText.paneCloseFootnote == "You can continue the chat later from Chats.")
-        for reason: ControlRoomPaneClose.Reason in [.working, .waitingForYou, .draft, .unreadable, .sharedTerminal] {
+        for reason: ControlRoomPaneClose.Reason in [.working, .waitingForYou, .draft, .unreadable, .sharedTerminal, .stoppedAtLimit] {
             #expect(ControlRoomText.paneCloseMessage(reason) == ControlRoomText.paneCloseCardMessage(reason) + " " + ControlRoomText.paneCloseFootnote)
         }
     }

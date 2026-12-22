@@ -16,6 +16,7 @@ final class LimitSwitchModelTests {
     /// Holds the reading of the terminal until the test lets it go on.
     private var cautionGate: (() async -> Void)?
     private var cautionReads = 0
+    private var now = fixedNow
     /// The Default Accounts set, with how many moves there were then.
     private var defaults: [String] = []
 
@@ -40,7 +41,7 @@ final class LimitSwitchModelTests {
             chat: { [unowned self] in chat },
             limit: { [unowned self] in limit },
             accounts: { [unowned self] in accounts },
-            now: { fixedNow },
+            now: { [unowned self] in now },
             pane: { [unowned self] in pane },
             caution: { [unowned self] _ in
                 cautionReads += 1
@@ -109,27 +110,73 @@ final class LimitSwitchModelTests {
         #expect(model.picked == nil && !model.canContinue)
     }
 
-    /// Its reset passed, or nothing says any more that the chat is at one; a chat that is gone says nothing of its limit.
-    /// While the chat moves the card stays as it was.
-    @Test func theLimitEndsUnderTheCard() async {
+    /// It has reset only once its time passed, whether or not the next look came, or the account's usage shows the period
+    /// after it. The chat can go on elsewhere all the same.
+    @Test func aLimitResetsAtItsTime() async {
         let model = await model()
-        #expect(!model.hasReset)
-        limit?.resetsAt = fixedNow
-        #expect(model.hasReset)
+        #expect(model.ending == nil)
+        now = fixedNow.addingTimeInterval(4799)
+        #expect(model.ending == nil)
+        now = fixedNow.addingTimeInterval(4800)
+        #expect(model.ending == .reset)
         limit = nil
-        #expect(model.hasReset && model.limit.account == "main" && model.canContinue)
+        #expect(model.ending == .reset && model.limit.account == "main" && model.canContinue)
+
+        // Earlier than was said: the next period runs. Sources differ by minutes about one and the same.
+        (now, limit) = (fixedNow, ChatLimit(account: "main", window: .fiveHour, resetsAt: fixedNow.addingTimeInterval(4800), stoppedMidTask: true))
+        accounts[0].windows = [UsageWindow(kind: .fiveHour, usedPercent: 100, resetsAt: fixedNow.addingTimeInterval(4800 + 299))]
+        #expect(model.ending == nil)
+        accounts[0].windows = [UsageWindow(kind: .fiveHour, usedPercent: 2, resetsAt: fixedNow.addingTimeInterval(5 * 3600))]
+        #expect(model.ending == .reset)
+        limit = nil
+        #expect(model.ending == .reset && model.canContinue)
+        // Another window's, and another account's, say nothing of it.
+        accounts[0].windows = [UsageWindow(kind: .sevenDay, usedPercent: 2, resetsAt: fixedNow.addingTimeInterval(90_000))]
+        #expect(model.ending == .lifted)
+    }
+
+    /// Nothing says any more that the chat is at one, and its time has not come: another chat of the account works on past
+    /// the full window, or what the chat said is over. It has not reset.
+    @Test func aLimitIsLiftedBeforeItsTime() async {
+        let model = await model()
+        limit = nil
+        #expect(model.ending == .lifted && model.limit.account == "main" && model.canContinue)
         let chat = chat
         self.chat = nil
-        #expect(!model.hasReset)
+        #expect(model.ending == nil, "a chat that is gone says nothing of its limit")
         self.chat = chat
-        let gate = TestGate()
-        switcher.gate = { await gate.wait() }
-        let move = Task { await model.continue() }
-        await yields { model.isMoving && self.switcher.moves.count == 1 }
-        self.chat = nil
-        #expect(model.hasReset)
-        gate.open()
-        #expect(await move.value && model.hasReset)
+        limit = ChatLimit(account: "main", window: .sevenDay, resetsAt: fixedNow.addingTimeInterval(90_000), stoppedMidTask: true)
+        #expect(model.ending == nil && model.limit.window == .sevenDay)
+        // The last one known counts, not the one the card opened with.
+        now = fixedNow.addingTimeInterval(5000)
+        limit = nil
+        #expect(model.ending == .lifted && model.limit.window == .sevenDay)
+
+        // Nothing known of when it resets.
+        limit = ChatLimit(account: "main", window: nil, resetsAt: nil, stoppedMidTask: true)
+        #expect(model.ending == nil && model.limit.window == nil)
+        limit = nil
+        #expect(model.ending == .lifted)
+    }
+
+    /// While the chat moves the card stays as it was.
+    @Test func theEndingStaysWhileTheChatMoves() async {
+        for ending in [ControlRoomText.LimitEnding.reset, .lifted] {
+            (now, limit) = (fixedNow, ChatLimit(account: "main", window: .fiveHour, resetsAt: fixedNow.addingTimeInterval(4800), stoppedMidTask: true))
+            let model = await model()
+            limit = nil
+            if ending == .reset { now = fixedNow.addingTimeInterval(4800) }
+            let gate = TestGate()
+            switcher.gate = { await gate.wait() }
+            let (before, chat) = (switcher.moves.count, chat)
+            let move = Task { await model.continue() }
+            #expect(await yields { model.isMoving && self.switcher.moves.count == before + 1 })
+            self.chat = nil
+            #expect(model.ending == ending)
+            gate.open()
+            #expect(await move.value && model.ending == ending)
+            self.chat = chat
+        }
     }
 
     /// The pick stays while the usage moves; one that fills or is turned off meanwhile gives way to the best left.

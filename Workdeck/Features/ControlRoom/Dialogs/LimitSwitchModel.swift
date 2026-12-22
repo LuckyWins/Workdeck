@@ -29,11 +29,26 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
 
     /// As it is now, until it moves; then as it was.
     var chat: ChatToMove { (isSettled ? nil : sources.chat()) ?? lastChat }
-    /// The limit it reached, as it was last known.
-    var limit: ChatLimit { (isSettled ? nil : sources.limit()) ?? lastLimit }
-    /// The limit ended while the card is open: its reset passed, or nothing says any more that the chat is at one.
-    var hasReset: Bool {
-        (isSettled ? lastHasReset : sources.limit() == nil && sources.chat() != nil) || limit.resetsAt.map { $0 <= now } ?? false
+    /// The limit it reached, as it was last known: another window may hold it since the card opened.
+    var limit: ChatLimit {
+        if !isSettled, let limit = sources.limit() { lastLimit = limit }
+        return lastLimit
+    }
+    /// How the limit ended while the card is open; `nil` while the chat is at it. That nothing says any more that it is at
+    /// one is no reset: another chat of the account may work on past the full window.
+    var ending: ControlRoomText.LimitEnding? {
+        if isSettled, let lastEnding { return lastEnding }
+        if hasReset { return .reset }
+        return !isSettled && sources.limit() == nil && sources.chat() != nil ? .lifted : nil
+    }
+    /// Its time passed, or the account's usage shows the period after it.
+    private var hasReset: Bool {
+        let limit = limit
+        guard let resetsAt = limit.resetsAt else { return false }
+        // Sources differ by minutes about when one period ends.
+        let next = resetsAt.addingTimeInterval(UsageSnapshot.samePeriodTolerance)
+        let windows = sources.accounts().first { $0.name == limit.account }?.windows ?? []
+        return resetsAt <= now || windows.contains { $0.kind == limit.window && $0.resetsAt > next }
     }
     /// Where it goes on: in its own pane, else the one Open would take, with the chat that gives way; `nil`: in Terminal.
     var pane: NewChatPane? { isSettled ? lastPane : currentPane }
@@ -41,8 +56,9 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
     var now: Date { sources.now() }
 
     private var lastChat: ChatToMove
-    private var lastLimit: ChatLimit
-    private var lastHasReset = false
+    /// Kept as it is read, and drawn as the sources change: nothing to redraw for.
+    @ObservationIgnored private var lastLimit: ChatLimit
+    private var lastEnding: ControlRoomText.LimitEnding?
     private var lastPane: NewChatPane?
     /// The move began, and did not leave the chat as it was: what the card shows is what it was about.
     private var isSettled: Bool { isMoving || hasMoved || hasEnded }
@@ -149,7 +165,7 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
             return false
         }
         // As the card shows it now, whatever comes while the chat moves.
-        (lastChat, lastLimit, lastHasReset, lastPane) = (chat, limit, hasReset, currentPane)
+        (lastChat, lastLimit, lastEnding, lastPane) = (chat, limit, ending, currentPane)
         pickedAccount = target
         error = nil
         isMoving = true

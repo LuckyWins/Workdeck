@@ -312,10 +312,10 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.everyoneSummary(live: 1, waiting: 0) == "1 chat")
         #expect(ControlRoomText.everyoneSummary(live: 0, waiting: 0) == nil)
         let migrate = FeedChat(sessionID: "migrate", agent: .claudeCode, project: "api-server", account: "work")
-        #expect(ControlRoomText.chatSubtitle(migrate, status: .waiting) == "api-server · Claude Code · work · waiting for you")
-        #expect(ControlRoomText.chatSubtitle(migrate, status: nil) == "api-server · Claude Code · work · ended")
+        #expect(ControlRoomText.chatSubtitle(migrate, state: .live(.waiting)) == "api-server · Claude Code · work · waiting for you")
+        #expect(ControlRoomText.chatSubtitle(migrate, state: .ended) == "api-server · Claude Code · work · ended")
         let codex = FeedChat(sessionID: "cx1", agent: .codex, project: "Workdeck", account: nil)
-        #expect(ControlRoomText.chatSubtitle(codex, status: .idle) == "Workdeck · Codex · idle")
+        #expect(ControlRoomText.chatSubtitle(codex, state: .live(.idle)) == "Workdeck · Codex · idle")
         // The repository's tile shows its initial.
         #expect(ControlRoomText.initial("api-server") == "A")
         #expect(ControlRoomText.initial("Workdeck") == "W")
@@ -1156,8 +1156,11 @@ struct ControlRoomViewsTests {
         #expect(ControlRoomText.rowTitle(row(title: "  ")) == "api-server")
         #expect(ControlRoomText.rowTitle(row(title: "Add last_seen and migrate")) == "Add last_seen and migrate")
         // The rail shows the avatar only; its label keeps the title and the state.
-        #expect(ControlRoomChatRow.railLabel(title: "api-server", agent: .codex, status: .waiting) == "api-server, Codex, waiting for you")
-        #expect(ControlRoomChatRow.railLabel(title: "Fix the limiter", agent: .claudeCode, status: nil) == "Fix the limiter, Claude Code, ended")
+        func label(_ title: String?, _ agent: AgentKind, _ state: ControlRoomChatState) -> String {
+            ControlRoomChatRow.railLabel(ControlRoomRowText(row(title: title), waitingLine: nil, preview: nil), agent: agent, state: state)
+        }
+        #expect(label(nil, .codex, .live(.waiting)) == "api-server, Codex, waiting for you")
+        #expect(label("Fix the limiter", .claudeCode, .ended) == "Fix the limiter, Claude Code, ended")
     }
 
     @Test func dayHeadersNameTodayYesterdayThenTheDate() {
@@ -2129,10 +2132,10 @@ private struct ControlRoomMotionFrames: View {
             ControlRoomStepsRow(steps: steps, isExpanded: true, isRunning: true)
             HStack(spacing: 14) {
                 ForEach([review, chat("migrate", "api-server", "Migrate", .waiting), chat("idle", "Workdeck", nil, .idle), chat("ended", "Workdeck", nil, nil)]) { row in
-                    ControlRoomAvatar(agent: row.chat.agent, status: row.status, size: ControlRoomChatRow.avatarSize)
+                    ControlRoomAvatar(agent: row.chat.agent, state: row.state, size: ControlRoomChatRow.avatarSize)
                 }
                 ForEach([review, chat("migrate", "api-server", "Migrate", .waiting)]) { row in
-                    ControlRoomAvatar(agent: row.chat.agent, status: row.status, size: 56)
+                    ControlRoomAvatar(agent: row.chat.agent, state: row.state, size: 56)
                 }
             }
             HStack(alignment: .top, spacing: 14) {

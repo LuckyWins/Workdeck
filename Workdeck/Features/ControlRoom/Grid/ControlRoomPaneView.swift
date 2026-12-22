@@ -23,6 +23,8 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     let border: Border
     /// The session's chat ended: the pane keeps its last screen, dimmed.
     let isEnded: Bool
+    /// The state is the plan limit the chat stopped at, which the header says with its mark.
+    var isStopped = false
 
     var number: Int {
         slot + 1
@@ -35,23 +37,25 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     static func make(
         slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true
     ) -> ControlRoomPaneLook {
-        let status = isCurrent ? chat?.status : nil
+        let reads = isCurrent ? chat?.state : nil
         let state: (text: String, tint: ControlRoomTint)
-        switch (isRunning, status) {
+        switch (isRunning, reads) {
         case (false, _):
             state = (ControlRoomText.paneEnded, .secondary)
-        case (true, .working?), (true, .compacting?):
+        case (true, .live(.working)?), (true, .live(.compacting)?):
             state = (ControlRoomText.paneWorking(since: chat?.since ?? now, now: now), .blue)
-        case (true, .waiting?):
+        case (true, .stopped?):
+            state = (ControlRoomText.limitMark, .orange)
+        case (true, .live(.waiting)?):
             state = (ControlRoomTag.needsYou.text, .orange)
-        case (true, .idle?):
+        case (true, .live(.idle)?):
             state = (SessionsText.statusText(.idle), .secondary)
-        case (true, nil):
+        case (true, .ended?), (true, nil):
             state = ("", .secondary)
         }
         let border: Border = if hasKeyboard {
             .keyboard
-        } else if isRunning, status == .waiting {
+        } else if isRunning, reads == .live(.waiting) {
             .needsYou
         } else {
             .plain
@@ -64,7 +68,8 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
             state: state.text,
             stateTint: state.tint,
             border: border,
-            isEnded: !isRunning
+            isEnded: !isRunning,
+            isStopped: isRunning && reads == .stopped
         )
     }
 
@@ -411,11 +416,13 @@ struct ControlRoomPaneHeader: View {
     static let closeWidth: CGFloat = 14
     static let pinWidth: CGFloat = ControlRoomPinButton.width
 
-    @State private var isHovering = false
+    /// The pointer is over the header; tests begin with it there.
+    @State var isHovering = false
 
     var body: some View {
         let pick = "Show another chat in pane \(look.number)"
-        ControlRoomPaneHeaderLayout {
+        let showsPin = ControlRoomPinButton.isInLayout(isPinned: isPinned, isHovering: isHovering)
+        ControlRoomPaneHeaderLayout(hiddenPin: showsPin ? 0 : Self.pinWidth) {
             ControlRoomSlotSquare(number: look.number, color: look.project.isEmpty ? .gray : RepositoryColor.color(for: look.project))
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
             Text(verbatim: look.project)
@@ -441,7 +448,8 @@ struct ControlRoomPaneHeader: View {
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
-            Text(verbatim: look.state)
+            // The mark says it, and once: it is the state of a chat that stopped at its limit.
+            Text(verbatim: look.isStopped && limit != nil ? "" : look.state)
                 .font(.system(size: 10.5))
                 .foregroundStyle(look.stateTint.textStyle)
                 .lineLimit(1)
@@ -454,7 +462,7 @@ struct ControlRoomPaneHeader: View {
                     .contentShape(Rectangle())
                     .layoutValue(key: ControlRoomHeaderPartKey.self, value: .yielding)
             }
-            if ControlRoomPinButton.isInLayout(isPinned: isPinned, isHovering: isHovering) {
+            if showsPin {
                 ControlRoomPinButton(number: look.number, isPinned: isPinned, action: onTogglePin)
                     .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             }
@@ -534,7 +542,8 @@ struct ControlRoomPaneHeader: View {
 
 /// A pane's pin (part 2b spec §3, artboard 0I): filled and primary while pinned, always there; an outline in
 /// secondary while automatic, and then only while the pointer is over the pane's header. Hidden, it is not in the
-/// header's layout at all (no room, no focus, no hit); VoiceOver pins through the header's action instead.
+/// header's layout at all (no focus, no hit, no room but the one `limit` keeps for it); VoiceOver pins through the
+/// header's action instead.
 struct ControlRoomPinButton: View {
     static let width: CGFloat = 14
 
@@ -616,6 +625,9 @@ nonisolated struct ControlRoomHeaderWidths: Equatable, Sendable {
 /// the leading edge, the trailing ones from the trailing edge, `spacing` apart, the space left between them.
 struct ControlRoomPaneHeaderLayout: Layout {
     var spacing: CGFloat = 7
+    /// The width of a pin that comes once the pointer is over the header: the yielding part keeps its room, so that it
+    /// neither goes nor moves from under the pointer.
+    var hiddenPin: CGFloat = 0
     /// A title narrower than this is not shown: "› W…" says nothing.
     static let minimumTitle: CGFloat = 40
 
@@ -652,9 +664,11 @@ struct ControlRoomPaneHeaderLayout: Layout {
         let count = others.count + (ideal(.project) > 0.5 ? 1 : 0)
         var fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
         var yielding = ideal(.yielding)
+        let pinRoom = hiddenPin > 0 ? hiddenPin + spacing : 0
         if yielding > 0.5 {
-            if Self.showsYielding(available: bounds.width, fixed: fixed, yielding: yielding + spacing, project: ideal(.project)) {
-                fixed += yielding + spacing
+            let taken = yielding + spacing + pinRoom
+            if Self.showsYielding(available: bounds.width, fixed: fixed, yielding: taken, project: ideal(.project)) {
+                fixed += taken
             } else {
                 yielding = 0
             }
@@ -687,6 +701,7 @@ struct ControlRoomPaneHeaderLayout: Layout {
                 }
                 continue
             }
+            if parts[index] == .yielding { trailing -= pinRoom }
             subviews[index].place(at: CGPoint(x: trailing, y: bounds.midY), anchor: .trailing,
                                   proposal: ProposedViewSize(width: widths[index], height: sizes[index].height))
             trailing -= widths[index] + spacing
