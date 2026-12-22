@@ -8,10 +8,11 @@ protocol WorkdeckTmuxing: AnyObject {
     /// tmux is installed.
     var isAvailable: Bool { get }
     /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, the server
-    /// runs no session, no server runs (no socket, or no one listens on it) or tmux is not installed. After a listing
-    /// tmux did not answer in time or answered with another error the last list stays, and it is `false`. A listing a
-    /// newer one or an `endSession` superseded is not stored: it is `true` when a listing begun after it was stored since
-    /// (the fresher one), and `false` when none was (an end since it began left panes no listing vouches for).
+    /// runs no session, no server runs (no socket, or one that refuses a connection once the panes' processes ended) or
+    /// tmux is not installed. After a listing tmux did not answer in time or answered with another error the last list
+    /// stays, and it is `false`. A listing a newer one or an `endSession` superseded is not stored: it is `true` when a
+    /// listing begun after it was stored since (the fresher one), and `false` when none was (an end since it began left
+    /// panes no listing vouches for).
     @discardableResult
     func refresh() async -> Bool
     /// The panes `refresh()` listed last.
@@ -53,6 +54,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored private let scriptFolder: URL
     @ObservationIgnored private let call: TmuxCall
     @ObservationIgnored private let parentPID: @Sendable (Int32) -> Int32?
+    @ObservationIgnored private let isRunning: (Int32) -> Bool
     @ObservationIgnored private let workspace: any WorkspaceOpening
     @ObservationIgnored private let socket: URL
     /// Control Room's grid (terminals spec §7a): asked with a session's name, and whether the chat was just started, before
@@ -67,6 +69,9 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored private var storedRefresh = 0
     /// The newest refresh whose list was stored, an end since or not.
     @ObservationIgnored private var newestStoredListing = 0
+    /// The processes of the panes listed last, and of the one `run` opened since, which no list may have yet. `nil` while
+    /// one may run whose process is not known: before the first listing, and after a start tmux did not answer about.
+    @ObservationIgnored private var paneProcesses: Set<Int32>?
 
     /// `tmux` finds the binary when called (`installedTmux()`); `workdeck` is the bundled command a Terminal window
     /// attaches with; `scriptFolder` holds the scripts `run` writes. `socket` is the server's socket: without it no
@@ -80,6 +85,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         scriptFolder: URL,
         call: @escaping TmuxCall = TmuxSessions.runProcess,
         parentPID: @escaping @Sendable (Int32) -> Int32? = CodexProcess.parentPID,
+        isRunning: @escaping (Int32) -> Bool = WorkdeckTmuxController.processRuns,
         workspace: any WorkspaceOpening = SystemWorkspace(),
         socket: URL = WorkdeckTmuxController.standardSocket()
     ) {
@@ -91,6 +97,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         self.scriptFolder = scriptFolder
         self.call = call
         self.parentPID = parentPID
+        self.isRunning = isRunning
         self.workspace = workspace
         self.socket = socket
     }
@@ -113,7 +120,12 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     func refresh() async -> Bool {
         refreshes += 1
         let generation = refreshes
-        guard let listed = await listPanes() else { return false }
+        let listed: [TmuxSession]
+        switch await listPanes() {
+        case let .panes(panes): listed = panes
+        case .refused where serverHasEnded: listed = []
+        case .refused, .failed: return false
+        }
         guard generation > storedRefresh else {
             // A list stored meanwhile by a newer refresh, or an end since this listing began, is newer than it, and
             // nothing of it is stored. A listing begun after it and stored since vouches for the panes; without one
@@ -123,7 +135,17 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         storedRefresh = generation
         newestStoredListing = generation
         panes = listed
+        let processes = listed.compactMap(\.panePID)
+        paneProcesses = processes.count == listed.count ? Set(processes) : nil
         return true
+    }
+
+    /// What a refused connection means. A server that ended leaves its socket, and took its panes' processes with it.
+    /// macOS refuses one as well while a server hangs, once clients that gave up fill its queue, and its chats run on: said
+    /// to have ended, they would be started a second time beside themselves. Without a listing to tell the two apart by it
+    /// counts as hung, which only leaves everything as it is until tmux answers.
+    private var serverHasEnded: Bool {
+        paneProcesses.map { !$0.contains(where: isRunning) } ?? false
     }
 
     func sessionName(for session: ClaudeSession) -> String? {
@@ -206,6 +228,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
                                                command: ["/bin/zsh", path], tmux: tmux, call: call) else { return nil }
             return (name, TmuxSessions.panes(tmux: tmux, call: call)?.first { $0.name == name }?.panePID)
         }
+        paneProcesses = opened?.panePID.flatMap { paneProcesses?.union([$0]) }
         // A `new-session` that outlasts `TmuxSessions.callTimeout` yet creates the session reads as not started. Control
         // Room looks for it (`ChatTerminalStart`); the Chats window and the quick notes open a plain Terminal window
         // beside it: accepted, as a tmux that hangs that long is rare.
@@ -268,30 +291,35 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
     }
 
-    /// The panes listed now, off the main actor: none without tmux or a server (no socket, or one a server that ended
-    /// left), or on an idle server; `nil` when the listing failed (tmux did not end in time, or answered with an error
-    /// that is not an idle server's).
-    private func listPanes() async -> [TmuxSession]? {
-        guard let tmux = tmux() else { return [] }
+    private enum Listing: Sendable {
+        case panes([TmuxSession])
+        /// The socket refuses a connection: its server ended, or hangs (`serverHasEnded`).
+        case refused
+        /// tmux did not end in time, or answered with an error that is not an idle server's.
+        case failed
+    }
+
+    /// Lists the panes now, off the main actor: none without tmux or a socket, or on an idle server.
+    private func listPanes() async -> Listing {
+        guard let tmux = tmux() else { return .panes([]) }
         let call = self.call
         let socket = self.socket
         return await Self.offThePool {
-            guard FileManager.default.fileExists(atPath: socket.path) else { return [] }
-            guard let listed = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)) else { return nil }
+            guard FileManager.default.fileExists(atPath: socket.path) else { return .panes([]) }
+            guard let listed = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)) else { return .failed }
             if listed.status == 0 {
-                return WorkdeckTmux.sessions(fromList: listed.output)
+                return .panes(WorkdeckTmux.sessions(fromList: listed.output))
             }
             // A server with no session (`exit-empty off` keeps it after the last chat) answers `list-panes -a` with an
             // error; `list-sessions` then succeeds with nothing.
-            guard let sessions = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)) else { return nil }
-            let isIdle = sessions.status == 0 && sessions.output.allSatisfy(\.isWhitespace)
-            return isIdle || (sessions.status != 0 && Self.isAbandoned(socket)) ? [] : nil
+            guard let sessions = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)) else { return .failed }
+            if sessions.status != 0 { return Self.refusesConnections(socket) ? .refused : .failed }
+            return sessions.output.allSatisfy(\.isWhitespace) ? .panes([]) : .failed
         }
     }
 
-    /// Whether no one listens on `socket`, which a server that ended leaves behind: connecting to it is refused. A server
-    /// that is slow or busy has the connection wait for it.
-    private nonisolated static func isAbandoned(_ socket: URL) -> Bool {
+    /// A server that is slow or busy has the connection wait for it instead, while its queue has room.
+    private nonisolated static func refusesConnections(_ socket: URL) -> Bool {
         var address = sockaddr_un()
         let path = Array(socket.path.utf8)
         guard path.count < MemoryLayout.size(ofValue: address.sun_path) else { return false }
@@ -308,6 +336,11 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
         }
         return result != 0 && errno == ECONNREFUSED
+    }
+
+    /// Whether the process runs, another user's too.
+    nonisolated static func processRuns(_ pid: Int32) -> Bool {
+        pid > 0 && (kill(pid, 0) == 0 || errno == EPERM)
     }
 
     /// The terminals of the clients attached to the session `name`, listed off the main actor; `nil` when the session

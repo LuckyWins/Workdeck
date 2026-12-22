@@ -320,9 +320,10 @@ struct ControlRoomGridControllerTests {
 
     /// The app's tmux controller over `FakeTmux` (never a real tmux), its socket in `folder`: the server runs while the
     /// socket file is there. With `serverAnswers` its starter finds a server that answers (no process is started), so
-    /// `run` goes on; without, it starts none.
+    /// `run` goes on; without, it starts none. `isRunning`: whether a pane's process runs.
     private func workdeckTmux(
-        _ fake: FakeTmux, folder: URL, launcher: FakeTerminalLauncher = FakeTerminalLauncher(), serverAnswers: Bool = false
+        _ fake: FakeTmux, folder: URL, launcher: FakeTerminalLauncher = FakeTerminalLauncher(), serverAnswers: Bool = false,
+        socket: URL? = nil, isRunning: @escaping (Int32) -> Bool = { _ in false }
     ) -> WorkdeckTmuxController {
         WorkdeckTmuxController(
             tmux: { fake.binary },
@@ -336,18 +337,21 @@ struct ControlRoomGridControllerTests {
             scriptFolder: folder.appending(path: "Scripts"),
             call: fake.call,
             parentPID: { _ in nil },
+            isRunning: isRunning,
             workspace: FakeWorkspace(),
-            socket: folder.appending(path: "socket")
+            socket: socket ?? folder.appending(path: "socket")
         )
     }
 
     /// The grid over a real `ControlRoomController` and the app's tmux controller over `fake`; chat `a` runs in the
     /// session `s1` (its pane's process), and the saved grid holds `s1` and `gone`.
-    private func makeOverTmux(_ fake: FakeTmux, folder: URL) -> (ControlRoomGridController, ControlRoomController) {
+    private func makeOverTmux(
+        _ fake: FakeTmux, folder: URL, socket: URL? = nil, isRunning: @escaping (Int32) -> Bool = { _ in false }
+    ) -> (ControlRoomGridController, ControlRoomController) {
         fake.panePIDs = ["s1": 100]
         fixture.lists.claude = [ClaudeSession(id: "a", cwd: "/p/Workdeck", status: .idle, since: fixedNow, pid: 100, lastEventAt: fixedNow)]
         ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "gone"], pinned: [0, 1]))
-        let room = fixture.makeController(tmux: workdeckTmux(fake, folder: folder))
+        let room = fixture.makeController(tmux: workdeckTmux(fake, folder: folder, socket: socket, isRunning: isRunning))
         let controller = ControlRoomGridController(controlRoom: room, store: ControlRoomGridStore(defaults: defaults), bringForward: {})
         room.onOpenChange = { controller.windowOpenChanged($0) }
         return (controller, room)
@@ -378,6 +382,45 @@ struct ControlRoomGridControllerTests {
         #expect(room.hasReadTmux)
         #expect(controller.grid.session(in: 0) == "s1")
         #expect(controller.grid.session(in: 1) == nil)
+        room.isOpen = false
+    }
+
+    /// A tmux that hangs so long that its socket refuses a connection has the chat running all the same: × says that it
+    /// could not end it and leaves it in its pane, and the next opening drops no pin. Once the pane's process is gone too,
+    /// so is the server, and that is a read, which prunes.
+    @Test func aHungTmuxKeepsThePanesAndTheirPins() async throws {
+        let folder = makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fake = try FakeTmux()
+        let server = try PrivateSocket()
+        fake.sessions = ["s1"]
+        let running = LockedValue<Set<Int32>>([100])
+        let (controller, room) = makeOverTmux(fake, folder: folder, socket: server.url, isRunning: { running.value.contains($0) })
+        room.isOpen = true
+        await room.settle()
+        #expect(room.hasReadTmux && controller.grid.session(in: 0) == "s1")
+
+        fake.sessions = nil
+        try server.fill()
+        await controller.close(0, session: "s1")
+        #expect(controller.closeConfirmation != nil)
+        await controller.confirmClose()
+        #expect(controller.closeFailed, "it was said to be gone")
+        controller.dismissCloseFailure()
+        #expect(controller.grid.session(in: 0) == "s1" && controller.isPinned(0))
+
+        room.isOpen = false
+        room.isOpen = true
+        await room.settle()
+        #expect(!room.hasReadTmux)
+        #expect(controller.grid.session(in: 0) == "s1" && controller.isPinned(0))
+        #expect(stored().session(in: 0) == "s1" && stored().isPinned(0))
+
+        running.value = []
+        room.isOpen = false
+        room.isOpen = true
+        await room.settle()
+        #expect(room.hasReadTmux && controller.grid.onScreen.isEmpty && stored().onScreen.isEmpty)
         room.isOpen = false
     }
 

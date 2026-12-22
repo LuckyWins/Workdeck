@@ -2,6 +2,10 @@ import Foundation
 import Testing
 @testable import Workdeck
 
+private struct NoServerStart: ProgramRunning {
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? { nil }
+}
+
 struct ChatsTextTests {
     var utc: Calendar {
         var calendar = Calendar(identifier: .gregorian)
@@ -56,7 +60,7 @@ struct ChatsControllerTests {
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
-    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: FakeWorkdeckTmux? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
+    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: (any WorkdeckTmuxing)? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
         let instances = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
@@ -893,6 +897,42 @@ struct ChatsControllerTests {
         #expect(tmux.started == ["c1"])
         #expect(controller.chats.first?.linkedInto == ["work"])
         #expect(launcher.commands.isEmpty)
+    }
+
+    /// Workdeck's tmux hangs, so long that its socket refuses a connection: the chat runs there all the same, and nothing is
+    /// started beside it, which would be a second writer of its transcript. With its process gone too it has ended.
+    @Test func attachToItStartsNothingBesideAHungTmux() async throws {
+        try makeChat()
+        let (fake, server) = (try FakeTmux(), try PrivateSocket())
+        fake.sessions = ["c1"]
+        fake.panePIDs = ["c1": 4242]
+        let running = LockedValue(true)
+        let (launcher, attaching) = (FakeTerminalLauncher(), FakeTerminalLauncher())
+        let tmux = WorkdeckTmuxController(
+            tmux: { fake.binary },
+            starter: TmuxServerStarter(supportDirectory: home.appending(path: "Support"), runner: NoServerStart(), environment: [:], isExecutable: { _ in false }, call: { _ in nil }),
+            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
+            launcher: attaching, scripts: FakeScriptRunner(), scriptFolder: home.appending(path: "Scripts"),
+            call: fake.call, parentPID: { _ in nil }, isRunning: { $0 == 4242 && running.value }, workspace: FakeWorkspace(), socket: server.url
+        )
+        var clock = fixedNow
+        let controller = try await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, now: { clock })
+        await controller.refreshTmux()
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(try #require(controller.chats.first), in: work)
+        let pending = try #require(controller.pendingContinue)
+        #expect(pending.inTmux)
+
+        fake.sessions = nil
+        try server.fill()
+        await controller.attachOrContinue(pending)
+        #expect(launcher.commands.isEmpty, "a second writer")
+        #expect(attaching.commands.isEmpty && controller.chats.first?.linkedInto == [])
+
+        running.value = false
+        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
+        await controller.attachOrContinue(pending)
+        #expect(launcher.commands.count == 1)
     }
 
     @Test func aChatOpenElsewhereKeepsTheTwoButtonAlert() async throws {

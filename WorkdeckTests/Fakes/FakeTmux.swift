@@ -8,8 +8,8 @@ import Foundation
 /// first pane's process from `panePIDs` (none when absent), then a line for each of `morePanes` (exit 1, as with no
 /// server, while `sessions` is `nil`, and as tmux 3.8a's "no current target" from an idle server while it is empty),
 /// `list-sessions` with a line per session (exit 1 while `sessions` is `nil`, nothing on an idle server),
-/// `list-clients` with a line per client of `clients` (exit 1 while `sessions` is `nil`), and `new-session` with
-/// success unless `failsNewSession`.
+/// `list-clients` with a line per client of `clients` (exit 1 while `sessions` is `nil`), `new-session` with success
+/// unless `failsNewSession`, and, in memory, `kill-session` with exit 1 while `sessions` is `nil`.
 final class FakeTmux: @unchecked Sendable {
     let binary: URL
     /// The script's folder, removed with the fake.
@@ -173,6 +173,8 @@ final class FakeTmux: @unchecked Sendable {
             return TmuxCallResult(status: 0, output: output)
         case "new-session":
             return TmuxCallResult(status: failsNewSession ? 1 : 0, output: "")
+        case "kill-session":
+            return TmuxCallResult(status: sessions == nil ? 1 : 0, output: "")
         default:
             return TmuxCallResult(status: 0, output: "")
         }
