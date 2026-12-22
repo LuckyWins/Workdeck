@@ -813,6 +813,35 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// A past chat picked for a pane goes there and pins it, though the picker gave that pane its keyboard back: it does not
+    /// pass on to a chat that comes by itself. The chat it showed runs on.
+    @Test func aPickedPaneTakesItsChatAndItsPin() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))
+        #expect(controller.grid.session(in: 1) == "b" && !controller.isPinned(1))
+        var toList = 0
+        controller.giveListKeyboard = { toList += 1 }
+        controller.isKeyWindow = { true }
+        controller.reserve(.picked(1), for: "n")
+        controller.keyboardSlot = 1
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.onScreen == ["a", "n", "b"])
+        #expect(controller.isPinned(1) && stored().session(in: 1) == "n")
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil && toList == 1)
+        room.isOpen = false
+    }
+
+    /// The pane still shows the chat that ended, and its client has not told so yet: the chat goes on there under the same
+    /// name, so the pane attaches again, pinned.
+    @Test func aChatPickedForThePaneItEndedInAttachesAgain() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        endChat("b", in: room)
+        controller.reserve(.picked(1), for: "b")
+        #expect(controller.show(session: "b", isNew: true))
+        #expect(controller.grid.onScreen == ["a", "b"] && controller.isPinned(1))
+        #expect(controller.attaches["b"] == 1 && controller.endedClients.isEmpty)
+        room.isOpen = false
+    }
+
     enum Card: CaseIterable { case own, moving, another, none }
 
     /// A checkout can take minutes and a move seconds, and what is typed elsewhere meanwhile, with its Return, must not go

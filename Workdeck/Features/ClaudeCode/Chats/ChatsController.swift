@@ -85,7 +85,7 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
-    /// Chats Control Room moves to another account now: nothing here opens them (`beginMoving`).
+    /// Chats Control Room moves to another account or continues now: nothing here opens them (`beginMoving`).
     @ObservationIgnored private var moving: Set<String> = []
     /// Project directory names found by `knowsProject`'s own scans, by the instances scanned.
     @ObservationIgnored private var scannedProjects: (instances: Set<String>, projects: Set<String>) = ([], [])
@@ -423,7 +423,7 @@ final class ChatsController {
         await reload()
     }
 
-    // MARK: Control Room's move to another account (dialogs spec §5)
+    // MARK: Control Room's starts of a chat (dialogs spec §5, past chats spec §3)
 
     /// The chat `id` as the account `account` has it, its own or linked there; scanned now, and the window's list is left
     /// as it is.
@@ -441,8 +441,8 @@ final class ChatsController {
         }
     }
 
-    /// Between the end of its old terminal and the first word of its new process a chat that moves reads as not open: the
-    /// window must not continue it then, beside the move.
+    /// Until the first word of its new process a chat that moves or is continued reads as not open: the window must not
+    /// continue it then too.
     func beginMoving(_ id: String) -> Bool {
         guard !opening.contains(id) else { return false }
         moving.insert(id)

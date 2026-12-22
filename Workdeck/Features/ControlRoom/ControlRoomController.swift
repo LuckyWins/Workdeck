@@ -114,8 +114,8 @@ final class ControlRoomController {
     /// What said each chat reached its plan limit, beside its account's usage.
     @ObservationIgnored private var limitMarks: [String: LimitMark] = [:]
     @ObservationIgnored private var limitChecks: Task<Void, Never>?
-    /// The new tmux session of each chat that moved to another account, by the chat's ID, until it says something there
-    /// (`listed`). Kept while the window is closed; no title is.
+    /// The new tmux session of each chat that moved to another account or was continued, by the chat's ID, until it says
+    /// something there (`listed`). Kept while the window is closed; no title is.
     @ObservationIgnored private var movedChats: [String: String] = [:]
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
@@ -1131,7 +1131,7 @@ final class ControlRoomController {
     }
 
     /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, and blank ones have no row; one
-    /// that moved to another account is the chat it was, so it is not blank in the session it moved to.
+    /// that moved to another account or was continued is the chat it was, so it is not blank in its new session.
     private func listed(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
         guard !movedChats.isEmpty else { return sessions }
         return sessions.map { session in
@@ -1261,7 +1261,8 @@ final class ControlRoomController {
         return ChatProcess(pid: pid, startedAt: started)
     }
 
-    /// The chat goes on in `tmuxSession`: it stays listed there under its title, though it has not said anything yet.
+    /// The chat goes on in `tmuxSession`, moved to another account or continued after it ended: it is listed there under
+    /// its title, though it has not said anything yet.
     func chatMoved(_ sessionID: String, to tmuxSession: String) async {
         movedChats[sessionID] = tmuxSession
         _ = await readTmuxNow()

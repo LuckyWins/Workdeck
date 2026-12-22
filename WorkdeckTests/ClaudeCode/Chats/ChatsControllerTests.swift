@@ -560,7 +560,7 @@ struct ChatsControllerTests {
         let (c1, c2) = (controller.chats[0], controller.chats[1])
         #expect(controller.beginMoving("c1"))
         await controller.continueChat(c1, in: work)
-        #expect(controller.actionError == "Control Room is moving this chat to another account.")
+        #expect(controller.actionError == "Control Room is opening this chat.")
         // Asked before the move began, answered during it.
         await controller.confirm(ChatsController.PendingContinue(chat: c1, target: work, hostName: "Terminal"))
         await controller.attachOrContinue(ChatsController.PendingContinue(chat: c1, target: work, hostName: "Terminal", inTmux: true))

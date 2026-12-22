@@ -1,0 +1,376 @@
+import AppKit
+import Testing
+@testable import Workdeck
+
+/// The server starter finds a server that answers; no process is started.
+private struct AnsweringServer: ProgramRunning {
+    func run(_ arguments: [String], environment: [String: String]) -> Int32? { 0 }
+}
+
+/// Continuing a chat that ended (past chats spec §3, "Continuing"): the real grid, window model and guard over fakes for
+/// tmux, the processes, the chats on disk and the time. No `claude` runs, and no test waits.
+@MainActor
+final class ChatContinuerTests {
+    private let fixture = ControlRoomFixture()
+    private let liveness = FakeLiveness()
+    private let chats = FakeChatMoving()
+    private let project = makeTemporaryDirectory()
+    private let home = URL(filePath: "/Users/test")
+    private var accounts: [ClaudeInstance] = []
+    private var room: ControlRoomController!
+    private var grid: ControlRoomGridController!
+    private var starts: ChatStartGuard!
+    private var log: [String] = []
+    /// Between two looks for the new process, which this never ends by itself.
+    private var betweenChecks: () async -> Void
+    private let forever = TestGate()
+
+    private var tmux: FakeWorkdeckTmux { fixture.tmux }
+    private let id = "c1"
+    private let chat = ChatToContinue(sessionID: "c1", account: "work")
+
+    init() {
+        betweenChecks = { [forever] in await forever.wait() }
+        accounts = [.main(home: home), .extra(named: "work", home: home)]
+    }
+
+    deinit { try? FileManager.default.removeItem(at: project) }
+
+    private func session(_ id: String, pid: Int32? = nil) -> ClaudeSession {
+        var session = ClaudeSession(id: id, cwd: "/p/gone", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        session.pid = pid
+        if let pid { liveness.startTimes[pid] = fixedNow.addingTimeInterval(-60) }
+        return session
+    }
+
+    /// The chat `c1`, `main`'s and linked into `work`, has ended; the chat `a` runs in the pinned pane 1, and pane 2 is
+    /// empty. The window is open and tmux was read. `starter` replaces the fake tmux that starts the chat.
+    private func open(starter: (any WorkdeckTmuxing)? = nil) async -> ChatContinuer {
+        fixture.lists.claude = [session("a")]
+        tmux.names = ["a": "a"]
+        chats.summaries = [ChatSummary(id: id, owner: "main", projectDirectoryName: "-p", cwd: project.path, title: "Secret title",
+                                       modifiedAt: fixedNow, size: 1, linkedInto: ["work"], projectExists: true)]
+        let defaults = makeTestDefaults()
+        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        room = fixture.makeController(liveness: liveness)
+        grid = fixture.makeGrid(for: room, defaults: defaults)
+        tmux.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
+        room.isOpen = true
+        await room.settle()
+        starts = ChatStartGuard(tmux: starter ?? tmux, controlRoom: room, chats: chats, sleep: { [weak self, forever] _ in
+            // A chat that never reports is still looked for when its test is over.
+            guard let pause = self?.betweenChecks else { return await forever.wait() }
+            await pause()
+        })
+        return ChatContinuer(
+            tmux: starter ?? tmux, controlRoom: room, panes: grid, chats: chats, starts: starts,
+            accounts: { [unowned self] in accounts }, sleep: { _ in }, log: { [unowned self] in log.append($0) }
+        )
+    }
+
+    /// The hook of `claude --resume`, once it runs: a chat with nothing new in it.
+    private func reports(pid: Int32 = 201) {
+        var resumed = session(id, pid: pid)
+        resumed.instance = "work"
+        resumed.isBlank = true
+        fixture.lists.claude.append(resumed)
+        tmux.names[id] = tmux.started.last ?? id
+    }
+
+    /// The chat is nobody's: pane 2 takes any chat, and the Chats window may open this one.
+    private func isGivenBack() -> Bool {
+        grid.pane(for: .free) == 1 && chats.moving.isEmpty && !starts.isStarting(id)
+    }
+
+    private func refusal(of continuer: ChatContinuer, in target: PaneTarget = .open) async -> ChatContinueError? {
+        await continuer.continueChat(chat, in: target, takesKeyboard: false).failure
+    }
+
+    // MARK: The start
+
+    /// The app's own tmux controller over a fake tmux: the script holds the command, and tmux gets neither the title nor a
+    /// worktree's folder, which has its branch's name.
+    @Test func itResumesWithoutAPromptOnItsAccount() async throws {
+        let fake = try FakeTmux()
+        let socket = project.appending(path: "socket"), scripts = project.appending(path: "Scripts")
+        FileManager.default.createFile(atPath: socket.path, contents: Data())
+        fake.sessions = []
+        let real = WorkdeckTmuxController(
+            tmux: { fake.binary },
+            starter: TmuxServerStarter(supportDirectory: project.appending(path: "Support"), runner: AnsweringServer(),
+                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }, call: { _ in nil }),
+            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
+            launcher: FakeTerminalLauncher(), scripts: FakeScriptRunner(), scriptFolder: scripts,
+            call: fake.call, parentPID: { _ in nil }, workspace: FakeWorkspace(), socket: socket
+        )
+        real.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
+        let continuer = await open(starter: real)
+        let worktree = project.appending(path: ".claude/worktrees/secret-branch")
+        chats.summaries[0].cwd = worktree.path
+
+        try await continuer.continueChat(chat, in: .open, takesKeyboard: false).get()
+
+        let create = try #require(fake.calls.first { $0.contains("new-session") })
+        #expect(create.contains("c1") && create.contains(project.path))
+        for argument in fake.calls.joined() { #expect(!argument.lowercased().contains("secret"), "\(argument)") }
+        let script = try #require(try FileManager.default.contentsOfDirectory(at: scripts, includingPropertiesForKeys: nil).first)
+        let command = "cd '\(worktree.path)' && CLAUDE_CONFIG_DIR='/Users/test/.claude-work' CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --resume c1"
+        #expect(try String(contentsOf: script, encoding: .utf8) == ShellCommand.script(running: command))
+        #expect(grid.grid.onScreen == ["a", "c1"])
+        room.isOpen = false
+    }
+
+    @Test(arguments: [PaneTarget.open, .picked(1)]) func itsPaneIsKeptFirstAndPinned(target: PaneTarget) async throws {
+        let continuer = await open()
+        var steps: [String] = []
+        chats.onStep = { [unowned self] in
+            steps.append($0)
+            #expect(grid.pane(for: .free) == nil && !grid.show(session: "n", isNew: true), "a new chat takes its pane")
+        }
+        try await continuer.continueChat(chat, in: target, takesKeyboard: false).get()
+        #expect(steps == ["find", "link"])
+        #expect(grid.grid.onScreen == ["a", "c1"] && grid.isPinned(1))
+        #expect(tmux.openedInTerminal.isEmpty)
+        room.isOpen = false
+    }
+
+    // MARK: Never twice
+
+    /// Pressed twice, and once more while `claude` has not told of itself: the chat reads as ended still.
+    @Test func aSecondContinueIsRefused() async throws {
+        let continuer = await open()
+        let (start, look) = (TestGate(), TestGate())
+        betweenChecks = { await look.wait() }
+        tmux.runGate = { await start.wait() }
+        let first = Task { await continuer.continueChat(chat, in: .open, takesKeyboard: false) }
+        try #require(await yields { !tmux.runs.isEmpty })
+        // A second start would not wait for the first.
+        tmux.runGate = nil
+        #expect(await refusal(of: continuer, in: .picked(0)) == .beingOpened)
+        #expect(chats.moving == ["c1"], "the first still starts it")
+        start.open()
+        try await first.value.get()
+        #expect(grid.grid.onScreen == ["a", "c1"])
+        #expect(!room.isRunning(chat: id) && starts.isStarting(id))
+        #expect(await refusal(of: continuer) == .beingOpened)
+        #expect(chats.moving == ["c1"] && tmux.runs.count == 1)
+
+        reports()
+        look.open()
+        #expect(await yields { !starts.isStarting(id) && chats.moving.isEmpty })
+        // It ended again, and may go on again.
+        fixture.lists.claude.removeAll { $0.id == id }
+        #expect(await refusal(of: continuer) == nil)
+        #expect(tmux.runs.count == 2)
+        room.isOpen = false
+    }
+
+    /// Continued, then moved to another account before the look for its process saw it: the chat stays the move's, and is
+    /// not given back by that look.
+    @Test func aMoveTakesOverAStartThatHasNotReported() async throws {
+        let continuer = await open()
+        let look = TestGate()
+        betweenChecks = { await look.wait() }
+        #expect(await refusal(of: continuer) == nil)
+        for _ in 0..<20 { await Task.yield() }
+        reports()
+        #expect(await room.readTmuxNow())
+        #expect(starts.isStarting(id))
+        let switcher = AccountSwitcher(
+            tmux: tmux, controlRoom: room, grid: grid, chats: chats, starts: starts, accounts: { [unowned self] in accounts },
+            sleep: { [unowned self] _ in
+                // Its terminal has ended and its process is about to: the first start's look is over now either way, and would
+                // give the chat back.
+                guard liveness.startTimes[201] != nil else { return }
+                betweenChecks = { [forever] in await forever.wait() }
+                look.open()
+                for _ in 0..<20 { await Task.yield() }
+                #expect(chats.moving == ["c1"] && starts.isStarting(id))
+                #expect(await refusal(of: continuer) == .beingOpened)
+                liveness.startTimes[201] = nil
+            },
+            log: { _ in }
+        )
+        let moved = ChatToMove(sessionID: id, tmuxSession: id, slot: 1, account: "work", isMidTask: false, project: "", title: nil)
+        try await switcher.move(moved, to: "main").get()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(tmux.runs.count == 2)
+        #expect(chats.moving == ["c1"] && starts.isStarting(id), "its new process has not reported")
+        #expect(await refusal(of: continuer) == .beingOpened)
+        room.isOpen = false
+    }
+
+    /// Resumed in a terminal of the person's own while its transcript was looked for.
+    @Test func aChatTakenUpElsewhereIsNotStartedToo() async {
+        let continuer = await open()
+        chats.onStep = { [unowned self] in
+            if $0 == "link" { fixture.lists.claude.append(session(id, pid: 301)) }
+        }
+        #expect(await refusal(of: continuer) == .beingOpened)
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// tmux neither answers nor lists its sessions: the chat may run, so nothing starts it until tmux tells. It did start:
+    /// the list the card sends to has it.
+    @Test func anUnknownStartKeepsTheChatHeld() async {
+        await fixture.source.setTitle("Review screen", for: id)
+        let continuer = await open()
+        let look = TestGate()
+        betweenChecks = { await look.wait() }
+        (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
+        tmux.runGate = { [unowned self] in tmux.refreshSucceeds = false }
+        #expect(await refusal(of: continuer) == .startUnknown)
+        #expect(grid.pane(for: .free) == 1, "its pane is free")
+        for _ in 0..<20 { await Task.yield() }
+        #expect(chats.moving == ["c1"] && starts.isStarting(id))
+        #expect(await refusal(of: continuer) == .beingOpened)
+        #expect(tmux.runs.count == 1)
+
+        tmux.refreshSucceeds = true
+        reports()
+        look.open()
+        #expect(await yields { chats.moving.isEmpty })
+        #expect(await room.readTmuxNow())
+        await room.settle()
+        #expect(room.live.first { $0.id == id }?.title == "Review screen")
+        room.isOpen = false
+    }
+
+    // MARK: Where it stops
+
+    @Test func aGoneFolderStartsNothing() async {
+        let continuer = await open()
+        chats.failure = .chatFolderMissing
+        let failure = await refusal(of: continuer)
+        #expect(failure == .notPrepared(.chatFolderMissing) && failure?.message == "This chat's project folder no longer exists.")
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// What is missing, each with its sentence. The Chats window opening the chat is no different.
+    @Test func whatIsMissingStartsNothing() async {
+        let continuer = await open()
+        var failures: [ChatContinueError?] = []
+        chats.isOpening = true
+        failures.append(await refusal(of: continuer))
+        chats.isOpening = false
+        chats.summaries = []
+        failures.append(await refusal(of: continuer))
+        accounts.removeLast()
+        failures.append(await refusal(of: continuer))
+        tmux.isAvailable = false
+        failures.append(await refusal(of: continuer))
+        #expect(failures == [.beingOpened, .chatMissing, .accountMissing("work"), .tmuxMissing])
+        #expect(failures.map { $0?.message } == [
+            "This chat is being opened already.", "This chat's transcript was not found.", "The account work is turned off or removed.",
+            "Needs tmux: brew install tmux",
+        ])
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    // MARK: The list, the keyboard, the window
+
+    /// Resumed, the chat has nothing new in it, and such a chat has no row until its first prompt.
+    @Test func itIsListedBeforeItsFirstPrompt() async throws {
+        await fixture.source.setTitle("Review screen", for: id)
+        let continuer = await open()
+        #expect(await refusal(of: continuer) == nil)
+        reports()
+        await room.settle()
+        let row = try #require(room.live.first { $0.id == id })
+        #expect(row.title == "Review screen" && row.chat.account == "work" && row.tmuxSession == "c1")
+        room.isOpen = false
+    }
+
+    private let list = NSObject(), field = NSObject()
+
+    @Test func itsPaneTakesTheKeyboard() async throws {
+        let continuer = await open()
+        grid.isKeyWindow = { true }
+        grid.keyboardOwner = { [list] in ObjectIdentifier(list) }
+        try await continuer.continueChat(chat, in: .open, takesKeyboard: true).get()
+        #expect(grid.focusRequest == 1)
+        room.isOpen = false
+    }
+
+    enum Keyboard: CaseIterable { case inAField, inAnotherWindow, onItsWayToAPane, inThePicker, notAskedFor }
+
+    /// What is typed elsewhere while the chat starts, with its Return, must not reach the agent.
+    @Test(arguments: Keyboard.allCases) func theKeyboardThatMovedStaysThere(keyboard: Keyboard) async throws {
+        let continuer = await open()
+        var (owner, isKey) = (list, true)
+        grid.isKeyWindow = { isKey }
+        grid.keyboardOwner = { ObjectIdentifier(owner) }
+        tmux.runGate = { [unowned self] in
+            switch keyboard {
+            case .inAField: owner = field
+            case .inAnotherWindow: isKey = false
+            case .onItsWayToAPane: grid.focus(0)
+            case .inThePicker: grid.openPicker(for: 0)
+            case .notAskedFor: break
+            }
+        }
+        try await continuer.continueChat(chat, in: .open, takesKeyboard: keyboard != .notAskedFor).get()
+        #expect(grid.grid.onScreen == ["a", "c1"])
+        #expect(grid.focusRequest == (keyboard == .onItsWayToAPane ? 0 : nil))
+        #expect(grid.pickerSlot == (keyboard == .inThePicker ? 0 : nil))
+        room.isOpen = false
+    }
+
+    /// The window's one editor types in all its fields: from one field to another the keyboard has moved.
+    @Test func anotherFieldIsAnotherOwner() {
+        let window = OffscreenWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 200, height: 100), styleMask: [.titled],
+                                     backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let keys = ControlRoomWindowKeys.KeyView(), fields = [NSTextField(), NSTextField()]
+        #expect(keys.keyboardOwner == nil)
+        for view in [keys] + fields { window.contentView?.addSubview(view) }
+        let owners = [fields[0], fields[1], fields[0]].map { field in
+            #expect(window.makeFirstResponder(field) && window.firstResponder is NSTextView)
+            return keys.keyboardOwner
+        }
+        #expect(owners[0] != nil && owners[0] == owners[2] && owners[0] != owners[1])
+        window.close()
+    }
+
+    /// Closed as the chat starts: it waits in its pane for the window, and no Terminal window comes up for it.
+    @Test func withTheWindowClosedItWaitsInItsPane() async throws {
+        let continuer = await open()
+        tmux.runGate = { [unowned self] in room.isOpen = false }
+        try await continuer.continueChat(chat, in: .open, takesKeyboard: true).get()
+        #expect(tmux.openedInTerminal.isEmpty && tmux.attached.isEmpty)
+        room.isOpen = true
+        await room.settle()
+        #expect(grid.grid.onScreen == ["a", "c1"] && grid.isPinned(1) && grid.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    // MARK: Privacy
+
+    @Test func logsNameTheAccountOnly() async {
+        let continuer = await open()
+        chats.failure = .conflict(target: "Secret account")
+        _ = await refusal(of: continuer)
+        chats.failure = nil
+        tmux.runSucceeds = false
+        #expect(await refusal(of: continuer)?.message == "The chat did not start in Workdeck's tmux.")
+        tmux.runSucceeds = true
+        #expect(await refusal(of: continuer) == nil)
+        #expect(log == [
+            "continuing a chat on work stopped: notPrepared", "continuing a chat on work stopped: notStarted", "continued a chat on work",
+        ])
+        for error in [ChatContinueError.accountMissing("Secret"), .notPrepared(.conflict(target: "Secret"))] {
+            #expect(!"\(error) \(String(reflecting: error))".contains("Secret") && Mirror(reflecting: error).children.isEmpty)
+        }
+        room.isOpen = false
+    }
+}
+
+private extension Result {
+    var failure: Failure? {
+        guard case .failure(let error) = self else { return nil }
+        return error
+    }
+}

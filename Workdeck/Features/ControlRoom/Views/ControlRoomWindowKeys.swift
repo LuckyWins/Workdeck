@@ -69,6 +69,8 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
     var onListKeyboard: (@escaping () -> Void) -> Void = { _ in }
     /// Hands over whether the window has the keyboard (`ControlRoomGridController.isKeyWindow`).
     var onIsKeyWindow: (@escaping () -> Bool) -> Void = { _ in }
+    /// Hands over what has the window's keyboard (`ControlRoomGridController.keyboardOwner`).
+    var onKeyboardOwner: (@escaping () -> ObjectIdentifier?) -> Void = { _ in }
 
     func makeNSView(context: Context) -> KeyView {
         KeyView()
@@ -80,6 +82,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
         onListKeyboard { [weak view] in view?.giveListKeyboard() }
         onIsKeyWindow { [weak view] in view?.window?.isKeyWindow ?? false }
+        onKeyboardOwner { [weak view] in view?.keyboardOwner }
     }
 
     final class KeyView: NSView {
@@ -191,6 +194,13 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         func takeCardKeyboard() -> ControlRoomPickerKeyboard? {
             guard let window else { return nil }
             return ControlRoomCardKeyboard.Holder.hold(in: window, by: nil)
+        }
+
+        /// What has the window's keyboard. The window's one editor is the first responder for any of its fields: the field
+        /// stands for it, so another field is another owner.
+        var keyboardOwner: ObjectIdentifier? {
+            guard let responder = window?.firstResponder else { return nil }
+            return ObjectIdentifier(ControlRoomCardKeyboard.Holder.fieldView(responder) ?? responder)
         }
 
         /// The chat list, the window's one table outside a card, gets the keyboard while the window itself or what is left of

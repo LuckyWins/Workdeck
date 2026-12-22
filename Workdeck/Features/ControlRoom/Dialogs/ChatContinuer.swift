@@ -1,0 +1,146 @@
+import Foundation
+import OSLog
+
+/// A Claude Code chat that ended, to go on (past chats spec §3), on an account that has it.
+nonisolated struct ChatToContinue: Equatable, Sendable {
+    var sessionID: String
+    var account: String
+}
+
+/// Why a chat was not continued, in the card's words; the descriptions give the case only.
+nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    case tmuxMissing
+    case accountMissing(String)
+    case chatMissing
+    /// Another start of it is under way or has not reported yet, the Chats window opens it, or it runs by now.
+    case beingOpened
+    /// Its folder or its transcript is not as it should be.
+    case notPrepared(ChatLaunchError)
+    case notStarted
+    /// tmux does not say whether the chat started.
+    case startUnknown
+
+    var message: String {
+        switch self {
+        case .tmuxMissing: ChatStartError.tmuxMissing.message
+        case let .accountMissing(name): ChatStartError.accountMissing(name).message
+        case .chatMissing: ControlRoomText.limitNoTranscript
+        case .beingOpened: "This chat is being opened already."
+        case let .notPrepared(error): error.message
+        case .notStarted: "The chat did not start in Workdeck's tmux."
+        case .startUnknown: "Workdeck does not know whether the chat started. Look for it in the list before you continue it again."
+        }
+    }
+
+    var description: String {
+        switch self {
+        case .tmuxMissing: "tmuxMissing"
+        case .accountMissing: "accountMissing"
+        case .chatMissing: "chatMissing"
+        case .beingOpened: "beingOpened"
+        case .notPrepared: "notPrepared"
+        case .notStarted: "notStarted"
+        case .startUnknown: "startUnknown"
+        }
+    }
+    var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
+}
+
+/// Continues chats that ended. `ChatContinuer`; tests use fakes.
+@MainActor
+protocol ChatContinuing: AnyObject {
+    /// `takesKeyboard`: its pane gets the keyboard, unless the keyboard moves meanwhile.
+    func continueChat(_ chat: ChatToContinue, in target: PaneTarget, takesKeyboard: Bool) async -> Result<Void, ChatContinueError>
+}
+
+/// Continues a chat that ended (past chats spec §3, "Continuing"): keeps its pane, checks its folder and transcript, and
+/// starts `claude --resume` in a new session of Workdeck's tmux, whatever Run Terminal chats in tmux says. A chat that
+/// is being started, or runs by then, is not started beside itself. Once begun it runs to its end, whatever becomes of the
+/// window. Titles, folders and the command are never logged.
+@MainActor
+final class ChatContinuer: ChatContinuing {
+    private let tmux: any WorkdeckTmuxing
+    private let controlRoom: ControlRoomController
+    private let panes: any PaneReserving
+    private let chats: any ChatMoving
+    private let starts: ChatStartGuard
+    /// The accounts that are on.
+    private let accounts: () -> [ClaudeInstance]
+    private let sleep: (Duration) async -> Void
+    private let log: (String) -> Void
+
+    init(
+        tmux: any WorkdeckTmuxing,
+        controlRoom: ControlRoomController,
+        panes: any PaneReserving,
+        chats: any ChatMoving,
+        starts: ChatStartGuard,
+        accounts: @escaping () -> [ClaudeInstance],
+        sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
+        log: @escaping (String) -> Void = { WorkdeckLog.controlRoom.notice("\($0, privacy: .public)") }
+    ) {
+        self.tmux = tmux
+        self.controlRoom = controlRoom
+        self.panes = panes
+        self.chats = chats
+        self.starts = starts
+        self.accounts = accounts
+        self.sleep = sleep
+        self.log = log
+    }
+
+    func continueChat(_ chat: ChatToContinue, in target: PaneTarget, takesKeyboard: Bool) async -> Result<Void, ChatContinueError> {
+        // A task of its own, begun at once: a caller that is cancelled does not cut the start short.
+        await Task.immediate {
+            do throws(ChatContinueError) {
+                try await run(chat, in: target, takesKeyboard: takesKeyboard)
+                log("continued a chat on \(chat.account)")
+                return .success(())
+            } catch {
+                log("continuing a chat on \(chat.account) stopped: \(error)")
+                return .failure(error)
+            }
+        }.value
+    }
+
+    private func run(_ chat: ChatToContinue, in target: PaneTarget, takesKeyboard: Bool) async throws(ChatContinueError) {
+        let id = chat.sessionID
+        guard tmux.isAvailable else { throw .tmuxMissing }
+        guard let account = accounts().first(where: { $0.name == chat.account }) else { throw .accountMissing(chat.account) }
+        guard starts.begin(id, takesOver: false) else { throw .beingOpened }
+        /// Set once the chat may run in a new session: whether tmux listed it last.
+        var isListed: (() -> Bool)?
+        defer {
+            if let isListed {
+                starts.finish(id, whenGone: isListed)
+            } else {
+                starts.cancel(id)
+            }
+        }
+        panes.reserve(target, for: id, takesKeyboard: takesKeyboard)
+        defer { panes.release(id) }
+
+        // The folder is the one the transcript is filed under: `--resume` looks for it there.
+        guard let summary = await chats.chat(id, on: account.name), let cwd = summary.cwd else { throw .chatMissing }
+        if let error = chats.prepare(summary, toContinueOn: account) { throw .notPrepared(error) }
+        guard let command = ShellCommand.claude(account, in: URL(filePath: cwd), resuming: id, trueColorInTmux: true) else {
+            throw .notPrepared(.unsafeID)
+        }
+        // Another process may have taken the chat up meanwhile, from a terminal.
+        guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
+        // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
+        let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
+        switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: id, in: directory) {
+        case let .started(session):
+            isListed = { [tmux] in tmux.isListed(session) }
+            await controlRoom.chatMoved(id, to: session)
+        case .notStarted:
+            throw .notStarted
+        case let .unknown(isListedNow):
+            isListed = isListedNow
+            // The card says to look for it in the list: if it did start, it is there from its first report, under its title.
+            Task { await controlRoom.chatMoved(id, to: id) }
+            throw .startUnknown
+        }
+    }
+}

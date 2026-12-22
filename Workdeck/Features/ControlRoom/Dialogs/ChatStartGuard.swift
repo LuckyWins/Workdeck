@@ -1,0 +1,72 @@
+import Foundation
+
+/// Keeps a chat from being started twice: two processes that write one transcript would spoil it. The one holder of
+/// `ChatMoving.beginMoving`, shared by everything in Control Room that starts a chat again, so each sees the others'
+/// starts, and the Chats window leaves those chats alone too.
+@MainActor
+final class ChatStartGuard {
+    /// Between two looks for the new process of a chat that started; after a minute they are rare.
+    static let reportInterval: Duration = .seconds(1)
+    static let lateReportInterval: Duration = .seconds(30)
+
+    private let tmux: any WorkdeckTmuxing
+    private let controlRoom: ControlRoomController
+    private let chats: any ChatMoving
+    private let sleep: (Duration) async -> Void
+    /// The chats whose start is under way, by ID.
+    private var starting: Set<String> = []
+    /// The chats that started and have not reported from their new process, by ID (`finish`).
+    private var releases: [String: Task<Void, Never>] = [:]
+
+    init(
+        tmux: any WorkdeckTmuxing,
+        controlRoom: ControlRoomController,
+        chats: any ChatMoving,
+        sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    ) {
+        self.tmux = tmux
+        self.controlRoom = controlRoom
+        self.chats = chats
+        self.sleep = sleep
+    }
+
+    /// Whether Control Room is starting the chat, or has and its process has not reported yet.
+    func isStarting(_ id: String) -> Bool {
+        starting.contains(id) || releases[id] != nil
+    }
+
+    /// Takes the chat for one start, until `cancel` or `finish`. `false`, and nothing is taken, while another start of it is
+    /// under way or the Chats window opens it, and while one has not reported yet. `takesOver` is for a move, which knows
+    /// the chat's process: that start has reported, whether the look for it saw so yet or not.
+    func begin(_ id: String, takesOver: Bool) -> Bool {
+        guard !starting.contains(id), takesOver || releases[id] == nil, chats.beginMoving(id) else { return false }
+        releases.removeValue(forKey: id)?.cancel()
+        starting.insert(id)
+        return true
+    }
+
+    /// Nothing was started: the chat may be opened again.
+    func cancel(_ id: String) {
+        starting.remove(id)
+        chats.finishMoving(id)
+    }
+
+    /// The chat runs in a new session now, or may. It may be opened again once its new process reported, which makes it
+    /// open there, or that session is gone (`isListed`: whether tmux listed it last). `claude` takes a moment to report,
+    /// and until then the chat reads as not open: a click would start it a second time.
+    func finish(_ id: String, whenGone isListed: @escaping () -> Bool) {
+        starting.remove(id)
+        releases[id] = Task {
+            var checks = 0
+            while !Task.isCancelled, !controlRoom.isRunning(chat: id) {
+                if await tmux.refresh(), !isListed() { break }
+                await sleep(checks < 60 ? Self.reportInterval : Self.lateReportInterval)
+                checks += 1
+            }
+            // The chat's next move took it over.
+            guard !Task.isCancelled else { return }
+            releases[id] = nil
+            chats.finishMoving(id)
+        }
+    }
+}

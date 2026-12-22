@@ -132,12 +132,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexBinary: { [unowned self] in offeredCodex }
     )
 
+    /// Keeps a chat from being started twice: one for all that starts a chat again in Control Room, or they would not see
+    /// each other's starts.
+    private lazy var chatStarts = ChatStartGuard(tmux: workdeckTmux, controlRoom: controlRoom, chats: chats)
+
     /// Continues Control Room's chats on another account.
     private(set) lazy var accountSwitcher = AccountSwitcher(
         tmux: workdeckTmux,
         controlRoom: controlRoom,
         grid: controlRoomGrid,
         chats: chats,
+        starts: chatStarts,
+        accounts: { [unowned self] in instances.enabledInstances }
+    )
+
+    /// Continues chats that ended, always in Workdeck's tmux.
+    private(set) lazy var chatContinuer = ChatContinuer(
+        tmux: workdeckTmux,
+        controlRoom: controlRoom,
+        panes: controlRoomGrid,
+        chats: chats,
+        starts: chatStarts,
         accounts: { [unowned self] in instances.enabledInstances }
     )
 

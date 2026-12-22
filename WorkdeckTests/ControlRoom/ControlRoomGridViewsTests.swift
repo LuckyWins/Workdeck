@@ -1188,6 +1188,8 @@ struct ControlRoomGridViewsTests {
             #expect(monitoring.count == 1, "\(monitoring.count) key monitors for one window")
             let keys = try #require(monitoring.first)
             closed = keys
+            // The grid asks the window what has its keyboard.
+            #expect(keys.keyboardOwner != nil && grid.keyboardOwner() == keys.keyboardOwner)
             // ⌥Z in another of the app's windows is not this window's.
             let other = OffscreenWindow(contentRect: CGRect(x: -20_000, y: -19_000, width: 200, height: 100), styleMask: [.titled],
                                  backing: .buffered, defer: false)

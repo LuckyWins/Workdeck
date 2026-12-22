@@ -1,7 +1,7 @@
 import Foundation
 
-/// Starts a chat's agent in a new session of Workdeck's tmux, for the New chat card and for a move to another account, and
-/// finds out what came of it. `WorkdeckTmuxing.run` gives no name when nothing started, and also when tmux took too long
+/// Starts a chat's agent in a new session of Workdeck's tmux, for the New chat card, a move to another account and a chat that
+/// goes on, and finds out what came of it. `WorkdeckTmuxing.run` gives no name when nothing started, and also when tmux took too long
 /// to say that something did: a chat that runs after all must not be started again beside it.
 @MainActor
 struct ChatTerminalStart {

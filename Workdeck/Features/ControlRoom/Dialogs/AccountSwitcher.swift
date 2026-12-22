@@ -84,7 +84,7 @@ protocol AccountSwitching: AnyObject {
     func move(_ chat: ChatToMove, to account: String) async -> Result<Void, SwitchError>
 }
 
-/// The chats on disk as the Chats window knows them, for a move. `ChatsController`; tests use fakes.
+/// The chats on disk as the Chats window knows them, for a chat that moves or goes on. `ChatsController`; tests use fakes.
 @MainActor
 protocol ChatMoving: AnyObject {
     /// The chat `id` as the account `account` has it, its own or linked there; read from the disk now.
@@ -93,7 +93,7 @@ protocol ChatMoving: AnyObject {
     /// what kept it from it, else `nil`.
     func prepare(_ chat: ChatSummary, toContinueOn target: ClaudeInstance) -> ChatLaunchError?
     /// Keeps the Chats window from opening the chat until `finishMoving`. `false`, and nothing is kept, while the window is
-    /// opening it.
+    /// opening it; `true` also for a chat kept already. `ChatStartGuard` alone calls the two.
     func beginMoving(_ id: String) -> Bool
     func finishMoving(_ id: String)
 }
@@ -110,26 +110,23 @@ final class AccountSwitcher: AccountSwitching {
     static let endCheckInterval: Duration = .milliseconds(100)
     /// For a terminal tmux does not say it ended.
     static let refusedWait: Duration = .seconds(2)
-    /// Between two looks for the new process of a chat that moved; after a minute they are rare.
-    static let reportInterval: Duration = .seconds(1)
-    static let lateReportInterval: Duration = .seconds(30)
 
     private let tmux: any WorkdeckTmuxing
     private let controlRoom: ControlRoomController
     private let grid: ControlRoomGridController
     private let chats: any ChatMoving
+    private let starts: ChatStartGuard
     /// The accounts that are on.
     private let accounts: () -> [ClaudeInstance]
     private let sleep: (Duration) async -> Void
     private let log: (String) -> Void
-    /// The chats that moved and have not reported from their new process, by ID (`release`).
-    private var releases: [String: Task<Void, Never>] = [:]
 
     init(
         tmux: any WorkdeckTmuxing,
         controlRoom: ControlRoomController,
         grid: ControlRoomGridController,
         chats: any ChatMoving,
+        starts: ChatStartGuard,
         accounts: @escaping () -> [ClaudeInstance],
         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         log: @escaping (String) -> Void = { WorkdeckLog.controlRoom.notice("\($0, privacy: .public)") }
@@ -138,6 +135,7 @@ final class AccountSwitcher: AccountSwitching {
         self.controlRoom = controlRoom
         self.grid = grid
         self.chats = chats
+        self.starts = starts
         self.accounts = accounts
         self.sleep = sleep
         self.log = log
@@ -170,15 +168,14 @@ final class AccountSwitcher: AccountSwitching {
             throw .notLinked(ControlRoomText.limitRefusal(refusal))
         }
         defer { grid.finishMove(of: chat.tmuxSession) }
-        guard chats.beginMoving(chat.sessionID) else { throw .notLinked(ControlRoomText.limitBeingOpened) }
-        releases.removeValue(forKey: chat.sessionID)?.cancel()
+        guard starts.begin(chat.sessionID, takesOver: true) else { throw .notLinked(ControlRoomText.limitBeingOpened) }
         /// Set once the chat may run in a new session: whether tmux listed it last.
         var isListed: (() -> Bool)?
         defer {
             if let isListed {
-                release(chat.sessionID, whenGone: isListed)
+                starts.finish(chat.sessionID, whenGone: isListed)
             } else {
-                chats.finishMoving(chat.sessionID)
+                starts.cancel(chat.sessionID)
             }
         }
 
@@ -218,24 +215,6 @@ final class AccountSwitcher: AccountSwitching {
         case let .unknown(isListedNow):
             isListed = isListedNow
             throw .startUnknown
-        }
-    }
-
-    /// Lets the Chats window open the chat again once its new process reported, which makes it open there, or its new
-    /// session is gone. `claude` takes a moment to report, and until then the chat reads as not open: a click would start
-    /// it a second time.
-    private func release(_ id: String, whenGone isListed: @escaping () -> Bool) {
-        releases[id] = Task {
-            var checks = 0
-            while !Task.isCancelled, !controlRoom.isRunning(chat: id) {
-                if await tmux.refresh(), !isListed() { break }
-                await sleep(checks < 60 ? Self.reportInterval : Self.lateReportInterval)
-                checks += 1
-            }
-            // The chat's next move took it over.
-            guard !Task.isCancelled else { return }
-            releases[id] = nil
-            chats.finishMoving(id)
         }
     }
 
