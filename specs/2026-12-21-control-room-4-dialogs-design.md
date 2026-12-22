@@ -97,17 +97,24 @@ these said so, until the reset, the next prompt, tool call, stop or start of the
 - the line `Usage limit reached` among its screen's last lines, read only for a chat in Workdeck's tmux that reads as
   working, has been silent for 30 s, and whose account is at 90 % or more.
 
-It **stopped mid-task** when its turn had not ended. Codex chats and chats outside Workdeck's tmux are left out.
+It **stopped mid-task** when its turn had not ended, and stays so once the limit is over, until it works on or gets a
+prompt. Codex chats and chats outside Workdeck's tmux are left out.
+
+Claude Code sends no event as a chat stops there. For its first 30 s of silence it is **still working**; after that it
+works nowhere: "limit" is its state, its ring is still. After the limit it reads "stopped", in the idle gray, until its
+next event. × asks first for it all along.
 
 **How it shows** *(my call: 0F draws the card, not how it opens)*: never by itself, since one account's limit stops all
 its chats at once and a card would take the keyboard mid-word.
-- The pane's header: an orange "limit" button beside the state, "Continue with another account…" as its help.
+- The pane's header: an orange "limit" button beside the state, "Continue with another account…" as its help. In a
+  narrow header it goes after the title; for a chat that stopped it is the state, and stays as a state does.
 - The list row's orange line: "limit · resets 21:40". The chat's own feed: a row "main reached its 5-hour limit" with
   the button "Continue with another account…". Everyone's limit row stays as it is.
 - With one account on there is no button, only the words.
 
 **The card, as drawn:** the orange flag tile; "main reached its 5-hour limit"; "**Workdeck › Review screen** stopped
-mid-task. The limit resets at 21:40 (in 1 h 20 min)." ("is at its limit" when idle; no reset sentence when unknown);
+mid-task. The limit resets at 21:40 (in 1 h 20 min)." ("is at its limit" when idle, "is still working" while it is; no
+reset sentence when unknown);
 "CONTINUE THIS CHAT WITH" over the accounts that are on, most left first, the chat's own last, dimmed; the most left is
 picked; one at 100 % cannot be. The box: "Workdeck ends this terminal, links the chat into **work** and resumes it in
 the same pane (1). Its history stays; nothing is copied." The checkbox "Open Workdeck's new chats on work from now on"
@@ -123,7 +130,8 @@ the same pane (1). Its history stays; nothing is copied." The checkbox "Open Wor
    gets none.
 4. A failure of step 3 says so, with the command to copy. The chat is safe: its transcript is untouched.
 
-A chat with a draft in its box, or a session shared with another program, says so in the card before Continue, as × does.
+A chat that still works, waits for an answer or has a draft in its box, or a session shared with another program, says
+so in the card before Continue, as × does; the words go as the chat stops or is answered.
 
 ## 6. First run (0E)
 

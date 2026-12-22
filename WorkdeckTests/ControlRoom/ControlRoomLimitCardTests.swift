@@ -62,7 +62,7 @@ struct ControlRoomLimitCardTests {
             #expect(marks.rows == ["api": line, "review": line], "\(marks)")
             #expect(marks.feed && marks.button, "\(marks)")
             // Silent since: it works nowhere, though no event says that it stopped.
-            #expect(controller.live.first { $0.id == "review" }?.state == .stopped)
+            #expect(controller.live.first { $0.id == "review" }?.state == .stopped(.atLimit))
             let texts = try Self.lines(in: window, area: try #require(window.contentView).bounds).map(\.text)
             #expect(!texts.contains { $0.lowercased().contains("working") }, "\(texts)")
             // Everyone's feed shows chats, not this.
@@ -194,9 +194,10 @@ struct ControlRoomLimitCardTests {
         #expect(reset(now) == "The limit has reset." && reset(at(20, 19)) == "The limit has reset.")
 
         // After the chat's name. Over, in either way, an idle chat's limit is no state of it; how it is over is not mixed up.
-        func message(_ resetsAt: Date?, midTask: Bool, waiting: Bool = false, ending: Text.LimitEnding? = nil) -> String {
+        func message(_ resetsAt: Date?, midTask: Bool, waiting: Bool = false, working: Bool = false, ending: Text.LimitEnding? = nil) -> String {
             let chat = ChatToMove(
-                sessionID: "c1", tmuxSession: "s1", slot: 0, account: "main", isMidTask: midTask, project: "Workdeck", title: nil, isWaiting: waiting
+                sessionID: "c1", tmuxSession: "s1", slot: 0, account: "main", isMidTask: midTask, project: "Workdeck", title: nil,
+                isWaiting: waiting, isWorking: working
             )
             return Text.limitMessage(limit(.fiveHour, resetsAt, midTask: midTask), of: chat, ending: ending, now: now, calendar: calendar)
                 .replacingOccurrences(of: "\u{A0}", with: " ")
@@ -211,6 +212,9 @@ struct ControlRoomLimitCardTests {
         // One that asks something did not stop: it waits.
         #expect(message(at(21, 40), midTask: true, waiting: true) == " waits for your answer. The limit resets at 21:40 (in 1 h 20 min).")
         #expect(message(at(21, 40), midTask: true, waiting: true, ending: .lifted) == " waits for your answer. main can work again.")
+        // Nor did one still at work in its first half minute there.
+        #expect(message(at(21, 40), midTask: true, working: true) == " is still working. The limit resets at 21:40 (in 1 h 20 min).")
+        #expect(message(at(20, 19), midTask: true, working: true, ending: .reset) == " is still working. The limit has reset.")
 
         // The row in the list.
         func line(_ date: Date?) -> String { Text.limitLine(limit(.fiveHour, date), now: now, calendar: calendar) }
@@ -280,6 +284,25 @@ struct ControlRoomLimitCardTests {
         }
     }
 
+    /// The word is all a stopped chat's header says of its state: it is there in the narrowest pane, as a state word is, and
+    /// stays where it is as the pin comes. The buttons after it are where they were.
+    @Test func aStoppedChatsMarkIsNeverCut() throws {
+        let mark = ControlRoomLimitMark(reason: "main reached its 5-hour limit", onContinue: {})
+        for isPinned in [true, false] {
+            var gone: [Int] = [], moved: [Int] = []
+            for width in stride(from: 460, through: 180, by: -2) {
+                let places = try [false, true].map { isHovering in
+                    let header = Self.header(limit: mark, state: "limit", isPinned: isPinned, isHovering: isHovering, isAtLimit: true)
+                    let xs = Self.orange(in: try #require(ControlRoomPixels(header, width: CGFloat(width), dark: true)), dark: true).map(\.x)
+                    // The whole word: about 20 pt.
+                    return xs.min().flatMap { least in xs.max().flatMap { $0 - least > 15 ? [least, $0] : nil } }
+                }
+                if places.contains(nil) { gone.append(width) } else if places[0] != places[1] { moved.append(width) }
+            }
+            #expect(gone.isEmpty && moved.isEmpty, "pinned \(isPinned): gone at \(gone), moved at \(moved)")
+        }
+    }
+
     /// The question of a chat at its limit goes with its terminal: the card says that it waits, and warns.
     @Test func aChatThatAsksIsNotCalledStopped() async throws {
         try await showWindow { window, controller, grid in
@@ -290,6 +313,26 @@ struct ControlRoomLimitCardTests {
             let shown = Self.plain(try Self.lines(inTheCardOf: window).map(\.text).joined(separator: " "))
             #expect(shown.contains(Self.plain("waits for your answer")) && !shown.contains(Self.plain("stopped mid-task")), "\(shown)")
             #expect(shown.contains(Self.plain("Continuing drops the question")), "\(shown)")
+        }
+    }
+
+    /// In its first half minute at the limit a chat may still end a call: the card says that it works, and what Continue does
+    /// to that; both go as it stops, with the card open.
+    @Test func aChatStillAtWorkIsNotCalledStopped() async throws {
+        try await showWindow { window, controller, grid in
+            room.lists.claude[0].lastEventAt = room.now.addingTimeInterval(-10)
+            await controller.settle()
+            let model = try await open(grid, in: window)
+            var shown = Self.plain(try Self.lines(inTheCardOf: window).map(\.text).joined(separator: " "))
+            #expect(shown.contains(Self.plain("is still working")) && !shown.contains(Self.plain("stopped mid-task")), "\(shown)")
+            #expect(shown.contains(Self.plain("Continuing stops it")) && model.caution == .working, "\(shown)")
+            room.now += 25
+            await controller.checkLimits()
+            await Views.expectSoon { !model.chat.isWorking }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            shown = Self.plain(try Self.lines(inTheCardOf: window).map(\.text).joined(separator: " "))
+            #expect(shown.contains(Self.plain("stopped mid-task")) && !shown.contains(Self.plain("still working")), "\(shown)")
+            #expect(!shown.contains(Self.plain("Continuing stops it")) && model.caution == nil, "\(shown)")
         }
     }
 
@@ -847,12 +890,12 @@ struct ControlRoomLimitCardTests {
     }
 
     private static func header(
-        limit: ControlRoomLimitMark?, state: String = "working 22 min", isPinned: Bool = true, isHovering: Bool = false
+        limit: ControlRoomLimitMark?, state: String = "working 22 min", isPinned: Bool = true, isHovering: Bool = false, isAtLimit: Bool = false
     ) -> some View {
         ControlRoomPaneHeader(
             look: ControlRoomPaneLook(
                 slot: 0, project: "Workdeck", title: "Review screen polish", account: "main", state: state, stateTint: .blue,
-                border: .plain, isEnded: false
+                border: .plain, isEnded: false, isAtLimit: isAtLimit
             ),
             isZoomed: false, isPinned: isPinned, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {}, limit: limit, isHovering: isHovering
         )

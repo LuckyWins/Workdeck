@@ -24,7 +24,7 @@ struct ControlRoomPaneCloseTests {
 
     /// Ending the session ends every pane and chat in it: another one there always asks, whatever the chat does.
     @Test func aSharedTerminalAlwaysAsks() {
-        for state: ControlRoomChatState? in [.live(.idle), .live(.working), .live(.compacting), .live(.waiting), .stopped, nil] {
+        for state: ControlRoomChatState? in [.live(.idle), .live(.working), .live(.compacting), .live(.waiting), .stopped(.atLimit), .stopped(.afterLimit), nil] {
             #expect(ControlRoomPaneClose.decide(state: state, shared: true, screen: .promptEmpty) == .ask(.sharedTerminal))
         }
     }

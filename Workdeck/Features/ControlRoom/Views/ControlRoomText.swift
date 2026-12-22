@@ -195,6 +195,8 @@ nonisolated enum ControlRoomText {
     /// A chat at its account's plan limit (dialogs spec §5): the word in its pane's header and in its row, and what opens
     /// the card.
     static let limitMark = "limit"
+    /// What a chat its limit stopped reads as once the limit is over, until its next event.
+    static let stoppedAfterLimit = "stopped"
     static let limitContinue = "Continue with another account…"
 
     /// Its row's line: "limit · resets 21:40".
@@ -228,6 +230,8 @@ nonisolated enum ControlRoomText {
     ) -> String {
         let state: String? = if chat.isWaiting {
             "waits for your answer."
+        } else if chat.isWorking {
+            "is still working."
         } else if chat.isMidTask {
             "stopped mid-task."
         } else {

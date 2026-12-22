@@ -999,22 +999,22 @@ final class ControlRoomGridController {
         return ChatToMove(
             sessionID: sessionID, tmuxSession: chat.sessionName, slot: visibleSlot(of: chat.sessionName),
             account: chat.chat.account ?? ClaudeInstance.mainName,
-            isMidTask: controlRoom.limit(of: sessionID)?.stoppedMidTask ?? (chat.status != .idle),
-            project: chat.chat.project, title: chat.title, isWaiting: chat.status == .waiting
+            isMidTask: controlRoom.limit(of: sessionID)?.stoppedMidTask ?? (chat.status != .idle || controlRoom.wasCutShort(sessionID)),
+            project: chat.chat.project, title: chat.title, isWaiting: chat.status == .waiting, isWorking: chat.isAtWork
         )
     }
 
-    /// What × would ask about the chat before its terminal ends, read now, as far as it is news on the limit card. A chat
-    /// at its limit stopped there, so only one that went on since is working; one that waits for an answer waits at its
-    /// limit too. A screen that is no prompt box is most often the limit's own menu: nothing is said of it.
+    /// What × would ask about the chat before its terminal ends, read now, as far as it is news on the limit card: that its
+    /// limit stopped it is none, that it works still or again is, and one that waits for an answer waits at its limit
+    /// too. A screen that is no prompt box is most often the limit's own menu: nothing is said of it.
     func caution(forMoving chat: ChatToMove) async -> ControlRoomPaneClose.Reason? {
         // What tmux listed last counts when it lists nothing now.
         let shared = await sharedByListingNow(chat.tmuxSession) ?? controlRoom.tmuxSessionIsShared(chat.tmuxSession)
         if shared == true { return .sharedTerminal }
-        switch controlRoom.tmuxChats[chat.tmuxSession]?.status {
-        case .waiting: return .waitingForYou
-        case .working, .compacting: if controlRoom.limit(of: chat.sessionID) == nil { return .working }
-        case .idle, nil: break
+        switch controlRoom.tmuxChats[chat.tmuxSession] {
+        case let shown? where shown.status == .waiting: return .waitingForYou
+        case let shown? where shown.isAtWork: return .working
+        default: break
         }
         guard shared != nil else { return .unreadable }
         return await controlRoom.writer.readComposer(sessionID: chat.sessionID) == .promptWithDraft ? .draft : nil

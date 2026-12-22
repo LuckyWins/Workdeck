@@ -12,13 +12,13 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     var tmuxSession: String?
     var lastActivity: Date
     var preview: TurnKey?
-    /// Its plan limit stopped it (`ControlRoomChatState.stops`).
-    var isStopped = false
+    /// Set while its plan limit has it stopped.
+    var stop: ControlRoomChatState.Stop?
 
     var id: String { chat.sessionID }
 
     /// What it reads as.
-    var state: ControlRoomChatState { ControlRoomChatState(status, isStopped: isStopped) }
+    var state: ControlRoomChatState { ControlRoomChatState(status, stop: stop) }
 
     var inTmux: Bool { tmuxSession != nil }
 
@@ -31,7 +31,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
             "tmuxSession": tmuxSession as Any,
             "lastActivity": lastActivity,
             "preview": preview as Any,
-            "isStopped": isStopped,
+            "stop": stop as Any,
         ], displayStyle: .struct)
     }
 

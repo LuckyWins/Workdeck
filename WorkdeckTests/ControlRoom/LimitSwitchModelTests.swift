@@ -295,7 +295,6 @@ final class LimitSwitchModelTests {
         #expect(switcher.moves.count == 1 && defaults.isEmpty)
     }
 
-    /// The card or the window goes: the move goes on, and the checkbox still counts.
     /// Nobody knows whether it runs there: another Continue could start it twice, and so could a command.
     @Test func aStartNobodyKnowsOfIsTheEndToo() async {
         let model = await model()
@@ -312,6 +311,7 @@ final class LimitSwitchModelTests {
         #expect(model.chat.sessionID == "c1")
     }
 
+    /// The card or the window goes: the move goes on, and the checkbox still counts.
     @Test func theMoveOutlivesTheCard() async throws {
         let gate = TestGate()
         switcher.gate = { await gate.wait() }
@@ -352,6 +352,53 @@ final class LimitSwitchModelTests {
         #expect(switcher.moves.isEmpty)
         #expect(await model.continue())
         #expect(switcher.moves.count == 1)
+    }
+
+    /// In its first half minute at the limit a chat may still work: that is said, and Continue is the answer. It goes as the
+    /// chat stops, and one that works again, or asks something, says so with no press.
+    @Test func thatItWorksIsSaidWhileItDoes() async {
+        chat?.isWorking = true
+        caution = .working
+        let model = await model()
+        #expect(model.caution == .working)
+        chat?.isWorking = false
+        caution = nil
+        #expect(model.caution == nil)
+        chat?.isWaiting = true
+        #expect(model.caution == .waitingForYou)
+        chat?.isWaiting = false
+        chat?.isWorking = true
+        #expect(model.caution == .working)
+        caution = .working
+        #expect(await model.continue(), "said already")
+        #expect(switcher.moves.map(\.chat.isWorking) == [true])
+        #expect(model.caution == .working, "it stays as it was")
+    }
+
+    /// Another program in its terminal counts for more, and text in its box is said once it stopped.
+    @Test func whatElseTheTerminalHoldsOutlastsTheWork() async {
+        chat?.isWorking = true
+        caution = .sharedTerminal
+        let model = await model()
+        #expect(model.caution == .sharedTerminal)
+        chat?.isWorking = false
+        #expect(model.caution == .sharedTerminal)
+        caution = .draft
+        #expect(await !model.continue())
+        #expect(model.caution == .draft && switcher.moves.isEmpty)
+    }
+
+    /// It stopped as Continue was pressed: what was said holds no more, and nothing else is.
+    @Test func aChatThatStopsAtThePressMoves() async {
+        chat?.isWorking = true
+        caution = .working
+        let model = await model()
+        cautionGate = { [unowned self] in
+            chat?.isWorking = false
+            caution = nil
+        }
+        #expect(await model.continue())
+        #expect(model.caution == nil && switcher.moves.count == 1)
     }
 
     @Test func whatIsNotSoAnyMoreIsForgotten() async {

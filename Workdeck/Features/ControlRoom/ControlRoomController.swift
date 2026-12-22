@@ -327,7 +327,7 @@ final class ControlRoomController {
             guard let status = row.status else { return nil }
             return ComposerChat(
                 sessionID: row.id, project: row.chat.project, name: ControlRoomText.chatName(row.title),
-                status: status, isInTmux: inTmux.contains(row.id), lastActivity: row.lastActivity, isStopped: row.isStopped
+                status: status, isInTmux: inTmux.contains(row.id), lastActivity: row.lastActivity, stop: row.stop
             )
         }
     }
@@ -701,13 +701,22 @@ final class ControlRoomController {
     private(set) var chatLimits: [String: ChatLimit] = [:]
     /// Since when, as far as is known: the mark, or the usage that showed the window full.
     @ObservationIgnored private var chatLimitsSince: [String: Date] = [:]
-    /// The chats their limit stopped, by session ID (`ControlRoomChatState.stops`): their rows say so.
-    @ObservationIgnored private var stoppedChats: Set<String> = []
+    /// The chats their limit stopped, by session ID: their rows say so.
+    @ObservationIgnored private var stops: [String: ControlRoomChatState.Stop] = [:]
+    /// The last event of each chat a limit stopped, by session ID: nothing sets the chat going as the limit ends, so it
+    /// stays stopped until the next. Kept while the window is closed, which may be until the reset.
+    @ObservationIgnored private var stoppedAt: [String: Date] = [:]
 
     /// The plan limit a chat is at; `nil` when it is at none, for a Codex chat or one outside Workdeck's tmux, and while
     /// the window is closed.
     func limit(of sessionID: String) -> ChatLimit? {
         chatLimits[sessionID]
+    }
+
+    /// Whether a limit cut the chat's turn short, as the chat itself said: it may read as idle, and stays so once the limit
+    /// is over, until it works on or gets a prompt.
+    func wasCutShort(_ sessionID: String) -> Bool {
+        limitMarks[sessionID] != nil
     }
 
     /// Looks at the accounts' usage again, then at the screen of each chat that may wait at its limit, one after another.
@@ -742,7 +751,7 @@ final class ControlRoomController {
     private func marked(_ rows: [ControlRoomChat]) -> [ControlRoomChat] {
         rows.map { row in
             var row = row
-            row.isStopped = stoppedChats.contains(row.id)
+            row.stop = stops[row.id]
             return row
         }
     }
@@ -750,7 +759,7 @@ final class ControlRoomController {
     private func marked(_ rows: [String: ControlRoomTmuxChat]) -> [String: ControlRoomTmuxChat] {
         rows.mapValues { row in
             var row = row
-            row.isStopped = stoppedChats.contains(row.chat.sessionID)
+            row.stop = stops[row.chat.sessionID]
             return row
         }
     }
@@ -764,7 +773,7 @@ final class ControlRoomController {
         return now.timeIntervalSince(session.lastEventAt) >= ControlRoomChatState.silence && ChatLimit.isNear(usage(session.instance), now: now)
     }
 
-    /// Works out the limit of each chat in `rows` from its account's usage and its mark, and whether it stopped the chat.
+    /// Works out the limit of each chat in `rows` from its account's usage and its mark, and whether one stopped the chat.
     /// A mark goes once the chat moved or left, and one that ended is kept until then, so that later usage does not bring
     /// it back.
     private func rebuildChatLimits(in rows: [String: ControlRoomTmuxChat]) {
@@ -777,7 +786,7 @@ final class ControlRoomController {
         var marks: [String: LimitMark] = [:]
         var atLimit: [String: ChatLimit] = [:]
         var since: [String: Date] = [:]
-        var stopped: Set<String> = []
+        var stops: [String: ControlRoomChatState.Stop] = [:]
         for session in claudeSessions(in: rows) {
             var mark = limitMarks[session.id].flatMap { session.hasMoved(since: $0.at) ? nil : $0 }
             if let failed = session.rateLimitedAt, failed > mark?.at ?? .distantPast {
@@ -788,12 +797,15 @@ final class ControlRoomController {
             let full = fullWindows[session.instance]
             atLimit[session.id] = ChatLimit.of(session, full: full?.stopping, mark: mark)
             since[session.id] = atLimit[session.id].map { _ in mark?.at ?? full?.stoppingSince ?? now }
-            if ControlRoomChatState.stops(session, at: atLimit[session.id], now: now) {
-                stopped.insert(session.id)
+            stops[session.id] = ControlRoomChatState.stop(of: session, at: atLimit[session.id], stoppedAt: stoppedAt[session.id], now: now)
+            if stops[session.id] == .atLimit {
+                stoppedAt[session.id] = session.lastEventAt
             }
         }
+        let lastEvents = Dictionary(currentSessionList.map { ($0.id, $0.lastEventAt) }) { $1 }
+        stoppedAt = stoppedAt.filter { lastEvents[$0.key] == $0.value }
         limitMarks = marks
-        stoppedChats = stopped
+        self.stops = stops
         let feedChanged = filter.chat.map { atLimit[$0] != chatLimits[$0] || since[$0] != chatLimitsSince[$0] } ?? false
         chatLimitsSince = since
         if atLimit != chatLimits {
@@ -930,7 +942,7 @@ final class ControlRoomController {
         limitMarks = [:]
         chatLimits = [:]
         chatLimitsSince = [:]
-        stoppedChats = []
+        stops = [:]
         pendingTaps = nil
         isLoading = false
         held = HeldEvents()
@@ -1231,6 +1243,11 @@ final class ControlRoomController {
     func isRunning(chat sessionID: String) -> Bool {
         guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }
         return session.pid == nil || ownProcess(of: session) != nil
+    }
+
+    /// Whether the store has the chat and was never told its process.
+    func isWithoutProcess(chat sessionID: String) -> Bool {
+        claudeSessions().contains { $0.id == sessionID && $0.pid == nil }
     }
 
     private func ownProcess(of session: ClaudeSession) -> ChatProcess? {

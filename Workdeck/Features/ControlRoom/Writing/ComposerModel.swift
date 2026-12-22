@@ -26,13 +26,13 @@ nonisolated struct ComposerChat: Equatable, Sendable, CustomStringConvertible, C
     /// One of Workdeck's tmux sessions shows it now.
     let isInTmux: Bool
     let lastActivity: Date
-    /// Its plan limit stopped it (`ControlRoomChatState.stops`).
-    var isStopped = false
+    /// Set while its plan limit has it stopped.
+    var stop: ControlRoomChatState.Stop?
 
     var description: String { "ComposerChat(\(sessionID))" }
 
     var customMirror: Mirror {
-        Mirror(self, children: ["sessionID": sessionID, "status": status, "isInTmux": isInTmux, "isStopped": isStopped], displayStyle: .struct)
+        Mirror(self, children: ["sessionID": sessionID, "status": status, "isInTmux": isInTmux, "stop": stop as Any], displayStyle: .struct)
     }
 }
 
@@ -479,7 +479,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         let state = switch dimmed {
         case .notInTmux: ControlRoomText.composerPickerNotInTmux
         case .waiting: ControlRoomText.composerPickerWaits
-        case .nobody, nil: ControlRoomChatState(chat.status, isStopped: chat.isStopped).word
+        case .nobody, nil: ControlRoomChatState(chat.status, stop: chat.stop).word
         }
         return ComposerPickerEntry(
             address: .chat(chat.sessionID), name: chat.name, project: chat.project, note: "\(chat.project) · \(state)", dimmed: dimmed

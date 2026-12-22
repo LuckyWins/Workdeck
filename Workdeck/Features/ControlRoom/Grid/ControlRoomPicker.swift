@@ -15,7 +15,7 @@ nonisolated enum ControlRoomPickerSection: CaseIterable, Sendable {
 
 /// What a picker row says about its chat.
 nonisolated enum ControlRoomPickerState: Equatable, Sendable {
-    case asksQuestion(since: Date), needsYou(since: Date), working, stopped, finished, idle(since: Date)
+    case asksQuestion(since: Date), needsYou(since: Date), working, stopped(ControlRoomChatState.Stop), finished, idle(since: Date)
 
     /// How long an idle chat still counts as finished.
     static let finishedWindow: TimeInterval = 10 * 60
@@ -28,8 +28,8 @@ nonisolated enum ControlRoomPickerState: Equatable, Sendable {
             "needs you · \(ControlRoomText.relativeTime(since, now: now, calendar: calendar))"
         case .working:
             "working"
-        case .stopped:
-            ControlRoomText.limitMark
+        case .stopped(let stop):
+            ControlRoomChatState.stopped(stop).word
         case .finished:
             "✓ finished"
         case .idle(let since):
@@ -39,8 +39,8 @@ nonisolated enum ControlRoomPickerState: Equatable, Sendable {
 
     var isOrange: Bool {
         switch self {
-        case .asksQuestion, .needsYou, .stopped: true
-        case .working, .finished, .idle: false
+        case .asksQuestion, .needsYou, .stopped(.atLimit): true
+        case .working, .stopped(.afterLimit), .finished, .idle: false
         }
     }
 
@@ -110,8 +110,8 @@ nonisolated enum ControlRoomPicker {
             return .needsYou(since: chat.since)
         case .live(.working), .live(.compacting):
             return .working
-        case .stopped:
-            return .stopped
+        case .stopped(let stop):
+            return .stopped(stop)
         case .live(.idle), .ended:
             if now.timeIntervalSince(chat.lastActivity) <= ControlRoomPickerState.finishedWindow { return .finished }
             return .idle(since: chat.lastActivity)

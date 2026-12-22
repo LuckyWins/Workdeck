@@ -13,11 +13,13 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
     let since: Date
     let lastActivity: Date
     let isBlank: Bool
-    /// Its plan limit stopped it (`ControlRoomChatState.stops`).
-    var isStopped = false
+    /// Set while its plan limit has it stopped.
+    var stop: ControlRoomChatState.Stop?
 
     /// What it reads as.
-    var state: ControlRoomChatState { ControlRoomChatState(status, isStopped: isStopped) }
+    var state: ControlRoomChatState { ControlRoomChatState(status, stop: stop) }
+    /// Its agent has something under way, which ends with the terminal.
+    var isAtWork: Bool { state == .live(.working) || state == .live(.compacting) }
 
     var description: String { "ControlRoomTmuxChat(\(sessionName), \(chat.sessionID))" }
 
@@ -29,7 +31,7 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
             "since": since,
             "lastActivity": lastActivity,
             "isBlank": isBlank,
-            "isStopped": isStopped,
+            "stop": stop as Any,
         ], displayStyle: .struct)
     }
 

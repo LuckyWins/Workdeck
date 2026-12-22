@@ -551,7 +551,7 @@ struct ControlRoomChatRow: View {
     /// A rail row has its avatar only; its label keeps what the full row shows: "Fix the limiter, Claude Code, idle,
     /// limit · resets 17:40". A chat its limit stopped has no other state.
     static func railLabel(_ text: ControlRoomRowText, agent: AgentKind, state: ControlRoomChatState) -> String {
-        let states = state == .stopped ? [text.limit ?? state.word] : [state.word, text.limit].compactMap(\.self)
+        let states = if case .stopped = state { [text.limit ?? state.word] } else { [state.word, text.limit].compactMap(\.self) }
         return ([text.title, agent.name] + states).joined(separator: ", ")
     }
 

@@ -122,8 +122,16 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
 
     // MARK: The move
 
-    /// What ends with the chat's terminal beside the chat, or is lost: said before Continue.
-    private(set) var caution: ControlRoomPaneClose.Reason?
+    /// What ends with the chat's terminal beside the chat, or is lost: said before Continue. That it works or asks something
+    /// goes as the chat does; the rest is as its terminal was last read.
+    var caution: ControlRoomPaneClose.Reason? {
+        if isSettled || readCaution == .sharedTerminal { return readCaution }
+        let chat = chat
+        if chat.isWaiting { return .waitingForYou }
+        if chat.isWorking { return .working }
+        return readCaution == .working || readCaution == .waitingForYou ? nil : readCaution
+    }
+    private var readCaution: ControlRoomPaneClose.Reason?
     /// Why the last Continue did not move the chat, and what is true now, until another one or another pick.
     private(set) var error: String?
     /// With `error`, once the chat has ended: what continues it by hand.
@@ -148,7 +156,7 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
             let caution = await sources.caution(chat)
             // Continue reads it again, and counts.
             guard let self, moving == nil else { return }
-            self.caution = caution
+            readCaution = caution
         }
     }
 
@@ -168,18 +176,20 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
         (lastChat, lastLimit, lastEnding, lastPane) = (chat, limit, ending, currentPane)
         pickedAccount = target
         error = nil
+        let told = caution
+        readCaution = told
         isMoving = true
         // Holds the model: the card or the window may go meanwhile.
-        let task = Task { await move(chat, to: target) }
+        let task = Task { await move(chat, to: target, told: told) }
         moving = task
         return await task.value
     }
 
-    private func move(_ chat: ChatToMove, to target: String) async -> Bool {
-        let told = caution
-        caution = await sources.caution(chat)
+    /// `told`: the caution the card showed as Continue was pressed.
+    private func move(_ chat: ChatToMove, to target: String, told: ControlRoomPaneClose.Reason?) async -> Bool {
+        readCaution = await sources.caution(chat)
         var failure: SwitchError?
-        if caution == nil || caution == told {
+        if readCaution == nil || readCaution == told {
             switch await sources.switcher.move(chat, to: target) {
             case .success:
                 if wantsDefault { await sources.setDefaultAccount(target, chat) }

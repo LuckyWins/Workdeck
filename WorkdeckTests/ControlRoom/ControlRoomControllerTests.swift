@@ -2862,7 +2862,7 @@ struct ControlRoomControllerTests {
             let composer = controller.composerChats.first { $0.sessionID == id }
             return [
                 controller.live.first { $0.id == id }?.state, controller.tmuxChats["s-\(id)"]?.state,
-                composer.map { ControlRoomChatState($0.status, isStopped: $0.isStopped) },
+                composer.map { ControlRoomChatState($0.status, stop: $0.stop) },
             ]
         }
         func all(_ state: ControlRoomChatState) -> [ControlRoomChatState?] { [state, state, state] }
@@ -2873,7 +2873,7 @@ struct ControlRoomControllerTests {
         #expect(states("quiet") == all(.live(.working)), "29 s: a call may still run")
         clock.now = clock.now.addingTimeInterval(1)
         await controller.checkLimits()
-        #expect(states("quiet") == all(.stopped))
+        #expect(states("quiet") == all(.stopped(.atLimit)))
         #expect(states("other") == all(.live(.working)), "at no limit")
         #expect(states("asks") == all(.live(.waiting)) && controller.limit(of: "asks") != nil, "it can be answered")
         #expect(states("idle") == all(.live(.idle)) && controller.limit(of: "idle") != nil)
@@ -2886,11 +2886,50 @@ struct ControlRoomControllerTests {
         #expect(states("quiet") == all(.live(.working)))
         clock.now = clock.now.addingTimeInterval(30)
         await controller.checkLimits()
-        #expect(states("quiet") == all(.stopped))
-        // The limit is over: it reads as its events left it.
-        usage.windows = ["main": [used(.fiveHour, 3)]]
+        #expect(states("quiet") == all(.stopped(.atLimit)))
+        controller.isOpen = false
+    }
+
+    /// The limit is over, by its reset or as the account works on past it, and nothing sets the chat going again: it reads as
+    /// stopped until its next event, in a window opened later too.
+    @Test(arguments: [true, false]) func aStoppedChatStaysSoUntilItsNextEvent(resets: Bool) async {
+        lists.claude = [session("quiet", last: 1000, status: .working), session("busy", last: 3595, status: .working)]
+        tmux.names = ["quiet": "s1", "busy": "s2"]
+        usage.windows = ["main": [used(.fiveHour, 100)]]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        func states(_ id: String) -> [ControlRoomChatState?] {
+            [controller.live.first { $0.id == id }?.state, controller.tmuxChats.values.first { $0.chat.sessionID == id }?.state]
+        }
+        #expect(states("quiet") == [.stopped(.atLimit), .stopped(.atLimit)] && states("busy") == [.live(.working), .live(.working)])
+        if resets {
+            clock.now = clock.now.addingTimeInterval(3600)
+            usage.windows = ["main": [used(.fiveHour, 3)]]
+        } else {
+            lists.claude[1].lastWorkAt = clock.now.addingTimeInterval(120)
+            clock.now = clock.now.addingTimeInterval(120)
+            controller.receive([event(.preToolUse, clock.now.timeIntervalSince(fixedNow), session: "busy")], from: .claudeCode)
+            await controller.settle()
+        }
         await controller.checkLimits()
-        #expect(states("quiet") == all(.live(.working)))
+        #expect(controller.limit(of: "quiet") == nil)
+        #expect(states("quiet") == [.stopped(.afterLimit), .stopped(.afterLimit)], "nothing came of it")
+        #expect(states("busy") == [.live(.working), .live(.working)], "its limit never stopped it")
+
+        controller.isOpen = false
+        controller.isOpen = true
+        await controller.settle()
+        await controller.checkLimits()
+        #expect(states("quiet") == [.stopped(.afterLimit), .stopped(.afterLimit)])
+
+        lists.claude[0].lastEventAt = clock.now
+        controller.receive([event(.userPromptSubmit, clock.now.timeIntervalSince(fixedNow), session: "quiet")], from: .claudeCode)
+        await controller.settle()
+        #expect(states("quiet") == [.live(.working), .live(.working)])
+        clock.now = clock.now.addingTimeInterval(600)
+        await controller.checkLimits()
+        #expect(states("quiet") == [.live(.working), .live(.working)], "a long call")
         controller.isOpen = false
     }
 

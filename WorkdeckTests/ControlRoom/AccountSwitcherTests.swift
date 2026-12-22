@@ -258,10 +258,10 @@ final class AccountSwitcherTests {
 
     @Test func aChatWithoutAProcessCannotBeMoved() async {
         let switcher = await open()
-        let refused = SwitchError.notLinked("Workdeck cannot tell which process runs this chat.")
         fixture.lists.claude[0].pid = nil
-        #expect(await switcher.move(chat(), to: "work").failure == refused)
+        #expect(await switcher.move(chat(), to: "work").failure == .notLinked("Workdeck cannot tell which process runs this chat."))
         // One that is gone, or is another program's by now.
+        let refused = SwitchError.notLinked("This chat no longer runs in Workdeck's tmux.")
         fixture.lists.claude[0].pid = 102
         #expect(await switcher.move(chat(), to: "work").failure == refused)
         liveness.startTimes[102] = fixedNow.addingTimeInterval(60)
@@ -269,6 +269,9 @@ final class AccountSwitcherTests {
         // One in another terminal: ending this one would not end the chat.
         fixture.lists.claude[0].pid = pid
         tmux.names["c1"] = "elsewhere"
+        #expect(await switcher.move(chat(), to: "work").failure == refused)
+        // It ended while the card read its terminal, and has left the list.
+        fixture.lists.claude.removeFirst()
         #expect(await switcher.move(chat(), to: "work").failure == refused)
         #expect(steps.isEmpty && tmux.endRequests.isEmpty)
         room.isOpen = false

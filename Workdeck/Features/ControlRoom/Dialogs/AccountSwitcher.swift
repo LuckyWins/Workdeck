@@ -17,11 +17,14 @@ nonisolated struct ChatToMove: Equatable, Sendable, CustomStringConvertible, Cus
     var title: String?
     /// It waits for an answer, which its terminal takes along.
     var isWaiting = false
+    /// It works still, as a chat may for a moment at its limit: its terminal stops it.
+    var isWorking = false
 
     var description: String { "ChatToMove(\(sessionID))" }
     var customMirror: Mirror {
-        Mirror(self, children: ["sessionID": sessionID, "slot": slot as Any, "account": account, "isMidTask": isMidTask, "isWaiting": isWaiting],
-               displayStyle: .struct)
+        Mirror(self, children: [
+            "sessionID": sessionID, "slot": slot as Any, "account": account, "isMidTask": isMidTask, "isWaiting": isWaiting, "isWorking": isWorking,
+        ], displayStyle: .struct)
     }
 }
 
@@ -159,9 +162,9 @@ final class AccountSwitcher: AccountSwitching {
         guard let target = accounts().first(where: { $0.name == account }) else {
             throw .notLinked(ChatStartError.accountMissing(account).message)
         }
-        // Only a known process can be seen to be gone.
+        // Only a known process can be seen to be gone. The chat may also have ended since the card opened.
         guard let process = controlRoom.process(ofChat: chat.sessionID, inTmuxSession: chat.tmuxSession) else {
-            throw .notLinked(ControlRoomText.limitNoProcess)
+            throw .notLinked(controlRoom.isWithoutProcess(chat: chat.sessionID) ? ControlRoomText.limitNoProcess : ControlRoomText.limitNotInTmux)
         }
         if let refusal = grid.beginMove(of: chat.tmuxSession, in: chat.slot, as: chat.sessionID) {
             throw .notLinked(ControlRoomText.limitRefusal(refusal))

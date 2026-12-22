@@ -2251,7 +2251,8 @@ final class ControlRoomFixture {
     /// The accounts' usage; none is known until a test sets it.
     let usage = FakeAccountUsage()
     let calendar = Calendar.current
-    let now: Date
+    /// The controller's clock.
+    var now: Date
 
     var claudeLive: URL { root.appending(path: "sessions") }
     var codexLive: URL { root.appending(path: "sessions-codex") }
@@ -2279,7 +2280,6 @@ final class ControlRoomFixture {
         liveness: any ProcessLiveness = SystemProcessLiveness()
     ) -> ControlRoomController {
         let lists = lists
-        let now = now
         let usage = usage
         return ControlRoomController(
             claudeSessions: { lists.claude },
@@ -2292,12 +2292,12 @@ final class ControlRoomFixture {
             tmux: tmux ?? self.tmux,
             activateClaude: activate,
             activateCodex: activate,
-            clock: { now },
+            clock: { self.now },
             calendar: calendar,
             sleep: { _ in },
             terminal: { terminal },
             liveness: liveness,
-            usage: { usage.snapshot(of: $0 ?? "main", now: now) },
+            usage: { usage.snapshot(of: $0 ?? "main", now: self.now) },
             limitPause: { await endlessPause() },
             dayChanges: { _ in }
         )

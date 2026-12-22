@@ -1129,7 +1129,7 @@ struct ControlRoomGridControllerTests {
         await room.settle()
         #expect(await room.readTmuxNow())
         await room.settle()
-        #expect(controller.chatToMove("a") == ChatToMove(sessionID: "a", tmuxSession: "a", slot: 0, account: "main", isMidTask: true, project: "Workdeck", title: "Review screen"))
+        #expect(controller.chatToMove("a") == ChatToMove(sessionID: "a", tmuxSession: "a", slot: 0, account: "main", isMidTask: true, project: "Workdeck", title: "Review screen", isWorking: true))
         #expect(controller.chatToMove("b") == ChatToMove(sessionID: "b", tmuxSession: "b", slot: 1, account: "work", isMidTask: false, project: "Workdeck", title: nil))
         #expect(controller.chatToMove("off")?.tmuxSession == "off" && controller.chatToMove("off")?.slot == nil)
         #expect(room.tmuxChats["x"] != nil && controller.chatToMove("x") == nil, "Codex")
@@ -1138,6 +1138,7 @@ struct ControlRoomGridControllerTests {
         fixture.lists.claude[0].status = .waiting
         await room.settle()
         #expect(controller.chatToMove("a")?.isWaiting == true && controller.chatToMove("a")?.isMidTask == true)
+        #expect(controller.chatToMove("a")?.isWorking == false)
         room.isOpen = false
     }
 
@@ -1163,17 +1164,53 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
-    /// At its limit a chat may still wait for an answer: its question goes with the terminal, as × says. That it works is no
-    /// news there.
+    /// At its limit a chat may still wait for an answer, or end a call: that goes with the terminal, as × says. Silent for
+    /// half a minute it has stopped there, which is no news.
     @Test func aQuestionIsSaidBeforeItsChatMoves() async throws {
         fixture.usage.windows["main"] = [UsageWindow(kind: .fiveHour, usedPercent: 100, resetsAt: fixture.now.addingTimeInterval(4800))]
         let (controller, room) = await make(chats: ["q": .waiting, "w": .working, "c": .compacting], terminal: FakeChatTerminal())
         #expect(room.chatLimits.count == 3)
+        for index in fixture.lists.claude.indices { fixture.lists.claude[index].lastEventAt = fixture.now }
+        await room.settle()
+        for (id, reason) in [("q", ControlRoomPaneClose.Reason.waitingForYou), ("w", .working), ("c", .working)] {
+            let chat = try #require(controller.chatToMove(id))
+            #expect(await controller.caution(forMoving: chat) == reason, "\(id)")
+            #expect(chat.isWorking == (id != "q") && chat.isMidTask)
+        }
+        fixture.now += ControlRoomChatState.silence
+        await room.checkLimits()
         for (id, reason) in [("q", ControlRoomPaneClose.Reason.waitingForYou), ("w", nil), ("c", nil)] {
-            #expect(await controller.caution(forMoving: try #require(controller.chatToMove(id))) == reason, "\(id)")
+            let chat = try #require(controller.chatToMove(id))
+            #expect(await controller.caution(forMoving: chat) == reason, "\(id)")
+            #expect(!chat.isWorking && chat.isMidTask)
         }
         fixture.tmux.morePanes = ["q": 1]
         #expect(await controller.caution(forMoving: try #require(controller.chatToMove("q"))) == .sharedTerminal)
+        room.isOpen = false
+    }
+
+    /// A turn that failed on the limit reads as idle. It goes on with "Continue." all the same, also once the limit ended:
+    /// what ends that is only that the chat worked on, or got a prompt.
+    @Test func aChatStoppedMidTaskStaysSoAfterItsLimit() async throws {
+        let resetsAt = fixture.now.addingTimeInterval(4800)
+        fixture.usage.windows["main"] = [UsageWindow(kind: .fiveHour, usedPercent: 100, resetsAt: resetsAt)]
+        let (controller, room) = await make(chats: ["failed": .idle, "idle": .idle, "silent": .working], terminal: FakeChatTerminal())
+        fixture.lists.claude[0].rateLimitFailureAt = fixture.now
+        fixture.now += 60
+        await room.settle()
+        await room.checkLimits()
+        #expect(["failed", "idle", "silent"].map { controller.chatToMove($0)?.isMidTask } == [true, false, true])
+        // The next period runs.
+        fixture.now = resetsAt.addingTimeInterval(1)
+        fixture.usage.windows["main"] = []
+        await room.checkLimits()
+        #expect(room.chatLimits.isEmpty)
+        #expect(["failed", "idle", "silent"].map { controller.chatToMove($0)?.isMidTask } == [true, false, true])
+        // A prompt, answered since.
+        fixture.lists.claude[0].lastMoveAt = fixture.now
+        await room.settle()
+        await room.checkLimits()
+        #expect(controller.chatToMove("failed")?.isMidTask == false)
         room.isOpen = false
     }
 
