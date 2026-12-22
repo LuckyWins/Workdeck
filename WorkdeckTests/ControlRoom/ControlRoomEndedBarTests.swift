@@ -583,6 +583,40 @@ final class ControlRoomEndedBarTests {
 
     // MARK: The feed
 
+    /// The chat in the feed ends, and the bar that takes the field's place is taller: the feed stays on its end. More than
+    /// once, as now and then SwiftUI leaves the bar out of what it reports of the scroll view.
+    @Test(arguments: 1...8) func theBarCoversNoWords(time: Int) async throws {
+        past.chats = [PastChatsFixture.chat("a", owner: "work")]
+        past.withoutHooks = ["work"]
+        for turn in 0..<15 {
+            let at = fixture.now.addingTimeInterval(Double(turn - 20) * 120)
+            await fixture.source.scriptPrompt("Prompt \(turn)", at: at)
+            await fixture.source.script("Answer \(turn)", at: at.addingTimeInterval(60))
+            for (name, later) in [(HookEventName.userPromptSubmit, 0.0), (.stop, 60)] {
+                var event = HookEvent(time: at.addingTimeInterval(later), name: name, sessionID: "a")
+                event.cwd = "/p/website"
+                event.instance = "work"
+                writeSessionEvent(event, to: fixture.claudeLive)
+            }
+        }
+        await open()
+        room.filter.chat = "a"
+        await room.settle()
+        let view = ControlRoomFeedView(controller: room).environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
+        try await Views.show(view, size: CGSize(width: ControlRoomChatPanelWidth.minimum, height: 500)) { window in
+            await Views.expectSoon { Views.feedScrollView(in: window) != nil }
+            let scroll = try #require(Views.feedScrollView(in: window))
+            var hidden: CGFloat { (scroll.documentView?.frame.height ?? 0) + scroll.contentInsets.bottom - scroll.contentView.bounds.maxY }
+            await Views.expectSoon("the feed did not open on its bottom") { scroll.contentView.bounds.height > 0 && hidden < 1 }
+            let field = scroll.contentInsets.bottom
+            await end("a")
+            await Views.expectSoon("the bar did not come") { scroll.contentInsets.bottom > field + 40 }
+            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            #expect(hidden < 1, "\(hidden) pt of the feed lie under the bar")
+        }
+        room.isOpen = false
+    }
+
     /// The bar stands in the message field's place only while the chat is over, and has the past chats read as it comes.
     @Test func aLiveChatHasItsFieldAndItsDraftBack() async throws {
         await open(["old": "old"], slots: ["old"])

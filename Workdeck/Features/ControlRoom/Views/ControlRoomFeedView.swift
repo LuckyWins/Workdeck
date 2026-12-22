@@ -261,7 +261,8 @@ nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
 /// keyboard) still show as the view moving up over content of the same height, which nothing of Workdeck's does:
 /// its own scrolls go down. No state waits for a scroll to land, so a scroll that never lands leaves nothing behind;
 /// and growth under a view resting on the content's very end follows whatever the scroll phase last said, so an end
-/// SwiftUI never reports cannot hold the following either.
+/// SwiftUI never reports cannot hold the following either. What stands under the feed growing over that end (the message
+/// field, an ended chat's bar) is followed as well.
 ///
 /// The view keeps it where SwiftUI does not observe it (`ControlRoomFeedScroll`): it changes on every scroll frame.
 /// The body reads only `atTop` and `fits`.
@@ -295,6 +296,10 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     mutating func take(_ new: ControlRoomScrollEdges) -> Bool {
         defer { edges = new }
         guard !isHeld else { return false }
+        // Nothing in the feed changed, but its end went under what stands over its bottom, which grew.
+        if isFollowing, !isUserScrolling, edges.atEnd, !new.atEnd, new.offset == edges.offset, new.contentHeight == edges.contentHeight {
+            return true
+        }
         if new.offset != edges.offset {
             // A scroll of the user's that is under way may be what moved the view.
             growthWaits = isUserScrolling
@@ -317,6 +322,12 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
             return false
         }
         return isFollowing && !growthWaits && new.contentHeight > edges.contentHeight
+    }
+
+    /// Whether the feed goes on showing its end as what stands under it grows. `take` sees that growth too, but SwiftUI
+    /// reports two geometries a frame at most: a chat that ends has new rows and its bar in one, and the bar's is left out.
+    var keepsEnd: Bool {
+        isFollowing && !isUserScrolling && !isHeld
     }
 
     /// The scroll phase changed: `isScrolling` while the user drags, wheels or the scroll decelerates. A scroll of
@@ -446,6 +457,11 @@ struct ControlRoomFeedView: View {
         // The message field (part 3 spec §3) or an ended chat's bar, also under a placeholder; the panel goes with it when hidden.
         .safeAreaInset(edge: .bottom, spacing: 0) {
             ControlRoomFeedFoot(controller: controller)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { old, new in
+                    if new > old, scroll?.follow.keepsEnd == true {
+                        position.scrollTo(edge: .bottom)
+                    }
+                }
         }
         // Here rather than on the scroll view, so a filter changed while a placeholder shows also starts the next feed
         // fresh, on its bottom.

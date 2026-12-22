@@ -696,6 +696,55 @@ struct ControlRoomViewsTests {
         #expect(scrolls(view(at: 204, height: 820, bottom: true, end: false)))
     }
 
+    /// The message field grows a line, or an ended chat's bar takes its place: the content and the offset are as they were,
+    /// and the newest lines would lie under it.
+    @Test func aGrowingMessageFieldKeepsTheEndInView() {
+        var follow = ControlRoomScrollFollow()
+        func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
+            follow.take(new)
+        }
+        _ = follow.take(view(at: 200, height: 800, bottom: true))
+        // A line, then more than the slack at once.
+        #expect(scrolls(view(at: 200, height: 800, bottom: true, end: false)))
+        #expect(!scrolls(view(at: 217, height: 800, bottom: true)))
+        #expect(scrolls(view(at: 217, height: 800)))
+        // Once: a scroll that does not land is not asked for again and again.
+        #expect(!scrolls(view(at: 217, height: 800)))
+        #expect(!scrolls(view(at: 302, height: 800, bottom: true)))
+        // It shrinks: nothing to do.
+        #expect(!scrolls(view(at: 302, height: 800, bottom: true)))
+        // The feed is held, the user scrolls, or they had scrolled up: it stays.
+        #expect(follow.keepsEnd)
+        follow.hold()
+        #expect(!scrolls(view(at: 302, height: 800)) && !follow.keepsEnd)
+        _ = follow.take(view(at: 387, height: 800, bottom: true))
+        follow.release()
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 387, height: 800, bottom: true, end: false)) && !follow.keepsEnd)
+        #expect(!scrolls(view(at: 100, height: 800)))
+        follow.userScrolling(false)
+        #expect(!scrolls(view(at: 100, height: 800)) && !follow.keepsEnd)
+    }
+
+    @Test func aGrowingMessageFieldCoversNoWords() async throws {
+        try await ScrolledFeed().show { feed in
+            let before = feed.foot
+            for lines in 2...5 {
+                await feed.type((1...lines).map { "line \($0)" }.joined(separator: "\n"))
+                #expect(feed.isAtEnd, "\(feed.below) pt of the newest message lie under the field of \(lines) lines")
+            }
+            #expect(feed.foot > before + 50, "the field did not grow: \(before) to \(feed.foot)")
+            await feed.message("The next one")
+            #expect(feed.isAtEnd)
+            // Scrolled up, the feed stays where it is read.
+            await feed.type("")
+            await feed.scroll(by: -300)
+            let below = feed.below - feed.foot
+            await feed.type("one\ntwo\nthree")
+            #expect(abs(feed.below - feed.foot - below) < 1)
+        }
+    }
+
     @Test func aClickOnNewBelowFollowsTheBottomAgain() {
         var follow = ControlRoomScrollFollow()
         func scrolls(_ new: ControlRoomScrollEdges) -> Bool {
@@ -2455,6 +2504,7 @@ final class ScrolledFeed {
             writeSessionEvent(Self.event(.stop, at.addingTimeInterval(60)), to: fixture.claudeLive)
         }
         fixture.lists.claude = [ClaudeSession(id: "a", cwd: "/p/Workdeck", status: .idle, since: start, lastEventAt: fixture.now)]
+        fixture.tmux.names = ["a": "a"]
         controller = fixture.makeController()
         controller.isOpen = true
         controller.filter.chat = "a"
@@ -2486,6 +2536,16 @@ final class ScrolledFeed {
         await controller.settle()
         await settle()
     }
+
+    /// The message field holds `text`.
+    func type(_ text: String) async {
+        controller.composer.edit(text, caret: 0, in: .chat("a"))
+        await settle()
+        await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+    }
+
+    /// How much of the feed's view the message field covers.
+    var foot: CGFloat { scroll.contentInsets.bottom }
 
     /// The user moves the feed `distance` down and lets go. An offscreen window gets no display refresh, which SwiftUI's
     /// scroll views need to answer a wheel: the clip view is moved, with the notifications AppKit posts around a scroll.
