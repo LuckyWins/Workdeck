@@ -49,7 +49,9 @@ nonisolated enum TmuxSessions {
 
     /// Runs `arguments` as a child process to its end with no input and standard error dropped (tmux's own errors
     /// never land on the view or the commands' output); `nil` when it cannot start or does not end within
-    /// `callTimeout`. Waits on a semaphore, so no run loop turns meanwhile.
+    /// `callTimeout`. Waits on a semaphore, so no run loop turns meanwhile. Its pipes have threads of their own: a block
+    /// for the global queue starts only once the pool has a thread for it, which can take seconds while others block
+    /// theirs, and a call that had long ended then read as one without an answer.
     /// With `input`, those bytes go to its standard input, which is then closed (a message reaches tmux this way, never
     /// as an argument); without, standard input is the null device.
     static func runProcess(_ arguments: [String]) -> TmuxCallResult? { runProcess(arguments, input: nil) }
@@ -76,7 +78,7 @@ nonisolated enum TmuxSessions {
             // tmux can end without reading it all (`-N` with no server, a call ended at `callTimeout`): the write then
             // fails instead of raising SIGPIPE, which would end the app.
             _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
-            DispatchQueue.global().async {
+            Thread.detachNewThread {
                 try? writer.write(contentsOf: input)
                 try? writer.close()
             }
@@ -84,7 +86,7 @@ nonisolated enum TmuxSessions {
         // Read while it runs, so a long answer cannot fill the pipe and stall it.
         let captured = CapturedOutput()
         let reader = pipe.fileHandleForReading
-        DispatchQueue.global().async {
+        Thread.detachNewThread {
             captured.finish(with: reader.readDataToEndOfFile())
         }
         if ended.wait(timeout: .now() + seconds(callTimeout)) == .timedOut {
