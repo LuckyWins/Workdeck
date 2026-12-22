@@ -234,6 +234,21 @@ final class WorkdeckTmuxControllerTests {
         }
     }
 
+    /// Control Room was asked about the chat and has no pane for it: asked as for one that is opened, it would answer that
+    /// a chat that moves comes to a pane in a moment.
+    @Test func openInTerminalAsksControlRoomNothing() async {
+        serverRuns(["abc"])
+        let launcher = FakeTerminalLauncher()
+        let workdeckTmux = controller(launcher: launcher)
+        var asked = false
+        workdeckTmux.showsInControlRoom = { _, _ in asked = true; return true }
+        #expect(await workdeckTmux.openInTerminal(name: "abc"))
+        #expect(!asked && launcher.commands == [attachABC])
+        #expect(await workdeckTmux.openInTerminal(name: "a b;c") == false)
+        #expect(await workdeckTmux.openInTerminal(name: "gone") == false)
+        #expect(launcher.commands == [attachABC])
+    }
+
     @Test func anEndedSessionIsNotOfferedToControlRoom() async {
         serverRuns(["other"])
         let launcher = FakeTerminalLauncher()

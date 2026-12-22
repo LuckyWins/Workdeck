@@ -25,6 +25,8 @@ protocol WorkdeckTmuxing: AnyObject {
     /// Brings forward a Terminal or iTerm2 tab attached to the session, else opens a Terminal window attaching to it.
     /// `false` when the session has ended or Terminal could not be opened.
     func attach(name: String) async -> Bool
+    /// `attach` for a session Control Room was asked about already and has no pane for: it is not asked again.
+    func openInTerminal(name: String) async -> Bool
     /// Runs `command` in a new session named `baseName` or the first free `<baseName>-N`, then attaches to it.
     /// The session's name, or `nil` when it could not be started or attached.
     func run(_ command: String, baseName: String, in directory: URL) async -> String?
@@ -54,8 +56,9 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored private let workspace: any WorkspaceOpening
     @ObservationIgnored private let socket: URL
     /// Control Room's grid (terminals spec §7a): asked with a session's name, and whether the chat was just started, before
-    /// a Terminal window is opened. `true` means the grid showed it, so no Terminal tab or script follows. Read at each
-    /// call, so a window opened or closed between calls is honoured. Only a session's name reaches it.
+    /// a Terminal window is opened. `true` means the grid showed it, or has it wait in its pane for the window's next
+    /// opening, so no Terminal tab or script follows. Read at each call, so a window opened or closed between calls is
+    /// honoured. Only a session's name reaches it.
     @ObservationIgnored var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
     /// Counts refreshes, so an older one that ends late never replaces a newer list.
     @ObservationIgnored private var refreshes = 0
@@ -138,21 +141,25 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     }
 
     func attach(name: String) async -> Bool {
+        await attach(name: name, asksControlRoom: true)
+    }
+
+    func openInTerminal(name: String) async -> Bool {
+        await attach(name: name, asksControlRoom: false)
+    }
+
+    /// The grid is asked only once the session is known to run, and not again for a chat that just started, which it was
+    /// asked about as new.
+    private func attach(name: String, asksControlRoom: Bool) async -> Bool {
         guard WorkdeckTmux.sessionName(forChat: name) == name else {
             WorkdeckLog.cli.notice("tmux attach: refused a session name")
             return false
         }
-        return await attachInTerminal(name: name, isNew: false)
-    }
-
-    /// `attach`'s work after the name check. With `isNew` (a chat `run` just started, which asked the grid as new
-    /// already) the grid is not asked again. The grid is asked only once the session is known to run.
-    private func attachInTerminal(name: String, isNew: Bool) async -> Bool {
         guard let ttys = await clientTTYs(of: name) else {
             WorkdeckLog.cli.notice("tmux attach: the session has ended")
             return false
         }
-        if !isNew, showsInControlRoom?(name, false) == true {
+        if asksControlRoom, showsInControlRoom?(name, false) == true {
             WorkdeckLog.cli.notice("tmux attach: shown in Control Room")
             return true
         }
@@ -213,7 +220,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             WorkdeckLog.cli.notice("tmux run: started a session shown in Control Room")
             return name
         }
-        guard await attachInTerminal(name: name, isNew: true) else {
+        guard await openInTerminal(name: name) else {
             // Nothing may keep running that the caller was told did not start: a chat resumed there and again
             // elsewhere would have two writers.
             await end(name, panePID: opened.panePID, tmux: tmux)

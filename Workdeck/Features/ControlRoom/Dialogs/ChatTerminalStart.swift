@@ -41,7 +41,7 @@ struct ChatTerminalStart {
             found = session
         }
         guard let found else { return .unknown { newSession() != nil } }
-        if !panes.show(session: found, isNew: true) { _ = await tmux.attach(name: found) }
+        if !panes.show(session: found, isNew: true) { _ = await tmux.openInTerminal(name: found) }
         return .started(found)
     }
 

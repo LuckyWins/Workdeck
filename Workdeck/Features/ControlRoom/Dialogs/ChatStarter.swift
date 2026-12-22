@@ -81,11 +81,19 @@ nonisolated enum ChatStartError: Error, Equatable, Sendable, CustomStringConvert
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
 }
 
+/// What a start is at, for the card that waits for it.
+nonisolated enum ChatStartStep: Equatable, Sendable {
+    /// Its pane is kept for the chat, whose tmux session gets this name (`PaneReserving.reserve`).
+    case paneKept(baseName: String)
+    /// Git checks out the new worktree, which can take minutes, or is done with it.
+    case checkout(isRunning: Bool)
+}
+
 /// Starts the chat the New chat card asks for. `ChatStarter`; tests use fakes.
 @MainActor
 protocol ChatStarting: AnyObject {
-    /// The name of the tmux session the chat runs in.
-    func start(_ request: NewChatRequest) async -> Result<String, ChatStartError>
+    /// The name of the tmux session the chat runs in. `onStep` hears what the start is at.
+    func start(_ request: NewChatRequest, onStep: (ChatStartStep) -> Void) async -> Result<String, ChatStartError>
 }
 
 /// Starts a chat in a new session of Workdeck's tmux, whatever Run Terminal chats in tmux says, and has the grid keep its
@@ -121,9 +129,9 @@ final class ChatStarter: ChatStarting {
         self.log = log
     }
 
-    func start(_ request: NewChatRequest) async -> Result<String, ChatStartError> {
+    func start(_ request: NewChatRequest, onStep: (ChatStartStep) -> Void) async -> Result<String, ChatStartError> {
         do throws(ChatStartError) {
-            let name = try await run(request)
+            let name = try await run(request, onStep: onStep)
             let project = URL(filePath: GitCheckout.repositoryPath(of: request.folder.path)).lastPathComponent
             log("new chat started in \(project) " + (request.agent == .codex ? "with Codex" : "on \(request.account ?? "no account")"))
             return .success(name)
@@ -133,7 +141,7 @@ final class ChatStarter: ChatStarting {
         }
     }
 
-    private func run(_ request: NewChatRequest) async throws(ChatStartError) -> String {
+    private func run(_ request: NewChatRequest, onStep: (ChatStartStep) -> Void) async throws(ChatStartError) -> String {
         guard Self.isFolder(request.folder) else { throw .folderMissing }
         guard tmux.isAvailable else { throw .tmuxMissing }
         // A Claude Code chat's ID, given up front so it names the tmux session too. Codex gives its chats theirs: for it
@@ -143,11 +151,12 @@ final class ChatStarter: ChatStarting {
 
         panes.reserve(request.target, for: name)
         defer { panes.release(name) }
+        onStep(.paneKept(baseName: name))
         var worktree: URL?
         var folder = request.folder
         if let branch = request.worktreeBranch {
             let subfolder = await git.state(of: request.folder)?.subfolder ?? ""
-            let made = try await self.worktree(on: branch, for: request)
+            let made = try await self.worktree(on: branch, for: request, onStep: onStep)
             // The project's own place in the repository; the branch may not have it.
             let place = made.appending(path: subfolder)
             folder = subfolder.isEmpty || !Self.isFolder(place) ? made : place
@@ -163,8 +172,12 @@ final class ChatStarter: ChatStarting {
         }
     }
 
-    private func worktree(on branch: String, for request: NewChatRequest) async throws(ChatStartError) -> URL {
+    private func worktree(
+        on branch: String, for request: NewChatRequest, onStep: (ChatStartStep) -> Void
+    ) async throws(ChatStartError) -> URL {
         if let made = request.madeWorktree, Self.isFolder(made) { return made }
+        onStep(.checkout(isRunning: true))
+        defer { onStep(.checkout(isRunning: false)) }
         switch await git.addWorktree(branch: branch, in: request.folder) {
         case let .success(folder): return folder
         case let .failure(error): throw .noWorktree(error)

@@ -765,10 +765,148 @@ struct ControlRoomGridControllerTests {
         #expect(controller.show(session: "n", isNew: true))
         #expect(controller.grid.session(in: slot) == "n")
         #expect(controller.isPinned(slot) == isPinned)
-        #expect(controller.focusRequest == slot)
-        #expect(forwarded.count == 1)
         #expect(fixture.tmux.endRequests.isEmpty)
         #expect(room.tmuxChats["c"] != nil)
+        room.isOpen = false
+    }
+
+    enum Card: CaseIterable { case own, moving, another, none }
+
+    /// A checkout can take minutes and a move seconds, and what is typed elsewhere meanwhile, with its Return, must not go
+    /// to the agent (ruling F1): a chat that comes by itself never brings the window forward, and has the keyboard only
+    /// while its own card shows in the key window. Whoever has it else keeps it.
+    @Test(arguments: Card.allCases, [true, false]) func aChatThatStartedTakesTheKeyboardOnlyUnderItsCard(card: Card, isKey: Bool) async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "c"], pinned: [0, 1]))
+        controller.isKeyWindow = { isKey }
+        controller.keyboardSlot = 0
+        let gate = TestGate()
+        if card == .moving {
+            #expect(controller.beginMove(of: "c", in: 1, as: "c") == nil)
+            try await showMovingCard(of: "c", in: controller, until: gate)
+        } else {
+            controller.reserve(.slot(1), for: "n")
+            if card != .none { try await showStartingCard(of: card == .own ? "n" : "m", in: controller, until: gate) }
+        }
+        let session = card == .moving ? "c" : "n-2"
+        #expect(controller.show(session: session, isNew: true))
+        #expect(controller.grid.session(in: 1) == session)
+        #expect(forwarded.count == 0)
+        #expect(controller.focusRequest == nil, "over a card")
+        controller.dialogs.close()
+        let takes = isKey && (card == .own || card == .moving)
+        #expect(controller.keyboardSlot == (card == .none ? 0 : nil))
+        #expect(controller.focusRequest == (card == .none ? nil : takes ? 1 : 0))
+        gate.open()
+        room.isOpen = false
+    }
+
+    /// The pane it comes to had the keyboard, and another chat then: the keyboard does not pass on to it, and goes to the
+    /// list. A terminal that moved is a new one as well.
+    @Test(arguments: [true, false]) func aChatThatComesByItselfLeavesNoKeyboardInItsPane(moves: Bool) async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "c"], pinned: [0, 1]))
+        var taken = 0
+        controller.takeKeyboardForCard = { ControlRoomPickerKeyboard(release: { taken += 1 }, giveBack: {}) }
+        var toList = 0
+        controller.giveListKeyboard = { toList += 1 }
+        controller.isKeyWindow = { true }
+        if moves {
+            #expect(controller.beginMove(of: "c", in: 1, as: "c") == nil)
+        } else {
+            controller.reserve(.slot(1), for: "n")
+        }
+        controller.keyboardSlot = 1
+        #expect(controller.show(session: moves ? "c" : "n", isNew: true))
+        // No other pane can take a new chat here: the one it was kept is the only one.
+        #expect(controller.grid.onScreen == ["a", moves ? "c" : "n"] && controller.attaches["c"] == (moves ? 1 : nil))
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil)
+        #expect(taken == 1 && toList == 1)
+
+        // The card shows, and another window has the keyboard: the pane that had it before the card is the chat's.
+        if moves { controller.finishMove(of: "c") }
+        controller.isKeyWindow = { false }
+        controller.keyboardSlot = 0
+        let gate = TestGate()
+        controller.reserve(.slot(0), for: "own")
+        try await showStartingCard(of: "own", in: controller, until: gate)
+        #expect(controller.show(session: "own", isNew: true))
+        #expect(controller.grid.session(in: 0) == "own")
+        controller.dialogs.close()
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil)
+        #expect(toList == 2)
+        gate.open()
+        room.isOpen = false
+    }
+
+    /// The window closed and opened again while the chat started, and the pane it was asked for is typed in now: another
+    /// takes it, as Open would, and the keyboard stays.
+    @Test func aPaneTypedInIsLeftAlone() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        controller.reserve(.slot(0), for: "n")
+        room.isOpen = false
+        room.isOpen = true
+        await room.settle()
+        controller.keyboardSlot = 0
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.onScreen == ["a", "n"] && controller.keyboardSlot == 0 && controller.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    /// ⌘W while the chat starts: it waits in its pane, which keeps its pin or stays automatic, for the next opening, and no
+    /// window comes up for it, a Terminal one neither.
+    @Test(arguments: [true, false]) func aChatThatStartsAfterItsWindowClosedWaitsInItsPane(isPinned: Bool) async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "c"], pinned: isPinned ? [0, 2] : [0])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .working, "c": .working, "d": .working], grid: saved)
+        controller.isKeyWindow = { true }
+        controller.reserve(.slot(2), for: "n")
+        room.isOpen = false
+        #expect(controller.show(session: "n", isNew: true))
+        fixture.tmux.starting = ["n"]
+        #expect(!controller.show(session: "other", isNew: true), "one that no pane was kept for opens in Terminal")
+        #expect(!controller.show(session: "a", isNew: false))
+        // Its agent has not reported when the window opens, and tmux lists its session.
+        room.isOpen = true
+        #expect(controller.grid.session(in: 2) == "n")
+        #expect(!controller.mayAttach("n"), "tmux has not been read")
+        await room.settle()
+        #expect(controller.grid.session(in: 2) == "n" && controller.isPinned(2) == isPinned && controller.mayAttach("n"))
+        #expect(controller.grid.onScreen.count == 4)
+        #expect(controller.focusRequest == nil && controller.keyboardSlot == nil && forwarded.count == 0)
+        // Told once: the next opening finds the pane as any other.
+        if !isPinned {
+            fixture.tmux.starting = []
+            room.isOpen = false
+            room.isOpen = true
+            #expect(controller.grid.session(in: 2) == nil)
+            await room.settle()
+        }
+        room.isOpen = false
+    }
+
+    /// A chat that moved is back in its pane before a window opened again has read tmux: the first reading, which has no
+    /// chat there until its agent reports, leaves it.
+    @Test func aChatThatMovedBeforeTmuxWasReadStaysInItsPane() async {
+        let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "c"], pinned: [0, 1]))
+        #expect(controller.beginMove(of: "c", in: 1, as: "c") == nil)
+        room.isOpen = false
+        endChat("c", in: room)
+        room.isOpen = true
+        #expect(controller.show(session: "c", isNew: true))
+        controller.finishMove(of: "c")
+        await room.settle()
+        #expect(room.tmuxChats["c"] == nil)
+        #expect(controller.grid.onScreen == ["a", "c"])
+        room.isOpen = false
+    }
+
+    /// It ended before the window opened again: its pane fills as any whose chat is gone.
+    @Test func aChatThatCameAndWentInAClosedWindowLeavesNoPane() async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        controller.reserve(.slot(1), for: "n")
+        room.isOpen = false
+        #expect(controller.show(session: "n", isNew: true))
+        room.isOpen = true
+        await room.settle()
+        #expect(controller.grid.onScreen == ["a"])
         room.isOpen = false
     }
 
@@ -877,6 +1015,39 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// The New chat card while the chat `baseName` starts, until `gate` opens.
+    private func showStartingCard(of baseName: String, in controller: ControlRoomGridController, until gate: TestGate) async throws {
+        let card = NewChatFixture()
+        card.live = [try card.folder("Workdeck", minutesAgo: 1)]
+        card.starter.steps = [.paneKept(baseName: baseName)]
+        card.starter.gate = { await gate.wait() }
+        controller.newChatSources = { card.sources }
+        try #require(controller.openNewChat())
+        guard case let .newChat(model) = controller.dialogs.open else { return }
+        await model.settle()
+        Task.immediate { await model.start() }
+        for _ in 0..<1000 where card.starter.requests.isEmpty { await Task.yield() }
+        #expect(model.isStarting && model.startingChat == baseName)
+    }
+
+    /// The limit card while it moves the chat `id`, until `gate` opens.
+    private func showMovingCard(of id: String, in controller: ControlRoomGridController, until gate: TestGate) async throws {
+        let chat = try #require(controller.chatToMove(id))
+        let limit = ChatLimit(account: "main", stoppedMidTask: true)
+        let switcher = FakeAccountSwitcher()
+        switcher.gate = { await gate.wait() }
+        let model = LimitSwitchModel(
+            sources: LimitSwitchSources(
+                chat: { chat }, limit: { limit }, accounts: { ["main", "work"].map { AccountUsage(name: $0, windows: []) } }, now: { fixedNow },
+                pane: { nil }, caution: { _ in nil }, switcher: switcher, setDefaultAccount: { _, _ in }
+            ),
+            chat: chat, limit: limit
+        )
+        try #require(controller.dialogs.show(.limit(model)))
+        Task.immediate { await model.continue() }
+        #expect(model.isMoving)
+    }
+
     /// The pane still shows the session's name, ended: the chat started again under it attaches there.
     @Test func aNewChatUnderThePanesOldNameAttachesAgain() async {
         let saved = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1])
@@ -886,7 +1057,7 @@ struct ControlRoomGridControllerTests {
         #expect(controller.show(session: "b", isNew: true))
         #expect(controller.grid.session(in: 0) == "b" && controller.grid.session(in: 1) == "a")
         #expect(controller.attaches["b"] == 1 && !controller.endedClients.contains("b"))
-        #expect(controller.focusRequest == 0)
+        #expect(controller.focusRequest == nil)
         room.isOpen = false
     }
 
@@ -2062,6 +2233,27 @@ struct ControlRoomGridControllerTests {
         controller.cardTookKeyboard(newer)
         controller.cancelClose()
         #expect(events == ["release", "release newer"])
+        room.isOpen = false
+    }
+
+    /// The zoom went to another pane while the card showed (the notch's Open): the pane that had the keyboard is hidden, and
+    /// the list gets it, not no one.
+    @Test func aHiddenPaneGetsNoKeyboardBackAndTheListDoes() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: terminal)
+        var toList = 0
+        controller.giveListKeyboard = { toList += 1 }
+        let working = try #require(controller.grid.slot(of: "s1"))
+        let other = try #require(controller.grid.slot(of: "s2"))
+        controller.toggleZoom(of: working)
+        controller.focusHandled()
+        controller.keyboardSlot = other
+        #expect(controller.zoomedSlot == working)
+        await controller.close(working, session: "s1")
+        #expect(controller.showsCloseCard)
+        controller.cancelClose()
+        #expect(controller.focusRequest == nil && controller.keyboardSlot == nil)
+        #expect(toList == 1)
         room.isOpen = false
     }
 

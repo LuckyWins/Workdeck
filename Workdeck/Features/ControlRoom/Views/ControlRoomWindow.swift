@@ -157,7 +157,7 @@ struct ControlRoomWindow: View {
         .background {
             ControlRoomWindowKeys(
                 onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
-                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }
+                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 }
             )
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }

@@ -44,7 +44,10 @@ than the area, the card's content scrolls and its buttons stay.
 - **Keys:** none reaches a pane or the composer. In a card with fields, keys go to the field that has the keyboard; Tab
   moves between the card's controls; Esc cancels; ⌘↩ is the main button, and so is Return outside a multi-line field.
   ⌘ keys go on to the menu as today, ⌘V and the like to the card's own field. Afterwards the keyboard returns to the
-  pane that had it, or goes to the pane a new chat opened in.
+  pane that had it, or, with none or one the zoom hides, to the chat list.
+- **A chat that starts or moves comes by itself**, seconds or minutes after its button. Its pane gets the keyboard only
+  while that chat's card still shows and Control Room is the key window; else what is typed elsewhere meanwhile, with its
+  Return, would go to the agent. It never brings the window forward. With the window closed it waits in its pane.
 - A click on the dim cancels; with a first message typed it does nothing, so a slip loses no text.
 
 ## 4. New chat (0C)
@@ -65,7 +68,8 @@ empty pane and at the picker's bottom (that pane). Not on the rail.
   lowest. Picked at first: the project's Default Account, else the one with the most left. An account without data shows
   no bar. With Codex picked the row says "Codex uses its own sign-in".
 - **Branch:** "Current branch `<name>`" or "New worktree on branch [name]". The name is suggested from the first
-  message's first words (lowercase, dashes, at most 40 characters) until edited. Picked at first: the current branch,
+  message's first words (lowercase Latin letters, other scripts transliterated, dashes, at most 40 characters) until
+  edited; `new-chat` without any. Picked at first: the current branch,
   or the worktree when another live chat works in the same checkout. A folder outside git has no Branch row. Under the
   worktree choice: "Starts from `<current branch>`'s last commit; uncommitted changes stay here."
 - **First message**, optional, three lines, then scrolling.
@@ -88,6 +92,8 @@ exists is used and the card says so. A chat in such a worktree is listed under i
 message in the card, and no chat starts. A worktree never goes inside another one, where git
 would delete it with the outer one: from inside a worktree it goes under the main checkout, and a repository without
 one (bare) is refused with a sentence that says so. A failure removes only what it made, and names what it could not. If the chat then fails to start, the worktree stays and the card says where.
+A checkout may take 10 minutes. After 5 s the footer says that it still runs and that closing the window lets it finish,
+the chat then starting in its pane; Cancel stays off.
 
 ## 5. Limit reached (0F)
 
@@ -126,7 +132,7 @@ the same pane (1). Its history stays; nothing is copied." The checkbox "Open Wor
    the chat goes on where it was. Then its process is watched until it is gone, 10 s at most: `kill-session` answers
    before `claude` has left. Still running: nothing starts, and the card gives the command to copy.
 3. `claude --resume <id>` starts on the account in a new session of Workdeck's tmux, placed in the same pane, pinned if
-   it was; the pane is kept from the fill meanwhile. A chat stopped mid-task gets the prompt "Continue."; an idle one
+   it was; the pane is kept from the fill meanwhile, and gets the keyboard as §3 says. A chat stopped mid-task gets the prompt "Continue."; an idle one
    gets none.
 4. A failure of step 3 says so, with the command to copy. The chat is safe: its transcript is untouched.
 

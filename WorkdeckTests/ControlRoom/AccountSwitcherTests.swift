@@ -333,18 +333,21 @@ final class AccountSwitcherTests {
         try await switcher.move(chat(), to: "work").get()
         #expect(tmux.runs.count == 1)
         #expect(grid.grid.onScreen == ["a", "c1"] && grid.attaches["c1"] == 1 && grid.endedClients.isEmpty)
-        #expect(tmux.attached.isEmpty)
+        #expect(tmux.attached.isEmpty && tmux.openedInTerminal.isEmpty)
         #expect(log == ["moved a chat to another account"])
         room.isOpen = false
     }
 
-    /// Without the window it opens in Terminal, as every chat then.
-    @Test func aStartThatCameWithoutAnAnswerOpensInTerminal() async throws {
-        let switcher = await open()
-        (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
-        whileWaiting = { [unowned self] in room.isOpen = false }
-        try await switcher.move(chat(), to: "work").get()
-        #expect(tmux.attached == ["c1"])
+    /// No pane showed it and none can take it: it opens in Terminal, as the card said, answered or not. Opened as any chat
+    /// it would open nowhere: the grid says of one that moves that its pane comes in a moment.
+    @Test(arguments: [true, false]) func aChatWithoutAPaneOpensInTerminal(isAnswered: Bool) async throws {
+        let switcher = await open(ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1]), others: ["a": .idle, "b": .idle])
+        #expect(grid.newChatPane(for: .open) == nil)
+        (tmux.runSucceeds, tmux.startsUnanswered) = (isAnswered, !isAnswered)
+        try await switcher.move(chat(slot: nil), to: "work").get()
+        #expect(tmux.openedInTerminal == ["c1"] && tmux.attached.isEmpty)
+        #expect(grid.grid.onScreen == ["a", "b"])
+        room.isOpen = false
     }
 
     /// After `/clear` a session of the chat's name runs another chat: it was there before, so it is not the chat's.
@@ -471,7 +474,7 @@ final class AccountSwitcherTests {
         #expect(grid.grid.onScreen == ["a", "c1"] && grid.isPinned(1) == isPinned && grid.isPinned(0))
         // The same name: a new terminal attaches to the new session.
         #expect(grid.attaches["c1"] == 1 && grid.endedClients.isEmpty)
-        #expect(grid.focusRequest == 1)
+        #expect(grid.focusRequest == nil, "no card waits for it")
         #expect(tmux.openedInTerminal.isEmpty)
         #expect(grid.accepts(["a"], in: 1))
         room.isOpen = false
@@ -698,17 +701,23 @@ final class AccountSwitcherTests {
         room.isOpen = false
     }
 
-    /// The window closes as the terminal ends: the chat still goes on on the other account, in Terminal as every chat
-    /// does then.
-    @Test func aMoveRunsToItsEndWithoutTheWindow() async throws {
-        let switcher = await open()
+    /// The window closes as the terminal ends: the chat still goes on on the other account, and waits in its pane for the
+    /// window. Nothing else comes up for it.
+    @Test(arguments: [true, false]) func aMoveRunsToItsEndWithoutTheWindow(isPinned: Bool) async throws {
+        let switcher = await open(ControlRoomGrid(layout: .twoByOne, slots: ["a", isPinned ? "c1" : nil], pinned: isPinned ? [0, 1] : [0]))
         tmux.endGate = { [unowned self] in
             steps.append("end")
             room.isOpen = false
         }
         try await switcher.move(chat(), to: "work").get()
         #expect(steps == ["find", "link", "end", "wait", "wait", "resume"])
-        #expect(tmux.openedInTerminal == ["c1"])
+        #expect(tmux.openedInTerminal.isEmpty && tmux.attached.isEmpty)
+        fixture.lists.claude.removeAll { $0.id == "c1" }
+        tmux.names["c1"] = nil
+        room.isOpen = true
+        await room.settle()
+        #expect(grid.grid.onScreen == ["a", "c1"] && grid.isPinned(1) == isPinned && grid.focusRequest == nil)
+        room.isOpen = false
         reports()
     }
 

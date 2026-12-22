@@ -576,14 +576,27 @@ struct GitCheckoutTests {
         #expect(SystemGitCheckouts.environment(from: [:])["PATH"] == "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
     }
 
+    /// A checkout with git-lfs downloads and hooks takes minutes; what git only looks up, no time.
+    @Test func aCheckoutMayTakeTenMinutes() {
+        let checkouts = SystemGitCheckouts(environment: [:], hasDeveloperTools: { false })
+        #expect(checkouts.addTimeout == .seconds(600) && checkouts.callTimeout == .seconds(10))
+    }
+
     // MARK: - Names
 
     @Test(arguments: [
         ("Build the review screen for /settings", "build-the-review-screen-for-settings"),
         ("  Fix: don't crash!  ", "fix-dont-crash"),
         ("Réparer le café", "reparer-le-cafe"),
-        ("Почини экран входа 🚀", ""),
-        ("Почини login 2", "login-2"),
+        // Other scripts in Latin letters, without the marks that stand for a soft sign or a hamza.
+        ("Исправь страницу входа", "isprav-stranicu-vhoda"),
+        ("Почини login 2: объезд 🚀", "pocini-login-2-obezd"),
+        ("Новый и\u{306}", "novyj-j"),
+        ("Διόρθωσε τη σελίδα", "diorthose-te-selida"),
+        ("修正登录页面", "xiu-zheng-deng-lu-ye-mian"),
+        ("العربية", "alrbyt"),
+        ("Tuzatish oʻzgarish", "tuzatish-ozgarish"),
+        ("🚀 …", ""),
         ("Straße nach Łódź, Ærø", "strasse-nach-lodz-aero"),
         ("İstanbul ﬁle cafe\u{301}", "istanbul-file-cafe"),
         ("© 2026: “quotes” — dashes…", "2026-quotes-dashes"),

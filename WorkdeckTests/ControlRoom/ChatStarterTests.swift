@@ -11,7 +11,7 @@ private struct AnsweringServer: ProgramRunning {
 @MainActor
 private final class FakePanes: PaneReserving {
     var events: [String] = []
-    /// Control Room's window is open.
+    /// A pane can take the chat.
     var takesChats = true
 
     func show(session: String, isNew: Bool) -> Bool {
@@ -182,6 +182,27 @@ final class ChatStarterTests {
         #expect(panes.events.map { $0.split(separator: " ").first } == ["keep", "release"])
     }
 
+    /// What its card follows: the pane kept under the name of the chat's session, then git's checkout, begun and over
+    /// whatever came of it. A worktree an earlier try made is checked out already.
+    @Test func theStepsOfAStart() async throws {
+        let steps = LockedValue<[ChatStartStep]>([])
+        let meanwhile = LockedValue<ChatStartStep?>(nil)
+        git.addGate = { meanwhile.value = steps.value.last }
+        let name = try await makeStarter().start(request(branch: "review")) { steps.value.append($0) }.get()
+        #expect(steps.value == [.paneKept(baseName: name), .checkout(isRunning: true), .checkout(isRunning: false)])
+        #expect(meanwhile.value == .checkout(isRunning: true))
+        steps.value = []
+        git.failure = GitError(message: "fatal: no")
+        _ = await makeStarter().start(request(branch: "other")) { steps.value.append($0) }
+        #expect(steps.value.suffix(2) == [.checkout(isRunning: true), .checkout(isRunning: false)])
+        steps.value = []
+        var again = request(branch: "review")
+        again.madeWorktree = project
+        _ = await makeStarter().start(again) { steps.value.append($0) }
+        _ = await makeStarter().start(request()) { steps.value.append($0) }
+        #expect(steps.value.count == 2 && !steps.value.contains(.checkout(isRunning: true)))
+    }
+
     // MARK: The worktree
 
     @Test func aWorktreeComesFirstAndItsFailureStartsNothing() async throws {
@@ -211,13 +232,13 @@ final class ChatStarterTests {
     }
 
     /// tmux gave no answer in time, and the chat runs: it opens as any other, and none is started beside it.
-    @Test(arguments: [true, false]) func aStartThatCameWithoutAnAnswerCounts(isWindowOpen: Bool) async throws {
+    @Test(arguments: [true, false]) func aStartThatCameWithoutAnAnswerCounts(hasPane: Bool) async throws {
         (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
-        panes.takesChats = isWindowOpen
+        panes.takesChats = hasPane
         let name = try await makeStarter().start(request()).get()
         #expect(name == tmux.runs.first?.baseName && tmux.runs.count == 1)
         #expect(panes.events == ["keep free \(name)", "show new \(name)", "release \(name)"])
-        #expect(tmux.attached == (isWindowOpen ? [] : [name]))
+        #expect(tmux.openedInTerminal == (hasPane ? [] : [name]) && tmux.attached.isEmpty)
         #expect(log == ["new chat started in Workdeck on work"])
     }
 

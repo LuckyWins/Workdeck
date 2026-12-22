@@ -82,6 +82,8 @@ final class ControlRoomGridController {
     @ObservationIgnored var takeKeyboardForCard: (() -> ControlRoomPickerKeyboard?)?
     /// Gives the chat list the window's keyboard while no view outside a card has it; set by the window.
     @ObservationIgnored var giveListKeyboard: (() -> Void)?
+    /// Whether Control Room's window has the keyboard now; set by the window.
+    @ObservationIgnored var isKeyWindow: () -> Bool = { false }
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
     /// protected, so the chat the × was about is still there to end; so are the panes of chats that move to another
     /// account (`moves`). One that is done may fill.
@@ -94,6 +96,9 @@ final class ControlRoomGridController {
     @ObservationIgnored private var moves: [String: Move] = [:]
     /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
     @ObservationIgnored private var reservations: [String: Reservation] = [:]
+    /// Chats that came to the pane kept for them while the window was closed, by tmux session, until the first tmux read
+    /// of the next opening: an automatic pane is not stored, and their agents may not have reported yet.
+    @ObservationIgnored private var arrivals: [String: Int] = [:]
     /// What the New chat card reads and starts with; set by the app.
     @ObservationIgnored var newChatSources: (() -> NewChatSources)?
     /// What the limit card of a chat reads and moves it with, by the chat's session ID; set by the app.
@@ -184,6 +189,10 @@ final class ControlRoomGridController {
             if isOpen {
                 // Only pinned panes are stored: the automatic ones start empty and fill after the first tmux read.
                 grid = store.load()
+                for (session, slot) in arrivals where grid.slot(of: session) == nil && grid.visibleSlots.contains(slot)
+                    && grid.session(in: slot) == nil {
+                    grid.place(session, in: slot)
+                }
             } else {
                 keyboardSlot = nil
                 focusRequest = nil
@@ -453,10 +462,14 @@ final class ControlRoomGridController {
     func attachAgain(_ session: String) {
         step {
             guard let slot = grid.slot(of: session) else { return }
-            endedClients.remove(session)
-            attaches[session, default: 0] += 1
+            renewTerminal(of: session)
             focus(slot)
         }
+    }
+
+    private func renewTerminal(of session: String) {
+        endedClients.remove(session)
+        attaches[session, default: 0] += 1
     }
 
     /// The pane's chat ended (spec §5, R17): its client ended, and tmux, read this opening, runs no chat in its
@@ -665,8 +678,8 @@ final class ControlRoomGridController {
         greetWhenFree()
     }
 
-    /// The keyboard goes back from the card: to the pane that had it (unless the zoom now hides it), else to what the
-    /// card took it from (the list, the composer), else to the list, as in a window that opens without a card. Only
+    /// The keyboard goes back from the card: to the pane that had it, else to what the card took it from (the list, the
+    /// composer), else, or when the zoom now hides that pane, to the list, as in a window that opens without a card. Only
     /// while nothing took it since: no pane has it or is about to, and no picker is open; otherwise the card only lets
     /// go.
     private func giveCardKeyboardBack() {
@@ -682,6 +695,8 @@ final class ControlRoomGridController {
             keyboard?.release()
             if zoomedSlot == nil || zoomedSlot == back {
                 focus(back)
+            } else {
+                giveListKeyboard?()
             }
         } else {
             keyboard?.giveBack()
@@ -825,12 +840,14 @@ final class ControlRoomGridController {
     /// A chat opened from elsewhere in the app while the window is open: focused when on screen; a pane whose client
     /// ended, detached or ended (a chat continued under the session name the pane still shows), attaches again first
     /// (R25), so the chat that runs there now shows. Otherwise Open (the notch, Return) takes
-    /// `ControlRoomGridFill.paneForOpen` and pins it, and a new chat takes the pane kept for it (`reserve`), else
-    /// `paneForNew`, and leaves its pin as it was (an automatic pane stays automatic); the pane is focused. `true` only
-    /// when the chat shows in a pane, and then `bringForward` runs; `false` while the window is closed or when no pane
-    /// can take it, so the caller opens it as with the window closed (a Terminal window). A chat that moves to another
-    /// account stays where it is, `true` also without a pane: it comes to one in a moment.
+    /// `ControlRoomGridFill.paneForOpen` and pins it, and a new chat takes `paneForNew` and leaves its pin as it was (an
+    /// automatic pane stays automatic); the pane is focused. `true` only when the chat shows in a pane, and then
+    /// `bringForward` runs; `false` while the window is closed or when no pane can take it, so the caller opens it as
+    /// with the window closed (a Terminal window). A chat that moves to another account stays where it is, `true` also
+    /// without a pane: it comes to one in a moment. A chat a pane was kept for (`reserve`) comes to it by itself, minutes
+    /// after it was asked for perhaps (`arrive`).
     func show(session: String, isNew: Bool) -> Bool {
+        if isNew, let kept = takeReservation(for: session) { return arrive(session, keptAs: kept) }
         guard controlRoom.isOpen else { return false }
         return step {
             defer { requestFill() }
@@ -839,26 +856,12 @@ final class ControlRoomGridController {
                 bringForward()
                 return true
             }
-            let kept = isNew ? takeReservation(for: session) : nil
             let shown = grid.slot(of: session)
-            let slot: Int? = if let own = kept.flatMap({ ownPane($0.target) }) {
-                own
-            } else if let shown {
-                shown
-            } else if let kept {
-                pane(keptAs: kept)
-            } else if isNew {
-                paneForNew
-            } else {
-                paneForOpen
-            }
-            guard let slot else { return false }
+            guard let slot = shown ?? (isNew ? paneForNew : paneForOpen) else { return false }
             if slot != shown {
-                place(session, in: slot, pins: !isNew || kept?.target == .open)
+                place(session, in: slot, pins: !isNew)
             }
-            // A chat that moved may be back under its session's name: the pane's client is the ended one's, whether it
-            // said so yet or not.
-            if endedClients.contains(session) || (slot == shown && moves[session] != nil) {
+            if endedClients.contains(session) {
                 attachAgain(session)
             } else {
                 focus(slot)
@@ -866,6 +869,63 @@ final class ControlRoomGridController {
             bringForward()
             return true
         }
+    }
+
+    /// A chat that started or moved comes to the pane kept for it, whatever the person does by then: the window never comes
+    /// forward for it, and its pane gets the keyboard only while the card that waits for the chat shows in the key window.
+    /// What is typed elsewhere meanwhile, with its Return, would go to the agent. A closed window's grid takes it all the
+    /// same, for the next opening. `false` when no pane can take it: it opens in Terminal, as its card said.
+    private func arrive(_ session: String, keptAs kept: Reservation) -> Bool {
+        step {
+            defer { requestFill() }
+            let shown = grid.slot(of: session)
+            let isAwaited = showsCard(ofChat: kept.baseName)
+            guard let slot = ownPane(kept, isAwaited: isAwaited) ?? shown ?? pane(keptAs: kept) else { return false }
+            // A chat that moved may be back under its session's name: the pane's client is the ended one's, whether it said
+            // so yet or not.
+            let isRenewed = endedClients.contains(session) || (slot == shown && moves[session] != nil)
+            if slot != shown {
+                place(session, in: slot, pins: kept.target == .open)
+            }
+            // One that moved is where it was: the opening's prune must not count it among those that are gone.
+            placedThisOpening.insert(session)
+            if isRenewed { renewTerminal(of: session) }
+            if !controlRoom.isOpen {
+                arrivals[session] = slot
+            } else if isAwaited, isKeyWindow() {
+                focus(slot)
+            } else if isRenewed || slot != shown {
+                takeKeyboard(from: slot)
+            }
+            return true
+        }
+    }
+
+    /// Whether the open card is the one that waits for the chat kept as `baseName`.
+    private func showsCard(ofChat baseName: String) -> Bool {
+        switch dialogs.open {
+        case let .newChat(model): model.startingChat == baseName
+        case let .limit(model): model.isMoving && model.chat.sessionID == baseName
+        case .welcome, nil: false
+        }
+    }
+
+    /// `slot` shows another chat now, and not by the person's doing: the keyboard it has, or would get back, goes to the
+    /// list.
+    private func takeKeyboard(from slot: Int) {
+        if focusRequest == slot { focusRequest = nil }
+        if keyboardBeforePicker == slot { keyboardBeforePicker = nil }
+        if keyboardBeforeCard == slot { keyboardBeforeCard = nil }
+        guard keyboardSlot == slot else { return }
+        keyboardSlot = nil
+        // Its old terminal has the keyboard until the pane is drawn, and the list takes it from no terminal.
+        takeKeyboardForCard?()?.release()
+        giveListKeyboard?()
+    }
+
+    /// A pane that has the keyboard, or gets it next or back.
+    private func hasOrGetsKeyboard(_ slot: Int) -> Bool {
+        [keyboardSlot, focusRequest, keyboardBeforePicker, keyboardBeforeCard].contains(slot)
     }
 
     // MARK: A pane for a new chat (dialogs spec §4)
@@ -924,7 +984,9 @@ final class ControlRoomGridController {
     /// chats leave it.
     func reserve(_ target: PaneTarget, for baseName: String) {
         let slot = pane(for: target)
-        reservations[baseName] = Reservation(target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) })
+        reservations[baseName] = Reservation(
+            baseName: baseName, target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) }
+        )
     }
 
     /// The start is over, whether its chat came or not. A pane still kept is one like any other again.
@@ -942,10 +1004,18 @@ final class ControlRoomGridController {
 
     /// The pane found when the start began, while it is as it was then and the keyboard is not in it; else found anew.
     private func pane(keptAs kept: Reservation) -> Int? {
-        if let slot = kept.slot, grid.visibleSlots.contains(slot), grid.session(in: slot) == kept.session, keyboardSlot != slot {
+        if let slot = kept.slot, grid.visibleSlots.contains(slot), grid.session(in: slot) == kept.session, !hasOrGetsKeyboard(slot) {
             return slot
         }
         return pane(for: kept.target)
+    }
+
+    /// The pane the chat was asked for in, or moves in. In a window opened again meanwhile the person may type in that one:
+    /// another then, when there is one, unless the chat it shows is the one that moves.
+    private func ownPane(_ kept: Reservation, isAwaited: Bool) -> Int? {
+        guard let own = ownPane(kept.target) else { return nil }
+        guard !isAwaited, hasOrGetsKeyboard(own), !isMoving(own) else { return own }
+        return pane(for: .free) ?? own
     }
 
     private func ownPane(_ target: PaneTarget) -> Int? {
@@ -1150,7 +1220,9 @@ final class ControlRoomGridController {
                 hasPruned = true
                 let before = grid
                 // A pinned pane whose chat moves keeps its pin for it, though its session is gone.
-                grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening).union(moves.keys))
+                grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening).union(moves.keys)
+                    .union(arrivals.keys.filter(controlRoom.tmuxLists)))
+                arrivals = [:]
                 if grid != before { save() }
             }
             requestFill()
@@ -1176,6 +1248,7 @@ nonisolated enum PaneTarget: Equatable, Sendable {
 
 /// A pane kept for a chat that is starting: what was asked, the pane found, and the session it showed then.
 private nonisolated struct Reservation {
+    var baseName: String
     var target: PaneTarget
     var slot: Int?
     var session: String?

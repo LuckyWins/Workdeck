@@ -1215,6 +1215,11 @@ final class ControlRoomController {
         }
     }
 
+    /// Whether tmux's last listing has the session `name`, whatever runs in it.
+    func tmuxLists(_ name: String) -> Bool {
+        tmux.isListed(name)
+    }
+
     /// After tmux refused to end the session `name`: reads tmux again, and `true` only when that listing succeeded
     /// and no longer has the session, which is then gone already (pane close spec). A listing that failed, one that
     /// still has it, or a window that closed meanwhile says nothing is gone.

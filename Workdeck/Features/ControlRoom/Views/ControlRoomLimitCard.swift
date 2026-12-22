@@ -136,7 +136,8 @@ struct ControlRoomLimitCard: View {
         dialogs.close()
     }
 
-    /// Closes the card once the chat runs on the other account; its pane has asked for the keyboard then and gets it.
+    /// Closes the card once the chat runs on the other account; its pane has asked for the keyboard then and gets it,
+    /// unless another window had it as the chat came.
     private func `continue`() {
         guard model.canContinue else { return }
         let opening = dialogs.openings

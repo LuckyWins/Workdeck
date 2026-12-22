@@ -69,6 +69,11 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         return attachResult
     }
 
+    func openInTerminal(name: String) async -> Bool {
+        openedInTerminal.append(name)
+        return attachResult
+    }
+
     /// Every name `endSession` was asked to end, in order, whether tmux ended it or not.
     private(set) var endRequests: [String] = []
     /// `endSession` ends a session `names` holds; when `false` it answers `false`, as when tmux could not.
@@ -99,7 +104,8 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
 
     /// Control Room's grid, as the app wires it to the real one.
     var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
-    /// The sessions `run` opened in a Terminal window, as no grid showed them.
+    /// The sessions opened in a Terminal window without asking the grid (again): `openInTerminal`'s, and those `run`
+    /// started and no grid showed.
     private(set) var openedInTerminal: [String] = []
 
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session

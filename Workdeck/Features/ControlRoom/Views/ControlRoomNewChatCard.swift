@@ -197,7 +197,8 @@ struct ControlRoomNewChatCard: View {
         dialogs.close()
     }
 
-    /// Closes the card once the chat runs; its pane has asked for the keyboard then and gets it.
+    /// Closes the card once the chat runs; its pane has asked for the keyboard then and gets it, unless another window had it
+    /// as the chat came.
     private func start() {
         guard canStart else { return model.sayReading() }
         let (opening, field) = (dialogs.openings, focused)

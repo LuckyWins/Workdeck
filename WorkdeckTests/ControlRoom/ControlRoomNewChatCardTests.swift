@@ -171,6 +171,34 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
+    /// Minutes of a checkout: the footer says that it still runs and that the window can go, whole, and the card stays
+    /// where it is. Cancel stays off: nothing stops a checkout.
+    @Test func theFooterSaysACheckoutStillRuns() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            let frame = try #require(Views.shownCardFrame(in: window))
+            let (gate, pause) = (TestGate(), TestGate())
+            chat.starter.steps = [.paneKept(baseName: "n"), .checkout(isRunning: true)]
+            chat.starter.gate = { await gate.wait() }
+            chat.checkoutPause = { await pause.wait() }
+            Self.commandReturn(in: window)
+            await Views.expectSoon { model.isStarting }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("Opens in pane 3.") })
+            pause.open()
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            let lines = try Self.lines(inTheCardOf: window)
+            #expect(lines.contains { $0.shows("Still checking out the worktree") } && lines.contains { $0.shows("in pane 3.") }, "\(lines.map(\.text))")
+            // Two lines are 2 pt higher than the buttons beside them, as the longer sentences before it are.
+            let now = try #require(Views.shownCardFrame(in: window))
+            #expect(now.origin == frame.origin && now.width == frame.width && now.height - frame.height <= 2)
+            Self.escape(in: window)
+            #expect(grid.dialogs.open != nil && model.isStarting)
+            gate.open()
+            await Views.expectSoon { grid.dialogs.open == nil }
+        }
+    }
+
     /// Chats that come into the grid while the card is open take the pane it promised: the footer names the next one, then
     /// the chat that gives way.
     @Test func theFooterFollowsThePanes() async throws {
@@ -672,6 +700,23 @@ struct ControlRoomNewChatCardTests {
                 grid.keyboardSlot == 1 && window.firstResponder === Views.terminal(in: window, slot: 1, grid: grid)
             }
             #expect(room.tmux.openedInTerminal.isEmpty)
+        }
+    }
+
+    /// No card waits for the chat any more (⌘W, then the window again), and the pane it comes back to is typed in: its new
+    /// terminal does not get the rest, the list does.
+    @Test func aChatThatComesByItselfLeavesTheKeyboardToTheList() async throws {
+        try await showWindow { window, _, grid in
+            #expect(grid.beginMove(of: "api", in: 1, as: "api") == nil)
+            let old = try #require(Views.terminal(in: window, slot: 1, grid: grid))
+            Views.click(old, in: window)
+            await Views.expectSoon { grid.keyboardSlot == 1 && window.firstResponder === old }
+            #expect(grid.show(session: "api", isNew: true))
+            await Views.expectSoon("the pane kept its old terminal") { Views.terminal(in: window, slot: 1, grid: grid).map { $0 !== old } ?? false }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(window.firstResponder is NSTableView, "\(String(describing: window.firstResponder))")
+            #expect(grid.keyboardSlot == nil && grid.focusRequest == nil)
+            grid.finishMove(of: "api")
         }
     }
 

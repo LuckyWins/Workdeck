@@ -22,6 +22,8 @@ final class NewChatFixture {
     private(set) var panesAsked: [PaneTarget] = []
     /// The wait before the footer says that the project is being read: over when the test says so.
     var readingPause: () async -> Void = { await endlessPause() }
+    /// The wait before it says that a checkout is still running.
+    var checkoutPause: () async -> Void = { await endlessPause() }
 
     /// An existing folder an agent ran in `minutesAgo`.
     @discardableResult
@@ -59,7 +61,8 @@ final class NewChatFixture {
             },
             git: git,
             starter: starter,
-            readingPause: { [unowned self] in await readingPause() }
+            readingPause: { [unowned self] in await readingPause() },
+            checkoutPause: { [unowned self] in await checkoutPause() }
         )
     }
 
@@ -587,6 +590,48 @@ final class NewChatModelTests {
         #expect(model.footer == "Opens in Terminal.")
     }
 
+    /// A large repository's checkout takes minutes: after a moment of it the footer says that it still runs and that the
+    /// window can go. Only while git checks out: what comes before and after is over soon.
+    @Test func theFooterSaysACheckoutStillRuns() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        let pauses = TestGates()
+        fixture.checkoutPause = { await pauses.wait() }
+        for (pane, place) in [(NewChatPane(number: 3, replaces: "api › Fix the limiter"), "pane 3"), (nil, "Terminal")] {
+            fixture.pane = pane
+            let model = await fixture.model(project: folder.path)
+            let footer = model.footer
+            let gate = TestGate()
+            fixture.starter.steps = [.paneKept(baseName: "n"), .checkout(isRunning: true)]
+            fixture.starter.gate = { await gate.wait() }
+            let begun = pauses.count
+            Task.immediate { await model.start() }
+            try #require(await yields { pauses.count == begun + 1 })
+            #expect(model.isStarting && model.startingChat == "n" && model.footer == footer)
+            // Another chat's pane by now: the one said is the one kept.
+            fixture.pane = NewChatPane(number: 1, replaces: nil)
+            pauses[begun].open()
+            #expect(await yields { model.footer != footer })
+            #expect(model.footer == "Still checking out the worktree. Closing the window lets it finish; the chat then starts in \(place).")
+            gate.open()
+            #expect(await yields { !model.isStarting })
+            #expect(model.startingChat == nil)
+        }
+
+        // Done before the moment was over: its end says nothing of what comes next.
+        let model = await fixture.model(project: folder.path)
+        let gate = TestGate()
+        fixture.starter.steps = [.checkout(isRunning: true), .checkout(isRunning: false)]
+        fixture.starter.gate = { await gate.wait() }
+        Task.immediate { await model.start() }
+        try #require(await yields { pauses.count == 3 })
+        pauses[2].open()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(model.isStarting && model.footer == "Opens in pane 1.")
+        gate.open()
+        #expect(await yields { !model.isStarting })
+    }
+
     // MARK: The start
 
     @Test func twoStartsAreOne() async throws {
@@ -835,6 +880,54 @@ final class NewChatModelTests {
         controller.isOpen = false
     }
 
+    /// The window closes while git still checks out: the checkout runs to its end, and the chat starts in the pane its card
+    /// named, where the next opening shows it.
+    @Test func aCheckoutOutlivesTheWindow() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        fixture.live = [folder]
+        let room = ControlRoomFixture()
+        room.lists.claude = [session("a", folder.path)]
+        room.tmux.names = ["a": "a"]
+        let controller = room.makeController()
+        let grid = room.makeGrid(for: controller)
+        grid.setLayout(.twoByOne)
+        grid.isKeyWindow = { true }
+        controller.isOpen = true
+        await controller.settle()
+        room.tmux.showsInControlRoom = { grid.show(session: $0, isNew: $1) }
+        let starter = ChatStarter(tmux: room.tmux, git: fixture.git, panes: grid,
+                                  accounts: { [.main(home: URL(filePath: "/Users/test"))] }, codexBinary: { nil }, log: { _ in })
+        grid.newChatSources = { [fixture] in
+            var sources = fixture.sources
+            sources.starter = starter
+            sources.pane = { grid.newChatPane(for: $0) }
+            return sources
+        }
+        #expect(grid.openNewChat())
+        var card: NewChatModel?
+        if case let .newChat(model) = grid.dialogs.open { card = model }
+        weak let model = card
+        await model?.settle()
+        #expect(model?.branch == .worktree && model?.footer == "Opens in pane 2.")
+        let gate = TestGate()
+        fixture.git.addGate = { await gate.wait() }
+        // As the card's button does it: the window drops the card, and only the start holds its model then.
+        Task.immediate { [weak model] in await model?.start() }
+        card = nil
+        let git = fixture.git
+        #expect(await yields { !git.added.isEmpty })
+        controller.isOpen = false
+        #expect(grid.dialogs.open == nil && room.tmux.runs.isEmpty)
+        gate.open()
+        #expect(await yields { !room.tmux.started.isEmpty && model == nil })
+        #expect(room.tmux.runs.count == 1 && room.tmux.openedInTerminal.isEmpty)
+        controller.isOpen = true
+        await controller.settle()
+        #expect(grid.grid.session(in: 1) == room.tmux.started.first && !grid.isPinned(1) && grid.focusRequest == nil)
+        controller.isOpen = false
+    }
+
     /// From the card to the pane: the model, the starter, the grid and a tmux that starts nothing.
     @Test func aStartedChatIsInItsPane() async throws {
         let folder = try fixture.folder("Workdeck", minutesAgo: 1)
@@ -858,15 +951,17 @@ final class NewChatModelTests {
         #expect(model.footer == "Opens in pane 2 (replaces Workdeck › new chat, which keeps running).")
         #expect(await model.start())
         let name = try #require(room.tmux.runs.first?.baseName)
-        #expect(grid.grid.session(in: 1) == name && grid.focusRequest == 1)
+        #expect(grid.grid.session(in: 1) == name)
         #expect(displaced != nil && room.tmux.openedInTerminal.isEmpty && room.tmux.endRequests.isEmpty)
 
-        // With the window closed the chat opens in Terminal.
-        controller.isOpen = false
+        // With no pane for it the chat opens in Terminal, as the footer says.
+        for slot in 0...1 where !grid.isPinned(slot) { grid.togglePin(slot) }
         let late = NewChatModel(sources: sources, project: folder.path, target: .free)
         await late.settle()
+        #expect(late.footer == "Opens in Terminal.")
         #expect(await late.start())
         #expect(room.tmux.openedInTerminal.count == 1)
+        controller.isOpen = false
     }
 }
 

@@ -67,6 +67,8 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
     /// Hands over the list's take of a keyboard a card has no one to give back to
     /// (`ControlRoomGridController.giveListKeyboard`).
     var onListKeyboard: (@escaping () -> Void) -> Void = { _ in }
+    /// Hands over whether the window has the keyboard (`ControlRoomGridController.isKeyWindow`).
+    var onIsKeyWindow: (@escaping () -> Bool) -> Void = { _ in }
 
     func makeNSView(context: Context) -> KeyView {
         KeyView()
@@ -77,6 +79,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         view.card = card
         onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
         onListKeyboard { [weak view] in view?.giveListKeyboard() }
+        onIsKeyWindow { [weak view] in view?.window?.isKeyWindow ?? false }
     }
 
     final class KeyView: NSView {

@@ -52,13 +52,15 @@ nonisolated enum GitCheckout {
     static let excludeRule = ".claude/worktrees/"
 
     /// A branch name from the message's first words: lowercase ASCII letters and digits with dashes between, whole words
-    /// up to 40 characters; `""` when the message has none. Latin letters become plain ones (`ß` is `ss`), others are
-    /// left out.
+    /// up to 40 characters; `""` when the message has none. Latin letters become plain ones (`ß` is `ss`), those of other
+    /// scripts Latin ones ("Исправь" is `isprav`); what has none is left out.
     static func suggestedBranch(from message: String) -> String {
         // Asked on every key; a pasted log's end cannot matter.
         let letters = String(message.prefix(1_000).filter { $0 != "'" && $0 != "’" }
             .map { $0.isLetter || $0.isNumber ? $0 : " " })
-        let plain = (letters.applyingTransform(StringTransform("Latin-ASCII"), reverse: false) ?? letters).lowercased()
+        let latin = letters.applyingTransform(StringTransform("Any-Latin; Latin-ASCII"), reverse: false) ?? letters
+        // The marks it writes for a soft sign or a hamza (`'`, `"`, `ʿ`) are in the middle of words.
+        let plain = String(String.UnicodeScalarView(latin.unicodeScalars.filter { !isMark($0) })).lowercased()
         let words = plain.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
         guard let first = words.first else { return "" }
         // A commit's full ID as a branch's name: git takes it and then reads it as the commit. Shortened as git does.
@@ -69,6 +71,10 @@ nonisolated enum GitCheckout {
             name += "-" + word
         }
         return name
+    }
+
+    private static func isMark(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "'" || scalar == "\"" || scalar.properties.generalCategory == .modifierLetter
     }
 
     /// Longer ones too: cut to a name's length, they look like one.
@@ -138,7 +144,7 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     private let developerTools: DeveloperTools
 
     init(environment: [String: String] = Self.environment(from: ProcessInfo.processInfo.environment),
-         callTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(120),
+         callTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(600),
          hasDeveloperTools: @escaping @Sendable () -> Bool = Self.askXcodeSelect) {
         self.environment = environment
         self.callTimeout = callTimeout

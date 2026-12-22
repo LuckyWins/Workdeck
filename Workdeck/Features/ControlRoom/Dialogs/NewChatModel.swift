@@ -71,6 +71,8 @@ struct NewChatSources {
     var starter: any ChatStarting
     /// How long a project is read before the footer says so.
     var readingPause: () async -> Void = { try? await Task.sleep(for: .seconds(0.3)) }
+    /// How long git checks out a new worktree before the footer says that it still does.
+    var checkoutPause: () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
 }
 
 /// The New chat card (dialogs spec §4): the project, the agent, the account, the branch and the first message, what is
@@ -255,6 +257,9 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     /// Why the last start came to nothing, until another one or another pick.
     private(set) var error: String?
     private(set) var isStarting = false
+    /// The base name of the tmux session of the chat that starts, once its pane is kept: the grid knows the chat's own card
+    /// by it.
+    private(set) var startingChat: String?
 
     var canStart: Bool {
         guard project != nil, isTmuxAvailable, checkout != nil, !isStarting, !hasStarted else { return false }
@@ -293,15 +298,26 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         }
     }
 
-    /// Where the chat opens, or what is missing.
+    /// Where the chat opens, or what is missing; while a long checkout runs, that the window can go meanwhile.
     var footer: String {
         guard isTmuxAvailable else { return TmuxSettingText.caption(tmuxAvailable: false) }
-        return startingFooter ?? ControlRoomText.newChatFooter(sources.pane(target))
+        guard let place else { return ControlRoomText.newChatFooter(sources.pane(target)) }
+        return isCheckoutLong ? ControlRoomText.newChatCheckout(place.pane) : ControlRoomText.newChatFooter(place.pane)
     }
 
     private let isTmuxAvailable: Bool
     /// While the chat starts its pane is kept for it, so asking for one would name another.
-    private var startingFooter: String?
+    private var place: Place?
+
+    private struct Place {
+        /// `nil`: it opens in Terminal.
+        var pane: NewChatPane?
+    }
+
+    /// Git has been checking out the new worktree for a while.
+    private var isCheckoutLong = false
+    /// The checkout whose wait counts, while it runs.
+    @ObservationIgnored private var checkoutWait: UUID?
     private var hasStarted = false
     @ObservationIgnored private var starting: Task<Bool, Never>?
     /// A worktree made for a chat that did not start: the next try uses it.
@@ -348,7 +364,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         let request = NewChatRequest(folder: URL(filePath: project.path), agent: agent, account: account, message: message,
                                      worktreeBranch: branch, madeWorktree: kept, target: target)
         let isSuggested = typedBranch == nil
-        startingFooter = footer
+        place = Place(pane: sources.pane(target))
         isStarting = true
         error = nil
         // Holds the model: the window may close and drop its card meanwhile.
@@ -360,7 +376,8 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     private func startChat(_ request: NewChatRequest, isSuggested: Bool) async -> Bool {
         let failure = await failure(of: request, isSuggested: isSuggested)
         isStarting = false
-        startingFooter = nil
+        place = nil
+        startingChat = nil
         guard let failure else {
             hasStarted = true
             return true
@@ -382,7 +399,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             }
             request.worktreeBranch = free
         }
-        guard case let .failure(error) = await sources.starter.start(request) else { return nil }
+        guard case let .failure(error) = await sources.starter.start(request, onStep: { reached($0) }) else { return nil }
         if let made = error.madeWorktree, let branch = request.worktreeBranch {
             keptWorktree = (request.folder.path, branch, made)
             // The worktree is on this branch: a new suggestion would not find it.
@@ -390,6 +407,24 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             askAboutName()
         }
         return error.message
+    }
+
+    /// What the start of the card's chat is at.
+    private func reached(_ step: ChatStartStep) {
+        switch step {
+        case let .paneKept(baseName):
+            startingChat = baseName
+        case let .checkout(isRunning):
+            isCheckoutLong = false
+            guard isRunning else { return checkoutWait = nil }
+            let wait = UUID()
+            checkoutWait = wait
+            Task { [weak self, pause = sources.checkoutPause] in
+                await pause()
+                guard let self, checkoutWait == wait else { return }
+                isCheckoutLong = true
+            }
+        }
     }
 
     // MARK: Reading

@@ -182,6 +182,12 @@ nonisolated enum ControlRoomText {
         return "Opens in pane \(pane.number) (replaces \(replaced), which keeps running)."
     }
 
+    /// In place of `newChatFooter` while git still checks out the chat's worktree.
+    static func newChatCheckout(_ pane: NewChatPane?) -> String {
+        "Still checking out the worktree. Closing the window lets it finish; the chat then starts in "
+            + (pane.map { "pane \($0.number)." } ?? "Terminal.")
+    }
+
     /// Under the worktree choice; `branch` is `nil` on a detached `HEAD`.
     static func newChatBranchStart(from branch: String?) -> String {
         "Starts from \(branch.map { "\($0)'s" } ?? "the") last commit; uncommitted changes stay here."
