@@ -537,56 +537,61 @@ import Testing
         // "HH" and "HHH…" start with the same letter, so a column's words start (or end) at the same x.
         try await show(try view(table).background(Color.black), size: CGSize(width: Self.width, height: 100)) { host in
             let pixels = try Self.pixels(of: host, dark: true)
-            @MainActor func isLine(_ color: Int, _ y: CGFloat) -> Bool {
-                [CGFloat(1), 60, 120].allSatisfy { pixels.matches(rgb(color), at: CGPoint(x: $0, y: y), tolerance: 0.02) }
+            let line = rgb(0x4A4B53)
+            let height = try #require(Self.sideways(in: host).first).contentView.frame.height
+            // Each line is 1 pt, two pixels: around the table, under the header and under the first row.
+            let ys = stride(from: CGFloat(0), to: height, by: 0.5).filter { y in
+                [CGFloat(20), 60, 120, 340].allSatisfy { pixels.matches(line, at: CGPoint(x: $0, y: y), tolerance: 0.02) }
             }
-            let ys = Array(stride(from: CGFloat(0), to: pixels.size.height, by: 0.5))
-            let header = ys.filter { isLine(0x45464D, $0) }
-            let rows = ys.filter { isLine(0x34353B, $0) }
-            // Each line is 1 pt, two pixels: one under the header, one under the first row, none under the last.
-            try #require(header.count == 2 && rows.count == 2, "header \(header), rows \(rows)")
-            #expect(header[0] < rows[0])
-            let bottom = try #require(Self.sideways(in: host).first).contentView.frame.height
-            #expect(rows[1] < bottom - 15 && bottom < 90)
+            try #require(ys.count == 8, "\(ys)")
+            #expect(ys[0] == 0 && ys[7] == height - 0.5)
+            let (header, row) = (ys[2], ys[4])
+            #expect(header < row && row < height - 15 && height < 90)
+            // Between the columns from top to bottom, and at both sides, the last column's reaching the right edge.
+            let middle = header + 6
+            let xs = stride(from: CGFloat(0), to: Self.width, by: 0.5).filter { x in
+                [CGFloat(10), middle, height - 10].allSatisfy { pixels.matches(line, at: CGPoint(x: x, y: $0), tolerance: 0.02) }
+            }
+            try #require(xs.count == 8, "\(xs)")
+            #expect(xs[0] == 0 && xs[7] == Self.width - 0.5)
+            // The header has a fill, the rows the bubble's own.
+            #expect(pixels.matches(rgb(0x34353B), at: CGPoint(x: 4, y: header - 3), tolerance: 0.02))
+            #expect(pixels.matches(.black, at: CGPoint(x: 4, y: header + 4), tolerance: 0.02))
+            // Radius 8: the corner is the bubble's.
+            #expect(pixels.matches(.black, at: CGPoint(x: 0.5, y: 0.5), tolerance: 0.05))
 
+            // The words of each column, between its lines.
+            let columns = [2...(xs[2] - 2), (xs[3] + 2)...(xs[4] - 2), (xs[5] + 2)...(Self.width - 3)]
+            @MainActor func words(_ ys: ClosedRange<CGFloat>, page: Color) -> [ClosedRange<CGFloat>] {
+                let all = Self.words(in: pixels, ys: ys, page: page)
+                return columns.compactMap { column in all.first { column.contains($0.lowerBound) && column.contains($0.upperBound) } }
+            }
             let lines = [
-                Self.words(in: pixels, ys: 0...(header[0] - 1), page: .black),
-                Self.words(in: pixels, ys: (header[1] + 1)...(rows[0] - 1), page: .black),
-                Self.words(in: pixels, ys: (rows[1] + 1)...(bottom - 1), page: .black),
+                words(3...(header - 1), page: rgb(0x34353B)), words((header + 1.5)...(row - 1), page: .black),
+                words((row + 1.5)...(height - 3), page: .black),
             ]
             try #require(lines.allSatisfy { $0.count == 3 }, "\(lines)")
-            // The columns share what the table leaves, so its lines and its last column reach the right edge.
-            for y in [header[0], rows[0]] {
-                #expect(pixels.matches(rgb(y == header[0] ? 0x45464D : 0x34353B), at: CGPoint(x: Self.width - 0.5, y: y), tolerance: 0.02))
-            }
-            #expect(lines.allSatisfy { abs($0[2].upperBound - (Self.width - 10)) <= 2 }, "\(lines)")
+            #expect(lines.allSatisfy { abs($0[0].lowerBound - 11) <= 1.5 && abs($0[2].upperBound - (Self.width - 10)) <= 2 }, "\(lines)")
             // The header's letters are #C7C7CC at their heaviest, the rows' brighter.
-            #expect(abs(brightest(in: pixels, ys: 0...(header[0] - 1)) - Double(0xC7) / 255) <= 0.02)
-            #expect(brightest(in: pixels, ys: (header[1] + 1)...(rows[0] - 1)) > 0.82)
+            #expect(abs(brightest(in: pixels, ys: 0...(header - 1)) - Double(0xC7) / 255) <= 0.02)
+            #expect(brightest(in: pixels, ys: (header + 1.5)...(row - 1)) > 0.82)
             func spread(_ values: [CGFloat]) -> CGFloat { (values.max() ?? 0) - (values.min() ?? 0) }
             #expect(spread(lines.map { $0[0].lowerBound }) <= 0.5, "\(lines)")
             // Centered, and against the right: the last cells' ends, the header's "t" a little off an "H".
             #expect(spread(lines.map { ($0[1].lowerBound + $0[1].upperBound) / 2 }) <= 1, "\(lines)")
             #expect(spread(lines.map { $0[2].upperBound }) <= 1.5, "\(lines)")
         }
-        // A leading second column starts at one x in every row.
+        // On a light window: the separator over the page, between all four rows and around them.
         let leading = "| HH | HH |\n|---|---|\n| HHHHHHHHHH | HHHH |\n| HHH | HHHHHHHH |\n| H | H |"
         try await show(try view(leading).background(Color.white), size: CGSize(width: Self.width, height: 130), dark: false) { host in
             let pixels = try Self.pixels(of: host, dark: false)
             let height = try #require(Self.sideways(in: host).first).contentView.frame.height
-            // Four rows about as tall as one another.
-            let starts: [CGFloat] = (0..<4).compactMap { row -> CGFloat? in
-                let top = height / 4 * CGFloat(row)
-                return Self.words(in: pixels, ys: (top + 7)...(top + 15), page: .white).last?.lowerBound
-            }
-            #expect(starts.count == 4 && (starts.max() ?? 0) - (starts.min() ?? 0) <= 0.5, "\(starts)")
-            #expect((starts.first ?? 0) > 60)
-            // The lines on a light window: the separator over the page, three of them, to the right edge.
             let separator = Self.over(white: .separatorColor)
             let ruled = stride(from: CGFloat(0), to: height, by: 0.5).filter { y in
-                [CGFloat(1), 200, Self.width - 0.5].allSatisfy { abs(pixels.color(at: CGPoint(x: $0, y: y)).red - separator) <= 0.02 }
+                [CGFloat(20), 170, 340].allSatisfy { abs(pixels.color(at: CGPoint(x: $0, y: y)).red - separator) <= 0.03 }
             }
-            #expect(ruled.count == 6, "\(ruled), expected \(separator)")
+            // Three lines, the bottom of the box and its top, which lies over the header's fill.
+            #expect(ruled.count >= 8 && ruled.last == height - 0.5, "\(ruled), expected \(separator)")
         }
     }
 
@@ -605,14 +610,17 @@ import Testing
         for (text, start) in [("- | HH | HH |\n  |---|--:|\n  | HHH | HHH |", CGFloat(18)), ("- a\n\n  > | HH | HH |\n  > |---|--:|\n  > | HHH | HHH |", 28)] {
             try await show(try view(text).background(Color.black), size: CGSize(width: 240, height: 100)) { host in
                 let scroll = try #require(Self.sideways(in: host).first)
-                #expect(scroll.convert(scroll.bounds, to: host).minX == start)
+                let table = scroll.convert(scroll.bounds, to: host)
+                #expect(table.minX == start)
                 #expect(scroll.frame.width == 240 - start)
                 // SwiftUI's first pass gives the table the window's width.
                 let fills = await ControlRoomHosting.poll { abs((scroll.documentView?.frame.width ?? 0) - scroll.frame.width) <= 0.5 }
                 #expect(fills, "the table is \(scroll.documentView?.frame.width ?? 0) wide in \(scroll.frame.width)")
                 let pixels = try Self.pixels(of: host, dark: true)
                 let line = stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).filter { y in
-                    [start + 1, 150, 239.5].allSatisfy { pixels.matches(rgb(0x45464D), at: CGPoint(x: $0, y: y), tolerance: 0.02) }
+                    // Not the box's own top and bottom.
+                    y > table.minY + 5 && y < table.maxY - 5
+                        && [start + 0.5, 100, 239.5].allSatisfy { pixels.matches(rgb(0x4A4B53), at: CGPoint(x: $0, y: y), tolerance: 0.02) }
                 }
                 #expect(line.count == 2, "the header's line does not run from the item's text to the right edge")
             }

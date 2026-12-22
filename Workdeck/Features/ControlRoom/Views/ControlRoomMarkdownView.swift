@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The sizes and colors of an agent's Markdown in its bubble (feed markdown spec): the canvas's on a dark window, the
-/// system's on a light one.
+/// The sizes and colors of an agent's Markdown in its bubble (feed markdown spec): the canvas's on a dark window (a table's
+/// box and lines came later), the system's on a light one.
 nonisolated enum ControlRoomMarkdownMetrics {
     static let textSize: CGFloat = 13.5
     static let codeSize: CGFloat = 12.5
@@ -26,8 +26,10 @@ nonisolated enum ControlRoomMarkdownMetrics {
     static let lineWidth: CGFloat = 1
     static let codeBlockRadius: CGFloat = 8
     static let codeBlockPadding = CGSize(width: 10, height: 8)
-    static let cellVertical: CGFloat = 4
-    static let cellTrailing: CGFloat = 10
+    /// Around a table, as around a code block.
+    static let tableRadius = codeBlockRadius
+    static let cellVertical: CGFloat = 5
+    static let cellHorizontal: CGFloat = 10
 
     /// Where a list item's marker stands beside a block in a scroll view, which has no first line of its own: at its
     /// first line, or with its middle on a rule.
@@ -50,15 +52,18 @@ nonisolated enum ControlRoomMarkdownMetrics {
     static let codeBorder = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x34, 0x35, 0x3B) : .separatorColor
     }
-    /// A table's header: `#C7C7CC` over a line of `#45464D`; the secondary label and the separator.
+    /// A table's header: `#C7C7CC` on `#34353B`; the secondary label on the quaternary fill.
     static let tableHeader = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0xC7, 0xC7, 0xCC) : .secondaryLabelColor
     }
-    static let tableHeaderLine = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0x45, 0x46, 0x4D) : .separatorColor
+    static let tableHeaderFill = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x34, 0x35, 0x3B) : .quaternarySystemFill
     }
-    /// Between a table's rows: `#34353B`; the separator.
-    static let tableRowLine = codeBorder
+    /// Around a table and between its cells: `#4A4B53`; the separator. A code block's border would vanish here, on the
+    /// bubble's own `#2A2B31`.
+    static let tableLine = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0x4A, 0x4B, 0x53) : .separatorColor
+    }
 
     private static func isDark(_ appearance: NSAppearance) -> Bool {
         ControlRoomPaneMetrics.isDark(appearance)
@@ -556,9 +561,10 @@ private struct ControlRoomMarkdownCode: View {
     }
 }
 
-/// A table: each column at least as wide as its widest cell and aligned as the Markdown says, a line under every row but
-/// the last. Its cells never wrap: narrower than the room it has, its columns share the rest; wider, it scrolls sideways.
-/// A cut table's columns are as wide as the whole's, so they stay where they are as it opens.
+/// A table in its box, with a line between every two columns and rows: each column at least as wide as its widest cell and
+/// aligned as the Markdown says. Its cells never wrap: narrower than the room it has, its columns share the rest; wider, it
+/// scrolls sideways inside the box. A cut table's columns are as wide as the whole's, so they stay where they are as it
+/// opens.
 private struct ControlRoomMarkdownTableView: View {
     let table: FeedMarkdownTable
 
@@ -569,15 +575,17 @@ private struct ControlRoomMarkdownTableView: View {
     private typealias Metrics = ControlRoomMarkdownMetrics
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.tableRadius)
         ScrollView(.horizontal) {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 row(table.header, look: .tableHeader, isShown: shownRows > 0)
                     .foregroundStyle(Color(nsColor: Metrics.tableHeader))
-                line(Metrics.tableHeaderLine)
+                line
+                    .anchorPreference(key: ControlRoomMarkdownTableEdges.self, value: .bounds) { .init(header: $0) }
                 ForEach(table.rows.indices, id: \.self) { index in
                     row(table.rows[index], look: .tableCell, isShown: shownRows > index + 1)
                     if index < table.rows.count - 1 {
-                        line(Metrics.tableRowLine)
+                        line
                     }
                 }
                 if table.isCut {
@@ -589,6 +597,15 @@ private struct ControlRoomMarkdownTableView: View {
                                 // No line of the table's.
                                 .transformPreference(Text.LayoutKey.self) { $0 = [] }
                         }
+                    }
+                }
+                // Each column from edge to edge, whatever the width and the side its cells take.
+                GridRow {
+                    ForEach(table.header.indices, id: \.self) { _ in
+                        Color.clear
+                            .frame(height: 0)
+                            .gridCellUnsizedAxes(.horizontal)
+                            .anchorPreference(key: ControlRoomMarkdownTableEdges.self, value: .bounds) { .init(columns: [$0]) }
                     }
                 }
                 // As wide as the scroll view, across all columns: the grid shares among them what they leave.
@@ -603,8 +620,25 @@ private struct ControlRoomMarkdownTableView: View {
                 let row = (frame.height + Metrics.lineWidth) / CGFloat(rows)
                 return Int(min(max((cut - frame.minY) / row, 0), CGFloat(rows)).rounded(.up))
             } action: { shownRows = $0 }
+            .backgroundPreferenceValue(ControlRoomMarkdownTableEdges.self) { edges in
+                GeometryReader { proxy in
+                    if let header = edges.header {
+                        Color(nsColor: Metrics.tableHeaderFill)
+                            .frame(height: proxy[header].minY)
+                    }
+                    ForEach(edges.columns.indices.dropFirst(), id: \.self) { column in
+                        Color(nsColor: Metrics.tableLine)
+                            .frame(width: Metrics.lineWidth)
+                            .offset(x: proxy[edges.columns[column]].minX)
+                    }
+                }
+            }
         }
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .clipShape(shape)
+        .overlay {
+            shape.strokeBorder(Color(nsColor: Metrics.tableLine), lineWidth: Metrics.lineWidth)
+        }
     }
 
     private func row(_ cells: [AttributedString], look: ControlRoomMarkdownView.Look, isShown: Bool) -> some View {
@@ -621,11 +655,11 @@ private struct ControlRoomMarkdownTableView: View {
         ControlRoomMarkdownText(text: text, look: look)
             .fixedSize()
             .padding(.vertical, Metrics.cellVertical)
-            .padding(.trailing, Metrics.cellTrailing)
+            .padding(.horizontal, Metrics.cellHorizontal)
     }
 
-    private func line(_ color: NSColor) -> some View {
-        Color(nsColor: color)
+    private var line: some View {
+        Color(nsColor: Metrics.tableLine)
             .frame(height: Metrics.lineWidth)
             .gridCellUnsizedAxes(.horizontal)
     }
@@ -636,5 +670,22 @@ private struct ControlRoomMarkdownTableView: View {
         case .center: .center
         case .trailing: .trailing
         }
+    }
+}
+
+/// Where a table's columns and its header end, for the lines between and the header's fill.
+private struct ControlRoomMarkdownTableEdges: PreferenceKey {
+    struct Value {
+        /// The line under the header.
+        var header: Anchor<CGRect>?
+        var columns: [Anchor<CGRect>] = []
+    }
+
+    static var defaultValue: Value { Value() }
+
+    static func reduce(value: inout Value, nextValue: () -> Value) {
+        let next = nextValue()
+        value.header = value.header ?? next.header
+        value.columns += next.columns
     }
 }
