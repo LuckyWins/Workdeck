@@ -354,6 +354,8 @@ extension View {
     /// height when it has no more; again whenever that changes, while `isMeasured`.
     func controlRoomMarkdownCut(after count: Int, isMeasured: Bool, _ action: @escaping (CGFloat) -> Void) -> some View {
         backgroundPreferenceValue(Text.LayoutKey.self) { texts in
+            // SwiftUI runs the geometry closure on the main thread, during layout.
+            nonisolated(unsafe) let texts = texts
             // Not a geometry reader: that would run on every step of a feed that scrolls.
             Color.clear.onGeometryChange(for: CGFloat?.self) { proxy in
                 guard isMeasured else { return nil }

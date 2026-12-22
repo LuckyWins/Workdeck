@@ -328,6 +328,39 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
+    /// Beside each other the agents' cards are as tall as the accounts', with their text at the top.
+    @Test func agentsAreAsTallAsAccounts() async throws {
+        try await showWindow { window, _, grid in
+            try await open(grid, in: window)
+            let frames = try ["Claude Code", "Codex", "main", "work", "dev"].map { try #require(Self.stop($0, in: window)).frameInContent }
+            #expect(frames.allSatisfy { abs($0.minY - frames[0].minY) < 1 && abs($0.height - frames[0].height) < 1 }, "\(frames)")
+            let lines = try Self.lines(inTheCardOf: window)
+            let title = try #require(lines.first { $0.shows("Claude Code") })
+            #expect(title.frame.minY - frames[0].minY < 14, "text at the top")
+        }
+    }
+
+    /// Under each other each row keeps its own height; beside each other both take the taller one.
+    @Test func underEachOtherTheyKeepTheirHeights() async throws {
+        @MainActor final class Sizes { var list: [Int: CGFloat] = [:] }
+        @MainActor func heights(in width: CGFloat) async -> [CGFloat] {
+            let sizes = Sizes()
+            func column(_ height: CGFloat, _ index: Int) -> some View {
+                ControlRoomChoiceRow(fillsHeight: true) { Color.clear.frame(height: height) }
+                    .onGeometryChange(for: CGSize.self, of: \.size) { size in
+                        sizes.list[index] = size.height
+                    }
+            }
+            let host = NSHostingView(rootView: ControlRoomNewChatCardColumns { column(30, 0); column(80, 1) }.frame(width: width))
+            host.frame = CGRect(x: 0, y: 0, width: width, height: 400)
+            host.layoutSubtreeIfNeeded()
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            return [sizes.list[0] ?? -1, sizes.list[1] ?? -1]
+        }
+        #expect(await heights(in: 640) == [80, 80])
+        #expect(await heights(in: 420) == [30, 80])
+    }
+
     /// Two columns, 1 : 2 from the artboard's widths, one under the other where both do not fit; the cards of a row share
     /// it, more rows once they would be too narrow for their limits.
     @Test func theColumnsFollowTheWidth() {

@@ -289,6 +289,9 @@ struct ControlRoomUsageBar: View {
 nonisolated struct ControlRoomChoiceRow: Layout {
     static let narrowest: CGFloat = 110
 
+    /// Cards in one row take a taller height they are proposed; the Mac row and the limit card stay as tall as their text.
+    var fillsHeight = false
+
     static func columns(for count: Int, in width: CGFloat) -> Int {
         let spacing = ControlRoomChoiceMetrics.spacing
         return max(1, min(count, Int((width + spacing) / (narrowest + spacing))))
@@ -296,13 +299,13 @@ nonisolated struct ControlRoomChoiceRow: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? CGFloat(subviews.count) * (Self.narrowest + ControlRoomChoiceMetrics.spacing)
-        let heights = rows(subviews, in: width).map(\.height)
+        let heights = rows(subviews, in: width, proposedHeight: proposal.height).map(\.height)
         return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * ControlRoomChoiceMetrics.spacing)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var y = bounds.minY
-        for row in rows(subviews, in: bounds.width) {
+        for row in rows(subviews, in: bounds.width, proposedHeight: bounds.height) {
             var x = bounds.minX
             for index in row.items {
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(width: row.width, height: row.height))
@@ -312,14 +315,15 @@ nonisolated struct ControlRoomChoiceRow: Layout {
         }
     }
 
-    private func rows(_ subviews: Subviews, in width: CGFloat) -> [(items: Range<Int>, width: CGFloat, height: CGFloat)] {
+    private func rows(_ subviews: Subviews, in width: CGFloat, proposedHeight: CGFloat?) -> [(items: Range<Int>, width: CGFloat, height: CGFloat)] {
         guard !subviews.isEmpty else { return [] }
         let columns = Self.columns(for: subviews.count, in: width)
+        let taller = fillsHeight && columns == subviews.count && proposedHeight?.isFinite == true ? proposedHeight : nil
         let each = max(0, (width - CGFloat(columns - 1) * ControlRoomChoiceMetrics.spacing) / CGFloat(columns))
         return stride(from: 0, to: subviews.count, by: columns).map { first in
             let items = first..<min(first + columns, subviews.count)
             let height = items.map { subviews[$0].sizeThatFits(ProposedViewSize(width: each, height: nil)).height }.max() ?? 0
-            return (items, each, height)
+            return (items, each, max(height, taller ?? 0))
         }
     }
 }

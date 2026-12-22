@@ -76,9 +76,11 @@ nonisolated struct ControlRoomNewChatCardColumns: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard subviews.count == 2 else { return }
         if let widths = Self.widths(in: bounds.width) {
-            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: widths.agent, height: nil))
+            // The taller side's height to both: their cards are as tall as each other.
+            let height = heights(subviews, in: bounds.width).max()
+            subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: widths.agent, height: height))
             let second = CGPoint(x: bounds.minX + widths.agent + Self.spacing, y: bounds.minY)
-            subviews[1].place(at: second, proposal: ProposedViewSize(width: widths.account, height: nil))
+            subviews[1].place(at: second, proposal: ProposedViewSize(width: widths.account, height: height))
         } else {
             subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: nil))
             let second = CGPoint(x: bounds.minX, y: bounds.minY + heights(subviews, in: bounds.width)[0] + Self.spacing)
@@ -303,7 +305,7 @@ struct ControlRoomNewChatCard: View {
     }
 
     private var agents: some View {
-        ControlRoomChoiceRow {
+        ControlRoomChoiceRow(fillsHeight: true) {
             ControlRoomChoiceCard(
                 title: "✻ Claude Code", note: model.versions[.claudeCode] ?? "", spokenTitle: "Claude Code", isPicked: model.agent == .claudeCode,
                 isEnabled: !model.isStarting
@@ -328,7 +330,7 @@ struct ControlRoomNewChatCard: View {
             // Its resets count down.
             TimelineView(.everyMinute) { _ in
                 let picked = model.account
-                ControlRoomChoiceRow {
+                ControlRoomChoiceRow(fillsHeight: true) {
                     ForEach(model.accounts) { account in
                         ControlRoomChoiceCard(
                             title: account.name, note: ControlRoomText.accountUse(account, now: model.now), help: account.name,
