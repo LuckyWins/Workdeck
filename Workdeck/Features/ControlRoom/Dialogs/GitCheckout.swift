@@ -10,7 +10,7 @@ nonisolated protocol GitCheckouts: Sendable {
     /// `suggested`, or its first free `-2`, `-3`… when the repository has such a branch: an old branch would not start
     /// from the commit the card promises. `nil` when git cannot list them.
     func freeBranch(for suggested: String, in folder: URL) async -> String?
-    /// The repository's local branches, newest commit first; `nil` when git cannot list them.
+    /// The repository's local branches, newest commit first; `nil` when git cannot list them, or not in time.
     func branches(in folder: URL) async -> [GitBranch]?
     /// Answers the folder of a checkout on the branch, never the one `folder` is in. An existing branch's own is used
     /// while it is there, as it is; else a worktree is made in `.claude/worktrees/<folder>` under the repository's main
@@ -173,10 +173,16 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     private static let adding = DispatchQueue(label: "com.appcreators.workdeck.git-worktrees", qos: .userInitiated)
 
     var environment: [String: String]
+    /// Of one call, and of the card's whole list of branches.
     var callTimeout: Duration
     /// A large repository's checkout, git-lfs downloads and the `post-checkout` hook take their time.
     var addTimeout: Duration
     private let developerTools: DeveloperTools
+    /// A queue for each folder whose branches the card asked for: what is stuck in one keeps no thread but its own, however
+    /// often the card asks, and holds no other project's list.
+    private let listings = OSAllocatedUnfairLock(initialState: [String: DispatchQueue]())
+    /// When the list being read has to be done; `nil` outside one.
+    private var deadline: DispatchTime?
 
     init(environment: [String: String] = Self.environment(from: ProcessInfo.processInfo.environment),
          callTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(600),
@@ -189,7 +195,7 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
 
     /// Whether a developer folder is set, which `/usr/bin/git` runs its git from.
     static func askXcodeSelect() -> Bool {
-        let call = GitCall.run(["/usr/bin/xcode-select", "-p"], environment: [:], timeout: .seconds(10))
+        let call = GitCall.run(["/usr/bin/xcode-select", "-p"], environment: [:], by: .now() + 10)
         return call.error == nil && !call.line.isEmpty
     }
 
@@ -223,11 +229,24 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         }
     }
 
+    /// Answers at the limit whatever is stuck: a worktree can be on a network volume that went away.
     func branches(in folder: URL) async -> [GitBranch]? {
-        await Self.offThePool {
-            guard let place = try? place(of: folder.path) else { return nil }
-            return try? branches(of: place)
+        let deadline = DispatchTime.now() + callTimeout / .seconds(1)
+        var listing = self
+        listing.deadline = deadline
+        let queue = listings.withLock { queues in
+            let queue = queues[folder.path] ?? DispatchQueue(label: "com.appcreators.workdeck.git-branches", qos: .userInitiated)
+            queues[folder.path] = queue
+            return queue
         }
+        let (answers, answer) = AsyncStream.makeStream(of: [GitBranch]?.self)
+        queue.async { [listing] in
+            let branches = (try? listing.place(of: folder.path)).flatMap { try? listing.branches(of: $0) }
+            // Past the limit a call was cut short, and the list lacks what it was to tell.
+            answer.yield(DispatchTime.now() < deadline ? branches : nil)
+        }
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: deadline) { answer.yield(nil) }
+        return await answers.first { _ in true } ?? nil
     }
 
     func addWorktree(_ worktree: ChatWorktree, in folder: URL) async -> Result<URL, GitError> {
@@ -253,8 +272,12 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     // MARK: - Facts
 
     private func run(_ arguments: [String], in folder: String, timeout: Duration? = nil) -> GitCall {
+        // Over before its turn came: nobody waits for it any more.
+        if let deadline, deadline <= .now() { return .tookTooLong }
         guard developerTools.areThere() else { return GitCall(error: GitError(message: "git is not installed on this Mac.")) }
-        return GitCall.run([Self.git, "-C", folder] + arguments, environment: environment, timeout: timeout ?? callTimeout)
+        let end = DispatchTime.now() + (timeout ?? callTimeout) / .seconds(1)
+        return GitCall.run([Self.git, "-C", folder] + arguments, environment: environment, by: min(end, deadline ?? end),
+                           untilGone: deadline != nil)
     }
 
     private static func branch(ofRef ref: String) -> String? {
@@ -317,13 +340,13 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         }
         let checkouts = try checkouts(in: place.root)
         let names = Set(branches.map(\.name))
-        return branches.map { name, date in
+        return try branches.map { name, date throws(GitError) in
             // On a Mac's usual file system `git checkout Main` opens `main`. git compares the two as written, and would say
             // that no checkout has the branch.
             let found = checkouts.first { $0.branch == name } ?? checkouts.first { checkout in
                 checkout.branch.map { !names.contains($0) && $0.lowercased() == name.lowercased() } ?? false
             }
-            let checkout = found.flatMap { checkout(at: $0.path, on: name, of: place) }
+            let checkout = try found.flatMap { found throws(GitError) in try checkout(at: found.path, on: name, of: place) }
             return GitBranch(name: name, committedAt: Date(timeIntervalSince1970: date),
                              worktree: checkout.map { URL(filePath: $0.path) }, isWorktreeMissing: checkout?.isThere == false)
         }
@@ -344,18 +367,19 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         return checkouts
     }
 
-    /// The checkout git has at `path` for `branch`, and whether it is there.
-    private func checkout(at path: String, on branch: String, of place: Place) -> (path: String, isThere: Bool)? {
+    /// The checkout git has at `path` for `branch`, and whether it is there; throws when its folder did not answer in time.
+    private func checkout(at path: String, on branch: String, of place: Place) throws(GitError) -> (path: String, isThere: Bool)? {
         // git's guess at the main checkout, from the shared git folder: wrong for a submodule or a git folder kept
         // elsewhere.
         if path == place.commonFolder || path + "/.git" == place.commonFolder { return mainRoot(of: place).map { ($0, true) } }
         // An ordinary folder or another branch's worktree can have its place by now, and a copied project names the
-        // original's worktrees.
-        guard FileManager.default.fileExists(atPath: path + "/.git") else { return (path, false) }
-        let facts = run(["rev-parse", "--path-format=absolute", "--git-common-dir", "--symbolic-full-name", "HEAD"], in: path)
-            .output.split(separator: "\n")
-        return (path, facts.count == 2 && facts[0] == place.commonFolder
-            && facts[1].lowercased() == "refs/heads/\(branch)".lowercased())
+        // original's worktrees. git looks, even whether the folder is there: it can be stopped where a look never ends.
+        let look = run(["rev-parse", "--path-format=absolute", "--show-prefix", "--git-common-dir", "--symbolic-full-name", "HEAD"], in: path)
+        if look.timedOut, let error = look.error { throw error }
+        let facts = look.output.split(separator: "\n", omittingEmptySubsequences: false)
+        // The first line is where the folder is in its checkout: empty at the root.
+        return (path, facts.count == 4 && facts[0].isEmpty && facts[1] == place.commonFolder
+            && facts[2].lowercased() == "refs/heads/\(branch)".lowercased())
     }
 
     // MARK: - Making a worktree
@@ -623,15 +647,18 @@ private nonisolated struct GitCall: Sendable {
     var error: GitError?
     var timedOut = false
 
+    static let tookTooLong = GitCall(error: GitError(message: "git took too long, so Workdeck stopped it."), timedOut: true)
+
     /// The output without its last newline: a path can hold others.
     var line: String { output.hasSuffix("\n") ? String(output.dropLast()) : output }
 
     /// How long a stopped git may take to clean up after itself before it is killed.
     private static let grace: DispatchTimeInterval = .seconds(10)
 
-    /// Runs `arguments` with no input. At its `timeout` git and everything it started (hooks, filters) are ended:
-    /// `Process` gives each program a process group of its own, which its children share.
-    static func run(_ arguments: [String], environment: [String: String], timeout: Duration) -> GitCall {
+    /// Runs `arguments` with no input. At `end` git and everything it started (hooks, filters) are ended: `Process` gives
+    /// each program a process group of its own, which its children share. One stuck in the file system outlives even that;
+    /// it is left behind, or with `untilGone` waited for, so that no other is started beside it.
+    static func run(_ arguments: [String], environment: [String: String], by end: DispatchTime, untilGone: Bool = false) -> GitCall {
         let process = Process()
         process.executableURL = URL(filePath: arguments[0])
         process.arguments = Array(arguments.dropFirst())
@@ -650,15 +677,15 @@ private nonisolated struct GitCall: Sendable {
         }
         output.start()
         errors.start()
-        if ended.wait(timeout: .now() + timeout / .seconds(1)) == .timedOut {
+        if ended.wait(timeout: end) == .timedOut {
             let group = -process.processIdentifier
             // Asked first: git then removes its lock files, which would block the user's next command.
             kill(group, SIGTERM)
             let endedItself = ended.wait(timeout: .now() + grace) == .success
             // What ignored it, git's children too.
             kill(group, SIGKILL)
-            if !endedItself { _ = ended.wait(timeout: .now() + 1) }
-            return GitCall(error: GitError(message: "git took too long, so Workdeck stopped it."), timedOut: true)
+            if !endedItself { _ = ended.wait(timeout: untilGone ? .distantFuture : .now() + 1) }
+            return .tookTooLong
         }
         // The end of the output comes with the exit, unless something a hook left running keeps the pipes open.
         let deadline = DispatchTime.now() + 1

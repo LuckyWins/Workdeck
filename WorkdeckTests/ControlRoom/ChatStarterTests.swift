@@ -273,6 +273,7 @@ final class ChatStarterTests {
         _ = await makeStarter().start(inside)
         #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
         _ = try makeFolder("Sources/App/.claude/worktrees/review/Sources/App")
+        inside.worktree = .existing(branch: "review")
         _ = await makeStarter().start(inside)
         #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
     }
@@ -342,7 +343,8 @@ final class ChatStarterTests {
         inside.folder = worktree
         _ = await starter.start(inside)
         tmux.runSucceeds = false
-        _ = await starter.start(request(message: "Secret plan", branch: "secret-branch"))
+        _ = await starter.start(request(message: "Secret plan", branch: "secret-other"))
+        #expect(tmux.runs.count == 4, "it failed before tmux")
         git.failure = GitError(message: "fatal: secret-branch")
         _ = await starter.start(request(message: "Secret plan", branch: "secret-branch"))
         #expect(log == [

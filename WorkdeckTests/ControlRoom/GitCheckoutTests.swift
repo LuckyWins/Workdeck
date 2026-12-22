@@ -199,6 +199,72 @@ struct GitCheckoutTests {
         #expect(asked.value == 1)
     }
 
+    /// As on a network volume that went away: git waits in the worktree's folder. Nobody knows what is there, so there is no
+    /// list, "its worktree is missing" would be untrue, and nothing is made. The limit is one for all of the listing.
+    @Test func aWorktreeThatDoesNotAnswerIsNotMissing() async throws {
+        let repository = try TestRepository(callTimeout: .seconds(3))
+        defer { repository.remove() }
+        try repository.git("worktree", "add", "--quiet", "-b", "review", repository.sandbox.appending(path: "linked").path)
+        #expect(await repository.checkouts.branches(in: repository.root)?.count == 2)
+        // Read there only, and nobody ever writes to it.
+        try repository.git("config", "extensions.worktreeConfig", "true")
+        try #require(mkfifo(repository.root.appending(path: ".git/worktrees/linked/config.worktree").path, 0o600) == 0)
+        let (branches, worktrees) = try (repository.branches(), repository.worktrees())
+
+        let slow = repository.checkouts(callTimeout: .seconds(3), hasDeveloperTools: {
+            sleep(2)
+            return true
+        })
+        let time = await ContinuousClock().measure { #expect(await slow.branches(in: repository.root) == nil) }
+        #expect(time < .seconds(5), "each call had its own limit")
+
+        let result = await repository.checkouts.addWorktree(.existing(branch: "review"), in: repository.root)
+        #expect(result.failure?.message == "git took too long, so Workdeck stopped it.")
+        #expect(try repository.branches() == branches && repository.worktrees() == worktrees)
+        #expect(!repository.exists(".claude"))
+    }
+
+    /// Nothing ends a thread that hangs, here before git runs at all. Whoever asked gets an answer in time, asking again
+    /// starts no second one beside it, and once it goes on the branches are read as before.
+    @Test func aStuckListingHoldsNobodyAndStaysTheOnlyOne() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let (asked, isInstalled) = (LockedValue(0), LockedValue(false))
+        let gate = DispatchSemaphore(value: 0)
+        let checkouts = repository.checkouts(callTimeout: .seconds(3), hasDeveloperTools: {
+            asked.value += 1
+            if asked.value == 1 { _ = gate.wait(timeout: .now() + 30) }
+            return isInstalled.value
+        })
+        let time = await ContinuousClock().measure {
+            async let first = checkouts.branches(in: repository.root)
+            async let second = checkouts.branches(in: repository.root)
+            async let third = checkouts.branches(in: repository.root)
+            #expect(await [first, second, third] == [nil, nil, nil])
+        }
+        #expect(time < .seconds(15), "it was waited for")
+
+        gate.signal()
+        #expect(await checkouts.branches(in: repository.root) == nil)
+        #expect(asked.value == 2, "those nobody waits for any more ran too")
+        isInstalled.value = true
+        #expect(await checkouts.branches(in: repository.root)?.map(\.name) == ["main"])
+    }
+
+    /// The fake stands for git in the tests of the card and of a chat's start.
+    @Test(arguments: [ChatWorktree.existing(branch: "gone"), .existing(branch: "Old"), .new(branch: "old", from: nil), .new(branch: "Old", from: nil)])
+    func theFakeRefusesWhatGitDoes(worktree: ChatWorktree) async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        try repository.git("branch", "old")
+        let fake = FakeGitCheckouts()
+        fake.branchList = await repository.checkouts.branches(in: repository.root)
+        let real = await repository.checkouts.addWorktree(worktree, in: repository.root)
+        let faked = await fake.addWorktree(worktree, in: repository.root)
+        #expect(real.failure != nil && faked == real)
+        #expect(await fake.branches(in: repository.root) == repository.checkouts.branches(in: repository.root))
+    }
+
     // MARK: - Making a worktree
 
     @Test func aNewBranchGetsAWorktree() async throws {
@@ -986,8 +1052,8 @@ private struct TestRepository {
 
     func remove() { try? FileManager.default.removeItem(at: sandbox) }
 
-    func checkouts(hasDeveloperTools: @escaping @Sendable () -> Bool) -> SystemGitCheckouts {
-        SystemGitCheckouts(environment: environment, callTimeout: .seconds(30), hasDeveloperTools: hasDeveloperTools)
+    func checkouts(callTimeout: Duration = .seconds(30), hasDeveloperTools: @escaping @Sendable () -> Bool) -> SystemGitCheckouts {
+        SystemGitCheckouts(environment: environment, callTimeout: callTimeout, hasDeveloperTools: hasDeveloperTools)
     }
 
     var exclude: URL { root.appending(path: ".git/info/exclude") }
