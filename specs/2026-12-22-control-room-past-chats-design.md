@@ -1,6 +1,6 @@
 # Workdeck — Control Room: Past Chats, Even Cards, Folder or Worktree
 
-**Status:** Draft 2026-12-22, for the user's approval. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
+**Status:** Approved by the user 2026-12-22. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
 whose §4 "Branch" it replaces. Branch `feature/control-room`. Drawn on the private design canvas: artboards 0L and 0L′
 (the pane's picker with past chats), 0M (an ended chat), 0N and 0N′ (the New chat card). The canvas's link stays out of
 the repository. *My call* marks what neither the user nor an artboard decided.
@@ -46,7 +46,8 @@ list of branches where the current one means the folder: shorter, but it hides t
 - With nothing typed, the picker starts on its first live chat, never on a past one, so Return alone continues nothing.
   With something typed it starts on the first match *(my call)*.
 - The list is read as the picker opens, off the main actor, through the Chats window's index (it reads only files that
-  changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section.
+  changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section, and none
+  without session hooks: Workdeck could not tell that a chat still runs *(my call)*.
 - **A click or Return** closes the picker, continues the chat in that pane and pins the pane, as picking a live chat
   does. The keyboard stays where it was. The chat the pane showed leaves it and keeps running.
 
@@ -65,7 +66,8 @@ matters after a move at a limit: the transcript's owner is then the account that
 
 ### Continuing
 One service, `ChatContinuer`, for all three ways, in this order:
-1. A chat that runs by now is opened instead. One that is being started, moved or opened by the Chats window is refused.
+1. A chat that runs by now is opened instead. One that is being started or moved is refused, and so is one the Chats
+   window opened in Terminal, until its process reports or 30 s have passed *(my call)*.
 2. Its pane is kept, as for a new chat. An empty one says "Continuing…" in place of its buttons.
 3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`).
 4. `claude --resume <id>`, without a prompt, starts in a new session of Workdeck's tmux, whatever Run Terminal chats in
@@ -113,7 +115,8 @@ says "is working"; an idle chat is not.)*
 room: "Find a branch", "New branch", a line, "BRANCHES YOU HAVE", at most 8 rows, then it scrolls. Local branches, newest
 commit first; on the right "2 h", "yesterday", "Dec 12", and "has a worktree · " before it. The current branch is first,
 dimmed, "open in the project folder": git has a branch checked out in one place only, so "New branch from it" is the
-way. A branch whose worktree's folder is gone is dimmed, "its worktree is missing" *(my call)*: git refuses it, and
+way. Asked for at Start all the same (the folder's branch was switched meanwhile), it fails: "The branch 'feature/cli' is
+open in the project folder." A branch whose worktree's folder is gone is dimmed, "its worktree is missing" *(my call)*: git refuses it, and
 Workdeck prunes nothing. ↑↓ move, Return picks, Esc or a click elsewhere closes the list only, never the card. The
 branches are read when Worktree is picked and again as a list opens.
 
