@@ -365,7 +365,7 @@ final class NewChatModelTests {
         #expect(await !model.start())
         #expect(fixture.starter.requests == [
             NewChatRequest(folder: URL(filePath: folder.path), agent: .claudeCode, account: "main", message: "Review the feed",
-                           worktree: .new(branch: "review-the-feed", from: nil), target: .slot(1)),
+                           worktree: .new(branch: "review-the-feed", from: "feature/cli"), target: .slot(1)),
         ])
 
         // Typed, it stays as typed, but for the spaces around it.
@@ -395,6 +395,39 @@ final class NewChatModelTests {
         await detached.settle()
         #expect(detached.currentBranch == nil)
         #expect(detached.branchNote?.text == "Starts from the last commit. Uncommitted changes stay in the project folder.")
+    }
+
+    /// The folder left its branch since the card opened, for a rebase or a commit of its own: the card does not name it any
+    /// more. A start has a name whenever the card shows one, also of a branch that is gone by now, which git then says.
+    @Test func whereANewBranchStartsIsReadAgain() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder, branch: "feature/cli")
+        fixture.git.branchList = [GitBranch(name: "feature/cli", worktree: URL(filePath: folder.path)), GitBranch(name: "old")]
+        let model = await fixture.model(project: folder.path)
+        model.place = .worktree
+        await model.settle()
+        #expect(model.currentBranch == "feature/cli")
+        fixture.checkOut(folder, branch: nil)
+        fixture.git.branchList = [GitBranch(name: "feature/cli")]
+        model.readBranches()
+        await model.settle()
+        #expect(model.currentBranch == nil)
+        #expect(model.branchNote?.text == "Starts from the last commit. Uncommitted changes stay in the project folder.")
+        fixture.starter.results = [.failure(.tmuxMissing), .failure(.tmuxMissing)]
+        #expect(await !model.start())
+        model.baseBranch = "old"
+        #expect(await !model.start())
+
+        // Without a commit HEAD names a branch that is not there yet.
+        fixture.checkOut(folder)
+        fixture.git.branchList = []
+        let empty = await fixture.model(project: folder.path)
+        empty.place = .worktree
+        await empty.settle()
+        #expect(empty.currentBranch == "main")
+        #expect(await empty.start())
+        #expect(fixture.starter.requests.map(\.worktree)
+            == [.new(branch: "new-chat", from: nil), .new(branch: "new-chat", from: "old"), .new(branch: "new-chat", from: nil)])
     }
 
     @Test func anExistingBranchIsAskedFor() async throws {

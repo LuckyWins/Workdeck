@@ -308,6 +308,34 @@ struct GitCheckoutTests {
         #expect(try repository.git("rev-parse", "refs/heads/" + from) == start)
     }
 
+    /// The project folder goes to another branch, or stops in the middle of a rebase, while the start waits for its turn: the
+    /// new branch starts where the card said.
+    @Test(arguments: [["switch", "--quiet", "develop"], ["switch", "--quiet", "--detach", "develop"]])
+    @MainActor
+    func aNewBranchStartsWhereTheCardSaid(switching: [String]) async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        try repository.git("switch", "--quiet", "-c", "develop")
+        try repository.commit("two", to: "file.txt")
+        try repository.git("switch", "--quiet", "main")
+        let fixture = NewChatFixture()
+        var sources = fixture.sources
+        sources.git = repository.checkouts
+        let model = NewChatModel(sources: sources, project: repository.root.path, target: .free)
+        await model.settle()
+        model.place = .worktree
+        await model.settle()
+        #expect(model.branchNote?.text == "Starts from main's last commit. Uncommitted changes stay in the project folder.")
+
+        _ = try repository.git(switching)
+        #expect(await model.start())
+        let worktree = try #require(fixture.starter.requests.first?.worktree)
+        _ = try await repository.checkouts.addWorktree(worktree, in: repository.root).get()
+
+        #expect(try repository.git("rev-parse", "new-chat") == repository.git("rev-parse", "main"))
+        #expect(try repository.git("rev-parse", "new-chat") != repository.git("rev-parse", "HEAD"))
+    }
+
     @Test func aStartThatIsGoneMakesNothing() async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
@@ -1062,7 +1090,9 @@ private struct TestRepository {
 
     /// git's output without its last newline, run in the repository, its commits made at `date`.
     @discardableResult
-    func git(_ arguments: String..., at date: Int? = nil) throws -> String {
+    func git(_ arguments: String..., at date: Int? = nil) throws -> String { try git(arguments, at: date) }
+
+    func git(_ arguments: [String], at date: Int? = nil) throws -> String {
         let process = Process()
         process.executableURL = URL(filePath: "/usr/bin/git")
         process.arguments = ["-C", root.path, "-c", "user.name=Test", "-c", "user.email=test@example.com"] + arguments
