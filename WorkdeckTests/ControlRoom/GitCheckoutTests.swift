@@ -537,6 +537,9 @@ struct GitCheckoutTests {
         defer { repository.remove() }
         let result = await repository.checkouts.addWorktree(.new(branch: "first", from: nil), in: repository.root)
         #expect(result.failure?.message == "This repository has no commits yet.")
+        // HEAD names a branch that is not there yet, and the card may send it before it has read the branches.
+        let named = await repository.checkouts.addWorktree(.new(branch: "first", from: "main"), in: repository.root)
+        #expect(named.failure?.message == "This repository has no commits yet.")
         #expect(await repository.checkouts.branches(in: repository.root) == [])
         #expect(!repository.exists(".claude"))
         #expect(try repository.branches() == [])

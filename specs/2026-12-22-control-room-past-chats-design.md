@@ -145,12 +145,13 @@ The branches, and the one the folder is on, are read when Worktree is picked and
 keeps its rows, so none moves under the pointer.
 
 **Start:** a new branch is made with `git branch -- <name> <commit of "from">`, then `git worktree add`, as today.
-"from" goes to git by its name, the current branch too, so a folder switched meanwhile changes nothing; only on a
-detached HEAD, without commits or with the branches unread is it the folder's HEAD. An existing one is looked up once
-more at Start: its worktree is used while its folder is there, else one is made; one open in the project folder or in
-the repository's main folder is refused. A suggested name taken meanwhile gets a number, as today; a typed one fails
-with a sentence, and nothing is reused silently. A worktree whose chat then did not start stays, the card says where,
-and its branch is picked, so another try opens it there.
+"from" goes to git by its name, the current branch too, so a folder switched meanwhile changes nothing, also before
+the branches are read; only on a detached HEAD or without commits is it the folder's HEAD. An existing one is looked
+up once more at Start: its worktree is used while its folder is there, else one is made; one open in the project
+folder or in the repository's main folder is refused, and one that is gone from the list has no line under it and
+fails. A suggested name taken meanwhile gets a number, as today; a typed one fails with a sentence, and nothing is
+reused silently. A worktree whose chat then did not start stays, the card says where, and its branch is picked, so
+another try opens it there.
 
 A folder outside git has neither section, as today.
 

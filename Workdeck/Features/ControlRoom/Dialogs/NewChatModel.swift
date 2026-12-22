@@ -295,7 +295,9 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             return (start, false)
         case let .existing(name):
             let branch = branches.first { $0.name == name }
-            // No longer to be picked, since a folder has it or its worktree is gone: the list says which, and Start why not.
+            // No longer to be picked, since a folder has it, its worktree is gone or it is: the list says which, and Start
+            // why not.
+            if branch == nil, areBranchesRead != nil { return nil }
             if let branch, name == currentBranch || branch.isInMainFolder || branch.isWorktreeMissing { return nil }
             if let warning = ControlRoomText.newChatShared(worktreeChats[name, default: []].map(\.name), in: "worktree") { return (warning, true) }
             return (branch?.worktree != nil ? ControlRoomText.newChatOpensWorktree : ControlRoomText.newChatMakesWorktree, false)
@@ -330,10 +332,11 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     }
 
     /// The branch a new one starts at, by name: the folder can be on another one, or in the middle of a rebase, when git's
-    /// turn comes. `nil` where the card names none that is there: on a detached `HEAD`, without a commit, and before the
-    /// branches are read.
+    /// turn comes. `nil` where the card names none that is there: on a detached `HEAD`, and on a branch without a commit once
+    /// the branches are read (before that git says so).
     private var startBranch: String? {
-        baseBranch ?? currentBranch.flatMap { name in branches.contains { $0.name == name } ? name : nil }
+        let hasNoCommit = areBranchesRead == true && !branches.contains { $0.name == currentBranch }
+        return baseBranch ?? (hasNoCommit ? nil : currentBranch)
     }
 
     /// What is asked of git; `nil`: the chat works in the project folder.

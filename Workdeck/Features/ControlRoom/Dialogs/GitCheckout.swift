@@ -491,7 +491,8 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         // On the same file systems it would be git's own `HEAD`, which git then finds ambiguous everywhere.
         guard branch.lowercased() != "head" else { throw GitError(message: "'\(branch)' is not a valid branch name") }
         guard let start = commit(from.map { "refs/heads/" + $0 } ?? "HEAD", in: folder) else {
-            throw from.map(Self.goneError) ?? GitError(message: "This repository has no commits yet.")
+            // Without a commit no branch is there, though HEAD names one.
+            throw from.flatMap { names.isEmpty ? nil : Self.goneError($0) } ?? GitError(message: "This repository has no commits yet.")
         }
         // Apart from `worktree add`, whose `-b` does not say whether it or someone else made the branch.
         let hasSettings = hasSettings(branch, in: folder)

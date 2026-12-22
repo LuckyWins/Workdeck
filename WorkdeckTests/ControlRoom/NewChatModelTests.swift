@@ -430,6 +430,54 @@ final class NewChatModelTests {
             == [.new(branch: "new-chat", from: nil), .new(branch: "new-chat", from: "old"), .new(branch: "new-chat", from: nil)])
     }
 
+    /// Start does not wait for the list, and the folder can leave its branch before git's turn comes: the new one starts at the
+    /// branch the card shows. The list never comes when git cannot make it.
+    @Test(arguments: [true, false]) func aStartBeforeTheBranchesAreReadNamesTheCurrentOne(listComes: Bool) async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        let gate = TestGate()
+        fixture.checkOut(folder, branch: "feature/cli")
+        fixture.git.branchesGate = { _ in await gate.wait() }
+        let model = await fixture.model(project: folder.path)
+        if !listComes {
+            fixture.git.branchList = nil
+            gate.open()
+        }
+        model.place = .worktree
+        if !listComes { await model.settle() }
+        model.branchName = "review"
+        #expect(model.currentBranch == "feature/cli" && model.branches.isEmpty)
+        fixture.starter.results = [.failure(.tmuxMissing)]
+        #expect(await !model.start())
+        #expect(fixture.starter.requests.map(\.worktree) == [.new(branch: "review", from: "feature/cli")])
+        gate.open()
+        await model.settle()
+
+        // On no branch there is none to name.
+        fixture.checkOut(folder, branch: nil)
+        let detached = await fixture.model(project: folder.path)
+        detached.place = .worktree
+        detached.branchName = "review"
+        #expect(await detached.start())
+        #expect(fixture.starter.requests.last?.worktree == .new(branch: "review", from: nil))
+    }
+
+    /// Deleted in a terminal since it was picked: nothing is promised of it. Start says that it is gone.
+    @Test func aBranchThatIsGoneHasNoNote() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        fixture.git.branchList = [GitBranch(name: "main", worktree: URL(filePath: folder.path)), GitBranch(name: "older")]
+        let model = await fixture.model(project: folder.path)
+        model.place = .worktree
+        model.branchPick = .existing("older")
+        #expect(model.branchNote?.text == "Workdeck makes a worktree for this branch.", "the list is not read yet")
+        await model.settle()
+        #expect(model.branchNote?.text == "Workdeck makes a worktree for this branch.")
+        fixture.git.branchList = [GitBranch(name: "main", worktree: URL(filePath: folder.path))]
+        model.readBranches()
+        await model.settle()
+        #expect(model.branchNote == nil && model.branchPick == .existing("older") && model.canStart)
+    }
+
     @Test func anExistingBranchIsAskedFor() async throws {
         let folder = try fixture.folder("Workdeck", minutesAgo: 1)
         let (review, alerts, inside) = (try fixture.folder("elsewhere/review", minutesAgo: 1), try fixture.folder("elsewhere/alerts", minutesAgo: 1),
@@ -976,7 +1024,7 @@ final class NewChatModelTests {
         model.message = "Review it"
         #expect(await !model.start())
         #expect(await model.start())
-        #expect(fixture.starter.requests.map(\.worktree) == [.new(branch: branch, from: nil), .existing(branch: branch), .existing(branch: branch)])
+        #expect(fixture.starter.requests.map(\.worktree) == [.new(branch: branch, from: "main"), .existing(branch: branch), .existing(branch: branch)])
         #expect(fixture.starter.requests.allSatisfy { $0.folder.path == folder.path })
         #expect(fixture.starter.requests.last?.message == "Review it")
     }
