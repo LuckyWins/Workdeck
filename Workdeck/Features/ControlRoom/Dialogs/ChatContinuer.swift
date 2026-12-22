@@ -138,8 +138,9 @@ final class ChatContinuer: ChatContinuing {
             throw .notPrepared(.unsafeID)
         }
         // Asked last, on a listing made now: another process may have taken the chat up meanwhile, from a terminal, or run it
-        // in tmux since before Workdeck started. A listing that failed cannot tell.
-        guard await tmux.refresh() else { throw .notStarted }
+        // in tmux since before Workdeck started. A listing that failed cannot tell. The server is started first, as the chat's
+        // start would do: one whose socket's file is gone reads as none, and comes back with its sessions.
+        guard await tmux.startServer(), await tmux.refresh() else { throw .notStarted }
         guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
         if let session = controlRoom.unknownTmuxSession(ofChat: id) { throw .alreadyInTmux(session) }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.

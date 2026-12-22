@@ -298,10 +298,37 @@ final class ChatContinuerTests {
         room.isOpen = false
     }
 
-    @Test func withoutAListingNothingStarts() async {
+    /// The server does not start, or does and cannot be listed.
+    @Test(arguments: [true, false]) func withoutAListingNothingStarts(serverStarts: Bool) async {
+        let continuer = await open()
+        tmux.serverStart = { serverStarts }
+        tmux.refreshSucceeds = !serverStarts
+        #expect(await refusal(of: continuer) == .notStarted)
+        #expect(tmux.serverStarts == 1 && tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// The server a logout ended left its socket, and reads as one that hangs until another is started.
+    @Test func theServerIsStartedBeforeItIsListed() async {
         let continuer = await open()
         tmux.refreshSucceeds = false
-        #expect(await refusal(of: continuer) == .notStarted)
+        tmux.serverStart = { [unowned self] in
+            tmux.refreshSucceeds = true
+            return true
+        }
+        #expect(await refusal(of: continuer) == nil)
+        #expect(tmux.runs.count == 1)
+        room.isOpen = false
+    }
+
+    /// With its socket's file gone a server reads as none, which runs nothing: the start brings it back with its chats.
+    @Test func aSessionTheServersStartBringsBackStartsNothing() async {
+        let continuer = await open()
+        tmux.serverStart = { [unowned self] in
+            tmux.starting = ["c1"]
+            return true
+        }
+        #expect(await refusal(of: continuer) == .alreadyInTmux("c1"))
         #expect(tmux.runs.isEmpty && isGivenBack())
         room.isOpen = false
     }
