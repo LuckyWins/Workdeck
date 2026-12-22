@@ -60,7 +60,7 @@ struct ChatsControllerTests {
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
-    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], tmux: (any WorkdeckTmuxing)? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
+    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], liveSessions: (() -> [ClaudeSession])? = nil, tmux: (any WorkdeckTmuxing)? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
         let instances = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
@@ -71,7 +71,7 @@ struct ChatsControllerTests {
         for name in off { try instances.setOn(try #require(instances.instances.first { $0.name == name }), false) }
         // As the app wires it: the setting, and tmux installed.
         let runsInTmux = { (settings?.runsTerminalChatsInTmux ?? false) && (tmux?.isAvailable ?? false) }
-        let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, defaults: defaults, now: now)
+        let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: liveSessions ?? { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, defaults: defaults, now: now)
         await controller.reload()
         return controller
     }
@@ -872,7 +872,8 @@ struct ChatsControllerTests {
         let tmux = FakeWorkdeckTmux()
         tmux.names = ["c1": "c1"]
         let launcher = FakeTerminalLauncher()
-        let controller = try await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, settings: tmuxSetting(true), now: { clock })
+        var live = [liveSession()]
+        let controller = try await makeController(launcher: launcher, liveSessions: { live }, tmux: tmux, settings: tmuxSetting(true), now: { clock })
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         let pending = try #require(controller.pendingContinue)
@@ -889,9 +890,17 @@ struct ChatsControllerTests {
         #expect(tmux.attached == ["c1", "c1"])
         #expect(tmux.runs.isEmpty)
         #expect(launcher.commands.isEmpty)
-        // Ended since the alert opened: the chat is no longer open, so it continues as Continue Anyway would.
+        // Not listed, and its session is open: a listing can leave a running chat out (the socket's file is gone, or another
+        // server has its place). It is asked about again, as one open elsewhere.
         tmux.names = [:]
         await controller.attachOrContinue(pending)
+        #expect(tmux.runs.isEmpty && launcher.commands.isEmpty, "a second writer")
+        #expect(controller.pendingContinue?.chat.id == "c1" && controller.pendingContinue?.inTmux == false)
+        #expect(controller.pendingContinue?.target == work && controller.chats.first?.linkedInto == [])
+        // Ended since the alert opened: the chat is no longer open, so it continues.
+        live = []
+        await controller.attachOrContinue(pending)
+        #expect(controller.pendingContinue == nil)
         #expect(tmux.attached == ["c1", "c1"])
         #expect(tmux.runs == [.init(command: try #require(ShellCommand.claude(work, in: project, resuming: "c1", trueColorInTmux: true)), baseName: "c1", directory: project)])
         #expect(tmux.started == ["c1"])
@@ -900,7 +909,7 @@ struct ChatsControllerTests {
     }
 
     /// Workdeck's tmux hangs, so long that its socket refuses a connection: the chat runs there all the same, and nothing is
-    /// started beside it, which would be a second writer of its transcript. With its process gone too it has ended.
+    /// started beside it, which would be a second writer of its transcript. Once its session is gone it continues.
     @Test func attachToItStartsNothingBesideAHungTmux() async throws {
         try makeChat()
         let (fake, server) = (try FakeTmux(), try PrivateSocket())
@@ -913,10 +922,11 @@ struct ChatsControllerTests {
             starter: TmuxServerStarter(supportDirectory: home.appending(path: "Support"), runner: NoServerStart(), environment: [:], isExecutable: { _ in false }, call: { _ in nil }),
             workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
             launcher: attaching, scripts: FakeScriptRunner(), scriptFolder: home.appending(path: "Scripts"),
-            call: fake.call, parentPID: { _ in nil }, isRunning: { $0 == 4242 && running.value }, workspace: FakeWorkspace(), socket: server.url
+            call: fake.call, parentPID: { _ in nil }, isRunning: { $0 == fake.serverPID && running.value }, workspace: FakeWorkspace(), socket: server.url
         )
         var clock = fixedNow
-        let controller = try await makeController(launcher: launcher, live: [liveSession()], tmux: tmux, now: { clock })
+        var live = [liveSession()]
+        let controller = try await makeController(launcher: launcher, liveSessions: { live }, tmux: tmux, now: { clock })
         await controller.refreshTmux()
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(try #require(controller.chats.first), in: work)
@@ -930,6 +940,7 @@ struct ChatsControllerTests {
         #expect(attaching.commands.isEmpty && controller.chats.first?.linkedInto == [])
 
         running.value = false
+        live = []
         clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
         await controller.attachOrContinue(pending)
         #expect(launcher.commands.count == 1)

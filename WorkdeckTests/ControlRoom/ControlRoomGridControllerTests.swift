@@ -320,7 +320,7 @@ struct ControlRoomGridControllerTests {
 
     /// The app's tmux controller over `FakeTmux` (never a real tmux), its socket in `folder`: the server runs while the
     /// socket file is there. With `serverAnswers` its starter finds a server that answers (no process is started), so
-    /// `run` goes on; without, it starts none. `isRunning`: whether a pane's process runs.
+    /// `run` goes on; without, it starts none. `isRunning`: whether the server's process runs.
     private func workdeckTmux(
         _ fake: FakeTmux, folder: URL, launcher: FakeTerminalLauncher = FakeTerminalLauncher(), serverAnswers: Bool = false,
         socket: URL? = nil, isRunning: @escaping (Int32) -> Bool = { _ in false }
@@ -386,16 +386,16 @@ struct ControlRoomGridControllerTests {
     }
 
     /// A tmux that hangs so long that its socket refuses a connection has the chat running all the same: × says that it
-    /// could not end it and leaves it in its pane, and the next opening drops no pin. Once the pane's process is gone too,
-    /// so is the server, and that is a read, which prunes.
+    /// could not end it and leaves it in its pane, and the next opening drops no pin. Once the server is gone, that is a read,
+    /// which prunes.
     @Test func aHungTmuxKeepsThePanesAndTheirPins() async throws {
         let folder = makeTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: folder) }
         let fake = try FakeTmux()
         let server = try PrivateSocket()
         fake.sessions = ["s1"]
-        let running = LockedValue<Set<Int32>>([100])
-        let (controller, room) = makeOverTmux(fake, folder: folder, socket: server.url, isRunning: { running.value.contains($0) })
+        let running = LockedValue(true)
+        let (controller, room) = makeOverTmux(fake, folder: folder, socket: server.url, isRunning: { $0 == fake.serverPID && running.value })
         room.isOpen = true
         await room.settle()
         #expect(room.hasReadTmux && controller.grid.session(in: 0) == "s1")
@@ -416,7 +416,7 @@ struct ControlRoomGridControllerTests {
         #expect(controller.grid.session(in: 0) == "s1" && controller.isPinned(0))
         #expect(stored().session(in: 0) == "s1" && stored().isPinned(0))
 
-        running.value = []
+        running.value = false
         room.isOpen = false
         room.isOpen = true
         await room.settle()

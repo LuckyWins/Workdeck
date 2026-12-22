@@ -8,7 +8,7 @@ protocol WorkdeckTmuxing: AnyObject {
     /// tmux is installed.
     var isAvailable: Bool { get }
     /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, the server
-    /// runs no session, no server runs (no socket, or one that refuses a connection once the panes' processes ended) or
+    /// runs no session, no server runs (no socket, or one that refuses a connection once its server's process ended) or
     /// tmux is not installed. After a listing tmux did not answer in time or answered with another error the last list
     /// stays, and it is `false`. A listing a newer one or an `endSession` superseded is not stored: it is `true` when a
     /// listing begun after it was stored since (the fresher one), and `false` when none was (an end since it began left
@@ -69,9 +69,8 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     @ObservationIgnored private var storedRefresh = 0
     /// The newest refresh whose list was stored, an end since or not.
     @ObservationIgnored private var newestStoredListing = 0
-    /// The processes of the panes listed last, and of the one `run` opened since, which no list may have yet. `nil` while
-    /// one may run whose process is not known: before the first listing, and after a start tmux did not answer about.
-    @ObservationIgnored private var paneProcesses: Set<Int32>?
+    /// The server whose list `panes` holds; `nil` before the first one, without a server and when its process is not known.
+    @ObservationIgnored private var server: Server?
 
     /// `tmux` finds the binary when called (`installedTmux()`); `workdeck` is the bundled command a Terminal window
     /// attaches with; `scriptFolder` holds the scripts `run` writes. `socket` is the server's socket: without it no
@@ -121,9 +120,10 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         refreshes += 1
         let generation = refreshes
         let listed: [TmuxSession]
+        let server: Server?
         switch await listPanes() {
-        case let .panes(panes): listed = panes
-        case .refused where serverHasEnded: listed = []
+        case let .panes(panes, of: answering): (listed, server) = (panes, answering)
+        case let .refused(socketFile) where serverHasEnded(leaving: socketFile): (listed, server) = ([], self.server)
         case .refused, .failed: return false
         }
         guard generation > storedRefresh else {
@@ -135,17 +135,18 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         storedRefresh = generation
         newestStoredListing = generation
         panes = listed
-        let processes = listed.compactMap(\.panePID)
-        paneProcesses = processes.count == listed.count ? Set(processes) : nil
+        self.server = server
         return true
     }
 
-    /// What a refused connection means. A server that ended leaves its socket, and took its panes' processes with it.
-    /// macOS refuses one as well while a server hangs, once clients that gave up fill its queue, and its chats run on: said
-    /// to have ended, they would be started a second time beside themselves. Without a listing to tell the two apart by it
-    /// counts as hung, which only leaves everything as it is until tmux answers.
-    private var serverHasEnded: Bool {
-        paneProcesses.map { !$0.contains(where: isRunning) } ?? false
+    /// What a connection `socketFile` refuses means. A server that ended leaves its socket. macOS refuses one as well while
+    /// a server hangs, once clients that gave up fill its queue, and its chats run on: said to have ended, they would be
+    /// started a second time beside themselves. Only the end of the server's own process tells. One not known, as before the
+    /// first listing or when another server has made the socket since, counts as hung, which only leaves everything as it is
+    /// until tmux answers.
+    private func serverHasEnded(leaving socketFile: UInt64) -> Bool {
+        guard let server, server.socketFile == socketFile else { return false }
+        return !isRunning(server.process)
     }
 
     func sessionName(for session: ClaudeSession) -> String? {
@@ -228,7 +229,6 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
                                                command: ["/bin/zsh", path], tmux: tmux, call: call) else { return nil }
             return (name, TmuxSessions.panes(tmux: tmux, call: call)?.first { $0.name == name }?.panePID)
         }
-        paneProcesses = opened?.panePID.flatMap { paneProcesses?.union([$0]) }
         // A `new-session` that outlasts `TmuxSessions.callTimeout` yet creates the session reads as not started. Control
         // Room looks for it (`ChatTerminalStart`); the Chats window and the quick notes open a plain Terminal window
         // beside it: accepted, as a tmux that hangs that long is rare.
@@ -291,30 +291,44 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
     }
 
+    /// A tmux server: its process, and the file number of its socket, which each server makes anew.
+    private struct Server: Sendable {
+        var process: Int32
+        var socketFile: UInt64
+    }
+
     private enum Listing: Sendable {
-        case panes([TmuxSession])
-        /// The socket refuses a connection: its server ended, or hangs (`serverHasEnded`).
-        case refused
+        case panes([TmuxSession], of: Server?)
+        /// The socket, by its file number, refuses a connection: its server ended, or hangs (`serverHasEnded`).
+        case refused(UInt64)
         /// tmux did not end in time, or answered with an error that is not an idle server's.
         case failed
     }
 
     /// Lists the panes now, off the main actor: none without tmux or a socket, or on an idle server.
     private func listPanes() async -> Listing {
-        guard let tmux = tmux() else { return .panes([]) }
+        guard let tmux = tmux() else { return .panes([], of: nil) }
         let call = self.call
         let socket = self.socket
         return await Self.offThePool {
-            guard FileManager.default.fileExists(atPath: socket.path) else { return .panes([]) }
-            guard let listed = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)) else { return .failed }
+            // Read before tmux is asked: a server that takes the place of this one meanwhile is then not taken for it.
+            var file = stat()
+            guard stat(socket.path, &file) == 0 else { return .panes([], of: nil) }
+            let socketFile = file.st_ino
+            func ask(_ listing: [String]) -> (status: Int32, output: String, server: Server?)? {
+                guard let answer = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.withServerProcess(listing))) else { return nil }
+                let (output, process) = WorkdeckTmux.serverProcess(after: answer.output)
+                return (answer.status, output, process.map { Server(process: $0, socketFile: socketFile) })
+            }
+            guard let listed = ask(WorkdeckTmux.listPanes) else { return .failed }
             if listed.status == 0 {
-                return .panes(WorkdeckTmux.sessions(fromList: listed.output))
+                return .panes(WorkdeckTmux.sessions(fromList: listed.output), of: listed.server)
             }
             // A server with no session (`exit-empty off` keeps it after the last chat) answers `list-panes -a` with an
             // error; `list-sessions` then succeeds with nothing.
-            guard let sessions = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)) else { return .failed }
-            if sessions.status != 0 { return Self.refusesConnections(socket) ? .refused : .failed }
-            return sessions.output.allSatisfy(\.isWhitespace) ? .panes([]) : .failed
+            guard let sessions = ask(WorkdeckTmux.listSessions) else { return .failed }
+            if sessions.status != 0 { return Self.refusesConnections(socket) ? .refused(socketFile) : .failed }
+            return sessions.output.allSatisfy(\.isWhitespace) ? .panes([], of: sessions.server) : .failed
         }
     }
 

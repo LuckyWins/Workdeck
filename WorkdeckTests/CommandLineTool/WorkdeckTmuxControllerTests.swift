@@ -157,26 +157,22 @@ final class WorkdeckTmuxControllerTests {
         #expect(tmux.commands.dropFirst(calls) == ["list-panes"])
     }
 
-    /// A server that ended leaves its socket's file, where a connection is refused, and took its panes' processes with it:
-    /// no panes, and the listing counts, each time. One that listens and says nothing, or fails, is a server: the last list
-    /// stays.
+    /// A server that ended leaves its socket's file, where a connection is refused: no panes, and the listing counts, each
+    /// time. One that listens and says nothing, or fails, is a server: the last list stays.
     @Test(arguments: [true, false]) func anEndedServersSocketListsNoPanes(isListening: Bool) async throws {
         let server = try PrivateSocket()
         tmux.sessions = ["abc"]
         tmux.panePIDs = ["abc": 100]
-        let running = LockedValue<Set<Int32>>([100])
-        let workdeckTmux = controller(isRunning: { running.value.contains($0) }, socket: server.url)
+        let workdeckTmux = controller(isRunning: { _ in false }, socket: server.url)
         #expect(await workdeckTmux.refresh())
         #expect(workdeckTmux.panes.map(\.name) == ["abc"])
         // tmux's client fails then: "no server running on …".
         tmux.sessions = nil
-        running.value = []
         if !isListening { server.end() }
-        #expect(await workdeckTmux.refresh() == !isListening)
-        #expect(workdeckTmux.panes.map(\.name) == (isListening ? ["abc"] : []))
-        // Another process has the number since: the server is no less gone.
-        running.value = [100]
-        #expect(await workdeckTmux.refresh() == !isListening)
+        for _ in 0..<2 {
+            #expect(await workdeckTmux.refresh() == !isListening)
+            #expect(workdeckTmux.panes.map(\.name) == (isListening ? ["abc"] : []))
+        }
         // A call that did not end in time says nothing, whoever listens.
         tmux.listingTimesOut = true
         #expect(await workdeckTmux.refresh() == false)
@@ -186,17 +182,18 @@ final class WorkdeckTmuxControllerTests {
     /// the listing failed, and the last list stays.
     @Test func aHungServersFullQueueIsNoEnd() async throws {
         let server = try PrivateSocket()
-        tmux.sessions = ["abc", "def"]
-        tmux.panePIDs = ["abc": 100, "def": getpid()]
-        let workdeckTmux = controller(isRunning: { $0 != 100 && WorkdeckTmuxController.processRuns($0) }, socket: server.url)
+        tmux.serverPID = getpid()
+        tmux.sessions = ["abc"]
+        tmux.panePIDs = ["abc": getpid()]
+        let workdeckTmux = controller(isRunning: WorkdeckTmuxController.processRuns, socket: server.url)
         #expect(await workdeckTmux.refresh())
         tmux.sessions = nil
         try server.fill()
         #expect(await workdeckTmux.refresh() == false)
-        #expect(workdeckTmux.panes.map(\.name) == ["abc", "def"])
+        #expect(workdeckTmux.panes.map(\.name) == ["abc"])
     }
 
-    /// Nothing was listed to tell the two apart by.
+    /// No server is known to tell the two apart by.
     @Test func aRefusalBeforeTheFirstListingTellsNothing() async throws {
         let server = try PrivateSocket()
         server.end()
@@ -209,22 +206,47 @@ final class WorkdeckTmuxControllerTests {
         #expect(await workdeckTmux.refresh())
     }
 
-    /// A chat that started since the last listing is in no list, and may run: a move that started it must not have the
-    /// Chats window open it again. One tmux did not answer about may have started as well.
-    @Test(arguments: [true, false]) func aChatStartedSinceTheListingMayRun(isAnswered: Bool) async throws {
+    /// The `workdeck` command starts chats without a word to the app: one may run in a server whose last listing had none.
+    @Test func anEmptyListingIsNoProofOfAnEnd() async throws {
         let server = try PrivateSocket()
         tmux.sessions = []
-        newSessionsAreListed(panePID: 500)
-        tmux.failsNewSession = !isAnswered
-        let running = LockedValue<Set<Int32>>([500])
-        let workdeckTmux = controller(isRunning: { running.value.contains($0) }, socket: server.url)
+        let workdeckTmux = controller(isRunning: { [pid = tmux.serverPID] in $0 == pid }, socket: server.url)
         #expect(await workdeckTmux.refresh())
-        #expect(await workdeckTmux.run("claude", baseName: "abc", in: folder) == (isAnswered ? "abc" : nil))
         tmux.sessions = nil
-        server.end()
+        try server.fill()
         #expect(await workdeckTmux.refresh() == false)
-        running.value = []
-        #expect(await workdeckTmux.refresh() == isAnswered, "without its process there is no telling")
+    }
+
+    /// The server listed last ended, and the one that started since hangs: chats may run there.
+    @Test func aServerStartedSinceIsNotTheOneListed() async throws {
+        let server = try PrivateSocket()
+        tmux.sessions = ["abc"]
+        tmux.panePIDs = ["abc": 100]
+        let workdeckTmux = controller(isRunning: { _ in false }, socket: server.url)
+        #expect(await workdeckTmux.refresh())
+        tmux.sessions = nil
+        try server.start()
+        try server.fill()
+        #expect(await workdeckTmux.refresh() == false)
+    }
+
+    /// tmux hangs and does not answer about a start, so nothing is known of it: it may come yet. Once the person ends that
+    /// tmux nothing does, and a chat that moved may be opened again.
+    @Test func aHungServerThePersonEndsHasEnded() async throws {
+        let server = try PrivateSocket()
+        tmux.sessions = ["abc"]
+        let running = LockedValue(true)
+        let workdeckTmux = controller(isRunning: { [pid = tmux.serverPID] in $0 == pid && running.value }, socket: server.url)
+        #expect(await workdeckTmux.refresh())
+        tmux.failsNewSession = true
+        #expect(await workdeckTmux.run("claude", baseName: "def", in: folder) == nil)
+        tmux.sessions = nil
+        try server.fill()
+        #expect(await workdeckTmux.refresh() == false)
+        running.value = false
+        server.end()
+        #expect(await workdeckTmux.refresh())
+        #expect(workdeckTmux.panes.isEmpty)
     }
 
     @Test func whetherAProcessRuns() throws {
@@ -580,5 +602,42 @@ final class WorkdeckTmuxControllerTests {
         #expect(starts.starts == 0)
         #expect(launcher.commands.isEmpty)
         #expect(scriptFiles.isEmpty)
+    }
+}
+
+/// What `WorkdeckTmuxController` asks a server, asked of a real one on a socket of the test's own.
+@Suite(.serialized, .enabled(if: RealTmuxAvailability.installed, "tmux is not installed"))
+@MainActor
+struct WorkdeckTmuxServerProcessTests {
+    @Test func aRealTmuxTellsItsProcessWithEachListing() async throws {
+        let tmux = ChatTerminalRealTmuxTests.RealTmux()
+        defer { tmux.finish() }
+        _ = try tmux.start("sleep 60")
+        func ask(_ listing: [String]) -> (status: Int32, listing: String, process: Int32?)? {
+            tmux.call(WorkdeckTmux.withServerProcess(listing)).map { answer in
+                let (listing, process) = WorkdeckTmux.serverProcess(after: answer.output)
+                return (answer.status, listing, process)
+            }
+        }
+        let listed = try #require(ask(WorkdeckTmux.listPanes))
+        let pane = try #require(WorkdeckTmux.sessions(fromList: listed.listing).first)
+        let server = try #require(listed.process)
+        #expect(listed.status == 0 && pane.name == "t")
+        // The pane's process is the server's child.
+        #expect(CodexProcess.parentPID(try #require(pane.panePID)) == server)
+
+        // Its last chat gone, the server runs on: `list-panes` fails, and `list-sessions` lists none.
+        #expect(tmux.call(WorkdeckTmux.killSession(name: "t"))?.status == 0)
+        let failed = try #require(ask(WorkdeckTmux.listPanes))
+        #expect(failed.status != 0 && failed.process == nil)
+        let idle = try #require(ask(WorkdeckTmux.listSessions))
+        #expect(idle.status == 0 && idle.listing.isEmpty && idle.process == server)
+
+        #expect(WorkdeckTmuxController.processRuns(server))
+        _ = tmux.call(["kill-server"])
+        for _ in 0..<100 where WorkdeckTmuxController.processRuns(server) { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(!WorkdeckTmuxController.processRuns(server))
+        let ended = try #require(ask(WorkdeckTmux.listSessions))
+        #expect(ended.status != 0 && ended.process == nil)
     }
 }

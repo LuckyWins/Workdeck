@@ -23,6 +23,7 @@ final class FakeTmux: @unchecked Sendable {
     private var storedListingTimesOut = false
     private var recorded: [[String]] = []
     private var storedOnCall: (@Sendable ([String]) -> Void)?
+    private var storedServerPID: Int32 = 900
 
     init(script: Bool = false) throws {
         guard script else {
@@ -48,6 +49,12 @@ final class FakeTmux: @unchecked Sendable {
             lock.withLock { storedSessions = newValue }
             writeSessionsFile()
         }
+    }
+
+    /// In memory only: the server's own process, which a listing that asks for it (`#{pid}`) ends with.
+    var serverPID: Int32 {
+        get { lock.withLock { storedServerPID } }
+        set { lock.withLock { storedServerPID = newValue } }
     }
 
     /// The process of each session's first pane, by name.
@@ -160,14 +167,15 @@ final class FakeTmux: @unchecked Sendable {
         lock.withLock { recorded.append(tmuxArguments) }
         onCall?(tmuxArguments)
         guard isClient, tmuxArguments.count > 4 else { return TmuxCallResult(status: 127, output: "") }
+        let server = tmuxArguments.suffix(4) == [";", "display-message", "-p", "#{pid}"] ? "\(serverPID)\n" : ""
         switch tmuxArguments[4] {
         case "list-panes":
             if listingTimesOut { return nil }
             guard let output = listOutput, !output.isEmpty else { return TmuxCallResult(status: 1, output: "") }
-            return TmuxCallResult(status: 0, output: output)
+            return TmuxCallResult(status: 0, output: output + server)
         case "list-sessions":
             guard let names = sessions else { return TmuxCallResult(status: 1, output: "") }
-            return TmuxCallResult(status: 0, output: names.map { $0 + "\n" }.joined())
+            return TmuxCallResult(status: 0, output: names.map { $0 + "\n" }.joined() + server)
         case "list-clients":
             guard let output = clientsOutput else { return TmuxCallResult(status: 1, output: "") }
             return TmuxCallResult(status: 0, output: output)

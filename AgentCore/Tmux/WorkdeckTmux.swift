@@ -140,6 +140,19 @@ nonisolated enum WorkdeckTmux {
     /// then succeeds with nothing.
     static let listSessions = ["list-sessions", "-F", "#{session_name}"]
 
+    /// `listing` and, in the same call, so of the same server, that server's process on a line after it. tmux stops at an
+    /// error: a listing that failed has no such line.
+    static func withServerProcess(_ listing: [String]) -> [String] {
+        listing + [";", "display-message", "-p", "#{pid}"]
+    }
+
+    /// `withServerProcess`' output taken apart.
+    static func serverProcess(after output: String) -> (listing: String, process: Int32?) {
+        let lines = output.split(whereSeparator: \.isNewline)
+        guard let process = lines.last.flatMap({ Int32($0) }) else { return (output, nil) }
+        return (lines.dropLast().joined(separator: "\n"), process)
+    }
+
     /// `listPanes`' lines, one `TmuxSession` per pane, so a session with several panes comes several times; a line
     /// whose PID does not read keeps its name, so the name still counts as taken.
     static func sessions(fromList output: String) -> [TmuxSession] {

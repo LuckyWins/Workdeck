@@ -8,6 +8,18 @@ final class PrivateSocket {
     private var descriptor: Int32?
 
     init() throws {
+        try start()
+    }
+
+    deinit {
+        end()
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    /// A server starts, on a new file in place of one that ended.
+    func start() throws {
+        end()
+        unlink(url.path)
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         try #require(descriptor >= 0)
         self.descriptor = descriptor
@@ -15,11 +27,6 @@ final class PrivateSocket {
         _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
         let bound = try withAddress { bind(descriptor, $0, $1) }
         try #require(bound == 0 && listen(descriptor, 5) == 0)
-    }
-
-    deinit {
-        end()
-        try? FileManager.default.removeItem(at: url)
     }
 
     /// The server ends. The file stays, and a connection to it is refused.

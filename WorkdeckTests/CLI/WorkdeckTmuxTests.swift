@@ -98,6 +98,20 @@ struct WorkdeckTmuxTests {
         ])
     }
 
+    /// A listing and the server's process after it, in one call. Without that line, as from a tmux that stopped before it,
+    /// the listing is whole and the process not known.
+    @Test func theServersProcessComesWithAListing() {
+        #expect(WorkdeckTmux.withServerProcess(["list-panes", "-a"]) == ["list-panes", "-a", ";", "display-message", "-p", "#{pid}"])
+        func apart(_ output: String) -> [String] {
+            let (listing, process) = WorkdeckTmux.serverProcess(after: output)
+            return [listing, process.map(String.init) ?? "none"]
+        }
+        #expect(apart("a\t101\nb\t\n900\n") == ["a\t101\nb\t", "900"])
+        #expect(apart("900\n") == ["", "900"], "an idle server")
+        #expect(apart("a\t101\n") == ["a\t101\n", "none"])
+        #expect(apart("") == ["", "none"])
+    }
+
     /// One line per client: its terminal and its session, a tab between them; malformed lines are skipped.
     @Test func clientsFromListOutput() {
         #expect(WorkdeckTmux.listClients == ["list-clients", "-F", "#{client_tty}\t#{session_name}"])

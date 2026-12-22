@@ -328,8 +328,10 @@ final class ChatsController {
         return true
     }
 
-    /// Attach to It in the open-chat alert. A tmux session that has ended since the alert opened no longer holds the
-    /// chat, so the chat continues as Continue Anyway would continue it; one still running is never continued beside.
+    /// Attach to It in the open-chat alert. A chat tmux no longer lists, as its session has ended since the alert opened,
+    /// continues; one still running is never continued beside. While its `claude` still reads as open the alert asks
+    /// again, for a chat open elsewhere: a listing can leave out one that runs (its socket's file is gone, or another
+    /// server has its place).
     func attachOrContinue(_ pending: PendingContinue) async {
         pendingContinue = nil
         await refreshTmux()
@@ -338,7 +340,7 @@ final class ChatsController {
             // Still listed: it runs, though Terminal did not open; continuing beside it would add a second writer.
             if openTmuxName(of: pending.chat) != nil { return }
         }
-        await perform(pending.chat, in: pending.target, destination: pending.destination)
+        await continueChat(pending.chat, in: pending.target, destination: pending.destination)
     }
 
     /// A chat in Workdeck's tmux offers Attach in place of Terminal; continuing it with an account goes through its
