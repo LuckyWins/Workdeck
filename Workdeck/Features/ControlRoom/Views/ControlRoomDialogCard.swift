@@ -144,6 +144,7 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
                             .focusable(false)
                             .accessibilityHidden(true)
                         ControlRoomCardOverPlacement(row: area[row]) {
+                            Color(nsColor: Metrics.background)
                             over.background { ControlRoomCardCover() }
                         }
                     }
@@ -330,7 +331,8 @@ extension View {
 }
 
 /// Places what a card opens over itself in the area the card lies over: as wide as its row and `gap` under it, or over it
-/// where it does not fit under it and there is more room; as tall as it is or as the room.
+/// where it does not fit under it and there is more room; as tall as it is or as the room. The first view, the card's own
+/// color, goes behind its end at the row: a caption or a note of the card's there would show in its round corners.
 nonisolated struct ControlRoomCardOverPlacement: Layout {
     static let gap: CGFloat = 5
 
@@ -352,10 +354,13 @@ nonisolated struct ControlRoomCardOverPlacement: Layout {
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let list = subviews.first else { return }
-        let height = list.sizeThatFits(ProposedViewSize(width: row.width, height: nil)).height
+        guard subviews.count == 2 else { return }
+        let height = subviews[1].sizeThatFits(ProposedViewSize(width: row.width, height: nil)).height
         let frame = Self.frame(height: height, row: row, in: CGRect(origin: .zero, size: bounds.size))
-        list.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        let end = frame.divided(atDistance: ControlRoomPickerMetrics.cornerRadius, from: frame.minY > row.minY ? .minYEdge : .maxYEdge).slice
+        for (view, frame) in zip(subviews, [end, frame]) {
+            view.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+        }
     }
 }
 
