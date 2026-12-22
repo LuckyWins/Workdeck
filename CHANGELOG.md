@@ -25,7 +25,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Workdeck's windows (Control Room, Chats, Instances, Statistics, Release Notes) open where and as large as you left them, also on another display and after an update, instead of at their first size.
 - Limits that were last updated days ago show their age in days instead of hundreds of hours.
 - Quick notes: the panel grows and shrinks evenly from the middle when it switches tabs or comes back from a confirmation, instead of jumping from the left edge.
-- The Chats window and `workdeck resume` notice a chat that was resumed and has no new prompt yet: they ask or attach, instead of opening it a second time.
+- The Chats window and `workdeck resume` notice a chat that was resumed and has no new prompt yet: they ask or attach, instead of opening it a second time. The Chats window does not open a chat again either while it is still starting.
 - Closed-Lid Mode no longer turns itself back on when you turn it off just after Workdeck restarts.
 - Chats in Workdeck's tmux no longer end when Workdeck quits, restarts or crashes while its window is in front. A Workdeck tmux that is already running keeps the old behavior until it is restarted.
 - Chats in Workdeck's tmux no longer inherit the variables of the terminal or tool that opened Workdeck (such as `GIT_EDITOR` from a coding agent, which changed what `git commit` did in those chats); they get your login shell's environment, as a new terminal does. The installer, `workdeck update` and the workdeck command also open Workdeck with a clean environment. A Workdeck tmux that is already running keeps its environment until it is restarted.

@@ -42,7 +42,7 @@ final class ChatsController {
     static let defaultAccountsKey = ChatDefaultAccounts.key
     /// A second open of the same chat sooner than this is a double click, not a request: two `claude --resume` would write to one transcript.
     static let repeatOpenInterval: TimeInterval = 2
-    /// How long a chat opened in Terminal is given to report before Control Room may start it all the same (`beginMoving`).
+    /// How long a chat opened in Terminal is given to report before it may be opened again, here or by Control Room.
     static let reportWait: TimeInterval = 30
 
     var search = ""
@@ -260,7 +260,7 @@ final class ChatsController {
         lastOpen = (key, now())
         opening.insert(key)
         defer { opening.remove(key) }
-        await launch(in: folder, on: target, destination: destination, resuming: nil, subject: "new chat in \(folder.lastPathComponent)")
+        await launch(in: folder, on: target, destination: destination, resuming: nil, subject: "new chat")
     }
 
     private func isRepeatOpen(_ key: String) -> Bool {
@@ -408,22 +408,16 @@ final class ChatsController {
         actionError = nil
         guard let owner = owner(of: chat) else { return }
         do {
-            try ChatLinker.link(chat, from: owner, into: target)
-            linkStore.add(target.name, chat.id)
-            WorkdeckLog.chats.notice("Linked chat \(chat.id.prefix(8), privacy: .public) (\(chat.projectName, privacy: .public)) into \(target.name, privacy: .public)")
-        } catch .conflict {
-            actionError = "\(target.name) already has its own chat with this ID."
+            try ChatLaunch.link(chat, from: owner, into: target, linkStore: linkStore)
         } catch {
-            actionError = "Could not link the chat into \(target.name)."
+            actionError = error.message
         }
         await reload()
     }
 
     func unlink(_ chat: ChatSummary, from target: ClaudeInstance) async {
         guard let owner = owner(of: chat) else { return }
-        ChatLinker.unlink(chat, from: owner, in: target)
-        linkStore.remove(target.name, chat.id)
-        WorkdeckLog.chats.notice("Unlinked chat \(chat.id.prefix(8), privacy: .public) (\(chat.projectName, privacy: .public)) from \(target.name, privacy: .public)")
+        ChatLaunch.unlink(chat, from: owner, in: target, linkStore: linkStore)
         await reload()
     }
 
@@ -485,6 +479,11 @@ final class ChatsController {
             actionError = ChatsText.isMoving
             return
         }
+        // It reads as not open until its `claude` tells of itself, and another one would write it too.
+        guard !awaitsReport(chat.id) else {
+            actionError = ChatsText.justOpened
+            return
+        }
         actionError = nil
         guard let owner = owner(of: chat), let cwd = chat.cwd else { return }
         lastOpen = (chat.id, now())
@@ -492,16 +491,11 @@ final class ChatsController {
         defer { opening.remove(chat.id) }
         if target != owner {
             do {
-                try ChatLinker.link(chat, from: owner, into: target)
-            } catch .conflict {
-                actionError = "\(target.name) already has its own chat with this ID."
-                return
+                try ChatLaunch.link(chat, from: owner, into: target, linkStore: linkStore)
             } catch {
-                actionError = "Could not link the chat into \(target.name)."
+                actionError = error.message
                 return
             }
-            linkStore.add(target.name, chat.id)
-            WorkdeckLog.chats.notice("Linked chat \(chat.id.prefix(8), privacy: .public) (\(chat.projectName, privacy: .public)) into \(target.name, privacy: .public)")
         }
         await launch(in: URL(filePath: cwd), on: target, destination: destination, resuming: chat.id, subject: "chat \(chat.id.prefix(8))")
         await reload()
@@ -509,7 +503,7 @@ final class ChatsController {
 
     /// Opens Terminal running `claude` (resuming `sessionID` when given) or VS Code on `target`'s account in `folder`.
     /// With Run Terminal chats in tmux on, Terminal attaches to a new session of Workdeck's tmux running it.
-    /// `subject` names what opens in the log, e.g. "chat 1a2b3c4d" or "new chat in project".
+    /// `subject` names what opens in the log, e.g. "chat 1a2b3c4d" or "new chat".
     private func launch(in folder: URL, on target: ClaudeInstance, destination: Destination, resuming sessionID: String?, subject: String) async {
         switch destination {
         case .terminal:

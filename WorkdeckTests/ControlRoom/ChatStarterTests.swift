@@ -241,7 +241,7 @@ final class ChatStarterTests {
         #expect(name == tmux.runs.first?.baseName && tmux.runs.count == 1)
         #expect(panes.events == ["keep free \(name)", "show new \(name)", "release \(name)"])
         #expect(tmux.openedInTerminal == (hasPane ? [] : [name]) && tmux.attached.isEmpty)
-        #expect(log == ["new chat started in Workdeck on work"])
+        #expect(log == ["new chat started on work"])
     }
 
     /// tmux does not list its sessions either.
@@ -338,7 +338,7 @@ final class ChatStarterTests {
         let starter = makeStarter()
         _ = await starter.start(request(message: "Secret plan", branch: "secret-branch"))
         _ = await starter.start(request(.codex, account: nil, message: "Secret plan"))
-        // From inside a worktree the project is its repository: the folder's name is a branch.
+        // A worktree's folder has its branch's name.
         let worktree = project.appending(path: ".claude/worktrees/secret-branch")
         try FileManager.default.createDirectory(at: worktree, withIntermediateDirectories: true)
         var inside = request(message: "Secret plan")
@@ -350,7 +350,7 @@ final class ChatStarterTests {
         git.failure = GitError(message: "fatal: secret-branch")
         _ = await starter.start(request(message: "Secret plan", branch: "secret-branch"))
         #expect(log == [
-            "new chat started in Workdeck on work", "new chat started in Workdeck with Codex", "new chat started in Workdeck on work",
+            "new chat started on work", "new chat started with Codex", "new chat started on work",
             "new chat failed to start", "new chat failed to start",
         ])
     }

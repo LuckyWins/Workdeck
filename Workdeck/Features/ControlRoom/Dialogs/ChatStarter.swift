@@ -97,7 +97,7 @@ protocol ChatStarting: AnyObject {
 /// Starts a chat in a new session of Workdeck's tmux, whatever Run Terminal chats in tmux says, and has the grid keep its
 /// pane meanwhile. Everything that can be known to be missing is checked before a worktree is made. The first message
 /// goes into the command, which reaches tmux only as the path of a private script (`WorkdeckTmuxing.run`); neither it nor
-/// a branch or a path is ever logged.
+/// a branch or a folder is ever logged.
 @MainActor
 final class ChatStarter: ChatStarting {
     private let tmux: any WorkdeckTmuxing
@@ -130,8 +130,7 @@ final class ChatStarter: ChatStarting {
     func start(_ request: NewChatRequest, onStep: (ChatStartStep) -> Void) async -> Result<String, ChatStartError> {
         do throws(ChatStartError) {
             let name = try await run(request, onStep: onStep)
-            let project = URL(filePath: GitCheckout.repositoryPath(of: request.folder.path)).lastPathComponent
-            log("new chat started in \(project) " + (request.agent == .codex ? "with Codex" : "on \(request.account ?? "no account")"))
+            log("new chat started " + (request.agent == .codex ? "with Codex" : "on \(request.account ?? "no account")"))
             return .success(name)
         } catch {
             log("new chat failed to start")
