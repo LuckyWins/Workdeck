@@ -12,11 +12,11 @@ struct ControlRoomViewsTests {
         FeedStep(summary: summary, kind: kind, files: files, added: added, removed: removed, at: fixedNow.addingTimeInterval(minute * 60))
     }
 
-    private func row(title: String?, project: String = "api-server") -> ControlRoomChat {
+    private func row(status: SessionStatus? = .idle, title: String?, project: String = "api-server") -> ControlRoomChat {
         ControlRoomChat(
             chat: FeedChat(sessionID: "s1", agent: .codex, project: project, account: nil),
             title: title,
-            status: .idle,
+            status: status,
             tmuxSession: nil,
             lastActivity: fixedNow,
             preview: nil
@@ -1209,7 +1209,11 @@ struct ControlRoomViewsTests {
             ControlRoomChatRow.railLabel(ControlRoomRowText(row(title: title), waitingLine: nil, preview: nil), agent: agent, state: state)
         }
         #expect(label(nil, .codex, .live(.waiting)) == "api-server, Codex, waiting for you")
-        #expect(label("Fix the limiter", .claudeCode, .ended) == "Fix the limiter, Claude Code, ended")
+        #expect(label("Fix the limiter", .claudeCode, .live(.idle)) == "Fix the limiter, Claude Code, idle")
+        // Ended chats have no repository's header over them: the rail names the project, as the full row's line does.
+        let ended = ControlRoomRowText(row(status: nil, title: nil), waitingLine: nil, preview: nil)
+        #expect(ControlRoomChatRow.railLabel(ended, agent: .codex, state: .ended) == "Untitled chat, api-server, Codex, ended")
+        #expect(ControlRoomChatRow.railHelp(ended) == "Untitled chat · api-server")
     }
 
     @Test func dayHeadersNameTodayYesterdayThenTheDate() {

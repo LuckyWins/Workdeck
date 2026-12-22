@@ -858,6 +858,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     let isOrange: Bool
     /// The plan limit it is at, also while the line says what it asks; the rail, which has no line, reads it.
     let limit: String?
+    /// An ended chat's project, which no repository's header names; the rail, which has no line, reads it.
+    let project: String?
     /// The title in gray: the chat is idle, as artboard 0 draws a chat that neither works nor waits. Any other live
     /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
     let isQuiet: Bool
@@ -871,6 +873,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         isQuiet = chat.status == .idle
         isOrange = isWaiting || limitLine != nil
         limit = limitLine
+        project = chat.status == nil ? chat.chat.project : nil
         if chat.status == nil {
             line = chat.chat.project
         } else if isWaiting {
