@@ -1516,6 +1516,17 @@ struct ControlRoomViewsTests {
         #expect(spoken(40 * 3600) == "October 3")
     }
 
+    @Test func ageLabels() {
+        func age(_ secondsAgo: TimeInterval) -> String {
+            ControlRoomText.age(fixedNow.addingTimeInterval(-secondsAgo), now: fixedNow, calendar: utc, locale: Locale(identifier: "en_US"))
+        }
+        #expect(age(59) == "now")
+        #expect(age(40 * 60) == "40 min")
+        #expect(age(2 * 3600) == "2 h")
+        #expect(age(20 * 3600) == "yesterday")
+        #expect(age(40 * 3600) == "Oct 3")
+    }
+
     @Test func aChatRowNamesItsAccountOnlyInItsHelpTag() {
         func chat(_ status: SessionStatus?, account: String? = "work", agent: AgentKind = .claudeCode) -> ControlRoomChat {
             ControlRoomChat(
