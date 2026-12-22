@@ -54,15 +54,15 @@ final class ControlRoomGridController {
     /// no dialog is open. Its pane is protected meanwhile, so End Chat finds the chat it asked about there.
     private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
         didSet {
-            returnEndsFrom = nil
+            returnCountsFrom = nil
             protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot)
         }
     }
-    /// From when Return is the question's End Chat, for one that waited for a dialog and shows in its place (`returnGrace`
-    /// after that); `nil` for any other, which takes Return at once.
-    @ObservationIgnored private var returnEndsFrom: ContinuousClock.Instant?
-    /// End Chat cannot be undone: a Return pressed twice on the dialog, or meant for it, must not reach the question that
-    /// takes its place.
+    /// From when Return answers the close card (`returnGrace` after it shows): for a question in the place of a dialog or a
+    /// failure, and for a failure, which comes by itself; `nil` for any other question, which takes Return at once.
+    @ObservationIgnored private var returnCountsFrom: ContinuousClock.Instant?
+    /// End Chat cannot be undone: a Return pressed twice on the card before, or meant for it, must not reach the question that
+    /// takes its place; and one meant for a pane must not answer a failure nobody has read.
     private static let returnGrace: Duration = .milliseconds(500)
     /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK, once no
     /// dialog is open.
@@ -98,6 +98,8 @@ final class ControlRoomGridController {
             if !oldValue.isSubset(of: closing) { requestFill() }
         }
     }
+    /// Those of the `closing` panes whose chat End Chat is ending: the card's keyboard goes back once that is over.
+    @ObservationIgnored private var confirmedEnds: Set<Int> = []
     /// Chats that go on on another account (`beginMove`), by the tmux session that ends, each with the pane that showed it.
     @ObservationIgnored private var moves: [String: Move] = [:]
     /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
@@ -309,6 +311,7 @@ final class ControlRoomGridController {
             case .leaveEmpty:
                 clear(slot)
                 setPinned(true, slot)
+                sendElsewhere(pickedFor: slot)
             }
             finishPicker()
             requestFill()
@@ -337,6 +340,7 @@ final class ControlRoomGridController {
     /// it now hides gets no keyboard back (`finishPicker`).
     private func put(_ session: String, in slot: Int) {
         placeKeepingKeyboard(session, in: slot)
+        sendElsewhere(pickedFor: slot)
         if zoomedSlot != nil {
             zoomedSlot = slot
         }
@@ -570,9 +574,11 @@ final class ControlRoomGridController {
             return nil
         }
         let opening = openings
+        confirmedEnds.insert(slot)
         return Task {
             defer {
                 closing.remove(slot)
+                confirmedEnds.remove(slot)
                 giveCardKeyboardBackAfterEnd()
             }
             await end(confirmation.session, in: slot, opening: opening)
@@ -597,10 +603,10 @@ final class ControlRoomGridController {
         showsCloseCard && closeConfirmation == nil
     }
 
-    /// The failure's OK: a second one shows after it.
+    /// The failure's OK: a second one shows after it. The keyboard waits for an end that End Chat began, as it does then.
     func dismissCloseFailure() {
         guard closeFailed || continueFailure != nil else { return }
-        changingCard {
+        changingCard(holdingKeyboard: !confirmedEnds.isEmpty) {
             if closeFailed {
                 closeFailed = false
             } else {
@@ -634,10 +640,10 @@ final class ControlRoomGridController {
         }
     }
 
-    /// The close card's keys: Return and Esc answer as its buttons do, but a question that just took a dialog's place
-    /// (`returnEndsFrom`) ignores Return at first.
+    /// The close card's keys: Return and Esc answer as its buttons do, but a failure, and a question that just took another
+    /// card's place, ignore Return at first (`returnCountsFrom`).
     func answerCloseCardByKey(_ answer: ControlRoomCardAnswer) {
-        if answer == .confirm, let returnEndsFrom, clock() < returnEndsFrom { return }
+        if answer == .confirm, let returnCountsFrom, clock() < returnCountsFrom { return }
         answerCloseCard(answer)
     }
 
@@ -646,7 +652,7 @@ final class ControlRoomGridController {
     private func showWaitingQuestion() {
         guard dialogs.open == nil, let question = closeConfirmation else { return }
         if shownSession(in: question.slot) == question.session, !isEnded(question.session) {
-            returnEndsFrom = clock() + Self.returnGrace
+            returnCountsFrom = clock() + Self.returnGrace
         } else {
             closeConfirmation = nil
         }
@@ -685,7 +691,12 @@ final class ControlRoomGridController {
     private func changingCard(holdingKeyboard: Bool = false, _ change: () -> Void) {
         step {
             let before = showsCard
+            let failureBefore = showsCloseFailure
             change()
+            // A failure that comes by itself, or that trades places with a question.
+            if showsCloseCard, showsCloseFailure != failureBefore {
+                returnCountsFrom = clock() + Self.returnGrace
+            }
             if !before, showsCard {
                 keyboardBeforeCard = focusRequest ?? keyboardSlot ?? keyboardBeforeCard
                 focusRequest = nil
@@ -1027,6 +1038,16 @@ final class ControlRoomGridController {
             baseName: baseName, target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) },
             onScreen: Set(grid.onScreen), keyboardOwner: takesKeyboard ? keyboardOwner() : nil, opening: openings
         )
+        if let own = ownPane(target) { sendElsewhere(pickedFor: own, except: baseName) }
+    }
+
+    /// `slot` was given something else by hand: the chats that ended and were picked for it before, and have not come yet, get
+    /// a free pane as a new chat does. The last pick counts.
+    private func sendElsewhere(pickedFor slot: Int, except baseName: String? = nil) {
+        for name in reservations.keys where name != baseName && reservations[name]?.target == .picked(slot) {
+            reserve(.free, for: name)
+            if isContinuing(name) { continuing.updateValue(reservations[name]?.slot, forKey: name) }
+        }
     }
 
     /// The start is over, whether its chat came or not. A pane still kept is one like any other again.

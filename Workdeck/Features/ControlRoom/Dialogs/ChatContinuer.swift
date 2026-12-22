@@ -12,6 +12,8 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
     case tmuxMissing
     case accountMissing(String)
     case chatMissing
+    /// The session hooks of an account that has the chat are not connected: it may run there, and Workdeck would not know.
+    case hooksMissing(String)
     /// Another start of it, the Chats window's too, is under way or has not reported yet, or it runs by now.
     case beingOpened
     /// tmux has a session named for it, with this name, and no chat is known to run there: it may.
@@ -27,6 +29,8 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case .tmuxMissing: ChatStartError.tmuxMissing.message
         case let .accountMissing(name): ChatStartError.accountMissing(name).message
         case .chatMissing: ControlRoomText.limitNoTranscript
+        case let .hooksMissing(account):
+            "Workdeck cannot tell whether this chat runs on \(account): connect its session hooks in Settings first."
         case .beingOpened: "This chat is being opened already."
         case let .alreadyInTmux(session):
             "This chat may still run in Workdeck's tmux, so it was not started again. To see it: workdeck attach --session \(session)"
@@ -41,6 +45,7 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case .tmuxMissing: "tmuxMissing"
         case .accountMissing: "accountMissing"
         case .chatMissing: "chatMissing"
+        case .hooksMissing: "hooksMissing"
         case .beingOpened: "beingOpened"
         case .alreadyInTmux: "alreadyInTmux"
         case .notPrepared: "notPrepared"
@@ -71,6 +76,8 @@ final class ChatContinuer: ChatContinuing {
     private let starts: ChatStartGuard
     /// The accounts that are on.
     private let accounts: () -> [ClaudeInstance]
+    /// Those whose session hooks are not connected, on or off, read now.
+    private let accountsWithoutHooks: () async -> Set<String>
     private let sleep: (Duration) async -> Void
     private let log: (String) -> Void
 
@@ -81,6 +88,7 @@ final class ChatContinuer: ChatContinuing {
         chats: any ChatMoving,
         starts: ChatStartGuard,
         accounts: @escaping () -> [ClaudeInstance],
+        accountsWithoutHooks: @escaping () async -> Set<String>,
         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         log: @escaping (String) -> Void = { WorkdeckLog.controlRoom.notice("\($0, privacy: .public)") }
     ) {
@@ -90,6 +98,7 @@ final class ChatContinuer: ChatContinuing {
         self.chats = chats
         self.starts = starts
         self.accounts = accounts
+        self.accountsWithoutHooks = accountsWithoutHooks
         self.sleep = sleep
         self.log = log
     }
@@ -133,6 +142,7 @@ final class ChatContinuer: ChatContinuing {
         }
         // The folder is the one the transcript is filed under: `--resume` looks for it there.
         guard let summary = await chats.chat(id, on: account.name), let cwd = summary.cwd else { throw .chatMissing }
+        if let unseen = await accountsWithoutHooks().filter(summary.isOn).min() { throw .hooksMissing(unseen) }
         if let error = chats.prepare(summary, toContinueOn: account) { throw .notPrepared(error) }
         guard let command = ShellCommand.claude(account, in: URL(filePath: cwd), resuming: id, trueColorInTmux: true) else {
             throw .notPrepared(.unsafeID)

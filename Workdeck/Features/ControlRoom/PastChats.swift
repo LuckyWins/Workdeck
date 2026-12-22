@@ -30,11 +30,13 @@ nonisolated enum PastChatList {
     static let latest = 5
     static let mostMatches = 30
 
-    /// The chats that can go on: their folder exists, an account that is on has them, and they are not `busy` (they run or
-    /// start). `chats` come newest first, as the index lists them, and stay so. `more`: how many are left out past the first
-    /// `latest`, or past `mostMatches` while `query` searches their repositories and titles.
+    /// The chats that can go on: their folder exists, an account that is on has them, they are not `busy` (they run or start),
+    /// and no account `withoutHooks` has them: they may run there, and Workdeck would not know. `chats` come newest first, as
+    /// the index lists them, and stay so. `more`: how many are left out past the first `latest`, or past `mostMatches` while
+    /// `query` searches their repositories and titles.
     static func rows(
-        _ chats: [ChatSummary], busy: Set<String>, lastAccounts: [String: String], accounts: [AccountChoice], query: String
+        _ chats: [ChatSummary], busy: Set<String>, lastAccounts: [String: String], accounts: [AccountChoice], withoutHooks: Set<String>,
+        query: String
     ) -> (rows: [PastChatRow], more: Int) {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let names = accounts.map(\.name)
@@ -44,7 +46,7 @@ nonisolated enum PastChatList {
         var rows: [PastChatRow] = []
         var more = 0
         for chat in chats {
-            guard chat.projectExists, let cwd = chat.cwd, !busy.contains(chat.id),
+            guard chat.projectExists, let cwd = chat.cwd, !busy.contains(chat.id), !withoutHooks.contains(where: chat.isOn),
                   let account = account(of: chat, last: lastAccounts[chat.id], on: names) else { continue }
             let project = projects[cwd] ?? {
                 let name = ControlRoomHistory.project(cwd: cwd, agent: .claudeCode)
@@ -68,7 +70,7 @@ nonisolated enum PastChatList {
     /// The account a chat goes on on, of those that are `on` and have it: the `last` it ran on, else its owner, else the
     /// first one it is linked into. After a move at a limit the owner is the account that ran out. `nil`: none has it.
     static func account(of chat: ChatSummary, last: String?, on: [String]) -> String? {
-        let having = on.filter { $0 == chat.owner || chat.linkedInto.contains($0) }
+        let having = on.filter(chat.isOn)
         return [last, chat.owner].compactMap(\.self).first(where: having.contains) ?? having.first
     }
 }
@@ -87,11 +89,15 @@ final class PastChats {
     /// The accounts that are on.
     @ObservationIgnored private let accounts: () -> [AccountChoice]
     @ObservationIgnored private let isTmuxAvailable: () -> Bool
-    /// Without session hooks Workdeck cannot tell that a chat still runs: none is offered.
+    /// Without main's session hooks Workdeck cannot tell that a chat still runs: none is offered.
     @ObservationIgnored private let hasHooks: () -> Bool
+    /// The accounts, on or off, whose session hooks are not connected, read now off the main actor.
+    @ObservationIgnored private let accountsWithoutHooks: () async -> Set<String>
 
     /// Every chat on disk as last read; `nil` until the first read since the window opened is done.
     private var chats: [ChatSummary]?
+    /// The accounts without session hooks as read with `chats`.
+    private var withoutHooks: Set<String> = []
     private var reading: Task<Void, Never>?
 
     init(
@@ -101,7 +107,8 @@ final class PastChats {
         lastAccounts: @escaping () -> [String: String],
         accounts: @escaping () -> [AccountChoice],
         isTmuxAvailable: @escaping () -> Bool,
-        hasHooks: @escaping () -> Bool
+        hasHooks: @escaping () -> Bool,
+        accountsWithoutHooks: @escaping () async -> Set<String>
     ) {
         self.scan = scan
         self.liveIDs = liveIDs
@@ -110,6 +117,7 @@ final class PastChats {
         self.accounts = accounts
         self.isTmuxAvailable = isTmuxAvailable
         self.hasHooks = hasHooks
+        self.accountsWithoutHooks = accountsWithoutHooks
     }
 
     private var isOffered: Bool { hasHooks() && isTmuxAvailable() }
@@ -126,9 +134,10 @@ final class PastChats {
         guard isOffered, reading == nil else { return reading }
         let read = Task {
             let found = await scan()
+            let missing = await accountsWithoutHooks()
             // Forgotten meanwhile: the window it was read for is closed.
             guard !Task.isCancelled else { return }
-            chats = found
+            (chats, withoutHooks) = (found, missing)
             reading = nil
         }
         reading = read
@@ -144,9 +153,10 @@ final class PastChats {
 
     /// What the picker lists for `query` now (`PastChatList.rows`).
     func rows(query: String) -> (rows: [PastChatRow], more: Int) {
-        guard isOffered, let chats else { return ([], 0) }
+        guard isOffered, let chats, !withoutHooks.contains(ClaudeInstance.mainName) else { return ([], 0) }
         return PastChatList.rows(
-            chats, busy: liveIDs().union(startingIDs()), lastAccounts: lastAccounts(), accounts: accounts(), query: query
+            chats, busy: liveIDs().union(startingIDs()), lastAccounts: lastAccounts(), accounts: accounts(), withoutHooks: withoutHooks,
+            query: query
         )
     }
 

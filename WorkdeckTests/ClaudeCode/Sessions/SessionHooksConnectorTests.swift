@@ -75,6 +75,15 @@ struct SessionHooksConnectorTests {
         #expect(try commands("SessionStart") == ["'\(binary)'"])
     }
 
+    @Test func theStatusReadOffTheMainActorIsTheSame() async throws {
+        let connector = connector(try makeFakeBinary())
+        #expect(await connector.readStatus() == .notConnected)
+        try connector.connect()
+        #expect(await connector.readStatus() == .connected)
+        try Data("not JSON".utf8).write(to: settingsURL)
+        #expect(await connector.readStatus() == .notConnected)
+    }
+
     @Test func partialConnectionCountsAsNotConnectedAndConnectRepairsIt() throws {
         let binary = try makeFakeBinary()
         try writeSettings(["hooks": ["Stop": [["hooks": [SessionHooksConnector.hook(for: binary)]]]]])

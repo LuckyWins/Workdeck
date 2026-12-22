@@ -366,9 +366,9 @@ struct ControlRoomGridViewsTests {
         // Held at both ends.
         #expect(list.step(from: .leaveEmpty, by: 1) == .leaveEmpty)
         #expect(list.step(from: .chat("a"), by: -1) == .chat("a"))
-        // What ↑↓ picked stays while it is listed; a line that went (a search, a chat that ended) gives the first.
+        // What was picked stays while it is listed; once it went no other is: Return would take one nobody chose.
         #expect(list.resolve(.chat("c")) == .chat("c"))
-        #expect(list.resolve(.chat("gone")) == .chat("a"))
+        #expect(list.resolve(.chat("gone")) == nil)
         #expect(list.resolve(nil) == .chat("a"))
 
         // No chat to show: nothing is picked until ↑↓, so Return alone neither starts a chat nor empties the pane.
@@ -425,9 +425,9 @@ struct ControlRoomGridViewsTests {
 
     /// `chats` on disk, read, for the picker of a grid that shows s1 with the keyboard in pane 1 and nothing in the others.
     private func makePast(
-        _ chats: [ChatSummary], scanGate: TestGate? = nil
+        _ chats: [ChatSummary], scanGate: TestGate? = nil, clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) async -> (ControlRoomController, ControlRoomGridController, PastChatsFixture, FakeChatContinuer) {
-        let (room, grid) = await make(ControlRoomFixture(), chats: ["s1": .idle], grid: Self.keptEmpty)
+        let (room, grid) = await make(ControlRoomFixture(), chats: ["s1": .idle], grid: Self.keptEmpty, clock: clock)
         grid.place("s1", in: 0)
         grid.keyboardSlot = 0
         let (past, continuer) = (PastChatsFixture(), FakeChatContinuer())
@@ -486,6 +486,8 @@ struct ControlRoomGridViewsTests {
         grid.continueChat(chat, in: .picked(2), takesKeyboard: false)
         #expect(grid.isContinuing("old") && grid.isContinuing(in: 2) && !grid.isContinuing(in: 1))
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 0, isContinuing: true) == .continuing)
+        #expect(ControlRoomEmptyPane.label(slot: 2, isPinned: true, content: .continuing) == "Pane 3, Continuing…")
+        #expect(ControlRoomEmptyPane.label(slot: 2, isPinned: false, content: .empty) == "Pane 3, Empty")
         // A second click starts nothing.
         grid.continueChat(chat, in: .picked(1), takesKeyboard: false)
         #expect(continuer.asked.count == 1 && !grid.isContinuing(in: 1))
@@ -495,8 +497,26 @@ struct ControlRoomGridViewsTests {
         room.isOpen = false
     }
 
-    @Test func aFailureShowsItsCard() async throws {
+    /// Left empty by hand meanwhile, the pane has nothing coming; the one the chat comes to now says so.
+    @Test func aPaneLeftEmptyNoLongerSaysContinuing() async {
         let (room, grid, _, continuer) = await makePast([])
+        let gate = TestGate()
+        continuer.gate = {
+            grid.reserve(.picked(1), for: "old", takesKeyboard: false)
+            await gate.wait()
+        }
+        grid.continueChat(ChatToContinue(sessionID: "old", account: "main"), in: .picked(1), takesKeyboard: false)
+        #expect(grid.isContinuing(in: 1))
+        grid.openPicker(for: 1)
+        grid.choose(.leaveEmpty)
+        #expect(!grid.isContinuing(in: 1) && grid.isContinuing(in: 2))
+        gate.open()
+        room.isOpen = false
+    }
+
+    @Test func aFailureShowsItsCard() async throws {
+        var time = ContinuousClock.now
+        let (room, grid, _, continuer) = await makePast([], clock: { time })
         room.isOpen = false
         let chat = ChatToContinue(sessionID: "old", account: "main")
         try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
@@ -507,6 +527,7 @@ struct ControlRoomGridViewsTests {
             let words = try #require(Self.cardWords(grid, room))
             #expect(words.title == "The chat could not be continued" && words.message == ChatContinueError.notStarted.message)
             #expect(words.confirm == "OK" && words.cancel == nil && words.chat == nil && !words.isDestructive)
+            time += .milliseconds(500)
             Self.pressReturn(in: window)
             await Self.expectSoon("the card stayed after Return") { Self.shownCard(in: window) == nil }
             #expect(grid.continueFailure == nil)
@@ -570,6 +591,62 @@ struct ControlRoomGridViewsTests {
             await Self.expectSoon { Self.pickerField(in: window)?.stringValue == "old" }
             Self.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
             await Self.expectSoon("Return did not continue the match") { continuer.asked.map(\.target) == [.picked(0)] }
+        }
+    }
+
+    /// The chats that ended are there from the second opening on, above the line the picker starts on.
+    @Test func theLineThePickerStartsOnIsInSight() async throws {
+        let (room, grid, past, _) = await makePast((0..<5).map { PastChatsFixture.chat("c\($0)", title: "Chat \($0)") })
+        room.isOpen = false
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 420)) { window in
+            await Self.expectSoon { room.isOpen && room.hasReadTmux && grid.grid.session(in: 0) == "s1" }
+            for opening in ["first", "second"] {
+                grid.openPicker(for: 1)
+                await past.past.refresh()?.value
+                let list = ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 1, query: "", now: fixedNow)
+                #expect(list.initial == .chat("s1") && list.items.firstIndex(of: .chat("s1")) == 5)
+                // Its line is the last of those that scroll.
+                await Self.expectSoon("the \(opening) opening hides it") {
+                    guard let rows = Self.pickerRows(in: window), let lines = rows.documentView else { return false }
+                    return lines.frame.height > rows.documentVisibleRect.height + 40 && rows.documentVisibleRect.maxY > lines.frame.height - 8
+                }
+                grid.finishPicker()
+                await Self.expectSoon { Self.pickerField(in: window) == nil }
+            }
+        }
+    }
+
+    /// The scroll view of the picker's lines, right under its search field.
+    private static func pickerRows(in window: NSWindow) -> NSScrollView? {
+        guard let content = window.contentView, let field = pickerField(in: window) else { return nil }
+        let search = field.convert(field.bounds, to: content)
+        return views(NSScrollView.self, in: content).first {
+            let frame = $0.convert($0.bounds, to: content)
+            return frame.minX < search.minX && frame.maxX > search.maxX && frame.width <= ControlRoomPickerPlacement.width
+        }
+    }
+
+    /// The match runs by now, and leaves the list: Return is not for the next one, until that is picked.
+    @Test func aPickThatIsGoneIsNoOther() async throws {
+        let (room, grid, past, continuer) = await makePast(["old", "older"].map { PastChatsFixture.chat($0, title: "An \($0) plan") })
+        room.isOpen = false
+        try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
+            await Self.expectSoon { room.isOpen && room.hasReadTmux && grid.grid.session(in: 0) == "s1" }
+            grid.openPicker(for: 1)
+            await past.past.refresh()?.value
+            await Self.expectSoon { Self.pickerHasKeyboard(in: window) }
+            for (key, code) in [("o", kVK_ANSI_O), ("l", kVK_ANSI_L), ("d", kVK_ANSI_D)] {
+                Self.press(key, characters: key, modifiers: [], keyCode: UInt16(code), in: window)
+            }
+            await Self.expectSoon { Self.pickerField(in: window)?.stringValue == "old" }
+            past.live = ["old"]
+            #expect(past.past.rows(query: "old").rows.map(\.sessionID) == ["older"])
+            Self.pressReturn(in: window)
+            #expect(continuer.asked.isEmpty && grid.pickerSlot == 1)
+            let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+            Self.press(down, characters: down, modifiers: [.numericPad, .function], keyCode: UInt16(kVK_DownArrow), in: window)
+            Self.pressReturn(in: window)
+            #expect(continuer.asked.map(\.chat.sessionID) == ["older"])
         }
     }
 
@@ -1735,7 +1812,9 @@ struct ControlRoomGridViewsTests {
 
     /// A window with chat "review" in pane 0 (process 101, its own pane `%101` showing an empty prompt box) and every
     /// other pane empty and pinned.
-    private func closable(status: SessionStatus) async -> (ControlRoomFixture, ControlRoomController, ControlRoomGridController) {
+    private func closable(
+        status: SessionStatus, clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) async -> (ControlRoomFixture, ControlRoomController, ControlRoomGridController) {
         let fixture = ControlRoomFixture()
         await fixture.fill()
         let liveness = FakeLiveness()
@@ -1748,7 +1827,7 @@ struct ControlRoomGridViewsTests {
         fixture.tmux.names = ["review": "review"]
         ControlRoomGridStore(defaults: defaults).save(Self.keptEmpty)
         let room = fixture.makeController(terminal: terminal, liveness: liveness)
-        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        let grid = fixture.makeGrid(for: room, defaults: defaults, clock: clock)
         grid.place("review", in: 0)
         return (fixture, room, grid)
     }
@@ -2111,7 +2190,8 @@ struct ControlRoomGridViewsTests {
     /// tmux could not end the idle chat its × ended at once: the card says so with OK alone, no chat and no footnote;
     /// Return dismisses it, and so does its OK.
     @Test func theFailureCardHasOneButton() async throws {
-        let (fixture, room, grid) = await closable(status: .idle)
+        var time = ContinuousClock.now
+        let (fixture, room, grid) = await closable(status: .idle, clock: { time })
         fixture.tmux.endSucceeds = false
         try await showClosable(room, grid) { window, review in
             Self.click(at: try #require(Self.closePoint(over: review, in: window)), in: window)
@@ -2123,6 +2203,7 @@ struct ControlRoomGridViewsTests {
             #expect(words == ControlRoomCloseCard.Words(.failed, now: room.now()))
             #expect(words.title == ControlRoomText.paneCloseFailed && words.confirm == ControlRoomText.paneCloseFailedOK)
             #expect(words.cancel == nil && words.chat == nil && words.footnote == nil)
+            time += .milliseconds(500)
             Self.pressReturn(in: window)
             #expect(!grid.closeFailed)
             await Self.expectSoon("the failure stayed after Return") { Self.shownCard(in: window) == nil }
@@ -2308,7 +2389,8 @@ struct ControlRoomGridViewsTests {
     /// names and statuses in tmux under the same names, replacing the fixture's lists; `nil` keeps the fixture's.
     /// `grid`: a setup grid, stored first (the store keeps its pinned panes only); the opening fills the others.
     private func make(
-        _ fixture: ControlRoomFixture, chats: [String: SessionStatus]?, grid setup: ControlRoomGrid? = nil, open: Bool = true
+        _ fixture: ControlRoomFixture, chats: [String: SessionStatus]?, grid setup: ControlRoomGrid? = nil, open: Bool = true,
+        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) async -> (ControlRoomController, ControlRoomGridController) {
         if let chats {
             fixture.lists.claude = chats.keys.sorted().map {
@@ -2318,7 +2400,7 @@ struct ControlRoomGridViewsTests {
         }
         if let setup { ControlRoomGridStore(defaults: defaults).save(setup) }
         let room = fixture.makeController()
-        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        let grid = fixture.makeGrid(for: room, defaults: defaults, clock: clock)
         if open {
             room.isOpen = true
             await room.settle()

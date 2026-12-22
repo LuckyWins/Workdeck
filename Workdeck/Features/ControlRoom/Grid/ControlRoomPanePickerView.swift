@@ -24,12 +24,11 @@ nonisolated struct ControlRoomPickerList: Equatable, Sendable {
         initial = isSearching ? chats.first : sections.first?.1.first.map { .chat($0.id) }
     }
 
-    /// The line ↑↓ picked while it is listed, else the one the picker starts on.
+    /// The line that was picked, or the one the picker starts on. One that has left the list gives none: Return would take
+    /// another that nobody chose.
     func resolve(_ picked: ControlRoomPickerItem?) -> ControlRoomPickerItem? {
-        if let picked, items.contains(picked) {
-            return picked
-        }
-        return initial
+        guard let picked else { return initial }
+        return items.contains(picked) ? picked : nil
     }
 
     /// The line `offset` lines from `item`, held at both ends; from none, the first (↓) or the last (↑).
@@ -157,7 +156,7 @@ struct ControlRoomPanePickerView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var query = ""
-    /// The line ↑↓ picked; `nil` for the one the picker starts on.
+    /// The line ↑↓ or typing picked; `nil` for the one the picker starts on.
     @State private var picked: ControlRoomPickerItem?
     /// Turned to give the field the keyboard again (a click in the picker away from it).
     @State private var focusTurn = 0
@@ -271,7 +270,7 @@ struct ControlRoomPanePickerView: View {
                         }
                         .scrollIndicators(.automatic)
                     }
-                    .onChange(of: selected, showSelected)
+                    .onChange(of: selected, initial: true, showSelected)
                     // They come above the chats on screen, one of which may be the line picked.
                     .onChange(of: past?.rows.count, showSelected)
                 }

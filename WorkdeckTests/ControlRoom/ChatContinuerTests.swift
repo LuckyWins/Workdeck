@@ -17,6 +17,7 @@ final class ChatContinuerTests {
     private let project = makeTemporaryDirectory()
     private let home = URL(filePath: "/Users/test")
     private var accounts: [ClaudeInstance] = []
+    private var withoutHooks: Set<String> = []
     private var room: ControlRoomController!
     private var grid: ControlRoomGridController!
     private var starts: ChatStartGuard!
@@ -68,6 +69,7 @@ final class ChatContinuerTests {
         return ChatContinuer(
             tmux: starter ?? tmux, controlRoom: room, panes: grid, chats: chats, starts: starts,
             accounts: { [unowned self] in accounts },
+            accountsWithoutHooks: { [unowned self] in await readHooks() },
             sleep: { [weak self] in
                 guard let self, $0 == AccountSwitcher.endCheckInterval else { return }
                 looks += 1
@@ -76,6 +78,8 @@ final class ChatContinuerTests {
             log: { [unowned self] in log.append($0) }
         )
     }
+
+    private func readHooks() async -> Set<String> { withoutHooks }
 
     private func makeSwitcher(sleep: @escaping (Duration) async -> Void = { _ in }) -> AccountSwitcher {
         AccountSwitcher(tmux: tmux, controlRoom: room, grid: grid, chats: chats, starts: starts,
@@ -402,6 +406,21 @@ final class ChatContinuerTests {
         #expect(await room.readTmuxNow())
         await room.settle()
         #expect(room.live.first { $0.id == id }?.title == "Review screen")
+        room.isOpen = false
+    }
+
+    /// What runs on an account without hooks reports nothing, so the chat may run there, whichever account it was to go on
+    /// on. One that does not have it does not matter.
+    @Test(arguments: ["main", "work"]) func aChatThatMayRunUnseenIsNotStarted(name: String) async {
+        let continuer = await open()
+        withoutHooks = [name, "home"]
+        let failure = await refusal(of: continuer)
+        #expect(failure == .hooksMissing(name))
+        #expect(failure?.message == "Workdeck cannot tell whether this chat runs on \(name): connect its session hooks in Settings first.")
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        #expect(log == ["continuing a chat on work stopped: hooksMissing"])
+        withoutHooks = ["home"]
+        #expect(await refusal(of: continuer) == nil)
         room.isOpen = false
     }
 

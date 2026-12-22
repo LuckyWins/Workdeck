@@ -153,7 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         panes: controlRoomGrid,
         chats: chats,
         starts: chatStarts,
-        accounts: { [unowned self] in instances.enabledInstances }
+        accounts: { [unowned self] in instances.enabledInstances },
+        accountsWithoutHooks: { [unowned self] in await claudeCode.sessions.accountsWithoutHooks() }
     )
 
     /// The chats that ended, for Control Room's pane picker.
@@ -161,7 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let (chats, sessions, controlRoom, starts) = (chats, claudeCode.sessions, controlRoom, chatStarts)
         return PastChats(
             scan: { await chats.scan() },
-            liveIDs: { Set((sessions.store.sessions + sessions.store.blankSessions).map(\.id)) },
+            liveIDs: { controlRoom.liveClaudeIDs },
             startingIDs: { starts.startingIDs },
             lastAccounts: {
                 let ended = controlRoom.ended.filter { $0.chat.agent == .claudeCode }
@@ -169,7 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             accounts: { [unowned self] in AccountChoice.all(accounts: accountUsages, now: Date()) },
             isTmuxAvailable: { controlRoom.tmuxIsAvailable },
-            hasHooks: { sessions.isHooksConnected }
+            hasHooks: { sessions.isHooksConnected },
+            accountsWithoutHooks: { await sessions.accountsWithoutHooks() }
         )
     }()
 

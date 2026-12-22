@@ -13,6 +13,7 @@ final class PastChatsFixture {
     var full: Set<String> = []
     var hasTmux = true
     var hasHooks = true
+    var withoutHooks: Set<String> = []
     /// Holds each read until the test lets it end.
     var gate: TestGate?
 
@@ -24,8 +25,11 @@ final class PastChatsFixture {
         lastAccounts: { self.lastAccounts },
         accounts: { Self.choices(self.accounts, full: self.full) },
         isTmuxAvailable: { self.hasTmux },
-        hasHooks: { self.hasHooks }
+        hasHooks: { self.hasHooks },
+        accountsWithoutHooks: { await self.readHooks() }
     )
+
+    private func readHooks() async -> Set<String> { withoutHooks }
 
     private func scan() async -> [ChatSummary] {
         let found = chats
@@ -55,7 +59,7 @@ struct PastChatsTests {
     private func rows(
         _ chats: [ChatSummary], busy: Set<String> = [], last: [String: String] = [:], accounts: [String] = ["main"], query: String = ""
     ) -> (rows: [PastChatRow], more: Int) {
-        PastChatList.rows(chats, busy: busy, lastAccounts: last, accounts: PastChatsFixture.choices(accounts), query: query)
+        PastChatList.rows(chats, busy: busy, lastAccounts: last, accounts: PastChatsFixture.choices(accounts), withoutHooks: [], query: query)
     }
 
     private func many(_ count: Int, title: String = "A title") -> [ChatSummary] {
@@ -100,6 +104,40 @@ struct PastChatsTests {
         await fixture.past.refresh()?.value
         #expect(fixture.past.rows(query: "").rows.map(\.sessionID) == ["ended", "linked"])
         #expect(fixture.past.rows(query: "title").rows.map(\.sessionID) == ["ended", "linked"])
+    }
+
+    /// What runs on an account without hooks reports nothing, so a chat that account has may run now, whether the account is
+    /// on or off.
+    @Test func whatMayRunUnseenIsLeftOut() async {
+        fixture.accounts = ["main", "work"]
+        fixture.chats = [
+            PastChatsFixture.chat("mains"), PastChatsFixture.chat("works", owner: "work"),
+            PastChatsFixture.chat("linked", linkedInto: ["work"]), PastChatsFixture.chat("off", linkedInto: ["home"]),
+        ]
+        fixture.withoutHooks = ["work", "home"]
+        await fixture.past.refresh()?.value
+        #expect(fixture.past.rows(query: "").rows.map(\.sessionID) == ["mains"])
+        #expect(fixture.past.rows(query: "").more == 0)
+        // Read again with the chats.
+        fixture.withoutHooks = []
+        await fixture.past.refresh()?.value
+        #expect(fixture.past.rows(query: "").rows.map(\.sessionID) == ["mains", "works", "linked", "off"])
+        // Without main's there is no section, not even for what only `work` has.
+        fixture.withoutHooks = ["main"]
+        await fixture.past.refresh()?.value
+        #expect(fixture.past.rows(query: "").rows.isEmpty)
+    }
+
+    /// Resumed in a terminal, it is blank until its first prompt, and runs all the same.
+    @Test func aChatWithoutAPromptYetRuns() async {
+        let window = ControlRoomFixture()
+        var resumed = ClaudeSession(id: "resumed", cwd: "/p/website", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        resumed.isBlank = true
+        window.lists.claude = [resumed]
+        fixture.chats = ["resumed", "ended"].map { PastChatsFixture.chat($0) }
+        fixture.live = window.makeController().liveClaudeIDs
+        await fixture.past.refresh()?.value
+        #expect(fixture.past.rows(query: "").rows.map(\.sessionID) == ["ended"])
     }
 
     @Test func theAccountItLastRanOnComesFirst() async {

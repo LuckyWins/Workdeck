@@ -570,7 +570,7 @@ final class ChatsController {
 
 extension ChatsController: ChatMoving {}
 
-private extension ChatSummary {
+nonisolated extension ChatSummary {
     /// Whether the account has the chat, its own or linked there.
     func isOn(_ account: String) -> Bool { owner == account || linkedInto.contains(account) }
 }

@@ -30,7 +30,8 @@ struct ControlRoomGridControllerTests {
     /// `screens[name]` (an empty prompt box when not given).
     private func make(
         chats: [String: SessionStatus] = [:], grid: ControlRoomGrid? = nil, open: Bool = true,
-        terminal: FakeChatTerminal? = nil, screens: [String: [String]] = [:]
+        terminal: FakeChatTerminal? = nil, screens: [String: [String]] = [:],
+        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
     ) async -> (ControlRoomGridController, ControlRoomController) {
         let liveness = FakeLiveness()
         fixture.lists.claude = chats.keys.sorted().enumerated().map { index, name in
@@ -48,7 +49,7 @@ struct ControlRoomGridControllerTests {
         let room = fixture.makeController(terminal: terminal, liveness: liveness)
         let counter = forwarded
         let controller = ControlRoomGridController(
-            controlRoom: room, store: ControlRoomGridStore(defaults: defaults), bringForward: { counter.count += 1 }
+            controlRoom: room, store: ControlRoomGridStore(defaults: defaults), bringForward: { counter.count += 1 }, clock: clock
         )
         room.onOpenChange = { controller.windowOpenChanged($0) }
         if open {
@@ -835,6 +836,45 @@ struct ControlRoomGridControllerTests {
         // The chat's terminal is a new one, which has to take the keyboard.
         #expect(controller.keyboardSlot == keyboard && controller.focusRequest == (hadKeyboard ? 1 : nil))
         #expect(toList == 0)
+        room.isOpen = false
+    }
+
+    enum LaterPick: CaseIterable { case live, drop, empty, past, newChat }
+
+    /// The last pick of a pane counts: a past chat whose old process takes its time to leave comes to a free one when its pane
+    /// was given something else by hand meanwhile.
+    @Test(arguments: LaterPick.allCases) func aLaterPickOfItsPaneSendsAPastChatElsewhere(later: LaterPick) async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, nil, "c"], pinned: [0, 3])
+        let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: saved)
+        controller.reserve(.picked(1), for: "n")
+        controller.openPicker(for: 1)
+        switch later {
+        case .live: controller.choose(.chat("c"))
+        case .drop: #expect(controller.drop(["c"], in: 1))
+        case .empty: controller.choose(.leaveEmpty)
+        case .past: controller.reserve(.picked(1), for: "m")
+        case .newChat: controller.reserve(.slot(1), for: "m")
+        }
+        controller.finishPicker()
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.slot(of: "n") == 2 && !controller.isPinned(2))
+        switch later {
+        case .live, .drop: #expect(controller.grid.session(in: 1) == "c")
+        case .empty: #expect(controller.grid.session(in: 1) == nil && controller.isPinned(1))
+        case .past, .newChat:
+            #expect(controller.show(session: "m", isNew: true))
+            #expect(controller.grid.session(in: 1) == "m")
+        }
+        room.isOpen = false
+    }
+
+    /// The later pick's chat came first.
+    @Test func aPastChatPushesOutNoneThatWasPickedAfterIt() async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))
+        controller.reserve(.picked(1), for: "n")
+        controller.reserve(.picked(1), for: "m")
+        #expect(controller.show(session: "m", isNew: true) && controller.show(session: "n", isNew: true))
+        #expect(controller.grid.session(in: 1) == "m" && controller.grid.session(in: 2) == "n")
         room.isOpen = false
     }
 
@@ -2011,6 +2051,93 @@ struct ControlRoomGridControllerTests {
         #expect(controller.showsCloseFailure)
         room.isOpen = false
         #expect(!controller.closeFailed)
+    }
+
+    /// A chat that does not go on: the window says so when that is known, and `controller` has it by then.
+    private func failToContinue(in controller: ControlRoomGridController) async {
+        let continuer = FakeChatContinuer()
+        continuer.results = [.failure(.notStarted)]
+        controller.continuer = continuer
+        controller.continueChat(ChatToContinue(sessionID: "old", account: "main"), in: .free, takesKeyboard: false)
+        #expect(await yields { controller.continueFailure != nil })
+    }
+
+    /// It comes seconds after it was asked for, and the next key was meant for a pane.
+    @Test func aFailureThatComesByItselfIgnoresReturnAtFirst() async {
+        var time = ContinuousClock.now
+        let (controller, room) = await make(chats: ["s1": .working], terminal: FakeChatTerminal(), clock: { time })
+        await failToContinue(in: controller)
+        controller.answerCloseCardByKey(.confirm)
+        #expect(controller.showsCloseFailure, "a Return meant for a pane answered it")
+        time += .milliseconds(500)
+        controller.answerCloseCardByKey(.confirm)
+        #expect(!controller.showsCloseCard && controller.continueFailure == nil)
+        // Esc and OK's click do not wait; and one behind a question takes nothing from its Return.
+        await failToContinue(in: controller)
+        controller.answerCloseCardByKey(.cancel)
+        #expect(!controller.showsCloseCard)
+        await controller.close(0, session: "s1")
+        await failToContinue(in: controller)
+        controller.answerCloseCardByKey(.confirm)
+        #expect(controller.closeConfirmation == nil, "End Chat waited")
+        room.isOpen = false
+    }
+
+    /// A × that is still worked out as a failure shows puts its question in the failure's place, and End Chat puts the failure
+    /// back: a Return meant for the one never answers the other, and the keyboard stays with the card until the end is over.
+    @Test func aQuestionAndAFailureInEachOthersPlace() async throws {
+        var time = ContinuousClock.now
+        let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: FakeChatTerminal(), clock: { time })
+        let working = try #require(controller.grid.slot(of: "s1")), idle = try #require(controller.grid.slot(of: "s2"))
+        controller.keyboardSlot = idle
+        let (listing, ending) = (TestGate(), TestGate())
+        fixture.tmux.refreshGate = { await listing.wait() }
+        let listings = fixture.tmux.refreshes
+        let closing = Task { await controller.close(working, session: "s1") }
+        try #require(await yields { fixture.tmux.refreshes > listings })
+        await failToContinue(in: controller)
+        time += .seconds(1)
+        listing.open()
+        await closing.value
+        try #require(controller.closeConfirmation?.session == "s1")
+        controller.answerCloseCardByKey(.confirm)
+        #expect(controller.closeConfirmation != nil, "OK's Return ended the chat")
+
+        time += .milliseconds(500)
+        fixture.tmux.endGate = { await ending.wait() }
+        controller.answerCloseCardByKey(.confirm)
+        #expect(controller.showsCloseFailure)
+        controller.answerCloseCardByKey(.confirm)
+        #expect(controller.showsCloseFailure, "End Chat's Return answered the failure")
+        time += .milliseconds(500)
+        controller.answerCloseCardByKey(.confirm)
+        #expect(!controller.showsCloseCard)
+        #expect(controller.focusRequest == nil && controller.keyboardSlot == nil, "the keyboard went back while the chat was ending")
+        ending.open()
+        #expect(await yields { controller.focusRequest == idle })
+        #expect(fixture.tmux.endRequests == ["s1"] && controller.grid.session(in: working) == nil)
+        room.isOpen = false
+    }
+
+    /// The first is about a chat that runs on; × does nothing until both are answered.
+    @Test func ofTwoFailuresTheCloseIsAnsweredFirst() async {
+        let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], terminal: FakeChatTerminal())
+        controller.keyboardSlot = 1
+        fixture.tmux.endSucceeds = false
+        await failToContinue(in: controller)
+        await controller.close(0, session: "s1")
+        #expect(fixture.tmux.endRequests.isEmpty && !controller.closeFailed, "× ended a chat behind the failure")
+        controller.dismissCloseFailure()
+        #expect(controller.focusRequest == 1)
+
+        await controller.close(0, session: "s1")
+        await failToContinue(in: controller)
+        #expect(fixture.tmux.endRequests == ["s1"] && controller.closeFailed)
+        controller.dismissCloseFailure()
+        #expect(!controller.closeFailed && controller.continueFailure != nil && controller.showsCloseFailure)
+        controller.dismissCloseFailure()
+        #expect(controller.continueFailure == nil && !controller.showsCloseCard)
+        room.isOpen = false
     }
 
     /// Starts `close(slot, session:)` and returns once its screen read is held at its first capture of `pane`;

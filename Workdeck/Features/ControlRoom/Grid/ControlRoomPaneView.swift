@@ -337,6 +337,12 @@ struct ControlRoomEmptyPane: View {
         isContinuing ? .continuing : hasReadTmux && tmuxChats == 0 ? .startInTmux : .empty
     }
 
+    /// What VoiceOver calls the pane.
+    static func label(slot: Int, isPinned: Bool, content: Content) -> String {
+        let isEmpty = isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty
+        return "Pane \(slot + 1), \(content == .continuing ? ControlRoomText.paneContinuing : isEmpty)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
@@ -383,7 +389,7 @@ struct ControlRoomEmptyPane: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Pane \(slot + 1), \(isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty)")
+        .accessibilityLabel(Self.label(slot: slot, isPinned: isPinned, content: content))
     }
 
     @ViewBuilder
