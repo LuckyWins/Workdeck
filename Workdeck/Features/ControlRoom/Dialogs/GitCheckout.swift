@@ -42,7 +42,7 @@ nonisolated struct GitBranch: Equatable, Sendable, Identifiable, CustomStringCon
     let committedAt: Date
     /// The checkout that has the branch, the main one too.
     let worktree: URL?
-    /// The worktree's folder was removed by hand, or is another repository's: git keeps the branch for it all the same.
+    /// The worktree's folder is gone, or something else is in it: git keeps the branch for it all the same.
     let isWorktreeMissing: Bool
 
     var id: String { name }
@@ -226,7 +226,7 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     func branches(in folder: URL) async -> [GitBranch]? {
         await Self.offThePool {
             guard let place = try? place(of: folder.path) else { return nil }
-            return try? branches("refs/heads", of: place)
+            return try? branches(of: place)
         }
     }
 
@@ -305,30 +305,57 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         return main.root
     }
 
-    /// The branches of `pattern`, newest commit first.
-    private func branches(_ pattern: String, of place: Place) throws(GitError) -> [GitBranch] {
-        let format = "--format=%(refname)%00%(committerdate:unix)%00%(worktreepath)"
-        let call = run(["for-each-ref", "--sort=-committerdate", format, pattern], in: place.root)
+    /// The branches, newest commit first.
+    private func branches(of place: Place) throws(GitError) -> [GitBranch] {
+        let format = "--format=%(refname)%00%(committerdate:unix)"
+        let call = run(["for-each-ref", "--sort=-committerdate", format, "refs/heads"], in: place.root)
         if let error = call.error { throw error }
-        return call.output.split(separator: "\n").compactMap { line in
-            let fields = line.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
-            guard fields.count == 3, let name = Self.branch(ofRef: fields[0]), let date = TimeInterval(fields[1]) else { return nil }
-            let checkout = checkout(named: fields[2], of: place)
+        let branches: [(name: String, date: TimeInterval)] = call.output.split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: "\0").map(String.init)
+            guard fields.count == 2, let name = Self.branch(ofRef: fields[0]), let date = TimeInterval(fields[1]) else { return nil }
+            return (name, date)
+        }
+        let checkouts = try checkouts(in: place.root)
+        let names = Set(branches.map(\.name))
+        return branches.map { name, date in
+            // On a Mac's usual file system `git checkout Main` opens `main`. git compares the two as written, and would say
+            // that no checkout has the branch.
+            let found = checkouts.first { $0.branch == name } ?? checkouts.first { checkout in
+                checkout.branch.map { !names.contains($0) && $0.lowercased() == name.lowercased() } ?? false
+            }
+            let checkout = found.flatMap { checkout(at: $0.path, on: name, of: place) }
             return GitBranch(name: name, committedAt: Date(timeIntervalSince1970: date),
                              worktree: checkout.map { URL(filePath: $0.path) }, isWorktreeMissing: checkout?.isThere == false)
         }
     }
 
-    /// The checkout git names as a branch's by `path`, which is empty for none.
-    private func checkout(named path: String, of place: Place) -> (path: String, isThere: Bool)? {
-        guard !path.isEmpty else { return nil }
+    /// The checkouts git knows, the main one first, each with the branch its HEAD names, as it is written there.
+    private func checkouts(in folder: String) throws(GitError) -> [(path: String, branch: String?)] {
+        let list = run(["worktree", "list", "--porcelain", "-z"], in: folder)
+        if let error = list.error { throw error }
+        var checkouts: [(path: String, branch: String?)] = []
+        for line in list.output.split(separator: "\0") {
+            if line.hasPrefix("worktree ") {
+                checkouts.append((String(line.dropFirst("worktree ".count)), nil))
+            } else if line.hasPrefix("branch "), let last = checkouts.indices.last {
+                checkouts[last].branch = Self.branch(ofRef: String(line.dropFirst("branch ".count)))
+            }
+        }
+        return checkouts
+    }
+
+    /// The checkout git has at `path` for `branch`, and whether it is there.
+    private func checkout(at path: String, on branch: String, of place: Place) -> (path: String, isThere: Bool)? {
         // git's guess at the main checkout, from the shared git folder: wrong for a submodule or a git folder kept
-        // elsewhere, and a bare repository, which has none, gets one too.
+        // elsewhere.
         if path == place.commonFolder || path + "/.git" == place.commonFolder { return mainRoot(of: place).map { ($0, true) } }
-        // An ordinary folder can have its place by now, and a copied project names the original's worktrees.
-        let isThere = FileManager.default.fileExists(atPath: path + "/.git")
-            && (try? self.place(of: path))?.commonFolder == place.commonFolder
-        return (path, isThere)
+        // An ordinary folder or another branch's worktree can have its place by now, and a copied project names the
+        // original's worktrees.
+        guard FileManager.default.fileExists(atPath: path + "/.git") else { return (path, false) }
+        let facts = run(["rev-parse", "--path-format=absolute", "--git-common-dir", "--symbolic-full-name", "HEAD"], in: path)
+            .output.split(separator: "\n")
+        return (path, facts.count == 2 && facts[0] == place.commonFolder
+            && facts[1].lowercased() == "refs/heads/\(branch)".lowercased())
     }
 
     // MARK: - Making a worktree
@@ -369,16 +396,18 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         case let .new(name, _): branch = name
         case let .existing(name):
             // As it is now: the card listed it a while ago.
-            guard let found = try branches("refs/heads/" + name, of: place).first(where: { $0.name == name }) else {
+            guard let found = try branches(of: place).first(where: { $0.name == name }) else {
                 throw Self.goneError(name)
             }
             if let checkout = found.worktree, !found.isWorktreeMissing {
                 // The branch was switched to there meanwhile: the chat was not to work among the project folder's files.
-                guard try self.place(of: checkout.path).gitFolder != place.gitFolder else {
+                guard checkout.path != place.root, (try? self.place(of: checkout.path))?.gitFolder != place.gitFolder else {
                     throw GitError(message: "The branch '\(name)' is open in the project folder.")
                 }
                 return checkout.path
             }
+            // git refuses a second checkout too, but not when the first one's HEAD has the branch in another case.
+            if let path = found.worktree?.path { throw GitError(message: "'\(name)' is already used by worktree at '\(path)'") }
             branch = name
         }
         guard let root = mainRoot(of: place) else {
@@ -412,9 +441,19 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
 
     /// Makes the branch at the last commit of `from`, or of `folder`'s checkout.
     private func create(_ branch: String, from: String?, in folder: String, made: inout Made) throws(GitError) {
+        let names = try branchNames(in: folder)
         // git would take two names that differ in case as two branches and keep them in one file, or read one for the other.
-        if let other = try branchNames(in: folder).first(where: { $0.lowercased() == branch.lowercased() }) {
+        if let other = names.first(where: { $0.lowercased() == branch.lowercased() }) {
             throw GitError(message: "A branch named '\(other)' already exists.")
+        }
+        // git would keep this one in the folder of branches that is there, and know it by that folder's spelling only.
+        for other in names {
+            let folders = zip(branch.split(separator: "/").dropLast(), other.split(separator: "/").dropLast())
+                .prefix { $0.lowercased() == $1.lowercased() }
+            guard folders.allSatisfy({ $0 == $1 }) else {
+                let (typed, there) = (folders.map { $0.0 + "/" }.joined(), folders.map { $0.1 + "/" }.joined())
+                throw GitError(message: "Branch names here start with '\(there)', not '\(typed)'.")
+            }
         }
         // On the same file systems it would be git's own `HEAD`, which git then finds ambiguous everywhere.
         guard branch.lowercased() != "head" else { throw GitError(message: "'\(branch)' is not a valid branch name") }
@@ -479,11 +518,8 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         guard let real = realpath(parent, nil) else { return [] }
         defer { free(real) }
         let prefix = (String(cString: real) + "/").lowercased()
-        let list = run(["worktree", "list", "--porcelain", "-z"], in: root).output
-        return Set(list.split(separator: "\0").compactMap { line in
-            let line = line.lowercased()
-            return line.hasPrefix("worktree " + prefix) ? String(line.dropFirst("worktree ".count + prefix.count)) : nil
-        })
+        let paths = ((try? checkouts(in: root)) ?? []).map { $0.path.lowercased() }
+        return Set(paths.filter { $0.hasPrefix(prefix) }.map { String($0.dropFirst(prefix.count)) })
     }
 
     /// Removes what a failed call made, through git: the worktree, then the branch while it still points where it was
@@ -504,7 +540,9 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
             if branch.canGo, commit("refs/heads/" + branch.name, in: folder) == branch.commit {
                 _ = run(["branch", "--quiet", "-D", "--", branch.name], in: folder)
             }
-            if (try? branchNames(in: folder))?.contains(branch.name) ?? true { left.append("the branch '\(branch.name)'") }
+            // An empty folder of branches that was left behind gives the name its own spelling.
+            let names = (try? branchNames(in: folder))?.map { $0.lowercased() }
+            if names?.contains(branch.name.lowercased()) ?? true { left.append("the branch '\(branch.name)'") }
         }
         for parent in made.parents.reversed() { _ = rmdir(parent) }
         return left.isEmpty ? nil : "Workdeck left \(left.joined(separator: " and ")) in place."

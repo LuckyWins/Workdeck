@@ -85,7 +85,7 @@ struct GitCheckoutTests {
         #expect(found?.worktree?.path == gone.path && found?.isWorktreeMissing == true)
         let result = await repository.checkouts.addWorktree(.existing(branch: "gone"), in: repository.root)
 
-        #expect(result.failure?.message == "fatal: 'gone' is already used by worktree at '\(gone.path)'")
+        #expect(result.failure?.message == "'gone' is already used by worktree at '\(gone.path)'")
         #expect(try repository.branches() == branches && repository.worktrees() == worktrees)
         #expect(try repository.contents(".claude/worktrees") == (isReplaced ? ["gone"] : []))
     }
@@ -102,7 +102,76 @@ struct GitCheckoutTests {
         #expect(found.first { $0.name == "main" }?.worktree == copy)
         #expect(found.first { $0.name == "review" }?.isWorktreeMissing == true)
         let result = await repository.checkouts.addWorktree(.existing(branch: "review"), in: copy)
-        #expect(result.failure?.message == "fatal: 'review' is already used by worktree at '\(theirs.path)'")
+        #expect(result.failure?.message == "'review' is already used by worktree at '\(theirs.path)'")
+    }
+
+    /// On a Mac's usual file system `git checkout Main` opens `main`, and git, which compares the names as written, says
+    /// that no checkout has it.
+    @Test func aBranchOpenInAnotherCaseIsFound() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let checkouts = repository.checkouts
+        try repository.git("checkout", "--quiet", "Main")
+        try #require(try repository.git("symbolic-ref", "HEAD") == "refs/heads/Main")
+
+        let found = await checkouts.branches(in: repository.root)
+        #expect(found?.map(\.name) == ["main"] && found?.first?.worktree == repository.root && found?.first?.isWorktreeMissing == false)
+        let asked = await checkouts.addWorktree(.existing(branch: "main"), in: repository.root)
+        #expect(asked.failure?.message == "The branch 'main' is open in the project folder.")
+        #expect(try repository.worktrees() == [repository.root.path])
+        #expect(!repository.exists(".claude"))
+
+        // Where both are branches, the checkout is the one's it names.
+        let commit = try repository.git("rev-parse", "HEAD")
+        try repository.git("pack-refs", "--all")
+        try repository.git("update-ref", "refs/heads/Main", commit)
+        let both = try #require(await checkouts.branches(in: repository.root))
+        #expect(both.count == 2 && both.first { $0.name == "Main" }?.worktree == repository.root)
+        #expect(both.contains { $0.name == "main" && $0.worktree == nil })
+    }
+
+    /// git does not refuse a second checkout of such a branch, and each would show the other's commits as changes.
+    @Test func aBranchOpenInAnotherCaseGetsNoSecondCheckout() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let made = try await repository.checkouts.addWorktree(.new(branch: "review", from: nil), in: repository.root).get()
+        try repository.git("-C", made.path, "checkout", "--quiet", "Review")
+        #expect(try await repository.checkouts.addWorktree(.existing(branch: "review"), in: repository.root).get() == made)
+
+        // As `git gc` does by itself: git no longer finds the branch by that name, and says the worktree has none.
+        try repository.git("pack-refs", "--all")
+        let result = await repository.checkouts.addWorktree(.existing(branch: "review"), in: repository.root)
+        #expect(result.failure?.message == "'review' is already used by worktree at '\(made.path)'")
+        #expect(try repository.contents(".claude/worktrees") == ["review"])
+    }
+
+    /// git keeps `a` as the checkout of its branch when the folders were swapped by hand, though the other one is in it.
+    @Test func swappedFoldersAreNotAnswered() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let checkouts = repository.checkouts
+        let a = try await checkouts.addWorktree(.new(branch: "a", from: nil), in: repository.root).get()
+        let b = try await checkouts.addWorktree(.new(branch: "b", from: nil), in: repository.root).get()
+        let aside = repository.sandbox.appending(path: "aside")
+        for (from, to) in [(a, aside), (b, a), (aside, b)] { try FileManager.default.moveItem(at: from, to: to) }
+
+        for (name, folder) in [("a", a), ("b", b)] {
+            #expect(await checkouts.branches(in: repository.root)?.first { $0.name == name }?.isWorktreeMissing == true)
+            let result = await checkouts.addWorktree(.existing(branch: name), in: repository.root)
+            #expect(result.failure?.message == "'\(name)' is already used by worktree at '\(folder.path)'")
+        }
+        #expect(try repository.contents(".claude/worktrees") == ["a", "b"])
+    }
+
+    @Test func aNewlineInAPathIsPartOfIt() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let (a, b) = (repository.sandbox.appending(path: "a"), repository.sandbox.appending(path: "a\nb"))
+        try repository.git("worktree", "add", "--quiet", "-b", "a", a.path)
+        try repository.git("worktree", "add", "--quiet", "-b", "b", b.path)
+        #expect(try await repository.checkouts.addWorktree(.existing(branch: "b"), in: repository.root).get() == b)
+        #expect(try await repository.checkouts.addWorktree(.existing(branch: "a"), in: repository.root).get() == a)
+        #expect(!repository.exists(".claude"))
     }
 
     /// Without developer tools `/usr/bin/git` is Apple's stub, which raises the window that offers to install them: it is
@@ -196,6 +265,21 @@ struct GitCheckoutTests {
         #expect(try repository.branches() == before)
         #expect(try repository.worktrees() == [repository.root.path])
         #expect(!repository.exists(".claude"))
+    }
+
+    /// git would keep it as `feature/cli`, in the folder that is there, and know it by no other name.
+    @Test(arguments: [("Feature/cli", "feature/", "Feature/"), ("team/UI/Lists/new", "team/ui/lists/", "team/UI/Lists/")])
+    func aFolderOfBranchesKeepsItsSpelling(name: String, there: String, typed: String) async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        for branch in ["feature/x", "team/ui/lists/old"] { try repository.git("branch", branch) }
+        let before = try repository.branches()
+        let result = await repository.checkouts.addWorktree(.new(branch: name, from: nil), in: repository.root)
+        #expect(result.failure?.message == "Branch names here start with '\(there)', not '\(typed)'.")
+        #expect(try repository.branches() == before)
+        #expect(!repository.exists(".claude"))
+        let right = await repository.checkouts.addWorktree(.new(branch: name.lowercased(), from: nil), in: repository.root)
+        #expect(right.failure == nil)
     }
 
     @Test func anExistingBranchGetsAWorktree() async throws {
@@ -604,6 +688,18 @@ struct GitCheckoutTests {
         #expect(plain.failure?.message == "the hook says no")
         #expect(await repository.checkouts.branches(in: repository.root)?.contains { $0.name == "plain" } == false)
         #expect(try repository.git("config", "branch.plain.x.description") == "another branch's")
+    }
+
+    /// An empty folder of branches can be left behind, and git keeps the new branch in it, under the folder's spelling.
+    @Test func aBranchLeftInAnotherCaseIsNamed() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        _ = try repository.makeFolder(".git/refs/heads/feature")
+        try repository.git("config", "branch.Feature/cli.description", "mine")
+        try repository.hook("echo the hook says no >&2; exit 1")
+        let result = await repository.checkouts.addWorktree(.new(branch: "Feature/cli", from: nil), in: repository.root)
+        #expect(result.failure?.message == "the hook says no\nWorkdeck left the branch 'Feature/cli' in place.")
+        #expect(await repository.checkouts.branches(in: repository.root)?.contains { $0.name == "feature/cli" } == true)
     }
 
     /// Stopped while it makes the branch, git does not say whether it did: a branch that is there now is not deleted.
