@@ -154,7 +154,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         chats: chats,
         starts: chatStarts,
         accounts: { [unowned self] in instances.enabledInstances },
-        accountsWithoutHooks: { [unowned self] in await claudeCode.sessions.accountsWithoutHooks() }
+        accountsWithoutHooks: { [unowned self] in await claudeCode.sessions.accountsWithoutHooks() },
+        processes: SystemClaudeProcesses()
     )
 
     /// The chats that ended, for Control Room's pane picker and an ended chat's feed.

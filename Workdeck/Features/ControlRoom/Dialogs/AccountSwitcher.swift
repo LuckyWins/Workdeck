@@ -220,13 +220,12 @@ final class AccountSwitcher: AccountSwitching {
         }
     }
 
-    /// Whether a chat's process left within `limit`. Counted in checks, so a Mac that sleeps meanwhile does not use the time
-    /// up.
-    static func hasEnded(within limit: Duration, sleep: (Duration) async -> Void, isRunning: () -> Bool) async -> Bool {
+    /// Whether a process left within `limit`. Counted in checks, so a Mac that sleeps meanwhile does not use the time up.
+    static func hasEnded(within limit: Duration, sleep: (Duration) async -> Void, isRunning: () async -> Bool) async -> Bool {
         for _ in 0..<Int(limit / endCheckInterval) {
-            if !isRunning() { return true }
+            if await !isRunning() { return true }
             await sleep(endCheckInterval)
         }
-        return !isRunning()
+        return await !isRunning()
     }
 }

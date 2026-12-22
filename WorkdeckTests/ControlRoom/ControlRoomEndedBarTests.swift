@@ -95,7 +95,7 @@ final class ControlRoomEndedBarTests {
                                  accountsWithoutHooks: { [past] in
                                      await start?.wait()
                                      return await past.readHooks()
-                                 }, sleep: { _ in }, log: { _ in })
+                                 }, processes: FakeClaudeProcesses(), sleep: { _ in }, log: { _ in })
         tmux.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
         realContinuer = real
         grid.continuer = real

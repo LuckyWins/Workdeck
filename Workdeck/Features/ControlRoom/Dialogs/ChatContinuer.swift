@@ -20,6 +20,8 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
     case beingOpened
     /// tmux has a session named for it, with this name, and no chat is known to run there: it may.
     case alreadyInTmux(String)
+    /// A `claude` the store does not know may run it.
+    case unknownProcess
     /// Its folder or its transcript is not as it should be.
     case notPrepared(ChatLaunchError)
     case notStarted
@@ -37,6 +39,8 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case .beingOpened: "This chat is being opened already."
         case let .alreadyInTmux(session):
             "This chat may still run in Workdeck's tmux, so it was not started again. To see it: workdeck attach --session \(session)"
+        case .unknownProcess:
+            "A Claude Code that Workdeck does not know runs in this chat's folder and may be this chat. Quit it there, then try again."
         case let .notPrepared(error): error.message
         case .notStarted: "The chat did not start in Workdeck's tmux."
         case .startUnknown: "Workdeck does not know whether the chat started. Look for it in the list before you continue it again."
@@ -52,6 +56,7 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case .hooksMissing: "hooksMissing"
         case .beingOpened: "beingOpened"
         case .alreadyInTmux: "alreadyInTmux"
+        case .unknownProcess: "unknownProcess"
         case .notPrepared: "notPrepared"
         case .notStarted: "notStarted"
         case .startUnknown: "startUnknown"
@@ -73,6 +78,10 @@ protocol ChatContinuing: AnyObject {
 /// the window. Titles, folders and the command are never logged.
 @MainActor
 final class ChatContinuer: ChatContinuing {
+    /// For a `claude` the store does not know. Another chat's is one for a moment too, as it starts, until its hooks tell of
+    /// it, and as it leaves.
+    static let unknownWait: Duration = .seconds(3)
+
     private let tmux: any WorkdeckTmuxing
     private let controlRoom: ControlRoomController
     private let panes: any PaneReserving
@@ -82,6 +91,7 @@ final class ChatContinuer: ChatContinuing {
     private let accounts: () -> [ClaudeInstance]
     /// Those whose session hooks are not connected, on or off, read now.
     private let accountsWithoutHooks: () async -> Set<String>
+    private let processes: any ClaudeProcessLooking
     private let sleep: (Duration) async -> Void
     private let log: (String) -> Void
 
@@ -93,6 +103,7 @@ final class ChatContinuer: ChatContinuing {
         starts: ChatStartGuard,
         accounts: @escaping () -> [ClaudeInstance],
         accountsWithoutHooks: @escaping () async -> Set<String>,
+        processes: any ClaudeProcessLooking,
         sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         log: @escaping (String) -> Void = { WorkdeckLog.controlRoom.notice("\($0, privacy: .public)") }
     ) {
@@ -103,6 +114,7 @@ final class ChatContinuer: ChatContinuing {
         self.starts = starts
         self.accounts = accounts
         self.accountsWithoutHooks = accountsWithoutHooks
+        self.processes = processes
         self.sleep = sleep
         self.log = log
     }
@@ -151,12 +163,18 @@ final class ChatContinuer: ChatContinuing {
         guard let command = ShellCommand.claude(account, in: URL(filePath: cwd), resuming: id, trueColorInTmux: true) else {
             throw .notPrepared(.unsafeID)
         }
-        // Asked last, on a listing made now: another process may have taken the chat up meanwhile, from a terminal, or run it
-        // in tmux since before Workdeck started. A listing that failed cannot tell. The server is started first, as the chat's
-        // start would do: one whose socket's file is gone reads as none, and comes back with its sessions.
+        // Asked on a listing made now: another process may have taken the chat up meanwhile, from a terminal, or run it in tmux
+        // since before Workdeck started. A listing that failed cannot tell. The server is started first, as the chat's start
+        // would do: one whose socket's file is gone reads as none, and comes back with its sessions.
         guard await tmux.startServer(), await tmux.refresh() else { throw .notStarted }
         guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
         if let session = controlRoom.unknownTmuxSession(ofChat: id) { throw .alreadyInTmux(session) }
+        // Last of all the processes themselves: a `claude` from before its hooks were connected is in no store.
+        guard await AccountSwitcher.hasEnded(within: Self.unknownWait, sleep: sleep, isRunning: {
+            await processes.mayRun(chat: id, in: cwd, besides: controlRoom.claudeProcesses)
+        }) else { throw .unknownProcess }
+        // The one waited for may be this chat, known by now.
+        guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
         let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
         switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: id, in: directory) {

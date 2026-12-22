@@ -1269,6 +1269,9 @@ final class ControlRoomController {
     /// Every Claude Code chat that runs, as far as the store knows; one without a prompt yet too, as a resumed chat is.
     var liveClaudeIDs: Set<String> { Set(claudeSessions().map(\.id)) }
 
+    /// The processes of those chats; one that took such a PID since is none.
+    var claudeProcesses: Set<Int32> { Set(claudeSessions().compactMap { ownProcess(of: $0)?.pid }) }
+
     /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.
     func isRunning(chat sessionID: String) -> Bool {
         guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }

@@ -15,3 +15,16 @@ final class FakeChatContinuer: ChatContinuing {
         return results.isEmpty ? .success(()) : results.removeFirst()
     }
 }
+
+/// `ClaudeProcessLooking` that reads no process: it records what it was asked and answers as told, else that none may run the
+/// chat.
+@MainActor
+final class FakeClaudeProcesses: ClaudeProcessLooking {
+    private(set) var asked: [(id: String, folder: String, known: Set<Int32>)] = []
+    var mayRun: () -> Bool = { false }
+
+    @MainActor func mayRun(chat id: String, in folder: String, besides known: Set<Int32>) async -> Bool {
+        asked.append((id, folder, known))
+        return mayRun()
+    }
+}

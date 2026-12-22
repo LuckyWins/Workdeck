@@ -14,6 +14,7 @@ final class ChatContinuerTests {
     private let fixture = ControlRoomFixture()
     private let liveness = FakeLiveness()
     private let chats = FakeChatMoving()
+    private let processes = FakeClaudeProcesses()
     private let project = makeTemporaryDirectory()
     private let home = URL(filePath: "/Users/test")
     private var accounts: [ClaudeInstance] = []
@@ -70,6 +71,7 @@ final class ChatContinuerTests {
             tmux: starter ?? tmux, controlRoom: room, panes: grid, chats: chats, starts: starts,
             accounts: { [unowned self] in accounts },
             accountsWithoutHooks: { [unowned self] in await readHooks() },
+            processes: processes,
             sleep: { [weak self] in
                 guard let self, $0 == AccountSwitcher.endCheckInterval else { return }
                 looks += 1
@@ -282,6 +284,55 @@ final class ChatContinuerTests {
             chats.onStep = { if $0 == "link" { takeUp() } }
         }
         #expect(await refusal(of: continuer) == .beingOpened)
+        #expect(tmux.runs.isEmpty && processes.asked.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// One that runs since before its hooks were connected is in no store. Asked last: tmux was listed, and nothing started.
+    @Test func aClaudeNobodyKnowsStartsNothing() async {
+        let continuer = await open()
+        var blank = session("b", pid: 402)
+        blank.isBlank = true
+        let reused = session("r", pid: 403)
+        liveness.startTimes[403] = fixture.now.addingTimeInterval(3600)
+        fixture.lists.claude += [session("k", pid: 401), blank, reused]
+        let listings = tmux.refreshes
+        processes.mayRun = { [unowned self] in
+            #expect(tmux.refreshes == listings + 1 && tmux.runs.isEmpty)
+            return true
+        }
+        let failure = await refusal(of: continuer)
+        #expect(failure == .unknownProcess)
+        #expect(failure?.message == """
+            A Claude Code that Workdeck does not know runs in this chat's folder and may be this chat. \
+            Quit it there, then try again.
+            """)
+        #expect(processes.asked.first?.id == id && processes.asked.first?.folder == project.path)
+        #expect(processes.asked.first?.known == [401, 402], "the store's, and none that took a PID since")
+        #expect(looks == 30, "3 s")
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        #expect(log == ["continuing a chat on work stopped: unknownProcess"])
+        room.isOpen = false
+    }
+
+    /// The last chat continued in the folder has not reported yet, or one there just ended.
+    @Test func aClaudeThatComesOrGoesIsWaitedFor() async {
+        let continuer = await open()
+        processes.mayRun = { [unowned self] in
+            #expect(tmux.runs.isEmpty)
+            return looks < 2
+        }
+        #expect(await refusal(of: continuer) == nil)
+        #expect(looks == 2 && tmux.runs.count == 1)
+        room.isOpen = false
+    }
+
+    /// It was this chat, resumed in a terminal, and is known by now.
+    @Test func aClaudeThatReportsAsTheChatStartsNothing() async {
+        let continuer = await open()
+        processes.mayRun = { [unowned self] in looks == 0 }
+        whileItLeaves = { [unowned self] in reports() }
+        #expect(await refusal(of: continuer) == .beingOpened)
         #expect(tmux.runs.isEmpty && isGivenBack())
         room.isOpen = false
     }
@@ -297,7 +348,7 @@ final class ChatContinuerTests {
             This chat may still run in Workdeck's tmux, so it was not started again. \
             To see it: workdeck attach --session \(name)
             """)
-        #expect(tmux.runs.isEmpty && isGivenBack())
+        #expect(tmux.runs.isEmpty && processes.asked.isEmpty && isGivenBack())
         #expect(log == ["continuing a chat on work stopped: alreadyInTmux"])
         room.isOpen = false
     }

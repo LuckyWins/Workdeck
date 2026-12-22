@@ -77,6 +77,13 @@ One service, `ChatContinuer`, for all three ways, in this order:
    and the card says how to see it: "This chat may still run in Workdeck's tmux, so it was not started again. To see it:
    workdeck attach --session <name>". A chat that has just ended is waited for, up to 10 s, until its old process has
    left: it still writes the last of its transcript *(my calls)*.
+   Last before the start, whatever made a chat unknown (one that ran before its session hooks were connected says nothing
+   until its next prompt), Workdeck looks for a `claude` of this user's that none of its known chats runs in. One that
+   works in the chat's folder, or was started with the chat's ID, starts nothing: "A Claude Code that Workdeck does not
+   know runs in this chat's folder and may be this chat. Quit it there, then try again." What cannot be read of one is a
+   doubt too. It gets 3 s to leave or to report, as another chat just started or ended there does. Claude Code's own
+   searches, and the service and terminal hosts of its background chats, are no chats. A process's arguments can hold a
+   prompt: they are compared where they are read and never kept or logged.
 5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
    reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
    move to another account, which has it today.
