@@ -165,8 +165,8 @@ struct ControlRoomWindow: View {
         }
         // The transform is made again with the body, which reads the panel's state: a change of the width or of the
         // panel re-evaluates it.
-        .onGeometryChange(for: Bool.self) { [hidden = grid.isChatPanelHidden] in
-            $0.size.width < Self.railBelow(chatPanelHidden: hidden)
+        .onGeometryChange(for: Bool.self) { [railBelow = Self.railBelow(chatPanelHidden: grid.isChatPanelHidden)] in
+            $0.size.width < railBelow
         } action: { isNarrow in
             state.widthChanged(isNarrow: isNarrow)
         }

@@ -422,7 +422,7 @@ struct ControlRoomQuickAnswerViewTests {
         #expect(height(.readOnly(isPermission: true)) > height(nil) + 10)
         #expect(height(.terminal) > height(nil) + 10)
         #expect(height(.reading) == height(nil))
-        #expect(height(.none) == height(nil))
+        #expect(height(QuickAnswerOffer.none) == height(nil))
         let menu = PermissionMenu(yes: 1, alwaysRule: "npm run build *", always: 2, no: 3)
         #expect(height(.permission(menu)) > height(nil) + 10)
     }

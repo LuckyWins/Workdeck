@@ -526,7 +526,8 @@ struct ControlRoomNewChatCardTests {
             ]
             let none = NSRange(location: NSNotFound, length: 0)
             for (name, field, text) in fields {
-                window.makeFirstResponder(try #require(field()))
+                let view: NSView = try #require(field())
+                window.makeFirstResponder(view)
                 let editor = try #require(window.firstResponder as? NSTextView)
                 editor.selectAll(nil)
                 Self.type("a", in: window)
@@ -1319,7 +1320,8 @@ struct ControlRoomNewChatCardTests {
     }
 
     static func lines(inTheCardOf window: NSWindow) throws -> [Line] {
-        try lines(in: window, area: try #require(Views.shownCardFrame(in: window)))
+        let card: CGRect = try #require(Views.shownCardFrame(in: window))
+        return try lines(in: window, area: card)
     }
 
     /// The lines of the card whole and in pieces, some more than once: the recognizer passes over a line in one cut of a

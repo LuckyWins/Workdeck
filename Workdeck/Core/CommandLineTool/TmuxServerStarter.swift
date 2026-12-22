@@ -121,7 +121,7 @@ nonisolated enum ResponsibilityDisclaim {
     typealias Function = @convention(c) (UnsafeMutablePointer<posix_spawnattr_t?>, Int32) -> Int32
 
     /// Looked up once (RTLD_DEFAULT is -2); `nil`, logged once, on a macOS without it.
-    nonisolated(unsafe) static let function: Function? = {
+    static let function: Function? = {
         guard let symbol = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "responsibility_spawnattrs_setdisclaim") else {
             WorkdeckLog.cli.error("responsibility_spawnattrs_setdisclaim is missing: programs start without disclaiming")
             return nil
