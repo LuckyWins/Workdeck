@@ -1,24 +1,27 @@
 import AppKit
 import SwiftUI
 
-/// A line of the pane picker that ↑↓ walk and Return acts on: a chat (by its tmux session's name), "New chat here…", or
-/// "Leave pane N empty".
+/// A line of the pane picker that ↑↓ walk and Return acts on: a chat (by its tmux session's name), one that ended (by its
+/// `PastChatRow`'s ID), "New chat here…", or "Leave pane N empty".
 nonisolated enum ControlRoomPickerItem: Hashable, Sendable {
     case chat(String)
+    case past(String)
     case newChat
     case leaveEmpty
 }
 
-/// The picker's lines in order, the captions left out, and the one it starts on (spec §7): the first chat. With no chat
-/// listed nothing is picked, so Return alone never starts a chat nor empties a pane.
+/// The picker's lines in order, the captions left out, and the one it starts on (spec §7): the first chat that runs, or the
+/// first match of any while something is typed. With none nothing is picked, so Return alone never starts or continues a
+/// chat, nor empties a pane.
 nonisolated struct ControlRoomPickerList: Equatable, Sendable {
     let items: [ControlRoomPickerItem]
     let initial: ControlRoomPickerItem?
 
-    init(sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])]) {
-        let chats = sections.flatMap { $0.1.map { ControlRoomPickerItem.chat($0.id) } }
+    init(sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])], past: [PastChatRow] = [], isSearching: Bool = false) {
+        let running = Dictionary(uniqueKeysWithValues: sections).mapValues { $0.map { ControlRoomPickerItem.chat($0.id) } }
+        let chats = ControlRoomPickerSection.allCases.flatMap { $0 == .past ? past.map { .past($0.id) } : running[$0] ?? [] }
         items = chats + [.newChat, .leaveEmpty]
-        initial = chats.first
+        initial = isSearching ? chats.first : sections.first?.1.first.map { .chat($0.id) }
     }
 
     /// The line ↑↓ picked while it is listed, else the one the picker starts on.
@@ -81,6 +84,8 @@ nonisolated enum ControlRoomPickerMetrics {
     static let spacing: CGFloat = 3
     static let rowRadius: CGFloat = 8
     static let tileSize: CGFloat = 18
+    /// From a row's edge to its repository's name.
+    static let nameLeading: CGFloat = 34
 
     /// `#2A2B31`; a light popover's near white.
     static let background = NSColor(name: nil) { appearance in
@@ -139,9 +144,10 @@ nonisolated enum ControlRoomPickerMetrics {
 
 /// The pane picker (spec §7, 0G): "Show in pane N" with the chat the pane shows now, "Find a chat", the chats in
 /// Workdeck's tmux in their sections (each with its repository's tile, "repository › title", its state, and its pane's
-/// number when on screen), then "New chat here…" and "Leave pane N empty" and its keys. The field has the keyboard while
-/// it shows: ↑↓ move over the chats and the two buttons, Return or a click places, Esc closes; the window's shortcuts
-/// still come first. Titles are shown, never kept.
+/// number when on screen), among them the chats that ended (past chats spec §3, 0L; the account and the age for the state),
+/// then "New chat here…" and "Leave pane N empty" and its keys. The field has the keyboard while it shows: ↑↓ move over the
+/// chats and the two buttons, Return or a click places or continues, Esc closes; the window's shortcuts still come first.
+/// Titles are shown, never kept.
 struct ControlRoomPanePickerView: View {
     let grid: ControlRoomGridController
     let controlRoom: ControlRoomController
@@ -156,10 +162,11 @@ struct ControlRoomPanePickerView: View {
     /// Turned to give the field the keyboard again (a click in the picker away from it).
     @State private var focusTurn = 0
 
-    /// "now: repository › title" for the session `session` shows: "new chat" while it has no title; `nil` for an
-    /// empty pane or a session that runs no chat.
+    /// "now: repository › title" for the session `session` shows: "new chat" while it has no title; "now: empty" for an
+    /// empty pane, `nil` for a session that runs no chat.
     static func nowLine(session: String?, chats: [String: ControlRoomTmuxChat]) -> String? {
-        guard let session, let chat = chats[session] else { return nil }
+        guard let session else { return ControlRoomText.pickerNowEmpty }
+        guard let chat = chats[session] else { return nil }
         let title = chat.isBlank ? nil : chat.title.map(ControlRoomText.oneLine).flatMap { $0.isEmpty ? nil : $0 }
         return ControlRoomText.pickerNow(project: chat.chat.project, title: title ?? ControlRoomText.pickerNewChat)
     }
@@ -188,16 +195,38 @@ struct ControlRoomPanePickerView: View {
     static func list(
         grid: ControlRoomGridController, controlRoom: ControlRoomController, slot: Int, query: String, now: Date
     ) -> ControlRoomPickerList {
-        ControlRoomPickerList(sections: sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now))
+        ControlRoomPickerList(
+            sections: sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now),
+            past: grid.pastChats?.rows(query: query).rows ?? [], isSearching: isSearching(query)
+        )
     }
 
-    private func sections(now: Date) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
-        Self.sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now)
+    private static func isSearching(_ query: String) -> Bool {
+        !query.allSatisfy(\.isWhitespace)
+    }
+
+    /// The past chats' section: its rows, and the line under them that says how many more there are, or that they are being
+    /// read. `nil` while it has neither.
+    private struct Past {
+        let rows: [PastChatRow]
+        let note: String?
+        let namesAccounts: Bool
+
+        init?(_ chats: PastChats?, query: String) {
+            guard let chats else { return nil }
+            let (rows, more) = chats.rows(query: query)
+            self.rows = rows
+            note = chats.isReading ? ControlRoomText.pastChatsReading : ControlRoomText.pastChatsMore(more, isSearching: isSearching(query))
+            namesAccounts = chats.namesAccounts
+            if rows.isEmpty, note == nil { return nil }
+        }
     }
 
     private func content(now: Date) -> some View {
-        let sections = sections(now: now)
-        let selected = ControlRoomPickerList(sections: sections).resolve(picked)
+        let sections = Self.sections(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: now)
+        let past = Past(grid.pastChats, query: query)
+        let isSearching = Self.isSearching(query)
+        let selected = ControlRoomPickerList(sections: sections, past: past?.rows ?? [], isSearching: isSearching).resolve(picked)
         let number = slot + 1
         return VStack(alignment: .leading, spacing: ControlRoomPickerMetrics.spacing) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -218,7 +247,7 @@ struct ControlRoomPanePickerView: View {
             .padding(.bottom, 6)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
-            ControlRoomPickerSearchField(text: $query, focusTurn: focusTurn, onKey: handle) { keyboard in
+            ControlRoomPickerSearchField(text: Binding(get: { query }, set: search), focusTurn: focusTurn, onKey: handle) { keyboard in
                 grid.pickerKeyboard = keyboard
             }
             .padding(.vertical, 7)
@@ -227,22 +256,30 @@ struct ControlRoomPanePickerView: View {
             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Color(nsColor: ControlRoomPickerMetrics.fieldBorder), lineWidth: 1))
             .padding(.horizontal, 2)
             .padding(.bottom, 4)
-            if !sections.isEmpty {
+            if !sections.isEmpty || past != nil {
                 ScrollViewReader { proxy in
+                    let showSelected = {
+                        if let selected {
+                            proxy.scrollTo(selected)
+                        }
+                    }
                     // The rows as they are while they fit; scrolling under the field once they do not.
                     ViewThatFits(in: .vertical) {
-                        rows(sections, selected: selected, now: now)
+                        rows(sections, past: past, selected: selected, now: now)
                         ScrollView {
-                            rows(sections, selected: selected, now: now)
+                            rows(sections, past: past, selected: selected, now: now)
                         }
                         .scrollIndicators(.automatic)
                     }
-                    .onChange(of: selected) { _, line in
-                        if let line {
-                            proxy.scrollTo(line)
-                        }
-                    }
+                    .onChange(of: selected, showSelected)
+                    // They come above the chats on screen, one of which may be the line picked.
+                    .onChange(of: past?.rows.count, showSelected)
                 }
+            } else if isSearching {
+                Text(verbatim: ControlRoomText.pickerNoMatch)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(.secondary)
+                    .padding(8)
             }
             Rectangle()
                 .fill(Color(nsColor: ControlRoomPickerMetrics.divider))
@@ -277,7 +314,6 @@ struct ControlRoomPanePickerView: View {
         // A click in the picker away from its lines gives the field the keyboard back, and reaches nothing under it.
         .contentShape(Rectangle())
         .onTapGesture { focusTurn += 1 }
-        .onChange(of: query) { picked = nil }
         .onChange(of: slot) {
             query = ""
             picked = nil
@@ -286,27 +322,60 @@ struct ControlRoomPanePickerView: View {
         .accessibilityLabel(ControlRoomText.pickerTitle(number: number))
     }
 
-    private func rows(_ sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])], selected: ControlRoomPickerItem?, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: ControlRoomPickerMetrics.spacing) {
-            ForEach(Array(sections.enumerated()), id: \.element.0) { index, entry in
-                let (section, rows) = entry
+    private func rows(
+        _ sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])], past: Past?, selected: ControlRoomPickerItem?, now: Date
+    ) -> some View {
+        let running = Dictionary(uniqueKeysWithValues: sections)
+        let shown = ControlRoomPickerSection.allCases.filter { $0 == .past ? past != nil : running[$0] != nil }
+        return VStack(alignment: .leading, spacing: ControlRoomPickerMetrics.spacing) {
+            ForEach(shown, id: \.self) { section in
                 Text(verbatim: section.title)
                     .font(.system(size: 11, weight: .semibold))
                     .tracking(0.66)
                     .foregroundStyle(section == .waitingOffScreen ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
                     .lineLimit(1)
-                    .padding(.top, index == 0 ? 6 : 8)
+                    .padding(.top, section == shown.first ? 6 : 8)
                     .padding(.horizontal, 8)
                     .padding(.bottom, 2)
                     .accessibilityAddTraits(.isHeader)
-                ForEach(rows) { row in
+                ForEach(running[section] ?? []) { row in
                     ControlRoomPickerRowView(row: row, isSelected: selected == .chat(row.id), now: now) {
                         grid.choose(.chat(row.id))
                     }
                     .id(ControlRoomPickerItem.chat(row.id))
                 }
+                if section == .past, let past {
+                    self.past(past, selected: selected, now: now)
+                }
             }
         }
+    }
+
+    /// The chats that ended (0L), drawn as the others.
+    @ViewBuilder private func past(_ past: Past, selected: ControlRoomPickerItem?, now: Date) -> some View {
+        ForEach(past.rows) { row in
+            ControlRoomPickerLine(
+                project: row.project, title: row.title,
+                note: ControlRoomText.pastChatNote(row, namesAccount: past.namesAccounts, now: now),
+                isOrange: past.namesAccounts && row.isAtLimit, slot: nil, isSelected: selected == .past(row.id)
+            ) {
+                grid.choose(.past(row.id))
+            }
+            .id(ControlRoomPickerItem.past(row.id))
+        }
+        if let note = past.note {
+            Text(verbatim: note)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .padding(EdgeInsets(top: 3, leading: ControlRoomPickerMetrics.nameLeading, bottom: 2, trailing: 8))
+        }
+    }
+
+    /// Typing picks the first match, which stays picked when the past chats, once they are read, come above it.
+    private func search(_ text: String) {
+        query = text
+        picked = Self.list(grid: grid, controlRoom: controlRoom, slot: slot, query: text, now: controlRoom.now()).initial
     }
 
     /// A key in the field, against the picker as it is now: two keys may come before it is drawn again.
@@ -341,34 +410,51 @@ struct ControlRoomPickerRowView: View {
     static let onScreenOpacity: CGFloat = 0.6
 
     var body: some View {
-        let state = row.state.text(now: now)
+        ControlRoomPickerLine(
+            project: row.project, title: row.title, note: row.state.text(now: now), isOrange: row.state.isOrange,
+            slot: row.slot, isSelected: isSelected, onPick: onPick
+        )
+    }
+}
+
+/// How the picker draws a chat, running or not.
+private struct ControlRoomPickerLine: View {
+    let project: String
+    let title: String
+    let note: String
+    let isOrange: Bool
+    let slot: Int?
+    let isSelected: Bool
+    let onPick: () -> Void
+
+    var body: some View {
         Button(action: onPick) {
-            label(state: state)
+            label
         }
         .buttonStyle(.plain)
         .focusable(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([row.project, row.title, state] + (row.slot.map { ["Pane \($0 + 1)"] } ?? [])).joined(separator: ", "))
+        .accessibilityLabel(([project, title, note] + (slot.map { ["Pane \($0 + 1)"] } ?? [])).joined(separator: ", "))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 
-    private func label(state: String) -> some View {
+    private var label: some View {
         HStack(spacing: 8) {
-            ControlRoomTile(kind: .repository(row.project), size: ControlRoomPickerMetrics.tileSize)
-            Text("\(Text(verbatim: row.project).fontWeight(.bold)) \(Text(verbatim: "› \(ControlRoomText.oneLine(row.title))").foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title)))")
+            ControlRoomTile(kind: .repository(project), size: ControlRoomPickerMetrics.tileSize)
+            Text("\(Text(verbatim: project).fontWeight(.bold)) \(Text(verbatim: "› \(ControlRoomText.oneLine(title))").foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title)))")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(verbatim: state)
+            Text(verbatim: note)
                 .font(.system(size: 11))
-                .foregroundStyle(row.state.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
+                .foregroundStyle(isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
                 .lineLimit(1)
                 .fixedSize()
-            ControlRoomSlotRoom(slot: row.slot, color: RepositoryColor.color(for: row.project))
+            ControlRoomSlotRoom(slot: slot, color: RepositoryColor.color(for: project))
         }
-        .opacity(row.slot != nil ? Self.onScreenOpacity : 1)
+        .opacity(slot != nil ? ControlRoomPickerRowView.onScreenOpacity : 1)
         .padding(.vertical, 6)
         .padding(.horizontal, 8)
         .background {

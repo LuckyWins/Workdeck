@@ -156,6 +156,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accounts: { [unowned self] in instances.enabledInstances }
     )
 
+    /// The chats that ended, for Control Room's pane picker.
+    private lazy var pastChats: PastChats = {
+        let (chats, sessions, controlRoom, starts) = (chats, claudeCode.sessions, controlRoom, chatStarts)
+        return PastChats(
+            scan: { await chats.scan() },
+            liveIDs: { Set((sessions.store.sessions + sessions.store.blankSessions).map(\.id)) },
+            startingIDs: { starts.startingIDs },
+            lastAccounts: {
+                let ended = controlRoom.ended.filter { $0.chat.agent == .claudeCode }
+                return Dictionary(ended.map { ($0.id, $0.chat.account ?? ClaudeInstance.mainName) }) { newer, _ in newer }
+            },
+            accounts: { [unowned self] in AccountChoice.all(accounts: accountUsages, now: Date()) },
+            isTmuxAvailable: { controlRoom.tmuxIsAvailable },
+            hasHooks: { sessions.isHooksConnected }
+        )
+    }()
+
     /// The accounts that are on, with their limits as last known.
     private var accountUsages: [AccountUsage] {
         instances.enabledInstances.map {
@@ -456,6 +473,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await instances.refreshAccounts() }
             return newChatSources
         }
+        controlRoomGrid.pastChats = pastChats
+        controlRoomGrid.continuer = chatContinuer
         controlRoomGrid.accountsOn = { [unowned self] in instances.enabledInstances.map(\.name) }
         controlRoomGrid.limitSwitchSources = { [unowned self] in
             Task { await instances.refreshAccounts() }

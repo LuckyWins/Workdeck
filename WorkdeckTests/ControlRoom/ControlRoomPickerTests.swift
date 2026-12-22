@@ -53,6 +53,33 @@ struct ControlRoomPickerTests {
         #expect(sections([]).isEmpty)
     }
 
+    private func pastRow(_ id: String) -> PastChatRow {
+        PastChatRow(id: id, sessionID: id, project: "website", title: "A title", account: "main", isAtLimit: false, lastChange: now)
+    }
+
+    /// Continuing a chat is never what Return does by itself: it is picked with ↑↓ or by typing.
+    @Test func returnAloneNeverContinues() {
+        #expect(ControlRoomPickerSection.past.title == "PAST CHATS · CONTINUE HERE")
+        var grid = ControlRoomGrid()
+        grid.place("on", in: 0)
+        let onScreen = ControlRoomPickerList(sections: sections([chat("on")], grid: grid), past: [pastRow("p1"), pastRow("p2")])
+        #expect(onScreen.items == [.past("p1"), .past("p2"), .chat("on"), .newChat, .leaveEmpty])
+        #expect(onScreen.initial == .chat("on"))
+        let alone = ControlRoomPickerList(sections: [], past: [pastRow("p1")])
+        #expect(alone.initial == nil && alone.step(from: nil, by: 1) == .past("p1"))
+    }
+
+    @Test func typingPicksTheFirstMatch() {
+        var grid = ControlRoomGrid()
+        grid.place("on", in: 0)
+        let below = ControlRoomPickerList(sections: sections([chat("on")], grid: grid), past: [pastRow("p1")], isSearching: true)
+        #expect(below.initial == .past("p1"))
+        let above = ControlRoomPickerList(sections: sections([chat("on"), chat("off")], grid: grid), past: [pastRow("p1")], isSearching: true)
+        #expect(above.items == [.chat("off"), .past("p1"), .chat("on"), .newChat, .leaveEmpty])
+        #expect(above.initial == .chat("off"))
+        #expect(ControlRoomPickerList(sections: [], isSearching: true).initial == nil)
+    }
+
     @Test func aWaitingChatOnScreenStaysOnScreen() {
         var grid = ControlRoomGrid()
         grid.place("w", in: 1)

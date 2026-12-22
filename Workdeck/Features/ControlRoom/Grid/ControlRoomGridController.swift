@@ -67,6 +67,10 @@ final class ControlRoomGridController {
     /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK, once no
     /// dialog is open.
     private(set) var closeFailed = false
+    /// Why a chat that ended did not go on (past chats spec §3): the same card says so until its OK, after a `closeFailed`.
+    private(set) var continueFailure: ChatContinueError?
+    /// The chats being continued (`continueChat`), by session ID, each with the pane it is to come to, if one takes it.
+    private var continuing: [String: Int?] = [:]
     /// The pane that had the keyboard when a card came up (close dialog spec): the card holds the keyboard while
     /// it shows, as the picker's field does, and this pane gets it back when the card goes, after End Chat once the end
     /// is over, unless the close emptied it. Protected meanwhile.
@@ -101,6 +105,9 @@ final class ControlRoomGridController {
     /// Chats that came to the pane kept for them while the window was closed, by tmux session, until the first tmux read
     /// of the next opening: an automatic pane is not stored, and their agents may not have reported yet.
     @ObservationIgnored private var arrivals: [String: Int] = [:]
+    /// The chats that ended, for the picker, and what continues them; set by the app.
+    @ObservationIgnored var pastChats: PastChats?
+    @ObservationIgnored var continuer: (any ChatContinuing)?
     /// What the New chat card reads and starts with; set by the app.
     @ObservationIgnored var newChatSources: (() -> NewChatSources)?
     /// What the limit card of a chat reads and moves it with, by the chat's session ID; set by the app.
@@ -177,6 +184,7 @@ final class ControlRoomGridController {
             // keyboard.
             closeConfirmation = nil
             closeFailed = false
+            continueFailure = nil
             dialogs.discard()
             keyboardBeforeCard = nil
             let held = cardKeyboard
@@ -200,6 +208,7 @@ final class ControlRoomGridController {
                 focusRequest = nil
                 zoomedSlot = nil
                 closePicker()
+                pastChats?.forget()
             }
         }
         if isOpen { greet() }
@@ -231,6 +240,7 @@ final class ControlRoomGridController {
                 keyboardBeforePicker = keyboardSlot
                 keyboardSlot = nil
                 pickerOpenings += 1
+                pastChats?.refresh()
             }
             pickerSlot = slot
         }
@@ -276,10 +286,10 @@ final class ControlRoomGridController {
         }
     }
 
-    /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places), or
-    /// "Leave pane N empty" empties it; either pins the pane (part 2b spec §3). "New chat here…" opens the New chat card
-    /// for the pane. A chat that left Workdeck's tmux meanwhile is not placed. A chat the pick pushed out of the pane may
-    /// go into a free automatic one.
+    /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places, one that
+    /// ended is continued there), or "Leave pane N empty" empties it; each pins the pane (part 2b spec §3), a chat that ended
+    /// once it comes. "New chat here…" opens the New chat card for the pane. A chat that left Workdeck's tmux meanwhile is not
+    /// placed. A chat the pick pushed out of the pane may go into a free automatic one.
     func choose(_ item: ControlRoomPickerItem) {
         step {
             guard let slot = pickerSlot else { return }
@@ -287,6 +297,11 @@ final class ControlRoomGridController {
             case let .chat(name):
                 if accepts([name], in: slot) {
                     put(name, in: slot)
+                }
+            case let .past(id):
+                // The picker gives the pane its keyboard back, and it stays there.
+                if let chat = pastChats?.chat(ofRow: id) {
+                    continueChat(chat, in: .picked(slot), takesKeyboard: false)
                 }
             case .newChat:
                 // The card closes the picker as it opens, and has the keyboard then.
@@ -499,9 +514,8 @@ final class ControlRoomGridController {
     /// is being closed or a close card shows or waits: a question is never swapped for another under the user, nor raised
     /// over a failure the window shows. A question that comes while a dialog is open waits for it (`showsCloseCard`).
     func close(_ slot: Int, session shown: String) async {
-        guard closeConfirmation == nil, !closeFailed, !closing.contains(slot), shownSession(in: slot) == shown else {
-            return
-        }
+        guard closeConfirmation == nil, !closeFailed, continueFailure == nil, !closing.contains(slot),
+              shownSession(in: slot) == shown else { return }
         let session = shown
         if isEnded(session) {
             emptyClosedPane(slot)
@@ -583,17 +597,21 @@ final class ControlRoomGridController {
         showsCloseCard && closeConfirmation == nil
     }
 
-    /// The failure's OK.
+    /// The failure's OK: a second one shows after it.
     func dismissCloseFailure() {
-        guard closeFailed else { return }
+        guard closeFailed || continueFailure != nil else { return }
         changingCard {
-            closeFailed = false
+            if closeFailed {
+                closeFailed = false
+            } else {
+                continueFailure = nil
+            }
         }
     }
 
     /// The close card shows: the question, or a failure. Either waits while a dialog is open, and shows after it.
     var showsCloseCard: Bool {
-        dialogs.open == nil && (closeConfirmation != nil || closeFailed)
+        dialogs.open == nil && (closeConfirmation != nil || closeFailed || continueFailure != nil)
     }
 
     /// A card shows, a dialog or the close card. It holds the keyboard meanwhile, the window's keys are its own, and no
@@ -611,7 +629,7 @@ final class ControlRoomGridController {
             case .confirm: beginConfirmedClose()
             case .cancel: cancelClose()
             }
-        } else if closeFailed {
+        } else {
             dismissCloseFailure()
         }
     }
@@ -1058,6 +1076,36 @@ final class ControlRoomGridController {
 
     private var reservedSlots: Set<Int> {
         Set(reservations.values.compactMap(\.slot))
+    }
+
+    // MARK: Continuing a chat that ended (past chats spec §3)
+
+    /// Continues the chat in Workdeck's tmux, in the pane `target` means; the window's card says why when it does not go on.
+    /// One that runs by now is opened instead.
+    func continueChat(_ chat: ChatToContinue, in target: PaneTarget, takesKeyboard: Bool) {
+        let id = chat.sessionID
+        guard !controlRoom.isRunning(chat: id) else { return controlRoom.open(id) }
+        guard let continuer, !isContinuing(id) else { return }
+        continuing.updateValue(pane(for: target), forKey: id)
+        let opening = openings
+        // Begun at once: its pane is kept before the step this is part of ends with a fill.
+        Task.immediate {
+            let result = await continuer.continueChat(chat, in: target, takesKeyboard: takesKeyboard)
+            continuing.removeValue(forKey: id)
+            // The window it was asked for in is closed: its failure goes with it.
+            guard case let .failure(error) = result, openings == opening else { return }
+            changingCard { continueFailure = error }
+        }
+    }
+
+    /// Whether `continueChat` is at work on the chat: it is neither in its pane yet, nor known not to come.
+    func isContinuing(_ sessionID: String) -> Bool {
+        continuing.keys.contains(sessionID)
+    }
+
+    /// Whether a chat that is being continued is to come to the pane.
+    func isContinuing(in slot: Int) -> Bool {
+        continuing.values.contains(slot)
     }
 
     // MARK: Continuing a chat on another account (dialogs spec §5)

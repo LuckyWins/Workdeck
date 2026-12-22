@@ -7,12 +7,27 @@ nonisolated enum ControlRoomText {
     /// The pane picker's section titles and the title of a chat that has none yet (part 2 spec §7).
     static let pickerWaitingOffScreen = "WAITING FOR YOU, NOT ON SCREEN"
     static let pickerOffScreen = "NOT ON SCREEN"
+    static let pickerPast = "PAST CHATS · CONTINUE HERE"
     static let pickerOnScreen = "ON SCREEN · SWAPS PLACES"
     static let pickerNewChat = "new chat"
     /// The pane picker's search field (0G); it matches the repository and the title.
     static let pickerFind = "Find a chat"
+    static let pickerNoMatch = "No chat matches"
     /// At the picker's foot, trailing: its keys.
     static let pickerKeys = "↑↓ ⏎ · esc"
+    /// The picker's past chats (past chats spec §3): one without a title, and the line under them.
+    static let pastChatUntitled = "Untitled chat"
+    static let pastChatsReading = "Reading past chats…"
+    static func pastChatsMore(_ count: Int, isSearching: Bool) -> String? {
+        if count == 0 { return nil }
+        if isSearching { return "More match: keep typing" }
+        return count == 1 ? "1 older one: type to find it" : "\(count) older ones: type to find one"
+    }
+    /// At the end of a past chat's row: "work · 40 min", "work · limit", or only its age.
+    static func pastChatNote(_ row: PastChatRow, namesAccount: Bool, now: Date, calendar: Calendar = .current) -> String {
+        let age = Self.age(row.lastChange, now: now, calendar: calendar)
+        return namesAccount ? "\(row.account) · \(row.isAtLimit ? limitMark : age)" : age
+    }
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"
@@ -39,6 +54,8 @@ nonisolated enum ControlRoomText {
     static let terminals = "Terminals"
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
+    /// An empty pane kept for a chat that is being continued.
+    static let paneContinuing = "Continuing…"
     /// The × in a pane's header and the card it may raise (pane close spec, close dialog spec): the reason, then what
     /// ending does, then the footnote.
     static let paneCloseHelp = "End this chat"
@@ -48,6 +65,8 @@ nonisolated enum ControlRoomText {
     /// When tmux did not end the chat (not when it was gone already).
     static let paneCloseFailed = "Workdeck could not end this chat."
     static let paneCloseFailedOK = "OK"
+    /// Over the reason a chat that ended did not go on (past chats spec §3).
+    static let notContinued = "The chat could not be continued"
     /// The card's footnote, under the chat it ends (0H).
     static let paneCloseFootnote = "You can continue the chat later from Chats."
     /// The card's message under its title (0H): the reason's sentence and what ending does.
@@ -484,6 +503,7 @@ nonisolated enum ControlRoomText {
         "Show in pane \(number)"
     }
 
+    static let pickerNowEmpty = "now: empty"
     /// After the picker's title, the chat the pane shows now: "now: landing › Hero variants".
     static func pickerNow(project: String, title: String) -> String {
         "now: " + chat(project: project, title: title)

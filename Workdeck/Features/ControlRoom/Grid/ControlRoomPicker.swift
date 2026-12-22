@@ -1,13 +1,15 @@
 import Foundation
 
-/// The pane picker's sections (control room part 2 spec §7), in the order the picker lists them.
+/// The pane picker's sections (control room part 2 spec §7), in the order the picker lists them. `past` has the chats that
+/// ended (`PastChats`), the others those in Workdeck's tmux.
 nonisolated enum ControlRoomPickerSection: CaseIterable, Sendable {
-    case waitingOffScreen, offScreen, onScreen
+    case waitingOffScreen, offScreen, past, onScreen
 
     var title: String {
         switch self {
         case .waitingOffScreen: ControlRoomText.pickerWaitingOffScreen
         case .offScreen: ControlRoomText.pickerOffScreen
+        case .past: ControlRoomText.pickerPast
         case .onScreen: ControlRoomText.pickerOnScreen
         }
     }

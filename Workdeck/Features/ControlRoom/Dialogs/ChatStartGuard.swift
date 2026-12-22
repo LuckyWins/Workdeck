@@ -35,6 +35,9 @@ final class ChatStartGuard {
         starting.contains(id) || releases[id] != nil
     }
 
+    /// Every chat `isStarting` is `true` of.
+    var startingIDs: Set<String> { starting.union(releases.keys) }
+
     /// Takes the chat for one start, until `cancel` or `finish`. `false`, and nothing is taken, while another start of it, or
     /// the Chats window's, is under way or has not reported yet. `takesOver` is for a move, which knows a process of the chat:
     /// a start of Control Room's has most likely reported then. The look for it goes on, in case the move starts nothing.

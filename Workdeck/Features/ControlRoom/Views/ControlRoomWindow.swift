@@ -242,7 +242,7 @@ private struct ControlRoomCardLayer: View {
                     onActions: { [dialogs = grid.dialogs] in dialogs.cardActions($0, opening: opening) }
                 ))
         } else if let content = ControlRoomCloseCard.content(
-            confirmation: grid.closeConfirmation, failed: grid.closeFailed, chats: controlRoom.tmuxChats
+            confirmation: grid.closeConfirmation, failed: grid.closeFailed, notContinued: grid.continueFailure, chats: controlRoom.tmuxChats
         ) {
             TimelineView(.everyMinute) { _ in
                 ControlRoomCloseCard(

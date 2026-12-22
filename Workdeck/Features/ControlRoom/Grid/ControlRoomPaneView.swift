@@ -309,6 +309,8 @@ struct ControlRoomSessionPane: View {
 struct ControlRoomEmptyPane: View {
     enum Content: Equatable {
         case empty, startInTmux
+        /// A chat that ended is about to go on here (past chats spec §3).
+        case continuing
     }
 
     let slot: Int
@@ -330,9 +332,9 @@ struct ControlRoomEmptyPane: View {
     @State private var isDropTarget = false
     @State private var isHovering = false
 
-    /// What an empty pane says: where to start a chat once tmux was read and runs none.
-    static func content(hasReadTmux: Bool, tmuxChats: Int) -> Content {
-        hasReadTmux && tmuxChats == 0 ? .startInTmux : .empty
+    /// What an empty pane says: where to start a chat once tmux was read and runs none, unless one is on its way.
+    static func content(hasReadTmux: Bool, tmuxChats: Int, isContinuing: Bool = false) -> Content {
+        isContinuing ? .continuing : hasReadTmux && tmuxChats == 0 ? .startInTmux : .empty
     }
 
     var body: some View {
@@ -364,6 +366,10 @@ struct ControlRoomEmptyPane: View {
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                     Button(ControlRoomText.newChatHere, action: onNewChat)
+                case .continuing:
+                    Text(ControlRoomText.paneContinuing)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
                 }
             }
             .padding(16)

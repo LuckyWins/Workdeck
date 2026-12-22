@@ -475,7 +475,8 @@ final class ChatsController {
         setDefaultAccount(name, forProject: ChatDefaultAccounts.projectDirectoryName(of: repository, in: chats))
     }
 
-    private func scan() async -> [ChatSummary] {
+    /// Every account's chats as they are on disk now, newest first. The window's list stays as it is.
+    func scan() async -> [ChatSummary] {
         await index.scan(instances.instances, links: linkStore.links)
     }
 

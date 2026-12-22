@@ -76,6 +76,8 @@ struct ControlRoomCloseCardTests {
         #expect(ControlRoomCloseCard.content(confirmation: question, failed: false, chats: chats) == .confirm(question, chat: chat()))
         #expect(ControlRoomCloseCard.content(confirmation: question, failed: true, chats: chats) == .confirm(question, chat: chat()))
         #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, chats: chats) == .failed)
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, notContinued: .notStarted, chats: chats) == .failed)
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: false, notContinued: .notStarted, chats: chats) == .notContinued(.notStarted))
         let elsewhere = ControlRoomCloseConfirmation(slot: 0, session: "gone", reason: .unreadable)
         #expect(ControlRoomCloseCard.content(confirmation: elsewhere, failed: false, chats: chats) == .confirm(elsewhere, chat: nil))
     }
