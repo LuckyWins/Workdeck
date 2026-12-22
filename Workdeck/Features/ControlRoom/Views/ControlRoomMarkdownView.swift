@@ -213,9 +213,10 @@ struct ControlRoomMarkdownView: View {
     }
 
     /// `text` with its inline styles as fonts and colors; its links in the link color, also the inert ones, which carry
-    /// no `.link`.
-    static func styled(_ text: AttributedString, dark: Bool, look: Look = .text) -> AttributedString {
+    /// no `.link`, and the one under the pointer underlined.
+    static func styled(_ text: AttributedString, dark: Bool, look: Look = .text, underlined: Link? = nil) -> AttributedString {
         var result = AttributedString()
+        var offset = 0
         for run in text.runs {
             var piece = AttributedString(text[run.range])
             let intent = run.inlinePresentationIntent ?? []
@@ -229,6 +230,10 @@ struct ControlRoomMarkdownView: View {
             if run.link != nil || run[FeedMarkdown.InertLinkAttribute.self] != nil {
                 piece.foregroundColor = ControlRoomMarkdownMetrics.link(dark: dark)
             }
+            if let underlined {
+                if underlined.range.contains(offset) { piece.underlineStyle = .single }
+                offset += text[run.range].utf16.count
+            }
             // SwiftUI would style the text by it once more.
             piece.inlinePresentationIntent = nil
             result.append(piece)
@@ -236,27 +241,97 @@ struct ControlRoomMarkdownView: View {
         return result
     }
 
-    /// Where the links of `text` go when their words do not say it, each target once: SwiftUI's text has no tooltip of
-    /// its own per link.
-    static func hiddenTargets(_ text: AttributedString) -> [String] {
-        var links: [(target: String, words: String)] = []
-        var isOpen = false
-        for run in text.runs {
-            guard let target = (run.link ?? run[FeedMarkdown.InertLinkAttribute.self])?.absoluteString else {
-                isOpen = false
-                continue
-            }
-            let words = String(text[run.range].characters)
-            // Bold words in a link are a run of their own.
-            if isOpen, links.last?.target == target {
-                links[links.count - 1].words += words
-            } else {
-                links.append((target, words))
-            }
-            isOpen = true
+    /// A link that opens, as it stands in its text.
+    nonisolated struct Link: Equatable {
+        var url: URL
+        /// Its characters, counted in UTF-16 as the text's layout counts them.
+        var range: Range<Int>
+        /// Where it goes, when its words do not say it.
+        var help: String?
+    }
+
+    /// The links of `text` that open, in order.
+    static func links(_ text: AttributedString) -> [Link] {
+        targets(of: text) { $0.link }.map { target in
+            let address = target.url.absoluteString
+            return Link(url: target.url, range: target.range, help: target.words == address ? nil : address)
         }
+    }
+
+    /// Where the links that do not open point when their words do not say it, each target once: their text's tooltip, as
+    /// nothing lies over them (their words, a file's path, are there to select).
+    static func inertTargets(_ text: AttributedString) -> [String] {
         var seen: Set<String> = []
-        return links.filter { $0.words != $0.target && seen.insert($0.target).inserted }.map(\.target)
+        return targets(of: text) { $0[FeedMarkdown.InertLinkAttribute.self] }.compactMap { target in
+            let address = target.url.absoluteString
+            return target.words != address && seen.insert(address).inserted ? address : nil
+        }
+    }
+
+    /// The runs of `text` that `link` finds a link in, those of one link joined: bold words in it are a run of their own.
+    private static func targets(
+        of text: AttributedString, _ link: (AttributedString.Runs.Run) -> URL?
+    ) -> [(url: URL, words: String, range: Range<Int>)] {
+        var targets: [(url: URL, words: String, range: Range<Int>)] = []
+        var offset = 0
+        for run in text.runs {
+            let words = String(text[run.range].characters)
+            let end = offset + words.utf16.count
+            defer { offset = end }
+            guard let url = link(run) else { continue }
+            if let last = targets.last, last.url == url, last.range.upperBound == offset {
+                targets[targets.count - 1] = (url, last.words + words, last.range.lowerBound..<end)
+            } else {
+                targets.append((url, words, offset..<end))
+            }
+        }
+        return targets
+    }
+
+    /// Tells where a character of `layout` stands in the text, in UTF-16.
+    static func offsets(in layout: Text.Layout) -> (Text.Layout.CharacterIndex) -> Int {
+        let first = layout.lazy.compactMap { $0.first?.characterIndices.first }.min()
+        return { first?.distance(to: $0) ?? 0 }
+    }
+}
+
+/// Where a cut reply ends: after a whole line, never through one.
+nonisolated enum ControlRoomMarkdownLines {
+    /// Midway between the first `count` lines and the next, so a table is cut on the line under a row and a code block's
+    /// box ends with it; `nil` when no line comes after them. `lines` are the top and bottom of every text's lines, in any
+    /// order: what stands side by side, a marker and its item or a row's cells, is one line.
+    static func cut(after count: Int, lines: [ClosedRange<CGFloat>]) -> CGFloat? {
+        var found = 0
+        var bottom = -CGFloat.infinity
+        for line in lines.sorted(by: { $0.lowerBound < $1.lowerBound }) {
+            if (line.lowerBound + line.upperBound) / 2 > bottom {
+                if found == count { return (bottom + line.lowerBound) / 2 }
+                found += 1
+            }
+            bottom = max(bottom, line.upperBound)
+        }
+        return nil
+    }
+}
+
+extension View {
+    /// Tells `action` where the first `count` lines of the texts in this view end (`ControlRoomMarkdownLines`), its whole
+    /// height when it has no more; again whenever that changes, while `isMeasured`.
+    func controlRoomMarkdownCut(after count: Int, isMeasured: Bool, _ action: @escaping (CGFloat) -> Void) -> some View {
+        backgroundPreferenceValue(Text.LayoutKey.self) { texts in
+            GeometryReader { proxy in
+                let cut: CGFloat? = isMeasured ? ControlRoomMarkdownLines.cut(after: count, lines: texts.flatMap { text in
+                    let top = proxy[text.origin].y
+                    return text.layout.map { line in
+                        let bounds = line.typographicBounds.rect
+                        return (top + bounds.minY)...(top + bounds.maxY)
+                    }
+                }) ?? proxy.size.height : nil
+                Color.clear.onChange(of: cut, initial: true) { _, cut in
+                    if let cut { action(cut) }
+                }
+            }
+        }
     }
 }
 
@@ -350,22 +425,95 @@ private struct ControlRoomMarkdownBlockView: View {
     }
 }
 
-/// A text of the Markdown with its styles, selected on its own; its tooltip says where its links go.
+/// A text of the Markdown with its styles, selected on its own. SwiftUI opens a link in a text on a click but gives it no
+/// pointer, no hover and no tooltip, so each link that opens has a view over its words for them, which takes the click: a
+/// selection starts beside a link, not in it.
 private struct ControlRoomMarkdownText: View {
     let text: AttributedString
     let look: ControlRoomMarkdownView.Look
 
+    /// The link under the pointer.
+    @State private var hovered: ControlRoomMarkdownView.Link?
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        let targets = ControlRoomMarkdownView.hiddenTargets(text)
-        let styled = Text(ControlRoomMarkdownView.styled(text, dark: colorScheme == .dark, look: look))
+        let links = ControlRoomMarkdownView.links(text)
+        let targets = ControlRoomMarkdownView.inertTargets(text)
+        let styled = Text(ControlRoomMarkdownView.styled(text, dark: colorScheme == .dark, look: look, underlined: hovered))
             .modifier(ControlRoomMarkdownSelection())
-        if targets.isEmpty {
+        if links.isEmpty, targets.isEmpty {
             styled
         } else {
-            styled.help(targets.joined(separator: "\n"))
+            styled
+                .help(targets.joined(separator: "\n"))
+                .overlayPreferenceValue(Text.LayoutKey.self) { texts in
+                    if !links.isEmpty, let text = texts.first {
+                        GeometryReader { proxy in
+                            ControlRoomMarkdownLinks(links: links, layout: text.layout, origin: proxy[text.origin], hovered: $hovered)
+                        }
+                    }
+                }
         }
+    }
+}
+
+/// The views over a text's links: a hand, a tooltip that says where the link goes, and the click that opens it.
+private struct ControlRoomMarkdownLinks: View {
+    let links: [ControlRoomMarkdownView.Link]
+    let layout: Text.Layout
+    /// The text's own, in this view.
+    let origin: CGPoint
+    @Binding var hovered: ControlRoomMarkdownView.Link?
+
+    @Environment(\.openURL) private var openURL
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(places.enumerated()), id: \.offset) { _, place in
+                let link = links[place.link]
+                // A button, not a tap: it also works on the click that brings the window forward.
+                Button {
+                    openURL(link.url)
+                } label: {
+                    Color.clear
+                        .frame(width: place.rect.width, height: place.rect.height)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .pointerStyle(.link)
+                .help(link.help ?? "")
+                .onHover { isOver in
+                    if isOver {
+                        hovered = link
+                    } else if hovered == link {
+                        hovered = nil
+                    }
+                }
+                .offset(x: origin.x + place.rect.minX, y: origin.y + place.rect.minY)
+            }
+        }
+        // The text reads its links itself.
+        .accessibilityHidden(true)
+    }
+
+    /// Each link's words on each line they are on.
+    private var places: [(link: Int, rect: CGRect)] {
+        var places: [(link: Int, rect: CGRect)] = []
+        let offset = ControlRoomMarkdownView.offsets(in: layout)
+        for line in layout {
+            var found: [Int: CGRect] = [:]
+            for run in line {
+                for glyph in run {
+                    guard let character = glyph.characterIndices.first.map(offset),
+                          let link = links.firstIndex(where: { $0.range.contains(character) }) else { continue }
+                    let bounds = glyph.typographicBounds.rect
+                    found[link] = found[link]?.union(bounds) ?? bounds
+                }
+            }
+            places += found.sorted { $0.key < $1.key }.map { (link: $0.key, rect: $0.value) }
+        }
+        return places
     }
 }
 
@@ -438,6 +586,8 @@ private struct ControlRoomMarkdownTableView: View {
                             cell(table.longest[column], look: .tableCell)
                                 .frame(height: 0)
                                 .hidden()
+                                // No line of the table's.
+                                .transformPreference(Text.LayoutKey.self) { $0 = [] }
                         }
                     }
                 }

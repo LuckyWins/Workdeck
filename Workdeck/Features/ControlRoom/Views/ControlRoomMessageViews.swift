@@ -98,9 +98,9 @@ extension EnvironmentValues {
     @Entry var controlRoomMarkdown = ControlRoomMarkdown.uncached
 }
 
-/// The words with "Show more" when they are longer than the cut: an agent's words drawn from their Markdown, cut at six
-/// lines' height through whatever block falls there, and a prompt in the blue bubble or a waiting command as written, cut
-/// after six lines. Opening animates the height (the user, 2026-12-16: the block jumped): the whole is laid out and drawn
+/// The words with "Show more" when they are longer than the cut, six lines: an agent's words drawn from their Markdown,
+/// where a heading, a line of code and a table's row are a line each, and a prompt in the blue bubble or a waiting command
+/// as written. Opening animates the height (the user, 2026-12-16: the block jumped): the whole is laid out and drawn
 /// clipped to a height going from the cut's to the whole's. A text as written that is longer than its measures take opens
 /// at once. Closing is at once, with the feed scrolled so Show more comes where Show less was.
 struct ControlRoomWords: View {
@@ -120,7 +120,7 @@ struct ControlRoomWords: View {
     /// scrolls lays them out as they come into view. More than six lines hold of the narrowest letters in the widest bubble.
     static let startCharacterLimit = 1_500
 
-    /// How tall words drawn from their Markdown show at most before Show more: six lines of their text.
+    /// How tall words drawn from their Markdown show until their lines are measured: six lines of plain text.
     static let collapsedHeight: CGFloat = {
         let line = NSLayoutManager().defaultLineHeight(for: .systemFont(ofSize: ControlRoomMarkdownMetrics.textSize))
         let lines = CGFloat(ControlRoomText.collapsedLines)
@@ -138,7 +138,7 @@ struct ControlRoomWords: View {
     @State private var isOpening = false
     /// How tall the text shows, kept where a change does not draw the words again: what closing takes away.
     @State private var shown = ControlRoomWordsHeight()
-    /// The height of the cut text as written, measured; drawn words are cut at `collapsedHeight`.
+    /// The height of the cut text, measured: of the text as written, or where six lines of the drawn words end.
     @State private var cutHeight: CGFloat = 0
     @State private var fullHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -150,14 +150,14 @@ struct ControlRoomWords: View {
     var body: some View {
         let blocks = blocks
         let start = blocks.map(Self.start)
-        let collapsedHeight = blocks == nil ? cutHeight : Self.collapsedHeight
+        let collapsedHeight = blocks == nil || cutHeight > 0 ? cutHeight : Self.collapsedHeight
         // What the start leaves out is always there to open, also when what it holds takes no room.
         let isCut = Self.isCut(collapsedHeight: collapsedHeight, fullHeight: fullHeight)
             || start?.count != blocks?.count || start?.last != blocks?.last
         VStack(alignment: .leading, spacing: 4) {
             Group {
                 if let blocks, let start {
-                    drawn(blocks, start: start, isCut: isCut)
+                    drawn(blocks, start: start, isCut: isCut, collapsedHeight: collapsedHeight)
                 } else {
                     written
                 }
@@ -194,11 +194,15 @@ struct ControlRoomWords: View {
     }
 
     /// Clipped at the cut's height; below it the clipped blocks take no clicks from the rows after.
-    private func drawn(_ blocks: [FeedMarkdownBlock], start: [FeedMarkdownBlock], isCut: Bool) -> some View {
+    private func drawn(
+        _ blocks: [FeedMarkdownBlock], start: [FeedMarkdownBlock], isCut: Bool, collapsedHeight: CGFloat
+    ) -> some View {
         let isWhole = showsAll
         // Cut until its measure says it is not: a short reply is quickly drawn again, a long one is not.
         let showsWhole = isWhole || (!isCut && fullHeight > 0)
-        return ControlRoomMarkdownView(blocks: isWhole ? blocks : start, cut: showsWhole ? nil : Self.collapsedHeight)
+        return ControlRoomMarkdownView(blocks: isWhole ? blocks : start, cut: showsWhole ? nil : collapsedHeight)
+            // The start's lines stay where they are in the whole, which may have thousands.
+            .controlRoomMarkdownCut(after: ControlRoomText.collapsedLines, isMeasured: !isWhole) { cutHeight = $0 }
             .onGeometryChange(for: Measure.self) { Measure(height: $0.size.height, isWhole: isWhole) } action: { measure in
                 fullHeight = measure.height
                 guard isOpening, measure.isWhole else { return }
@@ -207,7 +211,7 @@ struct ControlRoomWords: View {
                 hold()
                 expand()
             }
-            .frame(maxHeight: isExpanded ? fullHeight : Self.collapsedHeight, alignment: .top)
+            .frame(maxHeight: isExpanded ? fullHeight : collapsedHeight, alignment: .top)
             .fixedSize(horizontal: false, vertical: true)
             .clipped()
             .contentShape(Rectangle())

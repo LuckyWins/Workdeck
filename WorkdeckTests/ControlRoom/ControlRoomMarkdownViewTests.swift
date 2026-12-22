@@ -150,15 +150,87 @@ import Testing
     }
 
     @Test func helpListsTheTargetsTheTextHides() throws {
-        func targets(_ text: String) throws -> [String] {
-            ControlRoomMarkdownView.hiddenTargets(try #require(try blocks(text).first?.text))
+        func text(_ text: String) throws -> AttributedString {
+            try #require(try blocks(text).first?.text)
         }
-        #expect(try targets("no links") == [])
-        #expect(try targets("https://example.com/a") == [])
-        #expect(try targets("[https://example.com](https://example.com)") == [])
-        // One with inline styles is one link; a repeated target shows once; an inert link's target shows too.
-        #expect(try targets("[the **docs**](https://example.com/docs), [a.swift](Sources/a.swift) and [again](https://example.com/docs)")
-            == ["https://example.com/docs", "Sources/a.swift"])
+        // Of links that open each has its own help; an address written out needs none. One with inline styles is one link.
+        let links = ControlRoomMarkdownView.links(try text(
+            "[the **docs**](https://example.com/docs), [a.swift](Sources/a.swift), https://example.com/a and [again](https://example.com/docs)"
+        ))
+        #expect(links.map(\.url.absoluteString) == ["https://example.com/docs", "https://example.com/a", "https://example.com/docs"])
+        #expect(links.map(\.help) == ["https://example.com/docs", nil, "https://example.com/docs"])
+        #expect(links.map(\.range) == [0..<8, 19..<40, 45..<50])
+        #expect(ControlRoomMarkdownView.links(try text("no links, but [a.swift](Sources/a.swift)")).isEmpty)
+        // Those that do not open share their text's, each target once.
+        func targets(_ words: String) throws -> [String] { ControlRoomMarkdownView.inertTargets(try text(words)) }
+        #expect(try targets("no links, [docs](https://example.com)") == [])
+        #expect(try targets("[a](Sources/a.swift), [b.md](b.md) and [the **same**](Sources/a.swift)") == ["Sources/a.swift"])
+    }
+
+    @Test func aLinkUnderThePointerIsUnderlined() throws {
+        let text = try #require(try blocks("[one](https://example.com/1) and [two **bold**](https://example.com/2)").first?.text)
+        let links = ControlRoomMarkdownView.links(text)
+        func underlined(_ link: ControlRoomMarkdownView.Link?) -> String {
+            let styled = ControlRoomMarkdownView.styled(text, dark: true, underlined: link)
+            return styled.runs.filter { $0.underlineStyle == .single }.map { String(styled[$0.range].characters) }.joined()
+        }
+        #expect(underlined(nil) == "")
+        #expect(underlined(links[0]) == "one")
+        #expect(underlined(links[1]) == "two bold")
+    }
+
+    /// Where each character of the first text in `blocks` is drawn, by its place in UTF-16, in the window.
+    private final class Drawn {
+        var characters: [Int: CGPoint] = [:]
+        var opened: [String] = []
+    }
+
+    @Test func aClickOpensTheLinkUnderIt() async throws {
+        // Characters of two units and of several before them, and a link that wraps to the next line.
+        let text = "👍🏽 é [first](https://example.com/1) 🇪🇸 [second](https://example.com/2) and [a third one that wraps far on](https://example.com/3)"
+        let blocks = try blocks(text)
+        let words = String(blocks[0].text.characters)
+        for cut in [nil, CGFloat(1_000)] {
+            let drawn = Drawn()
+            let view = ControlRoomMarkdownView(blocks: blocks, cut: cut)
+                .environment(\.openURL, OpenURLAction { drawn.opened.append($0.absoluteString); return .handled })
+                .backgroundPreferenceValue(Text.LayoutKey.self) { texts in
+                    GeometryReader { proxy in
+                        let places = texts.first.map { text in
+                            let start = proxy.frame(in: .global).origin
+                            let origin = proxy[text.origin]
+                            let offset = ControlRoomMarkdownView.offsets(in: text.layout)
+                            return text.layout.flatMap { $0 }.flatMap { $0 }.reduce(into: [Int: CGPoint]()) { places, glyph in
+                                let bounds = glyph.typographicBounds.rect
+                                guard let character = glyph.characterIndices.first else { return }
+                                places[offset(character)] = CGPoint(x: start.x + origin.x + bounds.midX, y: start.y + origin.y + bounds.midY)
+                            }
+                        }
+                        Color.clear.onChange(of: places, initial: true) { drawn.characters = $1 ?? [:] }
+                    }
+                }
+                .frame(width: 200)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            try await ControlRoomGridViewsTests.show(view, size: CGSize(width: 240, height: 200)) { window in
+                await ControlRoomHosting.poll { !drawn.characters.isEmpty }
+                let lines = Set(drawn.characters.values.map { $0.y.rounded() })
+                #expect(lines.count >= 2, "the third link does not wrap")
+                for (word, url) in [("first", 1), ("second", 2), ("third", 3), ("wraps", 3), ("on", 3)] {
+                    drawn.opened = []
+                    let range = try #require(words.range(of: word, options: word == "on" ? .backwards : []))
+                    let middle = words.utf16.distance(from: words.startIndex, to: range.lowerBound) + word.utf16.count / 2
+                    ControlRoomGridViewsTests.click(at: try #require(drawn.characters[middle]), in: window)
+                    await ControlRoomHosting.poll { !drawn.opened.isEmpty }
+                    #expect(drawn.opened == ["https://example.com/\(url)"], "\(word), cut \(String(describing: cut))")
+                }
+                // Between them nothing opens.
+                drawn.opened = []
+                let and = try #require(words.range(of: "and"))
+                ControlRoomGridViewsTests.click(at: try #require(drawn.characters[words.utf16.distance(from: words.startIndex, to: and.lowerBound) + 1]), in: window)
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(drawn.opened.isEmpty)
+            }
+        }
     }
 
     // MARK: Layout

@@ -195,15 +195,89 @@ import Testing
         ControlRoomGridViewsTests.click(at: CGPoint(x: place.frame.minX + 12, y: place.frame.maxY - 6), in: window)
     }
 
-    @Test func theCutIsSixLinesTall() throws {
-        let six = height(of: try blocks((1...6).map { "Line \($0)" }.joined(separator: "\n")), width: 300)
-        #expect(ControlRoomWords.collapsedHeight == six)
+    /// How tall `text`'s reply shows while cut: its first six lines, told by a reply that ends midway to the seventh.
+    private func cut(_ text: String, width: CGFloat = 400) async throws -> CGFloat {
+        let blocks = ControlRoomWords.start(of: try blocks(text))
+        var found: CGFloat = 0
+        let view = ControlRoomMarkdownView(blocks: blocks, cut: 0)
+            .controlRoomMarkdownCut(after: ControlRoomText.collapsedLines, isMeasured: true) { found = $0 }
+            .frame(width: width, alignment: .leading)
+        _ = await ControlRoomHosting.fittingHeight(view, width: width) { _ in found > 0 }
+        return found
+    }
+
+    @Test func theCutFallsBetweenLines() {
+        func cut(_ lines: [ClosedRange<CGFloat>], after count: Int = 2) -> CGFloat? {
+            ControlRoomMarkdownLines.cut(after: count, lines: lines)
+        }
+        // Midway between the last line shown and the next, whatever the space is.
+        #expect(cut([0...16, 20...36, 40...56]) == 38)
+        #expect(cut([0...16, 20...36, 60...76, 80...96]) == 48)
+        // What stands side by side is one line: a marker and its text, a row's cells, in any order.
+        #expect(cut([40...56, 1...15, 0...16, 21...35, 20...36, 41...55]) == 38)
+        // No line after them: nothing to cut.
+        #expect(cut([0...16, 20...36]) == nil)
+        #expect(cut([]) == nil)
+        // An empty line of code has no height of its own and still is one.
+        #expect(cut([0...16, 28...28, 40...56]) == 34)
+    }
+
+    /// The rows between `ys` with ink, each run of them one line of text.
+    private func inkedLines(_ pixels: ControlRoomPixels, xs: ClosedRange<CGFloat>, ys: ClosedRange<CGFloat>) -> [ClosedRange<CGFloat>] {
+        var lines: [ClosedRange<CGFloat>] = []
+        for y in stride(from: ys.lowerBound, to: ys.upperBound, by: 0.5) {
+            let inked = stride(from: xs.lowerBound, through: xs.upperBound, by: 0.5).contains { pixels.color(at: CGPoint(x: $0, y: y)).red < 0.6 }
+            guard inked else { continue }
+            if let last = lines.last, y - last.upperBound <= 1.5 {
+                lines[lines.count - 1] = last.lowerBound...y
+            } else {
+                lines.append(y...y)
+            }
+        }
+        return lines
+    }
+
+    @Test func aCutReplyShowsSixWholeLines() async throws {
+        // "Hg" reaches from the top of a line to its bottom, so a line cut through is shorter than its sisters.
+        let paragraphs = (1...12).map { _ in "Hg" }.joined(separator: "\n\n")
+        let mixed = "## Hg\n\nHg\n\n- Hg\n- Hg\n\nHg\n\nHg\n\nHg\n\nHg"
+        let wrapped = "# Hg\n\n" + String(repeating: "Hg ", count: 400)
+        let code = "```\n" + String(repeating: "Hg\n", count: 20) + "```"
+        let quoted = "Hg\n\n> Hg\n> Hg\n\nHg\n\n1. Hg\n2. Hg\n3. Hg\n4. Hg"
+        for (name, text) in [("paragraphs", paragraphs), ("mixed", mixed), ("wrapped", wrapped), ("code", code), ("quoted", quoted)] {
+            try await show(text) { place, window, _ in
+                let expected = try await cut(text)
+                await ControlRoomHosting.poll { abs(place.frame.height - expected - toggleHeight) <= 1 }
+                #expect(abs(place.frame.height - expected - toggleHeight) <= 1, "\(name): \(place.frame.height), not \(expected + toggleHeight)")
+                let pixels = try ControlRoomMarkdownViewTests.pixels(of: try #require(window.contentView), dark: false)
+                // The first letters of every line, however far in; the bars and the box's border are too light to count.
+                let lines = inkedLines(pixels, xs: 0...36, ys: place.frame.minY...(place.frame.maxY - toggleHeight))
+                try #require(lines.count == 6, "\(name): \(lines)")
+                let heights = lines.map { $0.upperBound - $0.lowerBound }
+                let lastText = heights[5]
+                #expect(lastText >= (heights[1...].min() ?? 0) - 0.5 && lastText > 9, "\(name): the sixth line is cut through: \(heights)")
+            }
+        }
+    }
+
+    @Test func aReplyOfSixLinesIsNotCut() async throws {
+        // Taller than six lines of plain text, and still six.
+        let six = "# Title\n\n" + (2...6).map { "Paragraph \($0)" }.joined(separator: "\n\n")
+        let whole = height(of: try blocks(six), width: 400)
+        #expect(whole > ControlRoomWords.collapsedHeight + 20)
+        try await show(six) { place, _, _ in
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(abs(place.frame.height - whole) <= 1, "\(place.frame.height), not \(whole)")
+        }
     }
 
     @Test func aLongTableIsCutAtSixLinesWithShowMore() async throws {
         let text = table(rows: 20)
         let whole = height(of: try blocks(text), width: 400)
-        let cut = ControlRoomWords.collapsedHeight + toggleHeight
+        let shown = try await self.cut(text)
+        // The header and five rows, to the middle of the line under the fifth.
+        #expect(abs(shown - (whole + 1) / 21 * 6) <= 1, "\(shown) of \(whole)")
+        let cut = shown + toggleHeight
         try await show(text) { place, window, holds in
             await ControlRoomHosting.poll { abs(place.frame.height - cut) <= 1 }
             #expect(abs(place.frame.height - cut) <= 1, "\(place.frame.height), not \(cut)")
@@ -218,26 +292,13 @@ import Testing
             await ControlRoomHosting.poll { abs(place.frame.height - cut) <= 1 }
             #expect(abs(place.frame.height - cut) <= 1, "\(place.frame.height), not \(cut)")
             try #require(holds.risings.count == 1)
-            #expect(abs(holds.risings[0] - (whole - ControlRoomWords.collapsedHeight)) <= 1)
-        }
-    }
-
-    @Test func anythingIsCutWhereItFalls() async throws {
-        let code = "```\n" + (1...30).map { "line \($0)" }.joined(separator: "\n") + "\n```"
-        let list = (1...30).map { "- item \($0)" }.joined(separator: "\n")
-        let prose = "# Title\n\n" + String(repeating: "Some words that wrap over many lines. ", count: 40)
-        for text in [code, list, prose] {
-            let height = await ControlRoomHosting.fittingHeight(ControlRoomWords(text: text), width: 400) {
-                abs($0 - ControlRoomWords.collapsedHeight - toggleHeight) <= 1
-            }
-            #expect(abs(height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1, "\(text.prefix(8)): \(height)")
+            #expect(abs(holds.risings[0] - (whole - shown)) <= 1)
         }
     }
 
     @Test func shortWordsHaveNoShowMore() async throws {
-        for text in ["**One**\n\n- two", (1...6).map { "Line \($0)" }.joined(separator: "\n"), table(rows: 2)] {
+        for text in ["**One**\n\n- two", (1...6).map { "Line \($0)" }.joined(separator: "\n"), table(rows: 5)] {
             let whole = height(of: try blocks(text), width: 400)
-            #expect(whole <= ControlRoomWords.collapsedHeight + 1)
             try await show(text) { place, _, _ in
                 // Its measure is taken by then: nothing comes under it.
                 try await Task.sleep(for: .milliseconds(100))
@@ -254,7 +315,7 @@ import Testing
         #expect(whole > 200 && abs(cut - whole) <= 1, "cut \(cut), whole \(whole)")
     }
 
-    @Test func aCutReplyDrawsOnlyWhatCanReachTheCut() throws {
+    @Test func aCutReplyDrawsOnlyWhatCanReachTheCut() async throws {
         func start(_ text: String) throws -> [FeedMarkdownBlock] {
             ControlRoomWords.start(of: try blocks(text))
         }
@@ -274,12 +335,14 @@ import Testing
         // Blocks that hold little: each has its own height.
         #expect(try start(String(repeating: "- a\n", count: 5_000)).count == 14)
         #expect(try start(String(repeating: "---\n\n", count: 5_000)).count == 14)
-        // Whatever is left out, the start alone is taller than the cut: the message still reads as cut.
+        // Whatever is left out, the start alone has more than six lines: the message still shows six.
         for text in [
-            self.table(rows: 1_000), String(repeating: "- a\n", count: 5_000), String(repeating: "---\n\n", count: 5_000),
-            "```\n" + String(repeating: "\n", count: 5_000) + "x\n```", "\(self.table(rows: 1))\n\n" + String(repeating: "---\n\n", count: 100),
+            self.table(rows: 1_000), String(repeating: "- a\n", count: 5_000), "```\n" + String(repeating: "\n", count: 5_000) + "x\n```",
+            String(repeating: "# a\n\nb\n\n---\n\n", count: 100), "a\n\n" + self.table(rows: 1_000),
         ] + ["i", "l", ".", "'", "|", "j", "I", ":"].map({ String(repeating: $0, count: 5_000) }) {
-            #expect(height(of: try start(text), width: ControlRoomSideLayout.maxWidth) > ControlRoomWords.collapsedHeight + 1, "\(text.prefix(4))")
+            let width = ControlRoomSideLayout.maxWidth
+            let cut = try await cut(text, width: width)
+            #expect(height(of: try start(text), width: width) > cut + 1, "\(text.prefix(4))")
         }
         // One line of code or one row as long as the limit takes no height, so what follows it is not lost.
         for wide in ["```\n\(String(repeating: "x", count: 5_000))\n```", "| \(String(repeating: "x", count: 5_000)) |\n|---|\n| b |"] {
@@ -289,7 +352,7 @@ import Testing
 
     private struct NotDrawn: Error {}
 
-    @Test func aRichCutReplyLaysOutLittle() throws {
+    @Test func aRichCutReplyLaysOutLittle() async throws {
         // A reply as agents write them, with something of everything, several times over: a feed lays out a screenful of
         // these again and again as it scrolls.
         let section = """
@@ -321,7 +384,8 @@ import Testing
                 if case let .table(table) = block.kind { rows += table.rows.count }
             }
             #expect(start.count <= 14 && rows <= 7 && characters <= ControlRoomWords.startCharacterLimit, "\(start)")
-            #expect(height(of: start, width: 400) > ControlRoomWords.collapsedHeight + 1)
+            let cut = try await cut(text)
+            #expect(height(of: start, width: 400) > cut + 1)
         }
     }
 
@@ -344,7 +408,8 @@ import Testing
         #expect(height(of: ControlRoomWords.start(of: try blocks(text)), width: 400) == whole)
         #expect(ControlRoomWords.start(of: try blocks(text)) != (try blocks(text)))
         try await show(text) { place, window, _ in
-            await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+            let shown = try await cut(text)
+            await ControlRoomHosting.poll { abs(place.frame.height - shown - toggleHeight) <= 1 }
             try await clickToggle(place, in: window)
             let opens = await ControlRoomHosting.poll { abs(place.frame.height - whole - toggleHeight) <= 1 }
             #expect(opens, "\(place.frame.height), not \(whole + toggleHeight)")
@@ -363,7 +428,8 @@ import Testing
         let text = (1...12).map { "Paragraph \($0) of a reply" }.joined(separator: "\n\n")
         let whole = height(of: try blocks(text), width: 400)
         try await show(text) { place, window, _ in
-            await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+            let shown = try await cut(text)
+            await ControlRoomHosting.poll { abs(place.frame.height - shown - toggleHeight) <= 1 }
             // Text that can be selected has a view of its own: what costs the most as the feed scrolls.
             #expect(!hasOwnView(8, place, in: window))
             try await clickToggle(place, in: window)
@@ -386,7 +452,8 @@ import Testing
             + "\n\n" + table(rows: 2)
         #expect(ControlRoomWords.start(of: try blocks(text)).last?.kind.isWide == true)
         try await show(text) { place, window, _ in
-            await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+            let shown = try await cut(text)
+            await ControlRoomHosting.poll { abs(place.frame.height - shown - toggleHeight) <= 1 }
             #expect(hasOwnView(8, place, in: window))
             for y in stride(from: place.frame.height + 1, to: place.frame.height + 300, by: 4) {
                 #expect(!hasOwnView(y, place, in: window), "\(y - place.frame.height) pt under the reply")
@@ -398,15 +465,16 @@ import Testing
         func read(_ window: NSWindow) throws -> [String] {
             ControlRoomMarkdownViewTests.spoken(in: try #require(window.contentView)).map(\.words).filter { !$0.isEmpty }
         }
-        // Paragraphs 24 pt apart, five of them over the cut at 111 pt; a table's rows as far apart, its header with four.
+        // Six lines: six paragraphs, or a table's header with five rows.
         let paragraphs = (1...12).map { "Paragraph \($0)" }
         let cells = ["Step", "State"] + (1...20).flatMap { ["step \($0)", "done"] }
-        for (text, all, shown) in [(paragraphs.joined(separator: "\n\n"), paragraphs, 5), (table(rows: 20), cells, 10)] {
+        for (text, all, count) in [(paragraphs.joined(separator: "\n\n"), paragraphs, 6), (table(rows: 20), cells, 12)] {
             let whole = height(of: try blocks(text), width: 400)
             try await show(text) { place, window, _ in
-                await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+                let shown = try await cut(text)
+                await ControlRoomHosting.poll { abs(place.frame.height - shown - toggleHeight) <= 1 }
                 try await Task.sleep(for: .milliseconds(50))
-                #expect(try read(window) == Array(all.prefix(shown)) + [ControlRoomText.showMore])
+                #expect(try read(window) == Array(all.prefix(count)) + [ControlRoomText.showMore])
                 try await clickToggle(place, in: window)
                 await ControlRoomHosting.poll { abs(place.frame.height - whole - toggleHeight) <= 1 }
                 try await Task.sleep(for: .milliseconds(50))
@@ -428,7 +496,8 @@ import Testing
                     in: pixels, ys: (place.frame.minY + 29)...(place.frame.minY + 42), page: .white
                 ).map(\.lowerBound)
             }
-            await ControlRoomHosting.poll { abs(place.frame.height - ControlRoomWords.collapsedHeight - toggleHeight) <= 1 }
+            let shown = try await cut(text)
+            await ControlRoomHosting.poll { abs(place.frame.height - shown - toggleHeight) <= 1 }
             let cut = try columns()
             try #require(cut.count == 2, "\(cut)")
             #expect(cut[1] > 210, "\(cut)")
