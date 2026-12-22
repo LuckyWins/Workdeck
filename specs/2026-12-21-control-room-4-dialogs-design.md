@@ -133,9 +133,9 @@ Shown once, the first time the window opens with this version (`controlRoom.welc
   first."), and "Tests on your fastest Mac" dimmed with "Coming soon".
 - "GET STARTED": "This Mac", checked, "9 chats found in 5 repositories"; "Run Terminal chats in tmux" with "Turn On" (the
   setting itself; checked when on; without tmux "Needs tmux: brew install tmux"); "Session hooks" with "Connect…", only
-  while they are not connected, since without them no chat shows *(my call)*: it opens Settings. The rows for other Macs
-  and runs come with part 5.
-- The privacy line and "Open Control Room", which closes the card, as Esc and Return do.
+  while they are not connected, since they tell Workdeck about new chats *(my call)*: it opens Settings. Codex's hooks
+  have no row. The rows for other Macs and runs come with part 5.
+- The privacy line and "Open Control Room", which closes the card, as Esc and Return do; ⌘N closes it and opens New chat.
 
 ## 7. Approaches
 

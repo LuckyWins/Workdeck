@@ -66,9 +66,10 @@ final class WelcomeModel {
         !sources.sessions.isHooksConnected
     }
 
-    /// Settings' own Connect…: it shows there what would change in `settings.json`, and writes it once that is confirmed.
+    /// Settings' own Connect…: it shows there what would change in `settings.json`, or why it cannot be read, and writes once
+    /// that is confirmed.
     func reviewHooks() {
-        sources.sessions.reviewHooksConnect()
+        sources.sessions.reviewHooksInSettings()
     }
 
     /// The card is on screen, or was answered.

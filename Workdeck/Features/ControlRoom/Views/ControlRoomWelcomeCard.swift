@@ -1,9 +1,30 @@
 import AppKit
 import SwiftUI
 
+/// Opens Settings in the app's place: a test's, which may show no window.
+///
+/// Equal by who opens it, not by its closure, as `ControlRoomCopy` is.
+struct ControlRoomSettingsOpener: Equatable {
+    private let opener: ObjectIdentifier
+    private let open: () -> Void
+
+    init(opener: ObjectIdentifier, _ open: @escaping () -> Void) {
+        self.opener = opener
+        self.open = open
+    }
+
+    static func == (lhs: ControlRoomSettingsOpener, rhs: ControlRoomSettingsOpener) -> Bool {
+        lhs.opener == rhs.opener
+    }
+
+    func callAsFunction() {
+        open()
+    }
+}
+
 extension EnvironmentValues {
-    /// Opens the Settings window for a card; `nil` opens the app's own, which no test may.
-    @Entry var controlRoomOpenSettings: (() -> Void)?
+    /// `nil` opens the app's own Settings window.
+    @Entry var controlRoomSettingsOpener: ControlRoomSettingsOpener?
 }
 
 /// The shapes and colors of first run's card (artboard 0E) beside those every card shares: its own on a dark window, on a
@@ -32,12 +53,13 @@ nonisolated enum ControlRoomWelcomeCardMetrics {
 /// First run's card (dialogs spec §6, artboard 0E) on the shell every card shares: what Control Room is, in three cards, the
 /// one that waits for other Macs dimmed; then what is ready on this Mac and what is left to turn on, each step's button in its
 /// row; over the privacy line and "Open Control Room". Return, ⌘↩, Esc and a click on the dim do as that button: they close
-/// it. The card itself has the keyboard; Tab goes to the steps' buttons, Space presses them, and none closes the card.
+/// it, and so does ⌘N, which starts a chat then. The card itself has the keyboard; Tab goes to the steps' buttons, Space
+/// presses them, and none closes the card.
 struct ControlRoomWelcomeCard: View {
     let model: WelcomeModel
     let dialogs: ControlRoomDialogs
 
-    @Environment(\.controlRoomOpenSettings) private var openSettingsForTests
+    @Environment(\.controlRoomSettingsOpener) private var opener
     @Environment(\.openSettings) private var openSettings
     /// Read for its change: tmux may be installed in Terminal while the card is open, and nothing tells of that.
     @Environment(\.appearsActive) private var appearsActive
@@ -77,8 +99,8 @@ struct ControlRoomWelcomeCard: View {
     /// The review waits in Settings, as it does after the popover's switch.
     private func connect() {
         model.reviewHooks()
-        if let openSettingsForTests {
-            openSettingsForTests()
+        if let opener {
+            opener()
         } else {
             openSettings()
             NSApp.activate()

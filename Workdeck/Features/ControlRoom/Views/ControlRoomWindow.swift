@@ -45,7 +45,7 @@ struct ControlRoomWindowState: Equatable {
 /// chats in Workdeck's tmux in the middle, what their agents did and said on the right. The window opens the
 /// controller's showing and closes it: nothing is read while it is closed. The window's shortcuts (⌥1–6, ⌥Z, ⌥N, ⌘0,
 /// ⌥⌘0, ⌘N) are taken before a pane's terminal sees them; while a card shows, a pane's close card or a dialog, every key is
-/// its own.
+/// its own, but ⌘N on first run's card, which starts a chat.
 struct ControlRoomWindow: View {
     static let id = "control-room"
     /// The list collapsed to its avatars; wide enough for the window's buttons above it.
@@ -155,10 +155,13 @@ struct ControlRoomWindow: View {
             }
         }
         .background {
-            ControlRoomWindowKeys(onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 })
+            ControlRoomWindowKeys(
+                onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
+                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }
+            )
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
-            ControlRoomNewChatKey { grid.openNewChat() }
+            ControlRoomNewChatKey { grid.newChatByKey() }
         }
         // The transform is made again with the body, which reads the panel's state: a change of the width or of the
         // panel re-evaluates it.

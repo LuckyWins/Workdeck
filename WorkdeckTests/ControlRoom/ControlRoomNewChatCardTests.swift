@@ -1078,7 +1078,7 @@ struct ControlRoomNewChatCardTests {
 
     // MARK: Keys as they are pressed
 
-    private static func commandN(in window: NSWindow) {
+    static func commandN(in window: NSWindow) {
         Views.press("n", characters: "n", modifiers: .command, keyCode: UInt16(kVK_ANSI_N), in: window)
     }
 

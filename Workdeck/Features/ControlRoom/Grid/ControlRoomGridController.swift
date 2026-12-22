@@ -80,6 +80,8 @@ final class ControlRoomGridController {
     /// no pane's terminal or the composer keeps it under the card (a Return after the card is gone, or a ⌘V, would
     /// reach it); set by the window. The card's own hold takes it once the card is drawn.
     @ObservationIgnored var takeKeyboardForCard: (() -> ControlRoomPickerKeyboard?)?
+    /// Gives the chat list the window's keyboard while no view outside a card has it; set by the window.
+    @ObservationIgnored var giveListKeyboard: (() -> Void)?
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
     /// protected, so the chat the × was about is still there to end; so are the panes of chats that move to another
     /// account (`moves`). One that is done may fill.
@@ -664,8 +666,9 @@ final class ControlRoomGridController {
     }
 
     /// The keyboard goes back from the card: to the pane that had it (unless the zoom now hides it), else to what the
-    /// card took it from (the list, the composer). Only while nothing took it since: no pane has it or is about to, and
-    /// no picker is open; otherwise the card only lets go.
+    /// card took it from (the list, the composer), else to the list, as in a window that opens without a card. Only
+    /// while nothing took it since: no pane has it or is about to, and no picker is open; otherwise the card only lets
+    /// go.
     private func giveCardKeyboardBack() {
         let back = keyboardBeforeCard
         let keyboard = cardKeyboard
@@ -682,6 +685,8 @@ final class ControlRoomGridController {
             }
         } else {
             keyboard?.giveBack()
+            // Nothing had it before the card, as on first run, or what had it is gone.
+            giveListKeyboard?()
         }
     }
 
@@ -889,6 +894,16 @@ final class ControlRoomGridController {
         // The model reads the disk as it is made: none for a card that cannot open.
         guard !showsCard, let model = newChat(project: project, target: target) else { return false }
         return dialogs.show(.newChat(model))
+    }
+
+    /// ⌘N. First run's card says to start a chat with it: the card is done then, as with any answer. Over any other card the
+    /// key does nothing.
+    func newChatByKey() {
+        if case let .welcome(model) = dialogs.open {
+            model.seen()
+            dialogs.close()
+        }
+        openNewChat()
     }
 
     /// The New chat card's model (dialogs spec §4): from a repository's header (`project`, its name), from a pane, or from

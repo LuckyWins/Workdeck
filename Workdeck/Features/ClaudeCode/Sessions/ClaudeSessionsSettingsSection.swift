@@ -26,9 +26,9 @@ struct ClaudeSessionsSettingsSection: View {
                         .disabled(!controller.canConnectHooks)
                 }
             }
+            .id(SettingsHooksReveal.row)
             if let review = controller.hooksReview {
                 SettingsChangeReview(review: review, onCancel: controller.cancelHooksReview, onConfirm: controller.confirmHooksReview)
-                    .id(SettingsHooksReviewReveal.review)
             }
             VStack(alignment: .leading, spacing: 4) {
                 Toggle("Run Terminal chats in tmux", isOn: $settings.runsTerminalChatsInTmux)
@@ -57,18 +57,21 @@ struct ClaudeSessionsSettingsSection: View {
     }
 }
 
-/// Shows the session hooks' review as it opens. Settings is one long form, and the review can be asked for from outside it
-/// (Control Room's first run), Settings opening with it.
-struct SettingsHooksReviewReveal: ViewModifier {
-    static let review = "session hooks review"
+/// Scrolls Settings, one long form, to the session hooks once they are asked for from outside it: to their row, with the
+/// review under it, or in the section's footer the reason there is none. Settings may be open already or open with it. What
+/// Settings' own buttons open is in view.
+struct SettingsHooksReveal: ViewModifier {
+    static let row = "session hooks"
 
-    let isOpen: Bool
+    let sessions: ClaudeSessionsController
 
     func body(content: Content) -> some View {
         ScrollViewReader { form in
-            content.onChange(of: isOpen, initial: true) { _, isOpen in
-                // No further than it takes: a review opened by Settings' own button is mostly in view.
-                if isOpen { form.scrollTo(Self.review) }
+            content.onChange(of: sessions.asksForHooksInSettings, initial: true) { _, isAsked in
+                guard isAsked else { return }
+                // A little under the top, so the section's header shows too.
+                form.scrollTo(Self.row, anchor: UnitPoint(x: 0.5, y: 0.1))
+                sessions.hooksShownInSettings()
             }
         }
     }

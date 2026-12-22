@@ -64,6 +64,9 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
     var card: () -> ControlRoomShownCard? = { nil }
     /// Hands over the window's take of the keyboard for a card (`ControlRoomGridController.takeKeyboardForCard`).
     var onCardKeyboard: (@escaping () -> ControlRoomPickerKeyboard?) -> Void = { _ in }
+    /// Hands over the list's take of a keyboard a card has no one to give back to
+    /// (`ControlRoomGridController.giveListKeyboard`).
+    var onListKeyboard: (@escaping () -> Void) -> Void = { _ in }
 
     func makeNSView(context: Context) -> KeyView {
         KeyView()
@@ -73,6 +76,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         view.onKey = onKey
         view.card = card
         onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
+        onListKeyboard { [weak view] in view?.giveListKeyboard() }
     }
 
     final class KeyView: NSView {
@@ -184,6 +188,19 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         func takeCardKeyboard() -> ControlRoomPickerKeyboard? {
             guard let window else { return nil }
             return ControlRoomCardKeyboard.Holder.hold(in: window, by: nil)
+        }
+
+        /// The chat list, the window's one table outside a card, gets the keyboard while the window itself or what is left of
+        /// a card has it.
+        func giveListKeyboard() {
+            typealias Holder = ControlRoomCardKeyboard.Holder
+            guard let window, let content = window.contentView, Holder.holdsKeyboard(window.firstResponder, in: window),
+                  let list = Self.tables(in: content).first(where: { !Holder.isInCard($0, of: window) }) else { return }
+            window.makeFirstResponder(list)
+        }
+
+        private static func tables(in view: NSView) -> [NSTableView] {
+            (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables)
         }
 
         private func startMonitoring() {

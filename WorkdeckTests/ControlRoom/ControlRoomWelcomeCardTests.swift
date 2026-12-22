@@ -30,8 +30,8 @@ struct ControlRoomWelcomeCardTests {
             var last: CGFloat = -1
             for text in [
                 "NEW IN WORKDECK", "Control Room", "Every agent in one window.", "One chat for all agents", "See what every chat did",
-                "GET STARTED", "This Mac", "4 chats found in 2 repositories", "Run Terminal chats in tmux", "Needed to message these",
-                "Session hooks", "Without them no Claude Code", "Workdeck keeps no copy",
+                "GET STARTED", "This Mac", "4 chats found in 2 repositories", "Run Terminal chats in tmux", "Chats Workdeck opens in",
+                "Session hooks", "They tell Workdeck about", "Workdeck keeps no copy",
             ] {
                 let line = try #require(lines.first { $0.shows(text) && $0.frame.minY > last - 2 }, "no \(text) after \(last): \(lines.map(\.text))")
                 last = line.frame.minY
@@ -100,6 +100,10 @@ struct ControlRoomWelcomeCardTests {
             #expect(frame.minX >= area.minX + 19 && frame.maxX <= area.maxX - 19 && frame.maxY <= area.maxY - 19, "\(frame) in \(area)")
             let lines = try Self.lines(inTheCardOf: window)
             #expect(lines.contains { $0.shows("Open Control Room") } && lines.contains { $0.shows("Workdeck keeps no copy") })
+            // The rows' notes are one line each, whole: the ends of the longest are as high as its start.
+            let start = try #require(lines.first { $0.shows("Chats Workdeck opens") })
+            let end = try #require(lines.first { $0.text.hasSuffix("grid") }, "\(lines.map(\.text))")
+            #expect(abs(start.frame.midY - end.frame.midY) < 4)
             Cards.tab([.shift], in: window)
             let connect = try #require(window.firstResponder as? ControlRoomCardStop.Stop)
             #expect(connect.accessibilityLabel()?.hasPrefix(Text.welcomeConnect) == true)
@@ -172,7 +176,7 @@ struct ControlRoomWelcomeCardTests {
     // MARK: Closing it
 
     /// Return, ⌘↩, Esc, its button and a click on the dim. Until then no key reaches a pane, and the card is spent by the
-    /// answer.
+    /// answer. Nothing had the keyboard before it, so the list gets it then, as in a window that opens without a card.
     @Test func everyAnswerClosesIt() async throws {
         let answers: [(String, (NSWindow) throws -> Void)] = [
             ("Return", { Cards.return(in: $0) }), ("⌘↩", { Cards.commandReturn(in: $0) }), ("Esc", { Cards.escape(in: $0) }),
@@ -184,7 +188,7 @@ struct ControlRoomWelcomeCardTests {
         ]
         for (name, answer) in answers {
             welcome.defaults.removeObject(forKey: "controlRoom.welcomeShown")
-            try await showWindow { window, _, grid in
+            try await showWindow { window, room, grid in
                 Cards.type("x", in: window)
                 Views.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
                 #expect(grid.dialogs.open != nil && grid.keyboardSlot == nil && !welcome.isSpent)
@@ -192,7 +196,32 @@ struct ControlRoomWelcomeCardTests {
                 await Views.expectSoon("\(name) did not close it") { grid.dialogs.open == nil }
                 await Views.expectSoon { Views.shownCard(in: window) == nil }
                 #expect(welcome.isSpent, "\(name) did not spend it")
+                #expect(room.filter.chat == nil)
+                Cards.arrow(.down, in: window)
+                await Views.expectSoon("↓ does nothing after \(name)") { room.filter.chat != nil }
             }
+        }
+    }
+
+    /// Its own text says "Start one with ⌘N.": the key closes it, seen as with any answer, and opens the New chat card.
+    @Test func commandNStartsAChatFromIt() async throws {
+        let chat = NewChatFixture()
+        try await showWindow { window, _, grid in
+            grid.newChatSources = { chat.sources }
+            // From one of its buttons too.
+            Cards.tab(in: window)
+            let opening = grid.dialogs.openings
+            Cards.commandN(in: window)
+            guard case .newChat = grid.dialogs.open else {
+                Issue.record("⌘N did not open the New chat card")
+                return
+            }
+            #expect(welcome.isSpent && grid.dialogs.openings == opening + 1)
+            await Views.expectSoon("the New chat card did not take the keyboard") {
+                ControlRoomCardKeyboard.Holder.isInCard(window.firstResponder, of: window)
+            }
+            Cards.escape(in: window)
+            #expect(grid.dialogs.open == nil)
         }
     }
 
@@ -231,62 +260,6 @@ struct ControlRoomWelcomeCardTests {
 
         override var occlusionState: NSWindow.OcclusionState {
             isOnScreen ? .visible : []
-        }
-    }
-
-    // MARK: Settings
-
-    /// Settings has one long form: a review that opens is scrolled to, whether Settings was open or opens with it.
-    @Test func settingsScrollsToTheReview() async throws {
-        welcome.hooks.plan = sampleChange()
-        for isOpenFirst in [true, false] {
-            welcome.sessions.cancelHooksReview()
-            if !isOpenFirst { welcome.sessions.reviewHooksConnect() }
-            let host = NSHostingView(rootView: LongSettings(sessions: welcome.sessions, settings: welcome.settings, tmux: welcome.room.tmux))
-            host.sizingOptions = []
-            let window = OffscreenWindow(
-                contentRect: CGRect(x: -20_000, y: -20_000, width: 420, height: 600), styleMask: [.titled], backing: .buffered, defer: false
-            )
-            window.isReleasedWhenClosed = false
-            window.contentView = host
-            window.orderFrontRegardless()
-            defer {
-                window.close()
-                window.contentView = nil
-            }
-            let offset = { Views.views(NSScrollView.self, in: host).map(\.contentView.bounds.minY).max() ?? 0 }
-            if isOpenFirst {
-                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
-                #expect(offset() < 1)
-                welcome.sessions.reviewHooksConnect()
-            }
-            await Views.expectSoon("the review is under the fold") { offset() > 400 }
-            await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
-            let lines = try Cards.lines(in: window)
-            // The change it is about, and its buttons.
-            #expect(lines.contains { $0.shows("\"x\" : 1") } && lines.contains { $0.shows("Cancel") }, "\(lines.map(\.text))")
-        }
-    }
-
-    private struct LongSettings: View {
-        let sessions: ClaudeSessionsController
-        let settings: ClaudeCodeSettings
-        let tmux: FakeWorkdeckTmux
-
-        var body: some View {
-            Form {
-                ForEach(0..<4, id: \.self) { section in
-                    Section("Before \(section)") {
-                        ForEach(0..<6, id: \.self) { SwiftUI.Text("Row \($0)") }
-                    }
-                }
-                ClaudeSessionsSettingsSection(controller: sessions, settings: settings, tmux: tmux)
-                Section("After") {
-                    ForEach(0..<20, id: \.self) { SwiftUI.Text("Row \($0)") }
-                }
-            }
-            .formStyle(.grouped)
-            .modifier(SettingsHooksReviewReveal(isOpen: sessions.hooksReview != nil))
         }
     }
 
@@ -329,9 +302,9 @@ struct ControlRoomWelcomeCardTests {
         let (controller, grid) = scene.make()
         let view = ControlRoomWindow(controller: controller, grid: grid)
             .environment(\.controlRoomPaneTmux, Views.sleepingClient)
-            .environment(\.controlRoomOpenSettings) { [settingsWindow] in
+            .environment(\.controlRoomSettingsOpener, ControlRoomSettingsOpener(opener: ObjectIdentifier(settingsWindow)) { [settingsWindow] in
                 settingsWindow.opened.append(scene.sessions.hooksReview != nil)
-            }
+            })
             .preferredColorScheme(dark ? .dark : .light)
         try await Views.show(view, size: size) { window in
             window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)

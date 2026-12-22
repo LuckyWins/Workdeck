@@ -154,6 +154,11 @@ struct WelcomeModelTests {
         welcome.isOn = true
         grid.greet()
         #expect(grid.showsCloseCard && grid.dialogs.open == nil)
+        // ⌘N answers first run's card only.
+        let chat = NewChatFixture()
+        grid.newChatSources = { chat.sources }
+        grid.newChatByKey()
+        #expect(grid.showsCloseCard && grid.dialogs.open == nil)
         grid.cancelClose()
         #expect(Self.model(grid) != nil)
         grid.dialogs.discard()
@@ -255,6 +260,7 @@ struct WelcomeModelTests {
         model.reviewHooks()
         #expect(welcome.sessions.hooksReview?.action == .connect)
         #expect(model.needsHooks && welcome.hooks.reviewedConnects.isEmpty && !welcome.settings.isEnabled)
+        #expect(welcome.sessions.asksForHooksInSettings, "Settings opens where it was left")
         welcome.sessions.confirmHooksReview()
         #expect(!model.needsHooks)
     }
