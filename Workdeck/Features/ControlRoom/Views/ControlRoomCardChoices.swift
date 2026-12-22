@@ -121,6 +121,8 @@ struct ControlRoomChoiceCard: View {
     let note: String
     /// The title for VoiceOver, without its symbol.
     var spokenTitle: String?
+    /// Shown under the resting pointer: the whole of a title that a narrow card can cut. None for a title of Workdeck's own.
+    var help = ""
     let isPicked: Bool
     /// Whether it can be picked at all; dimmed when not.
     var isOffered = true
@@ -135,6 +137,11 @@ struct ControlRoomChoiceCard: View {
     private typealias Metrics = ControlRoomChoiceMetrics
 
     var body: some View {
+        choice.help(help)
+    }
+
+    @ViewBuilder
+    private var choice: some View {
         if let onPick {
             Button(action: onPick) { card }
                 .buttonStyle(ControlRoomCardPressStyle())
@@ -450,5 +457,45 @@ struct ControlRoomCardMessage: NSViewRepresentable {
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView scroll: NSScrollView, context: Context) -> CGSize? {
         CGSize(width: proposal.width ?? 200, height: Self.height(lines: lines))
+    }
+}
+
+/// What went wrong, in a card's red, to be selected and copied: it can hold the path of a worktree that was left. An AppKit
+/// label, whose selection lies in the window's field editor, so the card's keys go on from it as from a one-line field:
+/// Return is the main button, Esc cancels and Tab goes to a control, while the label is no stop of Tab itself.
+struct ControlRoomCardError: NSViewRepresentable {
+    /// Room for git's reason (`GitCheckout.maxReason`) and the sentence that names what is left.
+    static let lines = 10
+
+    let text: String
+
+    final class Label: NSTextField {
+        override var canBecomeKeyView: Bool {
+            false
+        }
+    }
+
+    func makeNSView(context: Context) -> Label {
+        let label = Label(wrappingLabelWithString: text)
+        label.isSelectable = true
+        label.focusRingType = .none
+        label.font = .systemFont(ofSize: 12)
+        label.textColor = ControlRoomChoiceMetrics.error
+        label.maximumNumberOfLines = Self.lines
+        label.cell?.truncatesLastVisibleLine = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return label
+    }
+
+    func updateNSView(_ label: Label, context: Context) {
+        if label.stringValue != text {
+            label.stringValue = text
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView label: Label, context: Context) -> CGSize? {
+        let width = max(1, min(proposal.width ?? 400, 10_000))
+        label.preferredMaxLayoutWidth = width
+        return CGSize(width: width, height: label.intrinsicContentSize.height)
     }
 }

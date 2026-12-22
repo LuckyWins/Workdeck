@@ -257,6 +257,13 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         return agent == .codex ? codex == .offered : account != nil
     }
 
+    /// Start waits for git or for the Default Account of the project just picked. A press of it meanwhile is not kept: a
+    /// chat that starts by itself later would surprise.
+    var isReadingProject: Bool {
+        guard isTmuxAvailable, project != nil, !isStarting, !hasStarted else { return false }
+        return checkout == nil || (agent == .claudeCode && account == nil && projectAccount == nil)
+    }
+
     /// Where the chat opens, or what is missing.
     var footer: String {
         guard isTmuxAvailable else { return TmuxSettingText.caption(tmuxAvailable: false) }

@@ -78,6 +78,8 @@ nonisolated enum ControlRoomText {
     static let newChatNoMatch = "No project matches."
     static let newChatNoProjects = "No projects yet."
     static let newChatReading = "Reading projects…"
+    /// In place of the footer's sentence while Start waits for git or the project's Default Account.
+    static let newChatReadingProject = "Reading the project…"
     static let newChatChooseFolder = "Choose a folder…"
     /// The folder panel's button and the line over its files.
     static let newChatUseFolder = "Use Folder"

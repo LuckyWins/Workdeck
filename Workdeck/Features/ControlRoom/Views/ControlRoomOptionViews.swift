@@ -700,11 +700,26 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
     func updateNSView(_ field: Field, context: Context) {
         context.coordinator.line = self
         field.onFocusChange = onFocusChange
-        if field.stringValue != text {
+        // While an input method composes, the editor holds more than was typed: giving the field its text again would end
+        // the composition and leave its letters there. What it confirms comes as typed.
+        if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true, field.stringValue != text {
             field.stringValue = text
         }
-        field.isEnabled = isEnabled
-        field.placeholderString = placeholder
+        if field.isEnabled != isEnabled {
+            let hadKeyboard = field.currentEditor() != nil
+            field.isEnabled = isEnabled
+            if hadKeyboard, field.currentEditor() == nil {
+                // AppKit takes the keyboard from a field that is turned off without telling its delegate. Not while SwiftUI
+                // updates the view: it changes what it shows.
+                DispatchQueue.main.async { [weak field] in
+                    guard let field, field.currentEditor() == nil else { return }
+                    field.onFocusChange?(false)
+                }
+            }
+        }
+        if field.placeholderString != placeholder {
+            field.placeholderString = placeholder
+        }
         let turnedOn = takesFocus && !context.coordinator.tookFocus
         context.coordinator.tookFocus = takesFocus
         guard turnedOn else { return }

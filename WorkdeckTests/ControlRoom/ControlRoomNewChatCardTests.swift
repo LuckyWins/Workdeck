@@ -16,10 +16,16 @@ struct ControlRoomNewChatCardTests {
     private let chat = NewChatFixture()
     private let room = ControlRoomFixture()
     private let folders = Folders()
+    private let panes = Panes()
 
     /// What "Choose a folder…" is answered with, and how often it was asked.
     @MainActor private final class Folders {
         var answer: URL?
+        var asked = 0
+    }
+
+    /// How often the card asked where its chat goes: each time it is drawn.
+    @MainActor private final class Panes {
         var asked = 0
     }
 
@@ -106,6 +112,68 @@ struct ControlRoomNewChatCardTests {
             chat.git.states[chat.live[1].path] = nil
             gate.open()
             await Views.expectSoon("the row stayed outside git") { Self.stop("Current branch", in: window) == nil }
+        }
+    }
+
+    /// While git or the Default Account is still asked nothing starts, and the footer says why in place of its sentence. A
+    /// press meanwhile is not kept: no chat starts by itself later.
+    @Test func theFooterSaysTheProjectIsBeingRead() async throws {
+        for waitsForGit in [true, false] {
+            try await showWindow { window, _, grid in
+                let model = try await open(grid, in: window)
+                #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("Opens in pane 3.") })
+                let frame = Views.shownCardFrame(in: window)
+                let gate = TestGate()
+                if waitsForGit {
+                    chat.git.stateGate = { _ in await gate.wait() }
+                } else {
+                    chat.defaultAccountGate = { _ in await gate.wait() }
+                }
+                Self.arrow(.down, in: window)
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                #expect(!model.canStart)
+                let waiting = try Self.lines(inTheCardOf: window)
+                #expect(waiting.contains { $0.shows("Reading the project") } && !waiting.contains { $0.shows("Opens in pane") }, "\(waiting.map(\.text))")
+                #expect(Views.shownCardFrame(in: window) == frame)
+                Self.return(in: window)
+                Self.commandReturn(in: window)
+                gate.open()
+                await model.settle()
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                #expect(model.canStart && !model.isStarting && chat.starter.requests.isEmpty, "a press was kept")
+                let read = try Self.lines(inTheCardOf: window)
+                #expect(read.contains { $0.shows("Opens in pane 3.") } && !read.contains { $0.shows("Reading the project") }, "\(read.map(\.text))")
+                chat.git.stateGate = nil
+                chat.defaultAccountGate = nil
+            }
+        }
+    }
+
+    /// Chats that come into the grid while the card is open take the pane it promised: the footer names the next one, then
+    /// the chat that gives way.
+    @Test func theFooterFollowsThePanes() async throws {
+        try await showWindow(realPanes: true) { window, controller, grid in
+            try await open(grid, in: window)
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("Opens in pane 3.") })
+            /// A chat starts to work in Workdeck's tmux.
+            @MainActor func comes(_ name: String) async throws {
+                room.tmux.names[name] = name
+                if !room.lists.claude.contains(where: { $0.id == name }) {
+                    room.lists.claude.append(ClaudeSession(id: name, cwd: chat.live[0].path, status: .working, since: fixedNow, lastEventAt: fixedNow))
+                }
+                controller.receive([HookEvent(time: room.now, name: .sessionStart, sessionID: name)], from: .claudeCode)
+                await controller.settle()
+                await Views.expectSoon("\(name) is in no pane") { grid.grid.slot(of: name) != nil }
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            }
+            try await comes("hero")
+            #expect(grid.grid.slot(of: "hero") == 2)
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("Opens in pane 4.") })
+            try await comes("docs")
+            let promised = try #require(grid.newChatPane(for: .free))
+            #expect(promised.replaces != nil)
+            let lines = try Self.lines(inTheCardOf: window)
+            #expect(lines.contains { $0.shows(ControlRoomText.newChatFooter(promised)) }, "\(promised): \(lines.map(\.text))")
         }
     }
 
@@ -221,7 +289,83 @@ struct ControlRoomNewChatCardTests {
         #expect(ControlRoomChoiceRow.columns(for: 1, in: 40) == 1)
     }
 
+    /// The longest name Workdeck suggests, 40 characters, shows whole in its field.
+    @Test func theBranchFieldHoldsTheLongestSuggestion() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            let name = "build-the-review-screen-for-the-settings"
+            try #require(name.count == GitCheckout.maxSuggestion)
+            model.message = "Build the review screen for the settings, in the same style"
+            await model.settle()
+            await Views.expectSoon { Self.branchField(in: window)?.stringValue == name }
+            let field = try #require(Self.branchField(in: window))
+            let needed = try #require(field.cell).cellSize.width
+            #expect(field.bounds.width >= needed, "\(field.bounds.width) for \(needed)")
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows(name) })
+            #expect(abs(try #require(Views.shownCardFrame(in: window)).width - 700) < 1)
+        }
+    }
+
+    /// A project's name as long as its row leaves its path room: cut, both can still be read.
+    @Test func aLongProjectNameLeavesItsPathRoom() async throws {
+        let name = "client-portal-" + String(repeating: "with-a-very-long-name-", count: 6) + "end"
+        chat.chats = [try chat.folder(name, minutesAgo: 9)]
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            for key in "portal" { Self.type(key, in: window) }
+            await Views.expectSoon { model.shownProjects.count == 1 && model.project?.name == name }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            let search = try #require(Self.search(in: window)).frameInContent
+            let row = try Self.lines(inTheCardOf: window).filter { $0.frame.midY > search.maxY + 8 && $0.frame.midY < search.maxY + 44 }
+            let start = PathText.abbreviated(chat.chats[0].path).prefix(8)
+            #expect(row.contains { $0.shows("client-portal") } && row.contains { $0.shows(String(start)) }, "\(row.map(\.text))")
+            let card = try #require(Views.shownCardFrame(in: window))
+            #expect(row.allSatisfy { $0.frame.maxX < card.maxX - 22 })
+        }
+    }
+
     // MARK: Keys
+
+    /// An input method composes in a field while agents work, which draws the card again up to four times a second: what it
+    /// composes stays as it is, and what it confirms is there once.
+    @Test func aCompositionSurvivesTheCardsRedraws() async throws {
+        try await showWindow(realPanes: true) { window, controller, grid in
+            let model = try await open(grid, in: window)
+            /// An agent's event, and the card drawn again with it.
+            @MainActor func agentWorks() async throws {
+                let asked = panes.asked
+                room.lists.claude[0].status = room.lists.claude[0].status == .working ? .waiting : .working
+                controller.receive([HookEvent(time: room.now, name: .preToolUse, sessionID: "review")], from: .claudeCode)
+                await controller.settle()
+                await Views.expectSoon("the card was not drawn again") { panes.asked > asked }
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            }
+            let fields: [(String, () -> NSView?, () -> String)] = [
+                ("the message", { Self.message(in: window) }, { model.message }),
+                ("the branch", { Self.branchField(in: window) }, { model.branchName }),
+                ("the search", { Self.search(in: window) }, { model.query }),
+            ]
+            let none = NSRange(location: NSNotFound, length: 0)
+            for (name, field, text) in fields {
+                window.makeFirstResponder(try #require(field()))
+                let editor = try #require(window.firstResponder as? NSTextView)
+                editor.selectAll(nil)
+                Self.type("a", in: window)
+                await Views.expectSoon { text() == "a" }
+                editor.setMarkedText("に", selectedRange: NSRange(location: 1, length: 0), replacementRange: none)
+                try await agentWorks()
+                #expect(editor.hasMarkedText() && editor.string == "aに", "\(name): \(editor.string)")
+                editor.setMarkedText("日本", selectedRange: NSRange(location: 0, length: 2), replacementRange: none)
+                try await agentWorks()
+                #expect(editor.hasMarkedText() && editor.selectedRange() == NSRange(location: 1, length: 2), "\(name): \(editor.string)")
+                editor.insertText("日本", replacementRange: none)
+                await Views.expectSoon("\(name): \(text())") { text() == "a日本" }
+                try await agentWorks()
+                #expect(!editor.hasMarkedText() && editor.string == "a日本", "\(name): \(editor.string)")
+                #expect(window.firstResponder === editor)
+            }
+        }
+    }
 
     @Test func commandNOpensItAndTypingGoesToItsSearch() async throws {
         try await showWindow { window, _, grid in
@@ -544,6 +688,109 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
+    /// The blue line says where the keyboard is: a field that is off while the chat starts has none.
+    @Test func aFieldThatIsOffHasNoBlueLine() async throws {
+        for isSearch in [true, false] {
+            let gate = TestGate()
+            chat.starter.gate = { await gate.wait() }
+            chat.starter.results = [.failure(.notStarted(worktree: nil))]
+            try await showWindow { window, _, grid in
+                let model = try await open(grid, in: window)
+                let field = try #require(isSearch ? Self.search(in: window) : Self.branchField(in: window))
+                window.makeFirstResponder(field)
+                // The middle of the box's top line.
+                let box = field.frameInContent.insetBy(dx: isSearch ? -10 : -8, dy: isSearch ? -7 : -4)
+                @MainActor func isBlue() throws -> Bool {
+                    let color = try Pixels(window, dark: true).color(at: CGPoint(x: box.midX, y: box.minY + 0.25))
+                    return color.blue > color.red + 100
+                }
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                #expect(try isBlue())
+                Self.return(in: window)
+                await Views.expectSoon { model.isStarting && !field.isEnabled }
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                #expect(try !isBlue(), "a field that is off looks as if it had the keyboard")
+                gate.open()
+                await Views.expectSoon { model.error != nil && field.currentEditor() === window.firstResponder }
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                #expect(try isBlue())
+            }
+        }
+    }
+
+    /// The error can hold the path of a worktree that was left: it is selected to be copied, and the card's keys go on.
+    @Test func theErrorCanBeSelectedAndTheKeysStayTheCards() async throws {
+        let worktree = URL(filePath: "/Users/test/Development/Workdeck/.claude/worktrees/review")
+        chat.starter.results = [.failure(.notStarted(worktree: worktree)), .failure(.notStarted(worktree: worktree))]
+        try await showWindow { window, _, grid in
+            Views.click(try #require(Views.terminal(in: window, slot: 0, grid: grid)), in: window)
+            await Views.expectSoon { grid.keyboardSlot == 0 }
+            let model = try await open(grid, in: window)
+            let error = ChatStartError.notStarted(worktree: worktree).message
+            @MainActor func select() async throws -> NSTextView {
+                let label = try #require(window.contentView.flatMap { content in
+                    Views.views(NSTextField.self, in: content).first { $0.stringValue == error }
+                }, "the error cannot be selected")
+                #expect(!label.isEditable && !label.canBecomeKeyView, "Tab stops at the error")
+                label.selectText(nil)
+                let editor = try #require(window.firstResponder as? NSTextView)
+                #expect((editor.string as NSString).substring(with: editor.selectedRange()) == error)
+                // The card's hold on the keyboard leaves it.
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                #expect(window.firstResponder === editor && editor.selectedRange().length > 0)
+                return editor
+            }
+            Self.return(in: window)
+            await Views.expectSoon { model.error == error }
+            await Views.expectSoon { Self.searchHasKeyboard(in: window) }
+            let shown = try Self.lines(inTheCardOf: window).map(\.text).joined()
+            #expect(shown.contains("worktrees/review"), "\(shown)")
+            let editor = try await select()
+            Self.type("x", in: window)
+            #expect(editor.string == error && model.query.isEmpty && model.message.isEmpty)
+            // Tab goes on, round to the card's first control; Return starts, Esc cancels.
+            Self.tab(in: window)
+            #expect(Self.searchHasKeyboard(in: window))
+            _ = try await select()
+            Self.return(in: window)
+            await Views.expectSoon("Return did not start") { chat.starter.requests.count == 2 && model.error == error }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            _ = try await select()
+            Self.escape(in: window)
+            #expect(grid.dialogs.open == nil)
+            await Views.expectSoon("the pane did not get the keyboard back") {
+                window.firstResponder === Views.terminal(in: window, slot: 0, grid: grid)
+            }
+        }
+    }
+
+    /// As long as an error gets, git's reason and what is left, it shows whole over the footer, in the smallest window too.
+    @Test func aLongErrorShowsWhole() async throws {
+        chat.starter.results = [.failure(Self.longError)]
+        try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 600)) { window, _, grid in
+            let model = try await open(grid, in: window)
+            Self.return(in: window)
+            await Views.expectSoon { model.error != nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            let frame = try #require(Views.shownCardFrame(in: window))
+            let area = try #require(Views.detailFrame(in: window))
+            #expect(frame.maxY <= area.maxY - 19, "\(frame) in \(area)")
+            let label = try #require(window.contentView.flatMap { Views.views(ControlRoomCardError.Label.self, in: $0).first })
+            #expect(frame.contains(label.frameInContent))
+            label.maximumNumberOfLines = 0
+            #expect(label.bounds.height >= label.intrinsicContentSize.height, "\(label.bounds) cuts \(label.intrinsicContentSize)")
+            let lines = try Self.lines(inTheCardOf: window)
+            let footer = try #require(lines.first { $0.shows("Opens in pane 3.") })
+            #expect(lines.contains { $0.shows("Start chat") } && label.frameInContent.maxY <= footer.frame.minY + 2)
+        }
+    }
+
+    private static let longError = ChatStartError.noWorktree(GitError(
+        message: GitCheckout.reason(from: "fatal: could not check out the branch: " + String(repeating: "a hook of this repository refused it, ", count: 12))
+            + "\nWorkdeck left the folder /Users/test/Development/xcodeProjects/Workdeck/.claude/worktrees/"
+            + "build-the-review-screen-for-the-settings and the branch 'build-the-review-screen-for-the-settings' in place."
+    ))
+
     /// A click on the dim cancels until a first message is typed.
     @Test func aTypedMessageKeepsTheCardOpen() async throws {
         try await showWindow { window, _, grid in
@@ -645,6 +892,16 @@ struct ControlRoomNewChatCardTests {
                     gate.open()
                     await Views.expectSoon { model.error != nil }
                     try await write("error")
+                    chat.starter.results = [.failure(Self.longError)]
+                    await model.start()
+                    try await write("error-long")
+                    let asked = TestGate()
+                    chat.git.stateGate = { _ in await asked.wait() }
+                    model.movePick(by: 1)
+                    try await write("reading")
+                    asked.open()
+                    chat.git.stateGate = nil
+                    await model.settle()
                     model.agent = .codex
                     try await write("codex")
                     chat.starter.gate = nil
@@ -669,10 +926,11 @@ struct ControlRoomNewChatCardTests {
     // MARK: Helpers
 
     /// Control Room's window as the artboard has it: chats in three repositories, two of them in panes 1 and 2, panes 3
-    /// and 4 empty and pinned. The card's own sources are `chat`'s, its start too unless `realStarter`.
+    /// and 4 empty and pinned. The card's own sources are `chat`'s, its start too unless `realStarter`, and what it
+    /// reads of the window unless `realPanes`: then an agent's event draws it again, and panes 3 and 4 are automatic.
     private func showWindow(
         _ size: CGSize = CGSize(width: 1400, height: 900), room fixture: ControlRoomFixture? = nil, dark: Bool = true, inTmux: Bool = true,
-        inGit: Bool = true, realStarter: Bool = false,
+        inGit: Bool = true, realStarter: Bool = false, realPanes: Bool = false,
         _ body: (NSWindow, ControlRoomController, ControlRoomGridController) async throws -> Void
     ) async throws {
         let fixture = fixture ?? room
@@ -686,7 +944,7 @@ struct ControlRoomNewChatCardTests {
             ClaudeSession(id: id, cwd: project.path, status: .working, since: fixedNow, lastEventAt: project.lastUsed)
         }
         fixture.tmux.names = inTmux ? ["review": "review", "api": "api"] : [:]
-        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: [], pinned: [0, 1, 2, 3]))
+        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: [], pinned: realPanes ? [0, 1] : [0, 1, 2, 3]))
         let controller = fixture.makeController()
         let grid = fixture.makeGrid(for: controller, defaults: defaults)
         if inTmux {
@@ -698,9 +956,16 @@ struct ControlRoomNewChatCardTests {
             ? ChatStarter(tmux: fixture.tmux, git: chat.git, panes: grid, accounts: { [.main(home: URL(filePath: "/Users/test"))] },
                           codexBinary: { nil }, log: { _ in })
             : nil
-        grid.newChatSources = { [chat] in
+        grid.newChatSources = { [chat, panes] in
             var sources = chat.sources
             sources.version = { $0 == .codex ? "0.98.0" : "2.1.354" }
+            if realPanes {
+                sources.liveChatCount = { controller.live.count }
+                sources.pane = {
+                    panes.asked += 1
+                    return grid.newChatPane(for: $0)
+                }
+            }
             if let starter {
                 sources.starter = starter
                 sources.accounts = { [Self.usage("main", 62, resetsIn: 80)] }

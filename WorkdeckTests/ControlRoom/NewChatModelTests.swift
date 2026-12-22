@@ -470,6 +470,39 @@ final class NewChatModelTests {
         #expect(model.footer == "Opens in Terminal.")
     }
 
+    /// Start waits for git and for the project's Default Account, unless an account is picked by hand or none is needed.
+    @Test func startWaitsForGitAndTheDefaultAccount() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        let (git, account) = (TestGate(), TestGate())
+        fixture.git.stateGate = { _ in await git.wait() }
+        fixture.defaultAccountGate = { _ in await account.wait() }
+        let model = NewChatModel(sources: fixture.sources, project: folder.path, target: .free)
+        #expect(model.isReadingProject && !model.canStart)
+        model.agent = .codex
+        #expect(model.isReadingProject, "git is still asked")
+        git.open()
+        #expect(await yields { model.isCheckoutKnown })
+        #expect(!model.isReadingProject && model.canStart, "Codex needs no account")
+        model.agent = .claudeCode
+        #expect(model.isReadingProject && !model.canStart)
+        model.account = "work"
+        #expect(!model.isReadingProject && model.canStart)
+        account.open()
+        await model.settle()
+        #expect(!model.isReadingProject)
+        #expect(await model.start())
+        #expect(!model.isReadingProject)
+
+        // Nothing Start waits for: no tmux, no project, no account that is on.
+        fixture.isTmuxAvailable = false
+        #expect(!NewChatModel(sources: fixture.sources, project: folder.path, target: .free).isReadingProject)
+        fixture.isTmuxAvailable = true
+        #expect(!NewChatModel(sources: fixture.sources, target: .free).isReadingProject)
+        fixture.accounts = []
+        let without = await fixture.model(project: folder.path)
+        #expect(!without.isReadingProject && !without.canStart)
+    }
+
     /// The pane is kept for the chat from then on, so asking again would name another.
     @Test func theFooterStaysWhileTheChatStarts() async throws {
         fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]

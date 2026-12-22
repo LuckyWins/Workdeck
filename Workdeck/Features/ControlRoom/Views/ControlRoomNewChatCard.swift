@@ -106,6 +106,13 @@ struct ControlRoomNewChatCard: View {
     static let top: CGFloat = 60
     /// Three rows of projects, 32 pt each and 6 pt apart.
     static let projectsHeight: CGFloat = 3 * 32 + 2 * 6
+    static let branchFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
+    /// The longest name Workdeck suggests, whole: 40 characters, 2 pt of AppKit's own at each end, the caret after them, and
+    /// the box's 8 pt.
+    static let branchWidth: CGFloat = {
+        let name = String(repeating: "0", count: GitCheckout.maxSuggestion) as NSString
+        return ceil(name.size(withAttributes: [.font: branchFont]).width) + 2 * 2 + 2 + 2 * 8
+    }()
 
     let model: NewChatModel
     let dialogs: ControlRoomDialogs
@@ -288,7 +295,8 @@ struct ControlRoomNewChatCard: View {
     /// Other Macs come later (dialogs spec §1): there is nothing to pick here yet.
     private var macs: some View {
         ControlRoomChoiceRow {
-            ControlRoomChoiceCard(title: system.macName(), note: ControlRoomText.newChatThisMac(chats: model.liveChatCount), isPicked: true)
+            let name = system.macName()
+            ControlRoomChoiceCard(title: name, note: ControlRoomText.newChatThisMac(chats: model.liveChatCount), help: name, isPicked: true)
             ControlRoomChoiceCard(title: ControlRoomText.newChatOtherMacs, note: ControlRoomText.newChatComingSoon, isPicked: false, isOffered: false)
         }
     }
@@ -322,8 +330,8 @@ struct ControlRoomNewChatCard: View {
                 ControlRoomChoiceRow {
                     ForEach(model.accounts) { account in
                         ControlRoomChoiceCard(
-                            title: account.name, note: ControlRoomText.accountUse(account, now: model.now), isPicked: account.name == picked,
-                            isEnabled: !model.isStarting, usage: account
+                            title: account.name, note: ControlRoomText.accountUse(account, now: model.now), help: account.name,
+                            isPicked: account.name == picked, isEnabled: !model.isStarting, usage: account
                         ) { model.account = account.name }
                     }
                 }
@@ -364,11 +372,12 @@ struct ControlRoomNewChatCard: View {
                     model.branch = .worktree
                 },
                 onSubmit: start, onFocusChange: { focusChanged(.branch, $0) },
-                label: ControlRoomText.newChatBranchName, font: .monospacedSystemFont(ofSize: 12, weight: .regular), textColor: Metrics.text
+                label: ControlRoomText.newChatBranchName, font: Self.branchFont, textColor: Metrics.text
             )
             .modifier(ControlRoomCardFieldBox(hasKeyboard: focused == .branch, vertical: 4, horizontal: 8) { takesKeyboard = .branch })
-            .frame(width: 220)
-            // Longer than the field.
+            // Narrower only where the card is.
+            .frame(maxWidth: Self.branchWidth)
+            // A typed one can be longer than the field.
             .help(model.branchName)
         }
         if let note = row.note {
@@ -392,14 +401,20 @@ struct ControlRoomNewChatCard: View {
     private var footer: some View {
         VStack(alignment: .leading, spacing: 4) {
             if let error = model.error {
-                Text(verbatim: error)
-                    .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.error))
-                    .lineLimit(6)
+                ControlRoomCardError(text: error)
             }
+            let isReading = model.isReadingProject
             Text(verbatim: model.footer)
-                .foregroundStyle(Color(nsColor: Metrics.note))
                 .lineLimit(3)
                 .truncationMode(.middle)
+                // It keeps its lines, so the card does not jump with every ↑↓.
+                .opacity(isReading ? 0 : 1)
+                .accessibilityHidden(isReading)
+                .overlay(alignment: .topLeading) {
+                    // Whole, however short the sentence is.
+                    if isReading { Text(verbatim: ControlRoomText.newChatReadingProject).fixedSize() }
+                }
+                .foregroundStyle(Color(nsColor: Metrics.note))
         }
         .font(.system(size: 12))
         .fixedSize(horizontal: false, vertical: true)
@@ -455,11 +470,14 @@ private struct ControlRoomNewChatProjectRow: View {
                 Text(verbatim: project.name)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Color(nsColor: ControlRoomDialogCardMetrics.text))
+                    .truncationMode(.middle)
                     .layoutPriority(1)
                 Text(verbatim: path)
                     .font(.system(size: 11, design: .monospaced))
                     .foregroundStyle(Color(nsColor: ControlRoomDialogCardMetrics.note))
                     .truncationMode(.middle)
+                    // A name as long as the row leaves it this much: its first folders and its last.
+                    .frame(minWidth: 160, alignment: .leading)
                 Spacer(minLength: 0)
             }
             .lineLimit(1)
