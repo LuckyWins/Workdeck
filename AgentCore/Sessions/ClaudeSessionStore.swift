@@ -23,6 +23,12 @@ final class ClaudeSessionStore {
     /// Live sessions not listed yet: started, cleared or resumed, waiting for their first prompt. Open all the same,
     /// so "With sessions" keeps the notch for them (polish batch spec §3).
     private(set) var blankSessions: [ClaudeSession] = []
+    /// A live session, listed or not yet: Control Room shows those too, and one can turn blank after an alert named it (a
+    /// chat moved to another account).
+    func session(id: String) -> ClaudeSession? {
+        sessions.first { $0.id == id } ?? blankSessions.first { $0.id == id }
+    }
+
     private(set) var now: Date
 
     @ObservationIgnored var onChange: (() -> Void)?

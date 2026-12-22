@@ -61,7 +61,8 @@ final class WorkdeckTmuxControllerTests {
         installed: Bool = true,
         launcher: FakeTerminalLauncher = FakeTerminalLauncher(),
         starts: StartRecorder = StartRecorder(),
-        parentPID: @escaping @Sendable (Int32) -> Int32? = { _ in nil }
+        parentPID: @escaping @Sendable (Int32) -> Int32? = { _ in nil },
+        socket: URL? = nil
     ) -> WorkdeckTmuxController {
         let binary = tmux.binary
         return WorkdeckTmuxController(
@@ -77,7 +78,7 @@ final class WorkdeckTmuxControllerTests {
             call: tmux.call,
             parentPID: parentPID,
             workspace: workspace,
-            socket: socket
+            socket: socket ?? self.socket
         )
     }
 
@@ -152,6 +153,47 @@ final class WorkdeckTmuxControllerTests {
         let calls = tmux.commands.count
         #expect(await workdeckTmux.refresh() == false)
         #expect(tmux.commands.dropFirst(calls) == ["list-panes"])
+    }
+
+    /// A server that ended leaves its socket's file, where a connection is refused: no panes, and the listing counts. One
+    /// that listens and says nothing, or fails, is a server: the last list stays.
+    @Test(arguments: [true, false]) func anEndedServersSocketListsNoPanes(isListening: Bool) async throws {
+        let place = FileManager.default.temporaryDirectory.appending(path: "wd-\(UUID().uuidString.prefix(8))")
+        let descriptor = try listen(at: place)
+        defer {
+            if isListening { close(descriptor) }
+            try? FileManager.default.removeItem(at: place)
+        }
+        tmux.sessions = ["abc"]
+        tmux.panePIDs = ["abc": 100]
+        let workdeckTmux = controller(socket: place)
+        #expect(await workdeckTmux.refresh())
+        #expect(workdeckTmux.panes.map(\.name) == ["abc"])
+        // tmux's client fails then: "no server running on …".
+        tmux.sessions = nil
+        if !isListening { close(descriptor) }
+        #expect(await workdeckTmux.refresh() == !isListening)
+        #expect(workdeckTmux.panes.map(\.name) == (isListening ? ["abc"] : []))
+        // A call that did not end in time says nothing, whoever listens.
+        tmux.listingTimesOut = true
+        #expect(await workdeckTmux.refresh() == false)
+    }
+
+    /// A socket that listens at `place` and is never answered, as a busy server's.
+    private func listen(at place: URL) throws -> Int32 {
+        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        // A process another test starts meanwhile would go on listening.
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        var address = sockaddr_un()
+        address.sun_family = sa_family_t(AF_UNIX)
+        let path = Array(place.path.utf8)
+        try #require(descriptor >= 0 && path.count < MemoryLayout.size(ofValue: address.sun_path))
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        let bound = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        try #require(bound == 0 && Darwin.listen(descriptor, 5) == 0)
+        return descriptor
     }
 
     @Test func anAttachedTerminalTabComesForward() async {

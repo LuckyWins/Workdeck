@@ -38,6 +38,32 @@ struct ClaudeSessionsTmuxTests {
         #expect(activator.activated.isEmpty)
     }
 
+    /// A chat just resumed, as a move to another account does it, has nothing new in it: no list has it until its first
+    /// prompt, and Control Room, which shows it, opens it all the same. So does an alert from before; the project's first
+    /// chat is not it, nor does an alert without a chat open one that is not listed.
+    @Test func aResumedChatOpensBeforeItsFirstPrompt() async {
+        liveness.startTimes[43] = fixedNow.addingTimeInterval(-60)
+        writeSessionEvent(hookEvent(.sessionStart, at: 1, session: "moved") {
+            $0.pid = 43
+            $0.cwd = "/p/landing"
+            $0.source = "resume"
+        }, to: directory)
+        tmux.names = ["s1": "workdeck-s1", "moved": "moved"]
+        let controller = makeController(tmux: tmux)
+        #expect(controller.store.sessions.map(\.id) == ["s1"] && controller.store.blankSessions.map(\.id) == ["moved"])
+        controller.activateSession(id: "moved")
+        await controller.openTask?.value
+        #expect(tmux.attached == ["moved"])
+        controller.activateProject(named: "Workdeck", sessionID: "moved")
+        await controller.openTask?.value
+        #expect(tmux.attached == ["moved", "moved"])
+        controller.activateProject(named: "landing", sessionID: nil)
+        #expect(controller.openTask == nil)
+        controller.activateProject(named: "Workdeck", sessionID: "gone")
+        await controller.openTask?.value
+        #expect(tmux.attached == ["moved", "moved", "workdeck-s1"])
+    }
+
     @Test func aGoneTmuxSessionFallsBackToTheWindow() async {
         let controller = makeController(tmux: tmux)
         controller.activateSession(id: "s1")

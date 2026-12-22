@@ -394,13 +394,14 @@ final class ClaudeSessionsController {
     }
 
     func activateSession(id: String) {
-        guard let session = store.sessions.first(where: { $0.id == id }) else { return }
+        guard let session = store.session(id: id) else { return }
         open(session)
     }
 
-    /// A session alert opens its own chat while it is listed, else the project's first.
+    /// A session alert opens its own chat while it is live, else the project's first listed one.
     func activateProject(named name: String, sessionID: String?) {
-        guard let session = SessionAlertNaming.session(named: name, sessionID: sessionID, in: store.sessions) else { return }
+        guard let session = sessionID.flatMap(store.session(id:))
+                ?? SessionAlertNaming.session(named: name, sessionID: sessionID, in: store.sessions) else { return }
         open(session)
     }
 

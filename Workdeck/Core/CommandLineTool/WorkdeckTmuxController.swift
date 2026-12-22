@@ -8,10 +8,10 @@ protocol WorkdeckTmuxing: AnyObject {
     /// tmux is installed.
     var isAvailable: Bool { get }
     /// Lists the panes again, off the main actor. `true` when the panes are known now: tmux listed them, the server
-    /// runs no session, no server runs (no socket) or tmux is not installed. After a listing tmux did not answer in time
-    /// or answered with another error the last list stays, and it is `false`. A listing a newer one or an `endSession`
-    /// superseded is not stored: it is `true` when a listing begun after it was stored since (the fresher one), and
-    /// `false` when none was (an end since it began left panes no listing vouches for).
+    /// runs no session, no server runs (no socket, or no one listens on it) or tmux is not installed. After a listing
+    /// tmux did not answer in time or answered with another error the last list stays, and it is `false`. A listing a
+    /// newer one or an `endSession` superseded is not stored: it is `true` when a listing begun after it was stored since
+    /// (the fresher one), and `false` when none was (an end since it began left panes no listing vouches for).
     @discardableResult
     func refresh() async -> Bool
     /// The panes `refresh()` listed last.
@@ -261,8 +261,9 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
     }
 
-    /// The panes listed now, off the main actor: none without tmux or a server (no socket), or on an idle server;
-    /// `nil` when the listing failed (tmux did not end in time, or answered with an error that is not an idle server's).
+    /// The panes listed now, off the main actor: none without tmux or a server (no socket, or one a server that ended
+    /// left), or on an idle server; `nil` when the listing failed (tmux did not end in time, or answered with an error
+    /// that is not an idle server's).
     private func listPanes() async -> [TmuxSession]? {
         guard let tmux = tmux() else { return [] }
         let call = self.call
@@ -275,10 +276,31 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             }
             // A server with no session (`exit-empty off` keeps it after the last chat) answers `list-panes -a` with an
             // error; `list-sessions` then succeeds with nothing.
-            guard let sessions = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)), sessions.status == 0,
-                  sessions.output.allSatisfy(\.isWhitespace) else { return nil }
-            return []
+            guard let sessions = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions)) else { return nil }
+            let isIdle = sessions.status == 0 && sessions.output.allSatisfy(\.isWhitespace)
+            return isIdle || (sessions.status != 0 && Self.isAbandoned(socket)) ? [] : nil
         }
+    }
+
+    /// Whether no one listens on `socket`, which a server that ended leaves behind: connecting to it is refused. A server
+    /// that is slow or busy has the connection wait for it.
+    private nonisolated static func isAbandoned(_ socket: URL) -> Bool {
+        var address = sockaddr_un()
+        let path = Array(socket.path.utf8)
+        guard path.count < MemoryLayout.size(ofValue: address.sun_path) else { return false }
+        address.sun_family = sa_family_t(AF_UNIX)
+        address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        withUnsafeMutableBytes(of: &address.sun_path) { $0.copyBytes(from: path) }
+        let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard descriptor >= 0 else { return false }
+        defer { close(descriptor) }
+        // Never waits, and no child process of the app's keeps the connection.
+        _ = fcntl(descriptor, F_SETFL, O_NONBLOCK)
+        _ = fcntl(descriptor, F_SETFD, FD_CLOEXEC)
+        let result = withUnsafePointer(to: &address) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { connect(descriptor, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        return result != 0 && errno == ECONNREFUSED
     }
 
     /// The terminals of the clients attached to the session `name`, listed off the main actor; `nil` when the session

@@ -102,6 +102,23 @@ struct CodexSessionsControllerTests {
         #expect(activator.activated == ["c1"])
     }
 
+    /// Control Room shows a chat before its first prompt; the notch does not.
+    @Test func aChatOpensBeforeItsFirstPrompt() {
+        hooks.status = .connected
+        working("c1", project: "docs")
+        writeSessionEvent(hookEvent(.sessionStart, at: 2, session: "fresh") {
+            $0.cwd = "/p/docs"
+            $0.source = "startup"
+        }, to: directory)
+        let controller = makeController()
+        controller.start()
+        #expect(controller.listedSessions.map(\.id) == ["c1"])
+        controller.activateSession(id: "fresh")
+        controller.activateProject(named: "docs", sessionID: "fresh")
+        controller.activateProject(named: "docs", sessionID: nil)
+        #expect(activator.activated == ["fresh", "fresh", "c1"])
+    }
+
     @Test func aCodexSessionInTmuxAttaches() async {
         hooks.status = .connected
         working("c1", project: "docs")
