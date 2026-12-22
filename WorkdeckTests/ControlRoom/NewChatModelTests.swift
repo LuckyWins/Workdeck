@@ -20,6 +20,8 @@ final class NewChatFixture {
     var isTmuxAvailable = true
     var pane: NewChatPane? = NewChatPane(number: 3, replaces: nil)
     private(set) var panesAsked: [PaneTarget] = []
+    /// The wait before the footer says that the project is being read: over when the test says so.
+    var readingPause: () async -> Void = { await endlessPause() }
 
     /// An existing folder an agent ran in `minutesAgo`.
     @discardableResult
@@ -56,7 +58,8 @@ final class NewChatFixture {
                 return pane
             },
             git: git,
-            starter: starter
+            starter: starter,
+            readingPause: { [unowned self] in await readingPause() }
         )
     }
 
@@ -519,6 +522,56 @@ final class NewChatModelTests {
         #expect(!without.isReadingProject && !without.canStart)
     }
 
+    /// Git mostly answers at once: the footer says that it is asked only once the wait is a long one, so it does not flash
+    /// with every ↑↓. A wait that goes on over the next project is one wait; a press of Start does not wait for it.
+    @Test func theFooterSaysReadingOnlyAfterAMoment() async throws {
+        fixture.live = try ["one", "two", "three", "four"].enumerated().map { try fixture.folder($1, minutesAgo: Double($0)) }
+        let model = await fixture.model()
+        let projects = model.projects
+        let (gits, pauses) = (TestGates(), TestGates())
+        fixture.git.stateGate = { _ in await gits.wait() }
+        fixture.readingPause = { await pauses.wait() }
+        #expect(!model.saysReadingProject)
+
+        // Git answers before the wait is over: nothing was said, and the end of that wait says nothing of the next project.
+        model.pick(projects[1])
+        #expect(await yields { gits.count == 1 && pauses.count == 1 })
+        #expect(model.isReadingProject && !model.saysReadingProject)
+        gits[0].open()
+        #expect(await yields { !model.isReadingProject })
+        model.pick(projects[2])
+        #expect(await yields { gits.count == 2 && pauses.count == 2 })
+        pauses[0].open()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(model.isReadingProject && !model.saysReadingProject, "the last project's wait counted")
+
+        // This one takes long: said, over the next project too while git is still asked, until it answered.
+        pauses[1].open()
+        #expect(await yields { model.saysReadingProject })
+        model.pick(projects[3])
+        #expect(model.saysReadingProject)
+        #expect(await yields { gits.count == 3 })
+        gits[2].open()
+        #expect(await yields { !model.saysReadingProject })
+        #expect(pauses.count == 2)
+
+        // Start pressed meanwhile: said at once; pressed with nothing to wait for, never.
+        model.sayReading()
+        #expect(!model.saysReadingProject)
+        model.pick(projects[1])
+        #expect(!model.saysReadingProject)
+        model.sayReading()
+        #expect(model.saysReadingProject && !model.canStart)
+        #expect(await yields { gits.count == 4 })
+        gits.all.forEach { $0.open() }
+        #expect(await yields { !model.saysReadingProject })
+        model.pick(projects[2])
+        #expect(model.isReadingProject && !model.saysReadingProject, "the last project's press counted")
+        #expect(await yields { gits.count == 5 })
+        gits[4].open()
+        pauses.all.forEach { $0.open() }
+    }
+
     /// The pane is kept for the chat from then on, so asking again would name another.
     @Test func theFooterStaysWhileTheChatStarts() async throws {
         fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
@@ -832,6 +885,22 @@ final class TestGate {
         isOpen = true
         waiting.forEach { $0.resume() }
         waiting = []
+    }
+}
+
+/// A gate of its own for each call, in their order.
+@MainActor
+final class TestGates {
+    private(set) var all: [TestGate] = []
+
+    var count: Int { all.count }
+
+    subscript(index: Int) -> TestGate { all[index] }
+
+    func wait() async {
+        let gate = TestGate()
+        all.append(gate)
+        await gate.wait()
     }
 }
 

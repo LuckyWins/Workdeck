@@ -199,7 +199,7 @@ struct ControlRoomNewChatCard: View {
 
     /// Closes the card once the chat runs; its pane has asked for the keyboard then and gets it.
     private func start() {
-        guard canStart else { return }
+        guard canStart else { return model.sayReading() }
         let (opening, field) = (dialogs.openings, focused)
         // At once: the fields are off before the next key comes.
         Task.immediate {
@@ -403,7 +403,7 @@ struct ControlRoomNewChatCard: View {
             if let error = model.error {
                 ControlRoomCardError(text: error)
             }
-            let isReading = model.isReadingProject
+            let isReading = model.saysReadingProject
             Text(verbatim: model.footer)
                 .lineLimit(3)
                 .truncationMode(.middle)

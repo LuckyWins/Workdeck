@@ -115,36 +115,58 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
-    /// While git or the Default Account is still asked nothing starts, and the footer says why in place of its sentence. A
-    /// press meanwhile is not kept: no chat starts by itself later.
+    /// While git or the Default Account is still asked nothing starts, and the footer says why in place of its sentence:
+    /// after a moment, or at once when Return or ⌘↩ is pressed. A press meanwhile is not kept: no chat starts by itself
+    /// later.
     @Test func theFooterSaysTheProjectIsBeingRead() async throws {
         for waitsForGit in [true, false] {
             try await showWindow { window, _, grid in
                 let model = try await open(grid, in: window)
                 #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("Opens in pane 3.") })
                 let frame = Views.shownCardFrame(in: window)
-                let gate = TestGate()
+                let (gate, pause) = (TestGate(), TestGate())
                 if waitsForGit {
                     chat.git.stateGate = { _ in await gate.wait() }
                 } else {
                     chat.defaultAccountGate = { _ in await gate.wait() }
                 }
+                chat.readingPause = { await pause.wait() }
+                @MainActor func expectFooter(reading: Bool) async throws {
+                    await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                    let lines = try Self.lines(inTheCardOf: window)
+                    #expect(lines.contains { $0.shows("Reading the project") } == reading && lines.contains { $0.shows("Opens in pane 3.") } != reading,
+                            "\(lines.map(\.text))")
+                    #expect(Views.shownCardFrame(in: window) == frame)
+                }
                 Self.arrow(.down, in: window)
-                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
                 #expect(!model.canStart)
-                let waiting = try Self.lines(inTheCardOf: window)
-                #expect(waiting.contains { $0.shows("Reading the project") } && !waiting.contains { $0.shows("Opens in pane") }, "\(waiting.map(\.text))")
-                #expect(Views.shownCardFrame(in: window) == frame)
+                try await expectFooter(reading: false)
+                if waitsForGit {
+                    pause.open()
+                } else {
+                    Self.return(in: window)
+                }
+                try await expectFooter(reading: true)
                 Self.return(in: window)
                 Self.commandReturn(in: window)
                 gate.open()
                 await model.settle()
-                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                try await expectFooter(reading: false)
                 #expect(model.canStart && !model.isStarting && chat.starter.requests.isEmpty, "a press was kept")
-                let read = try Self.lines(inTheCardOf: window)
-                #expect(read.contains { $0.shows("Opens in pane 3.") } && !read.contains { $0.shows("Reading the project") }, "\(read.map(\.text))")
-                chat.git.stateGate = nil
-                chat.defaultAccountGate = nil
+
+                // ⌘↩ says it at once too.
+                let next = TestGate()
+                (chat.git.stateGate, chat.defaultAccountGate) = ({ _ in await next.wait() }, nil)
+                chat.readingPause = { await endlessPause() }
+                Self.arrow(.down, in: window)
+                Self.commandReturn(in: window)
+                try await expectFooter(reading: true)
+                next.open()
+                pause.open()
+                await model.settle()
+                try await expectFooter(reading: false)
+                #expect(chat.starter.requests.isEmpty)
+                (chat.git.stateGate, chat.defaultAccountGate) = (nil, nil)
             }
         }
     }

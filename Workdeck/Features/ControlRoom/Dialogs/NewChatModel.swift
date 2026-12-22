@@ -69,6 +69,8 @@ struct NewChatSources {
     var pane: (PaneTarget) -> NewChatPane?
     var git: any GitCheckouts
     var starter: any ChatStarting
+    /// How long a project is read before the footer says so.
+    var readingPause: () async -> Void = { try? await Task.sleep(for: .seconds(0.3)) }
 }
 
 /// The New chat card (dialogs spec §4): the project, the agent, the account, the branch and the first message, what is
@@ -105,11 +107,14 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     func pick(_ project: NewChatProject) {
         guard !isStarting, project != self.project else { return }
+        // Picked before the last one was read, it goes on with that one's wait.
+        let wasReading = isReadingProject
         self.project = project
         error = nil
         // The checkout is another one: what was picked for the last says nothing about it.
         pickedBranch = nil
         readProject()
+        if !wasReading { countReading() }
     }
 
     /// "Choose a folder…": as chosen, a worktree too.
@@ -264,6 +269,30 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         return checkout == nil || (agent == .claudeCode && account == nil && projectAccount == nil)
     }
 
+    /// The footer says that the project is being read: once that takes a moment, so it does not flash with every ↑↓, or at
+    /// once when Start was pressed meanwhile.
+    var saysReadingProject: Bool { isReadingProject && isReadingLong }
+
+    /// Start was pressed before it can: the footer says why now.
+    func sayReading() {
+        if isReadingProject { isReadingLong = true }
+    }
+
+    private var isReadingLong = false
+    /// The wait that counts: the end of an earlier one, whose project was read meanwhile, says nothing of the next.
+    @ObservationIgnored private var readingWait: UUID?
+
+    /// Counts the wait from here.
+    private func countReading() {
+        let wait = UUID()
+        (readingWait, isReadingLong) = (wait, false)
+        Task { [weak self, pause = sources.readingPause] in
+            await pause()
+            guard let self, readingWait == wait else { return }
+            isReadingLong = true
+        }
+    }
+
     /// Where the chat opens, or what is missing.
     var footer: String {
         guard isTmuxAvailable else { return TmuxSettingText.caption(tmuxAvailable: false) }
@@ -296,6 +325,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             addedProjects = [project]
             self.project = project
             readProject()
+            countReading()
         }
         run { [weak self] in await self?.readFolders() }
         for agent in [AgentKind.claudeCode, .codex] where agent != .codex || codex == .offered {
