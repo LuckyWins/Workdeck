@@ -88,6 +88,24 @@ final class ChatContinuerTests {
                         accounts: { [unowned self] in accounts }, sleep: sleep, log: { _ in })
     }
 
+    private var scripts: URL { project.appending(path: "Scripts") }
+
+    private func makeTmux(over fake: FakeTmux, now: @escaping () -> ContinuousClock.Instant = { .now }) -> WorkdeckTmuxController {
+        let socket = project.appending(path: "socket")
+        FileManager.default.createFile(atPath: socket.path, contents: Data())
+        fake.sessions = []
+        let tmux = WorkdeckTmuxController(
+            tmux: { fake.binary },
+            starter: TmuxServerStarter(supportDirectory: project.appending(path: "Support"), runner: AnsweringServer(),
+                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }, call: { _ in nil }),
+            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
+            launcher: FakeTerminalLauncher(), scripts: FakeScriptRunner(), scriptFolder: scripts,
+            call: fake.call, parentPID: { _ in nil }, workspace: FakeWorkspace(), socket: socket, now: now
+        )
+        tmux.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
+        return tmux
+    }
+
     private func moved(slot: Int?) -> ChatToMove {
         ChatToMove(sessionID: id, tmuxSession: id, slot: slot, account: "work", isMidTask: false, project: "", title: nil)
     }
@@ -126,18 +144,7 @@ final class ChatContinuerTests {
     /// worktree's folder, which has its branch's name.
     @Test func itResumesWithoutAPromptOnItsAccount() async throws {
         let fake = try FakeTmux()
-        let socket = project.appending(path: "socket"), scripts = project.appending(path: "Scripts")
-        FileManager.default.createFile(atPath: socket.path, contents: Data())
-        fake.sessions = []
-        let real = WorkdeckTmuxController(
-            tmux: { fake.binary },
-            starter: TmuxServerStarter(supportDirectory: project.appending(path: "Support"), runner: AnsweringServer(),
-                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }, call: { _ in nil }),
-            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
-            launcher: FakeTerminalLauncher(), scripts: FakeScriptRunner(), scriptFolder: scripts,
-            call: fake.call, parentPID: { _ in nil }, workspace: FakeWorkspace(), socket: socket
-        )
-        real.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
+        let real = makeTmux(over: fake)
         let continuer = await open(starter: real)
         let worktree = project.appending(path: ".claude/worktrees/secret-branch")
         chats.summaries[0].cwd = worktree.path
@@ -315,16 +322,50 @@ final class ChatContinuerTests {
         room.isOpen = false
     }
 
-    /// The last chat continued in the folder has not reported yet, or one there just ended.
-    @Test func aClaudeThatComesOrGoesIsWaitedFor() async {
+    /// One in the folder just ended, or is about to report. The wait takes time: tmux is listed once more after it, and not when
+    /// there was nothing to wait for.
+    @Test(arguments: [0, 2]) func aClaudeThatComesOrGoesIsWaitedFor(waits: Int) async {
         let continuer = await open()
+        let listings = tmux.refreshes
+        var listed = 0
+        tmux.runGate = { [unowned self] in listed = tmux.refreshes - listings }
         processes.mayRun = { [unowned self] in
             #expect(tmux.runs.isEmpty)
-            return looks < 2
+            return looks < waits
         }
         #expect(await refusal(of: continuer) == nil)
-        #expect(looks == 2 && tmux.runs.count == 1)
+        #expect(looks == waits && tmux.runs.count == 1)
+        #expect(listed == (waits == 0 ? 2 : 3), "the last one is the start's own")
         room.isOpen = false
+    }
+
+    /// `workdeck resume` begun during the wait has its session, and no `claude` yet; or tmux answers no more.
+    @Test(arguments: [true, false]) func whatCameDuringTheWaitStartsNothing(isListed: Bool) async {
+        let continuer = await open()
+        processes.mayRun = { [unowned self] in looks == 0 }
+        whileItLeaves = { [unowned self] in
+            tmux.starting = ["c1"]
+            tmux.refreshSucceeds = isListed
+        }
+        #expect(await refusal(of: continuer) == (isListed ? .alreadyInTmux("c1") : .notStarted))
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// A chat Workdeck started in the folder, which may wait there at a question before its hooks tell of it, is no `claude`
+    /// nobody knows. Once it reported it is the store's to know: it may run any chat by then.
+    @Test func whatWorkdeckStartedIsKnownUntilItReports() async {
+        let continuer = await open()
+        _ = await tmux.run("claude", baseName: "n1", in: project)
+        processes.mayRun = { true }
+        #expect(await refusal(of: continuer) == .unknownProcess)
+        #expect(processes.asked.last?.panes == [TmuxSession(name: "n1", panePID: 9001)])
+        var event = HookEvent(time: fixture.now, name: .sessionStart, sessionID: "n1")
+        event.pid = 9001
+        room.isOpen = false
+        room.receive([event], from: .claudeCode)
+        #expect(await refusal(of: continuer) == .unknownProcess)
+        #expect(processes.asked.last?.panes == [])
     }
 
     /// It was this chat, resumed in a terminal, and is known by now.
@@ -334,6 +375,38 @@ final class ChatContinuerTests {
         whileItLeaves = { [unowned self] in reports() }
         #expect(await refusal(of: continuer) == .beingOpened)
         #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    enum Excuse: CaseIterable { case holds, hooksConnectedSince, twoMinutes }
+
+    /// Another chat started in the folder may be slow to report, or wait at a question: this one goes on meanwhile. One without
+    /// hooks never reports, and a person may have resumed this chat in it (`/resume`): so it is no excuse for long, nor once
+    /// hooks were connected, as past chats go on only then.
+    @Test(arguments: Excuse.allCases) func aChatJustStartedIsExcusedForAMomentOnly(excuse: Excuse) async throws {
+        let fake = try FakeTmux()
+        var now = ContinuousClock.now
+        let real = makeTmux(over: fake) { now }
+        fake.onCall = { [weak fake] in
+            guard let fake, $0.contains("new-session"), let flag = $0.firstIndex(of: "-s") else { return }
+            fake.panePIDs[$0[flag + 1]] = 500
+            fake.sessions?.append($0[flag + 1])
+        }
+        let sessions = ClaudeSessionsController(
+            settings: ClaudeCodeSettings(defaults: makeTestDefaults()),
+            store: ClaudeSessionStore(directory: project.appending(path: "sessions"), liveness: liveness) { fixedNow },
+            hooksConnector: FakeHooksConnector(), activator: FakeActivator(), tmux: real, sleepPreventer: FakeSleepPreventer(),
+            frontmostBundleID: { nil }, home: testTitleHome
+        )
+        let continuer = await open(starter: real)
+        // It works in the folder: only its pane tells that it is another.
+        processes.mayRun = { [unowned self] in processes.asked.last?.panes != [TmuxSession(name: "n1", panePID: 500)] }
+        if excuse != .hooksConnectedSince { sessions.connectHooks() }
+        #expect(await real.run("claude", baseName: "n1", in: project) == "n1")
+        if excuse == .hooksConnectedSince { sessions.connectHooks() }
+        now += .seconds(excuse == .twoMinutes ? 120 : 119)
+        #expect(await refusal(of: continuer) == (excuse == .holds ? nil : .unknownProcess))
+        #expect(fake.sessions == (excuse == .holds ? ["n1", "c1"] : ["n1"]))
         room.isOpen = false
     }
 

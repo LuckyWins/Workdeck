@@ -426,6 +426,28 @@ final class WorkdeckTmuxControllerTests {
         #expect(launcher.commands == ["'/Users/me/My Apps/Andreu'\\''s/Workdeck.app/Contents/Helpers/workdeck' attach --session 'abc-2'"])
     }
 
+    /// The panes `run` started, by their process: for the chats nobody else knows of yet.
+    @Test func aPaneIsUnreportedUntilItsAgentReportsOrItEnds() async {
+        serverRuns(["other"])
+        tmux.panePIDs["other"] = 400
+        newSessionsAreListed(panePID: 500)
+        // The agent runs under the pane's shell.
+        let controller = controller(parentPID: { [501: 500, 401: 400][$0] })
+        #expect(await controller.run("claude", baseName: "abc", in: URL(filePath: "/p/x")) == "abc")
+        await controller.refresh()
+        #expect(controller.unreportedPanes == [TmuxSession(name: "abc", panePID: 500)])
+        controller.noteReport(from: 401)
+        #expect(controller.unreportedPanes.count == 1, "another chat's")
+        // The session ended, and another process has its name.
+        tmux.panePIDs["abc"] = 600
+        await controller.refresh()
+        #expect(controller.unreportedPanes.isEmpty)
+        tmux.panePIDs["abc"] = 500
+        await controller.refresh()
+        controller.noteReport(from: 501)
+        #expect(controller.unreportedPanes.isEmpty)
+    }
+
     @Test func aFailedRunRemovesTheScript() async {
         let directory = URL(filePath: "/p/x")
         // The server does not start: nothing is written and tmux is not asked.

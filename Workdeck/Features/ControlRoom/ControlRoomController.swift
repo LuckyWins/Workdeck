@@ -853,6 +853,7 @@ final class ControlRoomController {
 
     /// A store's tap: the raw events it read, in file order.
     func receive(_ batch: [HookEvent], from agent: AgentKind) {
+        for process in Set(batch.compactMap(\.pid)) { tmux.noteReport(from: process) }
         keepInterrupts(batch, from: agent)
         guard isOpen else { return }
         guard pendingTaps == nil else {

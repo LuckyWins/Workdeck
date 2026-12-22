@@ -120,7 +120,7 @@ New folders `Workdeck/Features/ClaudeCode/Instances/` and `Workdeck/Features/Cla
 
 ### 5.4 Logging
 
-`WorkdeckLog.chats` (`notice`): "Added instance work", "Removed instance work", "Linked chat bd7757df (vitastir-solution) into work", "Unlinked …", "Opened Terminal for chat bd7757df in work", and errors. IDs are shortened to 8 characters; no titles.
+`WorkdeckLog.chats` (`notice`): "Added instance work", "Removed instance work", "Linked chat bd7757df into work", "Unlinked …", "Opened Terminal for chat bd7757df in work", and errors. IDs are shortened to 8 characters; no titles, and no folders: a worktree's is named after its branch.
 
 ## 6. Errors
 
@@ -201,7 +201,7 @@ With two or more instances, the chip row starts with one chip per account (a dot
 - The choice belongs to the project (its project folder name, as the project chips use) and is remembered in `claudeChats.defaultAccounts` (`[projectDirectoryName: instanceName]`). `Ask Each Time` removes the entry.
 - With a default set, a chat row's Terminal and VS Code buttons open the chat on that account at once, without the account chooser; their help reads "Open in Terminal as <name>" and "Open in VS Code as <name>". The warning for a chat open elsewhere (§3.3) still applies. Without a default, or when the named instance no longer exists, the buttons ask as before.
 - Removing an instance leaves its entries in place; they are ignored until an instance with that name exists again.
-- A second open of the same chat within 2 seconds is ignored, so a double click cannot start two `claude --resume` on one transcript.
+- A second open of the same chat within 2 seconds is ignored, so a double click cannot start two `claude --resume` on one transcript. Later ones are refused, with the reason, until the chat's `claude` reports, for 30 seconds at most.
 
 ## 16. Amendment: New Chat from the Project Header (2026-10-09)
 

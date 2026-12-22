@@ -169,15 +169,18 @@ final class ChatContinuer: ChatContinuing {
         // Asked on a listing made now: another process may have taken the chat up meanwhile, from a terminal, or run it in tmux
         // since before Workdeck started. A listing that failed cannot tell. The server is started first, as the chat's start
         // would do: one whose socket's file is gone reads as none, and comes back with its sessions.
-        guard await tmux.startServer(), await tmux.refresh() else { throw .notStarted }
-        guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
-        if let session = controlRoom.unknownTmuxSession(ofChat: id) { throw .alreadyInTmux(session) }
-        // Last of all the processes themselves: a `claude` from before its hooks were connected is in no store.
+        guard await tmux.startServer() else { throw .notStarted }
+        try await checkTmux(for: id)
+        // Then the processes themselves: a `claude` from before its hooks were connected is in no store.
+        var waited = false
         guard await AccountSwitcher.hasEnded(within: Self.unknownWait, sleep: sleep, isRunning: {
-            await processes.mayRun(chat: id, in: cwd, besides: controlRoom.claudeProcesses)
+            let mayRun = await processes.mayRun(chat: id, in: cwd, besides: controlRoom.claudeProcesses, startedIn: tmux.unreportedPanes)
+            waited = waited || mayRun
+            return mayRun
         }) else { throw .unknownProcess }
-        // The one waited for may be this chat, known by now.
-        guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
+        // The one waited for may be this chat, known by now. A `workdeck resume` begun meanwhile has its session, and may have no
+        // `claude` yet.
+        if waited { try await checkTmux(for: id) }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
         let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
         switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: id, in: directory) {
@@ -192,5 +195,12 @@ final class ChatContinuer: ChatContinuing {
             Task { await controlRoom.chatMoved(id, to: id) }
             throw .startUnknown
         }
+    }
+
+    /// Lists tmux anew, and stops at a chat that is known to run by now or may run in a session named for it.
+    private func checkTmux(for id: String) async throws(ChatContinueError) {
+        guard await tmux.refresh() else { throw .notStarted }
+        guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
+        if let session = controlRoom.unknownTmuxSession(ofChat: id) { throw .alreadyInTmux(session) }
     }
 }

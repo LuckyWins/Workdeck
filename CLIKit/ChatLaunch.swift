@@ -101,7 +101,7 @@ enum ChatLaunch {
     static func unlink(_ chat: ChatSummary, from owner: ClaudeInstance, in target: ClaudeInstance, linkStore: ChatLinkStore) {
         ChatLinker.unlink(chat, from: owner, in: target)
         linkStore.remove(target.name, chat.id)
-        WorkdeckLog.chats.notice("Unlinked chat \(chat.id.prefix(8), privacy: .public) (\(chat.projectName, privacy: .public)) from \(target.name, privacy: .public)")
+        WorkdeckLog.chats.notice("Unlinked chat \(chat.id.prefix(8), privacy: .public) from \(target.name, privacy: .public)")
     }
 
     private static func transcript(of chat: ChatSummary, in instance: ClaudeInstance) -> URL {

@@ -173,6 +173,7 @@ final class ClaudeSessionsController {
         }
         hooksStatus = hooksConnector.status
         if isHooksConnected {
+            tmux?.forgetUnreportedPanes()
             for name in extraConnectors.keys {
                 if let reviewed {
                     if let change = reviewed.first(where: { $0.account == name }) {
@@ -297,6 +298,7 @@ final class ClaudeSessionsController {
         case .connect:
             // The file may already hold Workdeck's hooks, put there outside Workdeck.
             hooksStatus = hooksConnector.status
+            tmux?.forgetUnreportedPanes()
             titles.update(listedSessions)
         case .disconnect:
             // Workdeck's hooks are already gone; disconnecting still updates the state.
@@ -398,6 +400,7 @@ final class ClaudeSessionsController {
         }
         do {
             try entry.connector.connect(reviewed: reviewed)
+            tmux?.forgetUnreportedPanes()
             instanceHooks[name] = InstanceHooks(status: entry.connector.status, error: nil)
         } catch {
             instanceHooks[name] = InstanceHooks(status: entry.connector.status, error: message(for: error, directory: entry.directory))

@@ -20,11 +20,11 @@ final class FakeChatContinuer: ChatContinuing {
 /// chat.
 @MainActor
 final class FakeClaudeProcesses: ClaudeProcessLooking {
-    private(set) var asked: [(id: String, folder: String, known: Set<Int32>)] = []
+    private(set) var asked: [(id: String, folder: String, known: Set<Int32>, panes: [TmuxSession])] = []
     var mayRun: () -> Bool = { false }
 
-    @MainActor func mayRun(chat id: String, in folder: String, besides known: Set<Int32>) async -> Bool {
-        asked.append((id, folder, known))
+    @MainActor func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool {
+        asked.append((id, folder, known, panes))
         return mayRun()
     }
 }

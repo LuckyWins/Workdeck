@@ -169,7 +169,7 @@ Shown once, the first time the window opens with this version (`controlRoom.welc
 ## 8. Privacy
 
 The first message lives in the card until Start: never logged, stored, in `description` or `customMirror`. Logs name the
-action, the project and the account, never a title, a branch or a message. The hook keeps `error`'s documented value only.
+action and the account, never a title, a branch, a folder (a worktree's has its branch's name) or a message. The hook keeps `error`'s documented value only.
 Screens are read in memory for the one line. Titles stay display-only. git runs only in the folder picked.
 
 ## 9. Left to the builder

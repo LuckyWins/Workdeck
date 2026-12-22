@@ -711,10 +711,76 @@ struct ChatsControllerTests {
         let work = try #require(controller.instances.instances.last)
         await controller.continueChat(chat, in: work)
         await controller.continueChat(try #require(controller.chats.first), in: work)
-        #expect(launcher.commands.count == 1)
-        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
+        #expect(launcher.commands.count == 1 && controller.actionError == nil)
+        clock = fixedNow.addingTimeInterval(ChatsController.reportWait)
         await controller.continueChat(try #require(controller.chats.first), in: work)
         #expect(launcher.commands.count == 2)
+    }
+
+    /// A slow `claude` tells of itself only later, and the chat reads as not open until then: another would write it too. From
+    /// the open-chat alert as well, which may be older than that start.
+    @Test(arguments: [true, false]) func aChatThatHasNotReportedIsNotOpenedAgain(inTmux: Bool) async throws {
+        try makeChat()
+        var clock = fixedNow, live = [liveSession()]
+        let (launcher, tmux) = (FakeTerminalLauncher(), FakeWorkdeckTmux())
+        let controller = try await makeController(
+            launcher: launcher, liveSessions: { live }, tmux: tmux, settings: tmuxSetting(inTmux), now: { clock }
+        )
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(controller.chats[0], in: work)
+        let pending = try #require(controller.pendingContinue)
+        live = []
+        await controller.continueChat(controller.chats[0], in: work)
+        #expect(launcher.commands.count + tmux.runs.count == 1)
+
+        clock += ChatsController.reportWait - 1
+        await controller.continueChat(controller.chats[0], in: work)
+        #expect(launcher.commands.count + tmux.runs.count == 1)
+        #expect(controller.actionError == "This chat was opened a moment ago. If it did not start, try again in half a minute.")
+        controller.actionError = nil
+        await controller.confirm(pending)
+        #expect(launcher.commands.count + tmux.runs.count == 1 && controller.actionError != nil)
+
+        clock += 1
+        await controller.confirm(pending)
+        #expect(launcher.commands.count + tmux.runs.count == 2 && controller.actionError == nil)
+    }
+
+    /// It reported and was quit again at once: it is not being opened any more, here or for Control Room. The end of its last
+    /// process, told late, is no report of the new one.
+    @Test func aChatThatReportedAndEndedOpensAgain() async throws {
+        try makeChat()
+        var clock = fixedNow
+        let launcher = FakeTerminalLauncher()
+        let controller = try await makeController(launcher: launcher, now: { clock })
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(controller.chats[0], in: work)
+        clock += ChatsController.repeatOpenInterval
+        controller.noteReports([hookEvent(.sessionEnd, at: 0, session: "c1"), hookEvent(.sessionStart, at: 1, session: "c2")])
+        #expect(!controller.beginMoving("c1"))
+        controller.noteReports([hookEvent(.sessionStart, at: 1, session: "c1")])
+        #expect(controller.beginMoving("c1"))
+        controller.finishMoving("c1")
+        await controller.continueChat(controller.chats[0], in: work)
+        #expect(launcher.commands.count == 2 && controller.actionError == nil)
+    }
+
+    /// A worktree's folder is named after its branch, and Copy Diagnostics hands the log on.
+    @Test func theLogHoldsNoFolder() async throws {
+        try makeChat("5ec7e700", in: "secret-branch")
+        let started = Date()
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        let work = try #require(controller.instances.instances.last)
+        await controller.link(controller.chats[0], into: work)
+        await controller.unlink(controller.chats[0], from: work)
+        await controller.continueChat(controller.chats[0], in: work)
+        await controller.newChat(in: try #require(controller.groups.first), on: work)
+        let lines = await Task.detached { DiagnosticsReport.recentLogLines(since: started) }.value.filter { $0.contains("[chats] ") }
+        let told = lines.compactMap { $0.split(separator: "[chats] ").last.map(String.init) }
+        for line in ["Linked chat 5ec7e700 into work", "Unlinked chat 5ec7e700 from work", "Opened Terminal for new chat in work"] {
+            #expect(told.contains(line))
+        }
+        #expect(!lines.contains { $0.contains("secret-branch") })
     }
 
     @Test func aNewChatInAProjectOpensTerminalWithoutResume() async throws {
@@ -1010,7 +1076,7 @@ struct ChatsControllerTests {
         #expect(launcher.commands.isEmpty)
         #expect(!tmux.runs.contains { "\($0)".contains("Secret") })
         // VS Code is no Terminal chat: it opens as before.
-        clock = fixedNow.addingTimeInterval(ChatsController.repeatOpenInterval)
+        clock = fixedNow.addingTimeInterval(ChatsController.reportWait)
         await controller.openInVSCode(try #require(controller.chats.first), in: work)
         #expect(vscode.opened.count == 1)
         #expect(tmux.runs.count == 2)
