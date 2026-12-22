@@ -120,6 +120,7 @@ struct ControlRoomWindow: View {
                         )
                         ControlRoomFeedView(controller: controller)
                             .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
+                            .environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
                             .frame(width: shown)
                     }
                     .overlay { ControlRoomPickerScrim(grid: grid) }

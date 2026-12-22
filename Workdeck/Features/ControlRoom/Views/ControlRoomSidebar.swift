@@ -104,14 +104,15 @@ struct ControlRoomSidebar: View {
             .listStyle(.sidebar)
             // A chat that comes to need you, or sets to work, moves to its new place (spec §12.8).
             .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: controller.live.map(\.id))
-            // The list takes the keyboard as a selection would: ↑↓ move the pick, Return opens a live chat.
+            // The list takes the keyboard as a selection would: ↑↓ move the pick, Return opens it.
             .focusable()
             .focusEffectDisabled()
             .onKeyPress(.upArrow) { move(by: -1, proxy) }
             .onKeyPress(.downArrow) { move(by: 1, proxy) }
             .onKeyPress(.return) {
-                if case let .chat(id) = Self.pick(for: controller.filter), isLive(id) {
-                    controller.open(id)
+                if case let .chat(id) = Self.pick(for: controller.filter),
+                   let chat = (controller.live + controller.ended).first(where: { $0.id == id }) {
+                    opening(chat)?()
                 }
                 return .handled
             }
@@ -176,8 +177,11 @@ struct ControlRoomSidebar: View {
         return .handled
     }
 
-    private func isLive(_ id: String) -> Bool {
-        controller.live.contains { $0.id == id }
+    /// What Return, a double click and the menu do with a chat: one that ended goes on, but Codex's do not.
+    private func opening(_ chat: ControlRoomChat) -> (() -> Void)? {
+        if chat.status != nil { return { controller.open(chat.id) } }
+        guard let grid, chat.chat.agent == .claudeCode else { return nil }
+        return { grid.continueEnded(chat) }
     }
 
     private func everyone(picked: ControlRoomPick) -> some View {
@@ -197,13 +201,15 @@ struct ControlRoomSidebar: View {
 
     private func row(_ chat: ControlRoomChat, picked: ControlRoomPick) -> some View {
         let text = Self.text(of: chat, in: controller)
-        let open: (() -> Void)? = chat.status != nil ? { controller.open(chat.id) } : nil
+        let open = opening(chat)
+        let isLive = chat.status != nil
         let rowPick = ControlRoomPick.chat(chat.id)
         let highlight = ControlRoomPickedRow.Highlight.chat(indent: state.isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
         let slot = grid.flatMap { Self.slot(of: chat, in: $0.grid, tmuxChats: controller.tmuxChats) }
-        return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: open, slot: slot)
+        return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
             .modifier(ControlRoomPickedRow(
-                pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open
+                pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open,
+                openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded
             ))
             // One modifier on every row, so a row keeps its identity when its chat enters Workdeck's tmux.
             .onDrag { Self.dragItem(for: chat) }
@@ -211,7 +217,8 @@ struct ControlRoomSidebar: View {
 }
 
 /// A row the list picks itself (spec §12.2): the gray highlight and VoiceOver's selected state when picked, a click
-/// anywhere on the row picks, and on a live chat a double-click and the context menu's Open bring its terminal forward.
+/// anywhere on the row picks, and a double-click and the context menu bring a live chat's terminal forward or continue one
+/// that ended.
 struct ControlRoomPickedRow: ViewModifier {
     /// The gray's shape (spec §12.7).
     enum Highlight: Equatable {
@@ -236,8 +243,10 @@ struct ControlRoomPickedRow: ViewModifier {
     /// and a rail row's avatar are one already.
     let combinesChildren: Bool
     let onPick: () -> Void
-    /// `nil` for Everyone and an ended chat.
+    /// `nil` for Everyone and an ended Codex chat.
     let onOpen: (() -> Void)?
+    /// What the menu and VoiceOver call it.
+    var openTitle = ControlRoomText.open
 
     /// How far a click on the row reaches past its content, over the list's insets: AppKit sends a click outside the
     /// row's cell to the list, so reaching further does no harm.
@@ -252,9 +261,9 @@ struct ControlRoomPickedRow: ViewModifier {
         isPicked ? .isSelected : []
     }
 
-    /// VoiceOver's actions beside the default one, which picks: Open on a live chat.
+    /// VoiceOver's actions beside the default one, which picks: Open on a live chat, Continue on one that ended.
     var namedActions: [(name: String, perform: () -> Void)] {
-        onOpen.map { [(ControlRoomText.open, $0)] } ?? []
+        onOpen.map { [(openTitle, $0)] } ?? []
     }
 
     func body(content: Content) -> some View {
@@ -273,7 +282,7 @@ struct ControlRoomPickedRow: ViewModifier {
             .gesture(TapGesture().onEnded(onPick).simultaneously(with: TapGesture(count: 2).onEnded { onOpen?() }))
             .contextMenu {
                 if let onOpen {
-                    Button(ControlRoomText.open, action: onOpen)
+                    Button(openTitle, action: onOpen)
                 }
             }
             .padding(-Self.clickReach)

@@ -28,6 +28,12 @@ nonisolated enum ControlRoomText {
         let age = Self.age(row.lastChange, now: now, calendar: calendar)
         return namesAccount ? "\(row.account) · \(row.isAtLimit ? limitMark : age)" : age
     }
+    /// A chat that ended goes on (past chats spec §3): its row's action and its bar's button, and the bar's second line, "Goes
+    /// on in pane 4, on work"; `pane` counts from 0, and none is Terminal.
+    static let continueEnded = "Continue"
+    static func endedNote(pane: Int?, account: String?) -> String {
+        "Goes on in " + (pane.map { "pane \($0 + 1)" } ?? "Terminal") + (account.map { ", on \($0)" } ?? "")
+    }
     static let everyone = "Everyone"
     static let ended = "Ended"
     static let needsYou = "Needs you"

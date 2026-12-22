@@ -868,6 +868,16 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// A new chat that was to get the pane a past chat was picked for since: whichever comes first, both are on screen.
+    @Test(arguments: [true, false]) func aPaneKeptForOneChatIsGivenToNoOther(comesFirst: Bool) async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))
+        controller.reserve(.free, for: "n")
+        controller.reserve(.picked(1), for: "m")
+        for name in comesFirst ? ["n", "m"] : ["m", "n"] { #expect(controller.show(session: name, isNew: true)) }
+        #expect(controller.grid.session(in: 1) == "m" && controller.grid.session(in: 2) == "n")
+        room.isOpen = false
+    }
+
     /// The later pick's chat came first.
     @Test func aPastChatPushesOutNoneThatWasPickedAfterIt() async {
         let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))

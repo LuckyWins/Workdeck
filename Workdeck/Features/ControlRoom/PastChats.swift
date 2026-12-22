@@ -46,7 +46,7 @@ nonisolated enum PastChatList {
         var rows: [PastChatRow] = []
         var more = 0
         for chat in chats {
-            guard chat.projectExists, let cwd = chat.cwd, !busy.contains(chat.id), !withoutHooks.contains(where: chat.isOn),
+            guard chat.projectExists, let cwd = chat.cwd, !busy.contains(chat.id), unseen(chat, on: withoutHooks) == nil,
                   let account = account(of: chat, last: lastAccounts[chat.id], on: names) else { continue }
             let project = projects[cwd] ?? {
                 let name = ControlRoomHistory.project(cwd: cwd, agent: .claudeCode)
@@ -67,6 +67,11 @@ nonisolated enum PastChatList {
         return (rows, more)
     }
 
+    /// The first of the accounts `withoutHooks` that has the chat: it may run there, and Workdeck would not know.
+    static func unseen(_ chat: ChatSummary, on withoutHooks: Set<String>) -> String? {
+        withoutHooks.filter(chat.isOn).min()
+    }
+
     /// The account a chat goes on on, of those that are `on` and have it: the `last` it ran on, else its owner, else the
     /// first one it is linked into. After a move at a limit the owner is the account that ran out. `nil`: none has it.
     static func account(of chat: ChatSummary, last: String?, on: [String]) -> String? {
@@ -75,8 +80,8 @@ nonisolated enum PastChatList {
     }
 }
 
-/// The Claude Code chats that ended (past chats spec §3), read from disk as the pane picker opens. Their titles are in memory
-/// while Control Room's window is open, for display only (`forget`).
+/// The Claude Code chats that ended (past chats spec §3), read from disk as the pane picker opens and as the feed shows a chat
+/// that ended. Their titles are in memory while Control Room's window is open, for display only (`forget`).
 @MainActor @Observable
 final class PastChats {
     /// Lists every account's chats, newest first, off the main actor.
@@ -89,7 +94,7 @@ final class PastChats {
     /// The accounts that are on.
     @ObservationIgnored private let accounts: () -> [AccountChoice]
     @ObservationIgnored private let isTmuxAvailable: () -> Bool
-    /// Without main's session hooks Workdeck cannot tell that a chat still runs: none is offered.
+    /// Main's, as Workdeck last saw them.
     @ObservationIgnored private let hasHooks: () -> Bool
     /// The accounts, on or off, whose session hooks are not connected, read now off the main actor.
     @ObservationIgnored private let accountsWithoutHooks: () async -> Set<String>
@@ -120,7 +125,13 @@ final class PastChats {
         self.accountsWithoutHooks = accountsWithoutHooks
     }
 
-    private var isOffered: Bool { hasHooks() && isTmuxAvailable() }
+    /// Why no chat is offered, with these accounts without session hooks; `nil`: they are.
+    private func missing(withoutHooks: Set<String>) -> ChatContinueError? {
+        guard isTmuxAvailable() else { return .tmuxMissing }
+        return hasHooks() && !withoutHooks.contains(ClaudeInstance.mainName) ? nil : .noHooks
+    }
+
+    private var isOffered: Bool { missing(withoutHooks: withoutHooks) == nil }
 
     /// The first read is under way: there is nothing to show yet.
     var isReading: Bool { chats == nil && reading != nil && isOffered }
@@ -131,29 +142,32 @@ final class PastChats {
     /// Reads the chats again, unless a read is under way; what was read before shows meanwhile.
     @discardableResult
     func refresh() -> Task<Void, Never>? {
-        guard isOffered, reading == nil else { return reading }
+        guard missing(withoutHooks: []) == nil, reading == nil else { return reading }
         let read = Task {
-            let found = await scan()
-            let missing = await accountsWithoutHooks()
+            let found = await readNow()
             // Forgotten meanwhile: the window it was read for is closed.
             guard !Task.isCancelled else { return }
-            (chats, withoutHooks) = (found, missing)
+            (chats, withoutHooks) = found
             reading = nil
         }
         reading = read
         return read
     }
 
+    private func readNow() async -> (chats: [ChatSummary], withoutHooks: Set<String>) {
+        (await scan(), await accountsWithoutHooks())
+    }
+
     /// The window closed: no title is kept, and a read under way lands nowhere.
     func forget() {
         reading?.cancel()
         reading = nil
-        chats = nil
+        (chats, withoutHooks) = (nil, [])
     }
 
     /// What the picker lists for `query` now (`PastChatList.rows`).
     func rows(query: String) -> (rows: [PastChatRow], more: Int) {
-        guard isOffered, let chats, !withoutHooks.contains(ClaudeInstance.mainName) else { return ([], 0) }
+        guard isOffered, let chats else { return ([], 0) }
         return PastChatList.rows(
             chats, busy: liveIDs().union(startingIDs()), lastAccounts: lastAccounts(), accounts: accounts(), withoutHooks: withoutHooks,
             query: query
@@ -167,12 +181,36 @@ final class PastChats {
         return ChatToContinue(sessionID: chat.id, account: account)
     }
 
-    /// The account a chat of the Ended list goes on on; `nil` before the first read, and when no account that is on has it.
-    func account(ofEnded chat: ControlRoomChat) -> String? {
-        guard isOffered, let chats else { return nil }
+    /// Whether the chat is being started, or was and has not reported yet.
+    func isStarting(_ sessionID: String) -> Bool { startingIDs().contains(sessionID) }
+
+    /// The account a chat of the Ended list goes on on, or why it does not; `nil` while that is not known, before the first
+    /// read.
+    func account(ofEnded chat: ControlRoomChat) -> Result<String, ChatContinueError>? {
+        guard let chats else { return missing(withoutHooks: []).map { .failure($0) } }
+        return account(ofEnded: chat, in: chats, withoutHooks: withoutHooks)
+    }
+
+    /// The same for a chat about to go on: after the read under way, or one made for a chat with no account so far.
+    func readAccount(ofEnded chat: ControlRoomChat) async -> Result<String, ChatContinueError> {
+        if let error = missing(withoutHooks: []) { return .failure(error) }
+        if reading == nil, let known = account(ofEnded: chat), case .success = known { return known }
+        await refresh()?.value
+        if let known = account(ofEnded: chat) { return known }
+        // The window closed meanwhile and what was read is forgotten: the chat goes on all the same.
+        let (chats, withoutHooks) = await readNow()
+        return account(ofEnded: chat, in: chats, withoutHooks: withoutHooks)
+    }
+
+    private func account(
+        ofEnded chat: ControlRoomChat, in chats: [ChatSummary], withoutHooks: Set<String>
+    ) -> Result<String, ChatContinueError> {
+        if let error = missing(withoutHooks: withoutHooks) { return .failure(error) }
+        let copies = chats.filter { $0.id == chat.id }
+        if let unseen = copies.compactMap({ PastChatList.unseen($0, on: withoutHooks) }).min() { return .failure(.hooksMissing(unseen)) }
         let last = chat.chat.account ?? ClaudeInstance.mainName
         let on = accounts().map(\.name)
-        let found = chats.filter { $0.id == chat.id }.compactMap { PastChatList.account(of: $0, last: last, on: on) }
-        return found.contains(last) ? last : found.first
+        let found = copies.compactMap { PastChatList.account(of: $0, last: last, on: on) }
+        return (found.contains(last) ? last : found.first).map { .success($0) } ?? .failure(.chatMissing)
     }
 }

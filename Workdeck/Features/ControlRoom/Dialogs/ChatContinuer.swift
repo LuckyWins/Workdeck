@@ -10,6 +10,8 @@ nonisolated struct ChatToContinue: Equatable, Sendable {
 /// Why a chat was not continued, in the card's words; the descriptions give the case only.
 nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     case tmuxMissing
+    /// Main's session hooks are not connected: Workdeck cannot tell what still runs, and offers no chat.
+    case noHooks
     case accountMissing(String)
     case chatMissing
     /// The session hooks of an account that has the chat are not connected: it may run there, and Workdeck would not know.
@@ -27,6 +29,7 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
     var message: String {
         switch self {
         case .tmuxMissing: ChatStartError.tmuxMissing.message
+        case .noHooks: "Needs session hooks: connect them in Settings"
         case let .accountMissing(name): ChatStartError.accountMissing(name).message
         case .chatMissing: ControlRoomText.limitNoTranscript
         case let .hooksMissing(account):
@@ -43,6 +46,7 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
     var description: String {
         switch self {
         case .tmuxMissing: "tmuxMissing"
+        case .noHooks: "noHooks"
         case .accountMissing: "accountMissing"
         case .chatMissing: "chatMissing"
         case .hooksMissing: "hooksMissing"
@@ -142,7 +146,7 @@ final class ChatContinuer: ChatContinuing {
         }
         // The folder is the one the transcript is filed under: `--resume` looks for it there.
         guard let summary = await chats.chat(id, on: account.name), let cwd = summary.cwd else { throw .chatMissing }
-        if let unseen = await accountsWithoutHooks().filter(summary.isOn).min() { throw .hooksMissing(unseen) }
+        if let unseen = PastChatList.unseen(summary, on: await accountsWithoutHooks()) { throw .hooksMissing(unseen) }
         if let error = chats.prepare(summary, toContinueOn: account) { throw .notPrepared(error) }
         guard let command = ShellCommand.claude(account, in: URL(filePath: cwd), resuming: id, trueColorInTmux: true) else {
             throw .notPrepared(.unsafeID)

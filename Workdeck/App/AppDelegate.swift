@@ -157,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         accountsWithoutHooks: { [unowned self] in await claudeCode.sessions.accountsWithoutHooks() }
     )
 
-    /// The chats that ended, for Control Room's pane picker.
+    /// The chats that ended, for Control Room's pane picker and an ended chat's feed.
     private lazy var pastChats: PastChats = {
         let (chats, sessions, controlRoom, starts) = (chats, claudeCode.sessions, controlRoom, chatStarts)
         return PastChats(

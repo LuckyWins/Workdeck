@@ -8,6 +8,8 @@ final class PastChatsFixture {
     var chats: [ChatSummary] = []
     var live: Set<String> = []
     var starting: Set<String> = []
+    /// The app's guard, whose starts count too.
+    var starts: ChatStartGuard?
     var lastAccounts: [String: String] = [:]
     var accounts = ["main"]
     var full: Set<String> = []
@@ -21,7 +23,7 @@ final class PastChatsFixture {
     private(set) lazy var past = PastChats(
         scan: { await self.scan() },
         liveIDs: { self.live },
-        startingIDs: { self.starting },
+        startingIDs: { self.starting.union(self.starts?.startingIDs ?? []) },
         lastAccounts: { self.lastAccounts },
         accounts: { Self.choices(self.accounts, full: self.full) },
         isTmuxAvailable: { self.hasTmux },
@@ -29,7 +31,7 @@ final class PastChatsFixture {
         accountsWithoutHooks: { await self.readHooks() }
     )
 
-    private func readHooks() async -> Set<String> { withoutHooks }
+    func readHooks() async -> Set<String> { withoutHooks }
 
     private func scan() async -> [ChatSummary] {
         let found = chats
@@ -158,9 +160,37 @@ struct PastChatsTests {
         let ended = ControlRoomChat(chat: FeedChat(sessionID: "c", agent: .claudeCode, project: "website", account: "work"), lastActivity: fixedNow)
         #expect(fixture.past.account(ofEnded: ended) == nil)
         await fixture.past.refresh()?.value
-        #expect(fixture.past.account(ofEnded: ended) == "work")
+        #expect(fixture.past.account(ofEnded: ended) == .success("work"))
         fixture.accounts = ["other"]
-        #expect(fixture.past.account(ofEnded: ended) == nil)
+        #expect(fixture.past.account(ofEnded: ended) == .failure(.chatMissing))
+    }
+
+    /// The Ended list's chat has no account to go on on while one without hooks has it, on or off: it may run there. Read
+    /// again as it goes on, also when the window closes meanwhile.
+    @Test(arguments: [("main", ChatContinueError.noHooks), ("work", .hooksMissing("work")), ("home", .hooksMissing("home"))])
+    func anEndedChatThatMayRunUnseenHasNoAccount(name: String, error: ChatContinueError) async {
+        fixture.accounts = ["main", "work"]
+        fixture.chats = [PastChatsFixture.chat("c", owner: "work", linkedInto: ["home"])]
+        let ended = ControlRoomChat(chat: FeedChat(sessionID: "c", agent: .claudeCode, project: "website", account: "work"), lastActivity: fixedNow)
+        await fixture.past.refresh()?.value
+        fixture.withoutHooks = [name]
+        #expect(fixture.past.account(ofEnded: ended) == .success("work"), "nothing was read since")
+        await fixture.past.refresh()?.value
+        #expect(fixture.past.account(ofEnded: ended) == .failure(error))
+        #expect(await fixture.past.readAccount(ofEnded: ended) == .failure(error))
+        // Connected meanwhile.
+        fixture.withoutHooks = []
+        #expect(await fixture.past.readAccount(ofEnded: ended) == .success("work"))
+
+        fixture.past.forget()
+        fixture.withoutHooks = [name]
+        let gate = TestGate()
+        fixture.gate = gate
+        let read = Task { await fixture.past.readAccount(ofEnded: ended) }
+        #expect(await yields { fixture.past.isReading })
+        fixture.past.forget()
+        gate.open()
+        #expect(await read.value == .failure(error))
     }
 
     @Test func aWorktreesChatIsItsRepositorys() {

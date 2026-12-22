@@ -1,9 +1,10 @@
 import Foundation
+import Observation
 
 /// Keeps a chat from being started twice: two processes that write one transcript would spoil it. The one holder of
 /// `ChatMoving.beginMoving`, shared by everything in Control Room that starts a chat again, so each sees the others'
-/// starts, and the Chats window leaves those chats alone too.
-@MainActor
+/// starts, and the Chats window leaves those chats alone too. Observable: an ended chat's bar shows its start until it is over.
+@MainActor @Observable
 final class ChatStartGuard {
     /// Between two looks for the new process of a chat that started; after a minute they are rare.
     static let reportInterval: Duration = .seconds(1)

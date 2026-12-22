@@ -1690,13 +1690,16 @@ struct ControlRoomViewsTests {
         #expect(selected("gone") == [])
     }
 
-    @Test func aLiveRowOffersOpenToVoiceOver() {
+    @Test func aRowOffersOpenOrContinueToVoiceOver() {
         // The offscreen host builds no accessibility tree; this checks the actions the row's element is given.
         let opened = OpenedChats()
         let live = ControlRoomPickedRow(pick: .chat("migrate"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: { opened.ids.append("migrate") })
         #expect(live.namedActions.map(\.name) == [ControlRoomText.open])
         live.namedActions.first?.perform()
         #expect(opened.ids == ["migrate"])
+        let ended = ControlRoomPickedRow(pick: .chat("settings"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: {},
+                                         openTitle: ControlRoomText.continueEnded)
+        #expect(ended.namedActions.map(\.name) == ["Continue"])
         for row in [
             ControlRoomPickedRow(pick: .everyone, picked: .everyone, combinesChildren: true, onPick: {}, onOpen: nil),
             ControlRoomPickedRow(pick: .chat("settings"), picked: .everyone, combinesChildren: true, onPick: {}, onOpen: nil),
