@@ -25,7 +25,7 @@ struct ControlRoomGridControllerTests {
     }
 
     /// Chats `names` run in tmux sessions of the same names; the window is open and tmux has been read, so the
-    /// opening's fill has run. A setup grid is stored, which keeps its pinned panes only. With `terminal`, the chats in
+    /// opening's fill has run. A setup grid is stored first. With `terminal`, the chats in
     /// name order have processes 101, 102… of their own, each in its pane `%<pid>` of `terminal`, showing
     /// `screens[name]` (an empty prompt box when not given).
     private func make(
@@ -136,19 +136,14 @@ struct ControlRoomGridControllerTests {
     }
 
     @Test func aSwapLeavesTheOtherPanesPinAlone() async {
-        // Written by hand: the store drops automatic panes, so this is how one is there when the window opens.
-        defaults.set("2x2", forKey: "controlRoom.grid.layout")
-        defaults.set(["a", "b", "", "", "", ""], forKey: "controlRoom.grid.slots")
-        defaults.set([0], forKey: "controlRoom.grid.pinned")
-        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], open: false)
-        room.isOpen = true
-        await room.settle()
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["a", "b"], pinned: [0])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: saved)
         #expect(controller.grid.pinned == [0] && controller.grid.session(in: 1) == "b")
         controller.place("b", in: 0)
         #expect(controller.grid.session(in: 0) == "b" && controller.grid.session(in: 1) == "a")
         #expect(controller.grid.isPinned(0) && !controller.grid.isPinned(1))
         #expect(stored().pinned == [0])
-        #expect(stored().session(in: 0) == "b" && stored().session(in: 1) == nil)
+        #expect(stored().session(in: 0) == "b" && stored().session(in: 1) == "a")
         room.isOpen = false
     }
 
@@ -217,7 +212,7 @@ struct ControlRoomGridControllerTests {
     }
 
     /// A new chat (its agent has not reported yet, so tmux lists no chat for it) takes the first empty automatic pane,
-    /// which stays automatic (part 2b spec §6): it is not stored.
+    /// which stays automatic (part 2b spec §6).
     @Test func showPlacesAChatInTheFirstEmptyPane() async {
         let (controller, room) = await make(chats: ["a": .idle])
         controller.place("a", in: 0)
@@ -225,7 +220,7 @@ struct ControlRoomGridControllerTests {
         #expect(controller.grid.session(in: 1) == "b")
         #expect(!controller.grid.isPinned(1))
         #expect(controller.focusRequest == 1)
-        #expect(stored().session(in: 1) == nil)
+        #expect(stored().session(in: 1) == "b" && !stored().isPinned(1))
         #expect(forwarded.count == 1)
         room.isOpen = false
     }
@@ -656,19 +651,38 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
-    @Test func automaticPanesAreNotStored() async {
-        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["p"], pinned: [0])
-        let (controller, room) = await make(chats: ["p": .idle, "a": .idle], grid: saved)
-        #expect(controller.grid.session(in: 1) == "a")
-        #expect(stored() == saved)
+    /// The panes' numbers (⌥1–6) mean the same chats after a restart of Workdeck and after the window was closed, though
+    /// others came first in the fill's order by then. The panes stay automatic.
+    @Test func automaticPanesKeepTheirChats() async {
+        let (_, room) = await make(chats: ["c": .idle])
         room.isOpen = false
-        room.isOpen = true
-        #expect(controller.grid.session(in: 0) == "p")       // pinned: back as it was
-        #expect(controller.grid.session(in: 1) == nil)       // reloaded from the store
-        await room.settle()
-        #expect(controller.grid.session(in: 0) == "p")
-        #expect(controller.grid.session(in: 1) == "a")       // filled again after the read
+        // Workdeck starts again: a and b come before c.
+        let (controller, next) = await make(chats: ["a": .idle, "b": .idle, "c": .idle])
+        #expect(controller.grid.onScreen == ["c", "a", "b"])
+        #expect(controller.grid.pinned.isEmpty)
+        #expect(stored() == controller.grid)
+        next.isOpen = false
+        next.isOpen = true
+        #expect(controller.grid.onScreen == ["c", "a", "b"], "in their places before tmux was read")
+        await next.settle()
+        #expect(controller.grid.onScreen == ["c", "a", "b"])
+        next.isOpen = false
+    }
+
+    /// Only a chat that still runs has its place back: another takes the pane of one that ended meanwhile, those that wait
+    /// first, and a chat that waits still takes an idle automatic pane.
+    @Test func anAutomaticPaneWhoseChatIsGoneFillsAgain() async {
+        let ended = ControlRoomGrid(layout: .twoByOne, slots: ["gone", "b"])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "w": .waiting], grid: ended)
+        #expect(controller.grid.onScreen == ["w", "b"])
+        #expect(stored() == controller.grid)
         room.isOpen = false
+
+        let idle = ControlRoomGrid(layout: .twoByOne, slots: ["b", "a"], pinned: [0])
+        let (full, next) = await make(chats: ["a": .idle, "b": .idle, "w": .waiting], grid: idle)
+        #expect(full.grid.onScreen == ["b", "w"])
+        #expect(stored() == full.grid)
+        next.isOpen = false
     }
 
     @Test func aPickAndADropPinTheirPaneOnly() async {
@@ -803,12 +817,10 @@ struct ControlRoomGridControllerTests {
     @Test(arguments: [true, false]) func aNewChatGoesIntoThePaneKeptForIt(isPinned: Bool) async {
         let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "c"], pinned: isPinned ? [0, 2] : [0])
         let (controller, room) = await make(chats: ["a": .idle, "c": .working], grid: saved)
-        if !isPinned { #expect(controller.grid.session(in: 1) == "c") }
-        let slot = isPinned ? 2 : 1
-        controller.reserve(.slot(slot), for: "n")
+        controller.reserve(.slot(2), for: "n")
         #expect(controller.show(session: "n", isNew: true))
-        #expect(controller.grid.session(in: slot) == "n")
-        #expect(controller.isPinned(slot) == isPinned)
+        #expect(controller.grid.session(in: 2) == "n")
+        #expect(controller.isPinned(2) == isPinned)
         #expect(fixture.tmux.endRequests.isEmpty)
         #expect(room.tmuxChats["c"] != nil)
         room.isOpen = false
@@ -1077,14 +1089,13 @@ struct ControlRoomGridControllerTests {
         #expect(controller.grid.session(in: 2) == "n" && controller.isPinned(2) == isPinned && controller.mayAttach("n"))
         #expect(controller.grid.onScreen.count == 4)
         #expect(controller.focusRequest == nil && controller.keyboardSlot == nil && forwarded.count == 0)
-        // Told once: the next opening finds the pane as any other.
-        if !isPinned {
-            fixture.tmux.starting = []
-            room.isOpen = false
-            room.isOpen = true
-            #expect(controller.grid.session(in: 2) == nil)
-            await room.settle()
-        }
+        // Told once: gone from tmux, it leaves its pane at the next opening as any chat does, and another takes that.
+        fixture.tmux.starting = []
+        room.isOpen = false
+        room.isOpen = true
+        #expect(controller.grid.session(in: 2) == "n")
+        await room.settle()
+        #expect(controller.grid.session(in: 2) != "n" && controller.grid.onScreen.count == 4)
         room.isOpen = false
     }
 

@@ -28,7 +28,7 @@ a pinned empty pane, the layout switch with `2×1`, the chat panel's button and 
 
 - **A. The pin lives in the grid (chosen by the user).** `ControlRoomGrid` gains a pinned mark per slot; one pure
   function decides which chat goes into which unpinned pane from the live chats, which need you, the keyboard and the
-  zoom; the controller calls it after each tmux read and each refresh. Only pinned panes are stored.
+  zoom; the controller calls it after each tmux read and each refresh. Only pinned panes are stored *(all since 2026-12-22, §9)*.
 - B. Automatic panes as a layer over the grid: the grid keeps pinned panes only, another object the automatic ones.
   Two sources for "what is in pane 3"; swaps, drops and the picker would have to know both.
 - C. Lay the grid out afresh from the list's order each time: chats would jump on every change of activity. Dropped.
@@ -70,9 +70,11 @@ tmux read and every refresh of the chats' states:
   from one pane to another on their own; a pinned pane is never touched.
 - **Layouts:** going to a smaller layout forgets the automatic panes that are no longer shown (pinned ones are
   remembered, as part 2 does); a larger one fills its new automatic panes *(my call)*.
-- **Opening the window:** automatic panes start empty and fill from the candidates; closing the window forgets them. A
-  pinned slot whose session is gone at the opening (part 2's prune) becomes an empty automatic pane, not a pinned empty
-  one *(my call: the user did not ask for that empty pane)*.
+- **Opening the window:** each chat that still runs is back in its pane, an automatic one too *(changed 2026-12-22, the
+  user: after a restart the panes had other numbers though nothing had changed; before, automatic panes started empty)*;
+  automatic panes whose chat is gone fill from the candidates. A pinned slot whose session is gone at the opening (part
+  2's prune) becomes an empty automatic pane, not a pinned empty one *(my call: the user did not ask for that empty
+  pane)*.
 
 ## 5. A Layout for Two Chats
 
@@ -128,7 +130,8 @@ the project: "Review screen in Workdeck is working".
 
 ## 9. Storage
 
-- `controlRoom.grid.slots`: the pinned panes' session names; automatic panes are saved empty. Unchanged key and form.
+- `controlRoom.grid.slots`: the session names of all panes, automatic ones too since 2026-12-22 (they were saved empty
+  before). Unchanged key and form; an older build loads them as automatic panes.
 - `controlRoom.grid.pinned` (new): the pinned slots' numbers, pinned empty ones included.
 - **Migration:** with no `controlRoom.grid.pinned`, every saved slot with a session is pinned: part 2 placed every chat
   by hand.

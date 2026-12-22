@@ -74,8 +74,8 @@ import Foundation
 
     func save(_ grid: ControlRoomGrid) {
         defaults.set(grid.layout.rawValue, forKey: Keys.layout)
-        // Only pinned panes are kept; automatic ones are filled again on the next launch.
-        defaults.set(grid.slots.enumerated().map { grid.isPinned($0.offset) ? $0.element ?? "" : "" }, forKey: Keys.slots)
+        // Automatic panes too: a chat that still runs is back in its place, under the number it had.
+        defaults.set(grid.slots.map { $0 ?? "" }, forKey: Keys.slots)
         defaults.set(grid.pinned.sorted(), forKey: Keys.pinned)
         defaults.set(grid.pinned.filter { grid.session(in: $0) == nil }.sorted(), forKey: Keys.keptEmpty)
     }

@@ -44,13 +44,15 @@ struct ControlRoomGridTests {
         #expect(grid.slots == ["a", "b", nil, nil, "e", nil])
     }
 
-    @Test func onlyPinnedPanesAreStored() {
+    /// An automatic pane's chat is stored in its place too, and the pane stays automatic.
+    @Test func everyPanesChatIsStored() {
         let defaults = makeTestDefaults()
         let store = ControlRoomGridStore(defaults: defaults)
-        store.save(ControlRoomGrid(layout: .twoByOne, slots: ["a", "b", nil], pinned: [0, 2]))
-        #expect(defaults.stringArray(forKey: "controlRoom.grid.slots") == ["a", "", "", "", "", ""])
+        let grid = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b", nil], pinned: [0, 2])
+        store.save(grid)
+        #expect(defaults.stringArray(forKey: "controlRoom.grid.slots") == ["a", "b", "", "", "", ""])
         #expect(defaults.array(forKey: "controlRoom.grid.pinned") as? [Int] == [0, 2])
-        #expect(store.load() == ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0, 2]))
+        #expect(store.load() == grid)
     }
 
     @Test func aGridSavedBeforePinsLoadsPinned() {
@@ -291,8 +293,9 @@ struct ControlRoomGridTests {
     @Test func aPaneLeftEmptyStaysKeptEmpty() {
         let defaults = makeTestDefaults()
         let store = ControlRoomGridStore(defaults: defaults)
-        store.save(ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "b"], pinned: [0, 1]))
+        let grid = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "b"], pinned: [0, 1])
+        store.save(grid)
         #expect(defaults.array(forKey: "controlRoom.grid.keptEmpty") as? [Int] == [1])
-        #expect(store.load() == ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0, 1]))
+        #expect(store.load() == grid)
     }
 }

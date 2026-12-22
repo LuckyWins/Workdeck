@@ -108,9 +108,9 @@ final class ControlRoomGridController {
     @ObservationIgnored private var moves: [String: Move] = [:]
     /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
     private var reservations: [String: Reservation] = [:]
-    /// Chats that came to the pane kept for them while the window was closed, by tmux session, until the first tmux read
-    /// of the next opening: an automatic pane is not stored, and their agents may not have reported yet.
-    @ObservationIgnored private var arrivals: [String: Int] = [:]
+    /// The tmux sessions of chats that came to the pane kept for them while the window was closed, until the first tmux
+    /// read of the next opening, which keeps them: their agents may not have reported yet.
+    @ObservationIgnored private var arrivals: Set<String> = []
     /// The chats that ended, for the picker, and what continues them; set by the app.
     @ObservationIgnored var pastChats: PastChats?
     @ObservationIgnored var continuer: (any ChatContinuing)?
@@ -203,12 +203,8 @@ final class ControlRoomGridController {
             hasPruned = false
             greetingIsDue = false
             if isOpen {
-                // Only pinned panes are stored: the automatic ones start empty and fill after the first tmux read.
+                // As it was, automatic panes too; the first tmux read empties those whose chat is gone, and they fill.
                 grid = store.load()
-                for (session, slot) in arrivals where grid.slot(of: session) == nil && grid.visibleSlots.contains(slot)
-                    && grid.session(in: slot) == nil {
-                    grid.place(session, in: slot)
-                }
             } else {
                 keyboardSlot = nil
                 focusRequest = nil
@@ -945,7 +941,7 @@ final class ControlRoomGridController {
             let isBack = shown != nil && (kept.onScreen.contains(session) || endedClients.contains(session))
             if isBack { renewTerminal(of: session) }
             if !controlRoom.isOpen {
-                arrivals[session] = slot
+                arrivals.insert(session)
             } else if getsKeyboard(kept, isAwaited: isAwaited) {
                 focus(slot)
             } else if !isPicked, isBack || shown == nil {
@@ -1379,8 +1375,8 @@ final class ControlRoomGridController {
     }
 
     /// Fills the shown automatic panes from the chats in Workdeck's tmux (part 2b spec §4): while the window is open,
-    /// after the opening's prune. It never changes a pinned pane, so nothing it does is stored; the keyboard and the
-    /// zoom stay on their panes. A chat that moves to another account has its pane already.
+    /// after the opening's prune. It never changes a pinned pane; the keyboard and the zoom stay on their panes. A chat
+    /// that moves to another account has its pane already.
     private func fill() {
         guard controlRoom.isOpen, hasPruned else { return }
         let filled = ControlRoomGridFill.filled(
@@ -1389,6 +1385,7 @@ final class ControlRoomGridController {
         )
         if filled != grid {
             grid = filled
+            save()
         }
     }
 
@@ -1412,8 +1409,8 @@ final class ControlRoomGridController {
                 let before = grid
                 // A pinned pane whose chat moves keeps its pin for it, though its session is gone.
                 grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening).union(moves.keys)
-                    .union(arrivals.keys.filter(controlRoom.tmuxLists)))
-                arrivals = [:]
+                    .union(arrivals.filter(controlRoom.tmuxLists)))
+                arrivals = []
                 if grid != before { save() }
             }
             requestFill()
