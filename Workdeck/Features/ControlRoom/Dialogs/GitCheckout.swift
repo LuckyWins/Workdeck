@@ -7,14 +7,15 @@ import OSLog
 nonisolated protocol GitCheckouts: Sendable {
     /// The checkout `folder` is in; `nil` when it is in none.
     func state(of folder: URL) async -> GitState?
-    /// Whether the repository has a local branch of exactly this name.
-    func branchExists(_ branch: String, in folder: URL) async -> Bool
+    /// Whether the repository has a local branch of exactly this name; `nil` when git cannot list them.
+    func branchExists(_ branch: String, in folder: URL) async -> Bool?
     /// `suggested`, or its first free `-2`, `-3`… when the repository has such a branch: an old branch would not start
-    /// from the commit the card promises.
-    func freeBranch(for suggested: String, in folder: URL) async -> String
+    /// from the commit the card promises. `nil` when git cannot list them.
+    func freeBranch(for suggested: String, in folder: URL) async -> String?
     /// Makes a worktree on `branch` and answers its folder, `.claude/worktrees/<folder>` under the repository's main
     /// checkout. A branch that exists is checked out, a new one starts from the last commit of `folder`'s checkout. After
-    /// a failure the folder and the branch this call made are gone; whatever was there before is as it was.
+    /// a failure the folder and the branch this call made are gone, or the error says they are not; whatever was there
+    /// before is as it was.
     func addWorktree(branch: String, in folder: URL) async -> Result<URL, GitError>
 }
 
@@ -29,53 +30,57 @@ nonisolated struct GitState: Equatable, Sendable, CustomStringConvertible, Custo
     var customMirror: Mirror { Mirror(self, children: ["hasBranch": branch != nil], displayStyle: .struct) }
 }
 
-/// Why git did not do it, in its own words: the start of its standard error. It names branches and paths, so it is for
-/// the card only, and the descriptions leave it out.
+/// Why git did not do it, in its own words, and what of the call's is left. It names branches and paths, so it is for the
+/// card only, and the descriptions leave it out.
 nonisolated struct GitError: Error, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
-    static let maxLength = 300
-
     let message: String
-
-    init(message: String) { self.message = String(message.prefix(Self.maxLength)) }
 
     var description: String { "GitError" }
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 }
 
-/// The names a new worktree gets. Pure.
+/// The names a new worktree gets and git's reasons. Pure.
 nonisolated enum GitCheckout {
     static let maxSuggestion = 40
+    /// Of git's standard error.
+    static let maxReason = 300
     /// Where the worktrees are, under the main checkout.
     static let worktreesFolder = [".claude", "worktrees"]
     /// The rule that keeps them out of `git status`.
     static let excludeRule = ".claude/worktrees/"
 
     /// A branch name from the message's first words: lowercase ASCII letters and digits with dashes between, whole words
-    /// up to 40 characters; `""` when the message has none.
+    /// up to 40 characters; `""` when the message has none. Latin letters become plain ones (`ß` is `ss`), others are
+    /// left out.
     static func suggestedBranch(from message: String) -> String {
         // Asked on every key; a pasted log's end cannot matter.
-        let plain = message.prefix(1_000).lowercased()
-            .folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-            .filter { $0 != "'" && $0 != "’" }
+        let letters = String(message.prefix(1_000).filter { $0 != "'" && $0 != "’" }
+            .map { $0.isLetter || $0.isNumber ? $0 : " " })
+        let plain = (letters.applyingTransform(StringTransform("Latin-ASCII"), reverse: false) ?? letters).lowercased()
         let words = plain.split { !($0.isASCII && ($0.isLetter || $0.isNumber)) }
         guard let first = words.first else { return "" }
-        var name = String(first.prefix(maxSuggestion))
-        for word in words.dropFirst() {
+        // A commit's full ID as a branch's name: git takes it and then reads it as the commit. Shortened as git does.
+        func short(_ word: Substring) -> Substring { isCommitID(word) ? word.prefix(7) : word.prefix(maxSuggestion) }
+        var name = (isCommitID(first) ? "commit-" : "") + short(first)
+        for word in words.dropFirst().map(short) {
             guard name.count + 1 + word.count <= maxSuggestion else { break }
             name += "-" + word
         }
         return name
     }
 
+    /// Longer ones too: cut to a name's length, they look like one.
+    private static func isCommitID(_ word: Substring) -> Bool { word.count >= 40 && word.allSatisfy(\.isHexDigit) }
+
     /// The worktree's folder: the branch with `/` as `-`.
     static func folderName(for branch: String) -> String { branch.replacing("/", with: "-") }
 
     /// `name`, or its first `-2`, `-3`… that no branch in `branches` takes, within a suggestion's length. Case does not
-    /// count (on a Mac's usual file system `Fix` and `fix` are one file), and neither can a branch be beside a folder of
-    /// branches (`docs` and `docs/a`).
+    /// count (on a Mac's usual file system `Fix` and `fix` are one file, and `head` is git's own `HEAD`), and neither can
+    /// a branch be beside a folder of branches (`docs` and `docs/a`).
     static func freeName(for name: String, branches: [String]) -> String {
         guard !name.isEmpty else { return name }
-        let taken = branches.map { $0.lowercased() }
+        let taken = branches.map { $0.lowercased() } + ["head"]
         func isTaken(_ name: String) -> Bool {
             let name = name.lowercased()
             return taken.contains { $0 == name || $0.hasPrefix(name + "/") }
@@ -91,15 +96,27 @@ nonisolated enum GitCheckout {
         }
         return candidate
     }
+
+    /// The start of what git said on standard error: its reasons when it gives any (`fatal:`, `error:`), else all of it (a
+    /// hook's words). Warnings and hints come before them and can fill the card.
+    static func reason(from errors: String) -> String {
+        let reasons = errors.split(separator: "\n").filter { $0.hasPrefix("fatal:") || $0.hasPrefix("error:") }
+        let text = reasons.isEmpty ? errors : reasons.joined(separator: "\n")
+        return String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxReason))
+    }
 }
 
 /// Runs the Mac's git, without a shell and off the main actor.
 ///
 /// It works in people's own repositories, so it changes only what it makes itself: a folder it claims with `mkdir`
 /// (which fails on one that is there), a branch it creates with `git branch` (which refuses one that exists), and one
-/// appended line of the repository's `info/exclude`. After a failure only that folder and that branch are removed.
+/// appended line of the repository's `info/exclude`. After a failure only that folder and that branch are removed, and
+/// the error names what stays.
 nonisolated struct SystemGitCheckouts: GitCheckouts {
     private static let git = "/usr/bin/git"
+    /// Worktrees are made one at a time in the whole app: between making a branch and checking it out, a second call for
+    /// the same name would find it free to check out too.
+    private static let adding = DispatchQueue(label: "com.appcreators.workdeck.git-worktrees", qos: .userInitiated)
 
     var environment: [String: String]
     var callTimeout: Duration
@@ -135,16 +152,18 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         }
     }
 
-    func branchExists(_ branch: String, in folder: URL) async -> Bool {
-        await Self.offThePool { (try? branches(in: folder.path))?.contains(branch) ?? false }
+    func branchExists(_ branch: String, in folder: URL) async -> Bool? {
+        await Self.offThePool { (try? branches(in: folder.path))?.contains(branch) }
     }
 
-    func freeBranch(for suggested: String, in folder: URL) async -> String {
-        await Self.offThePool { GitCheckout.freeName(for: suggested, branches: (try? branches(in: folder.path)) ?? []) }
+    func freeBranch(for suggested: String, in folder: URL) async -> String? {
+        await Self.offThePool {
+            (try? branches(in: folder.path)).map { GitCheckout.freeName(for: suggested, branches: $0) }
+        }
     }
 
     func addWorktree(branch: String, in folder: URL) async -> Result<URL, GitError> {
-        await Self.offThePool {
+        await Self.offThePool(Self.adding) {
             do throws(GitError) {
                 return .success(URL(filePath: try add(branch, in: folder.path)))
             } catch {
@@ -153,11 +172,13 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         }
     }
 
-    /// On a global queue: a call waits on a semaphore, which must hold neither the main actor nor a thread of the
-    /// cooperative pool.
-    private static func offThePool<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+    /// On a queue of its own or a global one: a call waits on a semaphore, which must hold neither the main actor nor a
+    /// thread of the cooperative pool.
+    private static func offThePool<Value: Sendable>(
+        _ queue: DispatchQueue = .global(qos: .userInitiated), _ work: @escaping @Sendable () -> Value
+    ) async -> Value {
         await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+            queue.async { continuation.resume(returning: work()) }
         }
     }
 
@@ -202,15 +223,16 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         return Place(root: lines[0], gitFolder: lines[1], commonFolder: lines[2], exclude: lines[3])
     }
 
-    /// The main checkout's root, so a worktree made from a worktree does not go into it. git does not name it: it is
-    /// the folder around the shared git folder, or what that folder's configuration says (a submodule's). The checkout
-    /// itself where there is no such one (a bare repository's worktrees).
-    private func mainRoot(of place: Place) -> String {
+    /// The main checkout's root. A new worktree never goes inside a linked one: the line in `info/exclude` hides it from
+    /// git's check for changes there, so removing the outer one would delete it with a chat's work in it. git does not
+    /// name the main checkout: it is the folder around the shared git folder, or what that folder's configuration says (a
+    /// submodule's). `nil` when neither is it: a bare repository, or a git folder kept elsewhere.
+    private func mainRoot(of place: Place) -> String? {
         guard !place.isMain else { return place.root }
         let around = URL(filePath: place.commonFolder).deletingLastPathComponent().path
         let call = run(["--git-dir=" + place.commonFolder, "rev-parse", "--show-toplevel"], in: around)
         guard call.error == nil, let main = try? self.place(of: call.line),
-              main.isMain, main.commonFolder == place.commonFolder else { return place.root }
+              main.isMain, main.commonFolder == place.commonFolder else { return nil }
         return main.root
     }
 
@@ -218,11 +240,18 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
 
     /// What one call has made so far.
     private struct Made {
-        /// With the commit it was made at.
-        var branch: (name: String, commit: String)?
+        var branch: Branch?
         /// Outermost first.
         var parents: [String] = []
         var worktree: (path: String, id: FolderID)?
+
+        struct Branch {
+            let name: String
+            /// The commit it was made at.
+            let commit: String
+            /// Certainly this call's, with nothing of someone else's to go with it.
+            let canGo: Bool
+        }
     }
 
     /// Tells a folder from another one put in its place.
@@ -240,6 +269,10 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
 
     private func add(_ branch: String, in folder: String) throws(GitError) -> String {
         let place = try place(of: folder)
+        guard let root = mainRoot(of: place) else {
+            throw GitError(message: "This repository has no main checkout, so Workdeck has no place for a worktree. "
+                + "Start the chat in the current branch.")
+        }
         let check = run(["check-ref-format", "--branch", branch], in: folder)
         if let error = check.error { throw error }
         // `--branch` also takes a way to name another branch (`@{-1}`) and answers that one.
@@ -254,15 +287,22 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
                 if let other = known.first(where: { $0.lowercased() == branch.lowercased() }) {
                     throw GitError(message: "A branch named '\(other)' already exists.")
                 }
+                // On the same file systems it would be git's own `HEAD`, which git then finds ambiguous everywhere.
+                guard branch.lowercased() != "head" else {
+                    throw GitError(message: "'\(branch)' is not a valid branch name")
+                }
                 guard let start = commit("HEAD", in: folder) else {
                     throw GitError(message: "This repository has no commits yet.")
                 }
                 // Apart from `worktree add`, whose `-b` does not say whether it or someone else made the branch.
+                let hasSettings = hasSettings(branch, in: folder)
+                let create = run(["branch", "--", branch, start], in: folder)
                 // Stopped, git does not say either: a branch that is there then stays.
-                if let error = run(["branch", "--", branch, start], in: folder).error { throw error }
-                made.branch = (branch, start)
+                if create.error == nil || create.timedOut {
+                    made.branch = Made.Branch(name: branch, commit: start, canGo: !create.timedOut && !hasSettings)
+                }
+                if let error = create.error { throw error }
             }
-            let root = mainRoot(of: place)
             let worktree = try claimFolder(for: branch, under: root, made: &made)
             // Before the checkout, during which another agent's `git add -A` in the main one could take it.
             exclude(worktree, root: root, file: place.exclude)
@@ -271,9 +311,19 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
             if let error = add.error { throw error }
             return worktree
         } catch {
-            undo(made, in: folder, wasStopped: wasStopped)
-            throw error
+            guard let left = undo(made, in: folder, wasStopped: wasStopped) else { throw error }
+            throw GitError(message: error.message + "\n" + left)
         }
+    }
+
+    /// Whether the repository's configuration has a section for a branch of this name, which can be older than the
+    /// branch: `git branch -D` deletes it too. Also `true` when git cannot tell.
+    private func hasSettings(_ branch: String, in folder: String) -> Bool {
+        let list = run(["config", "--local", "--null", "--name-only", "--list"], in: folder)
+        guard list.error == nil else { return true }
+        let section = "branch." + branch + "."
+        // `branch.a.b.remote` is the branch `a.b`'s.
+        return list.output.split(separator: "\0").contains { $0.hasPrefix(section) && !$0.dropFirst(section.count).contains(".") }
     }
 
     /// Makes the worktree's folder, empty, as git accepts it: `mkdir` fails on a name that is taken, whatever has it, so
@@ -322,20 +372,27 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     }
 
     /// Removes what a failed call made, through git: the worktree, then the branch while it still points where it was
-    /// made, then the folders around it if they are empty. The line in `info/exclude` stays: another worktree may rely
-    /// on it by now.
-    private func undo(_ made: Made, in folder: String, wasStopped: Bool) {
+    /// made, then the folders around it if they are empty. Answers what is left of it, for the card: a folder in
+    /// `.claude/worktrees` shows nowhere else. The line in `info/exclude` stays unsaid: another worktree may rely on it by
+    /// now.
+    private func undo(_ made: Made, in folder: String, wasStopped: Bool) -> String? {
+        var left: [String] = []
         // git often removes the folder itself, and then another one, not this call's, can be in its place by now.
         if let (path, id) = made.worktree, FolderID(path: path) == id {
             // Forced twice: git locks a worktree while it makes it.
             _ = run(["worktree", "remove", "--force", "--force", "--", path], in: folder, timeout: addTimeout)
             // git does not know the folder when it failed before it began, or was stopped halfway through its cleanup.
             if FolderID(path: path) == id, rmdir(path) != 0, wasStopped { try? FileManager.default.removeItem(atPath: path) }
+            if FolderID(path: path) == id { left.append("the folder \(path)") }
         }
-        if let branch = made.branch, commit("refs/heads/" + branch.name, in: folder) == branch.commit {
-            _ = run(["branch", "--quiet", "-D", "--", branch.name], in: folder)
+        if let branch = made.branch {
+            if branch.canGo, commit("refs/heads/" + branch.name, in: folder) == branch.commit {
+                _ = run(["branch", "--quiet", "-D", "--", branch.name], in: folder)
+            }
+            if (try? branches(in: folder))?.contains(branch.name) ?? true { left.append("the branch '\(branch.name)'") }
         }
         for parent in made.parents.reversed() { _ = rmdir(parent) }
+        return left.isEmpty ? nil : "Workdeck left \(left.joined(separator: " and ")) in place."
     }
 
     // MARK: - info/exclude
@@ -355,7 +412,7 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         let descriptor = open(path, O_RDWR | O_APPEND | O_CREAT | O_CLOEXEC, 0o666)
         guard descriptor >= 0 else { return false }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        // Two chats started at once: the second finds the first one's line.
+        // Another Workdeck (a build of one's own beside the installed one) can add the line at the same moment.
         _ = flock(descriptor, LOCK_EX)
         do {
             let bytes = try file.readToEnd() ?? Data()
@@ -421,10 +478,10 @@ private nonisolated struct GitCall: Sendable {
         // The end of the output comes with the exit, unless something a hook left running keeps the pipes open.
         let deadline = DispatchTime.now() + 1
         let text = String(decoding: output.data(by: deadline), as: UTF8.self)
-        let message = String(decoding: errors.data(by: deadline), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        let reason = GitCheckout.reason(from: String(decoding: errors.data(by: deadline), as: UTF8.self))
         guard process.terminationStatus != 0 || process.terminationReason != .exit else { return GitCall(output: text) }
         return GitCall(output: text, error: GitError(
-            message: message.isEmpty ? "git failed (\(process.terminationStatus))." : message))
+            message: reason.isEmpty ? "git failed (\(process.terminationStatus))." : reason))
     }
 }
 

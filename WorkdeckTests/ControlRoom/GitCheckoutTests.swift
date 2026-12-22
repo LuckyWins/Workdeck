@@ -38,11 +38,28 @@ struct GitCheckoutTests {
         try repository.git("branch", "feature/a")
         try repository.git("tag", "v1")
         try repository.git("update-ref", "refs/remotes/origin/far", "HEAD")
-        for name in ["main", "feature/a"] { #expect(await repository.checkouts.branchExists(name, in: repository.root)) }
-        for name in ["feature", "v1", "far", "origin/far", "Main", "", "-x", "ma*"] {
-            #expect(await !repository.checkouts.branchExists(name, in: repository.root), "\(name)")
+        for name in ["main", "feature/a"] {
+            #expect(await repository.checkouts.branchExists(name, in: repository.root) == true)
         }
-        #expect(await !repository.checkouts.branchExists("main", in: repository.sandbox))
+        for name in ["feature", "v1", "far", "origin/far", "Main", "", "-x", "ma*"] {
+            #expect(await repository.checkouts.branchExists(name, in: repository.root) == false, "\(name)")
+        }
+    }
+
+    /// A branch git could not list is neither free nor missing: the card would promise a new one and get an old one.
+    @Test func branchesGitCannotListAreUnknown() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        #expect(await repository.checkouts.branchExists("main", in: repository.sandbox) == nil)
+        #expect(await repository.checkouts.freeBranch(for: "review", in: repository.sandbox) == nil)
+
+        try repository.write("no refs\n", to: ".git/packed-refs")
+        #expect(await repository.checkouts.branchExists("main", in: repository.root) == nil)
+        #expect(await repository.checkouts.freeBranch(for: "review", in: repository.root) == nil)
+        let result = await repository.checkouts.addWorktree(branch: "review", in: repository.root)
+        #expect(result.failure?.message.contains("packed-refs") == true)
+        #expect(!repository.exists(".claude"))
+        #expect(!repository.exists(".git/refs/heads/review"))
     }
 
     // MARK: - Making a worktree
@@ -88,7 +105,7 @@ struct GitCheckoutTests {
 
     /// `main` is checked out in the repository itself; `Main` would be the same file as `main` on a Mac's file system,
     /// and `feature` cannot be a branch beside `feature/a`.
-    @Test(arguments: ["a b", "a..b", "-x", "", "-", "@{-1}", "HEAD", "main", "Main", "feature"])
+    @Test(arguments: ["a b", "a..b", "-x", "", "-", "@{-1}", "HEAD", "head", "main", "Main", "feature"])
     func aBadBranchLeavesNothing(name: String) async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
@@ -102,6 +119,31 @@ struct GitCheckoutTests {
         #expect(!repository.exists(".claude"))
         #expect(try repository.branches() == before)
         #expect(try repository.worktrees() == [repository.root.path])
+    }
+
+    /// git reads `@{-1}` as the branch checked out before, here one that is gone, and would make that one again.
+    @Test func aNameThatStandsForAnotherIsRefused() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        try repository.git("checkout", "--quiet", "-b", "old")
+        try repository.git("checkout", "--quiet", "main")
+        try repository.git("branch", "--quiet", "-D", "old")
+        let before = try repository.branches()
+        let result = await repository.checkouts.addWorktree(branch: "@{-1}", in: repository.root)
+        #expect(result.failure?.message == "'@{-1}' is not a valid branch name")
+        #expect(try repository.branches() == before)
+        #expect(!repository.exists(".claude"))
+    }
+
+    /// git takes a commit's full ID as a branch's name, with a long warning, and then cannot find the branch by it.
+    @Test func gitsReasonComesBeforeItsWarnings() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let name = String(repeating: "0123456789abcdef", count: 3).prefix(40)
+        let result = await repository.checkouts.addWorktree(branch: String(name), in: repository.root)
+        #expect(result.failure?.message == "fatal: invalid reference: \(name)")
+        #expect(try repository.branches().count == 1)
+        #expect(!repository.exists(".claude"))
     }
 
     @Test func gitsOwnMessageIsShown() async throws {
@@ -154,7 +196,8 @@ struct GitCheckoutTests {
         #expect(try repository.git("rev-parse", "second") != repository.git("rev-parse", "main"))
     }
 
-    @Test func aSubmoduleOrABareRepositoryHasItsOwnPlace() async throws {
+    /// Neither is in a `.git` folder of its own, and each is its repository's main checkout.
+    @Test func aSubmoduleAndASeparateGitFolderAreMainCheckouts() async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
         let outer = repository.sandbox.appending(path: "outer")
@@ -166,14 +209,60 @@ struct GitCheckoutTests {
         let second = try await repository.checkouts.addWorktree(branch: "second", in: first).get()
         #expect(second == submodule.appending(path: ".claude/worktrees/second"))
 
-        // Worktrees of a bare repository have no main checkout: the picked one is the place.
-        let bare = repository.sandbox.appending(path: "bare/.bare")
-        let checkout = repository.sandbox.appending(path: "bare/work")
-        try repository.git("clone", "--quiet", "--bare", repository.root.path, bare.path)
-        try repository.git("--git-dir=" + bare.path, "worktree", "add", "--quiet", "-b", "work", checkout.path)
-        let third = try await repository.checkouts.addWorktree(branch: "third", in: checkout).get()
-        #expect(third == checkout.appending(path: ".claude/worktrees/third"))
-        #expect(try repository.git("-C", checkout.path, "status", "--porcelain") == "")
+        let separate = try repository.separateGitFolder()
+        let third = try await repository.checkouts.addWorktree(branch: "third", in: separate).get()
+        #expect(third == separate.appending(path: ".claude/worktrees/third"))
+    }
+
+    /// Inside the picked worktree, which is not the main one, the new one would be hidden by `info/exclude`, and removing
+    /// the picked one would delete it with a chat's work in it.
+    @Test(arguments: [true, false])
+    func aWorktreeNeverGoesInsideALinkedOne(isBare: Bool) async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let linked = repository.sandbox.appending(path: "layout/linked")
+        let gitFolder: URL
+        if isBare {
+            gitFolder = repository.sandbox.appending(path: "layout/.bare")
+            try repository.git("clone", "--quiet", "--bare", repository.root.path, gitFolder.path)
+            try repository.git("--git-dir=" + gitFolder.path, "worktree", "add", "--quiet", "-b", "linked", linked.path)
+        } else {
+            // git does not name the main checkout of a separate git folder.
+            let separate = try repository.separateGitFolder()
+            gitFolder = URL(filePath: try repository.git("-C", separate.path, "rev-parse", "--absolute-git-dir"))
+            try repository.git("-C", separate.path, "worktree", "add", "--quiet", "-b", "linked", linked.path)
+        }
+        let exclude = gitFolder.appending(path: "info/exclude")
+        let excluded = try Data(contentsOf: exclude)
+        let branches = try repository.git("--git-dir=" + gitFolder.path, "branch", "--list")
+
+        let result = await repository.checkouts.addWorktree(branch: "new", in: linked)
+
+        #expect(result.failure?.message == "This repository has no main checkout, so Workdeck has no place for a worktree. "
+            + "Start the chat in the current branch.")
+        #expect(!FileManager.default.fileExists(atPath: linked.appending(path: ".claude").path))
+        #expect(try Data(contentsOf: exclude) == excluded)
+        #expect(try repository.git("--git-dir=" + gitFolder.path, "branch", "--list") == branches)
+    }
+
+    /// Side by side, the second finds the first one's branch without a worktree yet, and both check it out.
+    @Test func twoCallsForOneNameMakeOneWorktree() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        // The first call waits for the file after it has made the branch and the folder.
+        let lock = try FileLock(repository.exclude)
+        async let one = repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        try await repository.waitForContents(".claude/worktrees")
+        async let other = repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        // Time enough for the second to get as far, were it not waiting, while other tests keep the Mac busy.
+        try await Task.sleep(for: .seconds(3))
+        #expect(try repository.contents(".claude/worktrees") == ["new"])
+        lock.release()
+
+        #expect(try await one.get() == repository.worktree("new"))
+        #expect(await other.failure?.message.contains("already used by worktree") == true)
+        #expect(try repository.contents(".claude/worktrees") == ["new"])
+        #expect(await repository.checkouts.state(of: repository.worktree("new"))?.branch == "new")
     }
 
     // MARK: - Keeping it out of `git status`
@@ -222,6 +311,21 @@ struct GitCheckoutTests {
         #expect(try Data(contentsOf: repository.exclude) == lines)
     }
 
+    /// Another Workdeck (a build of one's own beside the installed one) writes the same line at the same moment.
+    @Test func theLineOfAnotherWorkdeckIsWaitedFor() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let lock = try FileLock(repository.exclude)
+        let before = try Data(contentsOf: repository.exclude)
+        async let result = repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        try await repository.waitForContents(".claude/worktrees")
+        try await Task.sleep(for: .milliseconds(500))
+        lock.append(".claude/worktrees/\n")
+        lock.release()
+        #expect(await result.failure == nil)
+        #expect(try Data(contentsOf: repository.exclude) == before + Data(".claude/worktrees/\n".utf8))
+    }
+
     // MARK: - Failures and timeouts
 
     /// A failing hook fails git after the worktree is made.
@@ -252,9 +356,64 @@ struct GitCheckoutTests {
         exit 1
         """)
         let result = await repository.checkouts.addWorktree(branch: "new", in: repository.root)
-        #expect(result.failure != nil)
+        #expect(result.failure?.message == "git failed (1).\nWorkdeck left the branch 'new' in place.")
         #expect(!repository.exists(".claude"))
         #expect(try repository.git("log", "-1", "--format=%s", "new") == "work")
+    }
+
+    /// git gives up halfway on a folder it may not empty, and no longer knows the rest.
+    @Test func aFolderThatCannotBeRemovedIsNamed() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let locked = repository.worktree("new").appending(path: "mod")
+        defer { chmod(locked.path, 0o755) }
+        try repository.hook("mkdir mod; echo x > mod/x; chmod 555 mod; echo the hook says no >&2; exit 1")
+        let before = try repository.branches()
+        let result = await repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        #expect(result.failure?.message == "the hook says no\nWorkdeck left the folder \(repository.worktree("new").path) in place.")
+        #expect(try repository.branches() == before)
+        // The path is whole after a long message too.
+        chmod(locked.path, 0o755)
+        try FileManager.default.removeItem(at: repository.worktree("new"))
+        try repository.hook("""
+        mkdir mod; echo x > mod/x; chmod 555 mod
+        git -c user.name=t -c user.email=t@example.com commit --quiet --allow-empty -m work
+        head -c 1000 /dev/zero | tr '\\0' x >&2; exit 1
+        """)
+        let long = await repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        #expect(long.failure?.message == String(repeating: "x", count: 300)
+            + "\nWorkdeck left the folder \(repository.worktree("new").path) and the branch 'new' in place.")
+    }
+
+    /// Deleting a branch deletes its section of the repository's configuration, which can be older than the branch.
+    @Test func aBranchWithSettingsOfItsOwnIsKept() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        try repository.git("config", "branch.new.description", "mine")
+        try repository.git("config", "branch.plain.x.description", "another branch's")
+        try repository.hook("echo the hook says no >&2; exit 1")
+
+        let new = await repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        #expect(new.failure?.message == "the hook says no\nWorkdeck left the branch 'new' in place.")
+        #expect(try repository.git("config", "branch.new.description") == "mine")
+        #expect(await repository.checkouts.branchExists("new", in: repository.root) == true)
+        #expect(!repository.exists(".claude"))
+
+        let plain = await repository.checkouts.addWorktree(branch: "plain", in: repository.root)
+        #expect(plain.failure?.message == "the hook says no")
+        #expect(await repository.checkouts.branchExists("plain", in: repository.root) == false)
+        #expect(try repository.git("config", "branch.plain.x.description") == "another branch's")
+    }
+
+    /// Stopped while it makes the branch, git does not say whether it did: a branch that is there now is not deleted.
+    @Test func aBranchOfAStoppedCallIsKeptAndNamed() async throws {
+        let repository = try TestRepository(callTimeout: .seconds(3))
+        defer { repository.remove() }
+        try repository.hook("[ \"$1\" = committed ] && sleep 600; exit 0", name: "reference-transaction")
+        let result = await repository.checkouts.addWorktree(branch: "new", in: repository.root)
+        #expect(result.failure?.message == "git took too long, so Workdeck stopped it.\nWorkdeck left the branch 'new' in place.")
+        #expect(await repository.checkouts.branchExists("new", in: repository.root) == true)
+        #expect(!repository.exists(".claude"))
     }
 
     /// Between git's own cleanup and Workdeck's, someone else can take the name.
@@ -294,19 +453,17 @@ struct GitCheckoutTests {
         defer { repository.remove() }
         if branchExists { try repository.git("branch", "slow") }
         let before = try repository.branches()
-        // The hook runs once the worktree is there, and neither it nor its child ends on SIGTERM.
+        // The hook runs once the worktree is there, and neither it nor its child ends on SIGTERM, nor by itself in time.
         let pids = repository.sandbox.appending(path: "pids")
         try repository.hook("""
         trap '' TERM
-        sleep 60 &
+        sleep 600 &
         echo $$ $! > '\(pids.path)'
-        wait; sleep 60
+        wait; sleep 600
         """)
 
-        let started = ContinuousClock.now
         let result = await repository.checkouts.addWorktree(branch: "slow", in: repository.root)
 
-        #expect(ContinuousClock.now - started < .seconds(40))
         #expect(result.failure?.message == "git took too long, so Workdeck stopped it.")
         #expect(!repository.exists(".claude"))
         #expect(try repository.branches() == before)
@@ -356,9 +513,7 @@ struct GitCheckoutTests {
         defer { repository.remove() }
         let pid = repository.sandbox.appending(path: "pid")
         try repository.hook("sleep 30 & echo $! > '\(pid.path)'")
-        let started = ContinuousClock.now
         _ = try await repository.checkouts.addWorktree(branch: "new", in: repository.root).get()
-        #expect(ContinuousClock.now - started < .seconds(20))
         let left = try #require(pid_t(try String(contentsOf: pid, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
         #expect(kill(left, 0) == 0)
         kill(left, SIGKILL)
@@ -386,6 +541,14 @@ struct GitCheckoutTests {
         ("Réparer le café", "reparer-le-cafe"),
         ("Почини экран входа 🚀", ""),
         ("Почини login 2", "login-2"),
+        ("Straße nach Łódź, Ærø", "strasse-nach-lodz-aero"),
+        ("İstanbul ﬁle cafe\u{301}", "istanbul-file-cafe"),
+        ("© 2026: “quotes” — dashes…", "2026-quotes-dashes"),
+        // A commit's full ID would be a name git looks up as the commit.
+        ("C930D8AAFC5C27AB63BCBCB1E7DD94411ADF81C7 breaks the login", "commit-c930d8a-breaks-the-login"),
+        ("c930d8aafc5c27ab63bcbcb1e7dd94411adf81c7", "commit-c930d8a"),
+        (String(repeating: "0123456789abcdef", count: 4), "commit-0123456"),
+        ("Revert c930d8aafc5c27ab63bcbcb1e7dd94411adf81c7 now", "revert-c930d8a-now"),
         ("", ""),
         ("---", ""),
         // Whole words, 40 characters at most.
@@ -416,7 +579,8 @@ struct GitCheckoutTests {
         // The number is within the 40 characters.
         #expect(await checkouts.freeBranch(for: long, in: repository.root) == String(repeating: "x", count: 38) + "-2")
         #expect(await checkouts.freeBranch(for: "", in: repository.root) == "")
-        #expect(await checkouts.freeBranch(for: "main", in: repository.sandbox) == "main")
+        // On a Mac's usual file system `HEAD` would be ambiguous from then on.
+        #expect(await checkouts.freeBranch(for: "head", in: repository.root) == "head-2")
     }
 
     @Test func descriptionsLeaveNamesOut() {
@@ -449,6 +613,20 @@ private extension Result {
     }
 }
 
+/// Holds a file's `flock`, as another process would.
+private final class FileLock {
+    private let descriptor: Int32
+
+    init(_ url: URL) throws {
+        descriptor = open(url.path, O_RDWR | O_APPEND | O_CLOEXEC)
+        try #require(descriptor >= 0 && flock(descriptor, LOCK_EX | LOCK_NB) == 0)
+    }
+
+    func append(_ text: String) { _ = text.withCString { write(descriptor, $0, strlen($0)) } }
+    func release() { flock(descriptor, LOCK_UN) }
+    deinit { close(descriptor) }
+}
+
 /// A repository in a temporary folder with one commit (`file.txt`: "one") on `main`.
 private struct TestRepository {
     /// What the test may write to: the repository is one folder of it.
@@ -459,7 +637,7 @@ private struct TestRepository {
     /// `~/.config/git/ignore`).
     private let environment: [String: String]
 
-    init(commits: Bool = true, addTimeout: Duration = .seconds(60)) throws {
+    init(commits: Bool = true, callTimeout: Duration = .seconds(30), addTimeout: Duration = .seconds(60)) throws {
         // git gives real paths; the temporary folder is behind a link.
         let temporary = try #require(realpath(FileManager.default.temporaryDirectory.path, nil))
         defer { free(temporary) }
@@ -469,7 +647,7 @@ private struct TestRepository {
         try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
         environment = ["HOME": home.path, "PATH": "/usr/bin:/bin", "TMPDIR": NSTemporaryDirectory(), "LANG": "en_US.UTF-8",
                        "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"]
-        checkouts = SystemGitCheckouts(environment: environment, addTimeout: addTimeout)
+        checkouts = SystemGitCheckouts(environment: environment, callTimeout: callTimeout, addTimeout: addTimeout)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         try git("init", "--quiet", "-b", "main")
         if commits { try commit("one", to: "file.txt") }
@@ -507,8 +685,16 @@ private struct TestRepository {
         try git("-C", checkout.path, "commit", "--quiet", "-m", "change")
     }
 
-    func hook(_ script: String) throws {
-        let url = root.appending(path: ".git/hooks/post-checkout")
+    /// A repository whose git folder is elsewhere, with one commit.
+    func separateGitFolder() throws -> URL {
+        let checkout = sandbox.appending(path: "separate/checkout")
+        try git("init", "--quiet", "-b", "main", "--separate-git-dir=" + sandbox.appending(path: "separate/git").path, checkout.path)
+        try commit("one", to: "file.txt", in: checkout)
+        return checkout
+    }
+
+    func hook(_ script: String, name: String = "post-checkout") throws {
+        let url = root.appending(path: ".git/hooks/" + name)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("#!/bin/sh\n\(script)\n".utf8).write(to: url)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
@@ -530,6 +716,15 @@ private struct TestRepository {
     func exists(_ path: String) -> Bool { FileManager.default.fileExists(atPath: root.appending(path: path).path) }
     func contents(_ path: String) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: root.appending(path: path).path).sorted()
+    }
+
+    /// Waits until the folder has something in it. Long, as the suite's calls run one at a time.
+    func waitForContents(_ path: String) async throws {
+        for _ in 0..<2_400 {
+            if (try? contents(path))?.isEmpty == false { return }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        Issue.record("nothing came")
     }
 
     /// Every branch with its commit.
