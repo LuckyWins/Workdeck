@@ -72,6 +72,11 @@ One service, `ChatContinuer`, for all three ways, in this order:
 3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`).
 4. `claude --resume <id>`, without a prompt, starts in a new session of Workdeck's tmux, whatever Run Terminal chats in
    tmux says, through the private script. The command names the folder the transcript is filed under.
+   Right before that tmux is listed anew, its server started when it does not answer: a session named for the chat that no
+   known chat runs in may be this one, from before Workdeck started or opened by `workdeck resume`. Then nothing starts,
+   and the card says how to see it: "This chat may still run in Workdeck's tmux, so it was not started again. To see it:
+   workdeck attach --session <name>". A chat that has just ended is waited for, up to 10 s, until its old process has
+   left: it still writes the last of its transcript *(my calls)*.
 5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
    reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
    move to another account, which has it today.
