@@ -488,7 +488,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard !demo.isActive else { return nil }
             return WelcomeSources(controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, tmux: workdeckTmux)
         }
-        claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
+        claudeCode.sessions.store.onEvents = { [chats] in
+            controlRoom.receive($0, from: .claudeCode)
+            chats.noteReports($0)
+        }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }
         claudeCode.start()

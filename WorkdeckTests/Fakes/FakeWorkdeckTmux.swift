@@ -125,6 +125,10 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         unreportedPanes.removeAll { $0.panePID == process }
     }
 
+    func forgetUnreportedPanes() {
+        unreportedPanes = []
+    }
+
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session
     /// has it. The started session is offered to Control Room, else opened in Terminal.
     func run(_ command: String, baseName: String, in directory: URL) async -> String? {

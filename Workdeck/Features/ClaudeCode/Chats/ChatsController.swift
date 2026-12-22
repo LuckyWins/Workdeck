@@ -87,7 +87,7 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
-    /// When each chat was last opened in Terminal, in tmux or not, until it is seen live (`awaitsReport`).
+    /// When each chat was last opened in Terminal, in tmux or not, until its `claude` reports (`noteReports`, `awaitsReport`).
     @ObservationIgnored private var openedInTerminal: [String: Date] = [:]
     /// Chats Control Room moves to another account or continues now: nothing here opens them (`beginMoving`).
     @ObservationIgnored private var moving: Set<String> = []
@@ -454,6 +454,12 @@ final class ChatsController {
         if now().timeIntervalSince(openedAt) < Self.reportWait, !liveSessions().contains(where: { $0.id == id }) { return true }
         openedInTerminal[id] = nil
         return false
+    }
+
+    /// The sessions' events as they come: a chat whose new process told of itself is awaited no more, also when it was quit
+    /// again at once. Only a start tells so: the last events of the process before it can come late.
+    func noteReports(_ events: [HookEvent]) {
+        for event in events where event.name == .sessionStart { openedInTerminal[event.sessionID] = nil }
     }
 
     func finishMoving(_ id: String) {

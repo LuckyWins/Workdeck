@@ -88,6 +88,24 @@ final class ChatContinuerTests {
                         accounts: { [unowned self] in accounts }, sleep: sleep, log: { _ in })
     }
 
+    private var scripts: URL { project.appending(path: "Scripts") }
+
+    private func makeTmux(over fake: FakeTmux, now: @escaping () -> ContinuousClock.Instant = { .now }) -> WorkdeckTmuxController {
+        let socket = project.appending(path: "socket")
+        FileManager.default.createFile(atPath: socket.path, contents: Data())
+        fake.sessions = []
+        let tmux = WorkdeckTmuxController(
+            tmux: { fake.binary },
+            starter: TmuxServerStarter(supportDirectory: project.appending(path: "Support"), runner: AnsweringServer(),
+                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }, call: { _ in nil }),
+            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
+            launcher: FakeTerminalLauncher(), scripts: FakeScriptRunner(), scriptFolder: scripts,
+            call: fake.call, parentPID: { _ in nil }, workspace: FakeWorkspace(), socket: socket, now: now
+        )
+        tmux.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
+        return tmux
+    }
+
     private func moved(slot: Int?) -> ChatToMove {
         ChatToMove(sessionID: id, tmuxSession: id, slot: slot, account: "work", isMidTask: false, project: "", title: nil)
     }
@@ -126,18 +144,7 @@ final class ChatContinuerTests {
     /// worktree's folder, which has its branch's name.
     @Test func itResumesWithoutAPromptOnItsAccount() async throws {
         let fake = try FakeTmux()
-        let socket = project.appending(path: "socket"), scripts = project.appending(path: "Scripts")
-        FileManager.default.createFile(atPath: socket.path, contents: Data())
-        fake.sessions = []
-        let real = WorkdeckTmuxController(
-            tmux: { fake.binary },
-            starter: TmuxServerStarter(supportDirectory: project.appending(path: "Support"), runner: AnsweringServer(),
-                                       environment: ["PATH": "/usr/bin"], isExecutable: { _ in true }, call: { _ in nil }),
-            workdeck: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"),
-            launcher: FakeTerminalLauncher(), scripts: FakeScriptRunner(), scriptFolder: scripts,
-            call: fake.call, parentPID: { _ in nil }, workspace: FakeWorkspace(), socket: socket
-        )
-        real.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
+        let real = makeTmux(over: fake)
         let continuer = await open(starter: real)
         let worktree = project.appending(path: ".claude/worktrees/secret-branch")
         chats.summaries[0].cwd = worktree.path
@@ -368,6 +375,38 @@ final class ChatContinuerTests {
         whileItLeaves = { [unowned self] in reports() }
         #expect(await refusal(of: continuer) == .beingOpened)
         #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    enum Excuse: CaseIterable { case holds, hooksConnectedSince, twoMinutes }
+
+    /// Another chat started in the folder may be slow to report, or wait at a question: this one goes on meanwhile. One without
+    /// hooks never reports, and a person may have resumed this chat in it (`/resume`): so it is no excuse for long, nor once
+    /// hooks were connected, as past chats go on only then.
+    @Test(arguments: Excuse.allCases) func aChatJustStartedIsExcusedForAMomentOnly(excuse: Excuse) async throws {
+        let fake = try FakeTmux()
+        var now = ContinuousClock.now
+        let real = makeTmux(over: fake) { now }
+        fake.onCall = { [weak fake] in
+            guard let fake, $0.contains("new-session"), let flag = $0.firstIndex(of: "-s") else { return }
+            fake.panePIDs[$0[flag + 1]] = 500
+            fake.sessions?.append($0[flag + 1])
+        }
+        let sessions = ClaudeSessionsController(
+            settings: ClaudeCodeSettings(defaults: makeTestDefaults()),
+            store: ClaudeSessionStore(directory: project.appending(path: "sessions"), liveness: liveness) { fixedNow },
+            hooksConnector: FakeHooksConnector(), activator: FakeActivator(), tmux: real, sleepPreventer: FakeSleepPreventer(),
+            frontmostBundleID: { nil }, home: testTitleHome
+        )
+        let continuer = await open(starter: real)
+        // It works in the folder: only its pane tells that it is another.
+        processes.mayRun = { [unowned self] in processes.asked.last?.panes != [TmuxSession(name: "n1", panePID: 500)] }
+        if excuse != .hooksConnectedSince { sessions.connectHooks() }
+        #expect(await real.run("claude", baseName: "n1", in: project) == "n1")
+        if excuse == .hooksConnectedSince { sessions.connectHooks() }
+        now += .seconds(excuse == .twoMinutes ? 120 : 119)
+        #expect(await refusal(of: continuer) == (excuse == .holds ? nil : .unknownProcess))
+        #expect(fake.sessions == (excuse == .holds ? ["n1", "c1"] : ["n1"]))
         room.isOpen = false
     }
 

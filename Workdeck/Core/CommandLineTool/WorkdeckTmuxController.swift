@@ -33,11 +33,13 @@ protocol WorkdeckTmuxing: AnyObject {
     /// Runs `command` in a new session named `baseName` or the first free `<baseName>-N`, then attaches to it.
     /// The session's name, or `nil` when it could not be started or attached.
     func run(_ command: String, baseName: String, in directory: URL) async -> String?
-    /// The panes `refresh()` listed last in which `run` started a chat and no agent has told of itself yet (`noteReport`): it
-    /// takes a moment to, or waits at a question first. Not those from before Workdeck started.
+    /// The panes `refresh()` listed last in which `run` started a chat a moment ago and no agent has told of itself yet
+    /// (`noteReport`): its hooks are slow, or it waits at a question first.
     var unreportedPanes: [TmuxSession] { get }
     /// An agent told of itself from `process`.
     func noteReport(from process: Int32)
+    /// Session hooks were connected. An agent that started without them never tells of itself, and may run any chat by now.
+    func forgetUnreportedPanes()
     /// Ends the session `name` (Control Room's ×, pane close spec), off the main actor. `true` when tmux ended it; it is
     /// no longer listed from then on.
     func endSession(name: String) async -> Bool
@@ -69,8 +71,12 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     /// opening, so no Terminal tab or script follows. Read at each call, so a window opened or closed between calls is
     /// honoured. Only a session's name reaches it.
     @ObservationIgnored var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
-    /// The panes `run` started, until an agent reports from them.
-    @ObservationIgnored private var startedPanes: [TmuxSession] = []
+    /// How long a pane counts as unreported. One that takes longer may never report, and a person may run any chat in it.
+    static let unreportedLimit: Duration = .seconds(120)
+    /// The panes `run` started and when, until an agent reports from them.
+    @ObservationIgnored private var startedPanes: [(pane: TmuxSession, at: ContinuousClock.Instant)] = []
+    /// It goes on while the Mac sleeps.
+    @ObservationIgnored private let now: () -> ContinuousClock.Instant
     /// Counts refreshes, so an older one that ends late never replaces a newer list.
     @ObservationIgnored private var refreshes = 0
     /// The refresh whose list `panes` holds, or the refreshes begun when an end last changed it: no listing begun
@@ -95,7 +101,8 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         parentPID: @escaping @Sendable (Int32) -> Int32? = CodexProcess.parentPID,
         isRunning: @escaping (Int32) -> Bool = WorkdeckTmuxController.processRuns,
         workspace: any WorkspaceOpening = SystemWorkspace(),
-        socket: URL = WorkdeckTmuxController.standardSocket()
+        socket: URL = WorkdeckTmuxController.standardSocket(),
+        now: @escaping () -> ContinuousClock.Instant = { .now }
     ) {
         self.tmux = tmux
         self.starter = starter
@@ -108,6 +115,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         self.isRunning = isRunning
         self.workspace = workspace
         self.socket = socket
+        self.now = now
     }
 
     /// tmux as the app finds it: the Homebrew locations, then the app's `PATH`.
@@ -251,7 +259,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             return nil
         }
         let name = opened.name
-        startedPanes.append(TmuxSession(name: name, panePID: opened.panePID))
+        startedPanes.append((TmuxSession(name: name, panePID: opened.panePID), now()))
         if showsInControlRoom?(name, true) == true {
             // The script deletes itself when the pane's shell runs it; the session keeps running.
             WorkdeckLog.cli.notice("tmux run: started a session shown in Control Room")
@@ -269,11 +277,17 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         return name
     }
 
-    var unreportedPanes: [TmuxSession] { startedPanes.filter(panes.contains) }
+    var unreportedPanes: [TmuxSession] {
+        startedPanes.filter { now() - $0.at < Self.unreportedLimit }.map(\.pane).filter(panes.contains)
+    }
 
     func noteReport(from process: Int32) {
-        guard let name = WorkdeckTmux.sessionName(runningProcess: process, parent: parentPID, in: startedPanes) else { return }
-        startedPanes.removeAll { $0.name == name }
+        guard let name = WorkdeckTmux.sessionName(runningProcess: process, parent: parentPID, in: startedPanes.map(\.pane)) else { return }
+        startedPanes.removeAll { $0.pane.name == name }
+    }
+
+    func forgetUnreportedPanes() {
+        startedPanes = []
     }
 
     /// `kill-session -t =<name>`, the name its only argument and matched exactly; a name tmux would read as another

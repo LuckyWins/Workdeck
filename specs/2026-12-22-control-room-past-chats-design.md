@@ -87,9 +87,10 @@ One service, `ChatContinuer`, for all three ways, in this order:
    doubt too. It gets 3 s to leave or to report, as another chat that just ended there does; after such a wait tmux is
    listed and asked once more. Claude Code's own searches, and the service and terminal hosts of its background chats, are
    no chats. The ID a fork resumes does not count (`--fork-session`, as a background copy runs): it writes another chat. Nor
-   does the folder of a chat Workdeck started in its tmux since it runs, known by its pane, until that chat reports: it may
-   wait at a question first. A process's arguments can hold a prompt: they are compared where they are read and never kept
-   or logged.
+   does the folder of a chat Workdeck started in its tmux at most two minutes ago, known by its pane, until that chat
+   reports: its hooks may be slow, or it waits at a question first. Not longer, nor once any account's hooks were connected
+   since: one without hooks never reports, and this chat may have been resumed in it (`/resume`). A process's arguments can
+   hold a prompt: they are compared where they are read and never kept or logged.
 5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
    reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
    move to another account, which has it today.

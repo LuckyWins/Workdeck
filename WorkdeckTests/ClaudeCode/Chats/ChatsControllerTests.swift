@@ -746,6 +746,25 @@ struct ChatsControllerTests {
         #expect(launcher.commands.count + tmux.runs.count == 2 && controller.actionError == nil)
     }
 
+    /// It reported and was quit again at once: it is not being opened any more, here or for Control Room. The end of its last
+    /// process, told late, is no report of the new one.
+    @Test func aChatThatReportedAndEndedOpensAgain() async throws {
+        try makeChat()
+        var clock = fixedNow
+        let launcher = FakeTerminalLauncher()
+        let controller = try await makeController(launcher: launcher, now: { clock })
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(controller.chats[0], in: work)
+        clock += ChatsController.repeatOpenInterval
+        controller.noteReports([hookEvent(.sessionEnd, at: 0, session: "c1"), hookEvent(.sessionStart, at: 1, session: "c2")])
+        #expect(!controller.beginMoving("c1"))
+        controller.noteReports([hookEvent(.sessionStart, at: 1, session: "c1")])
+        #expect(controller.beginMoving("c1"))
+        controller.finishMoving("c1")
+        await controller.continueChat(controller.chats[0], in: work)
+        #expect(launcher.commands.count == 2 && controller.actionError == nil)
+    }
+
     /// A worktree's folder is named after its branch, and Copy Diagnostics hands the log on.
     @Test func theLogHoldsNoFolder() async throws {
         try makeChat("5ec7e700", in: "secret-branch")

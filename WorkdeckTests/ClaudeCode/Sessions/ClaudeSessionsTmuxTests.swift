@@ -22,10 +22,28 @@ struct ClaudeSessionsTmuxTests {
             tmux: tmux,
             sleepPreventer: FakeSleepPreventer(),
             frontmostBundleID: { nil },
+            makeHooksConnector: { _ in FakeHooksConnector() },
             home: testTitleHome
         )
         controller.start()
         return controller
+    }
+
+    /// Whichever way they come to be connected: a chat started without them never reports, and may run any other by now.
+    @Test(arguments: ["Connect", "found in the file", "a new account's"])
+    func aChatStartedBeforeHooksWereConnectedIsKnownNoMore(how: String) async throws {
+        let controller = makeController(tmux: tmux)
+        _ = await tmux.run("claude", baseName: "n1", in: directory)
+        #expect(tmux.unreportedPanes.count == 1)
+        switch how {
+        case "Connect": controller.connectHooks()
+        case "found in the file": controller.settleNothingToWrite(.connect)
+        default:
+            let work = ClaudeInstance.extra(named: "work", home: directory)
+            try FileManager.default.createDirectory(at: work.directory, withIntermediateDirectories: true)
+            controller.addInstance(work)
+        }
+        #expect(tmux.unreportedPanes.isEmpty)
     }
 
     @Test func aSessionInTmuxAttaches() async {

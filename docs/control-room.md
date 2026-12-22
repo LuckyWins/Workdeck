@@ -37,7 +37,7 @@ An empty pane says "Continuing…" until the chat is there. Close the window mea
 
 - "This chat is being opened already.": Control Room or the Chats window has just started it, or its last Claude Code has not quit after 10 seconds. Wait half a minute and look for it in the list.
 - "This chat may still run in Workdeck's tmux, so it was not started again.": the card names the command that shows it.
-- "A Claude Code that Workdeck does not know runs in this chat's folder and may be this chat. Quit it there, then try again.": one started before the session hooks were connected, for example, or one that runs without them.
+- "A Claude Code that Workdeck does not know runs in this chat's folder and may be this chat. Quit it there, then try again.": one started before the session hooks were connected, for example, one that runs without them, or a new chat that has waited at its first question for more than two minutes.
 - "Workdeck cannot tell whether this chat runs on work: its session hooks are not connected. You can continue it from the Chats window."
 - "This chat's project folder no longer exists."
 - "Workdeck does not know whether the chat started. Look for it in the list before you continue it again."
