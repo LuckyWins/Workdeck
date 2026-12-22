@@ -1266,6 +1266,38 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// A question or a failure that waits under a dialog is the window's next card: a × carried out meanwhile changes it
+    /// no more than one under the close card does, and ends no chat.
+    @Test func aCloseUnderADialogLeavesTheWaitingCard() async throws {
+        let terminal = FakeChatTerminal()
+        let panes = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "s2"], pinned: [0, 1])
+        let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], grid: panes, terminal: terminal)
+        try #require(controller.dialogs.show(.welcome(WelcomeModel())))
+        await controller.close(0, session: "s1")
+        let question = ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .working)
+        #expect(controller.closeConfirmation == question && !controller.showsCloseCard)
+        // The other chat is idle with an empty box: its × would end it at once.
+        await controller.close(1, session: "s2")
+        #expect(controller.closeConfirmation == question)
+        #expect(fixture.tmux.endRequests.isEmpty && controller.grid.session(in: 1) == "s2")
+
+        controller.dialogs.close()
+        #expect(controller.showsCloseCard)
+        // tmux refuses, a dialog open by then: a failure waits instead.
+        fixture.tmux.endSucceeds = false
+        let end = controller.beginConfirmedClose()
+        try #require(controller.dialogs.show(.welcome(WelcomeModel())))
+        await end?.value
+        try #require(controller.closeFailed && !controller.showsCloseCard)
+        await controller.close(0, session: "s1")
+        await controller.close(1, session: "s2")
+        #expect(controller.closeConfirmation == nil, "a question came up over a failure")
+        #expect(fixture.tmux.endRequests == ["s1"])
+        controller.dialogs.close()
+        #expect(controller.showsCloseFailure)
+        room.isOpen = false
+    }
+
     @Test func aPaneThatChangedBeforeTheConfirmationEndsNothing() async {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], terminal: terminal)
@@ -1651,7 +1683,7 @@ struct ControlRoomGridControllerTests {
         await controller.close(0, session: "s1")
         var released = 0
         var givenBack = 0
-        controller.closeCardTookKeyboard(ControlRoomPickerKeyboard(release: { released += 1 }, giveBack: { givenBack += 1 }))
+        controller.cardTookKeyboard(ControlRoomPickerKeyboard(release: { released += 1 }, giveBack: { givenBack += 1 }))
         room.isOpen = false
         #expect(!controller.showsCloseCard)
         #expect(released == 1 && givenBack == 0)
@@ -1669,19 +1701,19 @@ struct ControlRoomGridControllerTests {
         var events: [String] = []
         let hold = ControlRoomPickerKeyboard(release: { events.append("release") }, giveBack: { events.append("giveBack") })
         await controller.close(0, session: "s1")
-        controller.closeCardTookKeyboard(hold)
+        controller.cardTookKeyboard(hold)
         controller.cancelClose()
         #expect(events == ["giveBack"])
         #expect(controller.focusRequest == nil)
         events = []
         controller.keyboardSlot = 0
         await controller.close(0, session: "s1")
-        controller.closeCardTookKeyboard(hold)
+        controller.cardTookKeyboard(hold)
         controller.cancelClose()
         #expect(events == ["release"])
         #expect(controller.focusRequest == 0)
         events = []
-        controller.closeCardTookKeyboard(hold)
+        controller.cardTookKeyboard(hold)
         #expect(events == ["giveBack"])
         // Two holds (the window's at once, the card's when it is drawn): the newer gives the keyboard back first, and
         // the older only when the newer had nothing to give it to; both let go.
@@ -1691,15 +1723,15 @@ struct ControlRoomGridControllerTests {
         controller.focusHandled()
         controller.keyboardSlot = nil
         await controller.close(0, session: "s1")
-        controller.closeCardTookKeyboard(hold)
-        controller.closeCardTookKeyboard(newer)
+        controller.cardTookKeyboard(hold)
+        controller.cardTookKeyboard(newer)
         controller.cancelClose()
         #expect(events == ["giveBack newer", "giveBack"])
         events = []
         controller.keyboardSlot = 0
         await controller.close(0, session: "s1")
-        controller.closeCardTookKeyboard(hold)
-        controller.closeCardTookKeyboard(newer)
+        controller.cardTookKeyboard(hold)
+        controller.cardTookKeyboard(newer)
         controller.cancelClose()
         #expect(events == ["release", "release newer"])
         room.isOpen = false

@@ -104,8 +104,8 @@ struct ControlRoomCloseCardTests {
     /// Return (and the keypad's Enter) ends, Esc cancels, by key on every layout; held with ⌘, ⌥ or ⌃ neither, nor any
     /// other key.
     @Test func returnConfirmsAndEscCancels() {
-        func answer(_ code: Int, _ modifiers: NSEvent.ModifierFlags = []) -> ControlRoomCloseCardAnswer? {
-            ControlRoomCloseCardAnswer.matching(keyCode: UInt16(code), modifiers: modifiers)
+        func answer(_ code: Int, _ modifiers: NSEvent.ModifierFlags = []) -> ControlRoomCardAnswer? {
+            ControlRoomCardAnswer.matching(keyCode: UInt16(code), modifiers: modifiers)
         }
         #expect(answer(kVK_Return) == .confirm)
         #expect(answer(kVK_ANSI_KeypadEnter, [.numericPad]) == .confirm)

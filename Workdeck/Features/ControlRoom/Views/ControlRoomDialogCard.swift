@@ -41,7 +41,7 @@ nonisolated enum ControlRoomDialogCardMetrics {
 }
 
 /// What a card's keys and a click on its dim do.
-struct ControlRoomCardAnswers {
+struct ControlRoomCardActions {
     /// Whether a click on the dim cancels, asked at the click: a text typed right before it counts, drawn or not.
     let canDismiss: () -> Bool
     let onCancel: () -> Void
@@ -51,8 +51,8 @@ struct ControlRoomCardAnswers {
 /// What the window takes from a card it shows.
 struct ControlRoomCardHost {
     let onTakeKeyboard: (ControlRoomPickerKeyboard) -> Void
-    /// Gets the card's answers each time the card changes them. The close card's are the grid controller's own.
-    var onAnswers: (ControlRoomCardAnswers) -> Void = { _ in }
+    /// Gets what the card's answers do each time the card changes it. The close card's are the grid controller's own.
+    var onActions: (ControlRoomCardActions) -> Void = { _ in }
 }
 
 extension EnvironmentValues {
@@ -73,10 +73,10 @@ extension EnvironmentValues {
 /// Drawn on its own, outside the window, it is the card alone, as wide as it is offered, with nothing that scrolls or
 /// holds the keyboard (SwiftUI's renderer draws neither).
 struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
-    private let label: String?
+    private let label: String
     private let width: CGFloat
     private let top: CGFloat
-    private let answers: ControlRoomCardAnswers
+    private let actions: ControlRoomCardActions
     private let content: Content
     private let buttons: Buttons
 
@@ -86,14 +86,14 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
     private typealias Metrics = ControlRoomDialogCardMetrics
 
     init(
-        label: String? = nil, width: CGFloat, top: CGFloat, canDismiss: @autoclosure @escaping () -> Bool,
+        label: String, width: CGFloat, top: CGFloat, canDismiss: @autoclosure @escaping () -> Bool,
         onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void,
         @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons
     ) {
         self.label = label
         self.width = width
         self.top = top
-        answers = ControlRoomCardAnswers(canDismiss: canDismiss, onCancel: onCancel, onConfirm: onConfirm)
+        actions = ControlRoomCardActions(canDismiss: canDismiss, onCancel: onCancel, onConfirm: onConfirm)
         self.content = content()
         self.buttons = buttons()
     }
@@ -102,8 +102,8 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
         if let host {
             ControlRoomCardPlacement(width: width, top: top) {
                 card(scrolls: true)
-                    .background { ControlRoomCloseCardKeyboard(onTakeKeyboard: host.onTakeKeyboard) }
-                    .overlay { ControlRoomCardFront(answers: answers, onAnswers: host.onAnswers).allowsHitTesting(false) }
+                    .background { ControlRoomCardKeyboard(onTakeKeyboard: host.onTakeKeyboard) }
+                    .overlay { ControlRoomCardFront(actions: actions, onActions: host.onActions).allowsHitTesting(false) }
             }
         } else {
             card(scrolls: false)
@@ -136,7 +136,7 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
         // A click on the card stays on it: none reaches the dim behind it, which cancels.
         .contentShape(shape)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(label ?? "")
+        .accessibilityLabel(label)
         .accessibilityAddTraits(.isModal)
     }
 
@@ -195,11 +195,12 @@ nonisolated private struct ControlRoomCardRows: Layout {
 }
 
 /// Lies over the card, over everything drawn in it, and never under the mouse: with the holder behind the card it marks
-/// off the card's views in the window's (`ControlRoomCloseCardKeyboard.Holder.isInCard`). It also hands the window the
-/// card's answers, as they are each time the card is drawn.
+/// off the card's views in the window's (`ControlRoomCardKeyboard.Holder.isInCard`). It also hands the window what
+/// the card's answers do, each time the card is drawn. While an input method composes in one of its fields a click on the
+/// dim does not cancel: the card's own `canDismiss` does not know of that text yet.
 struct ControlRoomCardFront: NSViewRepresentable {
-    let answers: ControlRoomCardAnswers
-    let onAnswers: (ControlRoomCardAnswers) -> Void
+    let actions: ControlRoomCardActions
+    let onActions: (ControlRoomCardActions) -> Void
 
     final class Marker: NSView {
         override func hitTest(_ point: NSPoint) -> NSView? {
@@ -214,6 +215,11 @@ struct ControlRoomCardFront: NSViewRepresentable {
     }
 
     func updateNSView(_ marker: Marker, context: Context) {
-        onAnswers(answers)
+        onActions(ControlRoomCardActions(
+            canDismiss: { [weak marker] in
+                !(marker?.window.map(ControlRoomCardKeyboard.Holder.isComposing) ?? false) && actions.canDismiss()
+            },
+            onCancel: actions.onCancel, onConfirm: actions.onConfirm
+        ))
     }
 }

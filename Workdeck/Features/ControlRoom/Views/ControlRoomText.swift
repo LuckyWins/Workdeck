@@ -65,6 +65,8 @@ nonisolated enum ControlRoomText {
     static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         paneCloseCardMessage(reason) + " " + paneCloseFootnote
     }
+    /// First run's card (dialogs spec §6, 0E): its title, and its name for VoiceOver.
+    static let welcomeTitle = "Welcome to Control Room"
     /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
     /// off, and the `@` picker's notes.
     static let composerChat = "Message this chat…"

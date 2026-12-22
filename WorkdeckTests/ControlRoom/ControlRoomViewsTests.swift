@@ -2251,8 +2251,13 @@ final class ControlRoomFixture {
     }
 
     /// A grid controller for `controller` over test defaults, told of the window's showing as the app's is.
-    func makeGrid(for controller: ControlRoomController, defaults: UserDefaults = makeTestDefaults()) -> ControlRoomGridController {
-        let grid = ControlRoomGridController(controlRoom: controller, store: ControlRoomGridStore(defaults: defaults), bringForward: {})
+    func makeGrid(
+        for controller: ControlRoomController, defaults: UserDefaults = makeTestDefaults(),
+        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) -> ControlRoomGridController {
+        let grid = ControlRoomGridController(
+            controlRoom: controller, store: ControlRoomGridStore(defaults: defaults), bringForward: {}, clock: clock
+        )
         controller.onOpenChange = { grid.windowOpenChanged($0) }
         return grid
     }

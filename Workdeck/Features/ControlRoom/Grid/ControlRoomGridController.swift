@@ -53,8 +53,17 @@ final class ControlRoomGridController {
     /// A pane's × that asks before its chat ends (pane close spec): the window's close card shows while it is set, once
     /// no dialog is open. Its pane is protected meanwhile, so End Chat finds the chat it asked about there.
     private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
-        didSet { protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot) }
+        didSet {
+            returnEndsFrom = nil
+            protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot)
+        }
     }
+    /// From when Return is the question's End Chat, for one that waited for a dialog and shows in its place (`returnGrace`
+    /// after that); `nil` for any other, which takes Return at once.
+    @ObservationIgnored private var returnEndsFrom: ContinuousClock.Instant?
+    /// End Chat cannot be undone: a Return pressed twice on the dialog, or meant for it, must not reach the question that
+    /// takes its place.
+    private static let returnGrace: Duration = .milliseconds(500)
     /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK, once no
     /// dialog is open.
     private(set) var closeFailed = false
@@ -64,9 +73,9 @@ final class ControlRoomGridController {
     @ObservationIgnored private var keyboardBeforeCard: Int? {
         didSet { protectionChanged(from: oldValue, to: keyboardBeforeCard) }
     }
-    /// The card's hold on the keyboard while it has it, set by the card (`closeCardTookKeyboard`): let go when the card
+    /// The card's hold on the keyboard while it has it, set by the card (`cardTookKeyboard`): let go when the card
     /// is done, and handed back to whoever had it before (the list, the composer) when no pane did.
-    @ObservationIgnored private var closeCardKeyboard: ControlRoomPickerKeyboard?
+    @ObservationIgnored private var cardKeyboard: ControlRoomPickerKeyboard?
     /// Takes the window's keyboard for a card at once, as the card comes up and before any key can answer it, so
     /// no pane's terminal or the composer keeps it under the card (a Return after the card is gone, or a ⌘V, would
     /// reach it); set by the window. The card's own hold takes it once the card is drawn.
@@ -84,6 +93,8 @@ final class ControlRoomGridController {
     @ObservationIgnored private let controlRoom: ControlRoomController
     @ObservationIgnored private let store: ControlRoomGridStore
     @ObservationIgnored private let bringForward: () -> Void
+    /// The time, never set back as the wall clock may be; tests give their own.
+    @ObservationIgnored private let clock: () -> ContinuousClock.Instant
     /// Gone sessions are pruned once per opening, at the first tmux read; the automatic panes fill only after it.
     @ObservationIgnored private var hasPruned = false
     /// Sessions placed since the window opened: a new chat's agent has not reported yet, so the first tmux read does not
@@ -93,10 +104,14 @@ final class ControlRoomGridController {
     @ObservationIgnored private var steps = 0
     @ObservationIgnored private var fillIsDue = false
 
-    init(controlRoom: ControlRoomController, store: ControlRoomGridStore, bringForward: @escaping () -> Void) {
+    init(
+        controlRoom: ControlRoomController, store: ControlRoomGridStore, bringForward: @escaping () -> Void,
+        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+    ) {
         self.controlRoom = controlRoom
         self.store = store
         self.bringForward = bringForward
+        self.clock = clock
         grid = store.load()
         isChatPanelHidden = store.loadChatPanelHidden()
         chatPanelWidth = store.loadChatPanelWidth()
@@ -109,7 +124,7 @@ final class ControlRoomGridController {
             guard let self else { return change() }
             changingCard {
                 change()
-                dropStaleQuestion()
+                showWaitingQuestion()
             }
         }
     }
@@ -139,9 +154,9 @@ final class ControlRoomGridController {
             closeFailed = false
             dialogs.discard()
             keyboardBeforeCard = nil
-            let cardKeyboard = closeCardKeyboard
-            closeCardKeyboard = nil
-            cardKeyboard?.release()
+            let held = cardKeyboard
+            cardKeyboard = nil
+            held?.release()
             endedClients = []
             attaches = [:]
             // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
@@ -528,9 +543,9 @@ final class ControlRoomGridController {
         dialogs.open != nil || showsCloseCard
     }
 
-    /// The close card's answer, from its keys, its buttons and a click on the dim: on the question End Chat or Cancel, on
-    /// a failure OK either way. While it does not show it does nothing.
-    func answerCloseCard(_ answer: ControlRoomCloseCardAnswer) {
+    /// The close card's answer, from its keys (`answerCloseCardByKey`), its buttons and a click on the dim: on the
+    /// question End Chat or Cancel, on a failure OK either way. While it does not show it does nothing.
+    func answerCloseCard(_ answer: ControlRoomCardAnswer) {
         guard showsCloseCard else { return }
         if closeConfirmation != nil {
             switch answer {
@@ -542,9 +557,20 @@ final class ControlRoomGridController {
         }
     }
 
-    /// A dialog closed: a question that waited for it is asked only while its pane still shows the chat it is about.
-    private func dropStaleQuestion() {
-        if dialogs.open == nil, let question = closeConfirmation, shownSession(in: question.slot) != question.session {
+    /// The close card's keys: Return and Esc answer as its buttons do, but a question that just took a dialog's place
+    /// (`returnEndsFrom`) ignores Return at first.
+    func answerCloseCardByKey(_ answer: ControlRoomCardAnswer) {
+        if answer == .confirm, let returnEndsFrom, clock() < returnEndsFrom { return }
+        answerCloseCard(answer)
+    }
+
+    /// A dialog closed: a question that waited for it is asked now, only while its pane still shows the chat it is about
+    /// and that chat has not ended.
+    private func showWaitingQuestion() {
+        guard dialogs.open == nil, let question = closeConfirmation else { return }
+        if shownSession(in: question.slot) == question.session, !isEnded(question.session) {
+            returnEndsFrom = clock() + Self.returnGrace
+        } else {
             closeConfirmation = nil
         }
     }
@@ -553,16 +579,16 @@ final class ControlRoomGridController {
     /// card is done. Holds taken while one is kept (the card's after the window's; a card shown again before End Chat's
     /// end gave the keyboard back) join it: the newer gives the keyboard back first, the older only when the newer had
     /// nothing to give it to, and both let go. A hold that comes once no card shows gives the keyboard straight back.
-    func closeCardTookKeyboard(_ keyboard: ControlRoomPickerKeyboard) {
+    func cardTookKeyboard(_ keyboard: ControlRoomPickerKeyboard) {
         guard showsCard else {
             keyboard.giveBack()
             return
         }
-        guard let older = closeCardKeyboard else {
-            closeCardKeyboard = keyboard
+        guard let older = cardKeyboard else {
+            cardKeyboard = keyboard
             return
         }
-        closeCardKeyboard = ControlRoomPickerKeyboard(
+        cardKeyboard = ControlRoomPickerKeyboard(
             release: {
                 older.release()
                 keyboard.release()
@@ -591,7 +617,7 @@ final class ControlRoomGridController {
                 // gives the list back its keyboard, which the card then takes.
                 if pickerSlot != nil { finishPicker() }
                 if let taken = takeKeyboardForCard?() {
-                    closeCardTookKeyboard(taken)
+                    cardTookKeyboard(taken)
                 }
             } else if before, !showsCard, !holdingKeyboard {
                 giveCardKeyboardBack()
@@ -604,9 +630,9 @@ final class ControlRoomGridController {
     /// no picker is open; otherwise the card only lets go.
     private func giveCardKeyboardBack() {
         let back = keyboardBeforeCard
-        let keyboard = closeCardKeyboard
+        let keyboard = cardKeyboard
         keyboardBeforeCard = nil
-        closeCardKeyboard = nil
+        cardKeyboard = nil
         guard keyboardSlot == nil, focusRequest == nil, pickerSlot == nil else {
             keyboard?.release()
             return

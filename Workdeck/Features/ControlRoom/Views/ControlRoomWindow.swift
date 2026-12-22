@@ -188,7 +188,7 @@ struct ControlRoomWindow: View {
         if grid.dialogs.open != nil {
             return ControlRoomShownCard(isDialog: true, answer: grid.dialogs.answer)
         }
-        return grid.showsCloseCard ? ControlRoomShownCard(isDialog: false, answer: grid.answerCloseCard) : nil
+        return grid.showsCloseCard ? ControlRoomShownCard(isDialog: false, answer: grid.answerCloseCardByKey) : nil
     }
 
     /// A window shortcut (spec §8): it moves the keyboard or the zoom only, never what the feed shows. While the grid
@@ -232,8 +232,8 @@ private struct ControlRoomCardLayer: View {
             drawing.card(dialog, grid.dialogs)
                 .id(opening)
                 .environment(\.controlRoomCardHost, ControlRoomCardHost(
-                    onTakeKeyboard: grid.closeCardTookKeyboard,
-                    onAnswers: { [dialogs = grid.dialogs] in dialogs.cardAnswers($0, opening: opening) }
+                    onTakeKeyboard: grid.cardTookKeyboard,
+                    onActions: { [dialogs = grid.dialogs] in dialogs.cardActions($0, opening: opening) }
                 ))
         } else if let content = ControlRoomCloseCard.content(
             confirmation: grid.closeConfirmation, failed: grid.closeFailed, chats: controlRoom.tmuxChats
@@ -244,7 +244,7 @@ private struct ControlRoomCardLayer: View {
                     onConfirm: { grid.answerCloseCard(.confirm) }, onCancel: { grid.answerCloseCard(.cancel) }
                 )
             }
-            .environment(\.controlRoomCardHost, ControlRoomCardHost(onTakeKeyboard: grid.closeCardTookKeyboard))
+            .environment(\.controlRoomCardHost, ControlRoomCardHost(onTakeKeyboard: grid.cardTookKeyboard))
         }
     }
 }
@@ -258,7 +258,10 @@ private struct ControlRoomOpenDialog: View {
         switch kind {
         case .welcome:
             // First run's shell (0E: 720 pt wide, 40 pt under the top); what it says comes with first run.
-            ControlRoomDialogCard(width: 720, top: 40, canDismiss: true, onCancel: dialogs.close, onConfirm: dialogs.close) {
+            ControlRoomDialogCard(
+                label: ControlRoomText.welcomeTitle, width: 720, top: 40, canDismiss: true,
+                onCancel: dialogs.close, onConfirm: dialogs.close
+            ) {
                 EmptyView()
             } buttons: {
                 EmptyView()
