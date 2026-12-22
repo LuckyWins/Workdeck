@@ -12,14 +12,14 @@ struct GitCheckoutTests {
         defer { repository.remove() }
         let folder = try repository.makeFolder("Sources/App")
         #expect(await repository.checkouts.state(of: repository.root) == GitState(root: repository.root, branch: "main"))
-        #expect(await repository.checkouts.state(of: folder) == GitState(root: repository.root, branch: "main"))
+        #expect(await repository.checkouts.state(of: folder) == GitState(root: repository.root, branch: "main", subfolder: "Sources/App"))
 
         // A tag of the branch's name must not turn it into `heads/main`.
         try repository.git("tag", "main")
         #expect(await repository.checkouts.state(of: folder)?.branch == "main")
 
         try repository.git("checkout", "--quiet", "--detach")
-        #expect(await repository.checkouts.state(of: folder) == GitState(root: repository.root, branch: nil))
+        #expect(await repository.checkouts.state(of: folder) == GitState(root: repository.root, branch: nil, subfolder: "Sources/App"))
 
         let plain = try repository.makeFolder("../plain")
         #expect(await repository.checkouts.state(of: plain) == nil)
@@ -349,6 +349,24 @@ struct GitCheckoutTests {
         lock.release()
         #expect(await result.failure == nil)
         #expect(try Data(contentsOf: repository.exclude) == before + Data(".claude/worktrees/\n".utf8))
+    }
+
+    /// Whoever holds the file longer than a moment is not waited for, as every other worktree waits behind this one:
+    /// git shows the folder as untracked, no more.
+    @Test func aLineThatCannotBeWrittenSoonIsLeftOut() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let lock = try FileLock(repository.exclude)
+        let before = try Data(contentsOf: repository.exclude)
+        let result = LockedValue<Result<URL, GitError>?>(nil)
+        let adding = Task { result.value = await repository.checkouts.addWorktree(branch: "new", in: repository.root) }
+        try await repository.waitForContents(".claude/worktrees")
+        try await Task.sleep(for: .seconds(8))
+        #expect(result.value.map { $0.failure == nil } == true, "still waiting for the lock")
+        lock.release()
+        await adding.value
+        #expect(try Data(contentsOf: repository.exclude) == before)
+        #expect(repository.exists(".claude/worktrees/new/file.txt"))
     }
 
     // MARK: - Failures and timeouts

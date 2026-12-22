@@ -21,13 +21,20 @@ nonisolated struct NewChatProject: Equatable, Sendable, Identifiable {
         let projects = folders.map { FolderCandidate(path: GitCheckout.repositoryPath(of: $0.path), lastUsed: $0.lastUsed) }
         var seen: Set<String> = []
         return projects.sorted { $0.lastUsed != $1.lastUsed ? $0.lastUsed > $1.lastUsed : $0.path < $1.path }
-            .filter { !$0.path.isEmpty && seen.insert($0.path).inserted && isFolder($0.path) }
+            .filter { !$0.path.isEmpty && seen.insert($0.path).inserted && ChatStarter.isFolder(URL(filePath: $0.path)) }
             .map { NewChatProject(path: $0.path) }
     }
+}
 
-    private static func isFolder(_ path: String) -> Bool {
-        var isDirectory: ObjCBool = false
-        return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
+/// Whether a new chat can be Codex's, as the quick notes offer it.
+nonisolated enum CodexOffer: Equatable, Sendable {
+    case offered
+    /// Workdeck's Codex tool is off.
+    case off
+    case notInstalled
+
+    init(isInstalled: Bool, isOn: Bool) {
+        self = !isInstalled ? .notInstalled : isOn ? .offered : .off
     }
 }
 
@@ -54,7 +61,7 @@ struct NewChatSources {
     /// The accounts that are on, with their limits.
     var accounts: () -> [AccountUsage]
     var now: () -> Date
-    var isCodexInstalled: () -> Bool
+    var codex: () -> CodexOffer
     var version: (AgentKind) async -> String?
     var isTmuxAvailable: () -> Bool
     var liveChatCount: () -> Int
@@ -66,7 +73,8 @@ struct NewChatSources {
 
 /// The New chat card (dialogs spec §4): the project, the agent, the account, the branch and the first message, what is
 /// picked at first, and the start. Everything typed is in memory only, while the card is open; the descriptions leave it
-/// out. A start runs to its end even when the card goes away meanwhile.
+/// out. A start runs to its end even when the card goes away meanwhile, and until then nothing here can be changed: what
+/// it says of its end is about what the card shows.
 @MainActor @Observable
 final class NewChatModel: CustomStringConvertible, CustomReflectable {
     // MARK: The project
@@ -96,7 +104,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     }
 
     func pick(_ project: NewChatProject) {
-        guard project != self.project else { return }
+        guard !isStarting, project != self.project else { return }
         self.project = project
         error = nil
         // The checkout is another one: what was picked for the last says nothing about it.
@@ -106,6 +114,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     /// "Choose a folder…": as chosen, a worktree too.
     func pick(folder: URL) {
+        guard !isStarting else { return }
         let project = NewChatProject(path: folder.standardizedFileURL.path)
         query = ""
         if !projects.contains(project) { addedProjects.insert(project, at: 0) }
@@ -114,10 +123,24 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     // MARK: The agent and the account
 
-    var agent = AgentKind.claudeCode {
-        didSet { if agent != oldValue { error = nil } }
+    var agent: AgentKind {
+        get { pickedAgent }
+        set {
+            guard !isStarting, newValue != pickedAgent else { return }
+            pickedAgent = newValue
+            error = nil
+        }
     }
-    let isCodexInstalled: Bool
+    private var pickedAgent = AgentKind.claudeCode
+    let codex: CodexOffer
+    /// Why Codex's card is dimmed.
+    var codexNote: String? {
+        switch codex {
+        case .offered: nil
+        case .off: ControlRoomText.newChatCodexOff
+        case .notInstalled: ControlRoomText.newChatCodexNotInstalled
+        }
+    }
     /// Each agent's version once read.
     private(set) var versions: [AgentKind: String] = [:]
     /// The live chats on this Mac.
@@ -143,6 +166,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             return AccountChoice.firstPick(in: accounts)
         }
         set {
+            guard !isStarting else { return }
             pickedAccount = newValue
             error = nil
         }
@@ -170,6 +194,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     var branch: BranchChoice {
         get { pickedBranch ?? (checkout?.isShared == true ? .worktree : .current) }
         set {
+            guard !isStarting else { return }
             pickedBranch = newValue
             error = nil
         }
@@ -182,7 +207,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             return nameAnswer.flatMap { $0.question == nameQuestion ? $0.freeName : nil } ?? suggestedBranch
         }
         set {
-            guard newValue != branchName else { return }
+            guard !isStarting, newValue != branchName else { return }
             typedBranch = newValue
             error = nil
             askAboutName()
@@ -207,9 +232,15 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     // MARK: The message and the start
 
     /// The agent's first prompt; optional.
-    var message = "" {
-        didSet { askAboutName() }
+    var message: String {
+        get { typedMessage }
+        set {
+            guard !isStarting else { return }
+            typedMessage = newValue
+            askAboutName()
+        }
     }
+    private var typedMessage = ""
     let target: PaneTarget
     /// Why the last start came to nothing, until another one or another pick.
     private(set) var error: String?
@@ -218,7 +249,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     var canStart: Bool {
         guard project != nil, isTmuxAvailable, checkout != nil, !isStarting, !hasStarted else { return false }
         if hasBranchRow, branch == .worktree, wantedBranch.isEmpty { return false }
-        return agent == .codex ? isCodexInstalled : account != nil
+        return agent == .codex ? codex == .offered : account != nil
     }
 
     /// Where the chat opens, or what is missing.
@@ -234,15 +265,19 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     @ObservationIgnored private var starting: Task<Bool, Never>?
     /// A worktree made for a chat that did not start: the next try uses it.
     @ObservationIgnored private var keptWorktree: (project: String, branch: String, folder: URL)?
+    /// The project the card was opened from, by name, until it is found among those read.
+    @ObservationIgnored private let openedName: String?
 
     @ObservationIgnored private let sources: NewChatSources
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
 
-    /// `project`: the folder of the project the card was opened from, picked at first; without one the newest is.
-    init(sources: NewChatSources, project: String?, target: PaneTarget) {
+    /// `project`: the folder of the project the card was opened from, picked at first. When only its name is known
+    /// (`projectNamed`), the newest of that name is, once the chats on disk are read. Else the newest project.
+    init(sources: NewChatSources, project: String? = nil, projectNamed name: String? = nil, target: PaneTarget) {
         self.sources = sources
         self.target = target
-        isCodexInstalled = sources.isCodexInstalled()
+        openedName = name
+        codex = sources.codex()
         isTmuxAvailable = sources.isTmuxAvailable()
         if let project {
             let project = NewChatProject(path: GitCheckout.repositoryPath(of: project))
@@ -251,7 +286,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             readProject()
         }
         run { [weak self] in await self?.readFolders() }
-        for agent in [AgentKind.claudeCode, .codex] where agent != .codex || isCodexInstalled {
+        for agent in [AgentKind.claudeCode, .codex] where agent != .codex || codex == .offered {
             run { [weak self] in
                 let version = await sources.version(agent)
                 self?.versions[agent] = version
@@ -265,17 +300,23 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     func start() async -> Bool {
         if let starting { return await starting.value }
         guard canStart, let project else { return false }
-        isStarting = true
+        // As the card shows it now, whatever comes before the task below runs.
+        let branch = hasBranchRow && branch == .worktree ? wantedBranch : nil
+        let kept = keptWorktree.flatMap { $0.project == project.path && $0.branch == branch ? $0.folder : nil }
+        let request = NewChatRequest(folder: URL(filePath: project.path), agent: agent, account: account, message: message,
+                                     worktreeBranch: branch, madeWorktree: kept, target: target)
+        let isSuggested = typedBranch == nil
         startingFooter = footer
+        isStarting = true
         error = nil
         // Holds the model: the window may close and drop its card meanwhile.
-        let task = Task { await startChat(in: project) }
+        let task = Task { await startChat(request, isSuggested: isSuggested) }
         starting = task
         return await task.value
     }
 
-    private func startChat(in project: NewChatProject) async -> Bool {
-        let failure = await request(for: project)
+    private func startChat(_ request: NewChatRequest, isSuggested: Bool) async -> Bool {
+        let failure = await failure(of: request, isSuggested: isSuggested)
         isStarting = false
         startingFooter = nil
         guard let failure else {
@@ -287,43 +328,26 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         return false
     }
 
-    /// Asks for the chat as the card says at this moment; what kept it from starting, in the card's words.
-    private func request(for project: NewChatProject) async -> String? {
-        var request = NewChatRequest(folder: URL(filePath: project.path), agent: agent, account: account, message: message,
-                                     worktreeBranch: nil, target: target)
-        if hasBranchRow, branch == .worktree {
-            var name = wantedBranch
-            if typedBranch == nil {
-                // Looked up once more: the name may have been taken since.
-                guard let free = await sources.git.freeBranch(for: name, in: request.folder) else {
-                    return ControlRoomText.newChatBranchesUnread
-                }
-                name = free
+    /// Asks for the chat; what kept it from starting, in the card's words.
+    private func failure(of request: NewChatRequest, isSuggested: Bool) async -> String? {
+        var request = request
+        if isSuggested, let name = request.worktreeBranch {
+            // Git cannot read a folder that is gone either.
+            guard ChatStarter.isFolder(request.folder) else { return ChatStartError.folderMissing.message }
+            // Looked up once more: the name may have been taken since.
+            guard let free = await sources.git.freeBranch(for: name, in: request.folder) else {
+                return ControlRoomText.newChatBranchesUnread
             }
-            request.worktreeBranch = name
+            request.worktreeBranch = free
         }
-        let kept = keptWorktree.flatMap { kept in
-            kept.project == project.path && kept.branch == request.worktreeBranch && FileManager.default.fileExists(atPath: kept.folder.path)
-                ? kept.folder : nil
+        guard case let .failure(error) = await sources.starter.start(request) else { return nil }
+        if case let .notStarted(worktree: made?) = error, let branch = request.worktreeBranch {
+            keptWorktree = (request.folder.path, branch, made)
+            // The worktree is on this branch: a new suggestion would not find it.
+            typedBranch = branch
+            askAboutName()
         }
-        if let kept {
-            request.folder = kept
-            request.worktreeBranch = nil
-        }
-        switch await sources.starter.start(request) {
-        case .success:
-            return nil
-        case let .failure(.notStarted(worktree: made)):
-            if let made, let branch = request.worktreeBranch {
-                keptWorktree = (project.path, branch, made)
-                // The worktree is on this branch: a new suggestion would not find it.
-                typedBranch = branch
-                askAboutName()
-            }
-            return ChatStartError.notStarted(worktree: made ?? kept).message
-        case let .failure(error):
-            return error.message
-        }
+        return error.message
     }
 
     // MARK: Reading
@@ -335,11 +359,13 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         let onDisk = await sources.chatFolders()
         await list(live + onDisk)
         isReadingProjects = false
+        if project == nil, let newest = projects.first { pick(newest) }
     }
 
     private func list(_ folders: [FolderCandidate]) async {
         readProjects = await Self.projects(in: folders)
-        if project == nil, let newest = readProjects.first { pick(newest) }
+        guard project == nil else { return }
+        if let first = projects.first(where: { openedName == nil || $0.name == openedName }) { pick(first) }
     }
 
     @concurrent

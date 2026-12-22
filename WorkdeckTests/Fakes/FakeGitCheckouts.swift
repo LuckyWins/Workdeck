@@ -10,6 +10,7 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
     private var storedAdded: [String] = []
     private var storedAsked: [String] = []
     private var storedGate: (@Sendable () async -> Void)?
+    private var storedStateGate: (@Sendable (_ folder: String) async -> Void)?
 
     /// The checkout of each folder, by path; a folder not listed is in none.
     var states: [String: GitState] {
@@ -35,16 +36,21 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
         set { lock.withLock { storedGate = newValue } }
     }
 
+    /// Holds `state`, after it is recorded, until the test lets it go on.
+    var stateGate: (@Sendable (_ folder: String) async -> Void)? {
+        get { lock.withLock { storedStateGate } }
+        set { lock.withLock { storedStateGate = newValue } }
+    }
+
     /// The worktrees asked for, `<folder> <branch>`, in order.
     var added: [String] { lock.withLock { storedAdded } }
     /// The folders whose state was asked for, in order.
     var asked: [String] { lock.withLock { storedAsked } }
 
     func state(of folder: URL) async -> GitState? {
-        lock.withLock {
-            storedAsked.append(folder.path)
-            return storedStates[folder.path]
-        }
+        lock.withLock { storedAsked.append(folder.path) }
+        await stateGate?(folder.path)
+        return states[folder.path]
     }
 
     func branchExists(_ branch: String, in folder: URL) async -> Bool? {

@@ -70,6 +70,8 @@ nonisolated enum ControlRoomText {
 
     /// The New chat card (dialogs spec §4).
     static let newChatCodexAccount = "Codex uses its own sign-in"
+    static let newChatCodexOff = "off in Settings"
+    static let newChatCodexNotInstalled = "not installed"
     static let newChatBranchesUnread = "Git could not read this repository's branches."
 
     /// The card's footer: the pane the chat opens in, and the chat that gives way.

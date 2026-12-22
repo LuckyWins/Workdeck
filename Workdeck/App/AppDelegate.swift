@@ -119,14 +119,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Git worktrees for new chats (dialogs spec §4).
     private lazy var gitCheckouts = SystemGitCheckouts()
 
-    /// Starts the chats asked for in Control Room, always in Workdeck's tmux. Codex is offered while it is installed,
-    /// whether or not Workdeck shows its limits and chats.
+    /// The `codex` command while Workdeck's Codex tool is on and the command is installed: the quick notes and Control
+    /// Room offer Codex only then.
+    private var offeredCodex: URL? { codex.settings.isEnabled ? CodexBinaryLocator.standard().locate() : nil }
+
+    /// Starts the chats asked for in Control Room, always in Workdeck's tmux.
     private(set) lazy var chatStarter = ChatStarter(
         tmux: workdeckTmux,
         git: gitCheckouts,
         panes: controlRoomGrid,
         accounts: { [unowned self] in instances.enabledInstances },
-        codexBinary: { CodexBinaryLocator.standard().locate() }
+        codexBinary: { [unowned self] in offeredCodex }
     )
 
     /// What Control Room's New chat card reads.
@@ -143,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 instances.enabledInstances.map { AccountUsage(name: $0.name, windows: limits.account(named: $0.name)?.store.allWindows ?? []) }
             },
             now: { Date() },
-            isCodexInstalled: { CodexBinaryLocator.standard().locate() != nil },
+            codex: { CodexOffer(isInstalled: CodexBinaryLocator.standard().locate() != nil, isOn: codex.settings.isEnabled) },
             version: { agent in
                 switch agent {
                 case .claudeCode: return await AgentVersion.read(AgentVersion.claude(home: FileManager.default.homeDirectoryForCurrentUser))
@@ -241,15 +244,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private(set) lazy var notes: NotesController = {
         let instances = self.instances
-        let codexSettings = codex.settings
         let folders = notesFolders
         return NotesController(
             settings: NotesSettings(),
             store: notesStore,
             launcher: TerminalAppLauncher.standard(),
             instances: { instances.enabledInstances },
-            // Codex is offered while its tool is on and the command is installed.
-            codexBinary: { codexSettings.isEnabled ? CodexBinaryLocator.standard().locate() : nil },
+            codexBinary: { [unowned self] in offeredCodex },
             folderCandidates: { folders.candidates() },
             now: { Date() },
             tmux: workdeckTmux,

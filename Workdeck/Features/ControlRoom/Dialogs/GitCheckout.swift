@@ -25,6 +25,8 @@ nonisolated struct GitState: Equatable, Sendable, CustomStringConvertible, Custo
     let root: URL
     /// `nil`: no branch is checked out (a detached HEAD).
     let branch: String?
+    /// The folder asked about, from the root: "Sources/App"; empty at the root.
+    var subfolder = ""
 
     var description: String { branch == nil ? "GitState(detached)" : "GitState(on a branch)" }
     var customMirror: Mirror { Mirror(self, children: ["hasBranch": branch != nil], displayStyle: .struct) }
@@ -164,11 +166,13 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
 
     func state(of folder: URL) async -> GitState? {
         await Self.offThePool {
-            let root = run(["rev-parse", "--show-toplevel"], in: folder.path)
-            guard root.error == nil, !root.line.isEmpty else { return nil }
+            let place = run(["rev-parse", "--show-toplevel", "--show-prefix"], in: folder.path)
+            let lines = place.output.split(separator: "\n", omittingEmptySubsequences: false)
+            guard place.error == nil, lines.count > 1, !lines[0].isEmpty else { return nil }
             // The full name: the short one of a branch with a tag's name is `heads/<name>`.
             let head = run(["symbolic-ref", "--quiet", "HEAD"], in: folder.path)
-            return GitState(root: URL(filePath: root.line), branch: head.error == nil ? Self.branch(ofRef: head.line) : nil)
+            return GitState(root: URL(filePath: String(lines[0])), branch: head.error == nil ? Self.branch(ofRef: head.line) : nil,
+                            subfolder: String(lines[1].hasSuffix("/") ? lines[1].dropLast() : lines[1]))
         }
     }
 
@@ -434,7 +438,7 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         guard descriptor >= 0 else { return false }
         let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         // Another Workdeck (a build of one's own beside the installed one) can add the line at the same moment.
-        _ = flock(descriptor, LOCK_EX)
+        guard lock(descriptor) else { return false }
         do {
             let bytes = try file.readToEnd() ?? Data()
             let newline = UInt8(ascii: "\n")
@@ -448,6 +452,20 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         } catch {
             return false
         }
+    }
+
+    /// Longer than adding a line takes. Every other worktree waits behind this one, and the line is not worth that.
+    private static let lockTimeout: Duration = .seconds(2)
+
+    /// `false` when someone else kept the lock for `lockTimeout`. A file system without locks gives none to wait for.
+    private static func lock(_ descriptor: Int32) -> Bool {
+        let deadline = ContinuousClock.now + lockTimeout
+        while flock(descriptor, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR else { return true }
+            guard ContinuousClock.now < deadline else { return false }
+            usleep(50_000)
+        }
+        return true
     }
 }
 

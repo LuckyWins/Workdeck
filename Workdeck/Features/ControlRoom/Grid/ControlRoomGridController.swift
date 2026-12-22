@@ -829,14 +829,16 @@ final class ControlRoomGridController {
     }
 
     /// The New chat card's model (dialogs spec §4): from a repository's header (`project`, its name), from a pane, or from
-    /// neither (⌘N). The project picked at first is that one, else the one of the chat in the pane with the keyboard,
-    /// else the newest.
+    /// neither (⌘N). The project picked at first is the header's, even when its last live chat just ended; without one,
+    /// that of the chat in the pane with the keyboard, else the newest.
     func newChat(project: String? = nil, target: PaneTarget = .free) -> NewChatModel? {
         guard let sources = newChatSources?() else { return nil }
+        if let project {
+            return NewChatModel(sources: sources, project: controlRoom.projectFolder(named: project), projectNamed: project, target: target)
+        }
         let keyboard = focusRequest ?? keyboardSlot ?? keyboardBeforePicker ?? keyboardBeforeCard
         let chat = keyboard.flatMap { grid.session(in: $0) }.flatMap { controlRoom.tmuxChats[$0]?.chat.sessionID }
-        let folder = project.flatMap(controlRoom.projectFolder(named:)) ?? chat.flatMap(controlRoom.projectFolder(ofChat:))
-        return NewChatModel(sources: sources, project: folder, target: target)
+        return NewChatModel(sources: sources, project: chat.flatMap(controlRoom.projectFolder(ofChat:)), target: target)
     }
 
     /// Keeps the pane `target` means for the chat about to start in the tmux session `baseName`, or `<baseName>-N` when

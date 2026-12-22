@@ -54,9 +54,16 @@ final class ChatStarterTests {
 
     private func request(
         _ agent: AgentKind = .claudeCode, account: String? = "work", message: String = "", branch: String? = nil,
-        target: PaneTarget = .free
+        worktree: URL? = nil, target: PaneTarget = .free
     ) -> NewChatRequest {
-        NewChatRequest(folder: project, agent: agent, account: account, message: message, worktreeBranch: branch, target: target)
+        NewChatRequest(folder: project, agent: agent, account: account, message: message, worktreeBranch: branch,
+                       madeWorktree: worktree, target: target)
+    }
+
+    private func makeFolder(_ path: String) throws -> URL {
+        let url = project.appending(path: path)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
     }
 
     // MARK: The command
@@ -88,7 +95,29 @@ final class ChatStarterTests {
         #expect(tmux.runs.last?.command == "cd '\(project.path)' && '/opt/homebrew/bin/codex'")
     }
 
-    /// The app's own tmux controller over a fake tmux: every argument it gets, and the script that holds the command.
+    /// An ESC could write to the terminal's own channel, and nothing after a NUL would reach the agent, the closing quote
+    /// included. A message of nothing else is none.
+    @Test func controlCharactersAreLeftOut() async throws {
+        let name = try await makeStarter().start(request(account: "main", message: "a\u{0}b\u{1B}[201~\u{9B}c\r\n\td\u{7F}")).get()
+        #expect(tmux.runs.last?.command.hasSuffix("--session-id \(name) -- 'ab[201~c\n\td'") == true)
+        let bare = try await makeStarter().start(request(account: "main", message: "\u{0}\u{1B}")).get()
+        #expect(tmux.runs.last?.command.hasSuffix("--session-id \(bare)") == true)
+    }
+
+    /// Past the system's limit on arguments the login shell fails after tmux said yes, and the message would be lost. What
+    /// counts is the quoted text: an apostrophe takes four bytes.
+    @Test func aMessageTooLongIsRefused() async throws {
+        #expect(await makeStarter().start(request(message: String(repeating: "a", count: 199_998))).failure == nil)
+        for message in [String(repeating: "a", count: 199_999), String(repeating: "'", count: 50_000), String(repeating: "я", count: 100_000)] {
+            let failed = await makeStarter().start(request(message: message, branch: "review"))
+            #expect(failed == .failure(.messageTooLong))
+            #expect(failed.failure?.message == "This message is too long to start a chat with. Start the chat, then paste it.")
+        }
+        #expect(tmux.runs.count == 1 && git.added.isEmpty)
+    }
+
+    /// The app's own tmux controller over a fake tmux: every argument it gets, and the script that holds the command. A
+    /// worktree's folder has its branch's name, so tmux is given the repository's.
     @Test func theMessageIsNotInTmuxsArguments() async throws {
         let fake = try FakeTmux()
         FileManager.default.createFile(atPath: folder.appending(path: "socket").path, contents: Data())
@@ -104,14 +133,17 @@ final class ChatStarterTests {
         )
         real.showsInControlRoom = { _, _ in true }
 
-        let name = try await makeStarter(tmux: real).start(request(message: "Secret plan")).get()
+        let name = try await makeStarter(tmux: real).start(request(message: "Secret plan", branch: "secret/branch")).get()
 
         let create = try #require(fake.calls.first { $0.contains("new-session") })
         #expect(create.contains(name))
-        for argument in fake.calls.joined() { #expect(!argument.contains("Secret"), "\(argument)") }
+        for argument in fake.calls.joined() { #expect(!argument.lowercased().contains("secret"), "\(argument)") }
+        let directory = try #require(create.firstIndex(of: "-c"))
+        #expect(create[directory + 1] == project.path)
         let script = try #require(try FileManager.default.contentsOfDirectory(at: scripts, includingPropertiesForKeys: nil).first)
         #expect(create.last == scripts.appending(path: script.lastPathComponent).path)
-        #expect(try String(contentsOf: script, encoding: .utf8).contains("Secret plan"))
+        let command = try String(contentsOf: script, encoding: .utf8)
+        #expect(command.contains("Secret plan") && command.contains("\(project.path)/.claude/worktrees/secret-branch"))
         #expect(try FileManager.default.attributesOfItem(atPath: script.path)[.posixPermissions] as? Int == 0o700)
     }
 
@@ -148,7 +180,7 @@ final class ChatStarterTests {
         let name = try await makeStarter().start(request(message: "Go", branch: "feature/review")).get()
         let worktree = project.appending(path: ".claude/worktrees/feature-review")
         #expect(git.added == ["\(project.path) feature/review"])
-        #expect(tmux.runs.map(\.directory) == [worktree])
+        #expect(tmux.runs.map(\.directory) == [project])
         #expect(tmux.runs.first?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
         #expect(tmux.runs.first?.baseName == name)
 
@@ -170,6 +202,39 @@ final class ChatStarterTests {
         #expect(plain.failure?.message == "The chat could not be started.")
     }
 
+    /// The project is a folder of its repository: the chat starts in the same one of the worktree, when the branch has it.
+    @Test func aSubfoldersChatStartsInTheSameSubfolder() async throws {
+        let sources = try makeFolder("Sources/App")
+        git.states[sources.path] = GitState(root: project, branch: "main", subfolder: "Sources/App")
+        // The fake makes the worktree in the folder it is given.
+        let worktree = sources.appending(path: ".claude/worktrees/review")
+        var inside = request(branch: "review")
+        inside.folder = sources
+        _ = await makeStarter().start(inside)
+        #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
+        _ = try makeFolder("Sources/App/.claude/worktrees/review/Sources/App")
+        _ = await makeStarter().start(inside)
+        #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
+        // A worktree made by an earlier try too; where it is, is the worktree itself.
+        inside.madeWorktree = worktree
+        tmux.runSucceeds = false
+        #expect(await makeStarter().start(inside) == .failure(.notStarted(worktree: worktree)))
+        #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
+    }
+
+    /// The earlier try's worktree is there: the chat starts in it, and nothing is asked of git's branches. Removed
+    /// meanwhile, another one is made.
+    @Test func aWorktreeMadeBeforeIsUsedAgain() async throws {
+        let made = try makeFolder(".claude/worktrees/review")
+        _ = await makeStarter().start(request(branch: "review", worktree: made))
+        #expect(git.added.isEmpty)
+        #expect(tmux.runs.last?.command.hasPrefix("cd '\(made.path)' && ") == true)
+        #expect(tmux.runs.last?.directory == project)
+        try FileManager.default.removeItem(at: made)
+        _ = await makeStarter().start(request(branch: "review", worktree: made))
+        #expect(git.added == ["\(project.path) review"])
+    }
+
     // MARK: What stops it before anything is made
 
     @Test func aGoneFolderIsSaidInTheCard() async throws {
@@ -187,10 +252,14 @@ final class ChatStarterTests {
         #expect(noAccount == .failure(.accountMissing("work")))
         #expect(noAccount.failure?.message == "The account work is turned off or removed.")
 
+        let unnamed = await makeStarter().start(request(account: nil, branch: "review"))
+        #expect(unnamed == .failure(.noAccount))
+        #expect(unnamed.failure?.message == "No account is picked.")
+
         codex = nil
         let noCodex = await makeStarter().start(request(.codex, account: nil, branch: "review"))
         #expect(noCodex == .failure(.codexMissing))
-        #expect(noCodex.failure?.message == "Codex is not installed.")
+        #expect(noCodex.failure?.message == "Codex is off in Settings or not installed.")
 
         tmux.isAvailable = false
         let noTmux = await makeStarter().start(request(account: "main", branch: "review"))
@@ -224,9 +293,9 @@ final class ChatStarterTests {
     @Test func descriptionsLeaveTextOut() {
         let secret = URL(filePath: "/secret/folder")
         let request = NewChatRequest(folder: secret, agent: .claudeCode, account: "work", message: "secret message",
-                                     worktreeBranch: "secret-branch", target: .free)
+                                     worktreeBranch: "secret-branch", madeWorktree: secret, target: .free)
         let errors: [ChatStartError] = [
-            .folderMissing, .accountMissing("work"), .codexMissing, .tmuxMissing,
+            .folderMissing, .noAccount, .accountMissing("work"), .codexMissing, .tmuxMissing, .messageTooLong,
             .noWorktree(GitError(message: "secret reason")), .notStarted(worktree: secret), .notStarted(worktree: nil),
         ]
         for value in [request as Any] + errors.map({ $0 as Any }) {
