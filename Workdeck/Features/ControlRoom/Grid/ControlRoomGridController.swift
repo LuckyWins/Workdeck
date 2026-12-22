@@ -98,6 +98,11 @@ final class ControlRoomGridController {
     @ObservationIgnored var limitSwitchSources: ((_ sessionID: String) -> LimitSwitchSources)?
     /// The names of the accounts that are on; set by the app.
     @ObservationIgnored var accountsOn: () -> [String] = { [] }
+    /// What first run's card is about; `nil`, or an answer of `nil`, greets no one. Set by the app once it knows that no
+    /// test hosts it.
+    @ObservationIgnored var welcomeSources: (() -> WelcomeSources?)?
+    /// The window opened for someone first run's card has not greeted, and another card was in its way.
+    @ObservationIgnored private var greetingIsDue = false
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -173,6 +178,7 @@ final class ControlRoomGridController {
             // A placement belongs to its opening: the next one's first pass must not count it (`mayAttach`).
             placedThisOpening = []
             hasPruned = false
+            greetingIsDue = false
             if isOpen {
                 // Only pinned panes are stored: the automatic ones start empty and fill after the first tmux read.
                 grid = store.load()
@@ -183,6 +189,22 @@ final class ControlRoomGridController {
                 closePicker()
             }
         }
+        if isOpen { greet() }
+    }
+
+    // MARK: First run
+
+    /// First run's card (dialogs spec §6), for someone who has not seen it: now, or once the window's other cards are done.
+    func greet() {
+        greetingIsDue = !store.loadWelcomeShown()
+        greetWhenFree()
+    }
+
+    private func greetWhenFree() {
+        guard greetingIsDue, !showsCard else { return }
+        greetingIsDue = false
+        guard let sources = welcomeSources?() else { return }
+        dialogs.show(.welcome(WelcomeModel(sources: sources, onSeen: { [store] in store.saveWelcomeShown() })))
     }
 
     // MARK: Picker
@@ -638,6 +660,7 @@ final class ControlRoomGridController {
                 giveCardKeyboardBack()
             }
         }
+        greetWhenFree()
     }
 
     /// The keyboard goes back from the card: to the pane that had it (unless the zoom now hides it), else to what the

@@ -67,8 +67,33 @@ nonisolated enum ControlRoomText {
     static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         paneCloseCardMessage(reason) + " " + paneCloseFootnote
     }
-    /// First run's card (dialogs spec §6, 0E): its title, and its name for VoiceOver.
+    /// First run's card (dialogs spec §6, 0E): its name for VoiceOver, then its texts from top to bottom.
     static let welcomeTitle = "Welcome to Control Room"
+    static let welcomeNew = "New in Workdeck"
+    static let welcomeSubtitle = "Every agent in one window."
+    static let welcomeChat = "One chat for all agents"
+    static let welcomeChatNote = "See what every chat did, answer questions and permission prompts without switching."
+    static let welcomeGrid = "Terminals side by side"
+    static let welcomeGridNote = "Live chats in a grid, the ones waiting for you first."
+    static let welcomeRuns = "Tests on your fastest Mac"
+    static let welcomeRunsNote = "Agents send heavy runs to a free Mac and get the result back."
+    static let welcomeSteps = "Get started"
+    static let welcomeMac = "This Mac"
+    static let welcomeTmux = "Run Terminal chats in tmux"
+    static let welcomeTmuxNote = "Needed to message these chats and to see them in the grid"
+    static let welcomeTurnOn = "Turn On"
+    static let welcomeHooks = "Session hooks"
+    static let welcomeHooksNote = "Without them no Claude Code chat shows here"
+    static let welcomeConnect = "Connect…"
+    static let welcomePrivacy = "Workdeck keeps no copy of your messages or the agents' answers; it types into their terminals and shows what they print and what their own files hold."
+    static let welcomeOpen = "Open Control Room"
+
+    /// "9 chats found in 5 repositories"; `nil` while the kept days are read.
+    static func welcomeFound(_ found: FoundChats?) -> String {
+        guard let found else { return "Looking for chats…" }
+        guard found.chats > 0 else { return "No chats yet. Start one with ⌘N." }
+        return "\(chatCount(found.chats)) found in \(found.repositories == 1 ? "1 repository" : "\(found.repositories) repositories")"
+    }
 
     /// The New chat card (dialogs spec §4), and its ways in: "New chat here…" in an empty pane and in the picker, the `+` of
     /// a repository's header.

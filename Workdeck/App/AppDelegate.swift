@@ -446,6 +446,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await instances.refreshAccounts() }
             return limitSwitchSources(for: $0)
         }
+        // First run's card, for people only: no hosted test comes this far, and the demo's chats are not this Mac's.
+        controlRoomGrid.welcomeSources = { [unowned self] in
+            guard !demo.isActive else { return nil }
+            return WelcomeSources(controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, tmux: workdeckTmux)
+        }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }

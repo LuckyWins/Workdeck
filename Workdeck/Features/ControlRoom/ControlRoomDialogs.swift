@@ -82,7 +82,3 @@ final class ControlRoomDialogs {
         }
     }
 }
-
-/// First run's card (dialogs spec §6).
-@MainActor @Observable
-final class WelcomeModel {}

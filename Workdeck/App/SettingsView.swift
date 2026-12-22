@@ -123,6 +123,7 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .modifier(SettingsHooksReviewReveal(isOpen: claudeCode.sessions.hooksReview != nil))
         .frame(width: 420)
         // One review block at a time; closing Settings cancels it (settings diff spec §2.1).
         .onChange(of: claudeCode.limits.review != nil) { _, isOpen in

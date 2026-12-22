@@ -173,8 +173,9 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
     }
 }
 
-/// One of a card's buttons as the artboards draw them: 13 pt, padded 6 × 14, radius 8, a 1 pt line; the main one blue, one
-/// that cannot be undone red. Clicks only: the keyboard stays with the card, whose keys the window's monitor answers.
+/// One of a card's buttons as the artboards draw them: 13 pt, padded 6 × 14, or in a row 12 pt and 4 × 11, radius 8, a 1 pt
+/// line; the main one blue, one that cannot be undone red. Clicks only: the keyboard stays with the card, whose keys the
+/// window's monitor answers.
 struct ControlRoomCardButton: View {
     enum Kind {
         case plain, main, destructive
@@ -184,6 +185,8 @@ struct ControlRoomCardButton: View {
     /// Its key after the title, for the eye only: "⌘↩".
     var key = ""
     var kind = Kind.plain
+    /// In one of the card's rows.
+    var isSmall = false
     /// Off, it is dimmed and takes no click.
     var isEnabled = true
     /// What it does is under way: a spinner in the title's place, and no click. The value VoiceOver reads instead.
@@ -196,7 +199,7 @@ struct ControlRoomCardButton: View {
         let shape = RoundedRectangle(cornerRadius: Metrics.buttonRadius, style: .continuous)
         Button(action: action) {
             Text(verbatim: key.isEmpty ? title : "\(title) \(key)")
-                .font(.system(size: 13))
+                .font(.system(size: isSmall ? 12 : 13))
                 .foregroundStyle(Color(nsColor: kind == .plain ? Metrics.text : Metrics.filledText))
                 .lineLimit(1)
                 .fixedSize()
@@ -209,8 +212,8 @@ struct ControlRoomCardButton: View {
                             .environment(\.colorScheme, kind == .plain ? colorScheme : .dark)
                     }
                 }
-                .padding(.vertical, 6)
-                .padding(.horizontal, 14)
+                .padding(.vertical, isSmall ? 4 : 6)
+                .padding(.horizontal, isSmall ? 11 : 14)
                 .background(shape.fill(fill))
                 .overlay(shape.strokeBorder(kind == .plain ? Color(nsColor: Metrics.buttonBorder) : fill, lineWidth: 1))
                 .contentShape(shape)

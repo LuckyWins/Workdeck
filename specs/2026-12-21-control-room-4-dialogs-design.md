@@ -1,8 +1,8 @@
 # Workdeck — Control Room, Part 4: New Chat, a Reached Limit, First Run
 
-**Status:** Approved by the user 2026-12-21. `TODO.md` item 22, part 4. Branch `feature/control-room` (the merge into `develop` is
-the user's call). Drawn on the private design canvas: artboards 0C (new chat), 0F (limit reached), 0E (first run), 0G
-(pane picker). The canvas's link stays out of the repository.
+**Status:** Built 2026-12-22, not merged. Approved by the user 2026-12-21. `TODO.md` item 22, part 4. Branch
+`feature/control-room` (the merge into `develop` is the user's call). Drawn on the private design canvas: artboards 0C
+(new chat), 0F (limit reached), 0E (first run), 0G (pane picker). The canvas's link stays out of the repository.
 
 ## 1. Intent
 

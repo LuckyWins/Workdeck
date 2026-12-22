@@ -258,16 +258,8 @@ private struct ControlRoomOpenDialog: View {
 
     var body: some View {
         switch kind {
-        case .welcome:
-            // First run's shell (0E: 720 pt wide, 40 pt under the top); what it says comes with first run.
-            ControlRoomDialogCard(
-                label: ControlRoomText.welcomeTitle, width: 720, top: 40, canDismiss: true,
-                onCancel: dialogs.close, onConfirm: dialogs.close
-            ) {
-                EmptyView()
-            } buttons: {
-                EmptyView()
-            }
+        case let .welcome(model):
+            ControlRoomWelcomeCard(model: model, dialogs: dialogs)
         case let .newChat(model):
             ControlRoomNewChatCard(model: model, dialogs: dialogs)
         case let .limit(model):
