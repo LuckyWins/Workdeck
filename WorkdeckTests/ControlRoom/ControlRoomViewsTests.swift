@@ -1701,7 +1701,7 @@ struct ControlRoomViewsTests {
         // Waiting with nothing read yet: it still says so in orange.
         let unread = ControlRoomRowText(chat(.waiting), waitingLine: nil, preview: "The model is ready.")
         #expect(unread.line == SessionsText.statusText(.waiting) && unread.isWaiting)
-        // Otherwise the last words' preview in gray, else what it is doing, else that it ended.
+        // Otherwise the last words' preview in gray, else what it is doing.
         let working = ControlRoomRowText(chat(.working), waitingLine: "stale", preview: "The model is ready.")
         #expect(working.line == "The model is ready." && !working.isWaiting)
         // The title is gray only while idle (artboard 0); a live chat's is primary, an ended one's too (dimmed with
@@ -1711,7 +1711,6 @@ struct ControlRoomViewsTests {
         #expect(!ControlRoomRowText(chat(.compacting), waitingLine: nil, preview: nil).isQuiet)
         #expect(!ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).isQuiet)
         #expect(ControlRoomRowText(chat(.idle), waitingLine: nil, preview: "").line == "idle")
-        #expect(ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).line == ControlRoomText.ended)
         // At its limit (dialogs spec §5) the line says so in orange; what the chat asks goes first, as it can be answered.
         let limited = ControlRoomRowText(chat(.working), waitingLine: nil, limitLine: "limit · resets 21:40", preview: "The model is ready.")
         #expect(limited.line == "limit · resets 21:40" && limited.isOrange && !limited.isWaiting && !limited.isQuiet)
@@ -1727,6 +1726,36 @@ struct ControlRoomViewsTests {
             dump(text, to: &dumped)
             #expect(!dumped.contains("migrate") && !dumped.contains("ready"))
         }
+    }
+
+    /// 0M, 2026-12-22: the ended rows are not under their repositories, so each says its project, whatever was said last.
+    @Test func anEndedRowNamesItsProject() async throws {
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        for (id, cwd, folder) in [
+            ("codex", "/p/landing", fixture.codexLive), ("worktree", "/p/api-server/.claude/worktrees/fix-login", fixture.claudeLive),
+        ] {
+            for (name, minutesAgo) in [(HookEventName.userPromptSubmit, 45.0), (.stop, 42), (.sessionEnd, 40)] {
+                var event = HookEvent(time: fixture.now.addingTimeInterval(-minutesAgo * 60), name: name, sessionID: id)
+                event.cwd = cwd
+                writeSessionEvent(event, to: folder)
+            }
+        }
+        let controller = fixture.makeController()
+        controller.isOpen = true
+        await controller.settle()
+        let rows = Dictionary(uniqueKeysWithValues: (controller.live + controller.ended).map { ($0.id, ControlRoomSidebar.text(of: $0, in: controller)) })
+        #expect(rows["settings"]?.line == "Workdeck" && rows["settings"]?.title == "Settings over the CLI")
+        #expect(rows["codex"]?.line == "landing" && rows["worktree"]?.line == "api-server")
+        // A live row keeps the last words.
+        #expect(rows["cx1"]?.line.hasPrefix("Done: the composer") == true)
+        // VoiceOver reads the project where it read the last words.
+        let ended = try #require(controller.ended.first { $0.id == "settings" })
+        #expect(controller.words(for: try #require(ended.preview)) != nil)
+        let row = ControlRoomChatRow(chat: ended, text: try #require(rows["settings"]), isRail: false, now: { fixedNow }, onOpen: nil)
+        let read = ControlRoomMarkdownViewTests.spoken(row.accessibilityElement(children: .combine)).map(\.words).joined(separator: " ")
+        #expect(read.contains("Settings over the CLI") && read.contains("Workdeck") && !read.contains("Finished"), "\(read)")
+        controller.isOpen = false
     }
 
     @Test func aChatRowHasItsStripeOnItsLeadingEdge() throws {

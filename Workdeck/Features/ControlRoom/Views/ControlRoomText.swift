@@ -798,8 +798,9 @@ nonisolated enum ControlRoomText {
 
 /// What a chat's row says (spec §12.7): its title, bold while it waits and gray while idle; under it what it asks, in
 /// orange, while it waits, else its plan limit in orange when it is at one (dialogs spec §5), else the last words'
-/// preview in gray (what it is doing when none was read); and its help tag, the title with the agent and the account,
-/// which the row leaves out. Display-only: the description and the mirror leave the text out.
+/// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
+/// repositories; and its help tag, the title with the agent and the account, which the row leaves out. Display-only:
+/// the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
@@ -822,14 +823,16 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         isQuiet = chat.status == .idle
         isOrange = isWaiting || limitLine != nil
         limit = limitLine
-        if isWaiting {
+        if chat.status == nil {
+            line = chat.chat.project
+        } else if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
         } else if let limitLine {
             line = limitLine
         } else if let preview, !preview.isEmpty {
             line = preview
         } else {
-            line = chat.status == nil ? ControlRoomText.ended : chat.state.word
+            line = chat.state.word
         }
         help = [title, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
     }
