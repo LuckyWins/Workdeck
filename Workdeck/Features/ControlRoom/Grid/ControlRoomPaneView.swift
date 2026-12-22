@@ -295,6 +295,8 @@ struct ControlRoomEmptyPane: View {
     /// A focus request for this slot: there is nothing to take the keyboard, so it ends here.
     let isFocusRequested: Bool
     let onShow: () -> Void
+    /// "New chat here…": the New chat card, for this pane.
+    let onNewChat: () -> Void
     let onFocusRequest: () -> Void
     /// Whether a drag's strings would be placed here, and a drop of them: whether they were.
     var accepts: ([String]) -> Bool = { _ in false }
@@ -330,12 +332,17 @@ struct ControlRoomEmptyPane: View {
                     Text(isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty)
                         .font(.system(size: 13))
                         .foregroundStyle(.secondary)
-                    Button(ControlRoomText.showAChat, action: onShow)
+                    // One over the other in a narrow pane.
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 8) { buttons }
+                        VStack(spacing: 8) { buttons }
+                    }
                 case .startInTmux:
                     Text(ControlRoomText.startInTmux)
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
+                    Button(ControlRoomText.newChatHere, action: onNewChat)
                 }
             }
             .padding(16)
@@ -350,6 +357,14 @@ struct ControlRoomEmptyPane: View {
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Pane \(slot + 1), \(isPinned ? ControlRoomText.paneKeptEmpty : ControlRoomText.paneEmpty)")
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        Button(ControlRoomText.showAChat, action: onShow)
+            .fixedSize()
+        Button(ControlRoomText.newChatHere, action: onNewChat)
+            .fixedSize()
     }
 }
 

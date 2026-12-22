@@ -13,7 +13,6 @@ nonisolated enum ControlRoomCloseCardMetrics {
     static let tileSize: CGFloat = 36
     static let tileRadius: CGFloat = 10
     static let boxRadius: CGFloat = 10
-    static let buttonRadius: CGFloat = 8
 
     /// The card's width over an area `area` pt wide.
     static func width(in area: CGFloat) -> CGFloat {
@@ -36,35 +35,15 @@ nonisolated enum ControlRoomCloseCardMetrics {
     static let tileSymbol = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0xFF, 0x69, 0x61) : system(.systemRed, in: appearance)
     }
-    /// The title and the chat's line: 0H's text, `#ECECEE`; the label color.
-    static let title = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0xEC, 0xEC, 0xEE) : system(.labelColor, in: appearance)
-    }
+    /// The title and the chat's line.
+    static let title = ControlRoomDialogCardMetrics.text
     /// The message under the title: `#C7C7CC`; the secondary label color.
     static let message = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0xC7, 0xC7, 0xCC) : system(.secondaryLabelColor, in: appearance)
     }
-    /// The chat's box: `#26272D`; the quaternary fill.
-    static let box = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0x26, 0x27, 0x2D) : system(.quaternarySystemFill, in: appearance)
-    }
-    /// The footnote: `#98989D`; the secondary label color, which reads on a light window where a tertiary one does not.
-    static let footnote = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0x98, 0x98, 0x9D) : system(.secondaryLabelColor, in: appearance)
-    }
-    /// Cancel's and OK's title: `#ECECEE`; the label color.
-    static let buttonText = title
-    /// Cancel's and OK's fill and line: 0H's `.btn`, white 10 % and 14 %, as the picker's button; black on a light window.
-    static let cancelFill = ControlRoomPickerMetrics.buttonFill
-    static let cancelBorder = ControlRoomPickerMetrics.buttonBorder
-    /// End Chat's fill and line: `#C9342C`; the system red.
-    static let destructive = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0xC9, 0x34, 0x2C) : system(.systemRed, in: appearance)
-    }
-    /// End Chat's title: `#ECECEE`; white on the light window's red.
-    static let destructiveText = NSColor(name: nil) { appearance in
-        isDark(appearance) ? rgb(0xEC, 0xEC, 0xEE) : .white
-    }
+    /// The chat's box.
+    static let box = ControlRoomDialogCardMetrics.box
+    static let footnote = ControlRoomDialogCardMetrics.note
 
     private static func isDark(_ appearance: NSAppearance) -> Bool {
         ControlRoomPaneMetrics.isDark(appearance)
@@ -216,9 +195,9 @@ struct ControlRoomCloseCard: View {
             }
         } buttons: {
             if let cancel = words.cancel {
-                ControlRoomCloseCardButton(title: cancel, isDestructive: false, action: onCancel)
+                ControlRoomCardButton(title: cancel, action: onCancel)
             }
-            ControlRoomCloseCardButton(title: words.confirm, isDestructive: words.isDestructive, action: onConfirm)
+            ControlRoomCardButton(title: words.confirm, kind: words.isDestructive ? .destructive : .plain, action: onConfirm)
         }
     }
 
@@ -258,33 +237,5 @@ struct ControlRoomCloseCard: View {
         .background(RoundedRectangle(cornerRadius: Metrics.boxRadius, style: .continuous).fill(Color(nsColor: Metrics.box)))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel([chat.project, chat.title, chat.state].filter { !$0.isEmpty }.joined(separator: ", "))
-    }
-}
-
-/// One of the card's buttons as 0H draws them: 13 pt, padded 6 × 14, radius 8, a 1 pt line; End Chat red. Clicks only:
-/// the keyboard stays with the card, whose keys the window's monitor answers.
-private struct ControlRoomCloseCardButton: View {
-    let title: String
-    let isDestructive: Bool
-    let action: () -> Void
-
-    private typealias Metrics = ControlRoomCloseCardMetrics
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: Metrics.buttonRadius, style: .continuous)
-        Button(action: action) {
-            Text(verbatim: title)
-                .font(.system(size: 13))
-                .foregroundStyle(Color(nsColor: isDestructive ? Metrics.destructiveText : Metrics.buttonText))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.vertical, 6)
-                .padding(.horizontal, 14)
-                .background(shape.fill(Color(nsColor: isDestructive ? Metrics.destructive : Metrics.cancelFill)))
-                .overlay(shape.strokeBorder(Color(nsColor: isDestructive ? Metrics.destructive : Metrics.cancelBorder), lineWidth: 1))
-                .contentShape(shape)
-        }
-        .buttonStyle(.plain)
-        .focusable(false)
     }
 }

@@ -151,6 +151,9 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         agent == .claudeCode ? AccountChoice.all(accounts: sources.accounts(), now: sources.now()) : []
     }
 
+    /// What the accounts' resets count from.
+    var now: Date { sources.now() }
+
     /// In place of the accounts.
     var accountNote: String? { agent == .codex ? ControlRoomText.newChatCodexAccount : nil }
 
@@ -187,6 +190,8 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     /// Outside git there is nothing to choose.
     var hasBranchRow: Bool { checkout?.state != nil }
+    /// Git told about the project just picked: until then `hasBranchRow` says nothing of it.
+    var isCheckoutKnown: Bool { checkout != nil }
     /// `nil` on a detached `HEAD`.
     var currentBranch: String? { checkout?.state?.branch }
 

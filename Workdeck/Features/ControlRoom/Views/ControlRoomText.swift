@@ -68,7 +68,73 @@ nonisolated enum ControlRoomText {
     /// First run's card (dialogs spec §6, 0E): its title, and its name for VoiceOver.
     static let welcomeTitle = "Welcome to Control Room"
 
-    /// The New chat card (dialogs spec §4).
+    /// The New chat card (dialogs spec §4), and its ways in: "New chat here…" in an empty pane and in the picker, the `+` of
+    /// a repository's header.
+    static let newChatTitle = "New chat"
+    static let newChatWays = "⌘N · or + under a repository"
+    static let newChatHere = "New chat here…"
+    static let newChatProject = "Project"
+    static let newChatFind = "Find a project"
+    static let newChatNoMatch = "No project matches."
+    static let newChatNoProjects = "No projects yet."
+    static let newChatReading = "Reading projects…"
+    static let newChatChooseFolder = "Choose a folder…"
+    /// The folder panel's button and the line over its files.
+    static let newChatUseFolder = "Use Folder"
+    static let newChatWhichFolder = "Where should the agent work?"
+    static let newChatMac = "Mac"
+    static let newChatOtherMacs = "Other Macs"
+    static let newChatComingSoon = "Coming soon"
+    static let newChatAgent = "Agent"
+    static let newChatAccount = "Account"
+    static let newChatBranch = "Branch"
+    static let newChatOnCurrentBranch = "Current branch"
+    static let newChatOnWorktree = "New worktree on branch"
+    /// The worktree's branch field, for VoiceOver.
+    static let newChatBranchName = "Branch name"
+    static let newChatFirstMessage = "First message"
+    static let newChatMessageHint = "What should it do? (optional)"
+    static let newChatStart = "Start chat"
+    static let newChatStarting = "Starting"
+    /// The main button's key on a card with fields.
+    static let confirmKey = "⌘↩"
+
+    /// A repository's `+`: its help and its name for VoiceOver.
+    static func newChat(in project: String) -> String {
+        "New chat in \(project)"
+    }
+
+    /// Under this Mac's name, with its live chats.
+    static func newChatThisMac(chats: Int) -> String {
+        "this Mac · " + chatCount(chats)
+    }
+
+    /// After "Current branch"; git's own words off a branch.
+    static func newChatCurrentBranch(_ branch: String?) -> String {
+        branch ?? "detached HEAD"
+    }
+
+    /// Under an account's name: how much of its limits is used and, unless it has the most left, when that resets:
+    /// "62% · resets 1 h 20", the weekday from a day on. Only a stopped account reads 100 %.
+    static func accountUse(_ account: AccountChoice, now: Date, calendar: Calendar = .current) -> String {
+        guard let percent = account.usedPercent else { return "limits not known" }
+        let used = "\(account.level == .full ? 100 : min(99, Int(percent.rounded())))%"
+        if account.isMostLeft { return used + " · most left" }
+        guard let resetsAt = account.resetsAt else { return used }
+        let remaining = resetsAt.timeIntervalSince(now)
+        let minutes = max(1, Int((remaining / 60).rounded(.up)))
+        let time = if remaining >= 24 * 60 * 60 {
+            LimitsText.formatted(resetsAt, "EEE", calendar: calendar)
+        } else if minutes < 60 {
+            "\(minutes) min"
+        } else if minutes % 60 == 0 {
+            "\(minutes / 60) h"
+        } else {
+            "\(minutes / 60) h " + (minutes % 60 < 10 ? "0" : "") + "\(minutes % 60)"
+        }
+        return used + " · resets " + time
+    }
+
     static let newChatCodexAccount = "Codex uses its own sign-in"
     static let newChatCodexOff = "off in Settings"
     static let newChatCodexNotInstalled = "not installed"
@@ -90,6 +156,7 @@ nonisolated enum ControlRoomText {
     static func newChatBranchExists(_ branch: String) -> String {
         "\(branch) exists: the chat works on it, from its own last commit."
     }
+
     /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
     /// off, and the `@` picker's notes.
     static let composerChat = "Message this chat…"

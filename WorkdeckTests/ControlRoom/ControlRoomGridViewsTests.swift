@@ -348,16 +348,17 @@ struct ControlRoomGridViewsTests {
         ControlRoomPickerRow(id: id, project: "Workdeck", title: "A title", state: .working, slot: slot)
     }
 
-    @Test func thePickersKeysWalkItsRowsThenLeaveEmpty() {
+    @Test func thePickersKeysWalkItsRowsThenItsButtons() {
         let list = ControlRoomPickerList(sections: [
             (.waitingOffScreen, [pickerRow("a")]), (.offScreen, [pickerRow("b"), pickerRow("c")]), (.onScreen, [pickerRow("d", slot: 0)]),
         ])
-        // The captions are not lines: ↑↓ walk the chats, then "Leave pane N empty".
-        #expect(list.items == [.chat("a"), .chat("b"), .chat("c"), .chat("d"), .leaveEmpty])
+        // The captions are not lines: ↑↓ walk the chats, then "New chat here…" and "Leave pane N empty".
+        #expect(list.items == [.chat("a"), .chat("b"), .chat("c"), .chat("d"), .newChat, .leaveEmpty])
         #expect(list.initial == .chat("a"))
         #expect(list.step(from: .chat("a"), by: 1) == .chat("b"))
         #expect(list.step(from: .chat("c"), by: 1) == .chat("d"))
-        #expect(list.step(from: .chat("d"), by: 1) == .leaveEmpty)
+        #expect(list.step(from: .chat("d"), by: 1) == .newChat)
+        #expect(list.step(from: .newChat, by: 1) == .leaveEmpty)
         // Held at both ends.
         #expect(list.step(from: .leaveEmpty, by: 1) == .leaveEmpty)
         #expect(list.step(from: .chat("a"), by: -1) == .chat("a"))
@@ -366,11 +367,11 @@ struct ControlRoomGridViewsTests {
         #expect(list.resolve(.chat("gone")) == .chat("a"))
         #expect(list.resolve(nil) == .chat("a"))
 
-        // No chat to show: nothing is picked until ↑↓, so Return alone never empties the pane.
+        // No chat to show: nothing is picked until ↑↓, so Return alone neither starts a chat nor empties the pane.
         let empty = ControlRoomPickerList(sections: [])
-        #expect(empty.items == [.leaveEmpty])
+        #expect(empty.items == [.newChat, .leaveEmpty])
         #expect(empty.initial == nil)
-        #expect(empty.step(from: nil, by: 1) == .leaveEmpty)
+        #expect(empty.step(from: nil, by: 1) == .newChat)
         #expect(empty.step(from: nil, by: -1) == .leaveEmpty)
     }
 
@@ -527,7 +528,7 @@ struct ControlRoomGridViewsTests {
         grid.clear(1)
         let alone = ControlRoomPanePickerView.sections(grid: grid, controlRoom: room, slot: 0, query: "", now: fixedNow)
         #expect(alone.map(\.0) == [.offScreen])
-        #expect(ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 0, query: "", now: fixedNow).items == [.chat("b"), .chat("c"), .leaveEmpty])
+        #expect(ControlRoomPanePickerView.list(grid: grid, controlRoom: room, slot: 0, query: "", now: fixedNow).items == [.chat("b"), .chat("c"), .newChat, .leaveEmpty])
         room.isOpen = false
     }
 

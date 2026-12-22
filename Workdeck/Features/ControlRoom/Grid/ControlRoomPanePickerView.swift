@@ -1,22 +1,23 @@
 import AppKit
 import SwiftUI
 
-/// A line of the pane picker that ↑↓ walk and Return acts on: a chat (by its tmux session's name), or "Leave pane N
-/// empty".
+/// A line of the pane picker that ↑↓ walk and Return acts on: a chat (by its tmux session's name), "New chat here…", or
+/// "Leave pane N empty".
 nonisolated enum ControlRoomPickerItem: Hashable, Sendable {
     case chat(String)
+    case newChat
     case leaveEmpty
 }
 
 /// The picker's lines in order, the captions left out, and the one it starts on (spec §7): the first chat. With no chat
-/// listed nothing is picked, so Return alone never empties a pane.
+/// listed nothing is picked, so Return alone never starts a chat nor empties a pane.
 nonisolated struct ControlRoomPickerList: Equatable, Sendable {
     let items: [ControlRoomPickerItem]
     let initial: ControlRoomPickerItem?
 
     init(sections: [(ControlRoomPickerSection, [ControlRoomPickerRow])]) {
         let chats = sections.flatMap { $0.1.map { ControlRoomPickerItem.chat($0.id) } }
-        items = chats + [.leaveEmpty]
+        items = chats + [.newChat, .leaveEmpty]
         initial = chats.first
     }
 
@@ -97,7 +98,7 @@ nonisolated enum ControlRoomPickerMetrics {
     static let fieldBorder = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x3A, 0x3B, 0x42) : NSColor(white: 0, alpha: 0.14)
     }
-    /// Over "Leave pane N empty": `#3A3B42`; black 10 %.
+    /// Over the picker's buttons: `#3A3B42`; black 10 %.
     static let divider = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x3A, 0x3B, 0x42) : NSColor(white: 0, alpha: 0.10)
     }
@@ -109,7 +110,7 @@ nonisolated enum ControlRoomPickerMetrics {
     static let selection = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x0A, 0x84, 0xFF).withAlphaComponent(0.20) : rgb(0x00, 0x7A, 0xFF).withAlphaComponent(0.16)
     }
-    /// "Leave pane N empty"'s fill and line: white 10 % and 14 %; black 5 % and 12 %.
+    /// A button's fill and line: white 10 % and 14 %; black 5 % and 12 %.
     static let buttonFill = NSColor(name: nil) { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 0, alpha: 0.05)
     }
@@ -138,9 +139,9 @@ nonisolated enum ControlRoomPickerMetrics {
 
 /// The pane picker (spec §7, 0G): "Show in pane N" with the chat the pane shows now, "Find a chat", the chats in
 /// Workdeck's tmux in their sections (each with its repository's tile, "repository › title", its state, and its pane's
-/// number when on screen), then "Leave pane N empty" and its keys. The field has the keyboard while it shows: ↑↓ move
-/// over the chats and "Leave pane N empty", Return or a click places, Esc closes; the window's shortcuts still come
-/// first. Titles are shown, never kept.
+/// number when on screen), then "New chat here…" and "Leave pane N empty" and its keys. The field has the keyboard while
+/// it shows: ↑↓ move over the chats and the two buttons, Return or a click places, Esc closes; the window's shortcuts
+/// still come first. Titles are shown, never kept.
 struct ControlRoomPanePickerView: View {
     let grid: ControlRoomGridController
     let controlRoom: ControlRoomController
@@ -250,6 +251,9 @@ struct ControlRoomPanePickerView: View {
                 .padding(.horizontal, 4)
                 .accessibilityHidden(true)
             HStack(spacing: 8) {
+                ControlRoomPickerButton(title: ControlRoomText.newChatHere, isSelected: selected == .newChat) {
+                    grid.choose(.newChat)
+                }
                 ControlRoomPickerButton(title: ControlRoomText.pickerLeaveEmpty(number: number), isSelected: selected == .leaveEmpty) {
                     grid.choose(.leaveEmpty)
                 }
@@ -377,8 +381,8 @@ struct ControlRoomPickerRowView: View {
     }
 }
 
-/// "Leave pane N empty" as 0G draws its buttons; picked with ↑↓ it takes the picked line's blue. A click leaves the
-/// keyboard in the field, as a row's does.
+/// "New chat here…" and "Leave pane N empty" as 0G draws its buttons; the one picked with ↑↓ takes the picked line's blue.
+/// A click leaves the keyboard in the field, as a row's does.
 private struct ControlRoomPickerButton: View {
     let title: String
     let isSelected: Bool

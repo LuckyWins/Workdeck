@@ -1,0 +1,893 @@
+import AppKit
+import Carbon.HIToolbox
+import SwiftUI
+import Testing
+import Vision
+@testable import Workdeck
+
+/// The New chat card (dialogs spec §4, artboard 0C) in Control Room's window: what it shows, its keys, its four ways in,
+/// and the start, on made-up folders, git and tmux. What it picks and starts is `NewChatModelTests`'. One test at a time,
+/// as in `ControlRoomDialogCardTests`: a field has the keyboard only in a window that is key.
+@MainActor
+@Suite(.serialized)
+struct ControlRoomNewChatCardTests {
+    private typealias Views = ControlRoomGridViewsTests
+    private let defaults = makeTestDefaults()
+    private let chat = NewChatFixture()
+    private let room = ControlRoomFixture()
+    private let folders = Folders()
+
+    /// What "Choose a folder…" is answered with, and how often it was asked.
+    @MainActor private final class Folders {
+        var answer: URL?
+        var asked = 0
+    }
+
+    // MARK: What it shows
+
+    @Test func theCardShowsTheArtboardsFieldsInOrder() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            model.branch = .worktree
+            await Views.expectSoon("no branch row") { Self.stop("New worktree on branch", in: window) != nil }
+            let lines = try Self.lines(inTheCardOf: window)
+            // Top to bottom, as the artboard has them; the Mac's row, the branch's sentence and the footer as the spec.
+            var last: CGFloat = -1
+            for text in [
+                "New chat", "PROJECT", "Find a project", "Workdeck", "api-server", "landing", "Choose a folder", "MAC", "AGENT",
+                "Claude Code", "2.1.35", "BRANCH", "Current branch", "New worktree on branch",
+                "Starts from main's last commit; uncommitted changes stay here.", "FIRST MESSAGE", "What should it do? (optional)",
+                "Opens in pane 3.",
+            ] {
+                let line = try #require(lines.first { $0.shows(text) && $0.frame.minY > last - 2 }, "no \(text) after \(last): \(lines.map(\.text))")
+                last = line.frame.minY
+            }
+            // Side by side: the agents, then the accounts with their limits, as wide as the artboard's 1 : 2.
+            for text in ["ACCOUNT", "main", "work", "dev", "62% · resets 1 h 20", "12% · most left", "91% · resets 25 min", "Codex", "0.98.0"] {
+                #expect(lines.contains { $0.shows(text) }, "no \(text): \(lines.map(\.text))")
+            }
+            for text in ["Cancel", "Start chat"] {
+                let button = try #require(lines.first { $0.shows(text) })
+                #expect(abs(button.frame.midY - last) < 20, "\(text) is not beside the footer")
+            }
+            let agent = try #require(Self.stop("Codex", in: window)).frameInContent
+            let account = try #require(Self.stop("main", in: window)).frameInContent
+            #expect(abs(agent.minY - account.minY) < 1 && abs(account.minX - agent.maxX - 16) < 1)
+        }
+    }
+
+    /// The spec's place: 700 pt wide, 60 pt under the area's top.
+    @Test func theCardIsWhereTheSpecPutsIt() async throws {
+        try await showWindow { window, _, grid in
+            try await open(grid, in: window)
+            let frame = try #require(Views.shownCardFrame(in: window))
+            let area = try #require(Views.detailFrame(in: window))
+            #expect(abs(frame.width - 700) < 1 && abs(frame.midX - area.midX) < 1 && abs(frame.minY - area.minY - 60) < 1)
+        }
+    }
+
+    @Test func theMacRowHasThisMacAndComingSoon() async throws {
+        try await showWindow { window, _, grid in
+            try await open(grid, in: window)
+            let lines = try Self.lines(inTheCardOf: window)
+            let mac = try #require(lines.first { $0.shows("Mac mini") })
+            let others = try #require(lines.first { $0.shows("Other Macs") })
+            #expect(abs(mac.frame.minY - others.frame.minY) < 3 && others.frame.minX > mac.frame.maxX)
+            #expect(lines.contains { $0.shows("this Mac · 3 chats") } && lines.contains { $0.shows("Coming soon") })
+            // There is nothing to choose yet: neither takes the keyboard.
+            #expect(Self.stop("Mac mini", in: window) == nil && Self.stop("Other Macs", in: window) == nil)
+        }
+    }
+
+    @Test func aFolderOutsideGitHasNoBranchRow() async throws {
+        chat.git.states = [:]
+        try await showWindow(inGit: false) { window, _, grid in
+            let model = try await open(grid, in: window)
+            await model.settle()
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(Self.stop("Current branch", in: window) == nil)
+            #expect(try !Self.lines(inTheCardOf: window).contains { $0.shows("BRANCH") })
+        }
+    }
+
+    /// ↑↓ through the projects: the row stays while git is asked, so the card does not jump, and nothing starts.
+    @Test func theBranchRowStaysWhileGitIsAsked() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            let frame = Views.shownCardFrame(in: window)
+            #expect(Self.stop("New worktree on branch", in: window)?.accessibilityValue() as? Int == 1)
+            let gate = TestGate()
+            chat.git.stateGate = { _ in await gate.wait() }
+            Self.arrow(.down, in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(!model.isCheckoutKnown && Self.stop("Current branch, main", in: window) != nil && Views.shownCardFrame(in: window) == frame)
+            Self.commandReturn(in: window)
+            #expect(!model.isStarting && chat.starter.requests.isEmpty)
+            chat.git.states[chat.live[1].path] = nil
+            gate.open()
+            await Views.expectSoon("the row stayed outside git") { Self.stop("Current branch", in: window) == nil }
+        }
+    }
+
+    /// Off a branch the checkout is named as git names it.
+    @Test func aDetachedCheckoutHasNoBranchName() {
+        #expect(ControlRoomText.newChatCurrentBranch("feature/cli") == "feature/cli")
+        #expect(ControlRoomText.newChatCurrentBranch(nil) == "detached HEAD")
+    }
+
+    @Test func codexHasNoAccountsToChoose() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            #expect(Self.stop("main", in: window) != nil)
+            try Self.press("Codex", in: window)
+            #expect(model.agent == .codex)
+            await Views.expectSoon("the accounts still show") { Self.stop("main", in: window) == nil }
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("Codex uses its own sign-in") })
+        }
+    }
+
+    @Test func codexThatIsNotOfferedCannotBePicked() async throws {
+        chat.codex = .notInstalled
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("not installed") })
+            let codex = try #require(Self.stop("Codex", in: window))
+            #expect(!codex.canBecomeKeyView && !codex.isAccessibilityEnabled())
+            _ = codex.accessibilityPerformPress()
+            #expect(model.agent == .claudeCode)
+        }
+    }
+
+    /// "62% · resets 1 h 20" as the spec writes it; the weekday once it is a day away, as everywhere in the app.
+    @Test func accountsSayHowMuchIsUsed() {
+        func text(_ percent: Double?, in minutes: Double = 60, mostLeft: Bool = false) -> String {
+            ControlRoomText.accountUse(
+                AccountChoice(
+                    name: "main", usedPercent: percent, resetsAt: percent.map { _ in fixedNow.addingTimeInterval(minutes * 60) }, isMostLeft: mostLeft
+                ),
+                now: fixedNow, calendar: Calendar(identifier: .gregorian)
+            )
+        }
+        #expect(text(62, in: 80) == "62% · resets 1 h 20")
+        #expect(text(62, in: 125) == "62% · resets 2 h 05")
+        #expect(text(62, in: 120) == "62% · resets 2 h")
+        #expect(text(91, in: 24.2) == "91% · resets 25 min")
+        #expect(text(91, in: 0.1) == "91% · resets 1 min")
+        #expect(text(12, mostLeft: true) == "12% · most left")
+        // 100 % is an account that is stopped, never one that is nearly so.
+        #expect(text(99.7) == "99% · resets 1 h" && text(100) == "100% · resets 1 h" && text(103) == "100% · resets 1 h")
+        #expect(text(nil) == "limits not known")
+        let week = text(40, in: 3 * 24 * 60)
+        #expect(week.wholeMatch(of: /40% · resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun)/) != nil, "\(week)")
+    }
+
+    /// The artboard's picked cards, `rgba(10, 132, 255, .16)` on the card's `#1F2025` with a `#2F4F7A` line, and the
+    /// others; on a light window the system's blue, on a card that is not dark.
+    @Test func pickedCardsAreTheArtboardsBlue() async throws {
+        for dark in [true, false] {
+            try await showWindow(dark: dark) { window, _, grid in
+                let model = try await open(grid, in: window)
+                await Views.expectSoon { model.account == "work" }
+                let picked = [try #require(Self.stop("Claude Code", in: window)), try #require(Self.stop("work", in: window))]
+                let others = [try #require(Self.stop("Codex", in: window)), try #require(Self.stop("main", in: window))]
+                let search = try #require(Self.search(in: window)).frameInContent
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                let pixels = try Pixels(window, dark: dark)
+                // The picked project, under the search: beside its tile.
+                let row = CGPoint(x: search.minX - 10 + 4, y: search.maxY + 7 + 6 + 16)
+                let fills = picked.map { CGPoint(x: $0.frameInContent.minX + 5, y: $0.frameInContent.midY) }
+                for point in fills + [row] {
+                    if dark {
+                        #expect(pixels.isNear((28, 48, 72), at: point), "\(pixels.color(at: point)) at \(point)")
+                    } else {
+                        let color = pixels.color(at: point)
+                        #expect(color.blue > color.red + 25 && color.red > 180, "\(color) at \(point)")
+                    }
+                }
+                for stop in picked + others {
+                    let frame = stop.frameInContent
+                    let line = pixels.color(at: CGPoint(x: frame.midX, y: frame.minY + 0.25))
+                    let isPicked = picked.contains { $0 === stop }
+                    if dark {
+                        #expect(pixels.isNear(isPicked ? (0x2F, 0x4F, 0x7A) : (0x34, 0x35, 0x3B), at: CGPoint(x: frame.midX, y: frame.minY + 0.25)), "\(line)")
+                    } else {
+                        #expect(isPicked == (line.blue > line.red + 25), "\(line)")
+                    }
+                }
+                let plain = CGPoint(x: others[0].frameInContent.minX + 5, y: others[0].frameInContent.midY)
+                if dark { #expect(pixels.isNear((0x26, 0x27, 0x2D), at: plain), "\(pixels.color(at: plain))") }
+                // The bars: blue, orange from 80 %.
+                for (name, share, color) in [("main", 0.62, (0x0A, 0x84, 0xFF)), ("dev", 0.91, (0xFF, 0x9F, 0x0A))] where dark {
+                    let frame = try #require(Self.stop(name, in: window)).frameInContent
+                    let (left, width) = (frame.minX + 11, frame.width - 22)
+                    let y = frame.maxY - 8 - 2
+                    #expect(pixels.isNear(color, at: CGPoint(x: left + width * share - 4, y: y)), "\(pixels.color(at: CGPoint(x: left + 3, y: y)))")
+                    #expect(pixels.isNear((0x3A, 0x3B, 0x42), at: CGPoint(x: left + width * share + 4, y: y)))
+                }
+            }
+        }
+    }
+
+    /// Two columns, 1 : 2 from the artboard's widths, one under the other where both do not fit; the cards of a row share
+    /// it, more rows once they would be too narrow for their limits.
+    @Test func theColumnsFollowTheWidth() {
+        #expect(ControlRoomNewChatCardColumns.widths(in: 656).map { [$0.agent, $0.account] } == [240, 400])
+        #expect(ControlRoomNewChatCardColumns.widths(in: 536).map { [$0.agent, $0.account] } == [200, 320])
+        #expect(ControlRoomNewChatCardColumns.widths(in: 535) == nil)
+        #expect(ControlRoomChoiceRow.columns(for: 3, in: 400) == 3)
+        #expect(ControlRoomChoiceRow.columns(for: 2, in: 400) == 2)
+        #expect(ControlRoomChoiceRow.columns(for: 2, in: 240) == 2)
+        #expect(ControlRoomChoiceRow.columns(for: 5, in: 400) == 3)
+        #expect(ControlRoomChoiceRow.columns(for: 1, in: 40) == 1)
+    }
+
+    // MARK: Keys
+
+    @Test func commandNOpensItAndTypingGoesToItsSearch() async throws {
+        try await showWindow { window, _, grid in
+            let review = try #require(Views.terminal(in: window, slot: 0, grid: grid))
+            Views.click(review, in: window)
+            await Views.expectSoon { grid.keyboardSlot == 0 }
+            await Views.expectSoon("the echoing client did not start") { Views.screen(of: review).contains("ready") }
+            Self.commandN(in: window)
+            let model = try #require(Self.model(grid))
+            #expect(model.target == .free)
+            // The project of the chat that had the keyboard.
+            #expect(model.project?.name == "Workdeck")
+            await Views.expectSoon("the search did not take the keyboard") { Self.searchHasKeyboard(in: window) }
+            for key in "land" { Self.type(key, in: window) }
+            await Views.expectSoon("typing did not reach the search") { model.query == "land" }
+            let opening = grid.dialogs.openings
+            Self.commandN(in: window)
+            #expect(grid.dialogs.openings == opening && Self.model(grid) === model, "⌘N opened another card over it")
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(!Views.screen(of: review).contains("<"), "a key reached the pane under the card")
+            Self.escape(in: window)
+            #expect(grid.dialogs.open == nil)
+            await Views.expectSoon("the pane did not get the keyboard back") { grid.keyboardSlot == 0 && window.firstResponder === review }
+
+            // Over the picker it takes its place, as any card does.
+            grid.openPicker(for: 1)
+            await Views.expectSoon { Views.pickerHasKeyboard(in: window) }
+            Self.commandN(in: window)
+            #expect(Self.model(grid)?.target == .free && grid.pickerSlot == nil)
+        }
+    }
+
+    /// ↑↓ in the search move the pick over the rows, held at both ends, and show the row; what is typed picks its first
+    /// match, so Return starts the project that shows.
+    @Test func theSearchPicksTheProject() async throws {
+        for index in 4..<12 { chat.chats.append(try chat.folder("older-\(index)", minutesAgo: Double(index))) }
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            await model.settle()
+            try #require(model.shownProjects.count == 11 && model.project?.name == "Workdeck")
+            let rows = try #require(Self.projectRows(in: window))
+            #expect(abs(rows.frame.height - 108) < 1, "\(rows.frame.height)")
+            Self.arrow(.up, in: window)
+            #expect(model.project?.name == "Workdeck")
+            for name in ["api-server", "landing", "older-4"] {
+                Self.arrow(.down, in: window)
+                #expect(model.project?.name == name)
+            }
+            await Views.expectSoon("the picked row did not scroll into view") { rows.contentView.bounds.minY > 20 }
+            for _ in 0..<20 { Self.arrow(.down, in: window) }
+            #expect(model.project?.name == "older-11")
+
+            for key in "api" { Self.type(key, in: window) }
+            await Views.expectSoon { model.query == "api" }
+            #expect(model.project?.name == "api-server")
+            await model.settle()
+            for key in "zz" { Self.type(key, in: window) }
+            await Views.expectSoon { model.query == "apizz" }
+            // Nothing matches: the project picked last is not on screen, so it is not started.
+            #expect(model.shownProjects.isEmpty && model.project?.name == "api-server" && model.canStart)
+            Self.return(in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(chat.starter.requests.isEmpty && grid.dialogs.open != nil)
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("No project matches") })
+        }
+    }
+
+    /// Tab goes round the card's controls in the order they are drawn; Space picks, and the pick is what VoiceOver
+    /// reads as selected.
+    @Test func tabReachesEveryChoiceAndSpacePicksIt() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            model.branch = .current
+            await Views.expectSoon { Self.stop("Current branch", in: window) != nil }
+            let order = ["Choose a folder", "Claude Code", "Codex", "main", "work", "dev", "Current branch", "New worktree on branch"]
+            for name in order {
+                Self.tab(in: window)
+                let place = String(describing: window.firstResponder)
+                let stop = try #require(window.firstResponder as? ControlRoomCardStop.Stop, "Tab went to \(place) instead of \(name)")
+                #expect(stop.accessibilityLabel()?.hasPrefix(name) == true, "\(stop.accessibilityLabel() ?? "") instead of \(name)")
+            }
+            Self.tab(in: window)
+            #expect(Self.branchField(in: window)?.currentEditor() === window.firstResponder)
+            Self.tab(in: window)
+            let message = try #require(Self.message(in: window))
+            #expect(window.firstResponder === message)
+            Self.tab(in: window)
+            #expect(Self.searchHasKeyboard(in: window), "Tab did not go round")
+
+            for (name, picked) in [("Codex", { model.agent == .codex }), ("Claude Code", { model.agent == .claudeCode }),
+                                   ("dev", { model.account == "dev" }), ("New worktree", { model.branch == .worktree })] as [(String, () -> Bool)] {
+                await Views.expectSoon { Self.stop(name, in: window) != nil }
+                let stop = try #require(Self.stop(name, in: window))
+                window.makeFirstResponder(stop)
+                Self.type(" ", in: window)
+                #expect(picked(), "Space did not pick \(name)")
+                await Views.expectSoon("\(name) does not read as selected") { stop.accessibilityValue() as? Int == 1 }
+                #expect(window.firstResponder === stop)
+            }
+            #expect(Self.stop("main", in: window)?.accessibilityValue() as? Int == 0)
+            #expect(Self.stop("Current branch", in: window)?.accessibilityRole() == .radioButton)
+            #expect(grid.dialogs.open != nil && chat.starter.requests.isEmpty)
+        }
+    }
+
+    /// Clicks pick too, and leave the keyboard where it is.
+    @Test func aClickPicksAndLeavesTheKeyboard() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            for (name, picked) in [("dev", { model.account == "dev" }), ("Codex", { model.agent == .codex })] as [(String, () -> Bool)] {
+                Views.click(at: try #require(Self.stop(name, in: window)).frameInContent.center, in: window)
+                await Views.expectSoon("a click did not pick \(name)") { picked() }
+            }
+            let landing = try #require(try Self.lines(inTheCardOf: window).first { $0.shows("landing") })
+            Views.click(at: landing.frame.center, in: window)
+            await Views.expectSoon("a click did not pick the project") { model.project?.name == "landing" }
+            #expect(Self.searchHasKeyboard(in: window))
+        }
+    }
+
+    /// A branch that is typed is for the worktree, which it picks; Return in the message is a line break, ⌘↩ the start.
+    @Test func whatIsTypedIsWhatStarts() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            await Views.expectSoon { Self.branchField(in: window) != nil }
+            model.branch = .current
+            let field = try #require(Self.branchField(in: window))
+            window.makeFirstResponder(field)
+            #expect(model.branch == .current, "the keyboard alone picked the worktree")
+            field.currentEditor()?.selectAll(nil)
+            for key in "fix/x" { Self.type(key, in: window) }
+            await Views.expectSoon { model.branchName == "fix/x" }
+            #expect(model.branch == .worktree)
+            let message = try #require(Self.message(in: window))
+            window.makeFirstResponder(message)
+            for key in "Go -- \"on\"" { Self.type(key, in: window) }
+            Self.return(in: window)
+            Self.type("b", in: window)
+            await Views.expectSoon("\(model.message)") { model.message == "Go -- \"on\"\nb" }
+            #expect(chat.starter.requests.isEmpty)
+            await model.settle()
+            Self.commandReturn(in: window)
+            await Views.expectSoon { !chat.starter.requests.isEmpty }
+            #expect(chat.starter.requests.map(\.message) == ["Go -- \"on\"\nb"])
+            #expect(chat.starter.requests.map(\.worktreeBranch) == ["fix/x"])
+        }
+    }
+
+    /// "Choose a folder…" by its key and by a click; a panel that is cancelled changes nothing.
+    @Test func aFolderCanBeChosen() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            let link = try #require(Self.stop("Choose a folder", in: window))
+            window.makeFirstResponder(link)
+            Self.type(" ", in: window)
+            await Views.expectSoon { folders.asked == 1 }
+            #expect(model.project?.name == "Workdeck")
+            folders.answer = URL(filePath: try chat.folder("elsewhere", minutesAgo: 0).path)
+            Views.click(at: link.frameInContent.center, in: window)
+            await Views.expectSoon("the folder was not picked") { model.project?.name == "elsewhere" }
+            #expect(folders.asked == 2)
+        }
+    }
+
+    // MARK: Its ways in
+
+    @Test func thePlusOpensItOnItsRepository() async throws {
+        try await showWindow { window, controller, grid in
+            let list = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first })
+            let content = try #require(window.contentView)
+            // The rows: Everyone, then each repository's header over its chats.
+            let groups = ControlRoomGroup.groups(controller.live)
+            let index = try #require(groups.firstIndex { $0.project == "api-server" })
+            let row = 1 + groups[..<index].reduce(0) { $0 + 1 + $1.chats.count }
+            let rect = list.convert(list.rect(ofRow: row), to: content)
+            // From the count to the name, until the + is found.
+            for fromTrailing in stride(from: CGFloat(20), to: 90, by: 6) where grid.dialogs.open == nil {
+                Views.click(at: CGPoint(x: rect.maxX - fromTrailing, y: rect.midY), in: window)
+                await ControlRoomHosting.poll(timeout: .milliseconds(30)) { grid.dialogs.open != nil }
+            }
+            let model = try #require(Self.model(grid), "no + in the header")
+            #expect(model.project?.name == "api-server" && model.target == .free)
+        }
+    }
+
+    /// Under the pointer the + shows before the count, which stays where it is.
+    @Test func thePlusShowsUnderThePointer() throws {
+        let width: CGFloat = 220
+        func inked(hovering: Bool) throws -> [CGFloat] {
+            let header = ControlRoomRepositoryHeader(project: "api-server", count: 2, onNew: {}, isHovering: hovering)
+            let pixels = try #require(ControlRoomPixels(header, width: width))
+            return stride(from: 110, to: width, by: 0.5).filter { x in
+                stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).contains { pixels.alpha(at: CGPoint(x: x, y: $0)) > 0.3 }
+            }
+        }
+        let (resting, hovered) = (try inked(hovering: false), try inked(hovering: true))
+        let countStart = try #require(resting.first)
+        #expect(countStart > 195 && resting == hovered.filter { $0 >= countStart })
+        let plus = hovered.filter { $0 < countStart }
+        #expect((plus.last ?? 0) - (plus.first ?? 0) > 6 && (plus.last ?? 0) < countStart - 8, "\(plus)")
+    }
+
+    @Test func anEmptyPaneOffersANewChatHere() async throws {
+        // Panes 3 and 4 are pinned and empty, kept so; with no chat in tmux every pane is.
+        for hasChats in [true, false] {
+            let room = ControlRoomFixture()
+            try await showWindow(room: room, inTmux: hasChats) { window, controller, grid in
+                await controller.settle()
+                let slot = 2
+                await Views.expectSoon {
+                    let content = ControlRoomEmptyPane.content(hasReadTmux: controller.hasReadTmux, tmuxChats: controller.tmuxChats.count)
+                    return content == (hasChats ? .empty : .startInTmux)
+                }
+                let shown = try Self.lines(in: window).filter { $0.shows("New chat here") }
+                #expect(shown.count == (hasChats ? 2 : 4), "\(shown.map(\.text))")
+                #expect(try Self.lines(in: window).filter { $0.shows("Show a chat") }.count == (hasChats ? 2 : 0))
+                // Pane 3's: the first in the grid's lower row.
+                let lowest = try #require(shown.map(\.frame.minY).max())
+                let button = try #require(shown.filter { $0.frame.minY > lowest - 5 }.min { $0.frame.minX < $1.frame.minX })
+                Views.click(at: button.frame.center, in: window)
+                await Views.expectSoon("the button did not open the card") { grid.dialogs.open != nil }
+                #expect(Self.model(grid)?.target == .slot(slot))
+            }
+        }
+    }
+
+    @Test func thePickerOffersANewChatForItsPane() async throws {
+        try await showWindow { window, _, grid in
+            for byKey in [true, false] {
+                grid.openPicker(for: 2)
+                await Views.expectSoon { Views.pickerHasKeyboard(in: window) }
+                if byKey {
+                    // Two chats, then the bottom row's.
+                    for _ in 0..<2 { Self.arrow(.down, in: window) }
+                    try #require(Views.pickerField(in: window)?.currentEditor()).doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                } else {
+                    let button = try #require(try Self.lines(in: window).filter { $0.shows("New chat here") }.first { line in
+                        // In the picker, on the row of "Leave pane 3 empty".
+                        (try? Self.lines(in: window).contains { $0.shows("Leave pane 3 empty") && abs($0.frame.midY - line.frame.midY) < 4 }) == true
+                    })
+                    Views.click(at: button.frame.center, in: window)
+                }
+                await Views.expectSoon("the picker did not open the card") { grid.dialogs.open != nil }
+                #expect(Self.model(grid)?.target == .slot(2) && grid.pickerSlot == nil)
+                #expect(grid.grid.session(in: 2) == nil)
+                await Views.expectSoon { Self.searchHasKeyboard(in: window) }
+                Self.escape(in: window)
+                await Views.expectSoon { Views.shownCard(in: window) == nil }
+            }
+        }
+    }
+
+    /// The app gives what the card reads; without it, as in the other suites' windows, nothing opens.
+    @Test func withoutItsSourcesNothingOpens() async throws {
+        let controller = room.makeController()
+        let grid = room.makeGrid(for: controller, defaults: defaults)
+        #expect(!grid.openNewChat() && grid.dialogs.open == nil)
+        grid.openPicker(for: 1)
+        grid.choose(.newChat)
+        #expect(grid.pickerSlot == nil && grid.dialogs.open == nil)
+    }
+
+    // MARK: The start
+
+    /// From ⌘↩ to the pane: the card goes, and the new chat's pane has the keyboard.
+    @Test func startPutsTheChatInItsPaneWithTheKeyboard() async throws {
+        try await showWindow(realStarter: true) { window, _, grid in
+            Views.click(try #require(Views.terminal(in: window, slot: 0, grid: grid)), in: window)
+            await Views.expectSoon { grid.keyboardSlot == 0 }
+            #expect(grid.openNewChat(target: .slot(1)))
+            let model = try #require(Self.model(grid))
+            await Views.expectSoon { Self.searchHasKeyboard(in: window) }
+            await model.settle()
+            #expect(model.canStart)
+            Self.commandReturn(in: window)
+            await Views.expectSoon("the card stayed") { grid.dialogs.open == nil }
+            let name = try #require(room.tmux.started.first)
+            #expect(grid.grid.session(in: 1) == name)
+            await Views.expectSoon("the new chat's pane has no keyboard") {
+                grid.keyboardSlot == 1 && window.firstResponder === Views.terminal(in: window, slot: 1, grid: grid)
+            }
+            #expect(room.tmux.openedInTerminal.isEmpty)
+        }
+    }
+
+    /// Until the start is over nothing in the card changes or closes it; what failed is said in the card, and what was
+    /// typed and the keyboard stay.
+    @Test func anErrorShowsAndTheFieldsStay() async throws {
+        let gate = TestGate()
+        chat.starter.gate = { await gate.wait() }
+        chat.starter.results = [.failure(.notStarted(worktree: nil))]
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            for key in "work" { Self.type(key, in: window) }
+            await Views.expectSoon { model.query == "work" }
+            model.message = "Review the feed"
+            await model.settle()
+            let cancel = try #require(try Self.lines(inTheCardOf: window).first { $0.shows("Cancel") })
+            Self.return(in: window)
+            await Views.expectSoon { model.isStarting }
+            await Views.expectSoon("the search still takes typing") { Self.search(in: window)?.isEnabled == false }
+            #expect(Self.message(in: window)?.isEditable == false)
+            Self.escape(in: window)
+            Self.commandReturn(in: window)
+            Views.click(at: cancel.frame.center, in: window)
+            grid.dialogs.dimClicked()
+            #expect(grid.dialogs.open != nil, "the card closed while its chat starts")
+            #expect(try !Self.lines(inTheCardOf: window).contains { $0.shows("Start chat") }, "no progress on the button")
+            gate.open()
+            await Views.expectSoon { model.error != nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("The chat could not be started.") })
+            #expect(grid.dialogs.open != nil && model.message == "Review the feed" && model.query == "work")
+            #expect(Self.message(in: window)?.string == "Review the feed" && chat.starter.requests.count == 1)
+            await Views.expectSoon("the search did not get the keyboard back") { Self.searchHasKeyboard(in: window) }
+            // The next try starts it.
+            Self.return(in: window)
+            await Views.expectSoon { grid.dialogs.open == nil }
+            #expect(chat.starter.requests.count == 2)
+        }
+    }
+
+    /// A click on the dim cancels until a first message is typed.
+    @Test func aTypedMessageKeepsTheCardOpen() async throws {
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            model.message = "a"
+            grid.dialogs.dimClicked()
+            #expect(grid.dialogs.open != nil)
+            model.message = ""
+            grid.dialogs.dimClicked()
+            #expect(grid.dialogs.open == nil)
+        }
+    }
+
+    /// The window closed while the chat started, and another card was opened: the start's end is not that card's.
+    @Test func aLateStartClosesNoOtherCard() async throws {
+        let gate = TestGate()
+        chat.starter.gate = { await gate.wait() }
+        try await showWindow { window, controller, grid in
+            let model = try await open(grid, in: window)
+            await model.settle()
+            Self.commandReturn(in: window)
+            await Views.expectSoon { !chat.starter.requests.isEmpty }
+            grid.windowOpenChanged(false)
+            #expect(grid.dialogs.open == nil, "the card outlived its window")
+            grid.windowOpenChanged(true)
+            try #require(grid.openNewChat())
+            let other = Self.model(grid)
+            gate.open()
+            await Views.expectSoon { !model.isStarting }
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            #expect(other != nil && Self.model(grid) === other)
+        }
+    }
+
+    @Test func withoutTmuxTheFooterSaysHowToInstallIt() async throws {
+        chat.isTmuxAvailable = false
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            await model.settle()
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("brew install tmux") })
+            Self.commandReturn(in: window)
+            #expect(grid.dialogs.open != nil && chat.starter.requests.isEmpty)
+        }
+    }
+
+    // MARK: Its place
+
+    /// The narrowest window, 600 pt tall: the card stays inside it, its rows scroll and its buttons stay, and Tab shows
+    /// what it goes to.
+    @Test func aNarrowWindowFitsTheCard() async throws {
+        try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 600)) { window, _, grid in
+            try await open(grid, in: window)
+            await Views.expectSoon { Self.stop("Current branch", in: window) != nil }
+            let frame = try #require(Views.shownCardFrame(in: window))
+            let area = try #require(Views.detailFrame(in: window))
+            #expect(frame.minX >= area.minX + 19 && frame.maxX <= area.maxX - 19 && frame.maxY <= area.maxY - 19, "\(frame) in \(area)")
+            let lines = try Self.lines(inTheCardOf: window)
+            #expect(lines.contains { $0.shows("Start chat") } && lines.contains { $0.shows("Opens in pane 3.") })
+            #expect(!lines.contains { $0.shows("FIRST MESSAGE") }, "the card does not scroll")
+            Self.tab(.shift, in: window)
+            let message = try #require(Self.message(in: window))
+            #expect(window.firstResponder === message)
+            await Views.expectSoon("the message is still under the fold") {
+                message.visibleRect.height > 40 && frame.contains(message.convert(message.visibleRect, to: window.contentView))
+            }
+        }
+    }
+
+    // MARK: For a look
+
+    /// `WORKDECK_CONTROL_ROOM_RENDER=<folder>`: the card over its window for a look against the artboard, dark and light.
+    @Test(.enabled(if: ControlRoomHosting.renderFolder != nil))
+    func renderTheNewChatCardForALook() async throws {
+        let folder = try #require(ControlRoomHosting.renderFolder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for dark in [true, false] {
+            for (name, size) in [("full", CGSize(width: 1400, height: 900)), ("small", CGSize(width: 940, height: 600))] {
+                chat.starter.results = []
+                chat.codex = .offered
+                try await showWindow(size, dark: dark) { window, _, grid in
+                    @MainActor func write(_ state: String) async throws {
+                        await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
+                        let rep = try ControlRoomComposerViewTests.snapshot(window)
+                        let url = folder.appending(path: "new-chat-\(name)-\(state)-\(dark ? "dark" : "light").png")
+                        try #require(rep.representation(using: .png, properties: [:])).write(to: url)
+                    }
+                    let model = try await open(grid, in: window)
+                    await model.settle()
+                    try await write("opened")
+                    model.message = "Build the review screen for /settings, same style as the settings rows."
+                    model.branch = .worktree
+                    await model.settle()
+                    try await write("worktree")
+                    chat.starter.results = [.failure(.noWorktree(GitError(message: "fatal: '.claude/worktrees/review' already exists")))]
+                    let gate = TestGate()
+                    chat.starter.gate = { await gate.wait() }
+                    Self.commandReturn(in: window)
+                    try await write("starting")
+                    gate.open()
+                    await Views.expectSoon { model.error != nil }
+                    try await write("error")
+                    model.agent = .codex
+                    try await write("codex")
+                    chat.starter.gate = nil
+                    grid.dialogs.close()
+                    chat.codex = .off
+                    chat.pane = NewChatPane(number: 3, replaces: "landing › Hero variants")
+                    try await open(grid, in: window)
+                    Self.tab(in: window)
+                    Self.tab(in: window)
+                    try await write("codex-off")
+                    grid.dialogs.close()
+                    grid.openPicker(for: 2)
+                    await Views.expectSoon { Views.pickerHasKeyboard(in: window) }
+                    try await write("picker")
+                    grid.finishPicker()
+                    try await write("panes")
+                }
+            }
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Control Room's window as the artboard has it: chats in three repositories, two of them in panes 1 and 2, panes 3
+    /// and 4 empty and pinned. The card's own sources are `chat`'s, its start too unless `realStarter`.
+    private func showWindow(
+        _ size: CGSize = CGSize(width: 1400, height: 900), room fixture: ControlRoomFixture? = nil, dark: Bool = true, inTmux: Bool = true,
+        inGit: Bool = true, realStarter: Bool = false,
+        _ body: (NSWindow, ControlRoomController, ControlRoomGridController) async throws -> Void
+    ) async throws {
+        let fixture = fixture ?? room
+        let projects = [try chat.folder("Workdeck", minutesAgo: 1), try chat.folder("api-server", minutesAgo: 2), try chat.folder("landing", minutesAgo: 3)]
+        chat.live = projects
+        if inGit { projects.forEach { chat.checkOut($0) } }
+        chat.accounts = [
+            Self.usage("main", 62, resetsIn: 80), Self.usage("work", 12, resetsIn: 200), Self.usage("dev", 91, resetsIn: 25),
+        ]
+        fixture.lists.claude = zip(["review", "api", "hero"], projects).map { id, project in
+            ClaudeSession(id: id, cwd: project.path, status: .working, since: fixedNow, lastEventAt: project.lastUsed)
+        }
+        fixture.tmux.names = inTmux ? ["review": "review", "api": "api"] : [:]
+        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByTwo, slots: [], pinned: [0, 1, 2, 3]))
+        let controller = fixture.makeController()
+        let grid = fixture.makeGrid(for: controller, defaults: defaults)
+        if inTmux {
+            grid.place("review", in: 0)
+            grid.place("api", in: 1)
+        }
+        fixture.tmux.showsInControlRoom = { grid.show(session: $0, isNew: $1) }
+        let starter: (any ChatStarting)? = realStarter
+            ? ChatStarter(tmux: fixture.tmux, git: chat.git, panes: grid, accounts: { [.main(home: URL(filePath: "/Users/test"))] },
+                          codexBinary: { nil }, log: { _ in })
+            : nil
+        grid.newChatSources = { [chat] in
+            var sources = chat.sources
+            sources.version = { $0 == .codex ? "0.98.0" : "2.1.354" }
+            if let starter {
+                sources.starter = starter
+                sources.accounts = { [Self.usage("main", 62, resetsIn: 80)] }
+            }
+            return sources
+        }
+        let view = ControlRoomWindow(controller: controller, grid: grid)
+            .environment(\.controlRoomPaneTmux, Views.echoingClient)
+            .environment(\.controlRoomNewChatSystem, ControlRoomNewChatSystem(macName: { "Mac mini M2 Pro" }, chooseFolder: { [folders] in
+                folders.asked += 1
+                return folders.answer
+            }))
+            .preferredColorScheme(dark ? .dark : .light)
+        try await Views.show(view, size: size) { window in
+            window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            await Views.expectSoon { controller.isOpen && Views.terminals(in: window).count == (inTmux ? 2 : 0) }
+            await controller.settle()
+            try await body(window, controller, grid)
+        }
+    }
+
+    private static func usage(_ name: String, _ percent: Double, resetsIn minutes: Double) -> AccountUsage {
+        AccountUsage(name: name, windows: [UsageWindow(kind: .fiveHour, usedPercent: percent, resetsAt: fixedNow.addingTimeInterval(minutes * 60))])
+    }
+
+    /// Opens the card as ⌘N does, with the keyboard in its search and everything read.
+    @discardableResult
+    private func open(_ grid: ControlRoomGridController, in window: NSWindow) async throws -> NewChatModel {
+        try #require(grid.openNewChat())
+        let model = try #require(Self.model(grid))
+        await Views.expectSoon("the search did not take the keyboard") { Self.searchHasKeyboard(in: window) }
+        await model.settle()
+        // Drawn with what was read.
+        await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+        return model
+    }
+
+    private static func model(_ grid: ControlRoomGridController) -> NewChatModel? {
+        guard case let .newChat(model) = grid.dialogs.open else { return nil }
+        return model
+    }
+
+    /// The card's choice whose name starts with `name`.
+    private static func stop(_ name: String, in window: NSWindow) -> ControlRoomCardStop.Stop? {
+        window.contentView.flatMap { content in
+            Views.views(ControlRoomCardStop.Stop.self, in: content).first { $0.accessibilityLabel()?.hasPrefix(name) == true }
+        }
+    }
+
+    /// VoiceOver's press.
+    private static func press(_ name: String, in window: NSWindow) throws {
+        #expect(try #require(stop(name, in: window)).accessibilityPerformPress())
+    }
+
+    private static func field(_ label: String, in window: NSWindow) -> ControlRoomPlainLineField.Field? {
+        window.contentView.flatMap { content in
+            Views.views(ControlRoomPlainLineField.Field.self, in: content).first { $0.accessibilityLabel() == label }
+        }
+    }
+
+    private static func search(in window: NSWindow) -> ControlRoomPlainLineField.Field? {
+        field(ControlRoomText.newChatFind, in: window)
+    }
+
+    private static func branchField(in window: NSWindow) -> ControlRoomPlainLineField.Field? {
+        field(ControlRoomText.newChatBranchName, in: window)
+    }
+
+    private static func message(in window: NSWindow) -> ControlRoomCardMessage.Field? {
+        window.contentView.flatMap { Views.views(ControlRoomCardMessage.Field.self, in: $0).first }
+    }
+
+    private static func searchHasKeyboard(in window: NSWindow) -> Bool {
+        search(in: window)?.currentEditor().map { $0 === window.firstResponder } ?? false
+    }
+
+    /// The scroll view of the project rows: the one inside the card's own.
+    private static func projectRows(in window: NSWindow) -> NSScrollView? {
+        guard let content = window.contentView else { return nil }
+        return Views.views(NSScrollView.self, in: content).first {
+            ControlRoomCardKeyboard.Holder.isInCard($0, of: window) && $0.enclosingScrollView != nil && !($0.documentView is NSTextView)
+        }
+    }
+
+    // MARK: Keys as they are pressed
+
+    private static func commandN(in window: NSWindow) {
+        Views.press("n", characters: "n", modifiers: .command, keyCode: UInt16(kVK_ANSI_N), in: window)
+    }
+
+    private static func type(_ character: Character, in window: NSWindow) {
+        // The text system types the character; the key matters only to the window's own keys, none of which are plain.
+        Views.press(String(character), characters: String(character), modifiers: [], keyCode: UInt16(character == " " ? kVK_Space : kVK_ANSI_A), in: window)
+    }
+
+    private static func tab(_ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
+        let typed = modifiers.contains(.shift) ? "\u{19}" : "\t"
+        Views.press(typed, characters: typed, modifiers: modifiers, keyCode: UInt16(kVK_Tab), in: window)
+    }
+
+    private static func `return`(in window: NSWindow) {
+        Views.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
+    }
+
+    private static func commandReturn(in window: NSWindow) {
+        Views.press("\r", characters: "\r", modifiers: .command, keyCode: UInt16(kVK_Return), in: window)
+    }
+
+    private static func escape(in window: NSWindow) {
+        Views.press("\u{1b}", characters: "\u{1b}", modifiers: [], keyCode: UInt16(kVK_Escape), in: window)
+    }
+
+    private static func arrow(_ key: ControlRoomHosting.Key, in window: NSWindow) {
+        let (character, code) = key == .up ? (NSUpArrowFunctionKey, kVK_UpArrow) : (NSDownArrowFunctionKey, kVK_DownArrow)
+        let typed = String(UnicodeScalar(character)!)
+        Views.press(typed, characters: typed, modifiers: [.function, .numericPad], keyCode: UInt16(code), in: window)
+    }
+
+    // MARK: What is drawn
+
+    /// A line of text the window draws, in the content view's points.
+    private struct Line {
+        let text: String
+        let frame: CGRect
+
+        /// Whether it has `text`, letters and digits only: the recognizer takes "·" and "⌘" for others.
+        func shows(_ text: String) -> Bool {
+            Self.plain(self.text).contains(Self.plain(text))
+        }
+
+        private static func plain(_ text: String) -> String {
+            text.lowercased().filter { $0.isLetter || $0.isNumber }
+        }
+    }
+
+    private static func lines(inTheCardOf window: NSWindow) throws -> [Line] {
+        try lines(in: window, area: try #require(Views.shownCardFrame(in: window)))
+    }
+
+    /// The lines of text drawn in `area` of the window, top to bottom.
+    private static func lines(in window: NSWindow, area: CGRect? = nil) throws -> [Line] {
+        let content = try #require(window.contentView)
+        let area = (area ?? content.bounds).intersection(content.bounds)
+        let image = try #require(try ControlRoomComposerViewTests.snapshot(window).cgImage)
+        let scale = CGFloat(image.width) / content.bounds.width
+        let part = try #require(image.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))))
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = false
+        try VNImageRequestHandler(cgImage: part).perform([request])
+        return (request.results ?? []).compactMap { result -> Line? in
+            guard let text = result.topCandidates(1).first?.string else { return nil }
+            let box = result.boundingBox
+            return Line(text: text, frame: CGRect(
+                x: area.minX + box.minX * area.width, y: area.minY + (1 - box.maxY) * area.height,
+                width: box.width * area.width, height: box.height * area.height
+            ))
+        }
+        .sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// The window's content as drawn, read in sRGB, 0–255.
+    private struct Pixels {
+        let pixels: ControlRoomPixels
+
+        @MainActor init(_ window: NSWindow, dark: Bool) throws {
+            pixels = try ControlRoomMarkdownViewTests.pixels(of: try #require(window.contentView), dark: dark)
+        }
+
+        @MainActor func color(at point: CGPoint) -> (red: Int, green: Int, blue: Int) {
+            let color = pixels.color(at: point)
+            return (Int((color.red * 255).rounded()), Int((color.green * 255).rounded()), Int((color.blue * 255).rounded()))
+        }
+
+        @MainActor func isNear(_ expected: (Int, Int, Int), at point: CGPoint) -> Bool {
+            let found = color(at: point)
+            return max(abs(found.red - expected.0), abs(found.green - expected.1), abs(found.blue - expected.2)) <= 4
+        }
+    }
+}
+
+private extension NSView {
+    var frameInContent: CGRect {
+        window?.contentView.map { convert(bounds, to: $0) } ?? .zero
+    }
+}
+
+private extension CGRect {
+    var center: CGPoint { CGPoint(x: midX, y: midY) }
+}

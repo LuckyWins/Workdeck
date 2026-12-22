@@ -76,7 +76,10 @@ struct ControlRoomSidebar: View {
                         }
                     } header: {
                         if !state.isRail {
-                            ControlRoomRepositoryHeader(project: group.project, count: group.chats.count)
+                            ControlRoomRepositoryHeader(
+                                project: group.project, count: group.chats.count,
+                                onNew: grid.map { grid in { grid.openNewChat(project: group.project) } }
+                            )
                         }
                     }
                 }
@@ -382,14 +385,18 @@ struct ControlRoomCountBadge: View {
 }
 
 /// A repository over its chats (spec §12.7): its tile in its color with its initial, the name in bold, the number of
-/// its chats.
+/// its chats; under the pointer a `+` before it, which opens the New chat card on the repository (dialogs spec §4).
 struct ControlRoomRepositoryHeader: View {
     let project: String
     let count: Int
+    var onNew: (() -> Void)?
 
     static let tileSize: CGFloat = 18
     /// How much further a section header reaches than a row's content, on the trailing side.
     static let trailingInset: CGFloat = 12
+
+    /// Given only by tests: the pointer never comes over a view offscreen.
+    @State var isHovering = false
 
     /// What VoiceOver reads: "api-server, 2 chats".
     static func spoken(project: String, count: Int) -> String {
@@ -404,16 +411,36 @@ struct ControlRoomRepositoryHeader: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
             Spacer(minLength: 4)
+            if let onNew {
+                // Always in its place, so nothing moves as it shows; clear, it still takes the click of a pointer that came
+                // over it without a move.
+                Button(action: onNew) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .semibold))
+                        .frame(width: 18, height: 18)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(ControlRoomHeaderButtonStyle(base: isHovering ? .secondary : .clear))
+                .focusable(false)
+                .help(ControlRoomText.newChat(in: project))
+            }
             Text(verbatim: "\(count)")
                 .font(.system(size: 11))
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
+        .contentShape(Rectangle())
+        .onHover { isHovering = $0 }
         // A section header reaches further than a row: the count ends where the rows' times do.
         .padding(.trailing, Self.trailingInset)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Self.spoken(project: project, count: count))
         .accessibilityAddTraits(.isHeader)
+        .accessibilityActions {
+            if let onNew {
+                Button(ControlRoomText.newChat(in: project), action: onNew)
+            }
+        }
     }
 }
 

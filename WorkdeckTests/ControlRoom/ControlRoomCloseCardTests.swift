@@ -137,6 +137,8 @@ struct ControlRoomCloseCardTests {
             return parts.map { String(format: "%02X", $0) }.joined()
         }
         typealias Metrics = ControlRoomCloseCardMetrics
+        // The buttons are the shell's, for every card.
+        typealias Shell = ControlRoomDialogCardMetrics
         #expect(try hex(Metrics.background, in: dark) == "1F2025")
         #expect(try hex(Metrics.border, in: dark) == "48484E")
         #expect(try hex(Metrics.tile, in: dark) == "3A1E1E")
@@ -144,13 +146,13 @@ struct ControlRoomCloseCardTests {
         #expect(try hex(Metrics.message, in: dark) == "C7C7CC")
         #expect(try hex(Metrics.box, in: dark) == "26272D")
         #expect(try hex(Metrics.footnote, in: dark) == "98989D")
-        #expect(try hex(Metrics.destructive, in: dark) == "C9342C")
-        #expect(abs(try resolved(Metrics.cancelFill, in: dark).alphaComponent - 0.10) < 0.001)
-        #expect(abs(try resolved(Metrics.cancelBorder, in: dark).alphaComponent - 0.14) < 0.001)
+        #expect(try hex(Shell.destructive, in: dark) == "C9342C")
+        #expect(abs(try resolved(Shell.buttonFill, in: dark).alphaComponent - 0.10) < 0.001)
+        #expect(abs(try resolved(Shell.buttonBorder, in: dark).alphaComponent - 0.14) < 0.001)
         for (color, system) in [
             (Metrics.background, NSColor.windowBackgroundColor), (Metrics.border, .separatorColor),
-            (Metrics.message, .secondaryLabelColor), (Metrics.box, .quaternarySystemFill), (Metrics.destructive, .systemRed),
-            (Metrics.buttonText, .labelColor), (Metrics.destructiveText, .white),
+            (Metrics.message, .secondaryLabelColor), (Metrics.box, .quaternarySystemFill), (Shell.destructive, .systemRed),
+            (Shell.text, .labelColor), (Shell.filledText, .white), (Shell.blue, .systemBlue),
         ] {
             let drawn = try resolved(color, in: light)
             let expected = try resolved(system, in: light)
@@ -160,7 +162,8 @@ struct ControlRoomCloseCardTests {
             #expect(abs(drawn.alphaComponent - expected.alphaComponent) < 0.002)
         }
         // End Chat's title is white on its red in both appearances (the label color reads poorly on the red).
-        #expect(try hex(Metrics.destructiveText, in: dark) == "ECECEE")
+        #expect(try hex(Shell.filledText, in: dark) == "ECECEE")
+        #expect(try hex(Shell.blue, in: dark) == "0A84FF")
         #expect(Metrics.cornerRadius == 16)
         #expect(Metrics.rowSpacing == 16)
         #expect(Metrics.tileSize == 36)

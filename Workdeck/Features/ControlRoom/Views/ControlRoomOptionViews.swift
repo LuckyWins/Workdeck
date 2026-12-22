@@ -598,6 +598,12 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
     let onChange: (String) -> Void
     let onSubmit: () -> Void
     let onFocusChange: (Bool) -> Void
+    /// What VoiceOver calls it.
+    var label = ControlRoomText.otherOption
+    var font = NSFont.preferredFont(forTextStyle: .body)
+    var textColor = NSColor.controlTextColor
+    /// ↑ (-1) and ↓ (1), which do nothing in one line of text.
+    var onMove: ((Int) -> Void)?
 
     final class Field: NSTextField {
         var onFocusChange: ((Bool) -> Void)?
@@ -641,8 +647,16 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
-            line.onSubmit()
+            switch selector {
+            case #selector(NSResponder.insertNewline(_:)):
+                line.onSubmit()
+            case #selector(NSResponder.moveUp(_:)) where line.onMove != nil:
+                line.onMove?(-1)
+            case #selector(NSResponder.moveDown(_:)) where line.onMove != nil:
+                line.onMove?(1)
+            default:
+                return false
+            }
             return true
         }
     }
@@ -670,13 +684,14 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
         field.drawsBackground = false
         field.focusRingType = .none
         field.isAutomaticTextCompletionEnabled = false
-        field.font = .preferredFont(forTextStyle: .body)
+        field.font = font
+        field.textColor = textColor
         field.placeholderString = placeholder
         field.lineBreakMode = .byTruncatingTail
         field.cell?.usesSingleLineMode = true
         field.cell?.wraps = false
         field.cell?.isScrollable = true
-        field.setAccessibilityLabel(ControlRoomText.otherOption)
+        field.setAccessibilityLabel(label)
         field.setContentHuggingPriority(.defaultLow, for: .horizontal)
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         return field

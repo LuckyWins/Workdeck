@@ -8,6 +8,7 @@ import Observation
 final class ControlRoomDialogs {
     enum Kind {
         case welcome(WelcomeModel)
+        case newChat(NewChatModel)
     }
 
     private(set) var open: Kind?
@@ -36,6 +37,13 @@ final class ControlRoomDialogs {
     func close() {
         guard open != nil else { return }
         changing { discard() }
+    }
+
+    /// The card of opening `opening` is done, once what its button began is over: closes it while it is still the open one.
+    /// Its window may have closed meanwhile, and another card be open.
+    func close(opening: Int) {
+        guard opening == openings else { return }
+        close()
     }
 
     /// The window closed: its card goes with it, and gives no keyboard back.

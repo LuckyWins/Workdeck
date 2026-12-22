@@ -44,7 +44,7 @@ struct ControlRoomWindowState: Equatable {
 /// Control Room (control room spec §3–§8, terminals spec §3): every chat on this Mac on the left, the terminals of the
 /// chats in Workdeck's tmux in the middle, what their agents did and said on the right. The window opens the
 /// controller's showing and closes it: nothing is read while it is closed. The window's shortcuts (⌥1–6, ⌥Z, ⌥N, ⌘0,
-/// ⌥⌘0) are taken before a pane's terminal sees them; while a card shows, a pane's close card or a dialog, every key is
+/// ⌥⌘0, ⌘N) are taken before a pane's terminal sees them; while a card shows, a pane's close card or a dialog, every key is
 /// its own.
 struct ControlRoomWindow: View {
     static let id = "control-room"
@@ -157,6 +157,7 @@ struct ControlRoomWindow: View {
             ControlRoomWindowKeys(onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 })
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
+            ControlRoomNewChatKey { grid.openNewChat() }
         }
         // The transform is made again with the body, which reads the panel's state: a change of the width or of the
         // panel re-evaluates it.
@@ -266,6 +267,8 @@ private struct ControlRoomOpenDialog: View {
             } buttons: {
                 EmptyView()
             }
+        case let .newChat(model):
+            ControlRoomNewChatCard(model: model, dialogs: dialogs)
         }
     }
 }
@@ -310,6 +313,22 @@ private struct ControlRoomPanelKey: View {
     var body: some View {
         Button("Chat Panel", action: toggle)
             .keyboardShortcut("0", modifiers: [.command, .option])
+            .buttonStyle(.plain)
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+/// ⌘N, the New chat card (dialogs spec §4), as hidden as ⌘0's: while Control Room is the key window. No other window of
+/// the app has a ⌘N.
+private struct ControlRoomNewChatKey: View {
+    let open: () -> Void
+
+    var body: some View {
+        Button(ControlRoomText.newChatTitle, action: open)
+            .keyboardShortcut("n", modifiers: .command)
             .buttonStyle(.plain)
             .frame(width: 0, height: 0)
             .opacity(0)

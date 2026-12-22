@@ -235,8 +235,9 @@ final class ControlRoomGridController {
     }
 
     /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places), or
-    /// "Leave pane N empty" empties it; either pins the pane (part 2b spec §3). A chat that left Workdeck's tmux
-    /// meanwhile is not placed. A chat the pick pushed out of the pane may go into a free automatic one.
+    /// "Leave pane N empty" empties it; either pins the pane (part 2b spec §3). "New chat here…" opens the New chat card
+    /// for the pane. A chat that left Workdeck's tmux meanwhile is not placed. A chat the pick pushed out of the pane may
+    /// go into a free automatic one.
     func choose(_ item: ControlRoomPickerItem) {
         step {
             guard let slot = pickerSlot else { return }
@@ -245,6 +246,9 @@ final class ControlRoomGridController {
                 if controlRoom.tmuxChats[name] != nil {
                     put(name, in: slot)
                 }
+            case .newChat:
+                // The card closes the picker as it opens, and has the keyboard then.
+                openNewChat(target: .slot(slot))
             case .leaveEmpty:
                 clear(slot)
                 setPinned(true, slot)
@@ -826,6 +830,15 @@ final class ControlRoomGridController {
             ControlRoomText.chat(project: $0.chat.project, title: ControlRoomText.chatName($0.title))
         }
         return NewChatPane(number: slot + 1, replaces: replaced ?? ControlRoomText.pickerNewChat)
+    }
+
+    /// Opens the New chat card (dialogs spec §4) from one of its four ways in, `project` and `target` as `newChat` takes
+    /// them; `false`, and nothing changes, while any card shows.
+    @discardableResult
+    func openNewChat(project: String? = nil, target: PaneTarget = .free) -> Bool {
+        // The model reads the disk as it is made: none for a card that cannot open.
+        guard !showsCard, let model = newChat(project: project, target: target) else { return false }
+        return dialogs.show(.newChat(model))
     }
 
     /// The New chat card's model (dialogs spec §4): from a repository's header (`project`, its name), from a pane, or from

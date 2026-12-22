@@ -15,6 +15,7 @@ nonisolated enum ControlRoomDialogCardMetrics {
     static let buttonSpacing: CGFloat = 8
     /// The part of the space over the buttons that scrolls with the rows, so the last field's focus ring is not cut off.
     static let ringRoom: CGFloat = 4
+    static let buttonRadius: CGFloat = 8
 
     /// The width of a card drawn `width` pt wide over an area `area` pt wide.
     static func width(_ width: CGFloat, in area: CGFloat) -> CGFloat {
@@ -28,6 +29,29 @@ nonisolated enum ControlRoomDialogCardMetrics {
     /// `#48484E`; the separator.
     static let border = NSColor(name: nil) { appearance in
         ControlRoomPaneMetrics.isDark(appearance) ? ControlRoomPaneMetrics.rgb(0x48, 0x48, 0x4E) : system(.separatorColor, in: appearance)
+    }
+    /// A card's text: `#ECECEE`; the label color.
+    static let text = color(0xEC, 0xEC, 0xEE, light: .labelColor)
+    /// Its quieter text, a footnote or a card's second line: `#98989D`; the secondary label color, which reads on a light
+    /// window where a tertiary one does not.
+    static let note = color(0x98, 0x98, 0x9D, light: .secondaryLabelColor)
+    /// A box on the card: `#26272D`; the quaternary fill.
+    static let box = color(0x26, 0x27, 0x2D, light: .quaternarySystemFill)
+    /// The main button's fill and line, a bar and a radio button: `#0A84FF`; the system blue.
+    static let blue = color(0x0A, 0x84, 0xFF, light: .systemBlue)
+    /// A button that cannot be undone: `#C9342C`; the system red.
+    static let destructive = color(0xC9, 0x34, 0x2C, light: .systemRed)
+    /// The title on either: `#ECECEE`; white.
+    static let filledText = color(0xEC, 0xEC, 0xEE, light: .white)
+    /// Any other button's fill and line, the artboards' `.btn`: white 10 % and 14 %, as the picker's; black on a light window.
+    static let buttonFill = ControlRoomPickerMetrics.buttonFill
+    static let buttonBorder = ControlRoomPickerMetrics.buttonBorder
+
+    /// An artboard's color on a dark window, the system's `light` on a light one.
+    static func color(_ red: Int, _ green: Int, _ blue: Int, light: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            ControlRoomPaneMetrics.isDark(appearance) ? ControlRoomPaneMetrics.rgb(red, green, blue) : system(light, in: appearance)
+        }
     }
 
     /// A system color as `appearance` draws it.
@@ -146,6 +170,74 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
             .padding(.top, Metrics.verticalPadding)
             .padding(.horizontal, Metrics.horizontalPadding)
             .padding(.bottom, Metrics.ringRoom)
+    }
+}
+
+/// One of a card's buttons as the artboards draw them: 13 pt, padded 6 × 14, radius 8, a 1 pt line; the main one blue, one
+/// that cannot be undone red. Clicks only: the keyboard stays with the card, whose keys the window's monitor answers.
+struct ControlRoomCardButton: View {
+    enum Kind {
+        case plain, main, destructive
+    }
+
+    let title: String
+    /// Its key after the title, for the eye only: "⌘↩".
+    var key = ""
+    var kind = Kind.plain
+    /// Off, it is dimmed and takes no click.
+    var isEnabled = true
+    /// What it does is under way: a spinner in the title's place, and no click. The value VoiceOver reads instead.
+    var progress: String?
+    let action: () -> Void
+
+    private typealias Metrics = ControlRoomDialogCardMetrics
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.buttonRadius, style: .continuous)
+        Button(action: action) {
+            Text(verbatim: key.isEmpty ? title : "\(title) \(key)")
+                .font(.system(size: 13))
+                .foregroundStyle(Color(nsColor: kind == .plain ? Metrics.text : Metrics.filledText))
+                .lineLimit(1)
+                .fixedSize()
+                // The title keeps its room, so the button keeps its width.
+                .opacity(progress == nil ? 1 : 0)
+                .overlay {
+                    if progress != nil {
+                        ProgressView()
+                            .controlSize(.small)
+                            .environment(\.colorScheme, kind == .plain ? colorScheme : .dark)
+                    }
+                }
+                .padding(.vertical, 6)
+                .padding(.horizontal, 14)
+                .background(shape.fill(fill))
+                .overlay(shape.strokeBorder(kind == .plain ? Color(nsColor: Metrics.buttonBorder) : fill, lineWidth: 1))
+                .contentShape(shape)
+        }
+        .buttonStyle(ControlRoomCardPressStyle())
+        .focusable(false)
+        .disabled(!isEnabled || progress != nil)
+        .opacity(isEnabled || progress != nil ? 1 : ControlRoomAnswerLook.dimmed)
+        .accessibilityLabel(progress ?? title)
+    }
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var fill: Color {
+        switch kind {
+        case .plain: Color(nsColor: Metrics.buttonFill)
+        case .main: Color(nsColor: Metrics.blue)
+        case .destructive: Color(nsColor: Metrics.destructive)
+        }
+    }
+}
+
+/// The press of everything a card lets one click: dimmed while it is held down. Off, a button looks as it is drawn, where
+/// SwiftUI's plain style would dim it once more: a card's fields stay as they are while what it began is under way.
+struct ControlRoomCardPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.opacity(configuration.isPressed ? 0.7 : 1)
     }
 }
 
