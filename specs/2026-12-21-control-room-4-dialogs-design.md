@@ -1,8 +1,9 @@
 # Workdeck — Control Room, Part 4: New Chat, a Reached Limit, First Run
 
-**Status:** Built 2026-12-22, not merged. Approved by the user 2026-12-21. `TODO.md` item 22, part 4. Branch
-`feature/control-room` (the merge into `develop` is the user's call). Drawn on the private design canvas: artboards 0C
-(new chat), 0F (limit reached), 0E (first run), 0G (pane picker). The canvas's link stays out of the repository.
+**Status:** Built 2026-12-22, not merged. Approved by the user 2026-12-21. §4's "Branch" is replaced by
+`2026-12-22-control-room-past-chats-design.md` §5. `TODO.md` item 22, part 4. Branch `feature/control-room` (the merge
+into `develop` is the user's call). Drawn on the private design canvas: artboards 0C (new chat), 0F (limit reached), 0E
+(first run), 0G (pane picker). The canvas's link stays out of the repository.
 
 ## 1. Intent
 
@@ -67,7 +68,10 @@ empty pane and at the picker's bottom (that pane). Not on the rail.
   5-hour and weekly windows, the one that stops you first; blue, orange from 80 %, red at 100 %. "most left" marks the
   lowest. Picked at first: the project's Default Account, else the one with the most left. An account without data shows
   no bar. With Codex picked the row says "Codex uses its own sign-in".
-- **Branch:** "Current branch `<name>`" or "New worktree on branch [name]". The name is suggested from the first
+- **Branch:** *(replaced 2026-12-22 by `2026-12-22-control-room-past-chats-design.md` §5: the project folder or a
+  worktree, on a new branch or one from a list; "Worktree" below still holds, but a new branch starts from the one
+  picked, and a typed name that exists is refused)*
+  "Current branch `<name>`" or "New worktree on branch [name]". The name is suggested from the first
   message's first words (lowercase Latin letters, other scripts transliterated, dashes, at most 40 characters) until
   edited; `new-chat` without any. Picked at first: the current branch,
   or the worktree when another live chat works in the same checkout. A folder outside git has no Branch row. Under the
