@@ -2720,13 +2720,13 @@ enum ControlRoomHosting {
         return (window, host)
     }
 
-    /// Lets layout, `onAppear` and the controller's tasks run until `condition` holds, at most `timeout`; whether it
-    /// held.
+    /// Lets layout, `onAppear` and the controller's tasks run until `condition` holds, at most `timeout` of the test's own
+    /// time (`OwnTime`); whether it held.
     @discardableResult
     static func poll(timeout: Duration = .seconds(5), until condition: () -> Bool) async -> Bool {
-        let deadline = ContinuousClock.now + timeout
+        var time = OwnTime(timeout)
         while !condition() {
-            guard ContinuousClock.now < deadline else { return false }
+            guard time.isLeft() else { return false }
             try? await Task.sleep(for: .milliseconds(10))
             spin(0.01)
         }
@@ -2742,8 +2742,9 @@ enum ControlRoomHosting {
         }
     }
 
-    /// Lets AppKit lay out and draw; tasks that left the main actor come back only while `settle` waits.
-    private static func spin(_ seconds: TimeInterval) {
+    /// Lets AppKit lay out and draw; tasks that left the main actor come back only while `settle` waits. No other test runs
+    /// meanwhile.
+    static func spin(_ seconds: TimeInterval) {
         RunLoop.main.run(until: Date().addingTimeInterval(seconds))
     }
 

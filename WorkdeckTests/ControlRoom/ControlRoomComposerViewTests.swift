@@ -102,8 +102,9 @@ struct ControlRoomComposerViewTests {
 
     /// A click at `point` (the content's points, top-left origin) as AppKit gives it to an active app's window: the view
     /// under it becomes first responder when it accepts that, then the press, a pause in which the views update, and the
-    /// release.
-    static func realClick(at point: CGPoint, in window: NSWindow) async throws {
+    /// release. Synchronous: SwiftUI drops a click in one window while a button of another is held down, which one
+    /// pointer cannot do but two tests can, when the pause gives the main actor to a test that clicks.
+    static func realClick(at point: CGPoint, in window: NSWindow) throws {
         let content = try #require(window.contentView)
         let frame = try #require(content.superview)
         let local = CGPoint(x: point.x, y: content.isFlipped ? point.y : content.bounds.height - point.y)
@@ -118,7 +119,7 @@ struct ControlRoomComposerViewTests {
             ))
             window.sendEvent(event)
             if type == .leftMouseDown {
-                await ControlRoomHosting.poll(timeout: .milliseconds(150)) { false }
+                ControlRoomHosting.spin(0.15)
             }
         }
     }
@@ -498,7 +499,7 @@ struct ControlRoomComposerViewTests {
                 - ControlRoomComposerMetrics.innerVertical - (ControlRoomComposerMetrics.buttonSize.height - ControlRoomComposerText.lineHeight) / 2
             let pickerTop = composerTop - ControlRoomComposerPicker.height(of: picker)
             let first = CGPoint(x: size.width / 2, y: pickerTop + ControlRoomComposerMetrics.pickerPadding + ControlRoomComposerMetrics.pickerRowHeight / 2)
-            try await Self.realClick(at: first, in: window)
+            try Self.realClick(at: first, in: window)
             await ControlRoomGridViewsTests.expectSoon("a click on @all did not pick it") { room.composer.addresses(in: .everyone) == [.all] }
             #expect(field.string == "")
             #expect(window.firstResponder === field)

@@ -84,6 +84,15 @@ nonisolated struct NotchTargetIndex: Equatable, Sendable {
     var isVirtual: Bool
 }
 
+/// The time an alert and the recap stay up: now, and a wait until a moment, which ends early when its task is cancelled.
+/// Tests turn it by hand.
+struct NotchTime {
+    let now: @MainActor () -> ContinuousClock.Instant
+    let sleep: @MainActor (_ deadline: ContinuousClock.Instant) async -> Void
+
+    static let system = NotchTime(now: { .now }, sleep: { try? await Task.sleep(until: $0, clock: .continuous) })
+}
+
 /// Drives the notch on the display with a camera housing, or the virtual notch on the main display (spec virtual
 /// notch §3). All notch operations run one at a time
 /// in a single loop that re-reads the desired state after each step, so quick hovers, alerts and
@@ -113,6 +122,7 @@ final class NotchPresenter: LimitsPresenting {
     private let flashDuration: Duration
     private let alertDuration: Duration
     private let recapDuration: Duration
+    private let time: NotchTime
     private var isShowingRecap = false
     /// `expand(for:)` holds the notch open.
     private var isHolding = false
@@ -159,6 +169,7 @@ final class NotchPresenter: LimitsPresenting {
         flashDuration: Duration = NotchFlash.duration,
         alertDuration: Duration = .seconds(6),
         recapDuration: Duration = .seconds(60),
+        time: NotchTime = .system,
         rebuildDelay: Duration = .milliseconds(500),
         workspaceSettleDelay: Duration = .seconds(1),
         hoverEnterDelay: Duration = .milliseconds(250),
@@ -179,6 +190,7 @@ final class NotchPresenter: LimitsPresenting {
         self.flashDuration = flashDuration
         self.alertDuration = alertDuration
         self.recapDuration = recapDuration
+        self.time = time
         self.rebuildDelay = rebuildDelay
         self.workspaceSettleDelay = workspaceSettleDelay
         if observeScreenChanges {
@@ -332,8 +344,8 @@ final class NotchPresenter: LimitsPresenting {
                 restartAlertTime()
                 requestReconcile()
                 // Sleeps to the deadline; a joining alert moves it, and the loop sleeps again.
-                while let deadline = alertDeadline, ContinuousClock.now < deadline, screen() != nil, !Task.isCancelled {
-                    try? await Task.sleep(until: deadline, clock: .continuous)
+                while let deadline = alertDeadline, time.now() < deadline, screen() != nil, !Task.isCancelled {
+                    await time.sleep(deadline)
                 }
             }
             // `clearAlerts()` already cleaned up, and a newer alert may be on screen.
@@ -352,7 +364,7 @@ final class NotchPresenter: LimitsPresenting {
 
     /// Shows the alerts a full `alertDuration` from now, with the countdown from full.
     private func restartAlertTime() {
-        alertDeadline = .now + alertDuration
+        alertDeadline = time.now() + alertDuration
         model.countdown = NotchCountdown(start: Date(), duration: alertDuration)
     }
 
@@ -423,7 +435,7 @@ final class NotchPresenter: LimitsPresenting {
             requestReconcile()
             repeat {
                 model.countdown = NotchCountdown(start: Date(), duration: recapDuration)
-                try? await Task.sleep(for: recapDuration)
+                await time.sleep(time.now() + recapDuration)
             } while isHovering && !Task.isCancelled
             guard !Task.isCancelled else { return }
             model.countdown = nil

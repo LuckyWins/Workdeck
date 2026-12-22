@@ -164,11 +164,11 @@ struct ControlRoomQuickAnswerViewTests {
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             let row = try lastRow(lunchCapsules, field: field, in: window)
             // Submit is there from the start, off until a mark.
-            try await ControlRoomComposerViewTests.realClick(at: row.submit, in: window)
+            try ControlRoomComposerViewTests.realClick(at: row.submit, in: window)
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             #expect(terminal.calls.isEmpty)
 
-            try await ControlRoomComposerViewTests.realClick(at: row.capsules[1], in: window)
+            try ControlRoomComposerViewTests.realClick(at: row.capsules[1], in: window)
             await ControlRoomGridViewsTests.expectSoon("a click did not mark it") { room.quickAnswer(for: key).marks.chosen == [[2]] }
             // The keyboard stays in the field, and nothing was typed into the chat.
             #expect(window.firstResponder === field)
@@ -183,7 +183,7 @@ struct ControlRoomQuickAnswerViewTests {
                     return color.blueComponent > color.redComponent + 0.3
                 }
             }
-            try await ControlRoomComposerViewTests.realClick(at: row.submit, in: window)
+            try ControlRoomComposerViewTests.realClick(at: row.submit, in: window)
             await ControlRoomGridViewsTests.expectSoon("Submit did not send") { terminal.keyPresses == [["2"]] }
             #expect(window.firstResponder === field)
             await room.settle()
@@ -207,7 +207,7 @@ struct ControlRoomQuickAnswerViewTests {
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             // "Other" is the last option, numbered after the question's own.
             let row = try lastRow(lunchCapsules, field: field, in: window)
-            try await ControlRoomComposerViewTests.realClick(at: row.capsules[2], in: window)
+            try ControlRoomComposerViewTests.realClick(at: row.capsules[2], in: window)
             await ControlRoomGridViewsTests.expectSoon("Other did not mark") { room.quickAnswer(for: key).marks.chosen == [[3]] }
             // Its line shows under the options and takes the keyboard.
             await ControlRoomGridViewsTests.expectSoon("the line did not take the keyboard") {
@@ -237,7 +237,7 @@ struct ControlRoomQuickAnswerViewTests {
                 }
                 return submitBottom != nil
             }
-            try await ControlRoomComposerViewTests.realClick(at: CGPoint(x: x - 10, y: try #require(submitBottom) - 6), in: window)
+            try ControlRoomComposerViewTests.realClick(at: CGPoint(x: x - 10, y: try #require(submitBottom) - 6), in: window)
             await ControlRoomGridViewsTests.expectSoon("Submit did not send") { terminal.pastes == ["Pasta"] }
             #expect(terminal.keyPresses == [["3"]])
             await room.settle()
@@ -307,7 +307,7 @@ struct ControlRoomQuickAnswerViewTests {
             let link = ControlRoomHosting.size(of: ControlRoomTerminalLink {})
             let height = max(line.height, link.height)
             let point = CGPoint(x: Self.padding + line.width + 6 + link.width / 2, y: content.bounds.height - Self.padding - height / 2)
-            try await ControlRoomComposerViewTests.realClick(at: point, in: window)
+            try ControlRoomComposerViewTests.realClick(at: point, in: window)
             await ControlRoomGridViewsTests.expectSoon("the link did nothing") { opened.count == 1 }
         }
         // A message whose answer failed shows the line: taller by it than one whose answer did not fail.
@@ -353,7 +353,7 @@ struct ControlRoomQuickAnswerViewTests {
                 let capsule = ControlRoomHosting.size(of: ControlRoomOptionCapsule(option: PermissionCapsule.capsules(menu)[0].option, answered: false))
                 let height = max(submit.height, capsule.height)
                 let point = CGPoint(x: Self.width - Self.padding - submit.width / 2, y: content.bounds.height - Self.padding - height / 2)
-                try await ControlRoomComposerViewTests.realClick(at: point, in: window)
+                try ControlRoomComposerViewTests.realClick(at: point, in: window)
                 await ControlRoomHosting.poll(timeout: .milliseconds(300)) { submits.count > 0 }
                 #expect(submits.count == expected, "marked: \(state.permission != nil)")
             }

@@ -999,12 +999,13 @@ final class TestGates {
     }
 }
 
-/// Lets the main actor's tasks run until `condition` holds; `false` when it does not within 5 s.
+/// Lets the main actor's tasks run until `condition` holds; `false` when it does not within 5 s of the test's own time
+/// (`OwnTime`).
 @MainActor
 func yields(until condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + .seconds(5)
+    var time = OwnTime(.seconds(5))
     while !condition() {
-        guard ContinuousClock.now < deadline else { return false }
+        guard time.isLeft() else { return false }
         await Task.yield()
     }
     return true

@@ -75,6 +75,44 @@ final class FakeHaptics: HapticPerforming {
     }
 }
 
+/// The time alerts and the recap stay up, turned by hand: a busy main actor would let a real one run out before the
+/// notch had its turns.
+@MainActor
+final class HandTime {
+    private var now = ContinuousClock.now
+    private var sleepers: [UUID: (deadline: ContinuousClock.Instant, wake: CheckedContinuation<Void, Never>)] = [:]
+
+    var time: NotchTime { NotchTime(now: { self.now }, sleep: { await self.sleep(until: $0) }) }
+
+    /// Whether something waits for the moment `duration` from now.
+    func isAwaited(in duration: Duration) -> Bool {
+        sleepers.values.contains { $0.deadline == now + duration }
+    }
+
+    func advance(by duration: Duration) {
+        now += duration
+        for (id, sleeper) in sleepers where sleeper.deadline <= now {
+            sleepers[id] = nil
+            sleeper.wake.resume()
+        }
+    }
+
+    private func sleep(until deadline: ContinuousClock.Instant) async {
+        let id = UUID()
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { wake in
+                if deadline <= now || Task.isCancelled {
+                    wake.resume()
+                } else {
+                    sleepers[id] = (deadline, wake)
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.sleepers.removeValue(forKey: id)?.wake.resume() }
+        }
+    }
+}
+
 @MainActor
 final class ScreenReads {
     var count = 0
@@ -88,7 +126,7 @@ struct NotchPresenterTests {
     let screenReads = ScreenReads()
     let haptics = FakeHaptics()
 
-    private func makePresenter(screen: NSScreen? = NSScreen.screens.first, virtual: Bool = false, flashDuration: Duration = .milliseconds(60), alertDuration: Duration = .milliseconds(100), hoverEnterDelay: Duration = .milliseconds(40), hoverExitDelay: Duration = .milliseconds(80), recapDuration: Duration = .seconds(60), hapticsEnabled: @escaping @MainActor () -> Bool = { true }) -> (NotchPresenter, () -> Int) {
+    private func makePresenter(screen: NSScreen? = NSScreen.screens.first, virtual: Bool = false, flashDuration: Duration = .milliseconds(60), alertDuration: Duration = .milliseconds(100), hoverEnterDelay: Duration = .milliseconds(40), hoverExitDelay: Duration = .milliseconds(80), recapDuration: Duration = .seconds(60), time: NotchTime = .system, hapticsEnabled: @escaping @MainActor () -> Bool = { true }) -> (NotchPresenter, () -> Int) {
         var created = 0
         let presenter = NotchPresenter(
             makeSurface: { model in
@@ -105,6 +143,7 @@ struct NotchPresenterTests {
             flashDuration: flashDuration,
             alertDuration: alertDuration,
             recapDuration: recapDuration,
+            time: time,
             rebuildDelay: .zero,
             workspaceSettleDelay: .milliseconds(50),
             hoverEnterDelay: hoverEnterDelay,
@@ -470,22 +509,33 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func alertsThatAskForAttentionTapOncePerBatch() async {
-        let (presenter, _) = makePresenter(alertDuration: .milliseconds(300))
+        let hand = HandTime()
+        let (presenter, _) = makePresenter(alertDuration: .milliseconds(300), time: hand.time)
+        /// The alerts on screen, shown expanded, stay up their time and end.
+        func alertsEnd() async {
+            await waitFor { presenter.appliedTarget == .expanded && hand.isAwaited(in: .milliseconds(300)) }
+            hand.advance(by: .milliseconds(300))
+            await settle(presenter)
+        }
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
-        presenter.flash([.sessionNeedsYou(project: "vitastir")])
-        await waitFor { presenter.model.alerts == [.sessionNeedsYou(project: "vitastir")] }
-        // Joins the alert on screen: no second tap; hovering the open alert, and staying when it ends, add none.
+        // Two that arrive together tap once.
+        presenter.flash([.sessionNeedsYou(project: "vitastir"), .sessionFinished(project: "b", worked: 60)])
+        await waitFor { !haptics.performed.isEmpty }
+        #expect(presenter.model.alerts.count == 2)
+        // Joins the alerts on screen after their tap: no second one; hovering the open alert, and staying when it ends,
+        // add none.
         presenter.flash([.sessionFinished(project: "a", worked: 60)])
         surface.onHoverChange?(true)
-        await settle(presenter)
+        await waitFor { presenter.model.isHovering }
+        await alertsEnd()
         #expect(haptics.performed == [.alert])
         surface.onHoverChange?(false)
         await settle(presenter)
         presenter.flash([.threshold(window(.fiveHour, 96), threshold: 95)])
-        await settle(presenter)
+        await alertsEnd()
         presenter.flash([.sessionFinished(project: "a", worked: 60)])
-        await settle(presenter)
+        await alertsEnd()
         #expect(haptics.performed == [.alert, .alert, .alert])
     }
 
@@ -502,7 +552,8 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func alertsBehindTheRecapTapWhenTheyComeUp() async {
-        let (presenter, _) = makePresenter()
+        let hand = HandTime()
+        let (presenter, _) = makePresenter(time: hand.time)
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.showRecap(WeeklyRecapSummary(weekStart: fixedNow), for: .milliseconds(300))
@@ -511,6 +562,8 @@ struct NotchPresenterTests {
         // Nothing taps while the recap is up; the recap's expansion carries the alert on: it may come up without a new
         // expand.
         var tappedDuringRecap = false
+        await waitFor { hand.isAwaited(in: .milliseconds(300)) }
+        hand.advance(by: .milliseconds(300))
         await waitFor {
             if presenter.isRecapExpanded, !haptics.performed.isEmpty {
                 tappedDuringRecap = true
@@ -518,19 +571,25 @@ struct NotchPresenterTests {
             return presenter.model.alerts == [.sessionFinished(project: "a", worked: 60)]
         }
         #expect(!tappedDuringRecap)
+        await waitFor { !haptics.performed.isEmpty && hand.isAwaited(in: .milliseconds(100)) }
+        hand.advance(by: .milliseconds(100))
         await settle(presenter)
         #expect(haptics.performed == [.alert])
     }
 
     @Test(.timeLimit(.minutes(1)))
     func aNeedsYouJoiningAResetTaps() async {
-        let (presenter, _) = makePresenter(alertDuration: .milliseconds(300))
+        let hand = HandTime()
+        let (presenter, _) = makePresenter(alertDuration: .milliseconds(300), time: hand.time)
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.flash([.reset([.fiveHour])])
-        try? await Task.sleep(for: .milliseconds(100))
+        await waitFor { presenter.appliedTarget == .expanded }
+        #expect(haptics.performed.isEmpty)
         presenter.flash([.sessionNeedsYou(project: "vitastir")])
         presenter.flash([.sessionFinished(project: "a", worked: 60)])
+        await waitFor { !haptics.performed.isEmpty && hand.isAwaited(in: .milliseconds(300)) }
+        hand.advance(by: .milliseconds(300))
         await settle(presenter)
         #expect(haptics.performed == [.alert])
     }
@@ -924,14 +983,15 @@ struct NotchPresenterTests {
         #expect(opened == ["vitastir"])
     }
 
-    /// Polls until `condition` holds, for at most `limit` (generous: the full suite keeps the main actor busy for
-    /// seconds at a time, so these tests wait for what happens and check the order of events, never a short deadline
+    /// Polls until `condition` holds, for at most `limit` of the test's own time (`OwnTime`; generous: the full suite
+    /// keeps the main actor busy for seconds at a time, so these tests wait for what happens and check the order of
+    /// events, never a short deadline
     /// or a fixed sleep that a presenter that is right but late would fail). A condition that never holds records an
     /// issue naming it and returns.
     private func waitFor(_ what: String = #fileID, line: Int = #line, limit: Duration = .seconds(10), _ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + limit
+        var time = OwnTime(limit)
         while !condition() {
-            if ContinuousClock.now >= deadline {
+            if !time.isLeft() {
                 Issue.record("Timed out after \(limit) waiting for the condition at \(what):\(line)")
                 return
             }
@@ -990,13 +1050,16 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func aRecapForAShorterTimeCountsThatDown() async throws {
-        let (presenter, _) = makePresenter()
+        let hand = HandTime()
+        let (presenter, _) = makePresenter(time: hand.time)
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.showRecap(WeeklyRecapSummary(weekStart: fixedNow), for: .seconds(2))
         await waitFor { presenter.appliedTarget == .expanded }
         let countdown = try #require(presenter.model.countdown)
         #expect(abs(countdown.end.timeIntervalSince(countdown.start) - 2) < 0.001)
+        await waitFor { hand.isAwaited(in: .seconds(2)) }
+        hand.advance(by: .seconds(2))
         await waitFor { presenter.appliedTarget == .compact }
         #expect(presenter.model.recap != nil)
     }
@@ -1047,24 +1110,26 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func aJoiningAlertRestartsTheCountdown() async throws {
-        let (presenter, _) = makePresenter(alertDuration: .milliseconds(400))
+        let hand = HandTime()
+        let (presenter, _) = makePresenter(alertDuration: .milliseconds(400), time: hand.time)
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.flash([.sessionFinished(project: "a", worked: 60)])
-        await waitFor { !presenter.model.alerts.isEmpty }
+        await waitFor { hand.isAwaited(in: .milliseconds(400)) }
         let first = try #require(presenter.model.countdown)
-        try? await Task.sleep(for: .milliseconds(200))
+        hand.advance(by: .milliseconds(200))
         presenter.flash([.sessionFinished(project: "b", worked: 60)])
         await waitFor { presenter.model.alerts.count == 2 }
-        let joined = Date()
         let second = try #require(presenter.model.countdown)
-        #expect(second.start.timeIntervalSince(first.start) > 0.15)
+        #expect(second.start > first.start)
+        #expect(abs(second.end.timeIntervalSince(second.start) - 0.4) < 0.001)
+        // Up a full alert time from the join, 0.4 s: the first alert's time ends 0.2 s in and closes nothing.
+        hand.advance(by: .milliseconds(200))
+        await waitFor { hand.isAwaited(in: .milliseconds(200)) }
+        #expect(presenter.model.alerts.count == 2)
+        // Not the first alert's time plus another one, which would close 0.6 s after the join.
+        hand.advance(by: .milliseconds(200))
         await waitFor { presenter.model.alerts.isEmpty }
-        // Up a full alert time from the join, not the first alert's time plus another one.
-        let shown = Date().timeIntervalSince(joined)
-        #expect(shown >= 0.35)
-        // The old rule (the current interval, then one more) would close about 0.6 s after this join.
-        #expect(shown < 0.55)
     }
 
     @Test(.timeLimit(.minutes(1)))
@@ -1082,18 +1147,23 @@ struct NotchPresenterTests {
 
     @Test(.timeLimit(.minutes(1)))
     func aHoveredRecapRestartsItsCountdown() async throws {
-        let (presenter, _) = makePresenter(recapDuration: .milliseconds(200))
+        let hand = HandTime()
+        let (presenter, _) = makePresenter(recapDuration: .milliseconds(200), time: hand.time)
         presenter.show(state(.notch(.normal)))
         await settle(presenter)
         presenter.showRecap(recap())
-        await waitFor { presenter.model.countdown != nil }
+        await waitFor { hand.isAwaited(in: .milliseconds(200)) && presenter.appliedTarget == .expanded }
         let first = try #require(presenter.model.countdown)
         surface.onHoverChange?(true)
+        await waitFor { presenter.model.isHovering }
         // Still hovered when the minute ends: another full one starts.
+        hand.advance(by: .milliseconds(200))
         await waitFor { (presenter.model.countdown?.start ?? first.start) > first.start }
         let second = try #require(presenter.model.countdown)
         #expect(abs(second.end.timeIntervalSince(second.start) - 0.2) < 0.001)
         surface.onHoverChange?(false)
+        await waitFor { !presenter.model.isHovering && hand.isAwaited(in: .milliseconds(200)) }
+        hand.advance(by: .milliseconds(200))
         await waitFor { presenter.model.countdown == nil }
     }
 
