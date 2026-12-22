@@ -34,22 +34,23 @@ struct ControlRoomNewChatCardTests {
     @Test func theCardShowsTheArtboardsFieldsInOrder() async throws {
         try await showWindow { window, _, grid in
             let model = try await open(grid, in: window)
-            model.branch = .worktree
-            await Views.expectSoon("no branch row") { Self.stop("New worktree on branch", in: window) != nil }
+            model.place = .worktree
+            await Views.expectSoon("no branch row") { Self.branchField(in: window) != nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
             let lines = try Self.lines(inTheCardOf: window)
             // Top to bottom, as the artboard has them; the Mac's row, the branch's sentence and the footer as the spec.
             var last: CGFloat = -1
             for text in [
                 "New chat", "PROJECT", "Find a project", "Workdeck", "api-server", "landing", "Choose a folder", "MAC", "AGENT",
-                "Claude Code", "2.1.35", "BRANCH", "Current branch", "New worktree on branch",
-                "Starts from main's last commit; uncommitted changes stay here.", "FIRST MESSAGE", "What should it do? (optional)",
+                "Claude Code", "2.1.35", "WORKS IN", "Project folder", "on main, the files as they are", "BRANCH", "new-chat",
+                "Starts from main's last commit. Uncommitted changes stay in the project folder.", "FIRST MESSAGE", "What should it do? (optional)",
                 "Opens in pane 3.",
             ] {
                 let line = try #require(lines.first { $0.shows(text) && $0.frame.minY > last - 2 }, "no \(text) after \(last): \(lines.map(\.text))")
                 last = line.frame.minY
             }
             // Side by side: the agents, then the accounts with their limits, as wide as the artboard's 1 : 2.
-            for text in ["ACCOUNT", "main", "work", "dev", "62% · resets 1 h 20", "12% · most left", "91% · resets 25 min", "Codex", "0.98.0"] {
+            for text in ["Worktree", "on another branch, with files of its own", "ACCOUNT", "main", "work", "dev", "62% · resets 1 h 20", "12% · most left", "91% · resets 25 min", "Codex", "0.98.0"] {
                 #expect(lines.contains { $0.shows(text) }, "no \(text): \(lines.map(\.text))")
             }
             for text in ["Cancel", "Start chat"] {
@@ -85,33 +86,119 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
-    @Test func aFolderOutsideGitHasNoBranchRow() async throws {
+    @Test func aFolderOutsideGitHasNoChoiceOfPlace() async throws {
         chat.git.states = [:]
         try await showWindow(inGit: false) { window, _, grid in
             let model = try await open(grid, in: window)
             await model.settle()
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
-            #expect(Self.stop("Current branch", in: window) == nil)
-            #expect(try !Self.lines(inTheCardOf: window).contains { $0.shows("BRANCH") })
+            #expect(Self.stop("Project folder", in: window) == nil && Self.stop("Use a worktree", in: window) == nil)
+            #expect(try !Self.lines(inTheCardOf: window).contains { $0.shows("WORKS IN") || $0.shows("BRANCH") })
         }
     }
 
-    /// ↑↓ through the projects: the row stays while git is asked, so the card does not jump, and nothing starts.
-    @Test func theBranchRowStaysWhileGitIsAsked() async throws {
+    /// The chat works on the folder's branch: there is none to choose.
+    @Test func theFolderHasNoBranchRow() async throws {
+        chat.names = [chat.root.appending(path: "Workdeck").path: "Docs pass for the CLI"]
+        try await showWindow { window, _, grid in
+            try await open(grid, in: window)
+            let (folder, worktree) = (try #require(Self.stop("Project folder, on main, the files as they are", in: window)),
+                                      try #require(Self.stop("Worktree, on another branch, with files of its own", in: window)))
+            #expect(folder.accessibilityValue() as? Int == 1 && worktree.accessibilityValue() as? Int == 0)
+            #expect(folder.accessibilityRole() == .radioButton && folder.frameInContent.size == worktree.frameInContent.size)
+            #expect(Self.branchField(in: window) == nil)
+            let lines = try Self.lines(inTheCardOf: window)
+            #expect(!lines.contains { $0.text == "BRANCH" }, "\(lines.map(\.text))")
+            // The warning is under the two, its link after it on the same line.
+            let warning = try #require(lines.first { $0.shows("Docs pass for the CLI works in this folder too: both would change the same files.") })
+            let link = try #require(Self.stop("Use a worktree", in: window)).frameInContent
+            #expect(warning.frame.minY > folder.frameInContent.maxY && abs(link.midY - warning.frame.midY) < 3 && link.minX > folder.frameInContent.maxX)
+        }
+    }
+
+    /// The link picks the other card and goes with its warning. A click leaves the keyboard in the search; pressed by its
+    /// key, it passes it on to the branch's name.
+    @Test func useAWorktreePicksIt() async throws {
+        for byKey in [false, true] {
+            try await showWindow { window, _, grid in
+                let model = try await open(grid, in: window)
+                let link = try #require(Self.stop("Use a worktree", in: window))
+                if byKey {
+                    window.makeFirstResponder(link)
+                    Self.type(" ", in: window)
+                } else {
+                    Views.click(at: link.frameInContent.center, in: window)
+                }
+                await Views.expectSoon("the link picked nothing") { model.place == .worktree }
+                await Views.expectSoon { Self.stop("Use a worktree", in: window) == nil && Self.branchField(in: window) != nil }
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                #expect(Self.stop("Worktree", in: window)?.accessibilityValue() as? Int == 1)
+                let field = byKey ? Self.branchField(in: window) : Self.search(in: window)
+                #expect(field?.currentEditor() != nil && field?.currentEditor() === window.firstResponder, "\(String(describing: window.firstResponder))")
+                #expect(try !Self.lines(inTheCardOf: window).contains { $0.shows("works in this folder too") })
+            }
+        }
+    }
+
+    /// A new branch: its name, where it starts, and what that means. One that exists has neither, and the keyboard its
+    /// name had goes to the search.
+    @Test func aWorktreeShowsItsBranch() async throws {
+        chat.git.branchList = [GitBranch(name: "main"), GitBranch(name: "review-screen")]
+        try await showWindow { window, _, grid in
+            let model = try await open(grid, in: window)
+            model.place = .worktree
+            model.baseBranch = "review-screen"
+            await model.settle()
+            await Views.expectSoon { Self.branchField(in: window) != nil }
+            let field = try #require(Self.branchField(in: window))
+            window.makeFirstResponder(field)
+            field.currentEditor()?.selectAll(nil)
+            for key in "fix/x" { Self.type(key, in: window) }
+            await Views.expectSoon { model.branchName == "fix/x" }
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            var lines = try Self.lines(inTheCardOf: window)
+            let from = try #require(lines.first { $0.shows("from") && abs($0.frame.midY - field.frameInContent.midY) < 6 }, "\(lines.map(\.text))")
+            #expect(from.frame.minX > field.frameInContent.maxX)
+            #expect(lines.contains { $0.shows("Starts from review-screen's last commit.") } && !lines.contains { $0.shows("Uncommitted") })
+
+            // A name that is taken: said in orange, and nothing starts.
+            model.branchName = "review-screen"
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            lines = try Self.lines(inTheCardOf: window)
+            #expect(lines.contains { $0.shows("review-screen exists already. Pick it in the list to work on it.") }, "\(lines.map(\.text))")
+            Self.return(in: window)
+            #expect(!model.isStarting && chat.starter.requests.isEmpty)
+
+            // The chat did not start, its worktree stays.
+            model.branchName = "fix/x"
+            chat.starter.results = [.failure(.notStarted(worktree: chat.root.appending(path: "made")))]
+            chat.starter.gate = { [chat] in chat.git.branchList?.append(GitBranch(name: "fix/x", worktree: chat.root.appending(path: "made"))) }
+            Self.return(in: window)
+            await Views.expectSoon { model.error != nil && Self.branchField(in: window) == nil }
+            await Views.expectSoon("the search did not get the keyboard") { Self.searchHasKeyboard(in: window) }
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            lines = try Self.lines(inPiecesOfTheCardOf: window)
+            #expect(lines.contains { $0.shows("This branch already has a worktree: the chat opens there.") }, "\(lines.map(\.text))")
+            #expect(lines.contains { $0.shows("fix/x") } && !lines.contains { $0.shows("Starts from") })
+        }
+    }
+
+    /// ↑↓ through the projects: the rows stay while git is asked, so the card does not jump, and nothing starts.
+    @Test func thePlaceStaysWhileGitIsAsked() async throws {
         try await showWindow { window, _, grid in
             let model = try await open(grid, in: window)
             let frame = Views.shownCardFrame(in: window)
-            #expect(Self.stop("New worktree on branch", in: window)?.accessibilityValue() as? Int == 1)
             let gate = TestGate()
             chat.git.stateGate = { _ in await gate.wait() }
             Self.arrow(.down, in: window)
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
-            #expect(!model.isCheckoutKnown && Self.stop("Current branch, main", in: window) != nil && Views.shownCardFrame(in: window) == frame)
+            #expect(!model.isCheckoutKnown && Self.stop("Project folder, on main", in: window) != nil)
+            #expect(Self.stop("Use a worktree", in: window) != nil && Views.shownCardFrame(in: window) == frame)
             Self.commandReturn(in: window)
             #expect(!model.isStarting && chat.starter.requests.isEmpty)
             chat.git.states[chat.live[1].path] = nil
             gate.open()
-            await Views.expectSoon("the row stayed outside git") { Self.stop("Current branch", in: window) == nil }
+            await Views.expectSoon("the choice stayed outside git") { Self.stop("Project folder", in: window) == nil }
         }
     }
 
@@ -229,8 +316,9 @@ struct ControlRoomNewChatCardTests {
 
     /// Off a branch the checkout is named as git names it.
     @Test func aDetachedCheckoutHasNoBranchName() {
-        #expect(ControlRoomText.newChatCurrentBranch("feature/cli") == "feature/cli")
-        #expect(ControlRoomText.newChatCurrentBranch(nil) == "detached HEAD")
+        #expect(String(ControlRoomText.newChatFolderNote(on: "feature/cli").characters) == "on feature/cli, the files as they are")
+        #expect(String(ControlRoomText.newChatFolderNote(on: nil).characters) == "on a detached HEAD, the files as they are")
+        #expect(ControlRoomText.newChatBase("feature/cli") == "feature/cli" && ControlRoomText.newChatBase(nil) == "detached HEAD")
     }
 
     @Test func codexHasNoAccountsToChoose() async throws {
@@ -381,6 +469,9 @@ struct ControlRoomNewChatCardTests {
             let name = "build-the-review-screen-for-the-settings"
             try #require(name.count == GitCheckout.maxSuggestion)
             model.message = "Build the review screen for the settings, in the same style"
+            model.place = .worktree
+            // From a branch with a name as long.
+            model.baseBranch = "feature/" + name
             await model.settle()
             await Views.expectSoon { Self.branchField(in: window)?.stringValue == name }
             let field = try #require(Self.branchField(in: window))
@@ -416,6 +507,8 @@ struct ControlRoomNewChatCardTests {
     @Test func aCompositionSurvivesTheCardsRedraws() async throws {
         try await showWindow(realPanes: true) { window, controller, grid in
             let model = try await open(grid, in: window)
+            model.place = .worktree
+            await Views.expectSoon { Self.branchField(in: window) != nil }
             /// An agent's event, and the card drawn again with it.
             @MainActor func agentWorks() async throws {
                 let asked = panes.asked
@@ -523,25 +616,35 @@ struct ControlRoomNewChatCardTests {
     @Test func tabReachesEveryChoiceAndSpacePicksIt() async throws {
         try await showWindow { window, _, grid in
             let model = try await open(grid, in: window)
-            model.branch = .current
-            await Views.expectSoon { Self.stop("Current branch", in: window) != nil }
-            let order = ["Choose a folder", "Claude Code", "Codex", "main", "work", "dev", "Current branch", "New worktree on branch"]
-            for name in order {
-                Self.tab(in: window)
-                let place = String(describing: window.firstResponder)
-                let stop = try #require(window.firstResponder as? ControlRoomCardStop.Stop, "Tab went to \(place) instead of \(name)")
-                #expect(stop.accessibilityLabel()?.hasPrefix(name) == true, "\(stop.accessibilityLabel() ?? "") instead of \(name)")
+            @MainActor func tab(through order: [String]) throws {
+                for name in order {
+                    Self.tab(in: window)
+                    let place = String(describing: window.firstResponder)
+                    let stop = try #require(window.firstResponder as? ControlRoomCardStop.Stop, "Tab went to \(place) instead of \(name)")
+                    #expect(stop.accessibilityLabel()?.hasPrefix(name) == true, "\(stop.accessibilityLabel() ?? "") instead of \(name)")
+                }
             }
-            Self.tab(in: window)
-            #expect(Self.branchField(in: window)?.currentEditor() === window.firstResponder)
+            try tab(through: ["Choose a folder", "Claude Code", "Codex", "main", "work", "dev", "Project folder", "Worktree", "Use a worktree"])
             Self.tab(in: window)
             let message = try #require(Self.message(in: window))
             #expect(window.firstResponder === message)
+            // A worktree has its branch's name there.
+            model.place = .worktree
+            await Views.expectSoon { Self.branchField(in: window) != nil }
+            window.makeFirstResponder(Self.stop("Project folder", in: window))
+            try tab(through: ["Worktree"])
+            Self.tab(in: window)
+            let field = try #require(Self.branchField(in: window)?.currentEditor())
+            #expect(window.firstResponder === field)
+            Self.tab(in: window)
+            #expect(window.firstResponder === message)
+            model.place = .folder
+            await Views.expectSoon { Self.branchField(in: window) == nil }
             Self.tab(in: window)
             #expect(Self.searchHasKeyboard(in: window), "Tab did not go round")
 
             for (name, picked) in [("Codex", { model.agent == .codex }), ("Claude Code", { model.agent == .claudeCode }),
-                                   ("dev", { model.account == "dev" }), ("New worktree", { model.branch == .worktree })] as [(String, () -> Bool)] {
+                                   ("dev", { model.account == "dev" }), ("Worktree", { model.place == .worktree })] as [(String, () -> Bool)] {
                 await Views.expectSoon { Self.stop(name, in: window) != nil }
                 let stop = try #require(Self.stop(name, in: window))
                 window.makeFirstResponder(stop)
@@ -551,7 +654,6 @@ struct ControlRoomNewChatCardTests {
                 #expect(window.firstResponder === stop)
             }
             #expect(Self.stop("main", in: window)?.accessibilityValue() as? Int == 0)
-            #expect(Self.stop("Current branch", in: window)?.accessibilityRole() == .radioButton)
             #expect(grid.dialogs.open != nil && chat.starter.requests.isEmpty)
         }
     }
@@ -571,19 +673,17 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
-    /// A branch that is typed is for the worktree, which it picks; Return in the message is a line break, ⌘↩ the start.
+    /// Return in the message is a line break, ⌘↩ the start.
     @Test func whatIsTypedIsWhatStarts() async throws {
         try await showWindow { window, _, grid in
             let model = try await open(grid, in: window)
+            model.place = .worktree
             await Views.expectSoon { Self.branchField(in: window) != nil }
-            model.branch = .current
             let field = try #require(Self.branchField(in: window))
             window.makeFirstResponder(field)
-            #expect(model.branch == .current, "the keyboard alone picked the worktree")
             field.currentEditor()?.selectAll(nil)
             for key in "fix/x" { Self.type(key, in: window) }
             await Views.expectSoon { model.branchName == "fix/x" }
-            #expect(model.branch == .worktree)
             let message = try #require(Self.message(in: window))
             window.makeFirstResponder(message)
             for key in "Go -- \"on\"" { Self.type(key, in: window) }
@@ -595,7 +695,7 @@ struct ControlRoomNewChatCardTests {
             Self.commandReturn(in: window)
             await Views.expectSoon { !chat.starter.requests.isEmpty }
             #expect(chat.starter.requests.map(\.message) == ["Go -- \"on\"\nb"])
-            #expect(chat.starter.requests.map(\.worktreeBranch) == ["fix/x"])
+            #expect(chat.starter.requests.map(\.worktree) == [.new(branch: "fix/x", from: nil)])
         }
     }
 
@@ -798,10 +898,12 @@ struct ControlRoomNewChatCardTests {
             chat.starter.results = [.failure(.notStarted(worktree: nil))]
             try await showWindow { window, _, grid in
                 let model = try await open(grid, in: window)
+                model.place = .worktree
+                await Views.expectSoon { Self.branchField(in: window) != nil }
                 let field = try #require(isSearch ? Self.search(in: window) : Self.branchField(in: window))
                 window.makeFirstResponder(field)
                 // The middle of the box's top line.
-                let box = field.frameInContent.insetBy(dx: isSearch ? -10 : -8, dy: isSearch ? -7 : -4)
+                let box = field.frameInContent.insetBy(dx: -10, dy: -7)
                 @MainActor func isBlue() throws -> Bool {
                     let color = try Pixels(window, dark: true).color(at: CGPoint(x: box.midX, y: box.minY + 0.25))
                     return color.blue > color.red + 100
@@ -845,7 +947,8 @@ struct ControlRoomNewChatCardTests {
             Self.return(in: window)
             await Views.expectSoon { model.error == error }
             await Views.expectSoon { Self.searchHasKeyboard(in: window) }
-            let shown = try Self.lines(inTheCardOf: window).map(\.text).joined()
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            let shown = try Self.lines(inPiecesOfTheCardOf: window).map(\.text).joined()
             #expect(shown.contains("worktrees/review"), "\(shown)")
             let editor = try await select()
             Self.type("x", in: window)
@@ -945,7 +1048,7 @@ struct ControlRoomNewChatCardTests {
     @Test func aNarrowWindowFitsTheCard() async throws {
         try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 600)) { window, _, grid in
             try await open(grid, in: window)
-            await Views.expectSoon { Self.stop("Current branch", in: window) != nil }
+            await Views.expectSoon { Self.stop("Project folder", in: window) != nil }
             let frame = try #require(Views.shownCardFrame(in: window))
             let area = try #require(Views.detailFrame(in: window))
             #expect(frame.minX >= area.minX + 19 && frame.maxX <= area.maxX - 19 && frame.maxY <= area.maxY - 19, "\(frame) in \(area)")
@@ -972,6 +1075,8 @@ struct ControlRoomNewChatCardTests {
             for (name, size) in [("full", CGSize(width: 1400, height: 900)), ("small", CGSize(width: 940, height: 600))] {
                 chat.starter.results = []
                 chat.codex = .offered
+                chat.names = [chat.root.appending(path: "Workdeck").path: "Docs pass for the CLI"]
+                chat.git.branchList = [GitBranch(name: "main"), GitBranch(name: "review")]
                 try await showWindow(size, dark: dark) { window, _, grid in
                     @MainActor func write(_ state: String) async throws {
                         await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
@@ -983,9 +1088,15 @@ struct ControlRoomNewChatCardTests {
                     await model.settle()
                     try await write("opened")
                     model.message = "Build the review screen for /settings, same style as the settings rows."
-                    model.branch = .worktree
+                    model.place = .worktree
                     await model.settle()
                     try await write("worktree")
+                    model.branchName = "review"
+                    try await write("worktree-taken")
+                    model.branchPick = .existing("review")
+                    try await write("worktree-existing")
+                    model.branchPick = .new
+                    model.branchName = "review-screen"
                     chat.starter.results = [.failure(.noWorktree(GitError(message: "fatal: '.claude/worktrees/review' already exists")))]
                     let gate = TestGate()
                     chat.starter.gate = { await gate.wait() }
@@ -1207,6 +1318,16 @@ struct ControlRoomNewChatCardTests {
 
     static func lines(inTheCardOf window: NSWindow) throws -> [Line] {
         try lines(in: window, area: try #require(Views.shownCardFrame(in: window)))
+    }
+
+    /// The lines of the card whole and in pieces, some more than once: the recognizer passes over a line in one cut of a
+    /// card with an error and reads it in another.
+    static func lines(inPiecesOfTheCardOf window: NSWindow) throws -> [Line] {
+        let card = try #require(Views.shownCardFrame(in: window))
+        let left = card.divided(atDistance: card.width / 2, from: .minXEdge).slice
+        let areas = [card, card.divided(atDistance: card.height / 3, from: .maxYEdge).slice,
+                     left, left.divided(atDistance: card.height / 2, from: .maxYEdge).slice]
+        return try areas.flatMap { try lines(in: window, area: $0) }
     }
 
     /// The lines of text drawn in `area` of the window, top to bottom.

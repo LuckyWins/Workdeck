@@ -32,30 +32,14 @@ struct GitCheckoutTests {
         #expect(await repository.checkouts.state(of: repository.root) == GitState(root: repository.root, branch: "main"))
     }
 
-    @Test func branchExistsKnowsLocalBranchesOnly() async throws {
-        let repository = try TestRepository()
-        defer { repository.remove() }
-        try repository.git("branch", "feature/a")
-        try repository.git("tag", "v1")
-        try repository.git("update-ref", "refs/remotes/origin/far", "HEAD")
-        for name in ["main", "feature/a"] {
-            #expect(await repository.checkouts.branchExists(name, in: repository.root) == true)
-        }
-        for name in ["feature", "v1", "far", "origin/far", "Main", "", "-x", "ma*"] {
-            #expect(await repository.checkouts.branchExists(name, in: repository.root) == false, "\(name)")
-        }
-    }
-
     /// A branch git could not list is neither free nor missing: the card would promise a new one and get an old one.
     @Test func branchesGitCannotListAreUnknown() async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
-        #expect(await repository.checkouts.branchExists("main", in: repository.sandbox) == nil)
         #expect(await repository.checkouts.freeBranch(for: "review", in: repository.sandbox) == nil)
         #expect(await repository.checkouts.branches(in: repository.sandbox) == nil)
 
         try repository.write("no refs\n", to: ".git/packed-refs")
-        #expect(await repository.checkouts.branchExists("main", in: repository.root) == nil)
         #expect(await repository.checkouts.freeBranch(for: "review", in: repository.root) == nil)
         #expect(await repository.checkouts.branches(in: repository.root) == nil)
         let result = await repository.checkouts.addWorktree(.new(branch: "review", from: nil), in: repository.root)
@@ -67,7 +51,7 @@ struct GitCheckoutTests {
     @Test func branchesComeNewestFirstWithTheirWorktrees() async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
-        // Out of the names' order; a tag has a branch's name.
+        // Out of the names' order; a tag has a branch's name, and a remote has a branch of its own.
         let linked = repository.sandbox.appending(path: "linked")
         try repository.git("worktree", "add", "--quiet", "-b", "feature/b", linked.path)
         try repository.commit("theirs", to: "file.txt", in: linked, at: 1_800_000_300)
@@ -75,6 +59,7 @@ struct GitCheckoutTests {
         let old = try repository.git("commit-tree", "HEAD^{tree}", "-m", "old", at: 1_800_000_100)
         try repository.git("branch", "--", "a", old)
         try repository.git("tag", "a")
+        try repository.git("update-ref", "refs/remotes/origin/far", "HEAD")
 
         let expected = [
             GitBranch(name: "feature/b", committedAt: Date(timeIntervalSince1970: 1_800_000_300), worktree: linked, isWorktreeMissing: false),
@@ -132,7 +117,6 @@ struct GitCheckoutTests {
             return isInstalled.value
         })
         #expect(await checkouts.state(of: repository.root) == nil)
-        #expect(await checkouts.branchExists("main", in: repository.root) == nil)
         #expect(await checkouts.freeBranch(for: "review", in: repository.root) == nil)
         #expect(await checkouts.branches(in: repository.root) == nil)
         let refused = await checkouts.addWorktree(.new(branch: "review", from: nil), in: repository.root)
@@ -142,7 +126,7 @@ struct GitCheckoutTests {
         isInstalled.value = true
         asked.value = 0
         #expect(await checkouts.state(of: repository.root)?.branch == "main")
-        #expect(await checkouts.branchExists("main", in: repository.root) == true)
+        #expect(await checkouts.branches(in: repository.root)?.map(\.name) == ["main"])
         #expect(asked.value == 1)
     }
 
@@ -239,15 +223,29 @@ struct GitCheckoutTests {
         try repository.write("a chat's work", to: ".claude/worktrees/review/file.txt")
         let (branches, worktrees) = try (repository.branches(), repository.worktrees())
 
-        for folder in [repository.root, made] {
-            #expect(try await checkouts.addWorktree(.existing(branch: "review"), in: folder).get() == made)
-        }
+        #expect(try await checkouts.addWorktree(.existing(branch: "review"), in: repository.root).get() == made)
         // The main checkout has its branch as a worktree has.
         #expect(try await checkouts.addWorktree(.existing(branch: "main"), in: made).get() == repository.root)
 
         #expect(try repository.branches() == branches && repository.worktrees() == worktrees)
         #expect(try repository.contents(".claude/worktrees") == ["review"])
         #expect(try repository.read(".claude/worktrees/review/file.txt") == "a chat's work")
+    }
+
+    /// Switched to in the project folder since the card listed it, a linked worktree and a folder of one too: a chat that
+    /// asked for files of its own would change the folder's.
+    @Test func theProjectFoldersOwnBranchIsRefused() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let linked = repository.sandbox.appending(path: "linked")
+        try repository.git("worktree", "add", "--quiet", "-b", "review", linked.path)
+        let (branches, worktrees) = try (repository.branches(), repository.worktrees())
+        for (folder, branch) in [(repository.root, "main"), (try repository.makeFolder("Sources"), "main"), (linked, "review")] {
+            let result = await repository.checkouts.addWorktree(.existing(branch: branch), in: folder)
+            #expect(result.failure?.message == "The branch '\(branch)' is open in the project folder.")
+        }
+        #expect(try repository.branches() == branches && repository.worktrees() == worktrees)
+        #expect(!repository.exists(".claude"))
     }
 
     /// Removed since the card listed it. A pattern or a way to name another branch is none either.
@@ -420,13 +418,12 @@ struct GitCheckoutTests {
         let result = await repository.checkouts.addWorktree(.new(branch: "new", from: nil), in: linked)
 
         #expect(result.failure?.message == "This repository has no main checkout, so Workdeck has no place for a worktree. "
-            + "Start the chat in the current branch.")
+            + "Pick Project folder to start the chat there.")
         #expect(!FileManager.default.fileExists(atPath: linked.appending(path: ".claude").path))
         #expect(try Data(contentsOf: exclude) == excluded)
         #expect(try repository.git("--git-dir=" + gitFolder.path, "branch", "--list") == branches)
 
-        // Its own branch opens where it is. git names the git folder for the main one, where no chat can work.
-        #expect(try await repository.checkouts.addWorktree(.existing(branch: "linked"), in: linked).get() == linked)
+        // git names the git folder for the main branch, where no chat can work.
         let main = await repository.checkouts.branches(in: linked)?.first { $0.name == "main" }
         #expect(main != nil && main?.worktree == nil && main?.isWorktreeMissing == false)
     }
@@ -600,12 +597,12 @@ struct GitCheckoutTests {
         let new = await repository.checkouts.addWorktree(.new(branch: "new", from: nil), in: repository.root)
         #expect(new.failure?.message == "the hook says no\nWorkdeck left the branch 'new' in place.")
         #expect(try repository.git("config", "branch.new.description") == "mine")
-        #expect(await repository.checkouts.branchExists("new", in: repository.root) == true)
+        #expect(await repository.checkouts.branches(in: repository.root)?.contains { $0.name == "new" } == true)
         #expect(!repository.exists(".claude"))
 
         let plain = await repository.checkouts.addWorktree(.new(branch: "plain", from: nil), in: repository.root)
         #expect(plain.failure?.message == "the hook says no")
-        #expect(await repository.checkouts.branchExists("plain", in: repository.root) == false)
+        #expect(await repository.checkouts.branches(in: repository.root)?.contains { $0.name == "plain" } == false)
         #expect(try repository.git("config", "branch.plain.x.description") == "another branch's")
     }
 
@@ -616,7 +613,7 @@ struct GitCheckoutTests {
         try repository.hook("[ \"$1\" = committed ] && sleep 600; exit 0", name: "reference-transaction")
         let result = await repository.checkouts.addWorktree(.new(branch: "new", from: nil), in: repository.root)
         #expect(result.failure?.message == "git took too long, so Workdeck stopped it.\nWorkdeck left the branch 'new' in place.")
-        #expect(await repository.checkouts.branchExists("new", in: repository.root) == true)
+        #expect(await repository.checkouts.branches(in: repository.root)?.contains { $0.name == "new" } == true)
         #expect(!repository.exists(".claude"))
     }
 

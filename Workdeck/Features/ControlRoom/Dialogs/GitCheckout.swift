@@ -7,26 +7,16 @@ import OSLog
 nonisolated protocol GitCheckouts: Sendable {
     /// The checkout `folder` is in; `nil` when it is in none.
     func state(of folder: URL) async -> GitState?
-    /// Whether the repository has a local branch of exactly this name; `nil` when git cannot list them.
-    func branchExists(_ branch: String, in folder: URL) async -> Bool?
     /// `suggested`, or its first free `-2`, `-3`… when the repository has such a branch: an old branch would not start
     /// from the commit the card promises. `nil` when git cannot list them.
     func freeBranch(for suggested: String, in folder: URL) async -> String?
     /// The repository's local branches, newest commit first; `nil` when git cannot list them.
     func branches(in folder: URL) async -> [GitBranch]?
-    /// Answers the folder of a checkout on the branch. An existing branch's own is used while it is there, as it is;
-    /// else a worktree is made in `.claude/worktrees/<folder>` under the repository's main checkout. After a failure the
-    /// folder and the branch this call made are gone, or the error says they are not; whatever was there before is as it
-    /// was.
+    /// Answers the folder of a checkout on the branch, never the one `folder` is in. An existing branch's own is used
+    /// while it is there, as it is; else a worktree is made in `.claude/worktrees/<folder>` under the repository's main
+    /// checkout. After a failure the folder and the branch this call made are gone, or the error says they are not;
+    /// whatever was there before is as it was.
     func addWorktree(_ worktree: ChatWorktree, in folder: URL) async -> Result<URL, GitError>
-}
-
-nonisolated extension GitCheckouts {
-    /// For the card, which does not ask for one or the other yet.
-    func addWorktree(branch: String, in folder: URL) async -> Result<URL, GitError> {
-        let exists = await branchExists(branch, in: folder) == true
-        return await addWorktree(exists ? .existing(branch: branch) : .new(branch: branch, from: nil), in: folder)
-    }
 }
 
 /// The branch a new chat's worktree is on. The names are for git and the card only; the descriptions leave them out.
@@ -227,10 +217,6 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
         }
     }
 
-    func branchExists(_ branch: String, in folder: URL) async -> Bool? {
-        await Self.offThePool { (try? branchNames(in: folder.path))?.contains(branch) }
-    }
-
     func freeBranch(for suggested: String, in folder: URL) async -> String? {
         await Self.offThePool {
             (try? branchNames(in: folder.path)).map { GitCheckout.freeName(for: suggested, branches: $0) }
@@ -386,12 +372,18 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
             guard let found = try branches("refs/heads/" + name, of: place).first(where: { $0.name == name }) else {
                 throw Self.goneError(name)
             }
-            if let checkout = found.worktree, !found.isWorktreeMissing { return checkout.path }
+            if let checkout = found.worktree, !found.isWorktreeMissing {
+                // The branch was switched to there meanwhile: the chat was not to work among the project folder's files.
+                guard try self.place(of: checkout.path).gitFolder != place.gitFolder else {
+                    throw GitError(message: "The branch '\(name)' is open in the project folder.")
+                }
+                return checkout.path
+            }
             branch = name
         }
         guard let root = mainRoot(of: place) else {
             throw GitError(message: "This repository has no main checkout, so Workdeck has no place for a worktree. "
-                + "Start the chat in the current branch.")
+                + "Pick Project folder to start the chat there.")
         }
         // An existing one too: `worktree add` takes `-x` or `HEAD` for a commit, and its worktree would be on no branch.
         let check = run(["check-ref-format", "--branch", branch], in: folder)

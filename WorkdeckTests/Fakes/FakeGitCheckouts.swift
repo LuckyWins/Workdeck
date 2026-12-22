@@ -5,13 +5,13 @@ import Foundation
 final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
     private let lock = NSLock()
     private var storedStates: [String: GitState] = [:]
-    private var storedBranches: [String]? = ["main"]
     private var storedBranchList: [GitBranch]? = []
     private var storedFailure: GitError?
     private var storedAdded: [String] = []
     private var storedAsked: [String] = []
     private var storedGate: (@Sendable () async -> Void)?
     private var storedStateGate: (@Sendable (_ folder: String) async -> Void)?
+    private var storedBranchesGate: (@Sendable (_ folder: String) async -> Void)?
 
     /// The checkout of each folder, by path; a folder not listed is in none.
     var states: [String: GitState] {
@@ -20,12 +20,6 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
     }
 
     /// The repository's branches; `nil` when git cannot list them.
-    var branches: [String]? {
-        get { lock.withLock { storedBranches } }
-        set { lock.withLock { storedBranches = newValue } }
-    }
-
-    /// What `branches(in:)` answers, apart from `branches`; `nil` when git cannot list them.
     var branchList: [GitBranch]? {
         get { lock.withLock { storedBranchList } }
         set { lock.withLock { storedBranchList = newValue } }
@@ -49,6 +43,12 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
         set { lock.withLock { storedStateGate = newValue } }
     }
 
+    /// Holds `branches` until the test lets it go on.
+    var branchesGate: (@Sendable (_ folder: String) async -> Void)? {
+        get { lock.withLock { storedBranchesGate } }
+        set { lock.withLock { storedBranchesGate = newValue } }
+    }
+
     /// The worktrees asked for, `<folder> new <branch> from <from or HEAD>` or `<folder> existing <branch>`, in order.
     var added: [String] { lock.withLock { storedAdded } }
     /// The folders whose state was asked for, in order.
@@ -60,18 +60,17 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
         return states[folder.path]
     }
 
-    func branchExists(_ branch: String, in folder: URL) async -> Bool? {
-        branches?.contains(branch)
-    }
-
     func freeBranch(for suggested: String, in folder: URL) async -> String? {
-        branches.map { GitCheckout.freeName(for: suggested, branches: $0) }
+        branchList.map { GitCheckout.freeName(for: suggested, branches: $0.map(\.name)) }
     }
 
-    func branches(in folder: URL) async -> [GitBranch]? { branchList }
+    func branches(in folder: URL) async -> [GitBranch]? {
+        await branchesGate?(folder.path)
+        return branchList
+    }
 
     /// An existing branch's worktree is the one `branchList` has. Another one is where the real one is made, and the
-    /// branch is the repository's from then on.
+    /// branch has it from then on.
     func addWorktree(_ worktree: ChatWorktree, in folder: URL) async -> Result<URL, GitError> {
         let (branch, request) = switch worktree {
         case let .new(branch, from): (branch, "new \(branch) from \(from ?? "HEAD")")
@@ -82,9 +81,18 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
         if let failure { return .failure(failure) }
         if case .existing = worktree, let found = branchList?.first(where: { $0.name == branch }),
            let checkout = found.worktree, !found.isWorktreeMissing { return .success(checkout) }
+        let made = folder.appending(path: ".claude/worktrees/" + GitCheckout.folderName(for: branch))
         lock.withLock {
-            if storedBranches?.contains(branch) == false { storedBranches?.append(branch) }
+            storedBranchList?.removeAll { $0.name == branch }
+            storedBranchList?.append(GitBranch(name: branch, worktree: made))
         }
-        return .success(folder.appending(path: ".claude/worktrees/" + GitCheckout.folderName(for: branch)))
+        return .success(made)
+    }
+}
+
+extension GitBranch {
+    /// A branch whose age does not matter.
+    init(name: String, worktree: URL? = nil) {
+        self.init(name: name, committedAt: fixedNow, worktree: worktree, isWorktreeMissing: false)
     }
 }

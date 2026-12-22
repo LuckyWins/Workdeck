@@ -98,23 +98,20 @@ nonisolated struct ControlRoomNewChatCardColumns: Layout {
     }
 }
 
-/// The New chat card (dialogs spec §4, artboard 0C) on the shell every card shares: the project, the Mac, the agent, its
-/// account, the branch and the first message, then where the chat opens, Cancel and "Start chat ⌘↩". The search has the
-/// keyboard as it opens: ↑↓ move the picked project there and what is typed picks its first match; Tab goes through the
-/// rest, where Space picks. Until a start is over nothing here changes and Cancel is off; one that failed says why over
-/// the footer and leaves everything as it was. What is typed lives in the model, in memory only.
+/// The New chat card (dialogs spec §4, artboard 0C; past chats spec §5, 0N) on the shell every card shares: the project,
+/// the Mac, the agent, its account, in a repository the project folder or a worktree and its branch, and the first
+/// message, then where the chat opens, Cancel and "Start chat ⌘↩". The search has the keyboard as it opens: ↑↓ move the
+/// picked project there and what is typed picks its first match; Tab goes through the rest, where Space picks. Until a
+/// start is over nothing here changes and Cancel is off; one that failed says why over the footer and leaves everything
+/// as it was. What is typed lives in the model, in memory only.
 struct ControlRoomNewChatCard: View {
     static let width: CGFloat = 700
     static let top: CGFloat = 60
     /// Three rows of projects, 32 pt each and 6 pt apart.
     static let projectsHeight: CGFloat = 3 * 32 + 2 * 6
     static let branchFont = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
-    /// The longest name Workdeck suggests, whole: 40 characters, 2 pt of AppKit's own at each end, the caret after them, and
-    /// the box's 8 pt.
-    static let branchWidth: CGFloat = {
-        let name = String(repeating: "0", count: GitCheckout.maxSuggestion) as NSString
-        return ceil(name.size(withAttributes: [.font: branchFont]).width) + 2 * 2 + 2 + 2 * 8
-    }()
+    /// What the branch a new one starts from takes at most: the longest name Workdeck suggests stays whole beside it.
+    static let baseWidth: CGFloat = 200
 
     let model: NewChatModel
     let dialogs: ControlRoomDialogs
@@ -130,17 +127,20 @@ struct ControlRoomNewChatCard: View {
     /// The one that is to take it.
     @State private var takesKeyboard: Field? = .search
     @State private var messageHasKeyboard = false
-    @State private var linkHasKeyboard = false
-    @State private var linkIsHovered = false
-    /// The Branch row as last drawn: it stays while git is asked about the next project, so the card does not jump with
-    /// every ↑↓. Nothing starts meanwhile.
-    @State private var lastBranchRow: BranchRow?
+    /// The repository's rows as last drawn: they stay while git is asked about the next project, so the card does not jump
+    /// with every ↑↓. Nothing starts meanwhile.
+    @State private var lastRepository: Repository?
 
-    /// What the Branch row says of the picked project's checkout.
-    private struct BranchRow: Equatable {
-        var current: String
-        var choice: BranchChoice
+    /// What Works in and Branch say of the picked project's checkout.
+    private struct Repository: Equatable {
+        /// `nil` off a branch.
+        var current: String?
+        var place: ChatPlace
+        var warning: String?
+        var pick: BranchPick
+        var base: String?
         var note: String?
+        var isNoteWarning: Bool
     }
 
     private typealias Metrics = ControlRoomDialogCardMetrics
@@ -166,8 +166,11 @@ struct ControlRoomNewChatCard: View {
                 section(ControlRoomText.newChatAgent) { agents }
                 section(ControlRoomText.newChatAccount) { accounts }
             }
-            if let branchRow {
-                section(ControlRoomText.newChatBranch) { branch(branchRow) }
+            if let repository {
+                section(ControlRoomText.newChatWorksIn) { places(in: repository) }
+                if repository.place == .worktree {
+                    section(ControlRoomText.newChatBranch) { branch(in: repository) }
+                }
             }
             section(ControlRoomText.newChatFirstMessage) { message }
         } buttons: {
@@ -182,7 +185,7 @@ struct ControlRoomNewChatCard: View {
         }
         // The chats on disk are read while the search already holds text.
         .onChange(of: model.projects) { model.pickShown() }
-        .onChange(of: branchRow, initial: true) { lastBranchRow = $1 }
+        .onChange(of: repository, initial: true) { lastRepository = $1 }
         .onChange(of: model.error) { _, error in
             if let error { AccessibilityNotification.Announcement(error).post() }
         }
@@ -209,7 +212,8 @@ struct ControlRoomNewChatCard: View {
             if await model.start() {
                 dialogs.close(opening: opening)
             } else {
-                takesKeyboard = field
+                // The branch's name goes once its worktree is made.
+                takesKeyboard = field == .branch && model.branchPick != .new ? .search : field
             }
         }
     }
@@ -219,6 +223,12 @@ struct ControlRoomNewChatCard: View {
         Task {
             if let folder = await system.chooseFolder() { model.pick(folder: folder) }
         }
+    }
+
+    /// The link goes with its warning: pressed by its key, it leaves the keyboard to the branch's name.
+    private func useWorktree(byKey: Bool) {
+        model.place = .worktree
+        if byKey, model.isInGit { takesKeyboard = .branch }
     }
 
     // MARK: Its rows
@@ -273,26 +283,7 @@ struct ControlRoomNewChatCard: View {
                 if let project { proxy.scrollTo(project.id) }
             }
         }
-        Button(action: chooseFolder) {
-            Text(verbatim: ControlRoomText.newChatChooseFolder)
-                .font(.system(size: 12.5))
-                .foregroundStyle(Color(nsColor: linkIsHovered ? ControlRoomChoiceMetrics.linkHovered : ControlRoomChoiceMetrics.link))
-                .padding(.vertical, 2)
-                .padding(.horizontal, 8)
-                .modifier(ControlRoomChoiceFocus(isOn: linkHasKeyboard, radius: 6))
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(ControlRoomCardPressStyle())
-        .pointerStyle(.link)
-        .focusable(false)
-        .disabled(model.isStarting)
-        .onHover { linkIsHovered = $0 }
-        .accessibilityHidden(true)
-        .overlay {
-            ControlRoomCardStop(
-                label: ControlRoomText.newChatChooseFolder, isEnabled: !model.isStarting, onFocusChange: { linkHasKeyboard = $0 }, action: chooseFolder
-            )
-        }
+        ControlRoomNewChatLink(title: ControlRoomText.newChatChooseFolder, isEnabled: !model.isStarting) { _ in chooseFolder() }
     }
 
     /// Other Macs come later (dialogs spec §1): there is nothing to pick here yet.
@@ -343,53 +334,88 @@ struct ControlRoomNewChatCard: View {
     }
 
     /// `nil` outside git.
-    private var branchRow: BranchRow? {
-        guard model.isCheckoutKnown else { return lastBranchRow }
-        guard model.hasBranchRow else { return nil }
-        return BranchRow(current: ControlRoomText.newChatCurrentBranch(model.currentBranch), choice: model.branch, note: model.branchNote)
+    private var repository: Repository? {
+        guard model.isCheckoutKnown else { return lastRepository }
+        guard model.isInGit else { return nil }
+        let note = model.branchNote
+        return Repository(
+            current: model.currentBranch, place: model.place, warning: model.folderWarning, pick: model.branchPick,
+            base: model.baseBranch ?? model.currentBranch, note: note?.text, isNoteWarning: note?.isWarning ?? false
+        )
     }
 
     @ViewBuilder
-    private func branch(_ row: BranchRow) -> some View {
-        ControlRoomRadioLine(
-            title: ControlRoomText.newChatOnCurrentBranch, spokenDetail: row.current, isPicked: row.choice == .current, isEnabled: !model.isStarting,
-            onPick: { model.branch = .current }
-        ) {
-            Text(verbatim: row.current)
-                .font(.system(size: 13, design: .monospaced))
-                .foregroundStyle(Color(nsColor: Metrics.note))
-                .lineLimit(1)
-                .truncationMode(.middle)
+    private func places(in repository: Repository) -> some View {
+        ControlRoomChoiceRow {
+            let drawn = ControlRoomText.newChatFolderNote(on: repository.current)
+            let note = String(drawn.characters)
+            ControlRoomChoiceCard(
+                title: ControlRoomText.newChatFolder, note: note, drawnNote: drawn, help: note, isPicked: repository.place == .folder,
+                isEnabled: !model.isStarting
+            ) { model.place = .folder }
+            ControlRoomChoiceCard(
+                title: ControlRoomText.newChatWorktree, note: ControlRoomText.newChatWorktreeNote, isPicked: repository.place == .worktree,
+                isEnabled: !model.isStarting
+            ) { model.place = .worktree }
         }
-        HStack(spacing: 2) {
-            ControlRoomRadioLine(
-                title: ControlRoomText.newChatOnWorktree, isPicked: row.choice == .worktree, isEnabled: !model.isStarting,
-                onPick: { model.branch = .worktree }
-            ) { EmptyView() }
-            ControlRoomPlainLineField(
-                text: model.branchName, placeholder: "", isEnabled: !model.isStarting, takesFocus: takesKeyboard == .branch,
-                onFocused: { takesKeyboard = nil },
-                // A name that is typed is for the worktree: it picks it.
-                onChange: {
-                    model.branchName = $0
-                    model.branch = .worktree
-                },
-                onSubmit: start, onFocusChange: { focusChanged(.branch, $0) },
-                label: ControlRoomText.newChatBranchName, font: Self.branchFont, textColor: Metrics.text
-            )
-            .modifier(ControlRoomCardFieldBox(hasKeyboard: focused == .branch, vertical: 4, horizontal: 8) { takesKeyboard = .branch })
-            // Narrower only where the card is.
-            .frame(maxWidth: Self.branchWidth)
-            // A typed one can be longer than the field.
-            .help(model.branchName)
+        if let warning = repository.warning {
+            // The link after the sentence, or under it where it does not fit.
+            ControlRoomWrappingLayout(spacing: 4, rowSpacing: 0) {
+                note(warning, isWarning: true)
+                ControlRoomNewChatLink(
+                    title: ControlRoomText.newChatUseWorktree, size: 12, margin: 4, isEnabled: !model.isStarting, action: useWorktree
+                )
+                .padding(.horizontal, -4)
+            }
         }
-        if let note = row.note {
-            Text(verbatim: note)
-                .font(.system(size: 11))
-                .foregroundStyle(Color(nsColor: Metrics.note))
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.leading, ControlRoomRadioLine<EmptyView>.indent)
+    }
+
+    /// A new branch's name and where it starts, or the branch that exists.
+    @ViewBuilder
+    private func branch(in repository: Repository) -> some View {
+        HStack(spacing: 8) {
+            switch repository.pick {
+            case .new:
+                ControlRoomPlainLineField(
+                    text: model.branchName, placeholder: "", isEnabled: !model.isStarting, takesFocus: takesKeyboard == .branch,
+                    onFocused: { takesKeyboard = nil }, onChange: { model.branchName = $0 }, onSubmit: start,
+                    onFocusChange: { focusChanged(.branch, $0) },
+                    label: ControlRoomText.newChatBranchName, font: Self.branchFont, textColor: Metrics.text
+                )
+                .modifier(ControlRoomCardFieldBox(hasKeyboard: focused == .branch) { takesKeyboard = .branch })
+                // A typed one can be longer than the field.
+                .help(model.branchName)
+                Text(verbatim: ControlRoomText.newChatFrom)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(nsColor: Metrics.note))
+                    .fixedSize()
+                branchName(ControlRoomText.newChatBase(repository.base))
+                    .frame(maxWidth: Self.baseWidth)
+                    .fixedSize(horizontal: true, vertical: false)
+            case let .existing(name):
+                branchName(name)
+            }
         }
+        if let text = repository.note {
+            note(text, isWarning: repository.isNoteWarning)
+        }
+    }
+
+    private func branchName(_ name: String) -> some View {
+        Text(verbatim: name)
+            .font(Font(Self.branchFont))
+            .foregroundStyle(Color(nsColor: Metrics.text))
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .help(name)
+    }
+
+    /// The line under a choice: what it means, or in orange what speaks against it.
+    private func note(_ text: String, isWarning: Bool) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 12))
+            .foregroundStyle(Color(nsColor: isWarning ? ControlRoomChoiceMetrics.warning : Metrics.note))
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var message: some View {
@@ -429,6 +455,41 @@ struct ControlRoomNewChatCard: View {
             focused = field
         } else if focused == field {
             focused = nil
+        }
+    }
+}
+
+/// A link of the card, blue and lighter under the pointer, a stop of Tab. `action` hears whether a key or VoiceOver
+/// pressed it: a click leaves the keyboard where it is.
+private struct ControlRoomNewChatLink: View {
+    let title: String
+    var size: CGFloat = 12.5
+    /// On either side, inside the line it has with the keyboard.
+    var margin: CGFloat = 8
+    let isEnabled: Bool
+    let action: (_ byKey: Bool) -> Void
+
+    @State private var hasKeyboard = false
+    @State private var isHovered = false
+
+    var body: some View {
+        Button { action(false) } label: {
+            Text(verbatim: title)
+                .font(.system(size: size))
+                .foregroundStyle(Color(nsColor: isHovered ? ControlRoomChoiceMetrics.linkHovered : ControlRoomChoiceMetrics.link))
+                .padding(.vertical, 2)
+                .padding(.horizontal, margin)
+                .modifier(ControlRoomChoiceFocus(isOn: hasKeyboard, radius: 6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(ControlRoomCardPressStyle())
+        .pointerStyle(.link)
+        .focusable(false)
+        .disabled(!isEnabled)
+        .onHover { isHovered = $0 }
+        .accessibilityHidden(true)
+        .overlay {
+            ControlRoomCardStop(label: title, isEnabled: isEnabled, onFocusChange: { hasKeyboard = $0 }, action: { action(true) })
         }
     }
 }

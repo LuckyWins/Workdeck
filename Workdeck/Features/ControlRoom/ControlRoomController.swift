@@ -264,11 +264,13 @@ final class ControlRoomController {
                             otherProcesses: others.sorted())
     }
 
-    /// Where the live chats work, newest activity first: each chat's own folder, a worktree's too, and one that has not
-    /// said anything yet counts. For the New chat card (dialogs spec §4).
-    var liveFolders: [FolderCandidate] {
+    /// Where the live chats work and their titles, newest activity first: each chat's own folder, a worktree's too, and one
+    /// that has not said anything yet counts. For the New chat card (dialogs spec §4).
+    var liveChatPlaces: [LiveChatPlace] {
         newestSessions.compactMap { session in
-            session.cwd.map { FolderCandidate(path: $0, lastUsed: session.lastEventAt) }
+            session.cwd.map {
+                LiveChatPlace(folder: FolderCandidate(path: $0, lastUsed: session.lastEventAt), name: reader.titles[session.id])
+            }
         }
     }
 

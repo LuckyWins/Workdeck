@@ -117,11 +117,15 @@ nonisolated enum ControlRoomText {
     static let newChatComingSoon = "Coming soon"
     static let newChatAgent = "Agent"
     static let newChatAccount = "Account"
+    static let newChatWorksIn = "Works in"
+    static let newChatFolder = "Project folder"
+    static let newChatWorktree = "Worktree"
+    static let newChatWorktreeNote = "on another branch, with files of its own"
+    static let newChatUseWorktree = "Use a worktree"
     static let newChatBranch = "Branch"
-    static let newChatOnCurrentBranch = "Current branch"
-    static let newChatOnWorktree = "New worktree on branch"
-    /// The worktree's branch field, for VoiceOver.
-    static let newChatBranchName = "Branch name"
+    /// The new branch's field, for VoiceOver.
+    static let newChatBranchName = "Name of the new branch"
+    static let newChatFrom = "from"
     static let newChatFirstMessage = "First message"
     static let newChatMessageHint = "What should it do? (optional)"
     static let newChatStart = "Start chat"
@@ -139,8 +143,15 @@ nonisolated enum ControlRoomText {
         "this Mac · " + chatCount(chats)
     }
 
-    /// After "Current branch"; git's own words off a branch.
-    static func newChatCurrentBranch(_ branch: String?) -> String {
+    /// Under "Project folder", the branch as code; git's own words off a branch, where `branch` is `nil`.
+    static func newChatFolderNote(on branch: String?) -> AttributedString {
+        var name = AttributedString(branch ?? "a detached HEAD")
+        if branch != nil { name.inlinePresentationIntent = .code }
+        return AttributedString("on ") + name + AttributedString(", the files as they are")
+    }
+
+    /// After "from": where a new branch starts, as `newChatFolderNote` has it.
+    static func newChatBase(_ branch: String?) -> String {
         branch ?? "detached HEAD"
     }
 
@@ -188,15 +199,28 @@ nonisolated enum ControlRoomText {
             + (pane.map { "pane \($0.number)." } ?? "Terminal.")
     }
 
-    /// Under the worktree choice; `branch` is `nil` on a detached `HEAD`.
-    static func newChatBranchStart(from branch: String?) -> String {
-        "Starts from \(branch.map { "\($0)'s" } ?? "the") last commit; uncommitted changes stay here."
+    /// Other live chats work in the `place` picked, "folder" or "worktree": one by its title, several by their number;
+    /// `nil` when none does.
+    static func newChatShared(_ titles: [String?], in place: String) -> String? {
+        guard let title = titles.first else { return nil }
+        guard titles.count == 1 else { return "\(chatCount(titles.count)) work in this \(place) too: they would change the same files." }
+        let name = chatName(title)
+        return "\(name == pickerNewChat ? "A new chat" : name) works in this \(place) too: both would change the same files."
     }
 
-    /// Under the worktree choice, for a typed name.
-    static func newChatBranchExists(_ branch: String) -> String {
-        "\(branch) exists: the chat works on it, from its own last commit."
+    /// Under a new branch; `branch` is `nil` on a detached `HEAD`. Uncommitted changes are the current branch's.
+    static func newChatBranchStart(from branch: String?, isCurrent: Bool) -> String {
+        "Starts from \(branch.map { "\($0)'s" } ?? "the") last commit." + (isCurrent ? " Uncommitted changes stay in the project folder." : "")
     }
+
+    /// Under a new branch, for a typed name.
+    static func newChatBranchExists(_ branch: String) -> String {
+        "\(branch) exists already. Pick it in the list to work on it."
+    }
+
+    /// Under a branch that exists.
+    static let newChatMakesWorktree = "Workdeck makes a worktree for this branch."
+    static let newChatOpensWorktree = "This branch already has a worktree: the chat opens there."
 
     /// A chat at its account's plan limit (dialogs spec §5): the word in its pane's header and in its row, and what opens
     /// the card.

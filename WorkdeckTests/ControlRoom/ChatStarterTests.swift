@@ -62,10 +62,10 @@ final class ChatStarterTests {
 
     private func request(
         _ agent: AgentKind = .claudeCode, account: String? = "work", message: String = "", branch: String? = nil,
-        worktree: URL? = nil, target: PaneTarget = .free
+        target: PaneTarget = .free
     ) -> NewChatRequest {
-        NewChatRequest(folder: project, agent: agent, account: account, message: message, worktreeBranch: branch,
-                       madeWorktree: worktree, target: target)
+        NewChatRequest(folder: project, agent: agent, account: account, message: message,
+                       worktree: branch.map { .new(branch: $0, from: nil) }, target: target)
     }
 
     private func makeFolder(_ path: String) throws -> URL {
@@ -183,7 +183,7 @@ final class ChatStarterTests {
     }
 
     /// What its card follows: the pane kept under the name of the chat's session, then git's checkout, begun and over
-    /// whatever came of it. A worktree an earlier try made is checked out already.
+    /// whatever came of it. A chat in the project folder waits for no git.
     @Test func theStepsOfAStart() async throws {
         let steps = LockedValue<[ChatStartStep]>([])
         let meanwhile = LockedValue<ChatStartStep?>(nil)
@@ -196,11 +196,8 @@ final class ChatStarterTests {
         _ = await makeStarter().start(request(branch: "other")) { steps.value.append($0) }
         #expect(steps.value.suffix(2) == [.checkout(isRunning: true), .checkout(isRunning: false)])
         steps.value = []
-        var again = request(branch: "review")
-        again.madeWorktree = project
-        _ = await makeStarter().start(again) { steps.value.append($0) }
         _ = await makeStarter().start(request()) { steps.value.append($0) }
-        #expect(steps.value.count == 2 && !steps.value.contains(.checkout(isRunning: true)))
+        #expect(steps.value.count == 1 && !steps.value.contains(.checkout(isRunning: true)))
     }
 
     // MARK: The worktree
@@ -213,11 +210,16 @@ final class ChatStarterTests {
         #expect(tmux.runs.first?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
         #expect(tmux.runs.first?.baseName == name)
 
+        var hotfix = request()
+        hotfix.worktree = .new(branch: "hotfix", from: "release")
+        _ = try await makeStarter().start(hotfix).get()
+        #expect(git.added.last == "\(project.path) new hotfix from release")
+
         git.failure = GitError(message: "fatal: 'x' is already used by worktree at '/p/x'")
         let failed = await makeStarter().start(request(branch: "x"))
         #expect(failed == .failure(.noWorktree(GitError(message: "fatal: 'x' is already used by worktree at '/p/x'"))))
         #expect(failed.failure?.message == "fatal: 'x' is already used by worktree at '/p/x'")
-        #expect(tmux.runs.count == 1)
+        #expect(tmux.runs.count == 2)
     }
 
     @Test func aFailedStartKeepsTheWorktreeAndSaysWhere() async throws {
@@ -273,24 +275,25 @@ final class ChatStarterTests {
         _ = try makeFolder("Sources/App/.claude/worktrees/review/Sources/App")
         _ = await makeStarter().start(inside)
         #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
-        // A worktree made by an earlier try too; where it is, is the worktree itself.
-        inside.madeWorktree = worktree
-        tmux.runSucceeds = false
-        #expect(await makeStarter().start(inside) == .failure(.notStarted(worktree: worktree)))
-        #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
     }
 
-    /// The earlier try's worktree is there: the chat starts in it, and nothing is asked of git's branches. Removed
-    /// meanwhile, another one is made.
-    @Test func aWorktreeMadeBeforeIsUsedAgain() async throws {
-        let made = try makeFolder(".claude/worktrees/review")
-        _ = await makeStarter().start(request(branch: "review", worktree: made))
-        #expect(git.added.isEmpty)
-        #expect(tmux.runs.last?.command.hasPrefix("cd '\(made.path)' && ") == true)
-        #expect(tmux.runs.last?.directory == project)
-        try FileManager.default.removeItem(at: made)
-        _ = await makeStarter().start(request(branch: "review", worktree: made))
-        #expect(git.added == ["\(project.path) new review from HEAD"])
+    /// An existing branch's worktree is where the chat starts, wherever it is, in the project's own subfolder of it; a
+    /// start that fails names the worktree itself.
+    @Test func anExistingWorktreeIsWhereTheChatStarts() async throws {
+        let worktree = folder.appending(path: "elsewhere/review")
+        try FileManager.default.createDirectory(at: worktree.appending(path: "Sources/App"), withIntermediateDirectories: true)
+        git.branchList = [GitBranch(name: "main"), GitBranch(name: "review", worktree: worktree)]
+        var existing = request()
+        existing.worktree = .existing(branch: "review")
+        _ = try await makeStarter().start(existing).get()
+        #expect(git.added == ["\(project.path) existing review"])
+        #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
+
+        existing.folder = try makeFolder("Sources/App")
+        git.states[existing.folder.path] = GitState(root: project, branch: "main", subfolder: "Sources/App")
+        tmux.runSucceeds = false
+        #expect(await makeStarter().start(existing) == .failure(.notStarted(worktree: worktree)))
+        #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
     }
 
     // MARK: What stops it before anything is made
@@ -351,7 +354,7 @@ final class ChatStarterTests {
     @Test func descriptionsLeaveTextOut() {
         let secret = URL(filePath: "/secret/folder")
         let request = NewChatRequest(folder: secret, agent: .claudeCode, account: "work", message: "secret message",
-                                     worktreeBranch: "secret-branch", madeWorktree: secret, target: .free)
+                                     worktree: .existing(branch: "secret-branch"), target: .free)
         let errors: [ChatStartError] = [
             .folderMissing, .noAccount, .accountMissing("work"), .codexMissing, .tmuxMissing, .messageTooLong,
             .noWorktree(GitError(message: "secret reason")), .notStarted(worktree: secret), .notStarted(worktree: nil),

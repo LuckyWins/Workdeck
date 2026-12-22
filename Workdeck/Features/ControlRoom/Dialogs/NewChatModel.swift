@@ -2,11 +2,30 @@ import Foundation
 import Observation
 
 /// Where a new chat works in a repository.
-nonisolated enum BranchChoice: Equatable, Sendable {
-    /// The checkout as it is.
-    case current
-    /// A new worktree, on the branch named beside it.
+nonisolated enum ChatPlace: Equatable, Sendable {
+    /// The project folder, its files as they are.
+    case folder
+    /// A worktree, on the branch picked under it.
     case worktree
+}
+
+/// The branch of a new chat's worktree. A name is for display and git only; the descriptions leave it out.
+nonisolated enum BranchPick: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// One made for it, named in the card.
+    case new
+    case existing(String)
+
+    var description: String { self == .new ? "new" : "existing" }
+    var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
+}
+
+/// Where a live chat works, and its title when it has one. Display-only: the descriptions leave them out.
+nonisolated struct LiveChatPlace: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    var folder: FolderCandidate
+    var name: String?
+
+    var description: String { "LiveChatPlace" }
+    var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 }
 
 /// A row of the card's projects: a folder agents ran in, a repository for the chats in its worktrees.
@@ -53,7 +72,7 @@ nonisolated struct NewChatPane: Equatable, Sendable, CustomStringConvertible, Cu
 @MainActor
 struct NewChatSources {
     /// Where the live chats work, by their last activity.
-    var liveFolders: () -> [FolderCandidate]
+    var liveChats: () -> [LiveChatPlace]
     /// Where the chats on disk ran, once they are read.
     var chatFolders: () async -> [FolderCandidate]
     /// The Default Account of the project in a folder, while it is on.
@@ -75,10 +94,10 @@ struct NewChatSources {
     var checkoutPause: () async -> Void = { try? await Task.sleep(for: .seconds(5)) }
 }
 
-/// The New chat card (dialogs spec §4): the project, the agent, the account, the branch and the first message, what is
-/// picked at first, and the start. Everything typed is in memory only, while the card is open; the descriptions leave it
-/// out. A start runs to its end even when the card goes away meanwhile, and until then nothing here can be changed: what
-/// it says of its end is about what the card shows.
+/// The New chat card (dialogs spec §4, past chats spec §5): the project, the agent, the account, where the chat works and
+/// the first message, what is picked at first, and the start. Everything typed is in memory only, while the card is open;
+/// the descriptions leave it out. A start runs to its end even when the card goes away meanwhile, and until then nothing
+/// here can be changed: what it says of its end is about what the card shows.
 @MainActor @Observable
 final class NewChatModel: CustomStringConvertible, CustomReflectable {
     // MARK: The project
@@ -114,7 +133,8 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         self.project = project
         error = nil
         // The checkout is another one: what was picked for the last says nothing about it.
-        pickedBranch = nil
+        (pickedPlace, pickedBranch, pickedBase) = (.folder, .new, nil)
+        (branches, worktreeChats) = ([], [:])
         readProject()
         if !wasReading { countReading() }
     }
@@ -190,56 +210,121 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         var name: String?
     }
 
-    // MARK: The branch
+    // MARK: Where it works
 
     /// The project's checkout, once git told; a change of the project forgets it.
     private var checkout: Checkout?
 
     /// Outside git there is nothing to choose.
-    var hasBranchRow: Bool { checkout?.state != nil }
-    /// Git told about the project just picked: until then `hasBranchRow` says nothing of it.
+    var isInGit: Bool { checkout?.state != nil }
+    /// Git told about the project just picked: until then `isInGit` says nothing of it.
     var isCheckoutKnown: Bool { checkout != nil }
-    /// `nil` on a detached `HEAD`.
-    var currentBranch: String? { checkout?.state?.branch }
+    /// The branch that is open in the project folder, as git lists it once the branches are read: `HEAD` can have its name
+    /// in other letters on a Mac. `nil` on a detached `HEAD`.
+    var currentBranch: String? {
+        guard let state = checkout?.state else { return nil }
+        return branches.first { $0.worktree?.path == state.root.path }?.name ?? state.branch
+    }
 
-    /// The one picked; else the checkout as it is, or a worktree when another live chat works in it.
-    var branch: BranchChoice {
-        get { pickedBranch ?? (checkout?.isShared == true ? .worktree : .current) }
+    /// The project folder at first, whoever else works there: `folderWarning` says so.
+    var place: ChatPlace {
+        get { pickedPlace }
         set {
-            guard !isStarting else { return }
+            guard !isStarting, newValue != pickedPlace else { return }
+            pickedPlace = newValue
+            error = nil
+            if newValue == .worktree { readBranches() }
+        }
+    }
+
+    /// Under the picked project folder: other live chats work there too.
+    var folderWarning: String? {
+        guard isInGit, place == .folder, let checkout else { return nil }
+        return ControlRoomText.newChatShared(checkout.chats.map(\.name), in: "folder")
+    }
+
+    /// The worktree's branch: a new one at first.
+    var branchPick: BranchPick {
+        get { pickedBranch }
+        set {
+            guard !isStarting, newValue != pickedBranch else { return }
             pickedBranch = newValue
             error = nil
         }
     }
 
-    /// The new worktree's branch: from the first message, with a number when it exists, until one is typed.
+    /// The new branch's name: from the first message, with a number when it exists, until one is typed.
     var branchName: String {
-        get {
-            if let typedBranch { return typedBranch }
-            return nameAnswer.flatMap { $0.question == nameQuestion ? $0.freeName : nil } ?? suggestedBranch
-        }
+        get { typedBranch ?? GitCheckout.freeName(for: suggestedBranch, branches: branches.map(\.name)) }
         set {
             guard !isStarting, newValue != branchName else { return }
             typedBranch = newValue
             error = nil
-            askAboutName()
         }
     }
 
-    /// Under the worktree choice: what the branch starts from.
-    var branchNote: String? {
-        guard hasBranchRow, branch == .worktree else { return nil }
-        if typedBranch != nil, let nameAnswer, nameAnswer.question == nameQuestion, nameAnswer.exists {
-            return ControlRoomText.newChatBranchExists(nameAnswer.question.name)
+    /// The branch whose last commit the new one starts at; `nil`: the current one.
+    var baseBranch: String? {
+        get { pickedBase }
+        set {
+            guard !isStarting, newValue != pickedBase else { return }
+            pickedBase = newValue
+            error = nil
         }
-        return ControlRoomText.newChatBranchStart(from: currentBranch)
     }
 
-    private var pickedBranch: BranchChoice?
+    /// The local branches, newest commit first, as last read.
+    private(set) var branches: [GitBranch] = []
+
+    /// Under the branch: where a new one starts or why its name cannot be used, or where the chat works on one that exists.
+    var branchNote: (text: String, isWarning: Bool)? {
+        guard isInGit, place == .worktree else { return nil }
+        switch branchPick {
+        case .new:
+            if let takenBranch { return (ControlRoomText.newChatBranchExists(takenBranch), true) }
+            let start = ControlRoomText.newChatBranchStart(
+                from: baseBranch ?? currentBranch, isCurrent: baseBranch == nil || baseBranch == currentBranch
+            )
+            return (start, false)
+        case let .existing(name):
+            if let warning = ControlRoomText.newChatShared(worktreeChats[name, default: []].map(\.name), in: "worktree") { return (warning, true) }
+            let hasWorktree = branches.contains { $0.name == name && $0.worktree != nil && !$0.isWorktreeMissing }
+            return (hasWorktree ? ControlRoomText.newChatOpensWorktree : ControlRoomText.newChatMakesWorktree, false)
+        }
+    }
+
+    private var pickedPlace = ChatPlace.folder
+    private var pickedBranch = BranchPick.new
+    private var pickedBase: String?
     private var typedBranch: String?
-    /// What git last said about the name in the field.
-    private var nameAnswer: NameAnswer?
-    @ObservationIgnored private var isAskingAboutName = false
+    /// The live chats that work in a branch's worktree, by the branch.
+    private var worktreeChats: [String: [LiveChatPlace]] = [:]
+
+    private var suggestedBranch: String {
+        let name = GitCheckout.suggestedBranch(from: message)
+        return name.isEmpty ? "new-chat" : name
+    }
+
+    /// What is typed without the spaces around it, else the suggestion before git numbers it.
+    private var wantedBranch: String {
+        typedBranch?.trimmingCharacters(in: .whitespaces) ?? suggestedBranch
+    }
+
+    /// The branch that has the typed name already, in any letter case, as git's files have it.
+    private var takenBranch: String? {
+        guard typedBranch != nil else { return nil }
+        let name = wantedBranch.lowercased()
+        return branches.first { $0.name.lowercased() == name }?.name
+    }
+
+    /// What is asked of git; `nil`: the chat works in the project folder.
+    private var worktree: ChatWorktree? {
+        guard isInGit, place == .worktree else { return nil }
+        return switch branchPick {
+        case .new: .new(branch: wantedBranch, from: baseBranch)
+        case let .existing(name): .existing(branch: name)
+        }
+    }
 
     // MARK: The message and the start
 
@@ -249,7 +334,6 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         set {
             guard !isStarting else { return }
             typedMessage = newValue
-            askAboutName()
         }
     }
     private var typedMessage = ""
@@ -263,7 +347,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     var canStart: Bool {
         guard project != nil, isTmuxAvailable, checkout != nil, !isStarting, !hasStarted else { return false }
-        if hasBranchRow, branch == .worktree, wantedBranch.isEmpty { return false }
+        if case .new? = worktree, wantedBranch.isEmpty || takenBranch != nil { return false }
         return agent == .codex ? codex == .offered : account != nil
     }
 
@@ -301,15 +385,15 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     /// Where the chat opens, or what is missing; while a long checkout runs, that the window can go meanwhile.
     var footer: String {
         guard isTmuxAvailable else { return TmuxSettingText.caption(tmuxAvailable: false) }
-        guard let place else { return ControlRoomText.newChatFooter(sources.pane(target)) }
-        return isCheckoutLong ? ControlRoomText.newChatCheckout(place.pane) : ControlRoomText.newChatFooter(place.pane)
+        guard let keptPane else { return ControlRoomText.newChatFooter(sources.pane(target)) }
+        return isCheckoutLong ? ControlRoomText.newChatCheckout(keptPane.pane) : ControlRoomText.newChatFooter(keptPane.pane)
     }
 
     private let isTmuxAvailable: Bool
     /// While the chat starts its pane is kept for it, so asking for one would name another.
-    private var place: Place?
+    private var keptPane: KeptPane?
 
-    private struct Place {
+    private struct KeptPane {
         /// `nil`: it opens in Terminal.
         var pane: NewChatPane?
     }
@@ -320,8 +404,6 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     @ObservationIgnored private var checkoutWait: UUID?
     private var hasStarted = false
     @ObservationIgnored private var starting: Task<Bool, Never>?
-    /// A worktree made for a chat that did not start: the next try uses it.
-    @ObservationIgnored private var keptWorktree: (project: String, branch: String, folder: URL)?
     /// The project the card was opened from, by name, until it is found among those read.
     @ObservationIgnored private let openedName: String?
 
@@ -359,12 +441,10 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         if let starting { return await starting.value }
         guard canStart, let project else { return false }
         // As the card shows it now, whatever comes before the task below runs.
-        let branch = hasBranchRow && branch == .worktree ? wantedBranch : nil
-        let kept = keptWorktree.flatMap { $0.project == project.path && $0.branch == branch ? $0.folder : nil }
         let request = NewChatRequest(folder: URL(filePath: project.path), agent: agent, account: account, message: message,
-                                     worktreeBranch: branch, madeWorktree: kept, target: target)
+                                     worktree: worktree, target: target)
         let isSuggested = typedBranch == nil
-        place = Place(pane: sources.pane(target))
+        keptPane = KeptPane(pane: sources.pane(target))
         isStarting = true
         error = nil
         // Holds the model: the window may close and drop its card meanwhile.
@@ -376,7 +456,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     private func startChat(_ request: NewChatRequest, isSuggested: Bool) async -> Bool {
         let failure = await failure(of: request, isSuggested: isSuggested)
         isStarting = false
-        place = nil
+        keptPane = nil
         startingChat = nil
         guard let failure else {
             hasStarted = true
@@ -390,21 +470,21 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     /// Asks for the chat; what kept it from starting, in the card's words.
     private func failure(of request: NewChatRequest, isSuggested: Bool) async -> String? {
         var request = request
-        if isSuggested, let name = request.worktreeBranch {
+        if isSuggested, case let .new(name, from)? = request.worktree {
             // Git cannot read a folder that is gone either.
             guard ChatStarter.isFolder(request.folder) else { return ChatStartError.folderMissing.message }
             // Looked up once more: the name may have been taken since.
             guard let free = await sources.git.freeBranch(for: name, in: request.folder) else {
                 return ControlRoomText.newChatBranchesUnread
             }
-            request.worktreeBranch = free
+            request.worktree = .new(branch: free, from: from)
         }
         guard case let .failure(error) = await sources.starter.start(request, onStep: { reached($0) }) else { return nil }
-        if let made = error.madeWorktree, let branch = request.worktreeBranch {
-            keptWorktree = (request.folder.path, branch, made)
-            // The worktree is on this branch: a new suggestion would not find it.
-            typedBranch = branch
-            askAboutName()
+        if request.worktree != nil {
+            // The branches are others by now: the one just made, or the one that has the typed name.
+            await loadBranches()
+            // Its worktree is there: another try opens the chat in it.
+            if error.madeWorktree != nil, case let .new(branch, _)? = request.worktree { pickedBranch = .existing(branch) }
         }
         return error.message
     }
@@ -431,7 +511,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     /// The live chats' folders at once, then those of the chats on disk, which take a moment the first time.
     private func readFolders() async {
-        let live = sources.liveFolders()
+        let live = sources.liveChats().map(\.folder)
         await list(live)
         let onDisk = await sources.chatFolders()
         await list(live + onDisk)
@@ -457,10 +537,9 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         guard let project else { return }
         let (sources, folder) = (sources, URL(filePath: project.path))
         run { [weak self] in
-            let checkout = await Self.checkout(of: folder, live: sources.liveFolders().map(\.path), git: sources.git)
+            let checkout = await Self.checkout(of: folder, live: sources.liveChats(), git: sources.git)
             guard let self, self.project == project else { return }
             self.checkout = checkout
-            askAboutName()
         }
         run { [weak self] in
             let name = await sources.defaultAccount(folder)
@@ -472,76 +551,58 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     private struct Checkout: Sendable {
         /// `nil` outside git.
         var state: GitState?
-        /// A live chat works in it.
-        var isShared: Bool
+        /// The live chats that work in it.
+        var chats: [LiveChatPlace] = []
     }
 
-    /// The checkout of `folder` and whether one of the `live` folders is in it: at its root, or inside it and not in a
-    /// checkout of its own there (a worktree, a submodule).
     @concurrent
-    private nonisolated static func checkout(of folder: URL, live: [String], git: any GitCheckouts) async -> Checkout {
-        guard let state = await git.state(of: folder) else { return Checkout(state: nil, isShared: false) }
+    private nonisolated static func checkout(of folder: URL, live: [LiveChatPlace], git: any GitCheckouts) async -> Checkout {
+        guard let state = await git.state(of: folder) else { return Checkout() }
+        return Checkout(state: state, chats: await chats(live, in: state.root, git: git))
+    }
+
+    /// Those of the `live` chats that are in the checkout at `root`: at its root, or inside it and not in a checkout of
+    /// its own there (a worktree, a submodule).
+    @concurrent
+    private nonisolated static func chats(_ live: [LiveChatPlace], in root: URL, git: any GitCheckouts) async -> [LiveChatPlace] {
         let resolved = { (url: URL) in url.resolvingSymlinksInPath().path }
-        let root = resolved(state.root)
-        for path in Set(live) {
+        let root = resolved(root)
+        var inside: Set<String> = []
+        for path in Set(live.map(\.folder.path)) {
             let chat = URL(filePath: path)
             let place = resolved(chat)
-            if place == root { return Checkout(state: state, isShared: true) }
-            if place.hasPrefix(root + "/"), let own = await git.state(of: chat), resolved(own.root) == root {
-                return Checkout(state: state, isShared: true)
+            if place == root {
+                inside.insert(path)
+            } else if place.hasPrefix(root + "/"), let own = await git.state(of: chat), resolved(own.root) == root {
+                inside.insert(path)
             }
         }
-        return Checkout(state: state, isShared: false)
+        return live.filter { inside.contains($0.folder.path) }
     }
 
-    // MARK: The branch's name
-
-    private struct NameQuestion: Equatable {
-        var project: String
-        var name: String
-        var isTyped: Bool
+    /// Asks git for the project's branches, and who works in their worktrees: as a worktree is picked, and as their list
+    /// opens. The ones read before stay when git cannot list them.
+    func readBranches() {
+        run { [weak self] in await self?.loadBranches() }
     }
 
-    private struct NameAnswer {
-        var question: NameQuestion
-        /// For a suggested name: itself, or with a number when it exists.
-        var freeName: String?
-        /// For a typed one.
-        var exists = false
+    private func loadBranches() async {
+        guard let project else { return }
+        let read = await Self.branches(in: URL(filePath: project.path), live: sources.liveChats(), git: sources.git)
+        guard let read, self.project == project else { return }
+        (branches, worktreeChats) = read
     }
 
-    private var suggestedBranch: String {
-        let name = GitCheckout.suggestedBranch(from: message)
-        return name.isEmpty ? "new-chat" : name
-    }
-
-    /// What is typed without the spaces around it, else the suggestion before git numbers it.
-    private var wantedBranch: String {
-        typedBranch?.trimmingCharacters(in: .whitespaces) ?? suggestedBranch
-    }
-
-    private var nameQuestion: NameQuestion {
-        NameQuestion(project: project?.path ?? "", name: wantedBranch, isTyped: typedBranch != nil)
-    }
-
-    /// One git call at a time: typing goes on meanwhile, and the newest name is asked about next.
-    private func askAboutName() {
-        let question = nameQuestion
-        guard hasBranchRow, !isAskingAboutName, !question.name.isEmpty, nameAnswer?.question != question else { return }
-        isAskingAboutName = true
-        run { [weak self, git = sources.git] in
-            let folder = URL(filePath: question.project)
-            var answer = NameAnswer(question: question)
-            if question.isTyped {
-                answer.exists = await git.branchExists(question.name, in: folder) == true
-            } else {
-                answer.freeName = await git.freeBranch(for: question.name, in: folder)
-            }
-            guard let self else { return }
-            nameAnswer = answer
-            isAskingAboutName = false
-            askAboutName()
+    @concurrent
+    private nonisolated static func branches(
+        in folder: URL, live: [LiveChatPlace], git: any GitCheckouts
+    ) async -> (branches: [GitBranch], chats: [String: [LiveChatPlace]])? {
+        guard let branches = await git.branches(in: folder) else { return nil }
+        var found: [String: [LiveChatPlace]] = [:]
+        for branch in branches where !branch.isWorktreeMissing {
+            if let worktree = branch.worktree { found[branch.name] = await chats(live, in: worktree, git: git) }
         }
+        return (branches, found)
     }
 
     // MARK: Tasks

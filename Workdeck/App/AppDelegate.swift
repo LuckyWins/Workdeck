@@ -169,7 +169,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let (controlRoom, controlRoomGrid, folders, chats) = (controlRoom, controlRoomGrid, notesFolders, chats)
         let (codex, tmux) = (codex, workdeckTmux)
         return NewChatSources(
-            liveFolders: { controlRoom.liveFolders },
+            liveChats: { controlRoom.liveChatPlaces },
             chatFolders: { await folders.chatFolders() },
             defaultAccount: { folder in
                 chats.defaultAccount(forProject: await folders.projectDirectoryName(of: folder))?.name

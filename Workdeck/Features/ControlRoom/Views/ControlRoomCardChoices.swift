@@ -31,6 +31,8 @@ nonisolated enum ControlRoomChoiceMetrics {
     static let linkHovered = ControlRoomDialogCardMetrics.color(0x7D, 0xBB, 0xFF, light: .linkColor)
     /// What went wrong, as text: the close card's red, `#FF6961`; the system red.
     static let error = ControlRoomDialogCardMetrics.color(0xFF, 0x69, 0x61, light: .systemRed)
+    /// What a choice would do to another chat, as text: `#FFB340`; the orange every other text has.
+    static let warning = ControlRoomDialogCardMetrics.color(0xFF, 0xB3, 0x40, light: ControlRoomTextColor.orange)
 
     private static func systemBlue(in appearance: NSAppearance) -> NSColor {
         ControlRoomDialogCardMetrics.system(.systemBlue, in: appearance)
@@ -171,9 +173,11 @@ struct ControlRoomCardStop: NSViewRepresentable {
 struct ControlRoomChoiceCard: View {
     let title: String
     let note: String
+    /// `note` as it is drawn when a part of it looks different.
+    var drawnNote: AttributedString?
     /// The title for VoiceOver, without its symbol.
     var spokenTitle: String?
-    /// Shown under the resting pointer: the whole of a title that a narrow card can cut. None for a title of Workdeck's own.
+    /// Shown under the resting pointer: the whole of a name that a narrow card can cut. None for a text of Workdeck's own.
     var help = ""
     let isPicked: Bool
     /// Whether it can be picked at all; dimmed when not.
@@ -224,7 +228,7 @@ struct ControlRoomChoiceCard: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(Color(nsColor: ControlRoomDialogCardMetrics.text))
             // One line even while there is nothing to say yet, so the card keeps its height.
-            Text(verbatim: note.isEmpty ? " " : note)
+            (drawnNote.map { Text($0) } ?? Text(verbatim: note.isEmpty ? " " : note))
                 .font(.system(size: 11))
                 .foregroundStyle(Color(nsColor: ControlRoomDialogCardMetrics.note))
             if let usage, let percent = usage.usedPercent {
@@ -325,65 +329,6 @@ nonisolated struct ControlRoomChoiceRow: Layout {
             let height = items.map { subviews[$0].sizeThatFits(ProposedViewSize(width: each, height: nil)).height }.max() ?? 0
             return (items, each, max(height, taller ?? 0))
         }
-    }
-}
-
-/// One line of a card's radio buttons, as the artboard's; `detail` follows its label.
-struct ControlRoomRadioLine<Detail: View>: View {
-    let title: String
-    /// `detail` as VoiceOver reads it after the title.
-    var spokenDetail = ""
-    let isPicked: Bool
-    let isEnabled: Bool
-    let onPick: () -> Void
-    @ViewBuilder let detail: Detail
-
-    /// From the line's leading edge to its title, where a note under it starts too.
-    static var indent: CGFloat { 29 }
-
-    @State private var hasKeyboard = false
-
-    var body: some View {
-        Button(action: onPick) {
-            HStack(spacing: 0) {
-                mark
-                    .frame(width: Self.indent, alignment: .leading)
-                Text(verbatim: title)
-                    .foregroundStyle(Color(nsColor: ControlRoomDialogCardMetrics.text))
-                    .fixedSize()
-                detail
-                    .padding(.leading, 8)
-            }
-            .font(.system(size: 13))
-            .padding(.vertical, 2)
-            .padding(.trailing, 6)
-            .modifier(ControlRoomChoiceFocus(isOn: hasKeyboard, radius: 6))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(ControlRoomCardPressStyle())
-        .focusable(false)
-        .disabled(!isEnabled)
-        .accessibilityHidden(true)
-        .overlay {
-            ControlRoomCardStop(
-                label: spokenDetail.isEmpty ? title : "\(title), \(spokenDetail)", isPicked: isPicked, isEnabled: isEnabled,
-                onFocusChange: { hasKeyboard = $0 }, action: onPick
-            )
-        }
-    }
-
-    private var mark: some View {
-        ZStack {
-            if isPicked {
-                Circle().fill(Color(nsColor: ControlRoomDialogCardMetrics.blue))
-                Circle().fill(.white).frame(width: 5, height: 5)
-            } else {
-                Circle().fill(Color(nsColor: ControlRoomDialogCardMetrics.box))
-                Circle().strokeBorder(Color(nsColor: ControlRoomDialogCardMetrics.note), lineWidth: 1)
-            }
-        }
-        .frame(width: 14, height: 14)
-        .padding(.leading, 5)
     }
 }
 

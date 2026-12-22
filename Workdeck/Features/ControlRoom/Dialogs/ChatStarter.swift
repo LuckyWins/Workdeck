@@ -10,15 +10,13 @@ nonisolated struct NewChatRequest: Equatable, Sendable, CustomStringConvertible,
     var account: String?
     /// The agent's first prompt; nothing but whitespace is none.
     var message: String
-    /// The branch a new worktree gets; `nil`: the chat works in `folder` itself.
-    var worktreeBranch: String?
-    /// The worktree an earlier try made for that branch: used while it is there, instead of making another.
-    var madeWorktree: URL?
+    /// Where git has the chat work; `nil`: in `folder` itself.
+    var worktree: ChatWorktree?
     var target: PaneTarget
 
     var description: String { "NewChatRequest(\(agent.rawValue))" }
     var customMirror: Mirror {
-        Mirror(self, children: ["agent": agent, "account": account as Any, "inWorktree": worktreeBranch != nil, "target": target],
+        Mirror(self, children: ["agent": agent, "account": account as Any, "inWorktree": worktree != nil, "target": target],
                displayStyle: .struct)
     }
 }
@@ -57,7 +55,7 @@ nonisolated enum ChatStartError: Error, Equatable, Sendable, CustomStringConvert
         }
     }
 
-    /// The worktree a start that failed left for the next.
+    /// The worktree a start that failed left: its branch opens there.
     var madeWorktree: URL? {
         switch self {
         case let .notStarted(worktree), let .startUnknown(_, worktree): worktree
@@ -154,13 +152,13 @@ final class ChatStarter: ChatStarting {
         onStep(.paneKept(baseName: name))
         var worktree: URL?
         var folder = request.folder
-        if let branch = request.worktreeBranch {
+        if let wanted = request.worktree {
             let subfolder = await git.state(of: request.folder)?.subfolder ?? ""
-            let made = try await self.worktree(on: branch, for: request, onStep: onStep)
+            let checkout = try await add(wanted, in: request.folder, onStep: onStep)
             // The project's own place in the repository; the branch may not have it.
-            let place = made.appending(path: subfolder)
-            folder = subfolder.isEmpty || !Self.isFolder(place) ? made : place
-            worktree = made
+            let place = checkout.appending(path: subfolder)
+            folder = subfolder.isEmpty || !Self.isFolder(place) ? checkout : place
+            worktree = checkout
         }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
         let directory = URL(filePath: GitCheckout.repositoryPath(of: folder.path))
@@ -172,13 +170,10 @@ final class ChatStarter: ChatStarting {
         }
     }
 
-    private func worktree(
-        on branch: String, for request: NewChatRequest, onStep: (ChatStartStep) -> Void
-    ) async throws(ChatStartError) -> URL {
-        if let made = request.madeWorktree, Self.isFolder(made) { return made }
+    private func add(_ worktree: ChatWorktree, in folder: URL, onStep: (ChatStartStep) -> Void) async throws(ChatStartError) -> URL {
         onStep(.checkout(isRunning: true))
         defer { onStep(.checkout(isRunning: false)) }
-        switch await git.addWorktree(branch: branch, in: request.folder) {
+        switch await git.addWorktree(worktree, in: folder) {
         case let .success(folder): return folder
         case let .failure(error): throw .noWorktree(error)
         }
