@@ -17,7 +17,7 @@ enum CLIResume {
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         if let account, let off = CLIResult.accountOff(account, in: store) { return off }
         let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
-        let live = CLISessions.live(in: environment)
+        let live = CLISessions.open(in: environment)
         // A chat with a live session in Workdeck's tmux is attached to, even while it is open elsewhere too: starting
         // it again would write to it from one more place. Matched by the pane's process, not the name, which `/clear`
         // leaves on another conversation. Asked before the chats are read, so a new chat that has no transcript yet is
@@ -41,7 +41,7 @@ enum CLIResume {
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
         // Read again: the chats' scan above may have taken a while, and the chat may have been opened meanwhile.
-        if !force, let session = CLISessions.live(in: environment).first(where: { $0.id == chat.id }) {
+        if !force, let session = CLISessions.open(in: environment).first(where: { $0.id == chat.id }) {
             // A title is display-only: shown on a terminal, never in piped output.
             let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
             return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
@@ -105,7 +105,7 @@ enum CLIResume {
         guard let tmux = tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams) else {
             return refusal(TmuxRunner.notInstalled)
         }
-        switch tmux.session(for: id, live: CLISessions.live(in: environment), parentPID: environment.parentPID) {
+        switch tmux.session(for: id, live: CLISessions.open(in: environment), parentPID: environment.parentPID) {
         case .success(let name): return finished(tmux.attach(name: name))
         case .failure(let error): return refusal(error.message)
         }
@@ -158,7 +158,7 @@ enum CLIResume {
     /// The Default Account of the project whose newest chat ran in `folder` while it is on, else the first account on.
     private static func defaultAccount(for folder: URL, data: InteractiveData, links: Set<String>) async -> String {
         let chats = await ChatIndex().scan(data.instances, links: links)
-        return ChatDefaultAccounts.projectDirectoryName(of: folder, in: chats).flatMap { data.defaultAccount(forProject: $0) }
+        return data.defaultAccount(forProject: ChatDefaultAccounts.projectDirectoryName(of: folder, in: chats))
             ?? data.enabledInstances.first?.name ?? ClaudeInstance.mainName
     }
 

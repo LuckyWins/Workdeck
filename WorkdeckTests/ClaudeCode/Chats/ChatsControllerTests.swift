@@ -554,7 +554,7 @@ struct ChatsControllerTests {
         let controller = try await makeController(launcher: launcher)
         let work = try #require(controller.instances.instances.last)
         let (c1, c2) = (controller.chats[0], controller.chats[1])
-        controller.setMoving(true, chat: "c1")
+        #expect(controller.beginMoving("c1"))
         await controller.continueChat(c1, in: work)
         #expect(controller.actionError == "Control Room is moving this chat to another account.")
         // Asked before the move began, answered during it.
@@ -563,9 +563,46 @@ struct ChatsControllerTests {
         #expect(launcher.commands.isEmpty && ChatLinkStore(defaults: defaults).links.isEmpty)
         await controller.continueChat(c2, in: work)
         #expect(launcher.commands.count == 1 && controller.actionError == nil)
-        controller.setMoving(false, chat: "c1")
+        controller.finishMoving("c1")
         await controller.continueChat(c1, in: work)
         #expect(launcher.commands.count == 2)
+    }
+
+    /// "Continue Anyway", its `claude` still starting: a move would not see it.
+    @Test func aChatTheWindowIsOpeningIsNotMoved() async throws {
+        try makeChat()
+        let tmux = FakeWorkdeckTmux()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), tmux: tmux, settings: tmuxSetting(true))
+        let work = try #require(controller.instances.instances.last)
+        var began: [Bool] = []
+        tmux.runGate = { began.append(controller.beginMoving("c1")) }
+        await controller.continueChat(controller.chats[0], in: work)
+        #expect(began == [false])
+        #expect(controller.beginMoving("c1"))
+    }
+
+    /// Resumed, with no prompt yet: the session store lists no such chat, so neither does the window, and it is open all
+    /// the same. A click asks.
+    @Test(arguments: [true, false]) func aResumedChatWithoutAPromptIsOpen(inTmux: Bool) async throws {
+        try makeChat()
+        var resumed = liveSession()
+        resumed.isBlank = true
+        let tmux = FakeWorkdeckTmux()
+        if inTmux { tmux.names = ["c1": "c1"] }
+        let launcher = FakeTerminalLauncher()
+        let controller = try await makeController(launcher: launcher, live: [resumed], tmux: tmux, settings: tmuxSetting(true))
+        let work = try #require(controller.instances.instances.last)
+        let chat = controller.chats[0]
+        #expect(controller.liveSession(of: chat) == nil && controller.tmuxName(of: chat) == nil && !controller.canContinueWithAnotherAccount(chat))
+        #expect(controller.livePIDs == [4242])
+        await controller.continueChat(chat, in: work)
+        let pending = try #require(controller.pendingContinue)
+        #expect(pending.inTmux == inTmux)
+        #expect(tmux.runs.isEmpty && launcher.commands.isEmpty)
+        if inTmux {
+            await controller.attachOrContinue(pending)
+            #expect(tmux.attached == ["c1"] && tmux.runs.isEmpty && launcher.commands.isEmpty)
+        }
     }
 
     /// A new chat opens in the repository, so its Default Account is what counts, not the worktree's.
@@ -578,10 +615,16 @@ struct ChatsControllerTests {
         #expect(controller.defaultAccounts == ["-project": "work"])
         await controller.setDefaultAccount("main", forProjectOfChat: "w1", on: "main")
         #expect(controller.defaultAccounts == ["-project": "main"])
-        // No chat ran in the repository itself: nothing is kept by its name, so the chat's own folder has it.
+        // No chat ran in the repository itself: it is kept by the name Claude Code will give it, where the New chat card
+        // looks, and never by the worktree's, which is a branch's.
         await controller.setDefaultAccount("work", forProjectOfChat: "w2", on: "main")
-        let own = try #require(controller.chats.first { $0.id == "w2" }).projectDirectoryName
-        #expect(controller.defaultAccounts == ["-project": "main", own: "work"])
+        let repository = home.appending(path: "other")
+        let key = ChatDefaultAccounts.projectDirectoryName(of: repository, in: controller.chats)
+        #expect(key.hasSuffix("-other"))
+        #expect(controller.defaultAccounts == ["-project": "main", key: "work"])
+        #expect(!controller.defaultAccounts.keys.contains { $0.contains("fix") })
+        let folders = NotesFolderSource(index: ChatIndex(), instances: { controller.instances.instances }, liveCwds: { [] })
+        #expect(await folders.projectDirectoryName(of: repository) == key)
         await controller.setDefaultAccount("work", forProjectOfChat: "gone", on: "main")
         #expect(controller.defaultAccounts.count == 2)
     }

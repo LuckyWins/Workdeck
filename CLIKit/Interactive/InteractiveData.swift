@@ -15,6 +15,8 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var chats: [ChatSummary] = []
     /// Both agents' live sessions in the notch's order.
     var sessions: [ClaudeSession] = []
+    /// Live sessions that wait for their first prompt, a resumed chat among them: not listed, but their chats are open.
+    var blankSessions: [ClaudeSession] = []
     /// One block per account that is on, then Codex's (`CLILimits.blocks`).
     var limits: [CLILimitsBlock] = []
     /// Project directory name → instance name (`ChatDefaultAccounts`), read only.
@@ -39,6 +41,11 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var isSSH = false
     /// The update the app remembers while it is newer than this command's app (settings spec §5.6).
     var availableUpdate: AvailableUpdate?
+
+    /// The session that has the chat open, one without a prompt yet included.
+    func openSession(ofChat id: String) -> ClaudeSession? {
+        (sessions + blankSessions).first { $0.id == id }
+    }
 
     /// The name of the session of Workdeck's tmux that `session` runs in, where ⏎ attaches; `nil` outside it. By
     /// process (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`): after `/clear` the chat's ID is new, the tmux

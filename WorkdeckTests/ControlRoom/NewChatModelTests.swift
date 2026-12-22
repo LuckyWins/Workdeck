@@ -109,6 +109,22 @@ struct AccountChoiceTests {
         #expect(AccountChoice.firstPick(in: []) == nil)
     }
 
+    /// Known to have no one signed in: whatever it was read to have used, it has nothing left to use, and none is compared
+    /// with it.
+    @Test func aSignedOutAccountIsNeverTheFirstPick() {
+        var out = usage("out", 3)
+        out.isSignedIn = false
+        let choices = AccountChoice.all(accounts: [out, usage("main", 40), usage("work", 60)], now: fixedNow)
+        #expect(choices.map(\.isSignedIn) == [false, true, true])
+        #expect(choices[0].usedPercent == nil && choices[0].resetsAt == nil && choices[0].level == .normal)
+        #expect(choices.map(\.isMostLeft) == [false, true, false])
+        #expect(AccountChoice.firstPick(in: choices) == "main")
+        #expect(AccountChoice.all(accounts: [out, usage("main", 40)], now: fixedNow).allSatisfy { !$0.isMostLeft })
+        #expect(AccountChoice.firstPick(in: AccountChoice.all(accounts: [out, usage("main")], now: fixedNow)) == "main")
+        #expect(AccountChoice.firstPick(in: AccountChoice.all(accounts: [out, usage("main", 100)], now: fixedNow)) == "main")
+        #expect(AccountChoice.firstPick(in: AccountChoice.all(accounts: [out], now: fixedNow)) == nil)
+    }
+
     /// One account has nothing to be compared with; of two alike the first is marked.
     @Test func oneAccountIsMarkedOfSeveral() {
         #expect(AccountChoice.all(accounts: [usage("main", 10)], now: fixedNow).map(\.isMostLeft) == [false])
@@ -644,18 +660,35 @@ final class NewChatModelTests {
         #expect(model.error == nil)
     }
 
+    /// Never by itself, not even as the project's Default Account; by hand it can be, and Claude Code asks for its sign-in.
+    @Test func aSignedOutAccountIsPickedByHandOnly() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.live = [folder]
+        fixture.accounts[0].isSignedIn = false
+        fixture.defaultAccounts = [folder.path: "main"]
+        let model = await fixture.model()
+        #expect(model.account == "work")
+        fixture.accounts[1].isSignedIn = false
+        #expect(model.account == nil && !model.canStart && !model.isReadingProject)
+        model.account = "main"
+        #expect(model.account == "main" && model.canStart)
+        #expect(await model.start())
+        #expect(fixture.starter.requests.map(\.account) == ["main"])
+    }
+
     /// The worktree is there already: the next try is told of it, so it neither fails on its branch nor makes another.
-    @Test func tryingAgainUsesTheWorktreeThatWasMade() async throws {
+    @Test(arguments: [true, false]) func tryingAgainUsesTheWorktreeThatWasMade(isKnown: Bool) async throws {
         let folder = try fixture.folder("Workdeck", minutesAgo: 1)
         fixture.checkOut(folder)
         let model = await fixture.model(project: folder.path)
         model.message = "Review"
         model.branch = .worktree
         let made = URL(filePath: try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 0).path)
-        fixture.starter.results = [.failure(.notStarted(worktree: made)), .failure(.notStarted(worktree: made))]
+        let error = isKnown ? ChatStartError.notStarted(worktree: made) : .startUnknown(.claudeCode, worktree: made)
+        fixture.starter.results = [.failure(error), .failure(error)]
         #expect(await !model.start())
         fixture.git.branches = ["main", "review"]
-        #expect(model.error == "The chat could not be started. Its worktree is ready in \(made.path).")
+        #expect(model.error == error.message && model.error?.contains(made.path) == true)
         model.message = "Review it"
         await model.settle()
         #expect(model.branchName == "review")

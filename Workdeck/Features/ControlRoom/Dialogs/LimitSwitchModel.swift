@@ -40,7 +40,7 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
     private var lastLimit: ChatLimit
     private var lastPane: NewChatPane?
     /// The move began, and did not leave the chat as it was: what the card shows is what it was about.
-    private var isSettled: Bool { isMoving || hasMoved || command != nil }
+    private var isSettled: Bool { isMoving || hasMoved || hasEnded }
 
     private var currentPane: NewChatPane? {
         chat.slot.map { NewChatPane(number: $0 + 1, replaces: nil) } ?? sources.pane()
@@ -48,23 +48,24 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
 
     // MARK: The accounts
 
-    /// The accounts that are on: those to pick from, the most left first, one whose limits are not known after them, a
-    /// full one last; then the chat's own.
+    /// The accounts that are on: those to pick from, the most left first and one whose limits are not known last; then a
+    /// full one, one nobody is signed in to, and the chat's own.
     var choices: [AccountChoice] {
         let accounts = sources.accounts()
         let own = chat.account
         // The chat's own is left out of the comparison: none can be continued with it.
         let others = AccountChoice.all(accounts: accounts.filter { $0.name != own }, now: sources.now())
         let known = others.filter { $0.level != .full && $0.usedPercent != nil }.sorted { ($0.usedPercent ?? 0) < ($1.usedPercent ?? 0) }
-        return known + others.filter { $0.usedPercent == nil } + others.filter { $0.level == .full }
+        return known + others.filter { $0.usedPercent == nil && $0.isSignedIn } + others.filter { $0.level == .full }
+            + others.filter { !$0.isSignedIn }
             + AccountChoice.all(accounts: accounts.filter { $0.name == own }, now: sources.now())
     }
 
     func canPick(_ choice: AccountChoice) -> Bool {
-        choice.name != chat.account && choice.level != .full
+        choice.name != chat.account && choice.level != .full && choice.isSignedIn
     }
 
-    /// The one with the most left at first; it stays while its usage changes, until it is full or off. `nil` when none can
+    /// The one with the most left at first; it stays while its usage changes, until it is full, signed out or off. `nil` when none can
     /// be picked.
     var picked: String? {
         get {
@@ -100,6 +101,8 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
     private(set) var command: String?
     private(set) var isMoving = false
     private var hasMoved = false
+    /// The chat ended where it was, and is not known to run on the other account.
+    private var hasEnded = false
 
     var canContinue: Bool { !isSettled && picked != nil }
 
@@ -122,8 +125,8 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
 
     /// Moves the chat to the picked account and answers whether it runs there. One move at a time and one from a card:
     /// pressed again, it is the same move. `false` as well when the terminal holds something the card has not said yet:
-    /// it says so now (`caution`), nothing has changed, and the next press moves the chat. After an `error` without a
-    /// `command` it can be tried again.
+    /// it says so now (`caution`), nothing has changed, and the next press moves the chat. After an `error` that
+    /// left the chat where it was (`canContinue`) it can be tried again.
     @discardableResult
     func `continue`() async -> Bool {
         if let moving { return await moving.value }
@@ -160,6 +163,7 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
         }
         error = failure.map { ControlRoomText.limitSwitchError($0, from: chat.account, to: target) }
         command = failure?.command
+        hasEnded = failure?.leavesChatWhereItWas == false
         isMoving = false
         moving = nil
         return false

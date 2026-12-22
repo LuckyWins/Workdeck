@@ -76,6 +76,14 @@ nonisolated enum WorkdeckTmux {
         return sessionName(forChat: "\(base)-\(number)")
     }
 
+    /// Whether `name` is one `newSessionName(forChat:taken:)` gives the chat `id`: the ID, or `<id>-N`.
+    static func isSessionName(_ name: String, forChat id: String) -> Bool {
+        guard name != id else { return true }
+        guard name.hasPrefix(id + "-") else { return false }
+        let number = name.dropFirst(id.count + 1)
+        return !number.isEmpty && number.allSatisfy { $0.isASCII && $0.isNumber }
+    }
+
     /// The command a chat's pane runs: `command` with `COLORTERM=truecolor`, which tmux 3.6 and later set in every pane
     /// anyway and older ones do not. True color also needs `CLAUDE_CODE_TMUX_TRUECOLOR=1` in `claude`'s own environment,
     /// which `command` sets (the login shell drops `CLAUDE*` variables set before it). `env` replaces itself, so the

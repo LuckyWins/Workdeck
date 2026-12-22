@@ -1318,10 +1318,21 @@ struct InteractiveDataSourceTests {
         liveness.startTimes[21] = fixedNow.addingTimeInterval(-3600)
         liveness.startTimes[31] = fixedNow.addingTimeInterval(-3600)
         let data = InteractiveDataSource().loadWithoutChats(environment)
-        #expect(Set(data.sessions.map(\.id)) == ["c1", "c2"])
+        #expect(Set(data.sessions.map(\.id)) == ["c1", "c2"] && data.blankSessions.isEmpty)
         #expect(data.parentPIDs == [21: 20, 20: 10, 10: 5, 5: 3])
         let pane = [TmuxSession(name: "chat", panePID: 5)]
         #expect(WorkdeckTmux.sessionName(runningProcess: 21, parent: { data.parentPIDs[$0] }, in: pane) == "chat")
+    }
+
+    /// A chat resumed and not written to since is not listed, but is open: it is matched to its pane too.
+    @Test func aSessionWithoutAPromptIsReadToo() {
+        var environment = CLIEnvironment.test()
+        environment.parentPID = { $0 == 21 ? 20 : nil }
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 21; $0.source = "resume" }, to: environment.sessionsDirectory)
+        (environment.liveness as! FakeLiveness).startTimes[21] = fixedNow.addingTimeInterval(-3600)
+        let data = InteractiveDataSource().loadWithoutChats(environment)
+        #expect(data.sessions.isEmpty && data.blankSessions.map(\.id) == ["c1"])
+        #expect(data.parentPIDs == [21: 20])
     }
 
     /// A session whose process is already an ancestor of an earlier session's is still walked itself.

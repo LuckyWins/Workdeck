@@ -36,6 +36,8 @@ nonisolated enum ChatStartError: Error, Equatable, Sendable, CustomStringConvert
     case noWorktree(GitError)
     /// tmux did not start the chat. A worktree made for it stays.
     case notStarted(worktree: URL?)
+    /// tmux does not say whether the chat started. A worktree made for it stays.
+    case startUnknown(AgentKind, worktree: URL?)
 
     var message: String {
         switch self {
@@ -48,6 +50,18 @@ nonisolated enum ChatStartError: Error, Equatable, Sendable, CustomStringConvert
         case let .noWorktree(error): error.message
         case .notStarted(nil): "The chat could not be started."
         case let .notStarted(worktree?): "The chat could not be started. Its worktree is ready in \(worktree.path)."
+        case let .startUnknown(agent, worktree):
+            // The Chats window has Claude Code's chats only.
+            "Workdeck does not know whether the chat started. Look \(agent == .codex ? "for it in the list" : "in the Chats window") "
+                + "before you start it again." + (worktree.map { " Its worktree is in \($0.path)." } ?? "")
+        }
+    }
+
+    /// The worktree a start that failed left for the next.
+    var madeWorktree: URL? {
+        switch self {
+        case let .notStarted(worktree), let .startUnknown(_, worktree): worktree
+        default: nil
         }
     }
 
@@ -61,6 +75,7 @@ nonisolated enum ChatStartError: Error, Equatable, Sendable, CustomStringConvert
         case .messageTooLong: "messageTooLong"
         case .noWorktree: "noWorktree"
         case .notStarted: "notStarted"
+        case .startUnknown: "startUnknown"
         }
     }
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
@@ -85,6 +100,7 @@ final class ChatStarter: ChatStarting {
     /// The accounts that are on.
     private let accounts: () -> [ClaudeInstance]
     private let codexBinary: () -> URL?
+    private let sleep: (Duration) async -> Void
     private let log: (String) -> Void
 
     init(
@@ -93,6 +109,7 @@ final class ChatStarter: ChatStarting {
         panes: any PaneReserving,
         accounts: @escaping () -> [ClaudeInstance],
         codexBinary: @escaping () -> URL?,
+        sleep: @escaping (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         log: @escaping (String) -> Void = { WorkdeckLog.controlRoom.notice("\($0, privacy: .public)") }
     ) {
         self.tmux = tmux
@@ -100,6 +117,7 @@ final class ChatStarter: ChatStarting {
         self.panes = panes
         self.accounts = accounts
         self.codexBinary = codexBinary
+        self.sleep = sleep
         self.log = log
     }
 
@@ -137,10 +155,12 @@ final class ChatStarter: ChatStarting {
         }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
         let directory = URL(filePath: GitCheckout.repositoryPath(of: folder.path))
-        guard let command = command(folder), let session = await tmux.run(command, baseName: name, in: directory) else {
-            throw .notStarted(worktree: worktree)
+        guard let command = command(folder) else { throw .notStarted(worktree: worktree) }
+        switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: name, in: directory) {
+        case let .started(session): return session
+        case .notStarted: throw .notStarted(worktree: worktree)
+        case .unknown: throw .startUnknown(request.agent, worktree: worktree)
         }
-        return session
     }
 
     private func worktree(on branch: String, for request: NewChatRequest) async throws(ChatStartError) -> URL {

@@ -59,7 +59,8 @@ struct NotesFolderSourceTests {
     }
 
     /// Default Accounts are kept by the name of the folder Claude Code keeps a project's chats in: the newest chat's
-    /// that ran there, through a symbolic link too, as `workdeck new` finds it.
+    /// that ran there, through a symbolic link too, as `workdeck new` finds it; where none ran, the name Claude Code will
+    /// give that folder.
     @Test func aFoldersProjectIsItsNewestChats() async throws {
         let main = ClaudeInstance.main(home: home)
         let project = home.appending(path: "orbit-app")
@@ -76,6 +77,21 @@ struct NotesFolderSourceTests {
         let source = NotesFolderSource(index: ChatIndex(), instances: { [main] }, liveCwds: { [] })
         #expect(await source.projectDirectoryName(of: project) == "-project-new")
         #expect(await source.projectDirectoryName(of: link) == "-project-new")
-        #expect(await source.projectDirectoryName(of: home) == nil)
+        #expect(await source.projectDirectoryName(of: URL(filePath: "/p/Old app.v2")) == "-p-Old-app-v2")
+        let unused = home.appending(path: "unused_1")
+        let shortcut = home.appending(path: "shortcut")
+        try FileManager.default.createDirectory(at: unused, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: shortcut, withDestinationURL: unused)
+        let name = await source.projectDirectoryName(of: unused)
+        #expect(name.hasSuffix("-unused-1") && name.hasPrefix("-") && !name.contains("/"))
+        #expect(await source.projectDirectoryName(of: shortcut) == name)
+    }
+
+    /// A chat that began in the repository and is kept with a worktree's: that name holds the branch's.
+    @Test func aWorktreesNameIsNoRepositorys() async throws {
+        let main = ClaudeInstance.main(home: home)
+        try writeChat("r--claude-worktrees-fix", cwd: "/p/r", title: "a", in: main)
+        let source = NotesFolderSource(index: ChatIndex(), instances: { [main] }, liveCwds: { [] })
+        #expect(await source.projectDirectoryName(of: URL(filePath: "/p/r")) == "-p-r")
     }
 }

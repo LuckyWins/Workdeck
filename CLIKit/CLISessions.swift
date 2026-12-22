@@ -2,9 +2,16 @@ import Foundation
 
 /// `workdeck sessions`: the live Claude Code and Codex sessions, read without touching their event files.
 enum CLISessions {
-    /// Both agents' live sessions in the notch's order. The stores never delete or trim files and never watch
-    /// (watching would create the folder); a missing folder means no sessions.
+    /// Both agents' live sessions in the notch's order, as the lists show them: without those that wait for their first
+    /// prompt.
     static func live(in environment: CLIEnvironment) -> [ClaudeSession] {
+        open(in: environment).filter { !$0.isBlank }
+    }
+
+    /// Every session that has a chat open, in the same order. A chat resumed and not written to since is among them: what
+    /// starts a chat asks here. The stores never delete or trim files and never watch (watching would create the folder);
+    /// a missing folder means no sessions.
+    static func open(in environment: CLIEnvironment) -> [ClaudeSession] {
         let claude = ClaudeSessionStore(
             directory: environment.sessionsDirectory,
             liveness: environment.liveness,
@@ -22,7 +29,7 @@ enum CLISessions {
         )
         claude.reload()
         codex.reload()
-        return (claude.sessions + codex.sessions).sorted(by: ClaudeSessionStore.displayOrder)
+        return (claude.sessions + claude.blankSessions + codex.sessions + codex.blankSessions).sorted(by: ClaudeSessionStore.displayOrder)
     }
 
     nonisolated static func lines(_ sessions: [ClaudeSession], now: Date) -> [String] {

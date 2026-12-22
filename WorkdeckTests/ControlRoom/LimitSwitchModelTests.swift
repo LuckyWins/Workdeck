@@ -81,6 +81,23 @@ final class LimitSwitchModelTests {
         #expect(model.picked == "work")
     }
 
+    /// Nothing can go on there: after a full one, which can again once its limit resets. A sign-in that is not known counts
+    /// as one.
+    @Test func aSignedOutAccountCannotBePicked() async {
+        accounts[3].isSignedIn = false
+        let model = await model()
+        #expect(model.choices.map(\.name) == ["work", "dev", "spare", "home", "main"])
+        #expect(model.choices.map(model.canPick) == [true, true, false, false, false])
+        #expect(model.picked == "work")
+        model.picked = "home"
+        #expect(model.picked == "work")
+        accounts[2].isSignedIn = false
+        #expect(model.picked == "dev", "signed out meanwhile")
+        accounts[3].isSignedIn = true
+        model.picked = "home"
+        #expect(model.picked == "home")
+    }
+
     /// The pick stays while the usage moves; one that fills or is turned off meanwhile gives way to the best left.
     @Test func thePickHoldsUntilItCannot() async {
         let model = await model()
@@ -198,6 +215,22 @@ final class LimitSwitchModelTests {
     }
 
     /// The card or the window goes: the move goes on, and the checkbox still counts.
+    /// Nobody knows whether it runs there: another Continue could start it twice, and so could a command.
+    @Test func aStartNobodyKnowsOfIsTheEndToo() async {
+        let model = await model()
+        model.setsDefault = true
+        switcher.results = [.failure(.startUnknown)]
+        #expect(await !model.continue())
+        #expect(model.error == ControlRoomText.limitSwitchError(.startUnknown, from: "main", to: "home") && model.command == nil)
+        #expect(!model.canContinue && !model.isMoving)
+        model.picked = "work"
+        #expect(model.picked == "home" && model.error != nil)
+        #expect(await !model.continue())
+        #expect(switcher.moves.count == 1 && defaults.isEmpty)
+        chat = nil
+        #expect(model.chat.sessionID == "c1")
+    }
+
     @Test func theMoveOutlivesTheCard() async throws {
         let gate = TestGate()
         switcher.gate = { await gate.wait() }
@@ -281,5 +314,6 @@ final class LimitSwitchModelTests {
         #expect(words(.notEnded) == "Workdeck could not end this chat's terminal, so it stays on main.")
         #expect(words(.stillRunning(command: "x")) == "This chat's terminal is closed, but the chat still runs, so it was not started on work. Its history is safe. Once it has ended, continue it with:")
         #expect(words(.notStarted(command: "x")) == "This chat has ended on main, but could not be started on work. Its history is safe. Continue it with:")
+        #expect(words(.startUnknown) == "This chat has ended on main, and Workdeck does not know whether it started on work. Its history is safe. Look in the Chats window before you continue it.")
     }
 }

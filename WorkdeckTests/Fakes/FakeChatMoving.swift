@@ -25,9 +25,16 @@ final class FakeChatMoving: ChatMoving {
         return nil
     }
 
-    func setMoving(_ isMoving: Bool, chat id: String) {
-        if isMoving { moving.insert(id) } else { moving.remove(id) }
+    /// The Chats window is opening the chat.
+    var isOpening = false
+
+    func beginMoving(_ id: String) -> Bool {
+        guard !isOpening else { return false }
+        moving.insert(id)
+        return true
     }
+
+    func finishMoving(_ id: String) { moving.remove(id) }
 }
 
 /// `AccountSwitching` that moves nothing: it records the moves and answers `results` in order, then with success.

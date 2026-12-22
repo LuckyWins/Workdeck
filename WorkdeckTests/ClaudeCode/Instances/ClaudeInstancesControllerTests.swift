@@ -64,6 +64,32 @@ struct ClaudeInstancesControllerTests {
         #expect(controller.instances.map(\.name) == ["main"])
     }
 
+    /// Only what was read says that no one is signed in: an instance not read yet, skipped, or whose file cannot be read now
+    /// is not known to be signed out.
+    @Test func aSignInThatIsNotKnownIsNotSignedOut() async throws {
+        let controller = makeController(launcher: FakeTerminalLauncher())
+        #expect(controller.addWithoutSignIn(named: "work") == nil)
+        #expect(controller.signedOut.isEmpty)
+        let accountFile = home.appending(path: ".claude-work/.claude.json")
+        await controller.refreshAccounts(skipping: ["work"])
+        #expect(controller.signedOut == ["main"], "no file")
+        try Data(#"{"projects":{}}"#.utf8).write(to: accountFile)
+        await controller.refreshAccounts()
+        #expect(controller.signedOut == ["main", "work"])
+        try Data(#"{"oauthAccount":{"emailAddress":"work@exa"#.utf8).write(to: accountFile)
+        await controller.refreshAccounts()
+        #expect(controller.signedOut == ["main"], "being written")
+        try Data(#"{"oauthAccount":{}}"#.utf8).write(to: accountFile)
+        try FileManager.default.createDirectory(at: home.appending(path: ".claude.json"), withIntermediateDirectories: true)
+        await controller.refreshAccounts()
+        #expect(controller.signedOut.isEmpty)
+        try FileManager.default.removeItem(at: accountFile)
+        await controller.refreshAccounts()
+        #expect(controller.signedOut == ["work"])
+        controller.remove(.extra(named: "work", home: home))
+        #expect(controller.signedOut.isEmpty)
+    }
+
     /// Skipped instances are not read; what was read before stays.
     @Test func refreshingCanSkipInstances() async throws {
         let controller = makeController(launcher: FakeTerminalLauncher())

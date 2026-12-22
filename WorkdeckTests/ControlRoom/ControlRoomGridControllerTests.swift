@@ -1159,6 +1159,21 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// tmux did not list its panes now: what it listed last counts, and without that the card asks as × does.
+    @Test func aCautionWithoutAListing() async throws {
+        let terminal = FakeChatTerminal()
+        fixture.tmux.morePanes = ["split": 1]
+        let (controller, room) = await make(chats: ["split": .idle, "alone": .idle], terminal: terminal)
+        fixture.tmux.refreshSucceeds = false
+        #expect(await controller.caution(forMoving: try #require(controller.chatToMove("split"))) == .sharedTerminal)
+        #expect(await controller.caution(forMoving: try #require(controller.chatToMove("alone"))) == nil)
+        // In no pane tmux listed.
+        var unlisted = try #require(controller.chatToMove("alone"))
+        unlisted.tmuxSession = "unlisted"
+        #expect(await controller.caution(forMoving: unlisted) == .unreadable)
+        room.isOpen = false
+    }
+
     /// It went on since the card opened (a prompt typed there, the limit reset): then it is asked about as × asks.
     @Test func aChatThatWentOnIsAskedAbout() async throws {
         let terminal = FakeChatTerminal()

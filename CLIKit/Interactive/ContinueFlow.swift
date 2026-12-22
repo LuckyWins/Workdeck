@@ -18,7 +18,7 @@ nonisolated enum ContinueFlow {
             state.message = StyledLine("This chat's project folder no longer exists.", .error)
             return []
         }
-        if let session = state.data.sessions.first(where: { $0.id == chat.id }) {
+        if let session = state.data.openSession(ofChat: chat.id) {
             let tmuxName = state.data.tmuxName(for: session)
             InteractiveModel.push(
                 .confirm(Confirmation(chat: chat, target: target, host: session.hostName, tmuxName: tmuxName)), &state

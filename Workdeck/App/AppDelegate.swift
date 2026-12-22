@@ -144,7 +144,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The accounts that are on, with their limits as last known.
     private var accountUsages: [AccountUsage] {
         instances.enabledInstances.map {
-            AccountUsage(name: $0.name, windows: claudeCode.limits.account(named: $0.name)?.store.allWindows ?? [])
+            AccountUsage(name: $0.name, windows: claudeCode.limits.account(named: $0.name)?.store.allWindows ?? [],
+                         isSignedIn: !instances.signedOut.contains($0.name))
         }
     }
 
@@ -171,7 +172,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             liveFolders: { controlRoom.liveFolders },
             chatFolders: { await folders.chatFolders() },
             defaultAccount: { folder in
-                await folders.projectDirectoryName(of: folder).flatMap { chats.defaultAccount(forProject: $0)?.name }
+                chats.defaultAccount(forProject: await folders.projectDirectoryName(of: folder))?.name
             },
             accounts: { [unowned self] in accountUsages },
             now: { Date() },
@@ -240,7 +241,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         instances: instances,
         index: chatIndex,
         launcher: TerminalAppLauncher.standard(),
-        liveSessions: { [unowned self] in self.claudeCode.sessions.store.sessions },
+        liveSessions: { [unowned self] in
+            // A chat resumed and not written to since is not listed, and is open all the same.
+            let store = self.claudeCode.sessions.store
+            return store.sessions + store.blankSessions
+        },
         vscode: SystemVSCodeLauncher.standard(),
         tmux: workdeckTmux,
         runsInTmux: { [unowned self] in self.claudeCode.settings.runsTerminalChatsInTmux && self.workdeckTmux.isAvailable },
@@ -431,8 +436,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Already made here, so the hook creates nothing; it is read at each call.
         workdeckTmux.showsInControlRoom = { controlRoomGrid.show(session: $0, isNew: $1) }
-        controlRoomGrid.newChatSources = { [unowned self] in newChatSources }
-        controlRoomGrid.limitSwitchSources = { [unowned self] in limitSwitchSources(for: $0) }
+        // Asked for as a card opens: someone may have signed in since the accounts were read.
+        controlRoomGrid.newChatSources = { [unowned self] in
+            Task { await instances.refreshAccounts() }
+            return newChatSources
+        }
+        controlRoomGrid.limitSwitchSources = { [unowned self] in
+            Task { await instances.refreshAccounts() }
+            return limitSwitchSources(for: $0)
+        }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }

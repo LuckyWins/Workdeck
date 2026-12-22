@@ -225,6 +225,8 @@ struct ControlRoomNewChatCardTests {
         // 100 % is an account that is stopped, never one that is nearly so.
         #expect(text(99.7) == "99% · resets 1 h" && text(100) == "100% · resets 1 h" && text(103) == "100% · resets 1 h")
         #expect(text(nil) == "limits not known")
+        let out = AccountChoice(name: "main", usedPercent: nil, resetsAt: nil, isMostLeft: false, isSignedIn: false)
+        #expect(ControlRoomText.accountUse(out, now: fixedNow) == "not signed in")
         let week = text(40, in: 3 * 24 * 60)
         #expect(week.wholeMatch(of: /40% · resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun)/) != nil, "\(week)")
     }

@@ -10,6 +10,8 @@ final class ClaudeInstancesController {
     private(set) var accounts: [String: String] = [:]
     /// Plan labels ("Pro", "Team 5x") by instance name.
     private(set) var plans: [String: String] = [:]
+    /// The instances known to have no one signed in. One not read yet, or whose file cannot be read, is not among them.
+    private(set) var signedOut: Set<String> = []
     /// The Claude Code tool shows plans next to each account's limits; it gets the names that were not read.
     @ObservationIgnored var onAccountsRefreshed: ((Set<String>) -> Void)?
     /// Notes about an instance's alias, e.g. an existing one that Workdeck left alone.
@@ -159,6 +161,7 @@ final class ClaudeInstancesController {
         instances = store.instances
         syncOff()
         accounts[instance.name] = nil
+        signedOut.remove(instance.name)
         aliasNotes[instance.name] = nil
         WorkdeckLog.chats.notice("Removed instance \(instance.name, privacy: .public)")
         syncOffAnnouncing(since: offBefore)
@@ -168,15 +171,21 @@ final class ClaudeInstancesController {
     /// keep what was read before.
     func refreshAccounts(skipping skipped: Set<String> = []) async {
         let instances = self.instances.filter { !skipped.contains($0.name) }
-        let found = await Task.detached {
+        let (found, nowSignedOut) = await Task.detached {
             var found: [String: InstanceAccountReader.Account] = [:]
+            var signedOut: Set<String> = []
             for instance in instances {
-                found[instance.name] = InstanceAccountReader.account(in: instance.accountFile)
+                switch InstanceAccountReader.signIn(in: instance.accountFile) {
+                case let .signedIn(account): found[instance.name] = account
+                case .signedOut: signedOut.insert(instance.name)
+                case .unknown: break
+                }
             }
-            return found
+            return (found, signedOut)
         }.value
         let kept = Set(self.instances.map(\.name)).intersection(skipped)
         accounts = accounts.filter { kept.contains($0.key) }.merging(found.compactMapValues(\.email)) { _, new in new }
+        signedOut = signedOut.intersection(kept).union(nowSignedOut)
         plans = plans.filter { kept.contains($0.key) }.merging(found.compactMapValues(\.plan)) { _, new in new }
         onAccountsRefreshed?(skipped)
     }

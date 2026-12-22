@@ -8,9 +8,31 @@ nonisolated enum InstanceAccountReader {
         var plan: String?
     }
 
+    /// What the file says about who is signed in.
+    enum SignIn: Equatable, Sendable {
+        case signedIn(Account)
+        /// It names no account, or there is no file.
+        case signedOut
+        /// It cannot be read now.
+        case unknown
+    }
+
+    static func signIn(in file: URL) -> SignIn {
+        do {
+            let data = try Data(contentsOf: file)
+            if let account = account(from: data) { return .signedIn(account) }
+            // Cut short while Claude Code writes it, it reads as no JSON.
+            return (try? JSONSerialization.jsonObject(with: data)) == nil ? .unknown : .signedOut
+        } catch CocoaError.fileReadNoSuchFile {
+            return .signedOut
+        } catch {
+            return .unknown
+        }
+    }
+
     static func account(in file: URL) -> Account? {
-        guard let data = try? Data(contentsOf: file) else { return nil }
-        return account(from: data)
+        guard case let .signedIn(account) = signIn(in: file) else { return nil }
+        return account
     }
 
     /// The account in a `.claude.json` read by the caller, such as the app link's `LinkSafeRead`.

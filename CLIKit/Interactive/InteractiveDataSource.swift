@@ -60,13 +60,15 @@ struct InteractiveDataSource {
         )
     }
 
-    /// The live sessions, and each one's ancestors (`WorkdeckTmux.ancestors(of:parent:)`) as process → parent, which
+    /// The live sessions, those without a prompt yet too, and each one's ancestors (`WorkdeckTmux.ancestors(of:parent:)`) as process → parent, which
     /// `InteractiveData.tmuxName(for:)` matches against the tmux panes.
     func loadSessions(into data: inout InteractiveData, _ environment: CLIEnvironment) {
-        data.sessions = CLISessions.live(in: environment)
+        let open = CLISessions.open(in: environment)
+        data.sessions = open.filter { !$0.isBlank }
+        data.blankSessions = open.filter(\.isBlank)
         var parents: [Int32: Int32] = [:]
         var walked: Set<Int32> = []
-        for case let pid? in data.sessions.map(\.pid) where walked.insert(pid).inserted {
+        for case let pid? in open.map(\.pid) where walked.insert(pid).inserted {
             var child = pid
             for ancestor in WorkdeckTmux.ancestors(of: pid, parent: environment.parentPID) {
                 parents[child] = ancestor

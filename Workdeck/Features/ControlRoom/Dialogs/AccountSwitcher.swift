@@ -35,11 +35,22 @@ nonisolated enum SwitchError: Error, Equatable, Sendable, CustomStringConvertibl
     case stillRunning(command: String)
     /// The chat has ended, and did not start on the other account. `command` starts it there.
     case notStarted(command: String)
+    /// The chat has ended, and tmux does not say whether it started on the other account. No command: run beside a chat
+    /// that did start, it would be a second writer.
+    case startUnknown
+
+    /// The chat goes on where it was, so the move can be tried again. After any other a second try could start it twice.
+    var leavesChatWhereItWas: Bool {
+        switch self {
+        case .notLinked, .notEnded: true
+        case .stillRunning, .notStarted, .startUnknown: false
+        }
+    }
 
     /// The command to offer for copying.
     var command: String? {
         switch self {
-        case .notLinked, .notEnded: nil
+        case .notLinked, .notEnded, .startUnknown: nil
         case let .stillRunning(command), let .notStarted(command): command
         }
     }
@@ -50,6 +61,7 @@ nonisolated enum SwitchError: Error, Equatable, Sendable, CustomStringConvertibl
         case .notEnded: "notEnded"
         case .stillRunning: "stillRunning"
         case .notStarted: "notStarted"
+        case .startUnknown: "startUnknown"
         }
     }
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
@@ -75,8 +87,10 @@ protocol ChatMoving: AnyObject {
     /// Checks the chat's folder and transcript as they are now, and links it into `target` unless it is there already;
     /// what kept it from it, else `nil`.
     func prepare(_ chat: ChatSummary, toContinueOn target: ClaudeInstance) -> ChatLaunchError?
-    /// While a chat moves the Chats window does not open it.
-    func setMoving(_ isMoving: Bool, chat id: String)
+    /// Keeps the Chats window from opening the chat until `finishMoving`. `false`, and nothing is kept, while the window is
+    /// opening it.
+    func beginMoving(_ id: String) -> Bool
+    func finishMoving(_ id: String)
 }
 
 /// Continues a chat on another account, in its pane (dialogs spec §5): links it there, ends its terminal, waits until
@@ -89,6 +103,11 @@ final class AccountSwitcher: AccountSwitching {
     /// `kill-session` answers before `claude` has left: it writes the last of its transcript first.
     static let endWait: Duration = .seconds(10)
     static let endCheckInterval: Duration = .milliseconds(100)
+    /// For a terminal tmux does not say it ended.
+    static let refusedWait: Duration = .seconds(2)
+    /// Between two looks for the new process of a chat that moved; after a minute they are rare.
+    static let reportInterval: Duration = .seconds(1)
+    static let lateReportInterval: Duration = .seconds(30)
 
     private let tmux: any WorkdeckTmuxing
     private let controlRoom: ControlRoomController
@@ -98,6 +117,8 @@ final class AccountSwitcher: AccountSwitching {
     private let accounts: () -> [ClaudeInstance]
     private let sleep: (Duration) async -> Void
     private let log: (String) -> Void
+    /// The chats that moved and have not reported from their new process, by ID (`release`).
+    private var releases: [String: Task<Void, Never>] = [:]
 
     init(
         tmux: any WorkdeckTmuxing,
@@ -140,12 +161,21 @@ final class AccountSwitcher: AccountSwitching {
         guard let process = controlRoom.process(ofChat: chat.sessionID, inTmuxSession: chat.tmuxSession) else {
             throw .notLinked(ControlRoomText.limitNoProcess)
         }
-        guard grid.beginMove(of: chat.tmuxSession, in: chat.slot, as: chat.sessionID) else {
-            throw .notLinked(ControlRoomText.limitPaneBusy)
+        if let refusal = grid.beginMove(of: chat.tmuxSession, in: chat.slot, as: chat.sessionID) {
+            throw .notLinked(ControlRoomText.limitRefusal(refusal))
         }
         defer { grid.finishMove(of: chat.tmuxSession) }
-        chats.setMoving(true, chat: chat.sessionID)
-        defer { chats.setMoving(false, chat: chat.sessionID) }
+        guard chats.beginMoving(chat.sessionID) else { throw .notLinked(ControlRoomText.limitBeingOpened) }
+        releases.removeValue(forKey: chat.sessionID)?.cancel()
+        /// Set once the chat may run in a new session: whether tmux listed it last.
+        var isListed: (() -> Bool)?
+        defer {
+            if let isListed {
+                release(chat.sessionID, whenGone: isListed)
+            } else {
+                chats.finishMoving(chat.sessionID)
+            }
+        }
 
         // The folder is the one the transcript is filed under, not the one the chat may have gone to since: `--resume`
         // looks for it there.
@@ -159,25 +189,55 @@ final class AccountSwitcher: AccountSwitching {
               let tmuxCommand = ShellCommand.claude(target, in: folder, resuming: chat.sessionID, prompt: prompt, trueColorInTmux: true)
         else { throw .notLinked(ChatLaunchError.unsafeID.message) }
 
-        // The terminal may run another chat since (`/clear`), or this one another process.
-        guard controlRoom.process(ofChat: chat.sessionID, inTmuxSession: chat.tmuxSession) == process,
-              await grid.endForMove(chat.tmuxSession) else { throw .notEnded }
-        // Another one may have taken the chat up meanwhile, from a terminal.
-        guard await hasEnded(process), !controlRoom.isRunning(chat: chat.sessionID) else {
-            throw .stillRunning(command: command)
+        // The chat may have ended since, or its terminal run another one (`/clear`).
+        guard controlRoom.process(ofChat: chat.sessionID, inTmuxSession: chat.tmuxSession) == process else {
+            throw .notLinked(ControlRoomText.limitNotInTmux)
         }
+        // tmux can end a terminal and not say so: whether the chat stays, its process tells.
+        let isClosed = await grid.endForMove(chat.tmuxSession)
+        guard await hasEnded(process, within: isClosed ? Self.endWait : Self.refusedWait) else {
+            throw isClosed ? .stillRunning(command: command) : .notEnded
+        }
+        grid.dropQuestion(about: chat.tmuxSession)
+        // Another process may have taken the chat up meanwhile, from a terminal.
+        guard !controlRoom.isRunning(chat: chat.sessionID) else { throw .stillRunning(command: command) }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
         let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
-        guard let session = await tmux.run(tmuxCommand, baseName: chat.sessionID, in: directory) else {
+        let start = ChatTerminalStart(tmux: tmux, panes: grid, sleep: sleep)
+        switch await start.run(tmuxCommand, baseName: chat.sessionID, in: directory) {
+        case let .started(session):
+            isListed = { [tmux] in tmux.isListed(session) }
+            await controlRoom.chatMoved(chat.sessionID, to: session)
+        case .notStarted:
             throw .notStarted(command: command)
+        case let .unknown(isListedNow):
+            isListed = isListedNow
+            throw .startUnknown
         }
-        await controlRoom.chatMoved(chat.sessionID, to: session)
     }
 
-    /// Whether the process left within `endWait`. Counted in checks, so a Mac that sleeps meanwhile does not use the time
+    /// Lets the Chats window open the chat again once its new process reported, which makes it open there, or its new
+    /// session is gone. `claude` takes a moment to report, and until then the chat reads as not open: a click would start
+    /// it a second time.
+    private func release(_ id: String, whenGone isListed: @escaping () -> Bool) {
+        releases[id] = Task {
+            var checks = 0
+            while !Task.isCancelled, !controlRoom.isRunning(chat: id) {
+                if await tmux.refresh(), !isListed() { break }
+                await sleep(checks < 60 ? Self.reportInterval : Self.lateReportInterval)
+                checks += 1
+            }
+            // The chat's next move took it over.
+            guard !Task.isCancelled else { return }
+            releases[id] = nil
+            chats.finishMoving(id)
+        }
+    }
+
+    /// Whether the process left within `limit`. Counted in checks, so a Mac that sleeps meanwhile does not use the time
     /// up.
-    private func hasEnded(_ process: ChatProcess) async -> Bool {
-        for _ in 0..<Int(Self.endWait / Self.endCheckInterval) {
+    private func hasEnded(_ process: ChatProcess, within limit: Duration) async -> Bool {
+        for _ in 0..<Int(limit / Self.endCheckInterval) {
             if !controlRoom.isRunning(process) { return true }
             await sleep(Self.endCheckInterval)
         }

@@ -14,6 +14,8 @@ protocol WorkdeckTmuxing: AnyObject {
     /// `false` when none was (an end since it began left panes no listing vouches for).
     @discardableResult
     func refresh() async -> Bool
+    /// The panes `refresh()` listed last.
+    var panes: [TmuxSession] { get }
     /// The tmux session running `session`, by its process in the panes `refresh()` listed; `nil` when none does.
     func sessionName(for session: ClaudeSession) -> String?
     /// Whether the panes `refresh()` listed last have one in the session `name`.
@@ -197,8 +199,9 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
                                                command: ["/bin/zsh", path], tmux: tmux, call: call) else { return nil }
             return (name, TmuxSessions.panes(tmux: tmux, call: call)?.first { $0.name == name }?.panePID)
         }
-        // A `new-session` that outlasts `TmuxSessions.callTimeout` yet creates the session reads as not started, and the
-        // caller opens a plain Terminal window beside it: accepted, as a tmux that hangs that long is rare.
+        // A `new-session` that outlasts `TmuxSessions.callTimeout` yet creates the session reads as not started. Control
+        // Room looks for it (`ChatTerminalStart`); the Chats window and the quick notes open a plain Terminal window
+        // beside it: accepted, as a tmux that hangs that long is rare.
         guard let opened else {
             try? FileManager.default.removeItem(at: script)
             WorkdeckLog.cli.error("tmux run: the session did not start")

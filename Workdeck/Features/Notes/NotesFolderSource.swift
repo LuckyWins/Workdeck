@@ -45,15 +45,15 @@ final class NotesFolderSource {
     }
 
     /// The project directory name the Default Account of `folder` is kept by (`ChatDefaultAccounts`), once the chats are
-    /// read; `nil` when no chat ran there.
-    func projectDirectoryName(of folder: URL) async -> String? {
+    /// read.
+    func projectDirectoryName(of folder: URL) async -> String {
         await refresh()?.value
         return await Self.projectDirectoryName(of: folder, in: chats)
     }
 
     /// Resolves every chat's folder on the disk: off the main actor.
     @concurrent
-    private nonisolated static func projectDirectoryName(of folder: URL, in chats: [ChatSummary]) async -> String? {
+    private nonisolated static func projectDirectoryName(of folder: URL, in chats: [ChatSummary]) async -> String {
         ChatDefaultAccounts.projectDirectoryName(of: folder, in: chats)
     }
 

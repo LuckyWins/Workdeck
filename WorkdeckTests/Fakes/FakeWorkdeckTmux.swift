@@ -31,6 +31,15 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     /// The sessions the last `refresh()` that succeeded listed: `names` then. What `isListed` answers from, as the real
     /// list is the last listing's.
     private(set) var listed: Set<String> = []
+    /// Sessions that run and whose chat reads as in none yet: those `run` started, until the test ends them. The next
+    /// `refresh()` that succeeds lists them too.
+    var starting: Set<String> = []
+    /// `run` starts a session though it answers `nil`, as when tmux took too long to say so.
+    var startsUnanswered = false
+    /// The process of each session's pane; a session `run` starts gets one of its own.
+    var panePIDs: [String: Int32] = [:]
+    /// One pane for each session listed last.
+    private(set) var panes: [TmuxSession] = []
     /// The panes a session has besides its chat's (a split window, another window), by name; a listed session has one
     /// pane plus these. The next `refresh()` that succeeds lists them, as it does `names`.
     var morePanes: [String: Int] = [:]
@@ -41,7 +50,8 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         refreshes += 1
         await refreshGate?()
         if refreshSucceeds {
-            listed = Set(names.values)
+            listed = Set(names.values).union(starting)
+            panes = listed.sorted().map { TmuxSession(name: $0, panePID: panePIDs[$0]) }
             listedMorePanes = morePanes
         }
         return refreshSucceeds
@@ -71,9 +81,11 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     func endSession(name: String) async -> Bool {
         endRequests.append(name)
         await endGate?()
-        guard endSucceeds, names.values.contains(name) else { return false }
+        guard endSucceeds, names.values.contains(name) || starting.contains(name) else { return false }
         names = names.filter { $0.value != name }
+        starting.remove(name)
         listed.remove(name)
+        panes.removeAll { $0.name == name }
         return true
     }
 
@@ -95,9 +107,12 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     func run(_ command: String, baseName: String, in directory: URL) async -> String? {
         runs.append(Run(command: command, baseName: baseName, directory: directory))
         await runGate?()
-        guard runSucceeds,
+        guard runSucceeds || startsUnanswered,
               let name = WorkdeckTmux.newSessionName(forChat: baseName, taken: Set(names.values).union(started))
         else { return nil }
+        starting.insert(name)
+        panePIDs[name] = 9000 + Int32(runs.count)
+        guard runSucceeds else { return nil }
         started.append(name)
         if showsInControlRoom?(name, true) != true {
             openedInTerminal.append(name)

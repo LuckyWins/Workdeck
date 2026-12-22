@@ -20,6 +20,11 @@ final class AccountSwitcherTests {
     private var leavesAfter = 2
     /// Runs in each wait, before the process may leave.
     private var whileWaiting: () async -> Void = {}
+    /// The switcher's other waits: between two looks for a chat tmux did not answer about, and between two looks for the
+    /// new process of a chat that moved, which this never ends by itself.
+    private var betweenLooks: () async -> Void = {}
+    private var betweenChecks: () async -> Void
+    private let forever = TestGate()
 
     private var tmux: FakeWorkdeckTmux { fixture.tmux }
     private let id = "c1"
@@ -27,6 +32,7 @@ final class AccountSwitcherTests {
 
     init() {
         let home = URL(filePath: "/Users/test")
+        betweenChecks = { [forever] in await forever.wait() }
         accounts = [.main(home: home), .extra(named: "work", home: home), .extra(named: "dev", home: home)]
     }
 
@@ -69,7 +75,13 @@ final class AccountSwitcherTests {
         await room.settle()
         return AccountSwitcher(
             tmux: tmux, controlRoom: room, grid: grid, chats: chats, accounts: { [unowned self] in accounts },
-            sleep: { [unowned self] in
+            sleep: { [weak self, forever] in
+                guard $0 == AccountSwitcher.endCheckInterval else {
+                    // A chat that never reports is still looked for when its test is over.
+                    guard let pause = $0 < .seconds(1) ? self?.betweenLooks : self?.betweenChecks else { return await forever.wait() }
+                    return await pause()
+                }
+                guard let self else { return }
                 steps.append("wait")
                 waited += $0
                 await whileWaiting()
@@ -95,6 +107,15 @@ final class AccountSwitcherTests {
     /// The pane is one like any other again, and the Chats window may open the chat.
     private func isGivenBack(_ slot: Int) -> Bool {
         grid.accepts(["a"], in: slot) && chats.moving.isEmpty
+    }
+
+    /// The hook of `claude --resume` on `account`, once it runs: a chat with nothing new in it.
+    private func reports(on account: String = "work", pid: Int32 = 201) {
+        var resumed = session(id, pid: pid, instance: account)
+        resumed.isBlank = true
+        fixture.lists.claude.removeAll { $0.id == id }
+        fixture.lists.claude.insert(resumed, at: 0)
+        tmux.names[id] = tmux.started.last ?? id
     }
 
     // MARK: The order
@@ -167,8 +188,10 @@ final class AccountSwitcherTests {
     @Test func aSessionThatStaysStartsNothing() async {
         let switcher = await open()
         tmux.endSucceeds = false
+        leavesAfter = .max
         #expect(await switcher.move(chat(), to: "work").failure == .notEnded)
-        #expect(steps == ["find", "link", "end"])
+        #expect(steps.prefix(3) == ["find", "link", "end"] && !steps.contains("resume"))
+        #expect(waited == .seconds(2), "its process is asked too, not for long")
         #expect(tmux.runs.isEmpty)
         #expect(!grid.closeFailed && grid.grid.session(in: 1) == "c1")
         #expect(room.tmuxChats["c1"] != nil)
@@ -182,6 +205,23 @@ final class AccountSwitcherTests {
         tmux.endGate = { [unowned self] in tmux.names["c1"] = nil }
         try await switcher.move(chat(), to: "work").get()
         #expect(tmux.runs.count == 1)
+        room.isOpen = false
+    }
+
+    /// tmux ended the session, and neither its answer nor the listing after it came: what counts is the process.
+    @Test(arguments: [true, false]) func anEndTmuxDidNotAnswerForIsNoFailure(closesWindow: Bool) async throws {
+        let switcher = await open()
+        tmux.endGate = { [unowned self] in
+            steps.append("end")
+            tmux.names["c1"] = nil
+            tmux.refreshSucceeds = false
+            if closesWindow { room.isOpen = false }
+        }
+        whileWaiting = { [unowned self] in tmux.refreshSucceeds = true }
+        try await switcher.move(chat(), to: "work").get()
+        #expect(steps == ["find", "link", "end", "wait", "wait", "resume"])
+        #expect(tmux.endRequests == ["c1"], "asked once")
+        #expect(tmux.started == ["c1"])
         room.isOpen = false
     }
 
@@ -240,7 +280,19 @@ final class AccountSwitcherTests {
         chats.onStep = { [unowned self] step in
             if step == "link" { fixture.lists.claude[0] = session("cleared", pid: pid) }
         }
-        #expect(await switcher.move(chat(), to: "work").failure == .notEnded)
+        #expect(await switcher.move(chat(), to: "work").failure == .notLinked("This chat no longer runs in Workdeck's tmux."))
+        #expect(tmux.endRequests.isEmpty && tmux.runs.isEmpty)
+        #expect(isGivenBack(1))
+        room.isOpen = false
+    }
+
+    /// It ended by itself then: nothing is left to end, and it does not "stay" anywhere.
+    @Test func aChatThatEndedWhileItWasReadIsSaidToHave() async {
+        let switcher = await open()
+        chats.onStep = { [unowned self] step in
+            if step == "link" { liveness.startTimes[pid] = nil }
+        }
+        #expect(await switcher.move(chat(), to: "work").failure == .notLinked("This chat no longer runs in Workdeck's tmux."))
         #expect(tmux.endRequests.isEmpty && tmux.runs.isEmpty)
         room.isOpen = false
     }
@@ -267,6 +319,141 @@ final class AccountSwitcherTests {
         room.isOpen = false
     }
 
+    // MARK: A start tmux does not answer for
+
+    /// The session is there all the same: the command offered then would be a second writer. It shows in the pane kept
+    /// for it.
+    @Test func aStartThatCameWithoutAnAnswerCounts() async throws {
+        let switcher = await open()
+        (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
+        whileWaiting = { [unowned self] in grid.clientEnded("c1") }
+        try await switcher.move(chat(), to: "work").get()
+        #expect(tmux.runs.count == 1)
+        #expect(grid.grid.onScreen == ["a", "c1"] && grid.attaches["c1"] == 1 && grid.endedClients.isEmpty)
+        #expect(tmux.attached.isEmpty)
+        #expect(log == ["moved a chat to another account"])
+        room.isOpen = false
+    }
+
+    /// Without the window it opens in Terminal, as every chat then.
+    @Test func aStartThatCameWithoutAnAnswerOpensInTerminal() async throws {
+        let switcher = await open()
+        (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
+        whileWaiting = { [unowned self] in room.isOpen = false }
+        try await switcher.move(chat(), to: "work").get()
+        #expect(tmux.attached == ["c1"])
+    }
+
+    /// After `/clear` a session of the chat's name runs another chat: it was there before, so it is not the chat's.
+    @Test func aSessionThatWasThereBeforeIsNotTheStart() async {
+        let switcher = await open(others: ["a": .idle, "cleared": .idle])
+        tmux.names = ["a": "a", "cleared": "c1", "c1": "c1-2"]
+        #expect(await room.readTmuxNow())
+        // One more since that listing.
+        whileWaiting = { [unowned self] in tmux.names["another"] = "c1-3" }
+        tmux.runSucceeds = false
+        var chat = chat(slot: nil)
+        chat.tmuxSession = "c1-2"
+        #expect(await switcher.move(chat, to: "work").failure == .notStarted(command: commandForAShell))
+        #expect(tmux.endRequests == ["c1-2"])
+        room.isOpen = false
+    }
+
+    /// Its script was gone when it came: the session ended at once, and nothing runs the chat.
+    @Test func aStartThatEndsAtOnceIsNone() async {
+        let switcher = await open()
+        (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
+        betweenLooks = { [unowned self] in tmux.starting = [] }
+        #expect(await switcher.move(chat(), to: "work").failure == .notStarted(command: commandForAShell))
+        room.isOpen = false
+    }
+
+    /// tmux does not list its sessions either, or takes too long to: no command, and the Chats window leaves the chat
+    /// alone until tmux tells.
+    @Test(arguments: [true, false]) func aStartNobodyKnowsOfOffersNoCommand(hangs: Bool) async throws {
+        let switcher = await open()
+        tmux.runSucceeds = false
+        let answers = TestGate()
+        tmux.runGate = { [unowned self] in
+            if hangs { tmux.refreshGate = { await answers.wait() } } else { tmux.refreshSucceeds = false }
+        }
+        betweenChecks = { [unowned self] in
+            await answers.wait()
+            tmux.refreshSucceeds = true
+        }
+        let failure = await switcher.move(chat(isMidTask: true), to: "work").failure
+        #expect(failure == .startUnknown && failure?.command == nil)
+        #expect(grid.accepts(["a"], in: 1), "its pane is free")
+        #expect(log == ["moving a chat to another account stopped: startUnknown"])
+        for _ in 0..<20 { await Task.yield() }
+        #expect(chats.moving == ["c1"])
+        answers.open()
+        #expect(await yields { chats.moving.isEmpty })
+        room.isOpen = false
+    }
+
+    // MARK: Until the new process reports
+
+    /// The new `claude` tells of itself only once it runs, and until then the chat reads as not open: one click in the
+    /// Chats window would run it twice.
+    @Test func theChatsWindowWaitsForTheNewProcess() async throws {
+        let switcher = await open(status: .idle)
+        var checks = 0
+        betweenChecks = { [unowned self] in
+            checks += 1
+            #expect(chats.moving == ["c1"], "check \(checks)")
+            // A listing that fails says nothing of the session.
+            tmux.refreshSucceeds = checks != 1
+            if checks == 3 { reports() }
+        }
+        try await switcher.move(chat(), to: "work").get()
+        #expect(grid.accepts(["a"], in: 1), "the pane does not wait")
+        #expect(await yields { chats.moving.isEmpty })
+        #expect(checks == 3)
+        room.isOpen = false
+    }
+
+    /// `claude` could not start there (no login, a bad folder): the chat is free again.
+    @Test func aChatWhoseNewSessionIsGoneMayBeOpened() async throws {
+        let switcher = await open()
+        var checks = 0
+        betweenChecks = { [unowned self] in
+            checks += 1
+            if checks == 2 { tmux.starting = [] }
+        }
+        try await switcher.move(chat(), to: "work").get()
+        #expect(await yields { chats.moving.isEmpty })
+        #expect(checks == 2)
+        room.isOpen = false
+    }
+
+    /// Moved on while the last move still looks for its process: the chat stays the second move's.
+    @Test func theNextMoveTakesTheChatOver() async throws {
+        let switcher = await open()
+        let gate = TestGate()
+        betweenChecks = { await gate.wait() }
+        try await switcher.move(chat(), to: "work").get()
+        for _ in 0..<20 { await Task.yield() }
+        reports()
+        #expect(await room.readTmuxNow())
+        leavesAfter = .max
+        betweenChecks = { [forever] in await forever.wait() }
+        whileWaiting = { [unowned self] in
+            gate.open()
+            for _ in 0..<20 { await Task.yield() }
+            #expect(chats.moving == ["c1"])
+            liveness.startTimes[201] = nil
+        }
+        var next = chat()
+        next.account = "work"
+        chats.summaries[0].linkedInto = ["work"]
+        try await switcher.move(next, to: "dev").get()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(chats.moving == ["c1"])
+        #expect(tmux.runs.count == 2)
+        room.isOpen = false
+    }
+
     // MARK: The pane
 
     @Test(arguments: [true, false]) func theChatReturnsToItsPaneAndPin(isPinned: Bool) async throws {
@@ -283,7 +470,7 @@ final class AccountSwitcherTests {
         #expect(grid.attaches["c1"] == 1 && grid.endedClients.isEmpty)
         #expect(grid.focusRequest == 1)
         #expect(tmux.openedInTerminal.isEmpty)
-        #expect(isGivenBack(1))
+        #expect(grid.accepts(["a"], in: 1))
         room.isOpen = false
     }
 
@@ -420,7 +607,8 @@ final class AccountSwitcherTests {
     @Test func aChatWithoutAPaneIsPlacedAsOpenWould() async throws {
         let switcher = await open(ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]), others: ["a": .idle, "b": .waiting], status: .idle)
         #expect(grid.grid.onScreen == ["a", "b"])
-        #expect(await switcher.move(chat(slot: 1), to: "work").failure == .notLinked("This chat is being closed or moved already."))
+        #expect(await switcher.move(chat(slot: 1), to: "work").failure == .notLinked("This chat's pane changed just now."))
+        #expect(steps.isEmpty && isGivenBack(1))
         fixture.lists.claude[2].status = .idle
         await room.settle()
         #expect(grid.newChatPane(for: .open) == NewChatPane(number: 2, replaces: "gone › new chat"))
@@ -472,17 +660,38 @@ final class AccountSwitcherTests {
         room.isOpen = false
     }
 
+    /// "Continue Anyway" in the Chats window, still starting its own `claude`.
+    @Test func aChatTheChatsWindowIsOpeningIsNotMoved() async {
+        let switcher = await open()
+        chats.isOpening = true
+        #expect(await switcher.move(chat(), to: "work").failure == .notLinked("The Chats window is opening this chat."))
+        #expect(steps.isEmpty && tmux.endRequests.isEmpty && tmux.runs.isEmpty)
+        #expect(isGivenBack(1))
+        room.isOpen = false
+    }
+
+    enum End: CaseIterable { case ended, unanswered, refused }
+
     /// A × clicked just before the card opened asks once the card is gone: not about a chat that has moved.
-    @Test(arguments: [true, false]) func aQuestionAboutTheChatGoesWithIt(moves: Bool) async {
+    @Test(arguments: End.allCases) func aQuestionAboutTheChatGoesWithIt(end: End) async {
         let switcher = await open()
         #expect(grid.dialogs.show(.welcome(WelcomeModel())))
         await grid.close(1, session: "c1")
         #expect(grid.closeConfirmation?.session == "c1")
-        tmux.endSucceeds = moves
+        tmux.endSucceeds = end == .ended
+        if end == .refused { leavesAfter = .max }
+        // tmux ended it, and neither says so nor lists it: the chat comes back under the same name.
+        if end == .unanswered {
+            tmux.endGate = { [unowned self] in
+                tmux.names["c1"] = nil
+                tmux.refreshSucceeds = false
+            }
+            whileWaiting = { [unowned self] in tmux.refreshSucceeds = true }
+        }
         let failure = await switcher.move(chat(), to: "work").failure
-        #expect(failure == (moves ? nil : .notEnded))
+        #expect(failure == (end == .refused ? .notEnded : nil))
         grid.dialogs.close()
-        #expect(grid.showsCloseCard == !moves)
+        #expect(grid.showsCloseCard == (end == .refused))
         room.isOpen = false
     }
 
@@ -497,7 +706,7 @@ final class AccountSwitcherTests {
         try await switcher.move(chat(), to: "work").get()
         #expect(steps == ["find", "link", "end", "wait", "wait", "resume"])
         #expect(tmux.openedInTerminal == ["c1"])
-        #expect(chats.moving.isEmpty)
+        reports()
     }
 
     /// Closed and opened again meanwhile: the pane is still the chat's, and as pinned as it was.
@@ -538,11 +747,7 @@ final class AccountSwitcherTests {
         await fixture.source.setTitle("Review screen", for: "c1")
         let switcher = await open(status: .idle)
         try await switcher.move(chat(), to: "work").get()
-        // The hook of `claude --resume`, once it runs.
-        var resumed = session(id, pid: 201, instance: "work")
-        resumed.isBlank = true
-        fixture.lists.claude[0] = resumed
-        tmux.names["c1"] = "c1"
+        reports()
         await room.settle()
         let row = try #require(room.live.first { $0.id == "c1" })
         #expect(row.title == "Review screen" && row.chat.account == "work" && row.tmuxSession == "c1")

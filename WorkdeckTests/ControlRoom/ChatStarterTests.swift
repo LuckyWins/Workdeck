@@ -7,10 +7,17 @@ private struct AnsweringServer: ProgramRunning {
     func run(_ arguments: [String], environment: [String: String]) -> Int32? { 0 }
 }
 
-/// The panes a start keeps and lets go, in order: `keep free <name>`, `release <name>`.
+/// The panes a start keeps, uses and lets go, in order: `keep free <name>`, `show new <name>`, `release <name>`.
 @MainActor
 private final class FakePanes: PaneReserving {
     var events: [String] = []
+    /// Control Room's window is open.
+    var takesChats = true
+
+    func show(session: String, isNew: Bool) -> Bool {
+        events.append("show \(isNew ? "new" : "open") \(session)")
+        return takesChats
+    }
 
     func reserve(_ target: PaneTarget, for baseName: String) {
         switch target {
@@ -48,7 +55,7 @@ final class ChatStarterTests {
     private func makeStarter(tmux: (any WorkdeckTmuxing)? = nil) -> ChatStarter {
         ChatStarter(
             tmux: tmux ?? self.tmux, git: git, panes: panes,
-            accounts: { [unowned self] in accounts }, codexBinary: { [unowned self] in codex },
+            accounts: { [unowned self] in accounts }, codexBinary: { [unowned self] in codex }, sleep: { _ in },
             log: { [unowned self] in log.append($0) }
         )
     }
@@ -203,6 +210,35 @@ final class ChatStarterTests {
         #expect(plain.failure?.message == "The chat could not be started.")
     }
 
+    /// tmux gave no answer in time, and the chat runs: it opens as any other, and none is started beside it.
+    @Test(arguments: [true, false]) func aStartThatCameWithoutAnAnswerCounts(isWindowOpen: Bool) async throws {
+        (tmux.runSucceeds, tmux.startsUnanswered) = (false, true)
+        panes.takesChats = isWindowOpen
+        let name = try await makeStarter().start(request()).get()
+        #expect(name == tmux.runs.first?.baseName && tmux.runs.count == 1)
+        #expect(panes.events == ["keep free \(name)", "show new \(name)", "release \(name)"])
+        #expect(tmux.attached == (isWindowOpen ? [] : [name]))
+        #expect(log == ["new chat started in Workdeck on work"])
+    }
+
+    /// tmux does not list its sessions either.
+    @Test func aStartNobodyKnowsOfSaysSo() async throws {
+        tmux.runSucceeds = false
+        tmux.refreshSucceeds = false
+        let worktree = project.appending(path: ".claude/worktrees/review")
+        let failed = await makeStarter().start(request(branch: "review"))
+        #expect(failed == .failure(.startUnknown(.claudeCode, worktree: worktree)))
+        #expect(failed.failure?.message == "Workdeck does not know whether the chat started. Look in the Chats window before you start it again. "
+            + "Its worktree is in \(worktree.path).")
+        let plain = await makeStarter().start(request())
+        #expect(plain.failure?.message == "Workdeck does not know whether the chat started. Look in the Chats window before you start it again.")
+        // The Chats window has Claude Code's chats only.
+        let codex = await makeStarter().start(request(.codex, account: nil))
+        #expect(codex.failure?.message == "Workdeck does not know whether the chat started. Look for it in the list before you start it again.")
+        #expect(panes.events.suffix(1) == ["release \(tmux.runs.last?.baseName ?? "")"])
+        #expect(log == Array(repeating: "new chat failed to start", count: 3))
+    }
+
     /// The project is a folder of its repository: the chat starts in the same one of the worktree, when the branch has it.
     @Test func aSubfoldersChatStartsInTheSameSubfolder() async throws {
         let sources = try makeFolder("Sources/App")
@@ -298,6 +334,7 @@ final class ChatStarterTests {
         let errors: [ChatStartError] = [
             .folderMissing, .noAccount, .accountMissing("work"), .codexMissing, .tmuxMissing, .messageTooLong,
             .noWorktree(GitError(message: "secret reason")), .notStarted(worktree: secret), .notStarted(worktree: nil),
+            .startUnknown(.claudeCode, worktree: secret),
         ]
         for value in [request as Any] + errors.map({ $0 as Any }) {
             var dumped = ""

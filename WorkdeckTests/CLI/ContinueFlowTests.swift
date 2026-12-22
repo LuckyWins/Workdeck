@@ -287,6 +287,27 @@ struct ContinueFlowTests {
         #expect(lines[1].spans.contains { $0.text == "!" && $0.role == .waiting })
     }
 
+    /// Resumed, with no prompt yet: no list shows it as live, and continuing it still asks.
+    @Test func aResumedChatWithoutAPromptIsOpen() {
+        var data = F.data()
+        var resumed = data.sessions.remove(at: 1)
+        #expect(resumed.id == F.chats[2].id)
+        resumed.isBlank = true
+        resumed.pid = 4242
+        data.blankSessions = [resumed]
+        data.tmuxSessions = [TmuxSession(name: "chat-migrate", panePID: 4242)]
+        var state = F.state(data)
+        while InteractiveModel.selectedKey(state) != "chat:main/chat-migrate" {
+            let before = InteractiveModel.selectedKey(state)
+            press(.down, in: &state)
+            guard InteractiveModel.selectedKey(state) != before else { break }
+        }
+        #expect(!text(state).contains { $0.contains("Migrate auth tokens") && $0.contains("live") })
+        #expect(press(.enter, in: &state).isEmpty)
+        #expect(state.screen == .confirm(Confirmation(chat: F.chats[2], target: "main", host: "Terminal", tmuxName: "chat-migrate")))
+        #expect(!state.isLaunching)
+    }
+
     @Test func warningChoices() {
         func warned() -> InteractiveState {
             var state = F.state()

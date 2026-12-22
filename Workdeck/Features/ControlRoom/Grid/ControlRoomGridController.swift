@@ -895,11 +895,8 @@ final class ControlRoomGridController {
 
     /// What was kept for `session`, once.
     private func takeReservation(for session: String) -> Reservation? {
-        let isNumbered = { (base: String) in
-            let number = session.dropFirst(base.count + 1)
-            return session.hasPrefix(base + "-") && !number.isEmpty && number.allSatisfy { $0.isASCII && $0.isNumber }
-        }
-        guard let base = reservations[session] != nil ? session : reservations.keys.first(where: isNumbered) else { return nil }
+        let isKeptFor = { WorkdeckTmux.isSessionName(session, forChat: $0) }
+        guard let base = reservations[session] != nil ? session : reservations.keys.first(where: isKeptFor) else { return nil }
         return reservations.removeValue(forKey: base)
     }
 
@@ -931,7 +928,7 @@ final class ControlRoomGridController {
     // MARK: Continuing a chat on another account (dialogs spec §5)
 
     /// The limit card's model for a chat in Workdeck's tmux that is at its limit, while another account is on; `nil` for
-    /// any other.
+    /// any other. For when the card opens, not for drawing: it has the accounts' sign-ins read again.
     func limitSwitch(forChat sessionID: String) -> LimitSwitchModel? {
         guard let sources = limitSwitchSources?(sessionID), let chat = sources.chat(), let limit = sources.limit(),
               sources.accounts().contains(where: { $0.name != chat.account }) else { return nil }
@@ -954,7 +951,9 @@ final class ControlRoomGridController {
     /// at its limit waits there, so only one that went on since is working or waits for an answer. A screen that is no
     /// prompt box is most often the limit's own menu: nothing is said of it.
     func caution(forMoving chat: ChatToMove) async -> ControlRoomPaneClose.Reason? {
-        if await sharedByListingNow(chat.tmuxSession) == true { return .sharedTerminal }
+        // What tmux listed last counts when it lists nothing now.
+        let shared = await sharedByListingNow(chat.tmuxSession) ?? controlRoom.tmuxSessionIsShared(chat.tmuxSession)
+        if shared == true { return .sharedTerminal }
         if controlRoom.limit(of: chat.sessionID) == nil {
             switch controlRoom.tmuxChats[chat.tmuxSession]?.status {
             case .working, .compacting: return .working
@@ -962,32 +961,35 @@ final class ControlRoomGridController {
             case .idle, nil: break
             }
         }
+        guard shared != nil else { return .unreadable }
         return await controlRoom.writer.readComposer(sessionID: chat.sessionID) == .promptWithDraft ? .draft : nil
     }
 
     /// Keeps the pane that shows `session`, or, for a chat no pane shows, the one Open would take, for the chat to come
     /// back to in a new session named `baseName`: until `finishMove` neither the fill, a pick, a drop, Open nor × gets at
-    /// it, and the chat goes to no other. `false`, and nothing is kept, while the chat already moves or its pane is being
-    /// closed, and when `slot` is not the pane that shows it.
-    func beginMove(of session: String, in slot: Int?, as baseName: String) -> Bool {
+    /// it, and the chat goes to no other. Else why not, and nothing is kept; `slot` is the pane the card named.
+    func beginMove(of session: String, in slot: Int?, as baseName: String) -> MoveRefusal? {
         let shown = visibleSlot(of: session)
-        guard moves[session] == nil, reservations[baseName] == nil, slot == nil || slot == shown,
-              !closing.contains(where: { $0 == shown }) else { return false }
+        guard moves[session] == nil, reservations[baseName] == nil, !closing.contains(where: { $0 == shown }) else { return .busy }
+        guard slot == nil || slot == shown else { return .paneChanged }
         reserve(shown.map(PaneTarget.slot) ?? .open, for: baseName)
         moves[session] = Move(slot: shown, baseName: baseName)
         if let shown { closing.insert(shown) }
-        return true
+        return nil
     }
 
     /// Ends the terminal of a chat that moves, the one × would end; its pane keeps the last screen meanwhile. `false`
-    /// when tmux refused: the chat still runs there. No card says so but the limit card.
+    /// when tmux does not say it ended: the chat's process tells then. No card says so but the limit card.
     func endForMove(_ session: String) async -> Bool {
         guard moves[session] != nil, await endSession(session) != .refused else { return false }
-        // A × clicked before the limit card came up is about a chat that is gone from here.
-        if closeConfirmation?.session == session {
-            changingCard { closeConfirmation = nil }
-        }
+        dropQuestion(about: session)
         return true
+    }
+
+    /// The chat of `session` is gone from here: a × clicked before the limit card came up asks about nothing any more.
+    func dropQuestion(about session: String) {
+        guard closeConfirmation?.session == session else { return }
+        changingCard { closeConfirmation = nil }
     }
 
     /// The move is over, whether the chat came back or not: its pane is one like any other again.
@@ -1130,11 +1132,22 @@ private nonisolated struct Move {
     var baseName: String
 }
 
-/// Keeps a pane for a chat that is starting, by the base name of its tmux session. The grid controller; tests use fakes.
+/// Why a chat's move to another account cannot begin.
+nonisolated enum MoveRefusal: Equatable, Sendable {
+    /// It moves already, or its pane is being closed.
+    case busy
+    /// The pane the card named does not show it any more.
+    case paneChanged
+}
+
+/// Keeps a pane for a chat that is starting, by the base name of its tmux session, and shows it there. The grid
+/// controller; tests use fakes.
 @MainActor
 protocol PaneReserving: AnyObject {
     func reserve(_ target: PaneTarget, for baseName: String)
     func release(_ baseName: String)
+    /// `false` when no pane took it.
+    func show(session: String, isNew: Bool) -> Bool
 }
 
 /// A pane's × waiting on the close card's answer: the pane, the session it showed when asked, and why it asks. "End

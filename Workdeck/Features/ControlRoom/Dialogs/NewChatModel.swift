@@ -157,15 +157,15 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     /// In place of the accounts.
     var accountNote: String? { agent == .codex ? ControlRoomText.newChatCodexAccount : nil }
 
-    /// The one picked, while it is on; else the project's Default Account, else the one with the most left. `nil` until
-    /// the project's is known, so the pick does not jump, and with Codex.
+    /// The one picked, while it is on; else the project's Default Account, else the one with the most left, neither while
+    /// nobody is signed in to it. `nil` until the project's is known, so the pick does not jump, when there is none, and
+    /// with Codex.
     var account: String? {
         get {
             let accounts = accounts
-            let isOn = { (name: String) in accounts.contains { $0.name == name } }
-            if let pickedAccount, isOn(pickedAccount) { return pickedAccount }
+            if let pickedAccount, accounts.contains(where: { $0.name == pickedAccount }) { return pickedAccount }
             guard let projectAccount else { return nil }
-            if let name = projectAccount.name, isOn(name) { return name }
+            if let name = projectAccount.name, accounts.contains(where: { $0.name == name && $0.isSignedIn }) { return name }
             return AccountChoice.firstPick(in: accounts)
         }
         set {
@@ -353,7 +353,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             request.worktreeBranch = free
         }
         guard case let .failure(error) = await sources.starter.start(request) else { return nil }
-        if case let .notStarted(worktree: made?) = error, let branch = request.worktreeBranch {
+        if let made = error.madeWorktree, let branch = request.worktreeBranch {
             keptWorktree = (request.folder.path, branch, made)
             // The worktree is on this branch: a new suggestion would not find it.
             typedBranch = branch

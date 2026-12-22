@@ -119,6 +119,7 @@ nonisolated enum ControlRoomText {
     /// Under an account's name: how much of its limits is used and, unless it has the most left, when that resets:
     /// "62% · resets 1 h 20", the weekday from a day on. Only a stopped account reads 100 %.
     static func accountUse(_ account: AccountChoice, now: Date, calendar: Calendar = .current) -> String {
+        guard account.isSignedIn else { return "not signed in" }
         guard let percent = account.usedPercent else { return "limits not known" }
         let used = "\(account.level == .full ? 100 : min(99, Int(percent.rounded())))%"
         if account.isMostLeft { return used + " · most left" }
@@ -162,7 +163,13 @@ nonisolated enum ControlRoomText {
     /// Why a chat cannot be continued on another account (dialogs spec §5), before anything changed: the first half of
     /// `limitSwitchError`.
     static let limitNoProcess = "Workdeck cannot tell which process runs this chat."
-    static let limitPaneBusy = "This chat is being closed or moved already."
+    static func limitRefusal(_ refusal: MoveRefusal) -> String {
+        switch refusal {
+        case .busy: "This chat is being closed or moved already."
+        case .paneChanged: "This chat's pane changed just now."
+        }
+    }
+    static let limitBeingOpened = "The Chats window is opening this chat."
     static let limitNoTranscript = "This chat's transcript was not found."
     static let limitNotInTmux = "This chat no longer runs in Workdeck's tmux."
 
@@ -178,6 +185,8 @@ nonisolated enum ControlRoomText {
             "This chat's terminal is closed, but the chat still runs, so it was not started on \(target). Its history is safe. Once it has ended, continue it with:"
         case .notStarted:
             "This chat has ended on \(account), but could not be started on \(target). Its history is safe. Continue it with:"
+        case .startUnknown:
+            "This chat has ended on \(account), and Workdeck does not know whether it started on \(target). Its history is safe. Look in the Chats window before you continue it."
         }
     }
 

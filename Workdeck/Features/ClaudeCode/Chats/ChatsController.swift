@@ -85,7 +85,7 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
-    /// Chats Control Room moves to another account now: nothing here opens them (`setMoving`).
+    /// Chats Control Room moves to another account now: nothing here opens them (`beginMoving`).
     @ObservationIgnored private var moving: Set<String> = []
     /// Project directory names found by `knowsProject`'s own scans, by the instances scanned.
     @ObservationIgnored private var scannedProjects: (instances: Set<String>, projects: Set<String>) = ([], [])
@@ -278,7 +278,14 @@ final class ChatsController {
         }
     }
 
+    /// As the list shows it: a chat resumed and not written to since is not live there.
     func liveSession(of chat: ChatSummary) -> ClaudeSession? {
+        openSession(of: chat).flatMap { $0.isBlank ? nil : $0 }
+    }
+
+    /// The session that has the chat open, one without a prompt yet included: continuing it beside that one would be a
+    /// second writer.
+    private func openSession(of chat: ChatSummary) -> ClaudeSession? {
         liveSessions().first { $0.id == chat.id }
     }
 
@@ -290,8 +297,11 @@ final class ChatsController {
     /// The tmux session the chat's live session runs in, by its process in the panes `refreshTmux()` listed; `nil`
     /// when it is not open or open elsewhere.
     func tmuxName(of chat: ChatSummary) -> String? {
-        guard let tmux, let session = liveSession(of: chat) else { return nil }
-        return tmux.sessionName(for: session)
+        liveSession(of: chat).flatMap { tmux?.sessionName(for: $0) }
+    }
+
+    private func openTmuxName(of chat: ChatSummary) -> String? {
+        openSession(of: chat).flatMap { tmux?.sessionName(for: $0) }
     }
 
     /// Lists Workdeck's tmux panes again, off the main actor.
@@ -305,7 +315,7 @@ final class ChatsController {
     /// a click there right away is not taken for a double click. `false` when nothing was attached.
     @discardableResult
     func attach(_ chat: ChatSummary) async -> Bool {
-        guard let tmux, let name = tmuxName(of: chat), !isRepeatOpen(chat.id) else { return false }
+        guard let tmux, let name = openTmuxName(of: chat), !isRepeatOpen(chat.id) else { return false }
         lastOpen = (chat.id, now())
         opening.insert(chat.id)
         defer { opening.remove(chat.id) }
@@ -323,10 +333,10 @@ final class ChatsController {
     func attachOrContinue(_ pending: PendingContinue) async {
         pendingContinue = nil
         await refreshTmux()
-        if tmuxName(of: pending.chat) != nil {
+        if openTmuxName(of: pending.chat) != nil {
             if await attach(pending.chat) { return }
             // Still listed: it runs, though Terminal did not open; continuing beside it would add a second writer.
-            if tmuxName(of: pending.chat) != nil { return }
+            if openTmuxName(of: pending.chat) != nil { return }
         }
         await perform(pending.chat, in: pending.target, destination: pending.destination)
     }
@@ -358,7 +368,7 @@ final class ChatsController {
     /// open now waits for `confirm(_:)`.
     func continueChat(_ chat: ChatSummary, in target: ClaudeInstance, destination: Destination = .terminal) async {
         guard !isRepeatOpen(chat.id) else { return }
-        if let session = liveSession(of: chat) {
+        if let session = openSession(of: chat) {
             pendingContinue = PendingContinue(chat: chat, target: target, hostName: session.hostName, destination: destination,
                                               inTmux: tmux?.sessionName(for: session) != nil)
             return
@@ -429,24 +439,25 @@ final class ChatsController {
         }
     }
 
-    /// Between the end of its old terminal and the start of its new one a chat that moves reads as not open: the window
-    /// must not continue it then, beside the move.
-    func setMoving(_ isMoving: Bool, chat id: String) {
-        if isMoving {
-            moving.insert(id)
-        } else {
-            moving.remove(id)
-        }
+    /// Between the end of its old terminal and the first word of its new process a chat that moves reads as not open: the
+    /// window must not continue it then, beside the move.
+    func beginMoving(_ id: String) -> Bool {
+        guard !opening.contains(id) else { return false }
+        moving.insert(id)
+        return true
+    }
+
+    func finishMoving(_ id: String) {
+        moving.remove(id)
     }
 
     /// Sets the Default Account of the project of the chat `id`, which `account` has: for one in a worktree the
-    /// repository's, where new chats open, once a chat ran there.
+    /// repository's, where new chats open. The worktree's own name is a branch's and is not kept.
     func setDefaultAccount(_ name: String, forProjectOfChat id: String, on account: String) async {
         let chats = await scan()
-        guard let chat = chats.first(where: { $0.id == id && $0.isOn(account) }) else { return }
-        let repository = chat.cwd.map { URL(filePath: GitCheckout.repositoryPath(of: $0)) }
-        let known = repository.flatMap { ChatDefaultAccounts.projectDirectoryName(of: $0, in: chats) }
-        setDefaultAccount(name, forProject: known ?? chat.projectDirectoryName)
+        guard let cwd = chats.first(where: { $0.id == id && $0.isOn(account) })?.cwd else { return }
+        let repository = URL(filePath: GitCheckout.repositoryPath(of: cwd))
+        setDefaultAccount(name, forProject: ChatDefaultAccounts.projectDirectoryName(of: repository, in: chats))
     }
 
     private func scan() async -> [ChatSummary] {

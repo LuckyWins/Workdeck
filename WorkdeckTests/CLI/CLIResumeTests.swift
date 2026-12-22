@@ -36,9 +36,14 @@ struct CLIResumeTests {
     }
 
     /// A live session of the chat `id` whose `claude` is the process `pid`.
-    private func openElsewhere(_ id: String = "c1", pid: Int32 = 21) {
+    /// `resumed`: it has had no prompt since.
+    private func openElsewhere(_ id: String = "c1", pid: Int32 = 21, resumed: Bool = false) {
         let liveness = environment.liveness as! FakeLiveness
-        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: id) { $0.pid = pid; $0.cwd = project.path }, to: environment.sessionsDirectory)
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: id) {
+            $0.pid = pid
+            $0.cwd = project.path
+            if resumed { $0.source = "resume" }
+        }, to: environment.sessionsDirectory)
         liveness.startTimes[pid] = fixedNow.addingTimeInterval(-3600)
     }
 
@@ -119,6 +124,25 @@ struct CLIResumeTests {
         #expect(launcher.launched.isEmpty)
     }
 
+    /// Continued a moment ago, here or by Control Room, and idle: it is not among the live sessions, and open all the same.
+    @Test func aResumedChatWithoutAPromptIsOpen() async throws {
+        openElsewhere(resumed: true)
+        #expect(CLISessions.live(in: environment).isEmpty, "the list stays as it is")
+        let refused = await resume("c1")
+        #expect(refused.code == 1 && refused.err.hasSuffix("Use --force to continue anyway.\n"))
+        #expect(launcher.launched.isEmpty)
+
+        let run = try InTmux(environment)
+        run.tmux.sessions = ["c1-2"]
+        run.tmux.panePIDs = ["c1-2": 21]
+        #expect(await run.resume("c1") == CLIResult(out: "", err: "", code: 0))
+        let attached = await CLIRunner.run(["attach", "c1"], environment: run.environment, launcher: run.launcher,
+                                           appLink: run.link, streams: run.timeline.streams)
+        #expect(attached.code == 0)
+        #expect(run.launcher.launched == [run.attachArguments("c1-2"), run.attachArguments("c1-2")])
+        #expect(!run.tmux.commands.contains("new-session"))
+    }
+
     @Test func openChatShowsTheTitleOnATerminal() async {
         var terminal = environment
         terminal.isErrorTerminal = true
@@ -173,6 +197,16 @@ struct CLIResumeTests {
         let link = home.appending(path: "shortcut")
         try FileManager.default.createSymbolicLink(at: link, withDestinationURL: project)
         let result = await CLIResume.new(folder: link.path, account: nil, environment: environment, launcher: launcher)
+        #expect(result.code == 0)
+        #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
+    }
+
+    /// Set in Control Room for a repository no chat ran in yet: kept by the name Claude Code will give it.
+    @Test func newFindsTheDefaultAccountOfAFolderNoChatRanIn() async throws {
+        let folder = home.appending(path: "other")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        environment.appDefaults.set([ChatDefaultAccounts.projectDirectoryName(of: folder, in: []): "work"], forKey: ChatDefaultAccounts.key)
+        let result = await CLIResume.new(folder: folder.path, account: nil, environment: environment, launcher: launcher)
         #expect(result.code == 0)
         #expect(launcher.launched[0].joined(separator: " ").contains(work.directory.path))
     }
