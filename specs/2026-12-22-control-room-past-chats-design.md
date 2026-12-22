@@ -1,6 +1,6 @@
 # Workdeck — Control Room: Past Chats, Even Cards, Folder or Worktree
 
-**Status:** Approved by the user 2026-12-22. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
+**Status:** Approved by the user and built 2026-12-22. Follows part 4 (`2026-12-21-control-room-4-dialogs-design.md`),
 whose §4 "Branch" it replaces. Branch `feature/control-room`. Drawn on the private design canvas: artboards 0L and 0L′
 (the pane's picker with past chats), 0M (an ended chat), 0N and 0N′ (the New chat card). The canvas's link stays out of
 the repository. *My call* marks what neither the user nor an artboard decided.
