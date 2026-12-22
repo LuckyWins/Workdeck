@@ -1747,6 +1747,8 @@ struct ControlRoomViewsTests {
         let rows = Dictionary(uniqueKeysWithValues: (controller.live + controller.ended).map { ($0.id, ControlRoomSidebar.text(of: $0, in: controller)) })
         #expect(rows["settings"]?.line == "Workdeck" && rows["settings"]?.title == "Settings over the CLI")
         #expect(rows["codex"]?.line == "landing" && rows["worktree"]?.line == "api-server")
+        // Without a title it is what the picker calls it: its project is said under it. A live row's stands in the title.
+        #expect(rows["codex"]?.title == "Untitled chat" && rows["worktree"]?.title == "Untitled chat" && rows["cx1"]?.title == "Workdeck")
         // A live row keeps the last words.
         #expect(rows["cx1"]?.line.hasPrefix("Done: the composer") == true)
         // VoiceOver reads the project where it read the last words.

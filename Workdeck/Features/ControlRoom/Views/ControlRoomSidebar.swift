@@ -110,7 +110,7 @@ struct ControlRoomSidebar: View {
             .onKeyPress(.upArrow) { move(by: -1, proxy) }
             .onKeyPress(.downArrow) { move(by: 1, proxy) }
             .onKeyPress(.return) {
-                if case let .chat(id) = Self.pick(for: controller.filter),
+                if case let .chat(id) = Self.pick(for: controller.filter), !controller.hasJustEnded(id),
                    let chat = (controller.live + controller.ended).first(where: { $0.id == id }) {
                     opening(chat)?()
                 }

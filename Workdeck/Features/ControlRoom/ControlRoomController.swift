@@ -117,6 +117,8 @@ final class ControlRoomController {
     /// The new tmux session of each chat that moved to another account or was continued, by the chat's ID, until it says
     /// something there (`listed`). Kept while the window is closed; no title is.
     @ObservationIgnored private var movedChats: [String: String] = [:]
+    /// When each chat left the live ones, for `hasJustEnded`.
+    @ObservationIgnored private var leftAt: [String: Date] = [:]
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -241,6 +243,12 @@ final class ControlRoomController {
     /// The controller's now: what the list's times count from.
     func now() -> Date {
         clock()
+    }
+
+    /// Whether the chat ended within the last half second: a Return pressed twice on End Chat finds it in the list, picked,
+    /// and must not start it again.
+    func hasJustEnded(_ sessionID: String) -> Bool {
+        leftAt[sessionID].map { (0..<0.5).contains(clock().timeIntervalSince($0)) } ?? false
     }
 
     /// A live chat as the writer needs it (part 3 spec §6), read from the stores and tmux's last listing at each call,
@@ -966,6 +974,7 @@ final class ControlRoomController {
         tmuxRetryAt = nil
         currentSessionList = []
         waitingMemo = [:]
+        leftAt = [:]
         shownDays = Self.initialDays
         itemsAreStale = true
         composer = ComposerModel()
@@ -1394,6 +1403,9 @@ final class ControlRoomController {
             since: clock().addingTimeInterval(-FeedBuilder.history)
         )
         if markedLiveRows != live {
+            for id in Set(live.map(\.id)).subtracting(markedLiveRows.map(\.id)) {
+                leftAt[id] = clock()
+            }
             live = markedLiveRows
         }
         if endedRows != ended {

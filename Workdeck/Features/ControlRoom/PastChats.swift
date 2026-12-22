@@ -24,6 +24,21 @@ nonisolated struct PastChatRow: Identifiable, Equatable, Sendable, CustomStringC
     }
 }
 
+/// What a chat that ended is called. Display-only: the descriptions leave it out.
+nonisolated struct PastChatName: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// The repository's, for a chat in one of its worktrees too.
+    let project: String
+    let title: String
+
+    init(project: String, title: String?) {
+        self.project = project
+        self.title = ControlRoomText.pastChatTitle(title)
+    }
+
+    var description: String { "PastChatName" }
+    var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
+}
+
 /// Which of the chats on disk the picker offers to continue (past chats spec §3), pure.
 nonisolated enum PastChatList {
     /// How many show while nothing is searched for.
@@ -58,9 +73,8 @@ nonisolated enum PastChatList {
                 more += 1
                 continue
             }
-            let title = ControlRoomText.oneLine(chat.title ?? "")
             rows.append(PastChatRow(
-                id: chat.rowID, sessionID: chat.id, project: project.name, title: title.isEmpty ? ControlRoomText.pastChatUntitled : title,
+                id: chat.rowID, sessionID: chat.id, project: project.name, title: ControlRoomText.pastChatTitle(chat.title),
                 account: account, isAtLimit: accounts.contains { $0.name == account && $0.level == .full }, lastChange: chat.modifiedAt
             ))
         }
@@ -179,6 +193,12 @@ final class PastChats {
         guard isOffered, let chat = chats?.first(where: { $0.rowID == id }),
               let account = PastChatList.account(of: chat, last: lastAccounts()[chat.id], on: accounts().map(\.name)) else { return nil }
         return ChatToContinue(sessionID: chat.id, account: account)
+    }
+
+    /// What a chat on disk is called; `nil` before the first read.
+    func name(of sessionID: String) -> PastChatName? {
+        guard let chat = chats?.first(where: { $0.id == sessionID }), let cwd = chat.cwd else { return nil }
+        return PastChatName(project: ControlRoomHistory.project(cwd: cwd, agent: .claudeCode), title: chat.title)
     }
 
     /// Whether the chat is being started, or was and has not reported yet.

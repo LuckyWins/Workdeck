@@ -71,6 +71,9 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
     var onIsKeyWindow: (@escaping () -> Bool) -> Void = { _ in }
     /// Hands over what has the window's keyboard (`ControlRoomGridController.keyboardOwner`).
     var onKeyboardOwner: (@escaping () -> ObjectIdentifier?) -> Void = { _ in }
+    /// Hears of every key that goes down in the window, before anything is done with it
+    /// (`ControlRoomGridController.keyWasPressed`).
+    var onPress: () -> Void = {}
 
     func makeNSView(context: Context) -> KeyView {
         KeyView()
@@ -78,6 +81,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
 
     func updateNSView(_ view: KeyView, context: Context) {
         view.onKey = onKey
+        view.onPress = onPress
         view.card = card
         onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
         onListKeyboard { [weak view] in view?.giveListKeyboard() }
@@ -87,6 +91,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
 
     final class KeyView: NSView {
         var onKey: ((ControlRoomWindowKey) -> Bool)?
+        var onPress: (() -> Void)?
         var card: (() -> ControlRoomShownCard?)?
         /// The key that answered a card last, until the next press of any key: held on, it types nothing under the card it
         /// closed.
@@ -128,6 +133,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         func take(_ event: NSEvent) -> NSEvent? {
             guard event.type == .keyDown, let window, event.window === window else { return event }
             if !event.isARepeat {
+                onPress?()
                 answeredKey = nil
             } else if event.keyCode == answeredKey {
                 return nil
@@ -188,7 +194,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
 
         /// The card's answer `event` is, typed in `field` (a view of the card, or none). Return in a multi-line field is
         /// its line break: such a field is a text view of its own, while a one-line field's editor is the window's. Return
-        /// over a covered card is the pick of the list that covers it, also before that list has the keyboard.
+        /// over a covered card is the pick of the list that covers it, and does nothing until that list has the keyboard.
         private func answer(
             to event: NSEvent, for card: ControlRoomShownCard, in field: NSResponder?, of window: NSWindow
         ) -> ControlRoomCardAnswer? {

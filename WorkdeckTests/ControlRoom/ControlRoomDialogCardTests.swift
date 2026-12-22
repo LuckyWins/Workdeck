@@ -187,7 +187,8 @@ struct ControlRoomDialogCardTests {
     /// once the dialog closed, with the keyboard; the failure too.
     @Test func oneCardAtATime() async throws {
         let card = FieldsCard.Model()
-        try await showWindow(card) { window, _, grid, review in
+        var time = ContinuousClock.now
+        try await showWindow(card, clock: { time }) { window, _, grid, review in
             Views.click(review, in: window)
             await Views.expectSoon { grid.keyboardSlot == 0 }
             try #require(grid.dialogs.show(.welcome(WelcomeModel())))
@@ -208,6 +209,7 @@ struct ControlRoomDialogCardTests {
                 let width = Views.shownCardFrame(in: window)?.width ?? 0
                 return Self.cardHasKeyboard(in: window) && abs(width - ControlRoomCloseCardMetrics.width) < 1
             }
+            time += .milliseconds(500)
             Self.escape(false, window)
             #expect(grid.closeConfirmation == nil && !grid.showsCard)
             await Views.expectSoon("the pane did not get the keyboard back") { grid.keyboardSlot == 0 && window.firstResponder === review }
@@ -253,9 +255,9 @@ struct ControlRoomDialogCardTests {
     }
 
     /// A question that waited shows in the place of a card just answered, and End Chat cannot be undone: a Return meant
-    /// for that card, pressed twice, ends nothing. The question ignores Return for half a second; Esc and clicks answer it
-    /// at once. One that did not wait takes Return at once.
-    @Test func aWaitingQuestionIgnoresReturnAtFirst() async throws {
+    /// for that card, pressed twice, ends nothing, and its Esc does not take the question away unread. The question ignores
+    /// both for half a second; clicks answer it at once. One that did not wait takes its keys at once.
+    @Test func aWaitingQuestionIgnoresKeysAtFirst() async throws {
         let card = FieldsCard.Model()
         let fixture = ControlRoomFixture()
         var time = ContinuousClock.now
@@ -272,7 +274,10 @@ struct ControlRoomDialogCardTests {
             }
             try await raise("review", in: 0)
             Self.escape(false, window)
-            #expect(!grid.showsCard, "Esc waited")
+            #expect(grid.showsCloseCard, "a second Esc took the question away")
+            time += .milliseconds(500)
+            Self.escape(false, window)
+            #expect(!grid.showsCard, "Esc still does nothing")
             try await raise("review", in: 0)
             let list = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first }, "no list")
             Views.click(at: try Self.point(on: list, besideTheCardIn: window), in: window)
@@ -297,6 +302,7 @@ struct ControlRoomDialogCardTests {
             await Views.expectSoon("End Chat's click waited") { fixture.tmux.endRequests == ["review", "api"] && grid.grid.session(in: 1) == nil }
 
             try await raise("docs", in: 2)
+            time += .milliseconds(500)
             Self.escape(false, window)
             await grid.close(2, session: "docs")
             try #require(grid.showsCloseCard)

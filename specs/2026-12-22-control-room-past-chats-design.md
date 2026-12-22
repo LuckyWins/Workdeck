@@ -55,7 +55,11 @@ list of branches where the current one means the folder: shorter, but it hides t
 ### In the list and the chat's feed (0M)
 - A double click or Return on an **Ended** Claude Code chat continues it as Open does for a live one: in the pane Open
   would take (pinned, as Open pins it), else in Terminal. Its pane gets the keyboard, but only if Control Room is the key
-  window and the keyboard has not moved since *(my call)*: words typed elsewhere meanwhile must not reach the agent.
+  window, the keyboard has not moved and no key was pressed since the click or the Return *(my call; ruling,
+  2026-12-22)*: words typed meanwhile, in the same pane or field too, must not reach the agent. The chat comes to its
+  pane all the same.
+- Return does nothing on a chat for half a second after it ended: one pressed twice on End Chat would start it again.
+- An ended chat without a title reads "Untitled chat", as in the picker: its project stands under it.
 - At the foot of its feed, in the message field's place, a bar: "This chat ended", under it "Goes on in pane 4, on work"
   ("…in Terminal"; without the account when one is on), and the blue button **Continue**, which does the same. Without
   tmux the button is off and the second line says how to install it. An ended Codex chat keeps today's field.
@@ -92,8 +96,10 @@ One service, `ChatContinuer`, for all three ways, in this order:
    move to another account, which has it today.
 
 **A failure** shows in Control Room's own card, the one that says a chat could not be ended: "The chat could not be
-continued", the reason ("This chat's project folder no longer exists."), OK. The picker is closed by then and the chat
-panel may be hidden, so a line in either could go unseen *(my call)*. When tmux does not say whether the chat started,
+continued", the reason ("This chat's project folder no longer exists."), OK. It names the chat in the same box, without
+a state: it may come long after the click, with another chat's feed picked. It ignores Return and Esc for its first half
+second, which may be meant for a pane. The picker is closed by then and the chat panel may be hidden, so a line in either
+could go unseen *(my call)*. When tmux does not say whether the chat started,
 the card says so and to look in the list first.
 
 With the window closed meanwhile, the chat waits in its pane, as a new one does.

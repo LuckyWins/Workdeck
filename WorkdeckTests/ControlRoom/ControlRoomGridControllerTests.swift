@@ -2118,23 +2118,27 @@ struct ControlRoomGridControllerTests {
     }
 
     /// It comes seconds after it was asked for, and the next key was meant for a pane.
-    @Test func aFailureThatComesByItselfIgnoresReturnAtFirst() async {
+    @Test func aFailureThatComesByItselfIgnoresKeysAtFirst() async {
         var time = ContinuousClock.now
         let (controller, room) = await make(chats: ["s1": .working], terminal: FakeChatTerminal(), clock: { time })
         await failToContinue(in: controller)
         controller.answerCloseCardByKey(.confirm)
         #expect(controller.showsCloseFailure, "a Return meant for a pane answered it")
-        time += .milliseconds(500)
-        controller.answerCloseCardByKey(.confirm)
-        #expect(!controller.showsCloseCard && controller.continueFailure == nil)
-        // Esc and OK's click do not wait; and one behind a question takes nothing from its Return.
-        await failToContinue(in: controller)
         controller.answerCloseCardByKey(.cancel)
+        #expect(controller.showsCloseFailure, "an Esc meant to stop an agent answered it")
+        for key in [ControlRoomCardAnswer.confirm, .cancel] {
+            time += .milliseconds(500)
+            controller.answerCloseCardByKey(key)
+            #expect(!controller.showsCloseCard && controller.continueFailure == nil)
+            await failToContinue(in: controller)
+        }
+        // OK's click does not wait; and one behind a question takes nothing from its keys.
+        controller.answerCloseCard(.confirm)
         #expect(!controller.showsCloseCard)
         await controller.close(0, session: "s1")
         await failToContinue(in: controller)
-        controller.answerCloseCardByKey(.confirm)
-        #expect(controller.closeConfirmation == nil, "End Chat waited")
+        controller.answerCloseCardByKey(.cancel)
+        #expect(controller.closeConfirmation == nil, "Cancel waited")
         room.isOpen = false
     }
 
@@ -2157,6 +2161,8 @@ struct ControlRoomGridControllerTests {
         try #require(controller.closeConfirmation?.session == "s1")
         controller.answerCloseCardByKey(.confirm)
         #expect(controller.closeConfirmation != nil, "OK's Return ended the chat")
+        controller.answerCloseCardByKey(.cancel)
+        #expect(controller.closeConfirmation != nil, "OK's Esc took the question away unread")
 
         time += .milliseconds(500)
         fixture.tmux.endGate = { await ending.wait() }

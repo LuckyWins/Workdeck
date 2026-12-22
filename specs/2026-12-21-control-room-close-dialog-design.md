@@ -33,7 +33,8 @@ no hover, so they do not feel clickable. Both confirmed as proposed below ("да
   - The chat's line in a box (background `#26272D`, radius 10, padding 10 × 12, 12.5 pt): the project's tile
     (`RepositoryColor`), "project › title" ("new chat" without a title), and its state word in its status color
     *(my call: 0H's box lists what removing changes; here it names which chat ends)*. Display-only, as everywhere.
-  - A footnote, 12 pt `#98989D`: "You can continue it later, here or from Chats."
+  - A footnote, 12 pt `#98989D`: "You can continue it later, here or from Chats." None for a Codex chat, which neither
+    continues.
   - Buttons trailing, 8 pt apart: "Cancel" (13 pt, background white 10 %, border white 14 %, radius 8, padding
     6 × 14) and "End Chat" (the same, background and border `#C9342C`).
 - **The failure:** the same card, its tile the same, title "Workdeck could not end this chat.", no box, one button
@@ -46,9 +47,10 @@ no hover, so they do not feel clickable. Both confirmed as proposed below ("да
 - **The scrim:** the list, the grid and the chat panel are dimmed as for the picker; a click on the dim cancels
   (the failure card: dismisses) *(my call: as the picker's scrim closes the picker)*.
 - **Keys:** while the card shows, keys without ⌘ are taken: Return is End Chat (OK on the failure), Esc is Cancel
-  (OK), the rest do nothing, ⌥1–6, ⌥Z and ⌥N included. ⌘ key equivalents (⌘Q, ⌘W, ⌘H, ⌘M, ⌘, ⌘0, ⌥⌘0) act as
-  usual, except that none reaches a pane or the composer. The pane that had the keyboard has it again once the card
-  is gone (unless the close emptied it).
+  (OK), the rest do nothing, ⌥1–6, ⌥Z and ⌥N included. A failure, and a question that takes another card's place,
+  ignore both for half a second: they may be meant for what was there before. The buttons work at once. ⌘ key
+  equivalents (⌘Q, ⌘W, ⌘H, ⌘M, ⌘, ⌘0, ⌥⌘0) act as usual, except that none reaches a pane or the composer. The pane
+  that had the keyboard has it again once the card is gone (unless the close emptied it).
 - **Accessibility:** the card is one modal group labelled by its title; its buttons are buttons with their titles.
 
 ## Hover on the pane header's buttons

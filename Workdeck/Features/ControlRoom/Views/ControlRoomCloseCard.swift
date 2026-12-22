@@ -61,8 +61,8 @@ nonisolated enum ControlRoomCloseCardMetrics {
 /// The card a pane's × asks with (close dialog spec, artboard 0H), on the shell every card shares: its red tile, "End
 /// this chat?" with the reason and what ending does, the chat it ends in a box (its repository's tile, "repository ›
 /// title", its state in its color), the footnote, then Cancel and End Chat; or, when tmux could not end a chat or a past one
-/// did not go on, the same card saying so with OK alone. Its keys (Return, Esc) are the window's key monitor's; its buttons
-/// take clicks only.
+/// (named in the same box) did not go on, the same card saying so with OK alone. Its keys (Return, Esc) are the window's
+/// key monitor's; its buttons take clicks only.
 /// VoiceOver finds one modal group named by its title. Titles are shown, never kept.
 struct ControlRoomCloseCard: View {
     /// What the card is about.
@@ -72,13 +72,13 @@ struct ControlRoomCloseCard: View {
         /// tmux could not end the chat.
         case failed
         /// A chat that ended could not be continued (past chats spec §3).
-        case notContinued(ChatContinueError)
+        case notContinued(ControlRoomContinueFailure)
 
         var description: String {
             switch self {
             case let .confirm(question, _): "confirm(pane \(question.slot + 1), \(question.reason))"
             case .failed: "failed"
-            case let .notContinued(error): "notContinued(\(error))"
+            case let .notContinued(failure): "notContinued(\(failure.error))"
             }
         }
 
@@ -88,8 +88,8 @@ struct ControlRoomCloseCard: View {
                 Mirror(self, children: ["question": question, "chat": chat as Any], displayStyle: .enum)
             case .failed:
                 Mirror(self, children: [], displayStyle: .enum)
-            case let .notContinued(error):
-                Mirror(self, children: ["error": error], displayStyle: .enum)
+            case let .notContinued(failure):
+                Mirror(self, children: ["error": failure.error], displayStyle: .enum)
             }
         }
     }
@@ -101,8 +101,10 @@ struct ControlRoomCloseCard: View {
         let message: String?
         /// The message with the footnote, as VoiceOver reads it.
         let spokenMessage: String?
-        /// The chat it ends as its pane's header names it: its repository, its title ("new chat" without one), its state.
+        /// The chat it ends as its pane's header names it: its repository, its title ("new chat" without one), its state. Or
+        /// the one that did not go on, without a state.
         let chat: ControlRoomPaneLook?
+        /// Where the chat can go on; none for Codex's, which go on in neither.
         let footnote: String?
         /// The trailing button, which Return presses: End Chat, or OK.
         let confirm: String
@@ -116,22 +118,28 @@ struct ControlRoomCloseCard: View {
             case let .confirm(question, chat):
                 title = ControlRoomText.paneCloseTitle
                 message = ControlRoomText.paneCloseCardMessage(question.reason)
-                spokenMessage = ControlRoomText.paneCloseMessage(question.reason)
+                footnote = chat?.chat.agent == .codex ? nil : ControlRoomText.paneCloseFootnote
+                spokenMessage = footnote == nil ? message : ControlRoomText.paneCloseMessage(question.reason)
                 self.chat = chat.map { ControlRoomPaneLook.make(slot: question.slot, chat: $0, hasKeyboard: false, isRunning: true, now: now) }
-                footnote = ControlRoomText.paneCloseFootnote
                 confirm = ControlRoomText.paneCloseConfirm
                 cancel = ControlRoomText.paneCloseCancel
                 isDestructive = true
             case .failed, .notContinued:
-                if case let .notContinued(error) = content {
+                if case let .notContinued(failure) = content {
                     title = ControlRoomText.notContinued
-                    message = error.message
+                    message = failure.error.message
+                    chat = failure.chat.map {
+                        ControlRoomPaneLook(
+                            slot: 0, project: $0.project, title: $0.title, account: "", state: "", stateTint: .secondary, border: .plain,
+                            isEnded: true
+                        )
+                    }
                 } else {
                     title = ControlRoomText.paneCloseFailed
                     message = nil
+                    chat = nil
                 }
                 spokenMessage = message
-                chat = nil
                 footnote = nil
                 confirm = ControlRoomText.paneCloseFailedOK
                 cancel = nil
@@ -160,7 +168,8 @@ struct ControlRoomCloseCard: View {
 
     /// What the window shows: the question while one waits, else a failure, `failed` first; `nil` when neither (no card).
     static func content(
-        confirmation: ControlRoomCloseConfirmation?, failed: Bool, notContinued: ChatContinueError? = nil, chats: [String: ControlRoomTmuxChat]
+        confirmation: ControlRoomCloseConfirmation?, failed: Bool, notContinued: ControlRoomContinueFailure? = nil,
+        chats: [String: ControlRoomTmuxChat]
     ) -> Content? {
         if let confirmation {
             return .confirm(confirmation, chat: chats[confirmation.session])

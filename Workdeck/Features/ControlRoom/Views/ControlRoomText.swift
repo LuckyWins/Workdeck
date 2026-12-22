@@ -17,6 +17,10 @@ nonisolated enum ControlRoomText {
     static let pickerKeys = "↑↓ ⏎ · esc"
     /// The picker's past chats (past chats spec §3): one without a title, and the line under them.
     static let pastChatUntitled = "Untitled chat"
+    static func pastChatTitle(_ title: String?) -> String {
+        let title = oneLine(title ?? "")
+        return title.isEmpty ? pastChatUntitled : title
+    }
     static let pastChatsReading = "Reading past chats…"
     static func pastChatsMore(_ count: Int, isSearching: Bool) -> String? {
         if count == 0 { return nil }
@@ -652,12 +656,13 @@ nonisolated enum ControlRoomText {
         return day.formatted(style)
     }
 
-    /// The chat's title, or its project's name when it has none.
+    /// The chat's title. Without one its project's name, or, once it ended, what the picker calls it: its row has the project
+    /// under it then.
     static func rowTitle(_ chat: ControlRoomChat) -> String {
         if let title = chat.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
         }
-        return chat.chat.project
+        return chat.status == nil ? pastChatUntitled : chat.chat.project
     }
 
     /// The time since a row's last activity (spec §12.7): "now" under a minute, "4m", "2h" the same day, "yest." the

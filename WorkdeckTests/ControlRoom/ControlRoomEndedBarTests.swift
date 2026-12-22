@@ -152,6 +152,36 @@ final class ControlRoomEndedBarTests {
         }
     }
 
+    /// End Chat's Return pressed twice: the second finds the chat it ended picked in the list, and must not start it again.
+    @Test func returnDoesNothingOnAChatThatJustEnded() async throws {
+        await open(["old": "old"], slots: ["old"])
+        await past.past.refresh()?.value
+        let sidebar = ControlRoomSidebar(controller: room, state: .constant(ControlRoomWindowState(showsEnded: true)), grid: grid)
+        try await Views.show(sidebar, size: CGSize(width: 280, height: 560)) { window in
+            let content = try #require(window.contentView)
+            await Views.expectSoon { Views.views(NSTableView.self, in: content).first != nil }
+            window.makeFirstResponder(Views.views(NSTableView.self, in: content).first)
+            room.filter.chat = "old"
+            await end("old")
+            let chat = try ended()
+            @MainActor func pressReturn() async {
+                Views.press("\r", characters: "\r", modifiers: [], keyCode: 36, in: window)
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            }
+            await pressReturn()
+            fixture.now += 0.4
+            await pressReturn()
+            #expect(continuer.asked.isEmpty)
+            // Continue, clicked, does not wait.
+            grid.continueEnded(chat)
+            await Views.expectSoon { continuer.asked.count == 1 && !grid.isContinuing("old") }
+            fixture.now += 0.1
+            await pressReturn()
+            #expect(continuer.asked.count == 2)
+        }
+        room.isOpen = false
+    }
+
     private static func doubleClick(at point: CGPoint, in window: NSWindow) {
         guard let location = window.contentView?.convert(point, to: nil) else { return }
         for (type, count) in [(NSEvent.EventType.leftMouseDown, 1), (.leftMouseUp, 1), (.leftMouseDown, 2), (.leftMouseUp, 2)] {
@@ -208,7 +238,7 @@ final class ControlRoomEndedBarTests {
         (past.hasTmux, past.hasHooks) = (hasTmux, false)
         #expect(try bar() == Content(note: note, isStarting: false, isEnabled: false))
         grid.continueEnded(try ended())
-        #expect(continuer.asked.isEmpty && grid.continueFailure?.message == note)
+        #expect(continuer.asked.isEmpty && grid.continueFailure?.error.message == note)
         room.isOpen = false
     }
 
@@ -223,12 +253,12 @@ final class ControlRoomEndedBarTests {
         // Before the chats were read nobody knows, and Continue waits for that.
         #expect(grid.endedBar(for: chat)?.isEnabled == true)
         grid.continueEnded(chat)
-        #expect(await yields { grid.continueFailure == error })
+        #expect(await yields { grid.continueFailure?.error == error })
         #expect(grid.endedBar(for: chat) == Content(note: error.message, isStarting: false, isEnabled: false))
         grid.dismissCloseFailure()
         // The list's double click, with the window closed during the read too.
         grid.continueEnded(chat)
-        #expect(await yields { grid.continueFailure == error })
+        #expect(await yields { grid.continueFailure?.error == error })
         grid.dismissCloseFailure()
         let read = TestGate()
         past.gate = read
@@ -245,15 +275,42 @@ final class ControlRoomEndedBarTests {
         room.isOpen = false
     }
 
-    /// Shown by itself after the read, it takes no Return meant for something else.
-    @Test func aFailureOfContinueIgnoresReturnAtFirst() async throws {
+    /// It may come long after the click, with another chat's feed picked: it names the chat as the list and the picker do, a
+    /// chat that ended before the list's 7 days too.
+    @Test func aFailureNamesItsChat() async throws {
+        await fixture.source.setTitle("Secret plan", for: "old")
+        await open()
+        past.chats.append(PastChatsFixture.chat("older", in: "/p/api-server/.claude/worktrees/keys", title: "Rotate the keys"))
+        await past.past.refresh()?.value
+        continuer.results = [.failure(.notStarted), .failure(.startUnknown)]
+        grid.continueEnded(try ended())
+        #expect(await yields { grid.continueFailure != nil })
+        #expect(grid.continueFailure == ControlRoomContinueFailure(error: .notStarted, chat: PastChatName(project: "website", title: "Secret plan")))
+        #expect(!"\(grid.continueFailure as Any) \(String(reflecting: grid.continueFailure))".contains("Secret"))
+        var dumped = ""
+        dump(grid.continueFailure, to: &dumped)
+        #expect(!dumped.contains("Secret") && !dumped.contains("website"))
+        grid.dismissCloseFailure()
+        #expect(grid.continueFailure == nil)
+
+        grid.openPicker(for: 1)
+        grid.choose(.past(try #require(past.past.rows(query: "keys").rows.first).id))
+        #expect(await yields { grid.continueFailure != nil })
+        #expect(grid.continueFailure?.chat == PastChatName(project: "api-server", title: "Rotate the keys"))
+        room.isOpen = false
+        #expect(grid.continueFailure == nil)
+    }
+
+    /// Shown by itself after the read, it takes no key meant for something else.
+    @Test func aFailureOfContinueIgnoresKeysAtFirst() async throws {
         var time = ContinuousClock.now
         await open(clock: { time })
         past.chats = []
         grid.continueEnded(try ended())
         #expect(await yields { grid.showsCloseFailure })
         grid.answerCloseCardByKey(.confirm)
-        #expect(grid.continueFailure == .chatMissing)
+        grid.answerCloseCardByKey(.cancel)
+        #expect(grid.continueFailure?.error == .chatMissing)
         time += .milliseconds(500)
         grid.answerCloseCardByKey(.confirm)
         #expect(grid.continueFailure == nil)
@@ -421,13 +478,13 @@ final class ControlRoomEndedBarTests {
         grid.continueEnded(try ended())
         #expect(grid.continueFailure == nil)
         read.open()
-        #expect(await yields { grid.continueFailure == .chatMissing })
+        #expect(await yields { grid.continueFailure?.error == .chatMissing })
         #expect(continuer.asked.isEmpty)
         #expect(try bar() == Content(note: "Goes on in pane 2", isStarting: false, isEnabled: true))
         room.isOpen = false
     }
 
-    enum Meanwhile: CaseIterable { case nothing, keyboardMoved, windowClosed }
+    enum Meanwhile: CaseIterable { case nothing, keyboardMoved, keyPressed, windowClosed }
 
     /// While the chats are read the keyboard may move, or the window close: the chat goes on, and what is typed elsewhere does
     /// not reach it.
@@ -442,6 +499,7 @@ final class ControlRoomEndedBarTests {
         switch meanwhile {
         case .nothing: break
         case .keyboardMoved: owner = ObjectIdentifier(field)
+        case .keyPressed: grid.keyWasPressed()
         case .windowClosed: room.isOpen = false
         }
         read.open()
@@ -449,6 +507,63 @@ final class ControlRoomEndedBarTests {
         #expect(continuer.asked.map(\.chat) == [ChatToContinue(sessionID: "old", account: "work")])
         #expect(continuer.asked.first?.takesKeyboard == (meanwhile == .nothing))
         room.isOpen = false
+    }
+
+    enum Typing: CaseIterable { case inThePane, inTheField, inTheList, heldReturn, nothing }
+
+    /// Continue takes no focus: who types on, wherever that is, keeps the keyboard, since the rest of the sentence with its
+    /// Return would go to another agent. The chat comes to its pane all the same.
+    @Test(arguments: Typing.allCases) func whoTypesOnKeepsTheKeyboard(typing: Typing) async throws {
+        await open()
+        let (look, start) = (TestGate(), TestGate())
+        continueForReal(report: look, start: start)
+        defer { endStarts() }
+        await past.past.refresh()?.value
+        let view = ControlRoomWindow(controller: room, grid: grid).environment(\.controlRoomPaneTmux, Views.sleepingClient)
+        let size = CGSize(width: 1400, height: 900)
+        try await Views.show(view, size: size) { window in
+            let content = try #require(window.contentView)
+            @MainActor func press(_ key: String, _ code: UInt16, isARepeat: Bool = false) {
+                Views.press(key, characters: key, modifiers: [], keyCode: code, isARepeat: isARepeat, in: window)
+            }
+            await Views.expectSoon { Views.terminals(in: window).count == 1 }
+            switch typing {
+            case .inThePane:
+                grid.focus(0)
+                await Views.expectSoon { grid.keyboardSlot == 0 }
+                room.filter.chat = "old"
+                await Views.expectSoon { ControlRoomComposerViewTests.field(in: window) == nil }
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                // The bar's button, at its trailing edge.
+                let y = content.isFlipped ? size.height - 32 : 32
+                Views.click(at: CGPoint(x: size.width - 45, y: y), in: window)
+                await Views.expectSoon("the button did nothing") { grid.isContinuing("old") }
+            case .inTheField, .nothing:
+                let field = try #require(ControlRoomComposerViewTests.field(in: window))
+                window.makeFirstResponder(field)
+                grid.continueEnded(try ended())
+            case .inTheList, .heldReturn:
+                window.makeFirstResponder(Views.views(NSTableView.self, in: content).first)
+                room.filter.chat = "old"
+                press("\r", 36)
+            }
+            #expect(grid.isContinuing("old"))
+            let holder = window.firstResponder
+            switch typing {
+            case .inThePane, .inTheField, .inTheList: press("x", 7)
+            case .heldReturn: for _ in 1...3 { press("\r", 36, isARepeat: true) }
+            case .nothing: break
+            }
+            start.open()
+            await Views.expectSoon("the chat did not come") { grid.grid.slot(of: "old") == 1 }
+            if [.heldReturn, .nothing].contains(typing) {
+                await Views.expectSoon("the chat's pane has no keyboard") { grid.keyboardSlot == 1 }
+            } else {
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+                #expect(window.firstResponder === holder && grid.focusRequest == nil)
+                #expect(grid.keyboardSlot == (typing == .inThePane ? 0 : nil))
+            }
+        }
     }
 
     /// The limit card ends the chat and starts it on another account: it reads as ended meanwhile, and its bar would name the

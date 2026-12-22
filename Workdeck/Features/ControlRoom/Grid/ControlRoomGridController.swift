@@ -54,21 +54,21 @@ final class ControlRoomGridController {
     /// no dialog is open. Its pane is protected meanwhile, so End Chat finds the chat it asked about there.
     private(set) var closeConfirmation: ControlRoomCloseConfirmation? {
         didSet {
-            returnCountsFrom = nil
+            keysCountFrom = nil
             protectionChanged(from: oldValue?.slot, to: closeConfirmation?.slot)
         }
     }
-    /// From when Return answers the close card (`returnGrace` after it shows): for a question in the place of a dialog or a
-    /// failure, and for a failure, which comes by itself; `nil` for any other question, which takes Return at once.
-    @ObservationIgnored private var returnCountsFrom: ContinuousClock.Instant?
+    /// From when Return and Esc answer the close card (`keyGrace` after it shows): for a question in the place of a dialog
+    /// or a failure, and for a failure, which comes by itself; `nil` for any other question, which takes them at once.
+    @ObservationIgnored private var keysCountFrom: ContinuousClock.Instant?
     /// End Chat cannot be undone: a Return pressed twice on the card before, or meant for it, must not reach the question that
-    /// takes its place; and one meant for a pane must not answer a failure nobody has read.
-    private static let returnGrace: Duration = .milliseconds(500)
+    /// takes its place; and a Return or an Esc meant for a pane must not answer a failure nobody has read.
+    private static let keyGrace: Duration = .milliseconds(500)
     /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK, once no
     /// dialog is open.
     private(set) var closeFailed = false
     /// Why a chat that ended did not go on (past chats spec §3): the same card says so until its OK, after a `closeFailed`.
-    private(set) var continueFailure: ChatContinueError?
+    private(set) var continueFailure: ControlRoomContinueFailure?
     /// How each chat was continued last (`continueChat`), by session ID.
     private var continued: [String: Continuation] = [:]
     /// Chats asked to go on (`continueEnded`) whose account is being read.
@@ -92,6 +92,8 @@ final class ControlRoomGridController {
     @ObservationIgnored var isKeyWindow: () -> Bool = { false }
     /// What has the keyboard in Control Room's window, a field or another view; set by the window.
     @ObservationIgnored var keyboardOwner: () -> ObjectIdentifier? = { nil }
+    /// The keys that went down in Control Room's window so far (`keyWasPressed`).
+    @ObservationIgnored private var keyPresses = 0
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
     /// protected, so the chat the × was about is still there to end; so are the panes of chats that move to another
     /// account (`moves`). One that is done may fill.
@@ -613,7 +615,7 @@ final class ControlRoomGridController {
 
     private enum Failure: Equatable {
         case notEnded
-        case notContinued(ChatContinueError)
+        case notContinued(ControlRoomContinueFailure)
     }
 
     private var shownFailure: Failure? {
@@ -659,9 +661,9 @@ final class ControlRoomGridController {
     }
 
     /// The close card's keys: Return and Esc answer as its buttons do, but a failure, and a question that just took another
-    /// card's place, ignore Return at first (`returnCountsFrom`).
+    /// card's place, ignore them at first (`keysCountFrom`).
     func answerCloseCardByKey(_ answer: ControlRoomCardAnswer) {
-        if answer == .confirm, let returnCountsFrom, clock() < returnCountsFrom { return }
+        if let keysCountFrom, clock() < keysCountFrom { return }
         answerCloseCard(answer)
     }
 
@@ -670,7 +672,7 @@ final class ControlRoomGridController {
     private func showWaitingQuestion() {
         guard dialogs.open == nil, let question = closeConfirmation else { return }
         if shownSession(in: question.slot) == question.session, !isEnded(question.session) {
-            returnCountsFrom = clock() + Self.returnGrace
+            keysCountFrom = clock() + Self.keyGrace
         } else {
             closeConfirmation = nil
         }
@@ -712,7 +714,7 @@ final class ControlRoomGridController {
             change()
             // A failure that comes by itself or after another one, or that trades places with a question.
             if showsCloseCard, shownFailure != failureBefore {
-                returnCountsFrom = clock() + Self.returnGrace
+                keysCountFrom = clock() + Self.keyGrace
             }
             if !before, showsCard {
                 keyboardBeforeCard = focusRequest ?? keyboardSlot ?? keyboardBeforeCard
@@ -953,14 +955,24 @@ final class ControlRoomGridController {
         }
     }
 
+    /// A key went down in the window, a held one's repeats left out. The window tells it before anything is done with the key:
+    /// what a Return asks for counts the keys after it.
+    func keyWasPressed() {
+        keyPresses += 1
+    }
+
+    private var keyboardNow: KeyboardMoment {
+        KeyboardMoment(owner: keyboardOwner(), opening: openings, keyPresses: keyPresses)
+    }
+
     /// Whether a chat that comes by itself gets the window's keyboard: while the card that waits for it shows, or, when it
-    /// was asked for with the keyboard, while nothing has taken that since or is about to. A window that closed meanwhile has
-    /// let go of what had it, and another view may be at its address.
+    /// was asked for with the keyboard, while nothing has taken that since or is about to, and no key was pressed: whoever
+    /// types on, also where they did, would send the rest to the chat.
     private func getsKeyboard(_ kept: Reservation, isAwaited: Bool) -> Bool {
         guard isKeyWindow() else { return false }
         if isAwaited { return true }
-        guard let owner = kept.keyboardOwner, kept.opening == openings, focusRequest == nil, pickerSlot == nil else { return false }
-        return owner == keyboardOwner()
+        guard let asked = kept.keyboard, asked.owner != nil, focusRequest == nil, pickerSlot == nil else { return false }
+        return asked == keyboardNow
     }
 
     /// Whether the open card is the one that waits for the chat kept as `baseName`.
@@ -1053,12 +1065,12 @@ final class ControlRoomGridController {
 
     /// Keeps the pane `target` means for the chat about to start in the tmux session `baseName`, or `<baseName>-N` when
     /// tmux finds that name taken: until the session shows there (`show`) or `release`, the fill, Open and other new
-    /// chats leave it. With `takesKeyboard` the chat gets the keyboard as it comes, from what has it now (`getsKeyboard`).
+    /// chats leave it. With `takesKeyboard` the chat gets the keyboard as it comes, if that stays as it is now (`getsKeyboard`).
     func reserve(_ target: PaneTarget, for baseName: String, takesKeyboard: Bool) {
         let slot = pane(for: target, ofChat: baseName)
         reservations[baseName] = Reservation(
             baseName: baseName, target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) },
-            onScreen: Set(grid.onScreen), keyboardOwner: takesKeyboard ? keyboardOwner() : nil, opening: openings
+            onScreen: Set(grid.onScreen), keyboard: takesKeyboard ? keyboardNow : nil
         )
         if let own = ownPane(target) { sendElsewhere(from: own, except: baseName) }
     }
@@ -1071,8 +1083,7 @@ final class ControlRoomGridController {
             reserve(kept.target == .open ? .open : .free, for: name)
             // The old terminals, and the keyboard it was asked for with, are still the ones that count.
             reservations[name]?.onScreen = kept.onScreen
-            reservations[name]?.keyboardOwner = kept.keyboardOwner
-            reservations[name]?.opening = kept.opening
+            reservations[name]?.keyboard = kept.keyboard
             continued[name]?.slot = reservations[name]?.slot
         }
     }
@@ -1147,8 +1158,16 @@ final class ControlRoomGridController {
             continued[id]?.isUnderWay = false
             // The window it was asked for in is closed: its failure goes with it.
             guard case let .failure(error) = result, openings == opening else { return }
-            changingCard { continueFailure = error }
+            showFailure(error, ofContinuing: id)
         }
+    }
+
+    /// It may come long after the click: the card names the chat, as the list does, or as the picker does one too old for the
+    /// list.
+    private func showFailure(_ error: ChatContinueError, ofContinuing id: String) {
+        let row = (controlRoom.ended + controlRoom.live).first { $0.id == id }
+        let chat = row.map { PastChatName(project: $0.chat.project, title: $0.title) } ?? pastChats?.name(of: id)
+        changingCard { continueFailure = ControlRoomContinueFailure(error: error, chat: chat) }
     }
 
     /// Whether `continueChat` is at work on the chat: it is neither in its pane yet, nor known not to come.
@@ -1167,18 +1186,17 @@ final class ControlRoomGridController {
         let id = chat.id
         guard let pastChats, chat.status == nil, chat.chat.agent == .claudeCode, !awaitingAccount.contains(id), !isContinuing(id),
               !pastChats.isStarting(id) else { return }
-        let (owner, opening) = (keyboardOwner(), openings)
+        let asked = keyboardNow
         awaitingAccount.insert(id)
         Task.immediate {
             let found = await pastChats.readAccount(ofEnded: chat)
             awaitingAccount.remove(id)
             switch found {
             case let .success(account):
-                let keyboardStayed = opening == openings && owner == keyboardOwner()
-                continueChat(ChatToContinue(sessionID: id, account: account), in: .open, takesKeyboard: keyboardStayed)
+                continueChat(ChatToContinue(sessionID: id, account: account), in: .open, takesKeyboard: asked == keyboardNow)
             case let .failure(error):
-                guard opening == openings else { return }
-                changingCard { continueFailure = error }
+                guard asked.opening == openings else { return }
+                showFailure(error, ofContinuing: id)
             }
         }
     }
@@ -1422,16 +1440,22 @@ nonisolated enum PaneTarget: Equatable, Sendable {
 }
 
 /// A pane kept for a chat that is starting: what was asked, the pane found, the session it showed then, those all panes
-/// showed, while their terminals are the same, and what had the window's keyboard, when the chat is to get it, in which of
-/// the window's openings.
+/// showed, while their terminals are the same, and the window's keyboard then, when the chat is to get it.
 private nonisolated struct Reservation {
     var baseName: String
     var target: PaneTarget
     var slot: Int?
     var session: String?
     var onScreen: Set<String>
-    var keyboardOwner: ObjectIdentifier?
+    var keyboard: KeyboardMoment?
+}
+
+/// The window's keyboard at one moment: what had it, in which of the window's openings (a window that closed has let go of
+/// what had it, and another view may be at its address), and the keys pressed so far.
+private nonisolated struct KeyboardMoment: Equatable {
+    var owner: ObjectIdentifier?
     var opening: Int
+    var keyPresses: Int
 }
 
 /// A chat continued from here: the pane it was to come to (`nil`: Terminal), its account, and whether `continueChat` is still
@@ -1480,4 +1504,11 @@ nonisolated struct ControlRoomCloseConfirmation: Equatable, Sendable {
     let slot: Int
     let session: String
     let reason: ControlRoomPaneClose.Reason
+}
+
+/// A chat that ended and did not go on, for the card that says so.
+nonisolated struct ControlRoomContinueFailure: Equatable, Sendable {
+    let error: ChatContinueError
+    /// `nil` when no list has it any more.
+    let chat: PastChatName?
 }

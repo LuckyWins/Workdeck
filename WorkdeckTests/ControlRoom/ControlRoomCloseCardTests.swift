@@ -9,10 +9,12 @@ import Vision
 /// card in the window is tested in `ControlRoomGridViewsTests`.
 @MainActor
 struct ControlRoomCloseCardTests {
-    private func chat(title: String? = "Review screen", status: SessionStatus = .working, isBlank: Bool = false) -> ControlRoomTmuxChat {
+    private func chat(
+        title: String? = "Review screen", status: SessionStatus = .working, isBlank: Bool = false, agent: AgentKind = .claudeCode
+    ) -> ControlRoomTmuxChat {
         let since = fixedNow.addingTimeInterval(-22 * 60)
         return ControlRoomTmuxChat(
-            sessionName: "s1", chat: FeedChat(sessionID: "s1", agent: .claudeCode, project: "Workdeck", account: nil), title: title,
+            sessionName: "s1", chat: FeedChat(sessionID: "s1", agent: agent, project: "Workdeck", account: nil), title: title,
             status: status, since: since, lastActivity: since, isBlank: isBlank
         )
     }
@@ -58,6 +60,34 @@ struct ControlRoomCloseCardTests {
         #expect(unknown.footnote == ControlRoomText.paneCloseFootnote)
     }
 
+    /// Neither Control Room nor the Chats window continues a Codex chat: the card does not say so.
+    @Test func aCodexChatsQuestionPromisesNoContinuing() throws {
+        let content = ControlRoomCloseCard.Content.confirm(question, chat: chat(agent: .codex))
+        let words = ControlRoomCloseCard.Words(content, now: fixedNow)
+        #expect(words.message == ControlRoomText.paneCloseCardMessage(.working) && words.spokenMessage == words.message)
+        #expect(words.footnote == nil && words.chat?.title == "Review screen" && words.confirm == "End Chat")
+        // The rows stand as far apart without it.
+        let claude = try drawn(.confirm(question, chat: chat()))
+        let footnote = ControlRoomHosting.height(of: Text(verbatim: ControlRoomText.paneCloseFootnote).font(.system(size: 12)))
+        #expect(abs(CGFloat(claude.height - (try drawn(content)).height) / 2 - footnote - ControlRoomCloseCardMetrics.rowSpacing) <= 1)
+    }
+
+    /// Why a chat did not go on, and which one: its project and title in the same box, without a state.
+    @Test func aChatThatDidNotGoOnIsNamed() throws {
+        let failure = ControlRoomContinueFailure(error: .notStarted, chat: PastChatName(project: "api-server", title: "Secret keys"))
+        let words = ControlRoomCloseCard.Words(.notContinued(failure), now: fixedNow)
+        #expect(words.title == "The chat could not be continued" && words.message == "The chat did not start in Workdeck's tmux.")
+        #expect(words.chat?.project == "api-server" && words.chat?.title == "Secret keys" && words.chat?.state == "")
+        #expect(words.confirm == "OK" && words.cancel == nil && words.footnote == nil)
+        for described in ["\(words)", String(reflecting: words), "\(ControlRoomCloseCard.Content.notContinued(failure))"] {
+            #expect(!described.contains("Secret"))
+        }
+        #expect(!Mirror(reflecting: words).children.contains { "\($0.value)".contains("Secret") })
+        let lines = try drawnLines(.notContinued(failure))
+        #expect(lines.contains("api-server › Secret keys"), "drawn: \(lines)")
+        #expect(ControlRoomCloseCard.Words(.notContinued(ControlRoomContinueFailure(error: .notStarted, chat: nil)), now: fixedNow).chat == nil)
+    }
+
     @Test func theFailureHasOneButtonAndNoBox() {
         let words = ControlRoomCloseCard.Words(.failed, now: fixedNow)
         #expect(words.title == "Workdeck could not end this chat.")
@@ -76,8 +106,9 @@ struct ControlRoomCloseCardTests {
         #expect(ControlRoomCloseCard.content(confirmation: question, failed: false, chats: chats) == .confirm(question, chat: chat()))
         #expect(ControlRoomCloseCard.content(confirmation: question, failed: true, chats: chats) == .confirm(question, chat: chat()))
         #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, chats: chats) == .failed)
-        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, notContinued: .notStarted, chats: chats) == .failed)
-        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: false, notContinued: .notStarted, chats: chats) == .notContinued(.notStarted))
+        let notContinued = ControlRoomContinueFailure(error: .notStarted, chat: nil)
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: true, notContinued: notContinued, chats: chats) == .failed)
+        #expect(ControlRoomCloseCard.content(confirmation: nil, failed: false, notContinued: notContinued, chats: chats) == .notContinued(notContinued))
         let elsewhere = ControlRoomCloseConfirmation(slot: 0, session: "gone", reason: .unreadable)
         #expect(ControlRoomCloseCard.content(confirmation: elsewhere, failed: false, chats: chats) == .confirm(elsewhere, chat: nil))
     }
@@ -189,15 +220,20 @@ struct ControlRoomCloseCardTests {
         #expect(failure == ["Workdeck could not end this chat.", "OK"], "drawn: \(failure)")
     }
 
-    /// The lines of text the card draws for `content`, top to bottom, on a light window.
-    private func drawnLines(_ content: ControlRoomCloseCard.Content) throws -> [String] {
+    /// The card for `content` on a light window, twice its size.
+    private func drawn(_ content: ControlRoomCloseCard.Content) throws -> CGImage {
         let card = ControlRoomCloseCard(content: content, now: fixedNow, onConfirm: {}, onCancel: {})
             .frame(width: ControlRoomCloseCardMetrics.width)
             .padding(40)
             .environment(\.colorScheme, .light)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 2
-        let image = try #require(renderer.cgImage)
+        return try #require(renderer.cgImage)
+    }
+
+    /// The lines of text the card draws for `content`, top to bottom.
+    private func drawnLines(_ content: ControlRoomCloseCard.Content) throws -> [String] {
+        let image = try drawn(content)
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
