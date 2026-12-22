@@ -299,6 +299,26 @@ struct ControlRoomWorkingView: View {
     }
 }
 
+/// `↓ N new` over the feed while messages not seen yet came below. A view of its own: the feed's body does not run again
+/// as the number goes down under a scroll.
+struct ControlRoomNewBelow: View {
+    let arrivals: ControlRoomFeedArrivals
+    let action: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ZStack {
+            if arrivals.newBelow > 0 {
+                ControlRoomNewBelowButton(count: arrivals.newBelow, action: action)
+                    .transition(.opacity)
+            }
+        }
+        .padding(.bottom, 12)
+        .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: arrivals.newBelow)
+    }
+}
+
 /// `↓ N new` above the feed's bottom edge while it is scrolled up and messages came below (spec §12.8); a click
 /// shows the first of them. Blue with white text, like the bubbles of what you sent, with a soft shadow, so it shows at
 /// once over any message under it (the user, 2026-12-16: the gray chip was easy to miss).
