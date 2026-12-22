@@ -113,15 +113,20 @@ says "is working"; an idle chat is not.)*
 room: "Find a branch", "New branch", a line, "BRANCHES YOU HAVE", at most 8 rows, then it scrolls. Local branches, newest
 commit first; on the right "2 h", "yesterday", "Dec 12", and "has a worktree · " before it. The current branch is first,
 dimmed, "open in the project folder": git has a branch checked out in one place only, so "New branch from it" is the
-way. A branch whose worktree's folder is gone is dimmed, "its worktree is missing" *(my call)*: git refuses it, and
-Workdeck prunes nothing. ↑↓ move, Return picks, Esc or a click elsewhere closes the list only, never the card. The
-branches are read when Worktree is picked and again as a list opens.
+way. When the project is itself a worktree, the branch of the repository's main folder is dimmed for the same reason,
+"open in the repository's main folder". A branch whose worktree's folder is gone is dimmed, "its worktree is missing"
+*(my call)*: git refuses it, and Workdeck prunes nothing. ↑↓ move, Return picks, and so does ⌘↩, which starts the chat
+only once the list is closed; Esc or a click elsewhere closes the list only, never the card. The branches, and the one
+the folder is on, are read when Worktree is picked and again as a list opens; an open list keeps its rows, so none moves
+under the pointer.
 
-**Start:** a new branch is made with `git branch -- <name> <commit of "from">`, then `git worktree add`, as today. An
-existing one is looked up once more at Start: its worktree is used while its folder is there, else one is made. A
-suggested name taken meanwhile gets a number, as today; a typed one fails with a sentence, and nothing is reused
-silently. A worktree whose chat then did not start stays, the card says where, and its branch is picked, so another try
-opens it there.
+**Start:** a new branch is made with `git branch -- <name> <commit of "from">`, then `git worktree add`, as today.
+"from" goes to git by its name, the current branch too, so a folder switched meanwhile changes nothing; only on a
+detached HEAD, without commits or with the branches unread is it the folder's HEAD. An existing one is looked up once
+more at Start: its worktree is used while its folder is there, else one is made; one open in the project folder or in
+the repository's main folder is refused. A suggested name taken meanwhile gets a number, as today; a typed one fails
+with a sentence, and nothing is reused silently. A worktree whose chat then did not start stays, the card says where,
+and its branch is picked, so another try opens it there.
 
 A folder outside git has neither section, as today.
 

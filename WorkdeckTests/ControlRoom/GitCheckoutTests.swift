@@ -63,7 +63,8 @@ struct GitCheckoutTests {
 
         let expected = [
             GitBranch(name: "feature/b", committedAt: Date(timeIntervalSince1970: 1_800_000_300), worktree: linked, isWorktreeMissing: false),
-            GitBranch(name: "main", committedAt: Date(timeIntervalSince1970: 1_800_000_200), worktree: repository.root, isWorktreeMissing: false),
+            GitBranch(name: "main", committedAt: Date(timeIntervalSince1970: 1_800_000_200), worktree: repository.root, isWorktreeMissing: false,
+                      isInMainFolder: true),
             GitBranch(name: "a", committedAt: Date(timeIntervalSince1970: 1_800_000_100), worktree: nil, isWorktreeMissing: false),
         ]
         for folder in [repository.root, linked, try repository.makeFolder("Sources")] {
@@ -252,17 +253,23 @@ struct GitCheckoutTests {
     }
 
     /// The fake stands for git in the tests of the card and of a chat's start.
-    @Test(arguments: [ChatWorktree.existing(branch: "gone"), .existing(branch: "Old"), .new(branch: "old", from: nil), .new(branch: "Old", from: nil)])
+    @Test(arguments: [
+        ChatWorktree.existing(branch: "gone"), .existing(branch: "Old"), .existing(branch: "main"), .existing(branch: "linked"),
+        .new(branch: "old", from: nil), .new(branch: "Old", from: nil),
+    ])
     func theFakeRefusesWhatGitDoes(worktree: ChatWorktree) async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
         try repository.git("branch", "old")
+        let folder = repository.sandbox.appending(path: "linked")
+        try repository.git("worktree", "add", "--quiet", "-b", "linked", folder.path)
         let fake = FakeGitCheckouts()
-        fake.branchList = await repository.checkouts.branches(in: repository.root)
-        let real = await repository.checkouts.addWorktree(worktree, in: repository.root)
-        let faked = await fake.addWorktree(worktree, in: repository.root)
+        fake.branchList = await repository.checkouts.branches(in: folder)
+        fake.states[folder.path] = await repository.checkouts.state(of: folder)
+        let real = await repository.checkouts.addWorktree(worktree, in: folder)
+        let faked = await fake.addWorktree(worktree, in: folder)
         #expect(real.failure != nil && faked == real)
-        #expect(await fake.branches(in: repository.root) == repository.checkouts.branches(in: repository.root))
+        #expect(await fake.branches(in: folder) == repository.checkouts.branches(in: folder))
     }
 
     // MARK: - Making a worktree
@@ -402,9 +409,6 @@ struct GitCheckoutTests {
         let (branches, worktrees) = try (repository.branches(), repository.worktrees())
 
         #expect(try await checkouts.addWorktree(.existing(branch: "review"), in: repository.root).get() == made)
-        // The main checkout has its branch as a worktree has.
-        #expect(try await checkouts.addWorktree(.existing(branch: "main"), in: made).get() == repository.root)
-
         #expect(try repository.branches() == branches && repository.worktrees() == worktrees)
         #expect(try repository.contents(".claude/worktrees") == ["review"])
         #expect(try repository.read(".claude/worktrees/review/file.txt") == "a chat's work")
@@ -424,6 +428,25 @@ struct GitCheckoutTests {
         }
         #expect(try repository.branches() == branches && repository.worktrees() == worktrees)
         #expect(!repository.exists(".claude"))
+    }
+
+    /// The project is a worktree, and the branch is open in the repository's main folder: no chat asked for that one, nor
+    /// for a second checkout, which git refuses.
+    @Test func theMainFoldersBranchIsRefused() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let linked = repository.sandbox.appending(path: "linked")
+        try repository.git("worktree", "add", "--quiet", "-b", "review", linked.path)
+        // git does not name the main folder of a git folder kept elsewhere.
+        let separate = try repository.separateGitFolder()
+        let other = repository.sandbox.appending(path: "other")
+        try repository.git("-C", separate.path, "worktree", "add", "--quiet", "-b", "review", other.path)
+        for folder in [linked, other] {
+            #expect(await repository.checkouts.branches(in: folder)?.filter(\.isInMainFolder).map(\.name) == ["main"])
+            let result = await repository.checkouts.addWorktree(.existing(branch: "main"), in: folder)
+            #expect(result.failure?.message == "The branch 'main' is open in the repository's main folder.")
+        }
+        #expect(try repository.worktrees() == [repository.root.path, linked.path] && !repository.exists(".claude"))
     }
 
     /// Removed since the card listed it. A pattern or a way to name another branch is none either.
@@ -563,7 +586,8 @@ struct GitCheckoutTests {
         #expect(second == submodule.appending(path: ".claude/worktrees/second"))
         // git names the submodule's git folder as the checkout of its branch.
         #expect(await repository.checkouts.branches(in: first)?.first { $0.name == "main" }?.worktree == submodule)
-        #expect(try await repository.checkouts.addWorktree(.existing(branch: "main"), in: first).get() == submodule)
+        let main = await repository.checkouts.addWorktree(.existing(branch: "main"), in: first)
+        #expect(main.failure?.message == "The branch 'main' is open in the repository's main folder.")
 
         let separate = try repository.separateGitFolder()
         let third = try await repository.checkouts.addWorktree(.new(branch: "third", from: nil), in: separate).get()
@@ -603,7 +627,7 @@ struct GitCheckoutTests {
 
         // git names the git folder for the main branch, where no chat can work.
         let main = await repository.checkouts.branches(in: linked)?.first { $0.name == "main" }
-        #expect(main != nil && main?.worktree == nil && main?.isWorktreeMissing == false)
+        #expect(main != nil && main?.worktree == nil && main?.isWorktreeMissing == false && main?.isInMainFolder == !isBare)
     }
 
     /// Side by side, the second finds the first one's branch without a worktree yet, and both check it out.

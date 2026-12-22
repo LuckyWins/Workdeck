@@ -14,7 +14,8 @@ nonisolated enum BranchListRows {
     struct Row: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomReflectable {
         let name: String
         var note = ""
-        /// What a pick of it gives: `nil` for a new branch, and for the commit the project folder is at.
+        /// What a pick of it gives: `nil` for a new branch, and for the commit the project folder is at when no branch that is
+        /// there names it.
         let branch: String?
         var isOffered = true
         let isPicked: Bool
@@ -35,16 +36,17 @@ nonisolated enum BranchListRows {
         case .pick:
             current.map { Row(name: $0, note: ControlRoomText.newChatBranchHere, branch: $0, isOffered: false, isPicked: picked == $0) }
         case .base:
-            Row(name: ControlRoomText.newChatBase(current), note: ControlRoomText.newChatBranchCurrent, branch: nil,
-                isPicked: picked == nil || picked == current)
+            // By its name: the folder can leave the branch while the list is open.
+            Row(name: ControlRoomText.newChatBase(current), note: ControlRoomText.newChatBranchCurrent,
+                branch: branches.contains { $0.name == current } ? current : nil, isPicked: picked == nil || picked == current)
         }
         let others = branches.filter { $0.name != current && isShown($0.name) }.map { branch in
             let age = ControlRoomText.age(branch.committedAt, now: now)
             // Git refuses a second worktree for it, but a new branch can start from it.
-            let isMissing = kind == .pick && branch.isWorktreeMissing
-            let note = isMissing ? ControlRoomText.newChatBranchMissing
-                : kind == .pick && branch.worktree != nil ? ControlRoomText.newChatBranchWorktree(age) : age
-            return Row(name: branch.name, note: note, branch: branch.name, isOffered: !isMissing, isPicked: picked == branch.name)
+            let refusal = kind == .base ? nil : branch.isInMainFolder ? ControlRoomText.newChatBranchInMain
+                : branch.isWorktreeMissing ? ControlRoomText.newChatBranchMissing : nil
+            let note = refusal ?? (kind == .pick && branch.worktree != nil ? ControlRoomText.newChatBranchWorktree(age) : age)
+            return Row(name: branch.name, note: note, branch: branch.name, isOffered: refusal == nil, isPicked: picked == branch.name)
         }
         return (kind == .pick && query.isEmpty ? [isNew] : []) + [here].compactMap(\.self).filter { isShown($0.name) } + others
     }
@@ -71,8 +73,9 @@ nonisolated enum BranchListRows {
 
 /// The New chat card's list of branches over the card (0N): "Find a branch", then in the pick list "New branch", a line and
 /// "BRANCHES YOU HAVE" over the branches, 8 at most before they scroll. Its search has the keyboard while it is open: ↑↓
-/// move over what can be picked, Return and a click pick. It is as tall whatever a search leaves, so nothing moves under
-/// the pointer; opened before git told of any branch, it keeps room for 8.
+/// move over what can be picked, Return, ⌘↩ and a click pick. Nothing moves under the pointer: it is as tall whatever a
+/// search leaves, and what git tells while it is open shows the next time. Opened before git told of any branch, it keeps
+/// room for 8 and takes in the first that come.
 struct ControlRoomBranchList: View {
     static let rowHeight: CGFloat = 27
     static let spacing: CGFloat = 2
@@ -91,6 +94,16 @@ struct ControlRoomBranchList: View {
     @State private var moved: BranchListRows.Row.ID?
     /// How many branches it had room for as it opened.
     @State private var opened = 0
+    /// The branches it opened with, or the first that came.
+    @State private var kept: Reading?
+
+    /// The branches as git told of them. The names are for display only; the mirror leaves them out.
+    private struct Reading: Equatable, CustomReflectable {
+        var branches: [GitBranch]
+        var current: String?
+
+        var customMirror: Mirror { Mirror(self, children: ["branches": branches.count], displayStyle: .struct) }
+    }
 
     private typealias Metrics = ControlRoomPickerMetrics
 
@@ -157,6 +170,7 @@ struct ControlRoomBranchList: View {
         // A click beside its rows reaches nothing under it.
         .contentShape(Rectangle())
         .onAppear { opened = room }
+        .onChange(of: model.areBranchesRead == nil || model.branches.isEmpty ? nil : reading, initial: true) { kept = kept ?? $1 }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(kind == .pick ? ControlRoomText.newChatBranch : ControlRoomText.newChatBaseLabel)
         .accessibilityAddTraits(.isModal)
@@ -173,9 +187,14 @@ struct ControlRoomBranchList: View {
         model.areBranchesRead == false && model.branches.isEmpty
     }
 
+    private var reading: Reading {
+        kept ?? Reading(branches: model.branches, current: model.currentBranch)
+    }
+
     private func rows(matching query: String) -> [BranchListRows.Row] {
-        BranchListRows.rows(
-            model.branches, current: kind == .pick && isUnread ? nil : model.currentBranch, kind: kind,
+        let reading = reading
+        return BranchListRows.rows(
+            reading.branches, current: kind == .pick && isUnread ? nil : reading.current, kind: kind,
             picked: kind == .pick ? model.branchPick.name : model.baseBranch, query: query, now: model.now
         )
     }

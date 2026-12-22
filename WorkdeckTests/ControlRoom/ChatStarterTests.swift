@@ -279,7 +279,7 @@ final class ChatStarterTests {
     }
 
     /// An existing branch's worktree is where the chat starts, wherever it is, in the project's own subfolder of it; a
-    /// start that fails names the worktree itself.
+    /// start that fails names the worktree itself. Its folder can have the branch's name, so tmux is given the project's.
     @Test func anExistingWorktreeIsWhereTheChatStarts() async throws {
         let worktree = folder.appending(path: "elsewhere/review")
         try FileManager.default.createDirectory(at: worktree.appending(path: "Sources/App"), withIntermediateDirectories: true)
@@ -288,12 +288,14 @@ final class ChatStarterTests {
         existing.worktree = .existing(branch: "review")
         _ = try await makeStarter().start(existing).get()
         #expect(git.added == ["\(project.path) existing review"])
+        #expect(tmux.runs.last?.directory == project)
         #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)' && ") == true)
 
         existing.folder = try makeFolder("Sources/App")
         git.states[existing.folder.path] = GitState(root: project, branch: "main", subfolder: "Sources/App")
         tmux.runSucceeds = false
         #expect(await makeStarter().start(existing) == .failure(.notStarted(worktree: worktree)))
+        #expect(tmux.runs.last?.directory == existing.folder)
         #expect(tmux.runs.last?.command.hasPrefix("cd '\(worktree.path)/Sources/App' && ") == true)
     }
 

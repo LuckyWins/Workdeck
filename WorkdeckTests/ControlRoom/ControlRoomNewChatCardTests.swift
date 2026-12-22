@@ -184,6 +184,16 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
+    @Test func theRowsOfTheCardLeaveNamesOutOfDescriptions() {
+        let repository = ControlRoomNewChatCard.Repository(
+            current: "secret-current", place: .worktree, warning: "secret title works in this folder too", pick: .existing("secret-branch"),
+            base: "secret-base", note: "secret title works in this worktree too", isNoteWarning: true
+        )
+        var dumped = ""
+        dump(repository, to: &dumped)
+        for text in ["\(repository)", String(reflecting: repository), dumped] { #expect(!text.contains("secret"), "\(text)") }
+    }
+
     /// ↑↓ through the projects: the rows stay while git is asked, so the card does not jump, and nothing starts.
     @Test func thePlaceStaysWhileGitIsAsked() async throws {
         try await showWindow { window, _, grid in

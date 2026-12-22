@@ -294,9 +294,11 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             )
             return (start, false)
         case let .existing(name):
+            let branch = branches.first { $0.name == name }
+            // No longer to be picked, since a folder has it or its worktree is gone: the list says which, and Start why not.
+            if let branch, name == currentBranch || branch.isInMainFolder || branch.isWorktreeMissing { return nil }
             if let warning = ControlRoomText.newChatShared(worktreeChats[name, default: []].map(\.name), in: "worktree") { return (warning, true) }
-            let hasWorktree = branches.contains { $0.name == name && $0.worktree != nil && !$0.isWorktreeMissing }
-            return (hasWorktree ? ControlRoomText.newChatOpensWorktree : ControlRoomText.newChatMakesWorktree, false)
+            return (branch?.worktree != nil ? ControlRoomText.newChatOpensWorktree : ControlRoomText.newChatMakesWorktree, false)
         }
     }
 
@@ -304,8 +306,11 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     private var pickedBranch = BranchPick.new
     private var pickedBase: String?
     private var typedBranch: String?
-    /// The live chats that work in a branch's worktree, by the branch.
+    /// The live chats that work in the worktree of a branch that can be picked, by the branch.
     private var worktreeChats: [String: [LiveChatPlace]] = [:]
+    /// The readings of the branches, counted: one asked for before what is shown was known comes too late.
+    @ObservationIgnored private var lastReading = 0
+    @ObservationIgnored private var shownReading = 0
 
     private var suggestedBranch: String {
         let name = GitCheckout.suggestedBranch(from: message)
@@ -494,12 +499,15 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
             request.worktree = .new(branch: free, from: from)
         }
         guard case let .failure(error) = await sources.starter.start(request, onStep: { reached($0) }) else { return nil }
-        if request.worktree != nil {
-            // The branches are others by now: the one just made, or the one that has the typed name.
-            await loadBranches()
+        if let made = error.madeWorktree, case let .new(name, _)? = request.worktree {
             // Its worktree is there: another try opens the chat in it.
-            if error.madeWorktree != nil, case let .new(branch, _)? = request.worktree { pickedBranch = .existing(branch) }
+            branches = [GitBranch(name: name, committedAt: now, worktree: made, isWorktreeMissing: false)] + branches.filter { $0.name != name }
+            shownReading = lastReading
+            pickedBranch = .existing(name)
         }
+        // The branches are others by now: the one just made, or the one that has the typed name. The error does not wait for
+        // them.
+        if request.worktree != nil { readBranches() }
         return error.message
     }
 
@@ -595,17 +603,20 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     }
 
     /// Asks git for the project's branches, which one the folder is on, and who works in their worktrees: as a worktree is
-    /// picked, and as their list opens. The ones read before stay when git cannot list them.
+    /// picked, as their list opens, and after a worktree's start failed. The ones read before stay when git cannot list them.
     func readBranches() {
         run { [weak self] in await self?.loadBranches() }
     }
 
     private func loadBranches() async {
         guard let project else { return }
+        lastReading += 1
+        let reading = lastReading
         let read = await Self.branches(in: URL(filePath: project.path), live: sources.liveChats(), git: sources.git)
-        guard self.project == project else { return }
+        guard self.project == project, reading > shownReading else { return }
         areBranchesRead = read != nil
         guard let read else { return }
+        shownReading = reading
         (branches, worktreeChats) = (read.branches, read.chats)
         // The folder can have left its branch since it was picked.
         if let state = read.state { checkout?.state = state }
@@ -618,8 +629,9 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         guard let branches = await git.branches(in: folder) else { return nil }
         let state = await git.state(of: folder)
         var found: [String: [LiveChatPlace]] = [:]
-        for branch in branches where !branch.isWorktreeMissing {
-            if let worktree = branch.worktree { found[branch.name] = await chats(live, in: worktree, git: git) }
+        for branch in branches where !branch.isWorktreeMissing && !branch.isInMainFolder {
+            guard let worktree = branch.worktree, worktree.path != state?.root.path else { continue }
+            found[branch.name] = await chats(live, in: worktree, git: git)
         }
         return (branches, state, found)
     }

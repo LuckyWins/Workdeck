@@ -58,10 +58,27 @@ struct ControlRoomBranchListTests {
         #expect(base.name == "old" && base.isOffered && base.note != old.note)
     }
 
+    /// The project is itself a worktree of a repository whose main folder has the branch open.
+    @Test func theMainFoldersBranchIsNotOffered() throws {
+        let branches = [
+            Self.branch("develop", hoursAgo: 0.5),
+            GitBranch(name: "main", committedAt: fixedNow, worktree: URL(filePath: "/p/Workdeck"), isWorktreeMissing: false, isInMainFolder: true),
+        ]
+        func row(_ kind: BranchListRows.Kind, current: String) throws -> Row {
+            try #require(BranchListRows.rows(branches, current: current, kind: kind, picked: nil, query: "", now: fixedNow).first { $0.name == "main" })
+        }
+        let main = try row(.pick, current: "review")
+        #expect(!main.isOffered && main.note == "open in the repository's main folder")
+        #expect(try row(.pick, current: "main").note == "open in the project folder")
+        #expect(try row(.base, current: "review").isOffered && row(.base, current: "review").note == "now")
+    }
+
     @Test func theBaseListOffersTheCurrentBranch() {
         let rows = Self.rows(.base)
         #expect(rows.map(\.name) == ["feature/cli", "develop", "fix/limit-alerts", "Main", "old"])
-        #expect(rows[0].note == "current" && rows[0].branch == nil && rows.allSatisfy(\.isOffered))
+        #expect(rows[0].note == "current" && rows[0].branch == "feature/cli" && rows.allSatisfy(\.isOffered))
+        // Without a commit the branch is not there yet.
+        #expect(BranchListRows.rows([], current: "main", kind: .base, picked: nil, query: "", now: fixedNow).map(\.branch) == [nil])
         #expect(rows.filter(\.isPicked).map(\.name) == ["feature/cli"] && rows[2].note == "yesterday")
         #expect(Self.rows(.base, picked: "Main").filter(\.isPicked).map(\.name) == ["Main"])
         #expect(Self.rows(.base, picked: "feature/cli").filter(\.isPicked).map(\.name) == ["feature/cli"])
@@ -148,7 +165,7 @@ struct ControlRoomBranchListTests {
             Card.arrow(.up, in: window)
             Card.return(in: window)
             await expectClosed(in: window, keyboardOn: "Where the new branch starts, main")
-            #expect(model.baseBranch == nil && card.chat.starter.requests.isEmpty)
+            #expect(model.baseBranch == "main" && card.chat.starter.requests.isEmpty)
         }
     }
 
@@ -172,7 +189,8 @@ struct ControlRoomBranchListTests {
             window.makeFirstResponder(Card.stop("Branch", in: window))
             Card.type(" ", in: window)
             await ControlRoomHosting.poll { Self.listFrame(in: window) != nil }
-            window.makeFirstResponder(Card.message(in: window))
+            // On a busy Mac the search can have it by now, and takes it only once.
+            if !Self.hasKeyboard(in: window) { window.makeFirstResponder(Card.message(in: window)) }
             Card.type("x", in: window)
             Card.return(in: window)
             #expect(!model.isStarting && model.message.isEmpty && card.chat.starter.requests.isEmpty)
@@ -184,18 +202,32 @@ struct ControlRoomBranchListTests {
         }
     }
 
-    /// The chat starts with what is picked, not with the row ↑↓ are on; it fails, and the button has the keyboard again.
-    @Test func commandReturnStartsWithWhatIsPicked() async throws {
+    /// ⌘↩ is Return to the list: a chat on another branch than the one ↑↓ are on would surprise. The next one starts, not
+    /// the same one held on.
+    @Test func commandReturnPicksAndTheNextOneStarts() async throws {
         try await showRow { window, grid, model in
-            model.branchPick = .existing("develop")
             card.chat.starter.results = [.failure(.tmuxMissing)]
             try await openList(.pick, in: window)
             Card.arrow(.down, in: window)
             Card.commandReturn(in: window)
-            await Views.expectSoon { model.error != nil }
             await expectClosed(in: window, keyboardOn: "Branch, develop")
+            Views.press("\r", characters: "\r", modifiers: .command, keyCode: 36, isARepeat: true, in: window)
+            #expect(model.branchPick == .existing("develop") && !model.isStarting && card.chat.starter.requests.isEmpty)
+            Card.commandReturn(in: window)
+            await Views.expectSoon { model.error != nil }
             #expect(card.chat.starter.requests.map(\.worktree) == [.existing(branch: "develop")])
+            await Views.expectSoon("the button has no keyboard") {
+                (window.firstResponder as? ControlRoomCardStop.Stop)?.accessibilityLabel() == "Branch, develop"
+            }
+            // With nothing to pick it does nothing, as Return.
             try await openList(.pick, in: window)
+            for key in "zz" { Card.type(key, in: window) }
+            await Views.expectSoon { Self.search(in: window)?.stringValue == "zz" }
+            Card.commandReturn(in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            #expect(Self.listFrame(in: window) != nil && card.chat.starter.requests.count == 1)
+            Card.escape(in: window)
+            await expectClosed(in: window, keyboardOn: "Branch, develop")
             Card.commandReturn(in: window)
             await Views.expectSoon { grid.dialogs.open == nil }
         }
@@ -259,9 +291,26 @@ struct ControlRoomBranchListTests {
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             #expect(Self.listFrame(in: window) == nil, "it came back by itself")
 
+            // Its button goes with the new branch.
             try await openList(.base, in: window)
+            model.branchPick = .existing("develop")
+            await Views.expectSoon("the list lost its button") { Self.listFrame(in: window) == nil }
+            model.branchPick = .new
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+
+            // While git is asked about the next project the last one's row still shows, and opens nothing.
+            try await openList(.base, in: window)
+            let gate = TestGate()
+            card.chat.git.stateGate = { _ in await gate.wait() }
             model.pick(try #require(model.projects.last))
             await Views.expectSoon { Self.listFrame(in: window) == nil }
+            #expect(!model.isCheckoutKnown)
+            try Card.press("Branch", in: window)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(Self.listFrame(in: window) == nil, "it opened on the last project's row")
+            gate.open()
+            await Views.expectSoon { Card.stop("Branch", in: window) == nil }
+            #expect(Self.listFrame(in: window) == nil)
             model.place = .worktree
             await Views.expectSoon { Card.stop("Branch", in: window) != nil }
             await model.settle()
@@ -318,6 +367,27 @@ struct ControlRoomBranchListTests {
             await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
             lines = try Card.lines(in: window, area: frame)
             #expect(lines.contains { $0.shows("develop") } && Self.listFrame(in: window) == frame, "\(lines.map(\.text))")
+        }
+    }
+
+    /// Git is asked again as the list opens. What it tells then would move the rows under the pointer: it shows the next
+    /// time.
+    @Test func theRowsOfAnOpenListStay() async throws {
+        try await showRow { window, _, model in
+            card.chat.git.branchList = ["hotfix", "fix/limit-alerts"].map { GitBranch(name: $0) }
+            card.chat.checkOut(card.chat.live[0], branch: "hotfix")
+            for (kind, first) in [(BranchListRows.Kind.pick, "New branch"), (.base, "hotfix")] {
+                try await openList(kind, in: window)
+                await model.settle()
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                #expect(model.branches.map(\.name) == ["hotfix", "fix/limit-alerts"] && model.currentBranch == "hotfix")
+                let lines = try Card.lines(in: window, area: Self.listFrame(in: window))
+                #expect(lines.contains { $0.shows(first) })
+                let names = ["main", "develop", "fix/limit-alerts", "hotfix"].filter { name in lines.contains { $0.shows(name) } }
+                #expect(names == (kind == .pick ? ["main", "develop", "fix/limit-alerts"] : ["fix/limit-alerts", "hotfix"]), "\(lines.map(\.text))")
+                Card.escape(in: window)
+                await Views.expectSoon { Self.listFrame(in: window) == nil }
+            }
         }
     }
 

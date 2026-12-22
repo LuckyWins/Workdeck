@@ -229,8 +229,9 @@ nonisolated enum ControlRoomText {
     static let newChatMakesWorktree = "Workdeck makes a worktree for this branch."
     static let newChatOpensWorktree = "This branch already has a worktree: the chat opens there."
 
-    /// A branch's line in the list: git has it checked out in one place only, so neither of these two can be picked.
+    /// A branch's line in the list: git has it checked out in one place only, so none of these three can be picked.
     static let newChatBranchHere = "open in the project folder"
+    static let newChatBranchInMain = "open in the repository's main folder"
     static let newChatBranchMissing = "its worktree is missing"
     /// Where a new branch starts at first.
     static let newChatBranchCurrent = "current"

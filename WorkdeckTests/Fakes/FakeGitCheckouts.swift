@@ -70,7 +70,8 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
     }
 
     /// An existing branch's worktree is the one `branchList` has. Another one is where the real one is made, and the
-    /// branch has it from then on. As git does, it refuses an existing branch that is gone and a new one that exists.
+    /// branch has it from then on. As git does, it refuses an existing branch that is gone or open where no chat can go, and
+    /// a new one that exists.
     func addWorktree(_ worktree: ChatWorktree, in folder: URL) async -> Result<URL, GitError> {
         let (branch, request) = switch worktree {
         case let .new(branch, from): (branch, "new \(branch) from \(from ?? "HEAD")")
@@ -89,6 +90,10 @@ final class FakeGitCheckouts: GitCheckouts, @unchecked Sendable {
             guard let found = branches.first(where: { $0.name == branch }) else {
                 return .failure(GitError(message: "The branch '\(branch)' is gone."))
             }
+            if found.worktree != nil, found.worktree?.path == states[folder.path]?.root.path {
+                return .failure(GitError(message: "The branch '\(branch)' is open in the project folder."))
+            }
+            if found.isInMainFolder { return .failure(GitError(message: "The branch '\(branch)' is open in the repository's main folder.")) }
             if let checkout = found.worktree, !found.isWorktreeMissing { return .success(checkout) }
         }
         let made = folder.appending(path: ".claude/worktrees/" + GitCheckout.folderName(for: branch))

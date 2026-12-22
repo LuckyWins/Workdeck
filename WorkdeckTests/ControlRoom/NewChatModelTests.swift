@@ -455,6 +455,20 @@ final class NewChatModelTests {
         #expect(await model.start())
         #expect(fixture.starter.requests.map(\.worktree) == [.existing(branch: "fix/alerts")])
 
+        // Taken by a folder since it was picked: the card promises nothing of it, and Start says why.
+        fixture.git.branchList = [
+            GitBranch(name: "develop", worktree: URL(filePath: folder.path)),
+            GitBranch(name: "review", committedAt: fixedNow, worktree: URL(filePath: review.path), isWorktreeMissing: false, isInMainFolder: true),
+            GitBranch(name: "fix/alerts", committedAt: fixedNow, worktree: URL(filePath: alerts.path), isWorktreeMissing: true),
+        ]
+        let taken = await fixture.model(project: folder.path)
+        taken.place = .worktree
+        await taken.settle()
+        for name in ["develop", "review", "fix/alerts"] {
+            taken.branchPick = .existing(name)
+            #expect(taken.branchNote == nil, "\(name)")
+        }
+
         // Another project has other branches.
         let next = await fixture.model(project: folder.path)
         next.place = .worktree
@@ -487,6 +501,7 @@ final class NewChatModelTests {
         fixture.starter.results = [.failure(.noWorktree(GitError(message: "A branch named 'review-screen-2' already exists.")))]
         #expect(await !model.start())
         #expect(model.error == "A branch named 'review-screen-2' already exists." && model.branchPick == .new)
+        await model.settle()
         #expect(model.branchNote?.isWarning == true && !model.canStart)
     }
 
@@ -561,6 +576,27 @@ final class NewChatModelTests {
         model.readBranches()
         await model.settle()
         #expect(model.branches.count == 2 && model.areBranchesRead == false)
+    }
+
+    /// Who works where no chat can go is not looked up again with every list.
+    @Test func onlyChatsInOtherWorktreesAreLookedUp() async throws {
+        let (folder, review) = (try fixture.folder("Workdeck", minutesAgo: 1), try fixture.folder("elsewhere/review", minutesAgo: 1))
+        let main = try fixture.folder("elsewhere/main", minutesAgo: 1)
+        let inside = try [folder, review, main].map { try fixture.folder("\($0.path.dropFirst(fixture.root.path.count + 1))/Sources", minutesAgo: 1) }
+        for (chat, root) in zip(inside, [folder, review, main]) { fixture.checkOut(chat, root: root) }
+        fixture.checkOut(folder)
+        fixture.live = inside
+        fixture.git.branchList = [
+            GitBranch(name: "main", worktree: URL(filePath: folder.path)), GitBranch(name: "review", worktree: URL(filePath: review.path)),
+            GitBranch(name: "develop", committedAt: fixedNow, worktree: URL(filePath: main.path), isWorktreeMissing: false, isInMainFolder: true),
+        ]
+        let model = await fixture.model(project: folder.path)
+        let asked = fixture.git.asked.count
+        model.place = .worktree
+        await model.settle()
+        #expect(fixture.git.asked.dropFirst(asked).sorted() == [folder.path, inside[1].path].sorted())
+        model.branchPick = .existing("review")
+        #expect(model.branchNote?.isWarning == true)
     }
 
     @Test func aLateDefaultAccountIsNotTheNextProjects() async throws {
@@ -943,6 +979,38 @@ final class NewChatModelTests {
         #expect(fixture.starter.requests.map(\.worktree) == [.new(branch: branch, from: nil), .existing(branch: branch), .existing(branch: branch)])
         #expect(fixture.starter.requests.allSatisfy { $0.folder.path == folder.path })
         #expect(fixture.starter.requests.last?.message == "Review it")
+    }
+
+    /// Git can take its time to list the branches again; the card says at once what went wrong, and that the worktree is
+    /// there.
+    @Test func theErrorDoesNotWaitForTheBranches() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        fixture.git.branchList = [GitBranch(name: "main")]
+        let model = await fixture.model(project: folder.path)
+        model.place = .worktree
+        model.branchName = "mine"
+        await model.settle()
+        // The list was open: git is slow with that reading too.
+        let gates = TestGates()
+        fixture.git.branchesGate = { _ in await gates.wait() }
+        model.readBranches()
+        #expect(await yields { gates.count == 1 })
+        fixture.starter.results = [.failure(.notStarted(worktree: URL(filePath: folder.path + "/.claude/worktrees/mine")))]
+        let start = Task { await model.start() }
+        #expect(await yields { model.error != nil && !model.isStarting })
+        #expect(model.branchPick == .existing("mine") && model.canStart)
+        #expect(model.branchNote?.text == "This branch already has a worktree: the chat opens there.")
+        fixture.git.branchList?.append(GitBranch(name: "another"))
+        #expect(await yields { gates.count == 2 })
+        gates[1].open()
+        #expect(await !start.value)
+        #expect(await yields { model.branches.map(\.name) == ["main", "another"] }, "they were not read again")
+        // What was asked for earlier and comes later is not what git says now.
+        fixture.git.branchList = [GitBranch(name: "main")]
+        gates[0].open()
+        await model.settle()
+        #expect(model.branches.map(\.name) == ["main", "another"])
     }
 
     @Test func descriptionsLeaveTextOut() async throws {

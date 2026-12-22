@@ -12,10 +12,10 @@ nonisolated protocol GitCheckouts: Sendable {
     func freeBranch(for suggested: String, in folder: URL) async -> String?
     /// The repository's local branches, newest commit first; `nil` when git cannot list them, or not in time.
     func branches(in folder: URL) async -> [GitBranch]?
-    /// Answers the folder of a checkout on the branch, never the one `folder` is in. An existing branch's own is used
-    /// while it is there, as it is; else a worktree is made in `.claude/worktrees/<folder>` under the repository's main
-    /// checkout. After a failure the folder and the branch this call made are gone, or the error says they are not;
-    /// whatever was there before is as it was.
+    /// Answers the folder of a checkout on the branch, never the one `folder` is in nor the main one. An existing branch's
+    /// own is used while it is there, as it is; else a worktree is made in `.claude/worktrees/<folder>` under the
+    /// repository's main checkout. After a failure the folder and the branch this call made are gone, or the error says
+    /// they are not; whatever was there before is as it was.
     func addWorktree(_ worktree: ChatWorktree, in folder: URL) async -> Result<URL, GitError>
 }
 
@@ -44,13 +44,17 @@ nonisolated struct GitBranch: Equatable, Sendable, Identifiable, CustomStringCon
     let worktree: URL?
     /// The worktree's folder is gone, or something else is in it: git keeps the branch for it all the same.
     let isWorktreeMissing: Bool
+    /// The main checkout has it: git refuses a second one, and a chat there would change the files of whoever works in the
+    /// repository itself.
+    var isInMainFolder = false
 
     var id: String { name }
     var description: String {
         worktree == nil ? "GitBranch" : isWorktreeMissing ? "GitBranch(worktree missing)" : "GitBranch(with a worktree)"
     }
     var customMirror: Mirror {
-        Mirror(self, children: ["hasWorktree": worktree != nil, "isWorktreeMissing": isWorktreeMissing], displayStyle: .struct)
+        Mirror(self, children: ["hasWorktree": worktree != nil, "isWorktreeMissing": isWorktreeMissing, "isInMainFolder": isInMainFolder],
+               displayStyle: .struct)
     }
 }
 
@@ -348,11 +352,13 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
             }
             let checkout = try found.flatMap { found throws(GitError) in try checkout(at: found.path, on: name, of: place) }
             return GitBranch(name: name, committedAt: Date(timeIntervalSince1970: date),
-                             worktree: checkout.map { URL(filePath: $0.path) }, isWorktreeMissing: checkout?.isThere == false)
+                             worktree: checkout.map { URL(filePath: $0.path) }, isWorktreeMissing: checkout?.isThere == false,
+                             isInMainFolder: found.map { $0.path == checkouts.first?.path } ?? false)
         }
     }
 
-    /// The checkouts git knows, the main one first, each with the branch its HEAD names, as it is written there.
+    /// The checkouts git knows, the main one first (a bare repository, which has none, stands there without a branch), each
+    /// with the branch its HEAD names, as it is written there.
     private func checkouts(in folder: String) throws(GitError) -> [(path: String, branch: String?)] {
         let list = run(["worktree", "list", "--porcelain", "-z"], in: folder)
         if let error = list.error { throw error }
@@ -422,6 +428,9 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
             // As it is now: the card listed it a while ago.
             guard let found = try branches(of: place).first(where: { $0.name == name }) else {
                 throw Self.goneError(name)
+            }
+            if found.isInMainFolder, !place.isMain {
+                throw GitError(message: "The branch '\(name)' is open in the repository's main folder.")
             }
             if let checkout = found.worktree, !found.isWorktreeMissing {
                 // The branch was switched to there meanwhile: the chat was not to work among the project folder's files.

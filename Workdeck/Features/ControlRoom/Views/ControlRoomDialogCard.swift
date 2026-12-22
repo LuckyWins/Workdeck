@@ -95,7 +95,7 @@ extension EnvironmentValues {
 /// modal group for VoiceOver.
 ///
 /// `over` is a list the card has open, drawn over all of it at the row marked with `controlRoomCardAnchor`: one field and
-/// rows that take clicks. It has the keyboard, Return included (⌘↩ stays `onConfirm`), and no key or click reaches what is
+/// rows that take clicks. It has the keyboard, Return included, which ⌘↩ is there too, and no key or click reaches what is
 /// under it: a click anywhere else is `onCancel`, as Esc is, which then closes the list only. For a click on the dim
 /// `canDismiss` is `true` meanwhile.
 ///

@@ -160,6 +160,15 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
                 Holder.moveKeyboard(in: window, forward: !event.modifierFlags.contains(.shift))
                 return nil
             }
+            // To a list over the card ⌘↩ is Return, which picks its row: a chat that started with the last pick would surprise.
+            // The next press starts it.
+            if Holder.isCovered(in: window), ControlRoomCardAnswer.isCommandReturn(keyCode: event.keyCode, modifiers: event.modifierFlags) {
+                if !event.isARepeat {
+                    answeredKey = event.keyCode
+                    field?.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                }
+                return nil
+            }
             if let answer = answer(to: event, for: card, in: field, of: window) {
                 if !event.isARepeat {
                     answeredKey = event.keyCode

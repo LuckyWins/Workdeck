@@ -134,8 +134,9 @@ struct ControlRoomNewChatCard: View {
     /// with every ↑↓. Nothing starts meanwhile.
     @State private var lastRepository: Repository?
 
-    /// What Works in and Branch say of the picked project's checkout.
-    private struct Repository: Equatable {
+    /// What Works in and Branch say of the picked project's checkout. Branches and a chat's title are for display only: the
+    /// descriptions leave them out.
+    struct Repository: Equatable, CustomStringConvertible, CustomReflectable {
         /// `nil` off a branch.
         var current: String?
         var place: ChatPlace
@@ -144,6 +145,9 @@ struct ControlRoomNewChatCard: View {
         var base: String?
         var note: String?
         var isNoteWarning: Bool
+
+        var description: String { "Repository" }
+        var customMirror: Mirror { Mirror(self, children: ["place": place], displayStyle: .struct) }
     }
 
     private typealias Metrics = ControlRoomDialogCardMetrics
@@ -190,9 +194,12 @@ struct ControlRoomNewChatCard: View {
         }
         // The chats on disk are read while the search already holds text.
         .onChange(of: model.projects) { model.pickShown() }
-        .onChange(of: repository, initial: true) { lastRepository = $1 }
+        .onChange(of: repository, initial: true) {
+            lastRepository = $1
+            // Without its row it would be open unseen.
+            if $1?.place != .worktree || list == .base && $1?.pick != .new { list = nil }
+        }
         .onChange(of: model.project) { list = nil }
-        .onChange(of: model.place) { list = nil }
         .onChange(of: model.isStarting) { list = nil }
         .onChange(of: model.error) { _, error in
             if let error { AccessibilityNotification.Announcement(error).post() }
@@ -213,11 +220,10 @@ struct ControlRoomNewChatCard: View {
     }
 
     /// Closes the card once the chat runs; its pane has asked for the keyboard then and gets it, unless another window had it
-    /// as the chat came. A list that is open closes at once: the chat starts with what is picked.
+    /// as the chat came.
     private func start() {
         guard canStart else { return model.sayReading() }
-        let (opening, field) = (dialogs.openings, list.map(Field.list) ?? focused)
-        list = nil
+        let (opening, field) = (dialogs.openings, focused)
         // At once: the fields are off before the next key comes.
         Task.immediate {
             if await model.start() {
@@ -243,9 +249,10 @@ struct ControlRoomNewChatCard: View {
         if byKey, model.isInGit { takesKeyboard = .branch }
     }
 
-    /// Opens the list of branches with what is known of them; git is asked once more meanwhile.
+    /// Opens the list of branches with what is known of them; git is asked once more meanwhile. Not on the last project's row,
+    /// which stays while git is asked about the next.
     private func openList(_ kind: BranchListRows.Kind) {
-        guard !model.isStarting else { return }
+        guard !model.isStarting, model.isCheckoutKnown, model.place == .worktree else { return }
         model.readBranches()
         list = kind
     }
