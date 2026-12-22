@@ -161,6 +161,8 @@ import Testing
     @Observable
     final class Place {
         var frame = CGRect.zero
+        /// The space over it, where a test moves it.
+        var top: CGFloat = 0
     }
 
     /// `text`'s reply alone in a window, 400 pt wide, for `body`, which gets where it shows and what it told the feed as
@@ -256,6 +258,48 @@ import Testing
                 let heights = lines.map { $0.upperBound - $0.lowerBound }
                 let lastText = heights[5]
                 #expect(lastText >= (heights[1...].min() ?? 0) - 0.5 && lastText > 9, "\(name): the sixth line is cut through: \(heights)")
+            }
+        }
+    }
+
+    /// A reply under a space `place.top` tall.
+    private struct Lowered: View {
+        let text: String
+        let place: Place
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 0) {
+                Color.clear
+                    .frame(height: place.top)
+                ControlRoomWords(text: text)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { place.frame = $0 }
+                Spacer(minLength: 0)
+            }
+            .frame(width: 400, alignment: .leading)
+        }
+    }
+
+    /// SwiftUI rounds a text's place to the screen's pixels, so where its lines end differs by parts of a point as the reply
+    /// moves. Two replies cut again for that over a feed that rests on its end moved each other without end, and the feed
+    /// took long to show or never did (the user, 2026-12-22).
+    @Test func aCutReplyIsAsTallWhereverItStands() async throws {
+        let list = "Done.\n\n" + (1...9).map { "- item \($0)" }.joined(separator: "\n")
+        let title = "## Title\n\n" + String(repeating: "Some words of the agent. ", count: 30)
+        let code = "Look:\n\n```swift\n" + (1...9).map { "let value\($0) = \($0)\n" }.joined() + "```"
+        for (name, text) in [("list", list), ("title", title), ("code", code)] {
+            let place = Place()
+            try await ControlRoomGridViewsTests.show(Lowered(text: text, place: place), size: CGSize(width: 400, height: 600)) { _ in
+                await ControlRoomHosting.poll { place.frame.height > 0 }
+                var heights: Set<CGFloat> = []
+                for step in 0...20 {
+                    place.top = CGFloat(step) * 0.15
+                    for _ in 0..<3 {
+                        ControlRoomHosting.spin(0.01)
+                        await Task.yield()
+                    }
+                    heights.insert((place.frame.height * 100).rounded() / 100)
+                }
+                #expect(heights.count == 1, "\(name): \(heights.sorted())")
             }
         }
     }

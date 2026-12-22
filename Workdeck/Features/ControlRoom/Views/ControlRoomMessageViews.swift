@@ -202,7 +202,9 @@ struct ControlRoomWords: View {
         let showsWhole = isWhole || (!isCut && fullHeight > 0)
         return ControlRoomMarkdownView(blocks: isWhole ? blocks : start, cut: showsWhole ? nil : collapsedHeight)
             // The start's lines stay where they are in the whole, which may have thousands.
-            .controlRoomMarkdownCut(after: ControlRoomText.collapsedLines, isMeasured: !isWhole) { cutHeight = $0 }
+            .controlRoomMarkdownCut(after: ControlRoomText.collapsedLines, isMeasured: !isWhole) { cut in
+                if ControlRoomMarkdownLines.moves(cut, from: cutHeight) { cutHeight = cut }
+            }
             .onGeometryChange(for: Measure.self) { Measure(height: $0.size.height, isWhole: isWhole) } action: { measure in
                 fullHeight = measure.height
                 guard isOpening, measure.isWhole else { return }

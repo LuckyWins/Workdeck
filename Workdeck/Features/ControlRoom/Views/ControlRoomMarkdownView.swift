@@ -347,6 +347,13 @@ nonisolated enum ControlRoomMarkdownLines {
         }
         return nil
     }
+
+    /// Whether a cut measured at `new` is another than the one at `old`. SwiftUI rounds each text's place to the screen's
+    /// pixels, so the same lines measure parts of a point apart wherever the reply stands. A reply cut again for that moves
+    /// the ones around it, whose cuts then differ as well: in a feed that rests on its end that never came to rest.
+    static func moves(_ new: CGFloat, from old: CGFloat) -> Bool {
+        abs(new - old) > 1
+    }
 }
 
 extension View {

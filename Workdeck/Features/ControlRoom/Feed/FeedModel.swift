@@ -96,7 +96,7 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
     }
 }
 
-nonisolated struct FeedFilter: Equatable, Sendable {
+nonisolated struct FeedFilter: Hashable, Sendable {
     /// A session ID: only that chat's items.
     var chat: String?
     var needsYouOnly: Bool

@@ -1488,6 +1488,19 @@ struct ControlRoomViewsTests {
         }
     }
 
+    /// Picked one after the other, long chats showed an empty feed now and then: the scroll view of the chat before went to
+    /// where the lazy feed had made no rows (the user, 2026-12-22).
+    @Test func everyPickedChatShowsItsEnd() async throws {
+        try await SwitchedFeeds().show { feeds in
+            for (step, chat) in (0..<6).flatMap({ _ in ["a", "b", "c", nil, "b", "a", nil, "c"] }).enumerated() {
+                await feeds.pick(chat)
+                let name = "\(step): \(chat ?? "everyone")"
+                #expect(feeds.inkedShare > 0.3, "\(name) shows nothing")
+                #expect(feeds.isAtEnd, "\(name) is not on its end")
+            }
+        }
+    }
+
     @Test func aClickOnNewBelowShowsTheFirstAndCountsTheRest() async throws {
         try await ScrolledFeed().show { feed in
             await feed.scroll(by: -500)
@@ -2613,6 +2626,106 @@ final class ScrolledFeed {
     func unread(of count: Int) -> Int {
         let height = scroll.contentView.bounds.height - scroll.contentInsets.top - scroll.contentInsets.bottom
         return (1...count).filter { top(ofMessage: $0, of: count) + 12 + ControlRoomFeedRow.beginning > height }.count
+    }
+}
+
+/// The feeds of three chats with long histories, of messages of every height, in a window off every screen, one picked after
+/// another.
+@MainActor
+final class SwitchedFeeds {
+    private let fixture = ControlRoomFixture()
+    private let controller: ControlRoomController
+    private var window = NSWindow()
+
+    init() async throws {
+        let start = fixture.now.addingTimeInterval(-12 * 3_600)
+        for (index, (id, turns)) in [("a", 60), ("b", 90), ("c", 130)].enumerated() {
+            for turn in 0..<turns {
+                // Not on the same second in two chats: the words are told by their time.
+                let at = start.addingTimeInterval(Double(turn) * 300 + Double(index) * 7)
+                await fixture.source.scriptPrompt(String(repeating: "Do this. ", count: 1 + turn % 9), at: at)
+                await fixture.source.script(Self.reply(turn + index), at: at.addingTimeInterval(200))
+                writeSessionEvent(Self.event(.userPromptSubmit, id, at), to: fixture.claudeLive)
+                for step in 0..<(turn % 6) {
+                    var call = Self.event(.preToolUse, id, at.addingTimeInterval(Double(step + 1) * 10))
+                    call.tool = "Read"
+                    call.action = "Read file\(step).swift"
+                    writeSessionEvent(call, to: fixture.claudeLive)
+                }
+                writeSessionEvent(Self.event(.stop, id, at.addingTimeInterval(200)), to: fixture.claudeLive)
+            }
+        }
+        let now = fixture.now
+        fixture.lists.claude = ["a", "b", "c"].map {
+            ClaudeSession(id: $0, cwd: "/p/Workdeck", status: .idle, since: start, lastEventAt: now)
+        }
+        controller = fixture.makeController()
+        controller.isOpen = true
+        await controller.settle()
+    }
+
+    private static func event(_ name: HookEventName, _ id: String, _ at: Date) -> HookEvent {
+        var event = HookEvent(time: at, name: name, sessionID: id)
+        event.cwd = "/p/Workdeck"
+        return event
+    }
+
+    /// From a line to a few screens tall.
+    private static func reply(_ turn: Int) -> String {
+        let text = String(repeating: "Some words of the agent. ", count: 1 + turn * 7 % 23)
+        let list = (0...turn % 8).map { "- item \($0) " + String(repeating: "word ", count: turn % 13) }.joined(separator: "\n")
+        let code = "```swift\n" + (0...turn % 11).map { "let value\($0) = \(turn)\n" }.joined() + "```"
+        return switch turn % 7 {
+        case 0: "Done."
+        case 1: text
+        case 2: "## Heading \(turn)\n\n\(text)\n\n\(list)"
+        case 3: "\(list)\n\n\(text)"
+        case 4: "\(text)\n\n\(code)"
+        case 5: "| a | b |\n|---|---|\n" + (0...turn % 9).map { "| \($0) | cell |" }.joined(separator: "\n")
+        default: "\(text)\n\n\(text)\n\n\(code)\n\n\(list)"
+        }
+    }
+
+    func show(_ body: (SwitchedFeeds) async throws -> Void) async throws {
+        defer { controller.isOpen = false }
+        try await ControlRoomGridViewsTests.show(ControlRoomFeedView(controller: controller), size: CGSize(width: 440, height: 800)) { window in
+            self.window = window
+            await ControlRoomGridViewsTests.expectSoon { scroll != nil }
+            try await body(self)
+        }
+    }
+
+    /// Picks `chat` in the list, Everyone for `nil`, and gives its feed a moment.
+    func pick(_ chat: String?) async {
+        controller.filter.chat = chat
+        for _ in 0..<5 {
+            ControlRoomHosting.spin(0.02)
+            await Task.yield()
+        }
+    }
+
+    private var scroll: NSScrollView? { ControlRoomGridViewsTests.feedScrollView(in: window) }
+
+    var isAtEnd: Bool {
+        guard let scroll else { return false }
+        return abs((scroll.documentView?.frame.height ?? 0) + scroll.contentInsets.bottom - scroll.contentView.bounds.maxY) < 1
+    }
+
+    /// How much of the height between the feed's header and the message field has anything drawn on it.
+    var inkedShare: Double {
+        guard let scroll, let content = window.contentView,
+              let rep = content.bitmapImageRepForCachingDisplay(in: content.bounds) else { return 0 }
+        content.cacheDisplay(in: content.bounds, to: rep)
+        let scale = CGFloat(rep.pixelsHigh) / content.bounds.height
+        let rows = Int((scroll.contentInsets.top + 6) * scale)..<Int((content.bounds.height - scroll.contentInsets.bottom - 6) * scale)
+        guard let empty = rep.colorAt(x: 4, y: rows.lowerBound) else { return 0 }
+        func isInked(_ x: Int, _ y: Int) -> Bool {
+            guard let color = rep.colorAt(x: x, y: y) else { return false }
+            return abs(color.redComponent - empty.redComponent) + abs(color.blueComponent - empty.blueComponent) > 0.06
+        }
+        let sampled = stride(from: rows.lowerBound, to: rows.upperBound, by: 4)
+        let inked = sampled.filter { y in stride(from: 24, to: rep.pixelsWide - 24, by: 4).contains { isInked($0, y) } }
+        return Double(inked.count) / Double(Array(sampled).count)
     }
 }
 

@@ -442,6 +442,9 @@ struct ControlRoomFeedView: View {
         Group {
             if !controller.items.isEmpty {
                 feed(chats: chats)
+                    // A scroll view of its own for each feed: one that went from a long feed to another scrolled to where
+                    // the lazy stack had made no rows, and showed nothing (the user, 2026-12-22).
+                    .id(controller.filter)
             } else if let placeholder = Self.placeholder(for: controller) {
                 ContentUnavailableView(placeholder, systemImage: "bubble.left.and.bubble.right")
             } else {
