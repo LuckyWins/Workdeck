@@ -93,7 +93,8 @@ enum ChatLaunch {
             throw .linkFailed(target: target.name)
         }
         linkStore.add(target.name, chat.id)
-        WorkdeckLog.chats.notice("Linked chat \(chat.id.prefix(8), privacy: .public) (\(chat.projectName, privacy: .public)) into \(target.name, privacy: .public)")
+        // Without the folder: a worktree's is named after its branch.
+        WorkdeckLog.chats.notice("Linked chat \(chat.id.prefix(8), privacy: .public) into \(target.name, privacy: .public)")
     }
 
     /// Removes `target`'s name for the owner's chat and its entry in the app's list, as the Chats window does.

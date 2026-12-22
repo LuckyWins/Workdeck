@@ -208,7 +208,7 @@ struct ControlRoomSessionPane: View {
                 session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
                 isHidden: grid.zoomedSlot.map { $0 != slot } ?? false,
                 onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
-                onProcessEnd: clientEnded, onFocusRequestEnded: focusRequestEnded
+                onProcessEnd: { [session, attempt] in clientEnded(session, attempt: attempt) }, onFocusRequestEnded: focusRequestEnded
             )
             .id(attempt)
             .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
@@ -272,8 +272,12 @@ struct ControlRoomSessionPane: View {
         }
     }
 
-    /// The client left: detached or ended, the pane gives up the keyboard's blue; nothing typed there reaches a chat.
-    private func clientEnded() {
+    /// The client left: detached or ended, the pane gives up the keyboard's blue; nothing typed there reaches a chat. Only
+    /// the terminal the slot shows now counts (`reportCounts`): a chat that moved to another account may be back under the
+    /// name of the session that ended, before the old client says so.
+    private func clientEnded(_ session: String, attempt: Int) {
+        let currentAttempt = grid.attaches[self.session, default: 0]
+        guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: currentAttempt) else { return }
         grid.clientEnded(session)
     }
 

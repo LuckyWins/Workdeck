@@ -1114,6 +1114,88 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    // MARK: Continuing a chat on another account (dialogs spec §5)
+
+    @Test func aChatToMoveIsOneOfClaudeCodesInTmux() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1])
+        await fixture.source.setTitle("Review screen", for: "a")
+        let (controller, room) = await make(chats: ["a": .working, "b": .idle, "off": .idle, "out": .idle], grid: saved)
+        fixture.lists.claude[1].instance = "work"
+        var codex = session("x")
+        codex.agent = .codex
+        fixture.lists.codex = [codex]
+        fixture.tmux.names["x"] = "x"
+        fixture.tmux.names["out"] = nil
+        await room.settle()
+        #expect(await room.readTmuxNow())
+        await room.settle()
+        #expect(controller.chatToMove("a") == ChatToMove(sessionID: "a", tmuxSession: "a", slot: 0, account: "main", isMidTask: true, project: "Workdeck", title: "Review screen"))
+        #expect(controller.chatToMove("b") == ChatToMove(sessionID: "b", tmuxSession: "b", slot: 1, account: "work", isMidTask: false, project: "Workdeck", title: nil))
+        #expect(controller.chatToMove("off")?.tmuxSession == "off" && controller.chatToMove("off")?.slot == nil)
+        #expect(room.tmuxChats["x"] != nil && controller.chatToMove("x") == nil, "Codex")
+        #expect(controller.chatToMove("out") == nil && controller.chatToMove("gone") == nil)
+        room.isOpen = false
+    }
+
+    /// What × would ask that counts for a chat at its limit: it waits there, so working is no news, and a screen that
+    /// cannot be read is most often the limit's own menu.
+    @Test func theLimitCardSaysWhatEndsWithTheTerminal() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(
+            chats: ["draft": .idle, "empty": .idle, "limit": .idle, "menu": .idle, "split": .idle], terminal: terminal,
+            screens: ["draft": Screens.draft, "limit": Screens.limitReached, "menu": Screens.unknown, "split": Screens.draft]
+        )
+        let caution = { (id: String) async throws -> ControlRoomPaneClose.Reason? in
+            await controller.caution(forMoving: try #require(controller.chatToMove(id)))
+        }
+        #expect(try await caution("draft") == .draft)
+        #expect(try await caution("empty") == nil)
+        #expect(try await caution("limit") == nil)
+        #expect(try await caution("menu") == nil)
+        // Split since tmux was last listed.
+        fixture.tmux.morePanes = ["split": 1]
+        #expect(try await caution("split") == .sharedTerminal)
+        #expect(fixture.tmux.endRequests.isEmpty && controller.closeConfirmation == nil)
+        room.isOpen = false
+    }
+
+    /// It went on since the card opened (a prompt typed there, the limit reset): then it is asked about as × asks.
+    @Test func aChatThatWentOnIsAskedAbout() async throws {
+        let terminal = FakeChatTerminal()
+        let (controller, room) = await make(chats: ["w": .working, "q": .waiting, "c": .compacting], terminal: terminal)
+        #expect(room.chatLimits.isEmpty)
+        for (id, reason) in [("w", ControlRoomPaneClose.Reason.working), ("q", .waitingForYou), ("c", .working)] {
+            #expect(await controller.caution(forMoving: try #require(controller.chatToMove(id))) == reason)
+        }
+        room.isOpen = false
+    }
+
+    @Test func theLimitCardIsForAChatAtItsLimit() async throws {
+        let (controller, room) = await make(chats: ["a": .idle])
+        let limit = ChatLimit(account: "main", window: nil, resetsAt: nil, stoppedMidTask: false)
+        #expect(controller.limitSwitch(forChat: "a") == nil, "the app has not set it up")
+        var isAtLimit = true
+        var accounts = ["main", "work"]
+        controller.limitSwitchSources = { [unowned controller] id in
+            LimitSwitchSources(
+                chat: { controller.chatToMove(id) }, limit: { isAtLimit ? limit : nil },
+                accounts: { accounts.map { AccountUsage(name: $0, windows: []) } }, now: { fixedNow },
+                pane: { controller.newChatPane(for: .open) }, caution: { await controller.caution(forMoving: $0) },
+                switcher: FakeAccountSwitcher(), setDefaultAccount: { _, _ in }
+            )
+        }
+        let model = try #require(controller.limitSwitch(forChat: "a"))
+        await model.settle()
+        #expect(model.chat.sessionID == "a" && model.limit == limit && model.picked == "work")
+        #expect(controller.limitSwitch(forChat: "gone") == nil)
+        accounts = ["main"]
+        #expect(controller.limitSwitch(forChat: "a") == nil, "there is no other account")
+        accounts = ["main", "work"]
+        isAtLimit = false
+        #expect(controller.limitSwitch(forChat: "a") == nil)
+        room.isOpen = false
+    }
+
     // MARK: Closing a pane (pane close spec)
 
     @Test func anIdleChatWithAnEmptyBoxEndsAtOnce() async {

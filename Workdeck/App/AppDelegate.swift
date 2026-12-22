@@ -132,19 +132,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexBinary: { [unowned self] in offeredCodex }
     )
 
+    /// Continues Control Room's chats on another account.
+    private(set) lazy var accountSwitcher = AccountSwitcher(
+        tmux: workdeckTmux,
+        controlRoom: controlRoom,
+        grid: controlRoomGrid,
+        chats: chats,
+        accounts: { [unowned self] in instances.enabledInstances }
+    )
+
+    /// The accounts that are on, with their limits as last known.
+    private var accountUsages: [AccountUsage] {
+        instances.enabledInstances.map {
+            AccountUsage(name: $0.name, windows: claudeCode.limits.account(named: $0.name)?.store.allWindows ?? [])
+        }
+    }
+
+    /// What Control Room's limit card of the chat `sessionID` reads and does.
+    private func limitSwitchSources(for sessionID: String) -> LimitSwitchSources {
+        let (controlRoom, controlRoomGrid, chats) = (controlRoom, controlRoomGrid, chats)
+        return LimitSwitchSources(
+            chat: { controlRoomGrid.chatToMove(sessionID) },
+            limit: { controlRoom.limit(of: sessionID) },
+            accounts: { [unowned self] in accountUsages },
+            now: { Date() },
+            pane: { controlRoomGrid.newChatPane(for: .open) },
+            caution: { await controlRoomGrid.caution(forMoving: $0) },
+            switcher: accountSwitcher,
+            setDefaultAccount: { await chats.setDefaultAccount($0, forProjectOfChat: $1.sessionID, on: $1.account) }
+        )
+    }
+
     /// What Control Room's New chat card reads.
     private var newChatSources: NewChatSources {
         let (controlRoom, controlRoomGrid, folders, chats) = (controlRoom, controlRoomGrid, notesFolders, chats)
-        let (instances, limits, codex, tmux) = (instances, claudeCode.limits, codex, workdeckTmux)
+        let (codex, tmux) = (codex, workdeckTmux)
         return NewChatSources(
             liveFolders: { controlRoom.liveFolders },
             chatFolders: { await folders.chatFolders() },
             defaultAccount: { folder in
                 await folders.projectDirectoryName(of: folder).flatMap { chats.defaultAccount(forProject: $0)?.name }
             },
-            accounts: {
-                instances.enabledInstances.map { AccountUsage(name: $0.name, windows: limits.account(named: $0.name)?.store.allWindows ?? []) }
-            },
+            accounts: { [unowned self] in accountUsages },
             now: { Date() },
             codex: { CodexOffer(isInstalled: CodexBinaryLocator.standard().locate() != nil, isOn: codex.settings.isEnabled) },
             version: { agent in
@@ -403,6 +432,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Already made here, so the hook creates nothing; it is read at each call.
         workdeckTmux.showsInControlRoom = { controlRoomGrid.show(session: $0, isNew: $1) }
         controlRoomGrid.newChatSources = { [unowned self] in newChatSources }
+        controlRoomGrid.limitSwitchSources = { [unowned self] in limitSwitchSources(for: $0) }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }

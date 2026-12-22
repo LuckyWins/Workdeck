@@ -81,16 +81,21 @@ final class ControlRoomGridController {
     /// reach it); set by the window. The card's own hold takes it once the card is drawn.
     @ObservationIgnored var takeKeyboardForCard: (() -> ControlRoomPickerKeyboard?)?
     /// Panes whose × is being worked out or carried out: another click on them meanwhile does nothing, and they are
-    /// protected, so the chat the × was about is still there to end. One that is done may fill.
+    /// protected, so the chat the × was about is still there to end; so are the panes of chats that move to another
+    /// account (`moves`). One that is done may fill.
     @ObservationIgnored private var closing: Set<Int> = [] {
         didSet {
             if !oldValue.isSubset(of: closing) { requestFill() }
         }
     }
+    /// Chats that go on on another account (`beginMove`), by the tmux session that ends, each with the pane that showed it.
+    @ObservationIgnored private var moves: [String: Move] = [:]
     /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
     @ObservationIgnored private var reservations: [String: Reservation] = [:]
     /// What the New chat card reads and starts with; set by the app.
     @ObservationIgnored var newChatSources: (() -> NewChatSources)?
+    /// What the limit card of a chat reads and moves it with, by the chat's session ID; set by the app.
+    @ObservationIgnored var limitSwitchSources: ((_ sessionID: String) -> LimitSwitchSources)?
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -184,7 +189,7 @@ final class ControlRoomGridController {
     /// open picker to another pane keeps the pane to give it back to. None opens while a card shows.
     func openPicker(for slot: Int) {
         step {
-            guard !showsCard else { return }
+            guard !showsCard, !isMoving(slot) else { return }
             if pickerSlot == nil {
                 keyboardBeforePicker = keyboardSlot
                 keyboardSlot = nil
@@ -243,7 +248,7 @@ final class ControlRoomGridController {
             guard let slot = pickerSlot else { return }
             switch item {
             case let .chat(name):
-                if controlRoom.tmuxChats[name] != nil {
+                if accepts([name], in: slot) {
                     put(name, in: slot)
                 }
             case .newChat:
@@ -259,10 +264,10 @@ final class ControlRoomGridController {
     }
 
     /// Whether a drop of `items` on `slot` would be placed: exactly one name, a tmux session the window knows, a pane
-    /// the layout shows. Text dragged from another app is not.
+    /// the layout shows; neither of them of a chat that moves to another account. Text dragged from another app is not.
     func accepts(_ items: [String], in slot: Int) -> Bool {
         guard items.count == 1, let name = items.first else { return false }
-        return controlRoom.tmuxChats[name] != nil && grid.visibleSlots.contains(slot)
+        return controlRoom.tmuxChats[name] != nil && grid.visibleSlots.contains(slot) && moves[name] == nil && !isMoving(slot)
     }
 
     /// A list row dropped on a pane (spec §7): placed when `accepts` takes it, swapping with its pane when on screen, and
@@ -670,11 +675,12 @@ final class ControlRoomGridController {
     /// the fill no longer knows it) the pane is emptied too.
     private func end(_ session: String, in slot: Int, opening: Int) async {
         guard openings == opening, controlRoom.isOpen, shownSession(in: slot) == session else { return }
-        if await controlRoom.endTmuxSession(session) {
+        switch await endSession(session) {
+        case .ended:
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) ended its chat")
-        } else if await controlRoom.tmuxSessionIsGone(session) {
+        case .goneAlready:
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) had its chat gone already")
-        } else {
+        case .refused:
             WorkdeckLog.controlRoom.notice("close: pane \(slot + 1, privacy: .public) could not end its chat")
             if openings == opening {
                 changingCard {
@@ -687,6 +693,16 @@ final class ControlRoomGridController {
         // meanwhile; one that shows another chat now keeps it.
         guard grid.session(in: slot).map({ $0 == session }) ?? true else { return }
         emptyClosedPane(slot)
+    }
+
+    private enum SessionEnd {
+        case ended, goneAlready, refused
+    }
+
+    /// Ends the tmux session, for × and for a chat that moves; what is shown stays as it is.
+    private func endSession(_ session: String) async -> SessionEnd {
+        if await controlRoom.endTmuxSession(session) { return .ended }
+        return await controlRoom.tmuxSessionIsGone(session) ? .goneAlready : .refused
     }
 
     /// A pane its × closed: it empties, a pinned one staying pinned and left empty, the keyboard and a focus request on
@@ -782,11 +798,17 @@ final class ControlRoomGridController {
     /// `ControlRoomGridFill.paneForOpen` and pins it, and a new chat takes the pane kept for it (`reserve`), else
     /// `paneForNew`, and leaves its pin as it was (an automatic pane stays automatic); the pane is focused. `true` only
     /// when the chat shows in a pane, and then `bringForward` runs; `false` while the window is closed or when no pane
-    /// can take it, so the caller opens it as with the window closed (a Terminal window).
+    /// can take it, so the caller opens it as with the window closed (a Terminal window). A chat that moves to another
+    /// account stays where it is, `true` also without a pane: it comes to one in a moment.
     func show(session: String, isNew: Bool) -> Bool {
         guard controlRoom.isOpen else { return false }
         return step {
             defer { requestFill() }
+            if !isNew, moves[session] != nil {
+                if let slot = grid.slot(of: session) { focus(slot) }
+                bringForward()
+                return true
+            }
             let kept = isNew ? takeReservation(for: session) : nil
             let shown = grid.slot(of: session)
             let slot: Int? = if let own = kept.flatMap({ ownPane($0.target) }) {
@@ -802,9 +824,11 @@ final class ControlRoomGridController {
             }
             guard let slot else { return false }
             if slot != shown {
-                place(session, in: slot, pins: !isNew)
+                place(session, in: slot, pins: !isNew || kept?.target == .open)
             }
-            if endedClients.contains(session) {
+            // A chat that moved may be back under its session's name: the pane's client is the ended one's, whether it
+            // said so yet or not.
+            if endedClients.contains(session) || (slot == shown && moves[session] != nil) {
                 attachAgain(session)
             } else {
                 focus(slot)
@@ -819,7 +843,8 @@ final class ControlRoomGridController {
     /// The pane a chat started for `target` would go to now: its own while the layout shows it, else a free one as any
     /// new chat takes, else the one Open would take, whose chat keeps running. `nil`: the chat opens in Terminal.
     func pane(for target: PaneTarget) -> Int? {
-        ownPane(target) ?? paneForNew ?? paneForOpen
+        if target == .open { return paneForOpen }
+        return ownPane(target) ?? paneForNew ?? paneForOpen
     }
 
     /// `pane(for:)` as the card's footer says it, with the running chat it shows now.
@@ -903,6 +928,86 @@ final class ControlRoomGridController {
         Set(reservations.values.compactMap(\.slot))
     }
 
+    // MARK: Continuing a chat on another account (dialogs spec §5)
+
+    /// The limit card's model for a chat in Workdeck's tmux that is at its limit, while another account is on; `nil` for
+    /// any other.
+    func limitSwitch(forChat sessionID: String) -> LimitSwitchModel? {
+        guard let sources = limitSwitchSources?(sessionID), let chat = sources.chat(), let limit = sources.limit(),
+              sources.accounts().contains(where: { $0.name != chat.account }) else { return nil }
+        return LimitSwitchModel(sources: sources, chat: chat, limit: limit)
+    }
+
+    /// A Claude Code chat as a move takes it, as it is now; `nil` when Workdeck's tmux does not run it.
+    func chatToMove(_ sessionID: String) -> ChatToMove? {
+        guard let chat = controlRoom.tmuxChats.values.first(where: { $0.chat.sessionID == sessionID && $0.chat.agent == .claudeCode })
+        else { return nil }
+        return ChatToMove(
+            sessionID: sessionID, tmuxSession: chat.sessionName, slot: visibleSlot(of: chat.sessionName),
+            account: chat.chat.account ?? ClaudeInstance.mainName,
+            isMidTask: controlRoom.limit(of: sessionID)?.stoppedMidTask ?? (chat.status != .idle),
+            project: chat.chat.project, title: chat.title
+        )
+    }
+
+    /// What × would ask about the chat before its terminal ends, read now, as far as it is news on the limit card. A chat
+    /// at its limit waits there, so only one that went on since is working or waits for an answer. A screen that is no
+    /// prompt box is most often the limit's own menu: nothing is said of it.
+    func caution(forMoving chat: ChatToMove) async -> ControlRoomPaneClose.Reason? {
+        if await sharedByListingNow(chat.tmuxSession) == true { return .sharedTerminal }
+        if controlRoom.limit(of: chat.sessionID) == nil {
+            switch controlRoom.tmuxChats[chat.tmuxSession]?.status {
+            case .working, .compacting: return .working
+            case .waiting: return .waitingForYou
+            case .idle, nil: break
+            }
+        }
+        return await controlRoom.writer.readComposer(sessionID: chat.sessionID) == .promptWithDraft ? .draft : nil
+    }
+
+    /// Keeps the pane that shows `session`, or, for a chat no pane shows, the one Open would take, for the chat to come
+    /// back to in a new session named `baseName`: until `finishMove` neither the fill, a pick, a drop, Open nor × gets at
+    /// it, and the chat goes to no other. `false`, and nothing is kept, while the chat already moves or its pane is being
+    /// closed, and when `slot` is not the pane that shows it.
+    func beginMove(of session: String, in slot: Int?, as baseName: String) -> Bool {
+        let shown = visibleSlot(of: session)
+        guard moves[session] == nil, reservations[baseName] == nil, slot == nil || slot == shown,
+              !closing.contains(where: { $0 == shown }) else { return false }
+        reserve(shown.map(PaneTarget.slot) ?? .open, for: baseName)
+        moves[session] = Move(slot: shown, baseName: baseName)
+        if let shown { closing.insert(shown) }
+        return true
+    }
+
+    /// Ends the terminal of a chat that moves, the one × would end; its pane keeps the last screen meanwhile. `false`
+    /// when tmux refused: the chat still runs there. No card says so but the limit card.
+    func endForMove(_ session: String) async -> Bool {
+        guard moves[session] != nil, await endSession(session) != .refused else { return false }
+        // A × clicked before the limit card came up is about a chat that is gone from here.
+        if closeConfirmation?.session == session {
+            changingCard { closeConfirmation = nil }
+        }
+        return true
+    }
+
+    /// The move is over, whether the chat came back or not: its pane is one like any other again.
+    func finishMove(of session: String) {
+        step {
+            guard let move = moves.removeValue(forKey: session) else { return }
+            if let slot = move.slot { closing.remove(slot) }
+            release(move.baseName)
+        }
+    }
+
+    private func isMoving(_ slot: Int) -> Bool {
+        moves.values.contains { $0.slot == slot }
+    }
+
+    /// The pane on screen that shows `session`.
+    private func visibleSlot(of session: String) -> Int? {
+        grid.slot(of: session).flatMap { grid.visibleSlots.contains($0) ? $0 : nil }
+    }
+
     // MARK: Private
 
     /// The sessions on screen whose chat ended (R17).
@@ -958,11 +1063,12 @@ final class ControlRoomGridController {
 
     /// Fills the shown automatic panes from the chats in Workdeck's tmux (part 2b spec §4): while the window is open,
     /// after the opening's prune. It never changes a pinned pane, so nothing it does is stored; the keyboard and the
-    /// zoom stay on their panes.
+    /// zoom stay on their panes. A chat that moves to another account has its pane already.
     private func fill() {
         guard controlRoom.isOpen, hasPruned else { return }
         let filled = ControlRoomGridFill.filled(
-            grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, protected: protectedSlots, zoomed: zoomedSlot
+            grid, chats: controlRoom.tmuxChats.filter { moves[$0.key] == nil }, ended: endedOnScreen, protected: protectedSlots,
+            zoomed: zoomedSlot
         )
         if filled != grid {
             grid = filled
@@ -986,7 +1092,8 @@ final class ControlRoomGridController {
             if !hasPruned {
                 hasPruned = true
                 let before = grid
-                grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening))
+                // A pinned pane whose chat moves keeps its pin for it, though its session is gone.
+                grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening).union(moves.keys))
                 if grid != before { save() }
             }
             requestFill()
@@ -1006,6 +1113,8 @@ nonisolated enum PaneTarget: Equatable, Sendable {
     case slot(Int)
     /// A free one, else the one Open would take.
     case free
+    /// The one Open would take, pinned as Open pins it: for a chat that goes on in a new session.
+    case open
 }
 
 /// A pane kept for a chat that is starting: what was asked, the pane found, and the session it showed then.
@@ -1013,6 +1122,12 @@ private nonisolated struct Reservation {
     var target: PaneTarget
     var slot: Int?
     var session: String?
+}
+
+/// A chat that moves to another account: the pane that showed it (`nil`: none did), and the name its new session asks for.
+private nonisolated struct Move {
+    var slot: Int?
+    var baseName: String
 }
 
 /// Keeps a pane for a chat that is starting, by the base name of its tmux session. The grid controller; tests use fakes.

@@ -113,6 +113,9 @@ final class ControlRoomController {
     /// What said each chat reached its plan limit, beside its account's usage.
     @ObservationIgnored private var limitMarks: [String: LimitMark] = [:]
     @ObservationIgnored private var limitChecks: Task<Void, Never>?
+    /// The new tmux session of each chat that moved to another account, by the chat's ID, until it says something there
+    /// (`listed`). Kept while the window is closed; no title is.
+    @ObservationIgnored private var movedChats: [String: String] = [:]
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
@@ -248,11 +251,7 @@ final class ControlRoomController {
     func writableChat(_ sessionID: String) -> WritableChat? {
         let sessions = claudeSessions() + codexSessions()
         guard let session = sessions.first(where: { $0.id == sessionID }) else { return nil }
-        if let pid = session.pid {
-            guard let started = liveness.startTime(of: pid), ClaudeSessionStore.isOwnProcess(startedAt: started, of: session) else {
-                return nil
-            }
-        }
+        if session.pid != nil, ownProcess(of: session) == nil { return nil }
         var isInTmux = false
         if tmux.isAvailable, let name = tmux.sessionName(for: session) {
             let shown = ControlRoomTmuxChat.bySession(sessions, titles: [:]) { [tmux] in tmux.sessionName(for: $0) }
@@ -1053,10 +1052,10 @@ final class ControlRoomController {
 
     /// Both stores' sessions, blank ones included (live, but not listed); a change refreshes once.
     private func currentSessions() -> [ClaudeSession] {
-        guard !isObservingSessions else { return claudeSessions() + codexSessions() }
+        guard !isObservingSessions else { return listed(claudeSessions() + codexSessions()) }
         isObservingSessions = true
         let showing = showing
-        return withObservationTracking {
+        let sessions = withObservationTracking {
             claudeSessions() + codexSessions()
         } onChange: { [weak self] in
             // Called as a store changes its sessions, on the main actor where stores live; before the change is stored.
@@ -1065,6 +1064,23 @@ final class ControlRoomController {
                 self.isObservingSessions = false
                 self.scheduleRefresh()
             }
+        }
+        return listed(sessions)
+    }
+
+    /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, and blank ones have no row; one
+    /// that moved to another account is the chat it was, so it is not blank in the session it moved to.
+    private func listed(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
+        guard !movedChats.isEmpty else { return sessions }
+        return sessions.map { session in
+            guard let moved = movedChats[session.id], tmux.sessionName(for: session) == moved else { return session }
+            guard session.isBlank else {
+                movedChats[session.id] = nil
+                return session
+            }
+            var session = session
+            session.isBlank = false
+            return session
         }
     }
 
@@ -1091,6 +1107,10 @@ final class ControlRoomController {
         }
         tmuxRetryAt = nil
         hasReadTmux = true
+        if !movedChats.isEmpty {
+            // The list may be the first with a moved chat's new session.
+            scheduleRefresh()
+        }
         rebuildRows()
         onTmuxRead?()
         return true
@@ -1109,6 +1129,7 @@ final class ControlRoomController {
     func endTmuxSession(_ name: String) async -> Bool {
         let showing = showing
         guard await tmux.endSession(name: name) else { return false }
+        movedChats = movedChats.filter { $0.value != name }
         guard isOpen, self.showing == showing else { return true }
         let tookList = await readTmux(showing: showing)
         // After a listing that failed too: tmux's own list dropped the session it ended.
@@ -1139,6 +1160,39 @@ final class ControlRoomController {
         guard isOpen else { return false }
         guard await readTmux(showing: showing) else { return false }
         return !tmux.isListed(name)
+    }
+
+    // MARK: Moving a chat to another account (dialogs spec §5)
+
+    /// The process of a Claude Code chat that runs in the tmux session `name`, read from the store and tmux's last listing
+    /// at each call, whether the window is open or not; `nil` when it runs elsewhere, and when its process is not known, is
+    /// gone or was another's.
+    func process(ofChat sessionID: String, inTmuxSession name: String) -> ChatProcess? {
+        guard let session = claudeSessions().first(where: { $0.id == sessionID }), tmux.sessionName(for: session) == name else { return nil }
+        return ownProcess(of: session)
+    }
+
+    /// Whether `process` still runs. Another that has its PID by now started at another time.
+    func isRunning(_ process: ChatProcess) -> Bool {
+        liveness.startTime(of: process.pid) == process.startedAt
+    }
+
+    /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.
+    func isRunning(chat sessionID: String) -> Bool {
+        guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }
+        return session.pid == nil || ownProcess(of: session) != nil
+    }
+
+    private func ownProcess(of session: ClaudeSession) -> ChatProcess? {
+        guard let pid = session.pid, let started = liveness.startTime(of: pid),
+              ClaudeSessionStore.isOwnProcess(startedAt: started, of: session) else { return nil }
+        return ChatProcess(pid: pid, startedAt: started)
+    }
+
+    /// The chat goes on in `tmuxSession`: it stays listed there under its title, though it has not said anything yet.
+    func chatMoved(_ sessionID: String, to tmuxSession: String) async {
+        movedChats[sessionID] = tmuxSession
+        _ = await readTmuxNow()
     }
 
     /// Builds the feed from the chats active in the days shown; "Needs you" and a range with no message in it (which

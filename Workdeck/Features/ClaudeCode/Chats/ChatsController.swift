@@ -85,6 +85,8 @@ final class ChatsController {
     /// What is opening now (keys as in `lastOpen`): a click meanwhile is the same request, however long starting
     /// Workdeck's tmux takes.
     @ObservationIgnored private var opening: Set<String> = []
+    /// Chats Control Room moves to another account now: nothing here opens them (`setMoving`).
+    @ObservationIgnored private var moving: Set<String> = []
     /// Project directory names found by `knowsProject`'s own scans, by the instances scanned.
     @ObservationIgnored private var scannedProjects: (instances: Set<String>, projects: Set<String>) = ([], [])
 
@@ -129,7 +131,7 @@ final class ChatsController {
 
     func reload() async {
         isLoading = true
-        chats = await index.scan(instances.instances, links: linkStore.links)
+        chats = await scan()
         isLoading = false
         migrateLinks()
     }
@@ -409,7 +411,53 @@ final class ChatsController {
         await reload()
     }
 
+    // MARK: Control Room's move to another account (dialogs spec §5)
+
+    /// The chat `id` as the account `account` has it, its own or linked there; scanned now, and the window's list is left
+    /// as it is.
+    func chat(_ id: String, on account: String) async -> ChatSummary? {
+        await scan().first { $0.id == id && $0.isOn(account) }
+    }
+
+    /// Checks the chat's folder and transcript and links it into `target` unless `target` owns it, as `workdeck resume`
+    /// does; a link that is there already is left alone.
+    func prepare(_ chat: ChatSummary, toContinueOn target: ClaudeInstance) -> ChatLaunchError? {
+        guard let owner = owner(of: chat) else { return .chatMissing }
+        switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
+        case .success: return nil
+        case let .failure(error): return error
+        }
+    }
+
+    /// Between the end of its old terminal and the start of its new one a chat that moves reads as not open: the window
+    /// must not continue it then, beside the move.
+    func setMoving(_ isMoving: Bool, chat id: String) {
+        if isMoving {
+            moving.insert(id)
+        } else {
+            moving.remove(id)
+        }
+    }
+
+    /// Sets the Default Account of the project of the chat `id`, which `account` has: for one in a worktree the
+    /// repository's, where new chats open, once a chat ran there.
+    func setDefaultAccount(_ name: String, forProjectOfChat id: String, on account: String) async {
+        let chats = await scan()
+        guard let chat = chats.first(where: { $0.id == id && $0.isOn(account) }) else { return }
+        let repository = chat.cwd.map { URL(filePath: GitCheckout.repositoryPath(of: $0)) }
+        let known = repository.flatMap { ChatDefaultAccounts.projectDirectoryName(of: $0, in: chats) }
+        setDefaultAccount(name, forProject: known ?? chat.projectDirectoryName)
+    }
+
+    private func scan() async -> [ChatSummary] {
+        await index.scan(instances.instances, links: linkStore.links)
+    }
+
     private func perform(_ chat: ChatSummary, in target: ClaudeInstance, destination: Destination) async {
+        guard !moving.contains(chat.id) else {
+            actionError = ChatsText.isMoving
+            return
+        }
         actionError = nil
         guard let owner = owner(of: chat), let cwd = chat.cwd else { return }
         lastOpen = (chat.id, now())
@@ -482,4 +530,11 @@ final class ChatsController {
         WorkdeckLog.chats.notice("Opened \(subject, privacy: .public) in Workdeck's tmux in \(target.name, privacy: .public)")
         return true
     }
+}
+
+extension ChatsController: ChatMoving {}
+
+private extension ChatSummary {
+    /// Whether the account has the chat, its own or linked there.
+    func isOn(_ account: String) -> Bool { owner == account || linkedInto.contains(account) }
 }

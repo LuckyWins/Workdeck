@@ -157,6 +157,28 @@ nonisolated enum ControlRoomText {
         "\(branch) exists: the chat works on it, from its own last commit."
     }
 
+    /// Why a chat cannot be continued on another account (dialogs spec §5), before anything changed: the first half of
+    /// `limitSwitchError`.
+    static let limitNoProcess = "Workdeck cannot tell which process runs this chat."
+    static let limitPaneBusy = "This chat is being closed or moved already."
+    static let limitNoTranscript = "This chat's transcript was not found."
+    static let limitNotInTmux = "This chat no longer runs in Workdeck's tmux."
+
+    /// Why Continue did not move the chat from `account` to `target`, and what is true now. With a command to copy it ends
+    /// in a colon: the command comes under it.
+    static func limitSwitchError(_ error: SwitchError, from account: String, to target: String) -> String {
+        switch error {
+        case let .notLinked(reason):
+            "\(reason) The chat was not moved to \(target)."
+        case .notEnded:
+            "Workdeck could not end this chat's terminal, so it stays on \(account)."
+        case .stillRunning:
+            "This chat's terminal is closed, but the chat still runs, so it was not started on \(target). Its history is safe. Once it has ended, continue it with:"
+        case .notStarted:
+            "This chat has ended on \(account), but could not be started on \(target). Its history is safe. Continue it with:"
+        }
+    }
+
     /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
     /// off, and the `@` picker's notes.
     static let composerChat = "Message this chat…"

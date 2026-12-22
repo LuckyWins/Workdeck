@@ -492,6 +492,100 @@ struct ChatsControllerTests {
         #expect(defaults.dictionary(forKey: ChatsController.defaultAccountsKey)?.isEmpty ?? true)
     }
 
+    // MARK: Control Room's move to another account (dialogs spec §5)
+
+    /// The chat as the account that runs it has it: its own, or linked there, whatever the window lists.
+    @Test func aChatToMoveIsFoundWhereItRuns() async throws {
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        try makeChat(modified: fixedNow.addingTimeInterval(-90 * 86_400))
+        let work = try #require(controller.instances.instances.last)
+        let chat = try #require(await controller.chat("c1", on: "main"))
+        #expect(chat.owner == "main" && chat.cwd == project.path)
+        #expect(await controller.chat("c1", on: "work") == nil)
+        #expect(await controller.chat("c2", on: "main") == nil)
+        #expect(controller.prepare(chat, toContinueOn: work) == nil)
+        let linked = try #require(await controller.chat("c1", on: "work"))
+        #expect(linked.owner == "main" && linked.linkedInto == ["work"])
+        #expect(controller.chats.isEmpty, "the window's list is its own")
+    }
+
+    @Test func anAlreadyLinkedChatIsNotLinkedAgain() async throws {
+        try makeChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        let (main, work) = try (#require(controller.instances.instances.first), #require(controller.instances.instances.last))
+        let chat = try #require(await controller.chat("c1", on: "main"))
+        #expect(controller.prepare(chat, toContinueOn: work) == nil)
+        let transcripts = [main, work].map { $0.projectsDirectory.appending(path: "-project/c1.jsonl") }
+        let files = transcripts.map(ChatLinker.fileIdentity)
+        #expect(files[0] != nil && files[0] == files[1])
+        let links = ChatLinkStore(defaults: defaults).links
+        #expect(links == ["work/c1"])
+
+        // Continued there and back: the same file, the same link.
+        let again = try #require(await controller.chat("c1", on: "work"))
+        #expect(controller.prepare(again, toContinueOn: work) == nil)
+        #expect(controller.prepare(again, toContinueOn: main) == nil)
+        #expect(transcripts.map(ChatLinker.fileIdentity) == files)
+        #expect(ChatLinkStore(defaults: defaults).links == links)
+        #expect(await controller.chat("c1", on: "main")?.owner == "main")
+    }
+
+    @Test func aChatThatCannotGoOnThereSaysWhy() async throws {
+        try makeChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        let work = try #require(controller.instances.instances.last)
+        let chat = try #require(await controller.chat("c1", on: "main"))
+        // work has its own transcript with this ID.
+        try makeChat(title: "Another", configFolder: ".claude-work")
+        #expect(controller.prepare(chat, toContinueOn: work) == .conflict(target: "work"))
+        try FileManager.default.removeItem(at: home.appending(path: ".claude-work/projects/-project/c1.jsonl"))
+        try FileManager.default.removeItem(at: project)
+        #expect(controller.prepare(chat, toContinueOn: work) == .chatFolderMissing)
+        #expect(ChatLinkStore(defaults: defaults).links.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: home.appending(path: ".claude-work/projects/-project/c1.jsonl").path))
+    }
+
+    /// Between its old terminal's end and its new one's start the chat reads as not open: a click in the window would be
+    /// a second writer.
+    @Test func theWindowLeavesAChatThatMovesAlone() async throws {
+        try makeChat("c1")
+        try makeChat("c2", modified: fixedNow.addingTimeInterval(-60))
+        let launcher = FakeTerminalLauncher()
+        let controller = try await makeController(launcher: launcher)
+        let work = try #require(controller.instances.instances.last)
+        let (c1, c2) = (controller.chats[0], controller.chats[1])
+        controller.setMoving(true, chat: "c1")
+        await controller.continueChat(c1, in: work)
+        #expect(controller.actionError == "Control Room is moving this chat to another account.")
+        // Asked before the move began, answered during it.
+        await controller.confirm(ChatsController.PendingContinue(chat: c1, target: work, hostName: "Terminal"))
+        await controller.attachOrContinue(ChatsController.PendingContinue(chat: c1, target: work, hostName: "Terminal", inTmux: true))
+        #expect(launcher.commands.isEmpty && ChatLinkStore(defaults: defaults).links.isEmpty)
+        await controller.continueChat(c2, in: work)
+        #expect(launcher.commands.count == 1 && controller.actionError == nil)
+        controller.setMoving(false, chat: "c1")
+        await controller.continueChat(c1, in: work)
+        #expect(launcher.commands.count == 2)
+    }
+
+    /// A new chat opens in the repository, so its Default Account is what counts, not the worktree's.
+    @Test func aMovedChatSetsItsProjectsDefault() async throws {
+        try makeChat("c1")
+        try makeChat("w1", in: "project/.claude/worktrees/fix")
+        try makeChat("w2", in: "other/.claude/worktrees/fix")
+        let controller = try await makeController(launcher: FakeTerminalLauncher())
+        await controller.setDefaultAccount("work", forProjectOfChat: "c1", on: "main")
+        #expect(controller.defaultAccounts == ["-project": "work"])
+        await controller.setDefaultAccount("main", forProjectOfChat: "w1", on: "main")
+        #expect(controller.defaultAccounts == ["-project": "main"])
+        // No chat ran in the repository itself: nothing is kept by its name, so the chat's own folder has it.
+        await controller.setDefaultAccount("work", forProjectOfChat: "w2", on: "main")
+        let own = try #require(controller.chats.first { $0.id == "w2" }).projectDirectoryName
+        #expect(controller.defaultAccounts == ["-project": "main", own: "work"])
+        await controller.setDefaultAccount("work", forProjectOfChat: "gone", on: "main")
+        #expect(controller.defaultAccounts.count == 2)
+    }
+
     @Test func aDefaultForAMissingInstanceIsIgnored() async throws {
         try makeChat()
         defaults.set(["-project": "gone"], forKey: ChatsController.defaultAccountsKey)
