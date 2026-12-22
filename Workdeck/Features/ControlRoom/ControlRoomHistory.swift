@@ -116,10 +116,11 @@ nonisolated enum ControlRoomHistory {
         }
     }
 
-    /// The project as the feed names it: the folder's name, else the agent's.
+    /// The project as Control Room names it: the folder's name, the repository's for one of its worktrees, else the
+    /// agent's.
     static func project(cwd: String?, agent: AgentKind) -> String {
         guard let cwd, !cwd.isEmpty else { return agent.name }
-        return URL(filePath: cwd).lastPathComponent
+        return URL(filePath: GitCheckout.repositoryPath(of: cwd)).lastPathComponent
     }
 
     /// A chat as the feed knows it, from the session the store keeps.

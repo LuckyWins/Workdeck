@@ -39,6 +39,11 @@ struct AgentCommandTests {
         #expect(command == "cd '/Users/test/Wordle bot' && '/opt/homebrew/bin/codex' -- 'Check the migration'")
     }
 
+    @Test func codexStartsWithoutAPromptToo() {
+        let binary = URL(filePath: "/opt/homebrew/bin/codex")
+        #expect(ShellCommand.codex(binary, in: folder) == "cd '/Users/test/Wordle bot' && '/opt/homebrew/bin/codex'")
+    }
+
     @Test func promptStartingWithDashIsNotAFlag() {
         let claude = ShellCommand.claude(.main(home: home), in: folder, prompt: "-x hi")
         #expect(claude.hasSuffix(" claude -- '-x hi'"))

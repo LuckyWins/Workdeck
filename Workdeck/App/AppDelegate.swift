@@ -116,6 +116,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     )
 
+    /// Git worktrees for new chats (dialogs spec §4).
+    private lazy var gitCheckouts = SystemGitCheckouts()
+
+    /// Starts the chats asked for in Control Room, always in Workdeck's tmux. Codex is offered while it is installed,
+    /// whether or not Workdeck shows its limits and chats.
+    private(set) lazy var chatStarter = ChatStarter(
+        tmux: workdeckTmux,
+        git: gitCheckouts,
+        panes: controlRoomGrid,
+        accounts: { [unowned self] in instances.enabledInstances },
+        codexBinary: { CodexBinaryLocator.standard().locate() }
+    )
+
     /// Control Room: every live chat and what its agent did and said (control room spec). One for the app's life; it
     /// reads only while its window is open.
     private(set) lazy var controlRoom: ControlRoomController = {

@@ -7,36 +7,33 @@ nonisolated enum ShellCommand {
     }
 
     /// Starts `claude` for the instance in `directory`, resuming `sessionID` or starting a chat with the ID `newID`
-    /// when given; `nil` for an unsafe ID or both.
+    /// when given; `nil` for an unsafe ID or both. `prompt` is its first message, as below.
     /// It sets `CLAUDE_CONFIG_DIR` itself, so it does not depend on the alias. `trueColorInTmux` is for a chat in
     /// Workdeck's tmux: `CLAUDE_CODE_TMUX_TRUECOLOR=1`, since Claude Code otherwise clamps to 256 colors under tmux.
     static func claude(_ instance: ClaudeInstance, in directory: URL, resuming sessionID: String? = nil,
-                       sessionID newID: String? = nil, trueColorInTmux: Bool = false) -> String? {
+                       sessionID newID: String? = nil, prompt: String? = nil, trueColorInTmux: Bool = false) -> String? {
         if sessionID != nil, newID != nil { return nil }
-        var parts = ["cd", quoted(directory.path), "&&"]
-        if !instance.isMain {
-            parts.append("CLAUDE_CONFIG_DIR=" + quoted(instance.directory.path))
-        }
-        if trueColorInTmux {
-            parts.append("CLAUDE_CODE_TMUX_TRUECOLOR=1")
-        }
-        parts.append("claude")
+        var options: [String] = []
         if let sessionID {
             guard HookPayloadFilter.isSafeIdentifier(sessionID) else { return nil }
-            parts += ["--resume", sessionID]
+            options += ["--resume", sessionID]
         }
         if let newID {
             guard HookPayloadFilter.isSafeIdentifier(newID) else { return nil }
-            parts += ["--session-id", newID]
+            options += ["--session-id", newID]
         }
-        return parts.joined(separator: " ")
+        return claude(instance, in: directory, options: options + self.prompt(prompt), trueColorInTmux: trueColorInTmux)
     }
 
     /// Starts `claude` for the instance in `directory` with `prompt` as its first message (quick notes spec §5).
-    /// The prompt goes through `quoted(_:)` only, after `--` so a prompt that starts with `-` is not read as a flag.
     /// `trueColorInTmux` is as above, for a hand-off that runs in Workdeck's tmux.
     static func claude(_ instance: ClaudeInstance, in directory: URL, prompt: String,
                        trueColorInTmux: Bool = false) -> String {
+        claude(instance, in: directory, options: self.prompt(prompt), trueColorInTmux: trueColorInTmux)
+    }
+
+    private static func claude(_ instance: ClaudeInstance, in directory: URL, options: [String],
+                               trueColorInTmux: Bool) -> String {
         var parts = ["cd", quoted(directory.path), "&&"]
         if !instance.isMain {
             parts.append("CLAUDE_CONFIG_DIR=" + quoted(instance.directory.path))
@@ -44,13 +41,19 @@ nonisolated enum ShellCommand {
         if trueColorInTmux {
             parts.append("CLAUDE_CODE_TMUX_TRUECOLOR=1")
         }
-        parts += ["claude", "--", quoted(prompt)]
-        return parts.joined(separator: " ")
+        return (parts + ["claude"] + options).joined(separator: " ")
     }
 
-    /// Starts `codex` (the binary at `binary`) in `directory` with `prompt` as its first message; quoted like Claude's.
-    static func codex(_ binary: URL, in directory: URL, prompt: String) -> String {
-        ["cd", quoted(directory.path), "&&", quoted(binary.path), "--", quoted(prompt)].joined(separator: " ")
+    /// Starts `codex` (the binary at `binary`) in `directory`, with `prompt` as its first message when given; quoted like
+    /// Claude's.
+    static func codex(_ binary: URL, in directory: URL, prompt: String? = nil) -> String {
+        (["cd", quoted(directory.path), "&&", quoted(binary.path)] + self.prompt(prompt)).joined(separator: " ")
+    }
+
+    /// The first message as an argument: through `quoted(_:)` only, after `--` so one that starts with `-` is not read as
+    /// a flag.
+    private static func prompt(_ prompt: String?) -> [String] {
+        prompt.map { ["--", quoted($0)] } ?? []
     }
 
     /// A Terminal `.command` script: it deletes itself, then runs `command` as `loginShellArguments(running:)` does.

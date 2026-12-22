@@ -1193,6 +1193,34 @@ struct ControlRoomControllerTests {
         #expect(tmux.refreshes >= 1)
     }
 
+    /// A chat in a worktree under its repository's `.claude/worktrees` is the repository's: in the list, live and ended,
+    /// in the feed, and in a pane's header, which all show the chat's project.
+    @Test func aWorktreesChatIsUnderItsRepository() async {
+        var inWorktree = session("w", last: 30, status: .working)
+        inWorktree.cwd = "/p/Workdeck/.claude/worktrees/review-screen/Sources"
+        lists.claude = [session("a", last: 10), session("b", project: "Beta", last: 20), inWorktree]
+        tmux.names = ["w": "s1"]
+        let ended = turn("gone", at: -600).map { event in
+            var event = event
+            event.cwd = "/p/Workdeck/.claude/worktrees/fix-login"
+            return event
+        }
+        write(ended, to: claudeArchive)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.live.map(\.id) == ["w", "a", "b"])
+        #expect(controller.live.map(\.chat.project) == ["Workdeck", "Workdeck", "Beta"])
+        #expect(controller.tmuxChats["s1"]?.chat.project == "Workdeck")
+        #expect(controller.ended.map(\.chat.project) == ["Workdeck"])
+        let projects = Set(controller.items.compactMap { item -> String? in
+            guard case let .words(chat, _) = item else { return nil }
+            return chat.project
+        })
+        #expect(projects == ["Workdeck"])
+    }
+
     // MARK: Chats by tmux session
 
     @Test func tmuxChatsAreKeyedBySessionName() async {

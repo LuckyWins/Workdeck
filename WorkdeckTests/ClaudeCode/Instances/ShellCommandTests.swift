@@ -48,6 +48,19 @@ struct ShellCommandTests {
         #expect(ShellCommand.claude(.main(home: home), in: home, prompt: "hi") == "cd '/Users/test' && claude -- 'hi'")
     }
 
+    /// A new chat of a known ID, or a resumed one, with its first message: after `--` and quoted, whatever it holds.
+    @Test func aNewIDAndAResumeTakeAPrompt() {
+        let prompt = "-x it's $HOME\nnext"
+        #expect(ShellCommand.claude(.extra(named: "work", home: home), in: home, sessionID: "def", prompt: prompt, trueColorInTmux: true)
+            == "cd '/Users/test' && CLAUDE_CONFIG_DIR='/Users/test/.claude-work' CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --session-id def -- "
+            + ShellCommand.quoted(prompt))
+        #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc", prompt: "Continue.")
+            == "cd '/Users/test' && claude --resume abc -- 'Continue.'")
+        #expect(ShellCommand.claude(.main(home: home), in: home, sessionID: "def", prompt: nil) == "cd '/Users/test' && claude --session-id def")
+        #expect(ShellCommand.claude(.main(home: home), in: home, sessionID: "x; rm -rf ~", prompt: "hi") == nil)
+        #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "x; rm -rf ~", prompt: "hi") == nil)
+    }
+
     @Test func resumingAndANewIDTogetherIsRefused() {
         #expect(ShellCommand.claude(.main(home: home), in: home, resuming: "abc", sessionID: "def") == nil)
     }

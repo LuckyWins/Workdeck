@@ -752,6 +752,144 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    // MARK: Panes kept for a new chat (dialogs spec §4)
+
+    /// The New chat card opened from a pane: its chat goes there, whatever the pane shows, and the pane keeps its pin or
+    /// stays automatic. The chat it showed runs on.
+    @Test(arguments: [true, false]) func aNewChatGoesIntoThePaneKeptForIt(isPinned: Bool) async {
+        let saved = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "c"], pinned: isPinned ? [0, 2] : [0])
+        let (controller, room) = await make(chats: ["a": .idle, "c": .working], grid: saved)
+        if !isPinned { #expect(controller.grid.session(in: 1) == "c") }
+        let slot = isPinned ? 2 : 1
+        controller.reserve(.slot(slot), for: "n")
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.session(in: slot) == "n")
+        #expect(controller.isPinned(slot) == isPinned)
+        #expect(controller.focusRequest == slot)
+        #expect(forwarded.count == 1)
+        #expect(fixture.tmux.endRequests.isEmpty)
+        #expect(room.tmuxChats["c"] != nil)
+        room.isOpen = false
+    }
+
+    /// tmux gives a session `<name>-2` when the name is taken; the pane was kept for the name. Another chat's name that
+    /// only starts alike is not it, nor is a chat opened, not started.
+    @Test func aKeptPaneIsForItsSessionOnly() async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))
+        controller.reserve(.slot(2), for: "chat")
+        #expect(controller.show(session: "chat-x", isNew: true))
+        #expect(controller.grid.session(in: 1) == "chat-x")
+        #expect(controller.show(session: "chatty-2", isNew: true))
+        #expect(controller.grid.session(in: 3) == "chatty-2")
+        #expect(controller.grid.session(in: 2) == nil)
+        #expect(controller.show(session: "chat-2", isNew: true))
+        #expect(controller.grid.session(in: 2) == "chat-2")
+        // Used once.
+        #expect(!controller.show(session: "chat-3", isNew: true))
+        room.isOpen = false
+    }
+
+    /// Meanwhile neither the fill, nor Open, nor another new chat takes it; let go, it is a pane like any other.
+    @Test func aKeptPaneIsLeftAloneUntilItIsLetGo() async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        controller.reserve(.slot(1), for: "n")
+        fixture.lists.claude.append(session("w", status: .waiting))
+        fixture.tmux.names["w"] = "w"
+        await room.settle()
+        #expect(room.tmuxChats["w"] != nil)
+        #expect(controller.grid.session(in: 1) == nil)
+        #expect(!controller.show(session: "w", isNew: false))
+        #expect(!controller.show(session: "other", isNew: true))
+        #expect(controller.grid.session(in: 1) == nil)
+        controller.release("n")
+        #expect(controller.grid.session(in: 1) == "w")
+        // The chat that comes after all is a new chat like any other.
+        #expect(!controller.show(session: "n", isNew: true))
+        controller.release("n")
+        room.isOpen = false
+    }
+
+    /// The card opened from no pane: a free one, as any new chat takes. It is the pane told before, whatever comes to
+    /// wait meanwhile.
+    @Test func aNewChatWithoutAPaneOfItsOwnTakesAFreeOne() async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        #expect(controller.pane(for: .free) == 1)
+        controller.reserve(.free, for: "n")
+        fixture.lists.claude.append(session("w", status: .waiting))
+        fixture.tmux.names["w"] = "w"
+        await room.settle()
+        #expect(controller.grid.session(in: 1) == nil)
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.session(in: 1) == "n" && !controller.isPinned(1))
+        room.isOpen = false
+    }
+
+    /// With none free, unlike other new chats, the pane Open would take, which it does not pin.
+    @Test func aNewChatWithoutAFreePaneTakesTheOneOpenWould() async {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
+        #expect(controller.grid.session(in: 1) == "b")
+        #expect(!controller.show(session: "x", isNew: true))
+        #expect(controller.pane(for: .free) == 1)
+        controller.reserve(.free, for: "n")
+        fixture.lists.claude.append(session("w", status: .waiting))
+        fixture.tmux.names["w"] = "w"
+        await room.settle()
+        #expect(controller.grid.session(in: 1) == "b", "the pane told before was given away")
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.session(in: 1) == "n" && !controller.isPinned(1))
+        #expect(fixture.tmux.endRequests.isEmpty)
+        room.isOpen = false
+    }
+
+    /// The card said which chat gives way: another that turns idler while the chat starts is not taken instead. A pane the
+    /// person put another chat into meanwhile is not taken from them.
+    @Test func thePaneToldBeforeIsTheOneTaken() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .working],
+                                            grid: ControlRoomGrid(layout: .oneAndTwo, slots: ["a"], pinned: [0]))
+        let told = controller.pane(for: .free)
+        #expect(told.flatMap { controller.grid.session(in: $0) } == "b")
+        controller.reserve(.free, for: "n")
+        controller.reserve(.free, for: "m")
+        fixture.lists.claude = fixture.lists.claude.map { session($0.id, status: $0.id == "b" ? .working : .idle) }
+        await room.settle()
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.slot(of: "n") == told)
+
+        // The other start was told the last pane left; the chat put there since stays.
+        let other = try #require(controller.grid.slot(of: "c"))
+        controller.place("z", in: other)
+        #expect(!controller.show(session: "m", isNew: true))
+        #expect(controller.grid.slot(of: "z") == other && controller.grid.slot(of: "n") == told)
+        room.isOpen = false
+    }
+
+    @Test func withoutAPaneANewChatOpensInTerminal() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: saved)
+        #expect(controller.pane(for: .free) == nil)
+        controller.reserve(.free, for: "n")
+        #expect(!controller.show(session: "n", isNew: true))
+        #expect(controller.grid.onScreen == ["a", "b"])
+        // A pane the layout no longer shows is none.
+        controller.reserve(.slot(4), for: "m")
+        #expect(!controller.show(session: "m", isNew: true))
+        #expect(controller.grid.session(in: 4) == nil)
+        room.isOpen = false
+    }
+
+    /// The pane still shows the session's name, ended: the chat started again under it attaches there.
+    @Test func aNewChatUnderThePanesOldNameAttachesAgain() async {
+        let saved = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: saved)
+        controller.clientEnded("b")
+        controller.reserve(.slot(0), for: "b")
+        #expect(controller.show(session: "b", isNew: true))
+        #expect(controller.grid.session(in: 0) == "b" && controller.grid.session(in: 1) == "a")
+        #expect(controller.attaches["b"] == 1 && !controller.endedClients.contains("b"))
+        #expect(controller.focusRequest == 0)
+        room.isOpen = false
+    }
+
     /// A pinned pane whose chat ends keeps showing it, ended, while the window stays open; the next opening finds its
     /// session gone and makes the pane automatic, so it fills.
     @Test func aPinnedPaneWhoseChatEndedIsAutomaticAtTheNextOpening() async {

@@ -87,6 +87,8 @@ final class ControlRoomGridController {
             if !oldValue.isSubset(of: closing) { requestFill() }
         }
     }
+    /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
+    @ObservationIgnored private var reservations: [String: Reservation] = [:]
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -770,34 +772,97 @@ final class ControlRoomGridController {
 
     /// A chat opened from elsewhere in the app while the window is open: focused when on screen; a pane whose client
     /// ended, detached or ended (a chat continued under the session name the pane still shows), attaches again first
-    /// (R25), so the chat that runs there now shows. Otherwise Open (the notch, Return) takes `ControlRoomGridFill.paneForOpen` and pins it,
-    /// and a new chat takes `paneForNew` and leaves its pin as it was (an automatic pane stays automatic); the pane is
-    /// focused. `true` only when the chat shows in a pane, and then `bringForward` runs; `false` while the window is
-    /// closed or when no pane can take it, so the caller opens it as with the window closed (a Terminal window).
+    /// (R25), so the chat that runs there now shows. Otherwise Open (the notch, Return) takes
+    /// `ControlRoomGridFill.paneForOpen` and pins it, and a new chat takes the pane kept for it (`reserve`), else
+    /// `paneForNew`, and leaves its pin as it was (an automatic pane stays automatic); the pane is focused. `true` only
+    /// when the chat shows in a pane, and then `bringForward` runs; `false` while the window is closed or when no pane
+    /// can take it, so the caller opens it as with the window closed (a Terminal window).
     func show(session: String, isNew: Bool) -> Bool {
         guard controlRoom.isOpen else { return false }
         return step {
             defer { requestFill() }
-            if let slot = grid.slot(of: session) {
-                if endedClients.contains(session) {
-                    attachAgain(session)
-                } else {
-                    focus(slot)
-                }
+            let kept = isNew ? takeReservation(for: session) : nil
+            let shown = grid.slot(of: session)
+            let slot: Int? = if let own = kept.flatMap({ ownPane($0.target) }) {
+                own
+            } else if let shown {
+                shown
+            } else if let kept {
+                pane(keptAs: kept)
             } else if isNew {
-                guard let slot = ControlRoomGridFill.paneForNew(in: grid, ended: endedOnScreen) else { return false }
-                place(session, in: slot, pins: false)
-                focus(slot)
+                paneForNew
             } else {
-                guard let slot = ControlRoomGridFill.paneForOpen(
-                    in: grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, protected: protectedSlots
-                ) else { return false }
-                place(session, in: slot)
+                paneForOpen
+            }
+            guard let slot else { return false }
+            if slot != shown {
+                place(session, in: slot, pins: !isNew)
+            }
+            if endedClients.contains(session) {
+                attachAgain(session)
+            } else {
                 focus(slot)
             }
             bringForward()
             return true
         }
+    }
+
+    // MARK: A pane for a new chat (dialogs spec §4)
+
+    /// The pane a chat started for `target` would go to now: its own while the layout shows it, else a free one as any
+    /// new chat takes, else the one Open would take, whose chat keeps running. `nil`: the chat opens in Terminal.
+    func pane(for target: PaneTarget) -> Int? {
+        ownPane(target) ?? paneForNew ?? paneForOpen
+    }
+
+    /// Keeps the pane `target` means for the chat about to start in the tmux session `baseName`, or `<baseName>-N` when
+    /// tmux finds that name taken: until the session shows there (`show`) or `release`, the fill, Open and other new
+    /// chats leave it.
+    func reserve(_ target: PaneTarget, for baseName: String) {
+        let slot = pane(for: target)
+        reservations[baseName] = Reservation(target: target, slot: slot, session: slot.flatMap { grid.session(in: $0) })
+    }
+
+    /// The start is over, whether its chat came or not. A pane still kept is one like any other again.
+    func release(_ baseName: String) {
+        guard reservations.removeValue(forKey: baseName) != nil else { return }
+        requestFill()
+    }
+
+    /// What was kept for `session`, once.
+    private func takeReservation(for session: String) -> Reservation? {
+        let isNumbered = { (base: String) in
+            let number = session.dropFirst(base.count + 1)
+            return session.hasPrefix(base + "-") && !number.isEmpty && number.allSatisfy { $0.isASCII && $0.isNumber }
+        }
+        guard let base = reservations[session] != nil ? session : reservations.keys.first(where: isNumbered) else { return nil }
+        return reservations.removeValue(forKey: base)
+    }
+
+    /// The pane found when the start began, while it is as it was then and the keyboard is not in it; else found anew.
+    private func pane(keptAs kept: Reservation) -> Int? {
+        if let slot = kept.slot, grid.visibleSlots.contains(slot), grid.session(in: slot) == kept.session, keyboardSlot != slot {
+            return slot
+        }
+        return pane(for: kept.target)
+    }
+
+    private func ownPane(_ target: PaneTarget) -> Int? {
+        guard case let .slot(slot) = target, grid.visibleSlots.contains(slot) else { return nil }
+        return slot
+    }
+
+    private var paneForNew: Int? {
+        ControlRoomGridFill.paneForNew(in: grid, ended: endedOnScreen, reserved: reservedSlots)
+    }
+
+    private var paneForOpen: Int? {
+        ControlRoomGridFill.paneForOpen(in: grid, chats: controlRoom.tmuxChats, ended: endedOnScreen, protected: protectedSlots)
+    }
+
+    private var reservedSlots: Set<Int> {
+        Set(reservations.values.compactMap(\.slot))
     }
 
     // MARK: Private
@@ -810,10 +875,10 @@ final class ControlRoomGridController {
     /// The panes in use, which never give way to the fill and which Open never takes (part 2b spec §4, §6): the
     /// keyboard's, the one the picker or a card gives the keyboard back to, the one a focus request gives it to
     /// (`finishPicker` asks for the pane back before its terminal takes the keyboard), the picker's own, the one the close
-    /// card asks about, and those being closed.
+    /// card asks about, those being closed, and those kept for a chat that is starting.
     private var protectedSlots: Set<Int> {
         Set([keyboardSlot, keyboardBeforePicker, keyboardBeforeCard, focusRequest, pickerSlot, closeConfirmation?.slot].compactMap { $0 })
-            .union(closing)
+            .union(closing).union(reservedSlots)
     }
 
     private func setPinned(_ isPinned: Bool, _ slot: Int) {
@@ -893,6 +958,30 @@ final class ControlRoomGridController {
     private func save() {
         store.save(grid)
     }
+}
+
+extension ControlRoomGridController: PaneReserving {}
+
+/// Which pane a new chat goes to.
+nonisolated enum PaneTarget: Equatable, Sendable {
+    /// The pane it was asked for in; it keeps its pin.
+    case slot(Int)
+    /// A free one, else the one Open would take.
+    case free
+}
+
+/// A pane kept for a chat that is starting: what was asked, the pane found, and the session it showed then.
+private nonisolated struct Reservation {
+    var target: PaneTarget
+    var slot: Int?
+    var session: String?
+}
+
+/// Keeps a pane for a chat that is starting, by the base name of its tmux session. The grid controller; tests use fakes.
+@MainActor
+protocol PaneReserving: AnyObject {
+    func reserve(_ target: PaneTarget, for baseName: String)
+    func release(_ baseName: String)
 }
 
 /// A pane's × waiting on the close card's answer: the pane, the session it showed when asked, and why it asks. "End

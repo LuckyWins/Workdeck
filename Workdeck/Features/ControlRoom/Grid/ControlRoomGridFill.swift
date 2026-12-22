@@ -56,9 +56,11 @@ nonisolated enum ControlRoomGridFill {
     }
 
     /// The pane a new chat in Workdeck's tmux takes: an automatic one that is empty, else ended; with none, a shown
-    /// pinned one that is empty or ended (`freePinned`). Never one that shows a chat.
-    static func paneForNew(in grid: ControlRoomGrid, ended: Set<String>) -> Int? {
-        firstFree(grid.automaticSlots, of: grid, ended: ended) ?? freePinned(in: grid, ended: ended, protected: [])
+    /// pinned one that is empty or ended (`freePinned`). Never one that shows a chat, nor one of `reserved`, kept for a
+    /// chat that is starting.
+    static func paneForNew(in grid: ControlRoomGrid, ended: Set<String>, reserved: Set<Int> = []) -> Int? {
+        firstFree(grid.automaticSlots.filter { !reserved.contains($0) }, of: grid, ended: ended)
+            ?? freePinned(in: grid, ended: ended, protected: reserved)
     }
 
     /// The first of `slots` that is empty, else the first whose chat ended.

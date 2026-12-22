@@ -72,6 +72,17 @@ nonisolated enum GitCheckout {
     /// Longer ones too: cut to a name's length, they look like one.
     private static func isCommitID(_ word: Substring) -> Bool { word.count >= 40 && word.allSatisfy(\.isHexDigit) }
 
+    /// The repository a path belongs to, which is `path` itself unless it is in one of the worktrees under a repository's
+    /// `.claude/worktrees`, Workdeck's or Claude Code's own: Control Room shows a chat there under its repository.
+    static func repositoryPath(of path: String) -> String {
+        let marker = "/" + worktreesFolder.joined(separator: "/") + "/"
+        // The first one: a worktree made from inside another is the same repository's.
+        guard let found = path.range(of: marker), found.lowerBound > path.startIndex, found.upperBound < path.endIndex else {
+            return path
+        }
+        return String(path[..<found.lowerBound])
+    }
+
     /// The worktree's folder: the branch with `/` as `-`.
     static func folderName(for branch: String) -> String { branch.replacing("/", with: "-") }
 
@@ -122,12 +133,21 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     var callTimeout: Duration
     /// A large repository's checkout, git-lfs downloads and the `post-checkout` hook take their time.
     var addTimeout: Duration
+    private let developerTools: DeveloperTools
 
     init(environment: [String: String] = Self.environment(from: ProcessInfo.processInfo.environment),
-         callTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(120)) {
+         callTimeout: Duration = .seconds(10), addTimeout: Duration = .seconds(120),
+         hasDeveloperTools: @escaping @Sendable () -> Bool = Self.askXcodeSelect) {
         self.environment = environment
         self.callTimeout = callTimeout
         self.addTimeout = addTimeout
+        developerTools = DeveloperTools(ask: hasDeveloperTools)
+    }
+
+    /// Whether a developer folder is set, which `/usr/bin/git` runs its git from.
+    static func askXcodeSelect() -> Bool {
+        let call = GitCall.run(["/usr/bin/xcode-select", "-p"], environment: [:], timeout: .seconds(10))
+        return call.error == nil && !call.line.isEmpty
     }
 
     /// git's environment: what of the app's a login shell needs, as Workdeck's tmux server gets. No `GIT_*` variable of
@@ -185,7 +205,8 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     // MARK: - Facts
 
     private func run(_ arguments: [String], in folder: String, timeout: Duration? = nil) -> GitCall {
-        GitCall.run([Self.git, "-C", folder] + arguments, environment: environment, timeout: timeout ?? callTimeout)
+        guard developerTools.areThere() else { return GitCall(error: GitError(message: "git is not installed on this Mac.")) }
+        return GitCall.run([Self.git, "-C", folder] + arguments, environment: environment, timeout: timeout ?? callTimeout)
     }
 
     private static func branch(ofRef ref: String) -> String? {
@@ -426,6 +447,24 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
             return true
         } catch {
             return false
+        }
+    }
+}
+
+/// Whether this Mac has the tools `/usr/bin/git` needs. Without them that git is Apple's stub, and running it raises the
+/// system's window that offers to install them: picking a project must not. Asked before the first call; once they are
+/// there it is not asked again, and while they are not it is, as they can be installed meanwhile.
+private nonisolated final class DeveloperTools: @unchecked Sendable {
+    private let ask: @Sendable () -> Bool
+    private let lock = NSLock()
+    private var found = false
+
+    init(ask: @escaping @Sendable () -> Bool) { self.ask = ask }
+
+    func areThere() -> Bool {
+        lock.withLock {
+            if !found { found = ask() }
+            return found
         }
     }
 }

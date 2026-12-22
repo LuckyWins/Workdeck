@@ -85,8 +85,13 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         listed.contains(name) ? 1 + (listedMorePanes[name] ?? 0) : 0
     }
 
+    /// Control Room's grid, as the app wires it to the real one.
+    var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
+    /// The sessions `run` opened in a Terminal window, as no grid showed them.
+    private(set) var openedInTerminal: [String] = []
+
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session
-    /// has it.
+    /// has it. The started session is offered to Control Room, else opened in Terminal.
     func run(_ command: String, baseName: String, in directory: URL) async -> String? {
         runs.append(Run(command: command, baseName: baseName, directory: directory))
         await runGate?()
@@ -94,6 +99,9 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
               let name = WorkdeckTmux.newSessionName(forChat: baseName, taken: Set(names.values).union(started))
         else { return nil }
         started.append(name)
+        if showsInControlRoom?(name, true) != true {
+            openedInTerminal.append(name)
+        }
         return name
     }
 }

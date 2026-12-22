@@ -62,6 +62,31 @@ struct GitCheckoutTests {
         #expect(!repository.exists(".git/refs/heads/review"))
     }
 
+    /// Without developer tools `/usr/bin/git` is Apple's stub, which raises the window that offers to install them: it is
+    /// never run then. Asked before the first call only, and again while there are none: they can be installed meanwhile.
+    @Test func withoutDeveloperToolsGitIsNeverRun() async throws {
+        let repository = try TestRepository()
+        defer { repository.remove() }
+        let isInstalled = LockedValue(false)
+        let asked = LockedValue(0)
+        let checkouts = repository.checkouts(hasDeveloperTools: {
+            asked.value += 1
+            return isInstalled.value
+        })
+        #expect(await checkouts.state(of: repository.root) == nil)
+        #expect(await checkouts.branchExists("main", in: repository.root) == nil)
+        #expect(await checkouts.freeBranch(for: "review", in: repository.root) == nil)
+        let refused = await checkouts.addWorktree(branch: "review", in: repository.root)
+        #expect(refused.failure?.message == "git is not installed on this Mac.")
+        #expect(!repository.exists(".claude"))
+
+        isInstalled.value = true
+        asked.value = 0
+        #expect(await checkouts.state(of: repository.root)?.branch == "main")
+        #expect(await checkouts.branchExists("main", in: repository.root) == true)
+        #expect(asked.value == 1)
+    }
+
     // MARK: - Making a worktree
 
     @Test func aNewBranchGetsAWorktree() async throws {
@@ -566,6 +591,24 @@ struct GitCheckoutTests {
         #expect(GitCheckout.folderName(for: branch) == folder)
     }
 
+    /// The outermost worktree counts: one made from inside another belongs to the same repository.
+    @Test(arguments: [
+        ("/p/Workdeck/.claude/worktrees/review", "/p/Workdeck"),
+        ("/p/Workdeck/.claude/worktrees/review/Sources/App", "/p/Workdeck"),
+        ("/p/Workdeck/.claude/worktrees/a/.claude/worktrees/b", "/p/Workdeck"),
+        ("/p/Workdeck", "/p/Workdeck"),
+        ("/p/Workdeck/.claude", "/p/Workdeck/.claude"),
+        ("/p/Workdeck/.claude/worktrees", "/p/Workdeck/.claude/worktrees"),
+        ("/p/Workdeck/.claude/worktrees/", "/p/Workdeck/.claude/worktrees/"),
+        ("/p/Workdeck/.claude/worktrees-old/a", "/p/Workdeck/.claude/worktrees-old/a"),
+        ("/p/my.claude/worktrees/a", "/p/my.claude/worktrees/a"),
+        ("/.claude/worktrees/a", "/.claude/worktrees/a"),
+        ("", ""),
+    ])
+    func aWorktreesRepository(path: String, repository: String) {
+        #expect(GitCheckout.repositoryPath(of: path) == repository)
+    }
+
     @Test func suggestedNamesAvoidExistingBranches() async throws {
         let repository = try TestRepository()
         defer { repository.remove() }
@@ -654,6 +697,10 @@ private struct TestRepository {
     }
 
     func remove() { try? FileManager.default.removeItem(at: sandbox) }
+
+    func checkouts(hasDeveloperTools: @escaping @Sendable () -> Bool) -> SystemGitCheckouts {
+        SystemGitCheckouts(environment: environment, callTimeout: .seconds(30), hasDeveloperTools: hasDeveloperTools)
+    }
 
     var exclude: URL { root.appending(path: ".git/info/exclude") }
 
