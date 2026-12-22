@@ -583,6 +583,30 @@ struct ControlRoomDialogCardTests {
         }
     }
 
+    /// A card that goes right after it took the keyboard back from a terminal, before that terminal's word that it left:
+    /// the pane still gets the keyboard back.
+    @Test func aCardThatGoesRightAfterItTookTheKeyboardBackGivesItBack() async throws {
+        let card = FieldsCard.Model()
+        try await showWindow(card) { window, _, grid, review in
+            Views.click(review, in: window)
+            await Views.expectSoon { grid.keyboardSlot == 0 }
+            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            await Views.expectSoon { Self.focus(in: window) == "Search" }
+            window.makeFirstResponder(review)
+            // The main queue holds the terminal's word that it has the keyboard, then the card's taking it back; the
+            // word that it left comes after this.
+            var cardHadKeyboard: Bool?
+            DispatchQueue.main.async {
+                cardHadKeyboard = Self.cardHasKeyboard(in: window)
+                grid.dialogs.close()
+            }
+            await Views.expectSoon("the pane did not get the keyboard back") {
+                cardHadKeyboard != nil && grid.keyboardSlot == 0 && window.firstResponder === review
+            }
+            #expect(cardHadKeyboard == true, "the card closed before it took the keyboard back")
+        }
+    }
+
     /// Another pane that asked for the keyboard while the card showed, for its own sake or for a chat opened from
     /// elsewhere, does not get it before the card closes, and then gets it instead of the pane that had it.
     @Test func aPaneThatAskedMeanwhileGetsTheKeyboard() async throws {

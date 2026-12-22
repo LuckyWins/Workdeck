@@ -261,10 +261,12 @@ struct ControlRoomSessionPane: View {
 
     /// The terminal took or left the keyboard: the grid's blue follows it while its client runs. Only the terminal the
     /// slot shows now counts (`reportCounts`). A report that it left may come after a newer focus request (the picker's
-    /// field took the keyboard, then gave it back): it ends none.
+    /// field took the keyboard, then gave it back): it ends none. One that it took the keyboard under a card does not
+    /// count: the card takes it back, and one kept would be stale when the card goes before the terminal says it left.
     private func firstResponderChanged(_ hasKeyboard: Bool, session: String, attempt: Int) {
         let currentAttempt = grid.attaches[self.session, default: 0]
         guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: currentAttempt) else { return }
+        if hasKeyboard, grid.showsCard { return }
         if hasKeyboard, !grid.endedClients.contains(session) {
             grid.keyboardSlot = slot
         } else if !hasKeyboard, grid.keyboardSlot == slot {
