@@ -89,6 +89,8 @@ final class ControlRoomGridController {
     }
     /// Panes kept for chats that are starting, by the name their tmux session will have (`reserve`); protected meanwhile.
     @ObservationIgnored private var reservations: [String: Reservation] = [:]
+    /// What the New chat card reads and starts with; set by the app.
+    @ObservationIgnored var newChatSources: (() -> NewChatSources)?
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -814,6 +816,27 @@ final class ControlRoomGridController {
     /// new chat takes, else the one Open would take, whose chat keeps running. `nil`: the chat opens in Terminal.
     func pane(for target: PaneTarget) -> Int? {
         ownPane(target) ?? paneForNew ?? paneForOpen
+    }
+
+    /// `pane(for:)` as the card's footer says it, with the running chat it shows now.
+    func newChatPane(for target: PaneTarget) -> NewChatPane? {
+        guard let slot = pane(for: target) else { return nil }
+        guard let session = grid.session(in: slot), !isEnded(session) else { return NewChatPane(number: slot + 1, replaces: nil) }
+        let replaced = controlRoom.tmuxChats[session].map {
+            ControlRoomText.chat(project: $0.chat.project, title: ControlRoomText.chatName($0.title))
+        }
+        return NewChatPane(number: slot + 1, replaces: replaced ?? ControlRoomText.pickerNewChat)
+    }
+
+    /// The New chat card's model (dialogs spec §4): from a repository's header (`project`, its name), from a pane, or from
+    /// neither (⌘N). The project picked at first is that one, else the one of the chat in the pane with the keyboard,
+    /// else the newest.
+    func newChat(project: String? = nil, target: PaneTarget = .free) -> NewChatModel? {
+        guard let sources = newChatSources?() else { return nil }
+        let keyboard = focusRequest ?? keyboardSlot ?? keyboardBeforePicker ?? keyboardBeforeCard
+        let chat = keyboard.flatMap { grid.session(in: $0) }.flatMap { controlRoom.tmuxChats[$0]?.chat.sessionID }
+        let folder = project.flatMap(controlRoom.projectFolder(named:)) ?? chat.flatMap(controlRoom.projectFolder(ofChat:))
+        return NewChatModel(sources: sources, project: folder, target: target)
     }
 
     /// Keeps the pane `target` means for the chat about to start in the tmux session `baseName`, or `<baseName>-N` when

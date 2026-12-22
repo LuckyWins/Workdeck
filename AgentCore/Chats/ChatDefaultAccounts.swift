@@ -15,4 +15,13 @@ nonisolated enum ChatDefaultAccounts {
                          instances: [ClaudeInstance]) -> ClaudeInstance? {
         accounts[directoryName].flatMap { name in instances.first { $0.name == name } }
     }
+
+    /// The project directory name of the newest chat that ran in `folder`: the one the folder's Default Account is kept
+    /// by. `nil` when no chat ran there. Both sides are compared with symbolic links resolved, so a folder reached
+    /// through a link finds its chats.
+    static func projectDirectoryName(of folder: URL, in chats: [ChatSummary]) -> String? {
+        let path = folder.resolvingSymlinksInPath().path
+        return chats.filter { $0.cwd.map { URL(filePath: $0).resolvingSymlinksInPath().path } == path }
+            .max { $0.modifiedAt < $1.modifiedAt }?.projectDirectoryName
+    }
 }

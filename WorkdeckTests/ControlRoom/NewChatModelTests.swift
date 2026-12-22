@@ -1,0 +1,661 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// What the New chat card's model reads, made up: folders of its own, no git, no agent, no tmux.
+@MainActor
+final class NewChatFixture {
+    let root = makeTemporaryDirectory()
+    let git = FakeGitCheckouts()
+    let starter = FakeChatStarter()
+    var live: [FolderCandidate] = []
+    var chats: [FolderCandidate] = []
+    /// Holds the read of the chats on disk until the test lets it go on.
+    var chatsGate: (() async -> Void)?
+    var defaultAccounts: [String: String] = [:]
+    var accounts = [AccountUsage(name: "main", windows: []), AccountUsage(name: "work", windows: [])]
+    var isCodexInstalled = true
+    var isTmuxAvailable = true
+    var pane: NewChatPane? = NewChatPane(number: 3, replaces: nil)
+    private(set) var panesAsked: [PaneTarget] = []
+
+    /// An existing folder an agent ran in `minutesAgo`.
+    @discardableResult
+    func folder(_ name: String, minutesAgo: TimeInterval) throws -> FolderCandidate {
+        let url = root.appending(path: name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return FolderCandidate(path: url.path, lastUsed: fixedNow.addingTimeInterval(-minutesAgo * 60))
+    }
+
+    /// `folder` is in the checkout of `root` (itself by default), on `branch`.
+    func checkOut(_ folder: FolderCandidate, root: FolderCandidate? = nil, branch: String? = "main") {
+        git.states[folder.path] = GitState(root: URL(filePath: (root ?? folder).path), branch: branch)
+    }
+
+    var sources: NewChatSources {
+        NewChatSources(
+            liveFolders: { [unowned self] in live },
+            chatFolders: { [unowned self] in
+                await chatsGate?()
+                return chats
+            },
+            defaultAccount: { [unowned self] in defaultAccounts[$0.path] },
+            accounts: { [unowned self] in accounts },
+            now: { fixedNow },
+            isCodexInstalled: { [unowned self] in isCodexInstalled },
+            version: { $0 == .codex ? nil : "2.1.354" },
+            isTmuxAvailable: { [unowned self] in isTmuxAvailable },
+            liveChatCount: { [unowned self] in live.count },
+            pane: { [unowned self] in
+                panesAsked.append($0)
+                return pane
+            },
+            git: git,
+            starter: starter
+        )
+    }
+
+    func model(project: String? = nil, target: PaneTarget = .free) async -> NewChatModel {
+        let model = NewChatModel(sources: sources, project: project, target: target)
+        await model.settle()
+        return model
+    }
+}
+
+private func usage(_ name: String, _ fiveHour: Double? = nil, _ weekly: Double? = nil,
+                   resetsIn: TimeInterval = 3600, weeklyIn: TimeInterval = 86_400) -> AccountUsage {
+    AccountUsage(name: name, windows: [
+        fiveHour.map { UsageWindow(kind: .fiveHour, usedPercent: $0, resetsAt: fixedNow.addingTimeInterval(resetsIn)) },
+        weekly.map { UsageWindow(kind: .sevenDay, usedPercent: $0, resetsAt: fixedNow.addingTimeInterval(weeklyIn)) },
+    ].compactMap(\.self))
+}
+
+/// The account cards of the New chat and the limit card (dialogs spec §4, §5).
+struct AccountChoiceTests {
+    @Test func mostLeftIsTheLowestFullerWindow() {
+        let choices = AccountChoice.all(accounts: [usage("main", 10, 62), usage("work", 40, 30), usage("home", 79.6, 5)], now: fixedNow)
+        #expect(choices.map(\.name) == ["main", "work", "home"])
+        #expect(choices.map(\.usedPercent) == [62, 40, 79.6])
+        #expect(choices.map(\.resetsAt) == [86_400, 3600, 3600].map { fixedNow.addingTimeInterval($0) })
+        #expect(choices.map(\.isMostLeft) == [false, true, false])
+        #expect(AccountChoice.firstPick(in: choices) == "work")
+    }
+
+    @Test func levelsStartAtEightyAndAHundred() {
+        let choices = AccountChoice.all(accounts: [usage("a", 79.9), usage("b", 80), usage("c", 99.9), usage("d", 100), usage("e", 104)], now: fixedNow)
+        #expect(choices.map(\.level) == [.normal, .high, .high, .full, .full])
+    }
+
+    /// The 5-hour window at 100 % reset: the weekly one is what counts.
+    @Test func aResetWindowCountsNothing() {
+        let choices = AccountChoice.all(accounts: [usage("main", 100, 20, resetsIn: -1), usage("work", 100, resetsIn: 0)], now: fixedNow)
+        #expect(choices[0].usedPercent == 20 && choices[0].level == .normal && choices[0].isMostLeft)
+        #expect(choices[1].usedPercent == nil && choices[1].resetsAt == nil)
+    }
+
+    @Test func noDataHasNoBar() {
+        let choices = AccountChoice.all(accounts: [usage("main"), usage("work", 100)], now: fixedNow)
+        #expect(choices[0].usedPercent == nil && choices[0].resetsAt == nil && choices[0].level == .normal)
+        // Nothing is left on a full account, so none has the most; the unknown one is the better guess.
+        #expect(choices.allSatisfy { !$0.isMostLeft })
+        #expect(AccountChoice.firstPick(in: choices) == "main")
+        #expect(AccountChoice.firstPick(in: AccountChoice.all(accounts: [usage("a", 100), usage("b")], now: fixedNow)) == "b")
+        #expect(AccountChoice.firstPick(in: AccountChoice.all(accounts: [usage("a", 100), usage("b", 100)], now: fixedNow)) == "a")
+        #expect(AccountChoice.firstPick(in: []) == nil)
+    }
+
+    /// One account has nothing to be compared with; of two alike the first is marked.
+    @Test func oneAccountIsMarkedOfSeveral() {
+        #expect(AccountChoice.all(accounts: [usage("main", 10)], now: fixedNow).map(\.isMostLeft) == [false])
+        #expect(AccountChoice.all(accounts: [usage("a", 10), usage("b", 10)], now: fixedNow).map(\.isMostLeft) == [true, false])
+    }
+}
+
+/// The New chat card's model (dialogs spec §4): the picks, their order and texts, and one start.
+@MainActor
+final class NewChatModelTests {
+    private let fixture = NewChatFixture()
+
+    deinit { try? FileManager.default.removeItem(at: fixture.root) }
+
+    // MARK: Projects
+
+    @Test func theProjectItWasOpenedFromIsPicked() async throws {
+        let older = try fixture.folder("landing", minutesAgo: 60)
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1), older]
+        let model = await fixture.model(project: older.path)
+        #expect(model.project?.path == older.path)
+        #expect(model.projects.map(\.name) == ["Workdeck", "landing"])
+
+        // One no agent is known to have run in is listed too, first.
+        let other = try fixture.folder("other", minutesAgo: 0)
+        let another = await fixture.model(project: other.path)
+        #expect(another.project?.path == other.path)
+        #expect(another.projects.map(\.name) == ["other", "Workdeck", "landing"])
+    }
+
+    /// The live chats' folders at once, the others once the chats on disk are read; without a project of its own the
+    /// newest is picked, and it stays picked when the rest comes.
+    @Test func projectsAreTheFoldersAgentsRanInNewestFirst() async throws {
+        let gate = TestGate()
+        fixture.live = [try fixture.folder("live", minutesAgo: 5)]
+        fixture.chats = [try fixture.folder("old", minutesAgo: 900), try fixture.folder("newest", minutesAgo: 1),
+                         FolderCandidate(path: fixture.root.appending(path: "gone").path, lastUsed: fixedNow),
+                         try fixture.folder("live", minutesAgo: 30)]
+        fixture.chatsGate = { await gate.wait() }
+        let model = NewChatModel(sources: fixture.sources, project: nil, target: .free)
+        while model.projects.isEmpty { await Task.yield() }
+        #expect(model.projects.map(\.name) == ["live"] && model.isReadingProjects)
+        #expect(model.project?.name == "live")
+        gate.open()
+        await model.settle()
+        #expect(model.projects.map(\.name) == ["newest", "live", "old"])
+        #expect(model.project?.name == "live" && !model.isReadingProjects)
+    }
+
+    /// A chat in a worktree is its repository's: one row, with the repository's folder.
+    @Test func aWorktreesProjectIsItsRepository() async throws {
+        let repository = try fixture.folder("Workdeck", minutesAgo: 60)
+        let worktree = try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 1)
+        fixture.live = [worktree, try fixture.folder("landing", minutesAgo: 5)]
+        fixture.chats = [repository]
+        let model = await fixture.model(project: worktree.path)
+        #expect(model.projects.map(\.path) == [repository.path, fixture.live[1].path])
+        #expect(model.project?.path == repository.path)
+    }
+
+    @Test func searchNarrowsByNameAndPath() async throws {
+        fixture.live = [try fixture.folder("web/landing", minutesAgo: 1), try fixture.folder("web/API-server", minutesAgo: 2),
+                        try fixture.folder("Workdeck", minutesAgo: 3)]
+        let model = await fixture.model()
+        #expect(model.shownProjects.count == 3)
+        model.query = "api"
+        #expect(model.shownProjects.map(\.name) == ["API-server"])
+        model.query = " web/ "
+        #expect(model.shownProjects.map(\.name) == ["landing", "API-server"])
+        model.query = "web land"
+        #expect(model.shownProjects.map(\.name) == ["landing"])
+        model.query = "nothing"
+        #expect(model.shownProjects.isEmpty)
+        // The search picks nothing by itself.
+        #expect(model.project?.name == "landing")
+    }
+
+    /// "Choose a folder…": listed first and picked, a worktree as itself, since it was asked for by name.
+    @Test func aChosenFolderIsListedAndPicked() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        let chosen = try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 0)
+        fixture.checkOut(chosen, branch: "review")
+        let model = await fixture.model()
+        model.query = "nothing"
+        model.pick(folder: URL(filePath: chosen.path))
+        await model.settle()
+        #expect(model.project?.path == chosen.path)
+        #expect(model.shownProjects.map(\.name) == ["review", "Workdeck"])
+        #expect(model.currentBranch == "review")
+        model.pick(folder: URL(filePath: chosen.path))
+        #expect(model.projects.count == 2)
+    }
+
+    // MARK: Accounts and agents
+
+    @Test func theDefaultAccountElseMostLeftIsPicked() async throws {
+        let first = try fixture.folder("Workdeck", minutesAgo: 1)
+        let second = try fixture.folder("landing", minutesAgo: 2)
+        fixture.live = [first, second]
+        fixture.accounts = [usage("main", 10), usage("work", 90)]
+        fixture.defaultAccounts = [first.path: "work", second.path: "gone"]
+        let model = await fixture.model()
+        #expect(model.account == "work")
+        // The other project's Default Account is off or removed.
+        model.pick(try #require(model.projects.last))
+        #expect(model.account == nil && !model.canStart)
+        await model.settle()
+        #expect(model.account == "main" && model.canStart)
+
+        // A pick stays, whatever the project, until its account is turned off.
+        model.account = "main"
+        model.pick(try #require(model.projects.first))
+        #expect(model.account == "main")
+        await model.settle()
+        #expect(model.account == "main")
+        fixture.accounts = [usage("work", 90)]
+        #expect(model.account == "work")
+    }
+
+    @Test func codexHasNoAccountRow() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.live = [folder]
+        let model = await fixture.model()
+        #expect(model.accounts.map(\.name) == ["main", "work"] && model.accountNote == nil)
+        model.agent = .codex
+        #expect(model.accounts.isEmpty && model.account == nil)
+        #expect(model.accountNote == "Codex uses its own sign-in")
+        #expect(model.canStart)
+        #expect(await model.start())
+        #expect(fixture.starter.requests == [
+            NewChatRequest(folder: URL(filePath: folder.path), agent: .codex, account: nil, message: "", worktreeBranch: nil, target: .free),
+        ])
+    }
+
+    @Test func codexThatIsNotInstalledIsNotStarted() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        fixture.isCodexInstalled = false
+        let model = await fixture.model()
+        #expect(!model.isCodexInstalled && model.versions == [.claudeCode: "2.1.354"])
+        model.agent = .codex
+        #expect(!model.canStart)
+        #expect(await !model.start())
+        #expect(fixture.starter.requests.isEmpty)
+    }
+
+    // MARK: The branch
+
+    @Test func theBranchFollowsTheMessageUntilEdited() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        fixture.git.branches = ["main", "fix-the-login"]
+        let model = await fixture.model(project: folder.path)
+        #expect(model.hasBranchRow && model.currentBranch == "main" && model.branch == .current)
+        #expect(model.branchName == "new-chat")
+        model.message = "Review the feed"
+        #expect(model.branchName == "review-the-feed")
+        // The branch exists: the suggestion gets a number.
+        model.message = "Fix the login"
+        await model.settle()
+        #expect(model.branchName == "fix-the-login-2")
+        model.branch = .worktree
+        #expect(model.branchNote == "Starts from main's last commit; uncommitted changes stay here.")
+
+        // Typed, it stays as typed, and one that exists is used.
+        model.branchName = "fix-the-login"
+        await model.settle()
+        #expect(model.branchNote == "fix-the-login exists: the chat works on it, from its own last commit.")
+        model.message = "Something else"
+        await model.settle()
+        #expect(model.branchName == "fix-the-login")
+        model.branchName = " "
+        #expect(!model.canStart)
+        model.branch = .current
+        #expect(model.canStart && model.branchNote == nil)
+    }
+
+    @Test func aWorktreeChatAsksForItsBranch() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder, branch: nil)
+        let model = await fixture.model(project: folder.path, target: .slot(1))
+        model.branch = .worktree
+        model.message = "Review the feed"
+        #expect(model.currentBranch == nil)
+        #expect(model.branchNote == "Starts from the last commit; uncommitted changes stay here.")
+        // Another chat took the name since the card looked.
+        await model.settle()
+        fixture.git.branches = ["main", "review-the-feed"]
+        #expect(await model.start())
+        #expect(fixture.starter.requests == [
+            NewChatRequest(folder: URL(filePath: folder.path), agent: .claudeCode, account: "main", message: "Review the feed",
+                           worktreeBranch: "review-the-feed-2", target: .slot(1)),
+        ])
+    }
+
+    /// Typed: spaces around it are a slip.
+    @Test func aTypedBranchIsUsedAsTyped() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        let model = await fixture.model(project: folder.path)
+        model.branch = .worktree
+        model.branchName = " feature/x "
+        #expect(await model.start())
+        #expect(fixture.starter.requests.map(\.worktreeBranch) == ["feature/x"])
+    }
+
+    @Test func branchesThatCannotBeReadStartNothing() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        let model = await fixture.model(project: folder.path)
+        model.branch = .worktree
+        fixture.git.branches = nil
+        #expect(await !model.start())
+        #expect(model.error == "Git could not read this repository's branches.")
+        #expect(fixture.starter.requests.isEmpty && !model.isStarting && model.canStart)
+    }
+
+    @Test func anotherLiveChatInTheCheckoutPicksTheWorktree() async throws {
+        let repository = try fixture.folder("Workdeck", minutesAgo: 1)
+        let sources = try fixture.folder("Workdeck/Sources", minutesAgo: 1)
+        let nested = try fixture.folder("Workdeck/Vendor/lib", minutesAgo: 1)
+        let worktree = try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 1)
+        let beside = try fixture.folder("Workdeck-old", minutesAgo: 1)
+        for folder in [repository, nested, worktree, beside] { fixture.checkOut(folder) }
+        fixture.checkOut(sources, root: repository)
+
+        // Other checkouts, one inside it, a worktree and one whose path only starts alike.
+        fixture.live = [nested, worktree, beside]
+        #expect(await fixture.model(project: repository.path).branch == .current)
+        fixture.live = [nested, sources]
+        #expect(await fixture.model(project: repository.path).branch == .worktree)
+        fixture.live = [repository]
+        let model = await fixture.model(project: sources.path)
+        #expect(model.branch == .worktree)
+        // The person's pick stays, for this project.
+        model.branch = .current
+        #expect(model.branch == .current)
+        model.pick(folder: URL(filePath: repository.path))
+        #expect(!model.canStart, "the checkout is not known yet")
+        await model.settle()
+        #expect(model.branch == .worktree)
+    }
+
+    /// Outside git, or without developer tools: no Branch row, and the chat works in the folder.
+    @Test func aFolderOutsideGitHasNoBranchRow() async throws {
+        let folder = try fixture.folder("notes", minutesAgo: 1)
+        fixture.live = [folder]
+        let model = await fixture.model()
+        #expect(!model.hasBranchRow && model.currentBranch == nil && model.branchNote == nil)
+        model.branch = .worktree
+        #expect(await model.start())
+        #expect(fixture.starter.requests.map(\.worktreeBranch) == [nil])
+    }
+
+    // MARK: The footer and what can start
+
+    @Test func withoutTmuxItCannotStart() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        fixture.isTmuxAvailable = false
+        let model = await fixture.model()
+        #expect(!model.canStart)
+        #expect(model.footer == "Needs tmux: brew install tmux")
+        #expect(await !model.start())
+        #expect(fixture.starter.requests.isEmpty)
+    }
+
+    @Test func withoutAProjectItCannotStart() async {
+        let model = await fixture.model()
+        #expect(model.projects.isEmpty && model.project == nil && !model.canStart)
+        #expect(await !model.start())
+    }
+
+    @Test func footers() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        let model = await fixture.model(target: .slot(2))
+        #expect(model.footer == "Opens in pane 3.")
+        #expect(fixture.panesAsked.allSatisfy { $0 == .slot(2) })
+        fixture.pane = NewChatPane(number: 3, replaces: "landing › Hero variants")
+        #expect(model.footer == "Opens in pane 3 (replaces landing › Hero variants, which keeps running).")
+        fixture.pane = nil
+        #expect(model.footer == "Opens in Terminal.")
+    }
+
+    /// The pane is kept for the chat from then on, so asking again would name another.
+    @Test func theFooterStaysWhileTheChatStarts() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        let model = await fixture.model()
+        var footer = ""
+        fixture.starter.gate = { [fixture] in
+            fixture.pane = nil
+            footer = model.footer
+        }
+        fixture.starter.results = [.failure(.notStarted(worktree: nil))]
+        #expect(await !model.start())
+        #expect(footer == "Opens in pane 3.")
+        #expect(model.footer == "Opens in Terminal.")
+    }
+
+    // MARK: The start
+
+    @Test func twoStartsAreOne() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        let model = await fixture.model()
+        let gate = TestGate()
+        fixture.starter.gate = { await gate.wait() }
+        let first = Task { await model.start() }
+        let second = Task { await model.start() }
+        while fixture.starter.requests.isEmpty { await Task.yield() }
+        #expect(model.isStarting && !model.canStart)
+        gate.open()
+        #expect(await first.value)
+        #expect(await second.value)
+        // The card is on its way out: a third press is the same chat too.
+        #expect(await model.start())
+        #expect(fixture.starter.requests.count == 1)
+        #expect(!model.isStarting && !model.canStart)
+    }
+
+    /// The window closed and dropped the card, whose task was cancelled with it: the start goes on.
+    @Test func aStartOutlivesItsCard() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
+        let gate = TestGate()
+        var ends: [Bool] = []
+        fixture.starter.gate = {
+            await gate.wait()
+            ends.append(Task.isCancelled)
+        }
+        var model: NewChatModel? = await fixture.model()
+        weak let dropped = model
+        let card = Task { [model] in await model?.start() }
+        while fixture.starter.requests.isEmpty { await Task.yield() }
+        model = nil
+        card.cancel()
+        gate.open()
+        #expect(await card.value == true)
+        #expect(ends == [false])
+        for _ in 0..<1000 where dropped != nil { await Task.yield() }
+        #expect(dropped == nil)
+    }
+
+    @Test func aFailedStartLosesNothing() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        let model = await fixture.model(project: folder.path)
+        model.message = "Review the feed"
+        model.branch = .worktree
+        fixture.starter.results = [.failure(.noWorktree(GitError(message: "fatal: disk full")))]
+        #expect(await !model.start())
+        #expect(model.error == "fatal: disk full")
+        #expect(model.message == "Review the feed" && model.branch == .worktree && model.branchName == "review-the-feed")
+        #expect(!model.isStarting && model.canStart)
+        // The next try says nothing of the last one.
+        fixture.starter.gate = { #expect(model.error == nil) }
+        #expect(await model.start())
+        #expect(fixture.starter.requests.count == 2)
+    }
+
+    /// The error is about what was picked then.
+    @Test func anotherPickClearsTheError() async throws {
+        fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1), try fixture.folder("landing", minutesAgo: 2)]
+        let model = await fixture.model()
+        fixture.starter.results = [.failure(.folderMissing), .failure(.accountMissing("main"))]
+        #expect(await !model.start())
+        #expect(model.error == "This project's folder no longer exists.")
+        model.message = "Hi"
+        #expect(model.error != nil)
+        model.pick(try #require(model.projects.last))
+        #expect(model.error == nil)
+        await model.settle()
+        #expect(await !model.start())
+        model.account = "work"
+        #expect(model.error == nil)
+    }
+
+    /// The worktree is there already: trying again starts the chat in it instead of failing on its branch, or making
+    /// another one.
+    @Test func tryingAgainUsesTheWorktreeThatWasMade() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        let model = await fixture.model(project: folder.path)
+        model.message = "Review"
+        model.branch = .worktree
+        let made = URL(filePath: try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 0).path)
+        let sentence = "The chat could not be started. Its worktree is ready in \(made.path)."
+        fixture.starter.results = [.failure(.notStarted(worktree: made)), .failure(.notStarted(worktree: nil))]
+        #expect(await !model.start())
+        fixture.git.branches = ["main", "review"]
+        #expect(model.error == sentence)
+        model.message = "Review it"
+        await model.settle()
+        #expect(model.branchName == "review")
+        #expect(await !model.start())
+        #expect(model.error == sentence)
+        #expect(await model.start())
+        #expect(fixture.starter.requests.map(\.worktreeBranch) == ["review", nil, nil])
+        #expect(fixture.starter.requests.map(\.folder.path) == [folder.path, made.path, made.path])
+        #expect(fixture.starter.requests.last?.message == "Review it")
+    }
+
+    /// Another branch, or a worktree removed meanwhile, is a new one.
+    @Test func aKeptWorktreeIsForItsBranchWhileItIsThere() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        fixture.checkOut(folder)
+        let model = await fixture.model(project: folder.path)
+        model.branch = .worktree
+        model.branchName = "review"
+        let made = URL(filePath: try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 0).path)
+        fixture.starter.results = [.failure(.notStarted(worktree: made)), .failure(.notStarted(worktree: nil))]
+        #expect(await !model.start())
+        model.branchName = "other"
+        #expect(await !model.start())
+        #expect(model.error == "The chat could not be started.")
+        model.branchName = "review"
+        try FileManager.default.removeItem(at: made)
+        #expect(await model.start())
+        #expect(fixture.starter.requests.map(\.worktreeBranch) == ["review", "other", "review"])
+    }
+
+    @Test func descriptionsLeaveTextOut() async throws {
+        let folder = try fixture.folder("secret-folder", minutesAgo: 1)
+        fixture.checkOut(folder, branch: "secret-current")
+        let model = await fixture.model(project: folder.path)
+        model.message = "secret message"
+        model.branchName = "secret-branch"
+        for value in [model, NewChatPane(number: 1, replaces: "secret › title")] as [Any] {
+            var dumped = ""
+            dump(value, to: &dumped)
+            for text in ["\(value)", String(reflecting: value), dumped] { #expect(!text.contains("secret"), "\(text)") }
+        }
+    }
+
+    // MARK: With Control Room
+
+    private func session(_ id: String, _ folder: String, _ status: SessionStatus = .idle, minutesAgo: TimeInterval = 0) -> ClaudeSession {
+        let time = fixedNow.addingTimeInterval(-minutesAgo * 60)
+        return ClaudeSession(id: id, cwd: folder, status: status, since: time, lastEventAt: time)
+    }
+
+    /// The grid makes the card's model: the project of a repository's header is its newest live chat's folder, else the
+    /// one of the chat in the pane with the keyboard; the pane is told as the card says it.
+    @Test func theGridKnowsTheProjectAndThePane() async throws {
+        let room = ControlRoomFixture()
+        room.lists.claude = [
+            session("a", "/p/old/Workdeck", minutesAgo: 9), session("b", "/p/Workdeck/.claude/worktrees/review", minutesAgo: 5),
+            session("c", "/p/landing", .waiting), session("w", "/p/Workdeck", minutesAgo: 7),
+        ]
+        await room.source.setTitle("Hero variants", for: "c")
+        room.tmux.names = ["a": "a", "c": "c"]
+        let controller = room.makeController()
+        let grid = room.makeGrid(for: controller)
+        #expect(grid.newChat() == nil, "nothing to start with")
+        grid.newChatSources = { [fixture] in fixture.sources }
+        grid.setLayout(.twoByOne)
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.liveFolders.map(\.path) == ["/p/landing", "/p/Workdeck/.claude/worktrees/review", "/p/Workdeck", "/p/old/Workdeck"])
+        #expect(grid.newChat(project: "Workdeck")?.project?.path == "/p/Workdeck")
+        #expect(grid.newChat()?.project == nil)
+        let shown = try #require(grid.grid.slot(of: "c"))
+        grid.keyboardSlot = shown
+        #expect(grid.newChat()?.project?.path == "/p/landing")
+        #expect(grid.newChat(project: "gone")?.project?.path == "/p/landing")
+        #expect(grid.newChat(target: .slot(shown))?.target == .slot(shown))
+
+        #expect(grid.newChatPane(for: .slot(shown)) == NewChatPane(number: shown + 1, replaces: "landing › Hero variants"))
+        let other = try #require(grid.grid.slot(of: "a"))
+        #expect(grid.newChatPane(for: .free) == NewChatPane(number: other + 1, replaces: "Workdeck › new chat"))
+        grid.clear(other)
+        #expect(grid.newChatPane(for: .slot(other)) == NewChatPane(number: other + 1, replaces: nil))
+        controller.isOpen = false
+    }
+
+    /// From the card to the pane: the model, the starter, the grid and a tmux that starts nothing.
+    @Test func aStartedChatIsInItsPane() async throws {
+        let folder = try fixture.folder("Workdeck", minutesAgo: 1)
+        let room = ControlRoomFixture()
+        room.lists.claude = [session("a", folder.path), session("b", folder.path)]
+        room.tmux.names = ["a": "a", "b": "b"]
+        let controller = room.makeController()
+        let grid = room.makeGrid(for: controller)
+        grid.setLayout(.twoByOne)
+        controller.isOpen = true
+        await controller.settle()
+        room.tmux.showsInControlRoom = { grid.show(session: $0, isNew: $1) }
+        let starter = ChatStarter(tmux: room.tmux, git: fixture.git, panes: grid,
+                                  accounts: { [.main(home: URL(filePath: "/Users/test"))] }, codexBinary: { nil }, log: { _ in })
+        var sources = fixture.sources
+        sources.starter = starter
+        sources.pane = { grid.newChatPane(for: $0) }
+        let displaced = grid.grid.session(in: 1)
+        let model = NewChatModel(sources: sources, project: folder.path, target: .slot(1))
+        await model.settle()
+        #expect(model.footer == "Opens in pane 2 (replaces Workdeck › new chat, which keeps running).")
+        #expect(await model.start())
+        let name = try #require(room.tmux.runs.first?.baseName)
+        #expect(grid.grid.session(in: 1) == name && grid.focusRequest == 1)
+        #expect(displaced != nil && room.tmux.openedInTerminal.isEmpty && room.tmux.endRequests.isEmpty)
+
+        // With the window closed the chat opens in Terminal.
+        controller.isOpen = false
+        let late = NewChatModel(sources: sources, project: folder.path, target: .free)
+        await late.settle()
+        #expect(await late.start())
+        #expect(room.tmux.openedInTerminal.count == 1)
+    }
+}
+
+/// Holds whoever waits until it is opened.
+@MainActor
+final class TestGate {
+    private var isOpen = false
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        guard !isOpen else { return }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiting.forEach { $0.resume() }
+        waiting = []
+    }
+}
+
+/// The installed agents' versions, for the card's Agent row: made-up binaries, no process.
+struct AgentVersionTests {
+    private let binary = URL(filePath: "/opt/homebrew/bin/claude")
+
+    @Test(arguments: [
+        ("2.1.354 (Claude Code)\n", "2.1.354"), ("codex-cli 0.98.0\n", "0.98.0"), ("codex-cli 1.2.0-alpha.3", "1.2.0-alpha.3"),
+        ("", nil), ("env: node: No such file or directory", nil), ("claude 2", nil),
+    ] as [(String, String?)])
+    func theVersionIsTheFirstDottedNumber(output: String, version: String?) async {
+        let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data(output.utf8), timedOut: false))
+        #expect(await AgentVersion.read(binary, runner: runner) == version)
+        #expect(runner.lastCall?.0 == binary && runner.lastCall?.1 == ["--version"])
+    }
+
+    @Test func aFailureHasNoVersion() async {
+        for result in [ProcessResult(exitCode: 1, stdout: Data("2.1.3".utf8), timedOut: false),
+                       ProcessResult(exitCode: 0, stdout: Data("2.1.3".utf8), timedOut: true)] {
+            #expect(await AgentVersion.read(binary, runner: FakeProcessRunner(result)) == nil)
+        }
+        #expect(await AgentVersion.read(nil, runner: FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data(), timedOut: false))) == nil)
+    }
+
+    @Test func claudeIsFoundWhereItsInstallersPutIt() {
+        let home = URL(filePath: "/Users/test")
+        #expect(AgentVersion.claude(home: home) { $0 == "/Users/test/.local/bin/claude" }?.path == "/Users/test/.local/bin/claude")
+        #expect(AgentVersion.claude(home: home) { $0.hasSuffix("/claude") }?.path == "/Users/test/.local/bin/claude")
+        #expect(AgentVersion.claude(home: home) { $0 == "/opt/homebrew/bin/claude" }?.path == "/opt/homebrew/bin/claude")
+        #expect(AgentVersion.claude(home: home) { _ in false } == nil)
+    }
+}

@@ -251,6 +251,29 @@ final class ControlRoomController {
                             otherProcesses: others.sorted())
     }
 
+    /// Where the live chats work, newest activity first: each chat's own folder, a worktree's too, and one that has not
+    /// said anything yet counts. For the New chat card (dialogs spec §4).
+    var liveFolders: [FolderCandidate] {
+        newestSessions.compactMap { session in
+            session.cwd.map { FolderCandidate(path: $0, lastUsed: session.lastEventAt) }
+        }
+    }
+
+    /// The project folder of a live chat, a worktree's repository.
+    func projectFolder(ofChat sessionID: String) -> String? {
+        newestSessions.first { $0.id == sessionID }?.cwd.map(GitCheckout.repositoryPath(of:))
+    }
+
+    /// The folder of a project of the list, whose header knows only its name: its newest live chat's.
+    func projectFolder(named project: String) -> String? {
+        newestSessions.first { $0.cwd != nil && ControlRoomHistory.chat($0).project == project }?
+            .cwd.map(GitCheckout.repositoryPath(of:))
+    }
+
+    private var newestSessions: [ClaudeSession] {
+        (claudeSessions() + codexSessions()).sorted { ($0.lastEventAt, $1.id) > ($1.lastEventAt, $0.id) }
+    }
+
     /// Brings the chat's terminal forward as a click on it in the notch does.
     func open(_ sessionID: String) {
         if claudeSessions().contains(where: { $0.id == sessionID }) {

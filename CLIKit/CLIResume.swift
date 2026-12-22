@@ -155,14 +155,11 @@ enum CLIResume {
                         defaultAccounts: ChatDefaultAccounts.all(in: environment.appDefaults))
     }
 
-    /// The Default Account of the project whose newest chat ran in `folder` while it is on, else the first account on. Both sides are
-    /// compared with symbolic links resolved, so a folder reached through a link finds its chats.
+    /// The Default Account of the project whose newest chat ran in `folder` while it is on, else the first account on.
     private static func defaultAccount(for folder: URL, data: InteractiveData, links: Set<String>) async -> String {
-        let path = folder.resolvingSymlinksInPath().path
         let chats = await ChatIndex().scan(data.instances, links: links)
-        let newest = chats.filter { $0.cwd.map { URL(filePath: $0).resolvingSymlinksInPath().path } == path }
-            .max { $0.modifiedAt < $1.modifiedAt }
-        return newest.flatMap { data.defaultAccount(forProject: $0.projectDirectoryName) } ?? data.enabledInstances.first?.name ?? ClaudeInstance.mainName
+        return ChatDefaultAccounts.projectDirectoryName(of: folder, in: chats).flatMap { data.defaultAccount(forProject: $0) }
+            ?? data.enabledInstances.first?.name ?? ClaudeInstance.mainName
     }
 
     /// `~` and relative paths, as the shell would have read them.

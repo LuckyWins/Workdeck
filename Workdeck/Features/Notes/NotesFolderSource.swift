@@ -1,8 +1,9 @@
 import Foundation
 
-/// The folders agents ran in, for the folder prompt (quick notes spec §3.6): the working directories of Claude Code
-/// chats, from the same index the Chats window uses (scanned off the main actor, at most once a minute), and of the
-/// live Claude Code and Codex sessions. Only paths and dates are kept here, never a chat's title (spec §8).
+/// The folders agents ran in, for the folder prompt (quick notes spec §3.6) and Control Room's New chat card: the
+/// working directories of Claude Code chats, from the same index the Chats window uses (scanned off the main actor, at
+/// most once a minute), and of the live Claude Code and Codex sessions. Only paths and dates are kept here, never a
+/// chat's title (spec §8).
 final class NotesFolderSource {
     static let rescanInterval: TimeInterval = 60
 
@@ -35,6 +36,25 @@ final class NotesFolderSource {
     func candidates() -> [FolderCandidate] {
         refresh()
         return FolderSuggestions.candidates(chats: chats, liveCwds: liveCwds(), now: now())
+    }
+
+    /// The chats' folders alone, newest first, once the chats are read: at once within a minute of the last scan.
+    func chatFolders() async -> [FolderCandidate] {
+        await refresh()?.value
+        return FolderSuggestions.candidates(chats: chats, liveCwds: [], now: now())
+    }
+
+    /// The project directory name the Default Account of `folder` is kept by (`ChatDefaultAccounts`), once the chats are
+    /// read; `nil` when no chat ran there.
+    func projectDirectoryName(of folder: URL) async -> String? {
+        await refresh()?.value
+        return await Self.projectDirectoryName(of: folder, in: chats)
+    }
+
+    /// Resolves every chat's folder on the disk: off the main actor.
+    @concurrent
+    private nonisolated static func projectDirectoryName(of folder: URL, in chats: [ChatSummary]) async -> String? {
+        ChatDefaultAccounts.projectDirectoryName(of: folder, in: chats)
     }
 
     /// Reads the chats again unless that happened within the last minute or a scan is running. The panel calls it

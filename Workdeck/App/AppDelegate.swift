@@ -129,6 +129,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         codexBinary: { CodexBinaryLocator.standard().locate() }
     )
 
+    /// What Control Room's New chat card reads.
+    private var newChatSources: NewChatSources {
+        let (controlRoom, controlRoomGrid, folders, chats) = (controlRoom, controlRoomGrid, notesFolders, chats)
+        let (instances, limits, codex, tmux) = (instances, claudeCode.limits, codex, workdeckTmux)
+        return NewChatSources(
+            liveFolders: { controlRoom.liveFolders },
+            chatFolders: { await folders.chatFolders() },
+            defaultAccount: { folder in
+                await folders.projectDirectoryName(of: folder).flatMap { chats.defaultAccount(forProject: $0)?.name }
+            },
+            accounts: {
+                instances.enabledInstances.map { AccountUsage(name: $0.name, windows: limits.account(named: $0.name)?.store.allWindows ?? []) }
+            },
+            now: { Date() },
+            isCodexInstalled: { CodexBinaryLocator.standard().locate() != nil },
+            version: { agent in
+                switch agent {
+                case .claudeCode: return await AgentVersion.read(AgentVersion.claude(home: FileManager.default.homeDirectoryForCurrentUser))
+                case .codex:
+                    if let version = codex.limits.version { return version }
+                    return await AgentVersion.read(CodexBinaryLocator.standard().locate())
+                }
+            },
+            isTmuxAvailable: { tmux.isAvailable },
+            liveChatCount: { controlRoom.live.count },
+            pane: { controlRoomGrid.newChatPane(for: $0) },
+            git: gitCheckouts,
+            starter: chatStarter
+        )
+    }
+
     /// Control Room: every live chat and what its agent did and said (control room spec). One for the app's life; it
     /// reads only while its window is open.
     private(set) lazy var controlRoom: ControlRoomController = {
@@ -368,6 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // Already made here, so the hook creates nothing; it is read at each call.
         workdeckTmux.showsInControlRoom = { controlRoomGrid.show(session: $0, isNew: $1) }
+        controlRoomGrid.newChatSources = { [unowned self] in newChatSources }
         claudeCode.sessions.store.onEvents = { controlRoom.receive($0, from: .claudeCode) }
         codex.sessions.store.onEvents = { controlRoom.receive($0, from: .codex) }
         notch.onAlert = { controlRoom.noteAlert($0, at: $1) }

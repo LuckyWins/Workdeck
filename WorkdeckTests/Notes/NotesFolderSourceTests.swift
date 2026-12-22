@@ -47,4 +47,35 @@ struct NotesFolderSourceTests {
         await source.refresh()?.value
         #expect(scans == 2)
     }
+
+    /// For Control Room's New chat card: the chats' folders once they are read, dated by the chats and without the live
+    /// sessions, which it dates itself.
+    @Test func chatFoldersWaitForTheScan() async throws {
+        let main = ClaudeInstance.main(home: home)
+        try writeChat("c1", cwd: "/p/orbit-app", title: "Secret plan", in: main)
+        let source = NotesFolderSource(index: ChatIndex(), instances: { [main] }, liveCwds: { ["/p/api-server"] })
+        #expect(await source.chatFolders().map(\.path) == ["/p/orbit-app"])
+        #expect(await source.chatFolders().map(\.path) == ["/p/orbit-app"], "nothing to wait for")
+    }
+
+    /// Default Accounts are kept by the name of the folder Claude Code keeps a project's chats in: the newest chat's
+    /// that ran there, through a symbolic link too, as `workdeck new` finds it.
+    @Test func aFoldersProjectIsItsNewestChats() async throws {
+        let main = ClaudeInstance.main(home: home)
+        let project = home.appending(path: "orbit-app")
+        let link = home.appending(path: "link")
+        try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: project)
+        try writeChat("old", cwd: project.path, title: "a", in: main)
+        try writeChat("new", cwd: link.path, title: "b", in: main)
+        try writeChat("newest", cwd: "/p/other", title: "c", in: main)
+        for (id, age) in [("old", 300.0), ("new", 200), ("newest", 100)] {
+            let file = main.projectsDirectory.appending(path: "-project-\(id)/\(id).jsonl")
+            try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(-age)], ofItemAtPath: file.path)
+        }
+        let source = NotesFolderSource(index: ChatIndex(), instances: { [main] }, liveCwds: { [] })
+        #expect(await source.projectDirectoryName(of: project) == "-project-new")
+        #expect(await source.projectDirectoryName(of: link) == "-project-new")
+        #expect(await source.projectDirectoryName(of: home) == nil)
+    }
 }

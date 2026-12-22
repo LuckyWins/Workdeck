@@ -67,6 +67,27 @@ nonisolated enum ControlRoomText {
     }
     /// First run's card (dialogs spec §6, 0E): its title, and its name for VoiceOver.
     static let welcomeTitle = "Welcome to Control Room"
+
+    /// The New chat card (dialogs spec §4).
+    static let newChatCodexAccount = "Codex uses its own sign-in"
+    static let newChatBranchesUnread = "Git could not read this repository's branches."
+
+    /// The card's footer: the pane the chat opens in, and the chat that gives way.
+    static func newChatFooter(_ pane: NewChatPane?) -> String {
+        guard let pane else { return "Opens in Terminal." }
+        guard let replaced = pane.replaces else { return "Opens in pane \(pane.number)." }
+        return "Opens in pane \(pane.number) (replaces \(replaced), which keeps running)."
+    }
+
+    /// Under the worktree choice; `branch` is `nil` on a detached `HEAD`.
+    static func newChatBranchStart(from branch: String?) -> String {
+        "Starts from \(branch.map { "\($0)'s" } ?? "the") last commit; uncommitted changes stay here."
+    }
+
+    /// Under the worktree choice, for a typed name.
+    static func newChatBranchExists(_ branch: String) -> String {
+        "\(branch) exists: the chat works on it, from its own last commit."
+    }
     /// The composer at the foot of the chat panel (part 3 spec §3): its placeholders, what `↑`'s help says while it is
     /// off, and the `@` picker's notes.
     static let composerChat = "Message this chat…"
@@ -195,7 +216,12 @@ nonisolated enum ControlRoomText {
 
     /// After the picker's title, the chat the pane shows now: "now: landing › Hero variants".
     static func pickerNow(project: String, title: String) -> String {
-        "now: \(project) › \(title)"
+        "now: " + chat(project: project, title: title)
+    }
+
+    /// A chat named with its project: "landing › Hero variants".
+    static func chat(project: String, title: String) -> String {
+        "\(project) › \(title)"
     }
 
     /// The picker's last line: "Leave pane 3 empty".
