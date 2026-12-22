@@ -11,8 +11,9 @@ extension TerminationHandlerTests {
         var source: (any DispatchSourceSignal)?
 
         await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            // A limit no full run's busy main thread reaches; what the limit is for has a test of its own.
             source = RestartSignal.install(
-                announce: { announces.withLock { $0 += 1 } }
+                announceTimeout: 60, announce: { announces.withLock { $0 += 1 } }
             ) { code in
                 exitCode.withLock { $0 = code }
                 continuation.resume()

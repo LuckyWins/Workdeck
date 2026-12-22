@@ -30,14 +30,17 @@ private nonisolated enum TestClient {
 
     /// Set once the server's answer has begun to arrive.
     final class Arriving: Sendable {
-        private let value = Mutex(false)
+        private let value = Mutex<ContinuousClock.Instant?>(nil)
 
-        var hasBegun: Bool {
+        var hasBegun: Bool { begunAt != nil }
+
+        /// When its first byte was seen, on the client's own thread.
+        var begunAt: ContinuousClock.Instant? {
             value.withLock { $0 }
         }
 
         func begin() {
-            value.withLock { $0 = true }
+            value.withLock { $0 = .now }
         }
 
         /// Whether the answer began to arrive within `limit`.
@@ -99,7 +102,7 @@ private nonisolated enum TestClient {
         request.withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
         let sentAt = ContinuousClock.now
         var closed = false
-        while !closed, ContinuousClock.now - sentAt < .seconds(12) {
+        while !closed, ContinuousClock.now - sentAt < .seconds(40) {
             var first: UInt8 = 0
             if !arriving.hasBegun, recv(descriptor, &first, 1, MSG_PEEK | MSG_DONTWAIT) > 0 {
                 arriving.begin()
@@ -354,9 +357,11 @@ struct AppLinkServerTests {
         #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
         #expect(served.closedAt < stuck.closedAt)
         #expect(stuck.closed)
-        // Waited for the client, up to the deadline and no longer.
-        #expect(stuck.closedAt - stuck.connectedAt >= .milliseconds(4900))
-        #expect(stuck.closedAt - stuck.connectedAt < .seconds(8))
+        // Waited for the client, up to the deadline and no longer: from the answer's first byte, as working the answer out
+        // waits for the main actor, which a full run keeps busy for seconds. The client looks for that byte every 50 ms.
+        let begunAt = try #require(arriving.begunAt)
+        #expect(stuck.closedAt - begunAt >= .milliseconds(4700))
+        #expect(stuck.closedAt - begunAt < .seconds(8))
         // What fit in the socket's buffers arrived, and nothing after it.
         #expect(!stuck.data.isEmpty)
         #expect(stuck.data.count < large.utf8.count)
@@ -376,10 +381,12 @@ struct AppLinkServerTests {
         // Stopped while the answer is being written, not before the client connected.
         #expect(await arriving.wait(), "the answer did not begin to arrive")
         server.stop()
+        let stoppedAt = ContinuousClock.now
         let stuck = await stuckClient.value
 
         #expect(stuck.closed)
-        #expect(stuck.closedAt - stuck.connectedAt < .seconds(4))
+        // Well before the answer's own 5 s are up. Counted from the stop, which waits for this test's turn on the main actor.
+        #expect(stuck.closedAt - stoppedAt < .seconds(2))
         #expect(!FileManager.default.fileExists(atPath: socketURL.path))
     }
 
