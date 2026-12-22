@@ -4,9 +4,9 @@ import Foundation
 /// Looks for a `claude` the store does not know (past chats spec §3): one that runs since before its session hooks were
 /// connected never tells of itself. `SystemClaudeProcesses`; tests use a fake.
 nonisolated protocol ClaudeProcessLooking: Sendable {
-    /// Whether a `claude` of this user, none of `known`, may run the chat: it works in the chat's folder, or its arguments
-    /// name the chat.
-    func mayRun(chat id: String, in folder: String, besides known: Set<Int32>) async -> Bool
+    /// Whether a `claude` of this user, none of `known`, may run the chat: its arguments name the chat, or it works in the
+    /// chat's folder and in none of `panes`, where Workdeck started other chats.
+    func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool
 }
 
 /// Reads the processes that run now. Arguments can hold a person's prompt: they are compared here, and nothing of them is
@@ -17,25 +17,35 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
     var file: @Sendable (Int32) -> String? = { Self.file(of: $0) }
     var folder: @Sendable (Int32) -> String? = { Self.folder(of: $0) }
 
-    @concurrent func mayRun(chat id: String, in folder: String, besides known: Set<Int32>) async -> Bool {
+    @concurrent func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool {
         let folder = Self.realPath(folder)
         let running = processes()
         // Workdeck is one of them: a list without any was not read.
-        return running.isEmpty || running.contains { !known.contains($0) && mayRun($0, chat: id, in: folder) }
+        return running.isEmpty || running.contains { !known.contains($0) && mayRun($0, chat: id, in: folder, startedIn: panes) }
     }
 
     /// What cannot be read of a `claude` is a doubt, unless it has gone.
-    private func mayRun(_ pid: Int32, chat id: String, in chatFolder: String) -> Bool {
+    private func mayRun(_ pid: Int32, chat id: String, in chatFolder: String, startedIn panes: [TmuxSession]) -> Bool {
         let file = file(pid)
         if let file, !Self.isClaude(file), !Self.runsScripts(file) { return false }
         guard let start = Self.start(of: pid) else { return file.map(Self.isClaude) == true && Self.isRunning(pid) }
         guard Self.isClaudeCode(file ?? start.file, start.arguments) else { return false }
-        if start.arguments.contains(where: { $0.contains(id) }) { return true }
+        if Self.names(id, in: start.arguments) { return true }
         // The service of background chats and the host of such a chat's terminal work in its folder too, and run none
         // themselves: the chat is a process of its own.
         if ["daemon", "--bg-pty-host"].contains(start.arguments.dropFirst().first) { return false }
+        // Another chat, which Workdeck started and which has not told of itself yet.
+        if WorkdeckTmux.sessionName(runningProcess: pid, parent: CodexProcess.parentPID, in: panes) != nil { return false }
         guard let folder = folder(pid) else { return Self.isRunning(pid) }
         return Self.realPath(folder) == chatFolder
+    }
+
+    /// Whether the arguments have the chat's ID. Not as the chat a fork resumes: it reads that one and writes a new one.
+    private static func names(_ id: String, in arguments: [String]) -> Bool {
+        let isFork = arguments.contains("--fork-session")
+        return zip([""] + arguments, arguments).contains { option, argument in
+            argument.contains(id) && !(isFork && (["--resume", "-r"].contains(option) || argument.hasPrefix("--resume=")))
+        }
     }
 
     // MARK: What is Claude Code

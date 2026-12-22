@@ -68,7 +68,7 @@ matters after a move at a limit: the transcript's owner is then the account that
 ### Continuing
 One service, `ChatContinuer`, for all three ways, in this order:
 1. A chat that runs by now is opened instead. One that is being started or moved is refused, and so is one the Chats
-   window opened in Terminal, until its process reports or 30 s have passed *(my call)*.
+   window opened in Terminal, until its process reports or 30 s have passed *(my call)*. That window refuses it as long.
 2. Its pane is kept, as for a new chat. An empty one says "Continuing…" in place of its buttons.
 3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`), and the session hooks are read
    anew. An account that has the chat and is without them refuses it: "Workdeck cannot tell whether this chat runs on
@@ -84,9 +84,12 @@ One service, `ChatContinuer`, for all three ways, in this order:
    until its next prompt), Workdeck looks for a `claude` of this user's that none of its known chats runs in. One that
    works in the chat's folder, or was started with the chat's ID, starts nothing: "A Claude Code that Workdeck does not
    know runs in this chat's folder and may be this chat. Quit it there, then try again." What cannot be read of one is a
-   doubt too. It gets 3 s to leave or to report, as another chat just started or ended there does. Claude Code's own
-   searches, and the service and terminal hosts of its background chats, are no chats. A process's arguments can hold a
-   prompt: they are compared where they are read and never kept or logged.
+   doubt too. It gets 3 s to leave or to report, as another chat that just ended there does; after such a wait tmux is
+   listed and asked once more. Claude Code's own searches, and the service and terminal hosts of its background chats, are
+   no chats. The ID a fork resumes does not count (`--fork-session`, as a background copy runs): it writes another chat. Nor
+   does the folder of a chat Workdeck started in its tmux since it runs, known by its pane, until that chat reports: it may
+   wait at a question first. A process's arguments can hold a prompt: they are compared where they are read and never kept
+   or logged.
 5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
    reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
    move to another account, which has it today.

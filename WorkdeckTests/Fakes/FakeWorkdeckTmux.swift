@@ -118,6 +118,13 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     /// started and no grid showed.
     private(set) var openedInTerminal: [String] = []
 
+    /// The panes `run` started, until their process reports.
+    private(set) var unreportedPanes: [TmuxSession] = []
+
+    func noteReport(from process: Int32) {
+        unreportedPanes.removeAll { $0.panePID == process }
+    }
+
     /// Names the session as Workdeck's tmux does: `baseName`, or the first free `<baseName>-N` when a listed session
     /// has it. The started session is offered to Control Room, else opened in Terminal.
     func run(_ command: String, baseName: String, in directory: URL) async -> String? {
@@ -130,6 +137,7 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         panePIDs[name] = 9000 + Int32(runs.count)
         guard runSucceeds else { return nil }
         started.append(name)
+        unreportedPanes.append(TmuxSession(name: name, panePID: panePIDs[name]))
         if showsInControlRoom?(name, true) != true {
             openedInTerminal.append(name)
         }

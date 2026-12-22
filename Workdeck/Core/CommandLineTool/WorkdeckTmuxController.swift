@@ -33,6 +33,11 @@ protocol WorkdeckTmuxing: AnyObject {
     /// Runs `command` in a new session named `baseName` or the first free `<baseName>-N`, then attaches to it.
     /// The session's name, or `nil` when it could not be started or attached.
     func run(_ command: String, baseName: String, in directory: URL) async -> String?
+    /// The panes `refresh()` listed last in which `run` started a chat and no agent has told of itself yet (`noteReport`): it
+    /// takes a moment to, or waits at a question first. Not those from before Workdeck started.
+    var unreportedPanes: [TmuxSession] { get }
+    /// An agent told of itself from `process`.
+    func noteReport(from process: Int32)
     /// Ends the session `name` (Control Room's ×, pane close spec), off the main actor. `true` when tmux ended it; it is
     /// no longer listed from then on.
     func endSession(name: String) async -> Bool
@@ -64,6 +69,8 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
     /// opening, so no Terminal tab or script follows. Read at each call, so a window opened or closed between calls is
     /// honoured. Only a session's name reaches it.
     @ObservationIgnored var showsInControlRoom: ((_ name: String, _ isNew: Bool) -> Bool)?
+    /// The panes `run` started, until an agent reports from them.
+    @ObservationIgnored private var startedPanes: [TmuxSession] = []
     /// Counts refreshes, so an older one that ends late never replaces a newer list.
     @ObservationIgnored private var refreshes = 0
     /// The refresh whose list `panes` holds, or the refreshes begun when an end last changed it: no listing begun
@@ -244,6 +251,7 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
             return nil
         }
         let name = opened.name
+        startedPanes.append(TmuxSession(name: name, panePID: opened.panePID))
         if showsInControlRoom?(name, true) == true {
             // The script deletes itself when the pane's shell runs it; the session keeps running.
             WorkdeckLog.cli.notice("tmux run: started a session shown in Control Room")
@@ -259,6 +267,13 @@ final class WorkdeckTmuxController: WorkdeckTmuxing {
         }
         WorkdeckLog.cli.notice("tmux run: started a session")
         return name
+    }
+
+    var unreportedPanes: [TmuxSession] { startedPanes.filter(panes.contains) }
+
+    func noteReport(from process: Int32) {
+        guard let name = WorkdeckTmux.sessionName(runningProcess: process, parent: parentPID, in: startedPanes) else { return }
+        startedPanes.removeAll { $0.name == name }
     }
 
     /// `kill-session -t =<name>`, the name its only argument and matched exactly; a name tmux would read as another

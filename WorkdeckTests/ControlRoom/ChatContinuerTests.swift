@@ -315,16 +315,50 @@ final class ChatContinuerTests {
         room.isOpen = false
     }
 
-    /// The last chat continued in the folder has not reported yet, or one there just ended.
-    @Test func aClaudeThatComesOrGoesIsWaitedFor() async {
+    /// One in the folder just ended, or is about to report. The wait takes time: tmux is listed once more after it, and not when
+    /// there was nothing to wait for.
+    @Test(arguments: [0, 2]) func aClaudeThatComesOrGoesIsWaitedFor(waits: Int) async {
         let continuer = await open()
+        let listings = tmux.refreshes
+        var listed = 0
+        tmux.runGate = { [unowned self] in listed = tmux.refreshes - listings }
         processes.mayRun = { [unowned self] in
             #expect(tmux.runs.isEmpty)
-            return looks < 2
+            return looks < waits
         }
         #expect(await refusal(of: continuer) == nil)
-        #expect(looks == 2 && tmux.runs.count == 1)
+        #expect(looks == waits && tmux.runs.count == 1)
+        #expect(listed == (waits == 0 ? 2 : 3), "the last one is the start's own")
         room.isOpen = false
+    }
+
+    /// `workdeck resume` begun during the wait has its session, and no `claude` yet; or tmux answers no more.
+    @Test(arguments: [true, false]) func whatCameDuringTheWaitStartsNothing(isListed: Bool) async {
+        let continuer = await open()
+        processes.mayRun = { [unowned self] in looks == 0 }
+        whileItLeaves = { [unowned self] in
+            tmux.starting = ["c1"]
+            tmux.refreshSucceeds = isListed
+        }
+        #expect(await refusal(of: continuer) == (isListed ? .alreadyInTmux("c1") : .notStarted))
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// A chat Workdeck started in the folder, which may wait there at a question before its hooks tell of it, is no `claude`
+    /// nobody knows. Once it reported it is the store's to know: it may run any chat by then.
+    @Test func whatWorkdeckStartedIsKnownUntilItReports() async {
+        let continuer = await open()
+        _ = await tmux.run("claude", baseName: "n1", in: project)
+        processes.mayRun = { true }
+        #expect(await refusal(of: continuer) == .unknownProcess)
+        #expect(processes.asked.last?.panes == [TmuxSession(name: "n1", panePID: 9001)])
+        var event = HookEvent(time: fixture.now, name: .sessionStart, sessionID: "n1")
+        event.pid = 9001
+        room.isOpen = false
+        room.receive([event], from: .claudeCode)
+        #expect(await refusal(of: continuer) == .unknownProcess)
+        #expect(processes.asked.last?.panes == [])
     }
 
     /// It was this chat, resumed in a terminal, and is known by now.

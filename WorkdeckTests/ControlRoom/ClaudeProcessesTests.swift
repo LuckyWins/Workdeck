@@ -47,8 +47,8 @@ final class ClaudeProcessesTests {
         return pid
     }
 
-    private func mayRun(_ pid: Int32, known: Set<Int32> = []) async -> Bool {
-        await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: folder, besides: known)
+    private func mayRun(_ pid: Int32, known: Set<Int32> = [], startedIn panes: [TmuxSession] = []) async -> Bool {
+        await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: folder, besides: known, startedIn: panes)
     }
 
     @Test func oneInTheChatsFolderMayRunIt() async throws {
@@ -58,8 +58,8 @@ final class ClaudeProcessesTests {
         // The same folder by another way there.
         let link = home.appending(path: "link").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: folder)
-        #expect(await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: link, besides: []))
-        #expect(await !SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: home.path, besides: []))
+        #expect(await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: link, besides: [], startedIn: []))
+        #expect(await !SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: home.path, besides: [], startedIn: []))
     }
 
     @Test(arguments: [["--resume", "ID"], ["--model", "opus", "--session-id=ID"], ["-r", "0f0e"], []])
@@ -102,23 +102,55 @@ final class ClaudeProcessesTests {
         #expect(await mayRun(try start("two/claude", [first, "run", "--session-id", id])))
     }
 
+    /// A fork reads the chat it resumes and writes one of its own. A chat sent to the background goes on as such a copy, and the
+    /// host of its terminal has the copy's arguments after its own.
+    @Test(arguments: [
+        (["--bg-pty-host", "--", "--session-id", "NEW", "--fork-session", "--resume", "/p/ID.jsonl"], false),
+        (["--bg-pty-host", "--", "--session-id", "NEW", "--resume", "ID"], true),
+        (["--bg-pty-host", "--", "--session-id", "ID", "--fork-session", "--resume", "NEW"], true),
+        (["--session-id", "NEW", "--fork-session", "--resume", "ID"], false), (["-r", "ID", "--fork-session"], false),
+        (["--resume=ID", "--fork-session"], false), (["--fork-session", "--resume", "NEW", "Go on with ID"], true),
+    ] as [([String], Bool)])
+    func aForkDoesNotRunTheChatItResumes(arguments: [String], runsIt: Bool) async throws {
+        let arguments = arguments.map { $0.replacing("ID", with: id).replacing("NEW", with: "0a0b0c0d-1111-4222-8333-444455556666") }
+        #expect(await mayRun(try start("bin/claude", arguments, in: home.path)) == runsIt)
+    }
+
+    /// The copy itself is a `claude` nobody knows until it reports.
+    @Test func aBackgroundCopyIsADoubtInTheChatsFolder() async throws {
+        let copy = ["--session-id", "0a0b0c0d-1111-4222-8333-444455556666", "--fork-session", "--resume", id]
+        #expect(await mayRun(try start("one/claude", copy)))
+        #expect(await !mayRun(try start("two/claude", ["--bg-pty-host", "--"] + copy)))
+    }
+
+    /// A chat Workdeck started a moment ago works in the folder too, and is known by its pane: the pane's process or one under
+    /// it, as these are under the tests'.
+    @Test func whatWorkdeckStartedForAnotherChatRunsNone() async throws {
+        let (chat, named) = (try start("one/claude"), try start("two/claude", ["--resume", id]))
+        for pane in [chat, getpid()] {
+            #expect(await !mayRun(chat, startedIn: [TmuxSession(name: "n1", panePID: pane)]))
+        }
+        #expect(await mayRun(chat, startedIn: [TmuxSession(name: "n1", panePID: named), TmuxSession(name: "n2")]))
+        #expect(await mayRun(named, startedIn: [TmuxSession(name: "n1", panePID: named)]), "its arguments name this chat")
+    }
+
     /// An update removes the version that still runs: its file has no path any more. Not done here for real, as macOS ends a
     /// program just started whose file goes.
     @Test func oneWhoseFileIsGoneIsStillFound() async throws {
         let (chat, other) = (try start("claude/versions/2.1.355"), try start("bin/vim"))
-        #expect(await SystemClaudeProcesses(processes: { [chat] }, file: { _ in nil }).mayRun(chat: id, in: folder, besides: []))
-        #expect(await !SystemClaudeProcesses(processes: { [other] }, file: { _ in nil }).mayRun(chat: id, in: folder, besides: []))
+        #expect(await SystemClaudeProcesses(processes: { [chat] }, file: { _ in nil }).mayRun(chat: id, in: folder, besides: [], startedIn: []))
+        #expect(await !SystemClaudeProcesses(processes: { [other] }, file: { _ in nil }).mayRun(chat: id, in: folder, besides: [], startedIn: []))
     }
 
     /// A doubt while it runs, and none once it has gone.
     @Test func aFolderThatCannotBeRead() async throws {
         let pid = try start("bin/claude", in: home.path)
-        #expect(await SystemClaudeProcesses(processes: { [pid] }, folder: { _ in nil }).mayRun(chat: id, in: folder, besides: []))
+        #expect(await SystemClaudeProcesses(processes: { [pid] }, folder: { _ in nil }).mayRun(chat: id, in: folder, besides: [], startedIn: []))
         let leaves: @Sendable (Int32) -> String? = {
             Self.end($0)
             return nil
         }
-        #expect(await !SystemClaudeProcesses(processes: { [pid] }, folder: leaves).mayRun(chat: id, in: folder, besides: []))
+        #expect(await !SystemClaudeProcesses(processes: { [pid] }, folder: leaves).mayRun(chat: id, in: folder, besides: [], startedIn: []))
         started = []
         #expect(await !mayRun(pid))
     }
@@ -127,6 +159,6 @@ final class ClaudeProcessesTests {
         let pid = try start("bin/claude")
         let listed = SystemClaudeProcesses.processesOfThisUser()
         #expect(listed.contains(pid) && listed.contains(getpid()) && !listed.contains(1))
-        #expect(await SystemClaudeProcesses(processes: { [] }).mayRun(chat: id, in: folder, besides: []), "a list that was not read")
+        #expect(await SystemClaudeProcesses(processes: { [] }).mayRun(chat: id, in: folder, besides: [], startedIn: []), "a list that was not read")
     }
 }
