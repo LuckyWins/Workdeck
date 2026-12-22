@@ -194,6 +194,10 @@ nonisolated enum HookPayloadFilter {
            let task = firstLine((root["tool_input"] as? [String: Any])?["task_name"]) {
             event.agentTaskName = String(task.prefix(maxFieldLength))
         }
+        // Of what a failed turn says, only that a plan limit cut it short: `error_details` and the last message are text.
+        if name == .stopFailure, root["error"] as? String == HookEvent.rateLimit {
+            event.errorKind = HookEvent.rateLimit
+        }
         if name == .stop, agentID == nil, let tasks = root["background_tasks"] as? [[String: Any]] {
             event.backgroundAgentIDs = tasks
                 .filter { $0["type"] as? String == "subagent" }

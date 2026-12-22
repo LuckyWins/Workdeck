@@ -721,6 +721,67 @@ struct ControlRoomWriterTests {
         #expect(!terminal.calls.contains { if case .capture = $0 { true } else { false } })
     }
 
+    // MARK: The line of a reached plan limit (dialogs spec §5)
+
+    @Test func aReachedLimitNeedsTwoCapturesThatShowIt() async {
+        place("limited", pid: 170, screens: [Screens.limitReached])
+        #expect(await writer.showsUsageLimit(sessionID: "limited"))
+        #expect(terminal.calls(for: "%170").filter { $0 == .capture("%170") }.count == 2)
+        #expect(clock.slept == [ControlRoomWriter.captureGap])
+
+        place("working", pid: 171, screens: [Screens.working("✻ Pondering…")])
+        #expect(await !writer.showsUsageLimit(sessionID: "working"))
+        // Shown once only, either way round, or a capture that fails.
+        place("gone-since", pid: 172, screens: [Screens.empty])
+        terminal.queue([Screens.limitReached], pane: "%172")
+        #expect(await !writer.showsUsageLimit(sessionID: "gone-since"))
+        place("just-came", pid: 173, screens: [Screens.limitReached])
+        terminal.queue([Screens.empty], pane: "%173")
+        #expect(await !writer.showsUsageLimit(sessionID: "just-came"))
+        place("failing", pid: 174, screens: [Screens.limitReached])
+        terminal.queue([Screens.limitReached, nil], pane: "%174")
+        #expect(await !writer.showsUsageLimit(sessionID: "failing"))
+
+        #expect(terminal.pastes.isEmpty && terminal.keyPresses.isEmpty)
+        #expect(log.lines.isEmpty)
+    }
+
+    @Test func aLimitIsReadOnlyInAClaudeChatsOwnPane() async {
+        chats.byID["outside"] = WritableChat(agent: .claudeCode, pid: 175, isWaiting: false, isInTmux: false)
+        terminal.add(pid: 175, pane: "%175", screens: [Screens.limitReached])
+        place("codex", pid: 176, agent: .codex, screens: [Screens.limitReached])
+        place("nested", pid: 177, screens: [Screens.limitReached])
+        chats.byID["nested"]?.otherProcesses = [178]
+        terminal.addProcess(178, pane: "%177")
+        place("copying", pid: 179, screens: [Screens.limitReached])
+        terminal.setMode(true, pane: "%179")
+        for id in ["outside", "codex", "nested", "copying", "ended"] {
+            #expect(await !writer.showsUsageLimit(sessionID: id), "\(id)")
+        }
+        #expect(await !makeWriter(terminal: nil).showsUsageLimit(sessionID: "codex"))
+        #expect(!terminal.calls.contains { if case .capture = $0 { true } else { false } })
+    }
+
+    @Test(.timeLimit(.minutes(1))) func readingForALimitHoldsNoWriteUp() async {
+        place("limited", pid: 180, screens: [Screens.limitReached])
+        place("open", pid: 181, screens: [Screens.empty, Screens.pasted])
+        let writer = writer
+        let (held, hold) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        let terminal = terminal
+        // The reading stops in its first capture; the write's captures go on.
+        terminal.captureGate = {
+            terminal.captureGate = nil
+            reach.yield()
+            for await _ in held { break }
+        }
+        let reading = Task { await writer.showsUsageLimit(sessionID: "limited") }
+        for await _ in reached { break }
+        #expect(await writer.send("Ship it", to: ["open"]) == SendResult(sent: ["open"], notSent: []))
+        hold.yield()
+        #expect(await reading.value)
+    }
+
     // MARK: Privacy
 
     @Test func logsCarryNoText() async {

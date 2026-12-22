@@ -67,6 +67,49 @@ struct HookPayloadFilterTests {
         }
     }
 
+    // MARK: A turn cut short (dialogs spec §5)
+
+    @Test func onlyDocumentedErrorKindsAreKept() throws {
+        let secret = "SECRET-CONTENT"
+        func failure(_ error: Any?, event: String = "StopFailure") throws -> HookEvent {
+            var root: [String: Any] = [
+                "hook_event_name": event, "session_id": sessionID,
+                "error_details": "\(secret) details", "last_assistant_message": "\(secret) message",
+            ]
+            root["error"] = error
+            let payload = try #require(parse(root))
+            // Neither text reaches the event, nor does a value that is not kept.
+            let line = String(decoding: try HookEventFile.line(for: payload.event), as: UTF8.self)
+            #expect(!line.contains(secret))
+            #expect(!line.contains("error_details") && !line.contains("last_assistant_message"))
+            return payload.event
+        }
+        let limited = try failure("rate_limit")
+        #expect(limited.errorKind == "rate_limit")
+        #expect(limited.isRateLimitFailure)
+        // Another documented value, one not known, text, something that is no text, none.
+        for other: Any? in ["server_error", "rate_limit_exceeded", "RATE_LIMIT", "\(secret) rate_limit", ["rate_limit"], 429, nil] {
+            let event = try failure(other)
+            #expect(event.errorKind == nil)
+            #expect(!event.isRateLimitFailure)
+        }
+        // Only the event that says a turn was cut short carries it.
+        #expect(try failure("rate_limit", event: "Stop").errorKind == nil)
+        #expect(try failure("rate_limit", event: "Notification").errorKind == nil)
+    }
+
+    @Test func linesWithAnotherErrorKindOrNoneStillDecode() throws {
+        let line = #"{"name":"StopFailure","sessionID":"s1","time":1791201600}"#
+        let old = try HookEventFile.decoder().decode(HookEvent.self, from: Data(line.utf8))
+        #expect(old.name == .stopFailure)
+        #expect(!old.isRateLimitFailure)
+        // A value a later build may write does not lose the event.
+        let later = line.replacingOccurrences(of: "{\"name\"", with: "{\"errorKind\":\"billing\",\"name\"")
+        let event = try HookEventFile.decoder().decode(HookEvent.self, from: Data(later.utf8))
+        #expect(event.name == .stopFailure)
+        #expect(!event.isRateLimitFailure)
+    }
+
     @Test func dropsUnknownEventsAndInvalidInput() {
         #expect(parse(["hook_event_name": "PostCompact", "session_id": sessionID]) == nil)
         #expect(parse(["session_id": sessionID]) == nil)

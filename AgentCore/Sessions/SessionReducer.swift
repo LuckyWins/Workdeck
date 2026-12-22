@@ -78,6 +78,9 @@ nonisolated enum SessionReducer {
         session.termProgram = event.termProgram ?? session.termProgram
         session.instance = event.instance ?? session.instance
         session.lastEventAt = max(session.lastEventAt, event.time)
+        if isMove(event) {
+            session.lastMoveAt = max(session.lastMoveAt ?? event.time, event.time)
+        }
 
         switch event.name {
         case .sessionStart:
@@ -161,6 +164,9 @@ nonisolated enum SessionReducer {
         case .stopFailure:
             // The turn was cut short (a plan limit, an API error): no Stop follows, and it did not finish, so
             // `lastStopAt` stays and no "finished" alert shows. Foreground agents ended with it.
+            if event.isRateLimitFailure {
+                session.rateLimitFailureAt = max(session.rateLimitFailureAt ?? event.time, event.time)
+            }
             session.action = nil
             session.agents.removeAll { !$0.isBackground }
             setStatus(.idle, at: event.time, on: &session)
@@ -183,6 +189,16 @@ nonisolated enum SessionReducer {
             session.hasEnded = true
         }
         return session
+    }
+
+    /// The chat itself went on (`ClaudeSession.lastMoveAt`): both events of a tool call say so, since a settings file
+    /// connected by an earlier Workdeck has no `PreToolUse`.
+    private static func isMove(_ event: HookEvent) -> Bool {
+        guard event.agentID == nil else { return false }
+        return switch event.name {
+        case .userPromptSubmit, .preToolUse, .postToolUse, .stop, .sessionStart: true
+        default: false
+        }
     }
 
     /// An agent's own tool call updates that agent; a call without an agent ID is the main agent's and joins the ticker.

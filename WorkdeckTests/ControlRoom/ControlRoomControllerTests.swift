@@ -176,6 +176,18 @@ final class HeldSleep {
     }
 }
 
+/// The accounts' usage as last read, by account name; one left out has none.
+@MainActor
+final class FakeAccountUsage {
+    var windows: [String: [UsageWindow]] = [:]
+}
+
+/// The pause between two looks at the plan limits, for a test that makes them itself: ends only when cancelled.
+@Sendable
+nonisolated func endlessPause() async {
+    try? await Task.sleep(for: .seconds(86_400))
+}
+
 @MainActor
 final class ActivatedSessions {
     var claude: [String] = []
@@ -192,6 +204,7 @@ struct ControlRoomControllerTests {
     /// The controller's now: an hour after `fixedNow` until a test moves it.
     let clock = ControlRoomTestClock()
     let dayChange = DayChangeTrigger()
+    let usage = FakeAccountUsage()
 
     var claudeLive: URL { root.appending(path: "sessions") }
     var claudeArchive: URL { ClaudeSessionStore.archiveDirectory(for: claudeLive) }
@@ -209,9 +222,11 @@ struct ControlRoomControllerTests {
         sleep: @escaping @Sendable (Duration) async -> Void = { _ in },
         liveness: any ProcessLiveness = FakeLiveness(),
         terminal: (any ChatTerminal)? = nil,
-        workdeckTmux: (any WorkdeckTmuxing)? = nil
+        workdeckTmux: (any WorkdeckTmuxing)? = nil,
+        limitPause: @escaping @Sendable () async -> Void = { await endlessPause() }
     ) -> ControlRoomController {
         let lists = lists
+        let usage = usage
         let activated = activated
         let clock = clock
         let dayChange = dayChange
@@ -228,6 +243,8 @@ struct ControlRoomControllerTests {
             sleep: sleep,
             terminal: { terminal },
             liveness: liveness,
+            usage: { usage.windows[$0 ?? "main"] ?? [] },
+            limitPause: limitPause,
             dayChanges: { dayChange.handler = $0 }
         )
     }
@@ -2732,6 +2749,308 @@ struct ControlRoomControllerTests {
             "k", pid: 105, on: "AskUserQuestion", call: .questions([Screens.lunchAsked]), screens: [Screens.lunch], terminal: terminal
         )
         #expect(cold.quickAnswerOffer(for: coldItem) == .none)
+    }
+
+    // MARK: Plan limits (dialogs spec §5)
+
+    /// A window `resetsIn` seconds after the controller's now.
+    private func used(_ kind: UsageWindowKind, _ percent: Double, resetsIn seconds: TimeInterval = 3600) -> UsageWindow {
+        UsageWindow(kind: kind, usedPercent: percent, resetsAt: clock.now.addingTimeInterval(seconds))
+    }
+
+    /// A chat in Workdeck's tmux as its events make it; their times are seconds before the controller's now.
+    private func reduced(_ id: String, _ events: [(HookEventName, TimeInterval, (inout HookEvent) -> Void)]) throws -> ClaudeSession {
+        tmux.names[id] = "s-\(id)"
+        return try #require(SessionReducer.reduce(events.map { name, ago, configure in
+            event(name, 3600 - ago, session: id, configure)
+        }))
+    }
+
+    /// A prompt 100 s ago and the turn's `rate_limit` failure 90 s ago, then `events`.
+    private func limited(_ id: String, _ events: (HookEventName, TimeInterval, (inout HookEvent) -> Void)...) throws -> ClaudeSession {
+        try reduced(id, [(.userPromptSubmit, 100, { _ in }), (.stopFailure, 90, { $0.errorKind = "rate_limit" })] + events)
+    }
+
+    @Test func aFullWindowPutsItsAccountsChatsAtTheLimit() async {
+        var work = session("work", status: .working)
+        work.instance = "work"
+        var other = session("other", status: .working)
+        other.instance = "other"
+        lists.claude = [session("busy", status: .working), session("idle"), work, other]
+        tmux.names = ["busy": "s1", "idle": "s2", "work": "s3", "other": "s4"]
+        usage.windows = ["main": [used(.fiveHour, 100), used(.sevenDay, 40, resetsIn: 90_000)], "work": [used(.fiveHour, 99)]]
+        let controller = makeController()
+        #expect(controller.limit(of: "busy") == nil, "nothing is known while the window is closed")
+        controller.isOpen = true
+        await controller.settle()
+
+        let resetsAt = clock.now.addingTimeInterval(3600)
+        #expect(controller.limit(of: "busy") == ChatLimit(account: "main", window: .fiveHour, resetsAt: resetsAt, stoppedMidTask: true))
+        #expect(controller.limit(of: "idle") == ChatLimit(account: "main", window: .fiveHour, resetsAt: resetsAt, stoppedMidTask: false))
+        #expect(controller.limit(of: "work") == nil)
+        #expect(controller.limit(of: "other") == nil, "an account without usage is not at its limit")
+        #expect(controller.limit(of: "gone") == nil)
+
+        // Another account fills with no event of its chats: the next look finds it.
+        usage.windows["work"] = [used(.sevenDay, 100, resetsIn: 90_000)]
+        await controller.checkLimits()
+        #expect(controller.limit(of: "work")?.account == "work")
+        #expect(controller.limit(of: "work")?.window == .sevenDay)
+
+        controller.isOpen = false
+        #expect(controller.limit(of: "busy") == nil)
+    }
+
+    @Test func aResetEndsIt() async throws {
+        lists.claude = [session("full", status: .working), try limited("failed")]
+        tmux.names["full"] = "s-full"
+        usage.windows = ["main": [used(.fiveHour, 100)]]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.limit(of: "full") != nil)
+        #expect(controller.limit(of: "failed") != nil)
+
+        clock.now = clock.now.addingTimeInterval(3599)
+        await controller.checkLimits()
+        #expect(controller.limit(of: "full") != nil)
+        #expect(controller.limit(of: "failed") != nil)
+        clock.now = clock.now.addingTimeInterval(1)
+        await controller.checkLimits()
+        #expect(controller.limit(of: "full") == nil)
+        #expect(controller.limit(of: "failed") == nil)
+        // The next window's usage does not bring the old mark back, not even in a window opened later.
+        usage.windows = ["main": [used(.fiveHour, 2, resetsIn: 5 * 3600 - 10)]]
+        await controller.checkLimits()
+        #expect(controller.limit(of: "failed") == nil)
+        controller.isOpen = false
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.limit(of: "failed") == nil)
+    }
+
+    @Test func aRateLimitFailureMarksItsChat() async throws {
+        // The weekly window often stops short of 100 %.
+        usage.windows = ["main": [used(.fiveHour, 30), used(.sevenDay, 98, resetsIn: 90_000)]]
+        var work = try limited("work")
+        work.instance = "work"
+        lists.claude = [
+            try limited("failed"), work, session("fine", status: .working),
+            // Another API error is no limit.
+            try reduced("error", [(.userPromptSubmit, 100, { _ in }), (.stopFailure, 90, { _ in })]),
+        ]
+        tmux.names["fine"] = "s-fine"
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        // It reads as idle, and its task was cut short.
+        #expect(lists.claude[0].status == .idle)
+        #expect(controller.limit(of: "failed")
+                == ChatLimit(account: "main", window: .sevenDay, resetsAt: clock.now.addingTimeInterval(90_000), stoppedMidTask: true))
+        // No usage is known for its account.
+        #expect(controller.limit(of: "work") == ChatLimit(account: "work", window: nil, resetsAt: nil, stoppedMidTask: true))
+        #expect(controller.limit(of: "fine") == nil)
+        #expect(controller.limit(of: "error") == nil)
+
+        // Found again when the window opens again.
+        controller.isOpen = false
+        #expect(controller.limit(of: "failed") == nil)
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.limit(of: "failed")?.window == .sevenDay)
+    }
+
+    @Test func aPromptOrAnEventAfterItEndsTheMark() async throws {
+        lists.claude = [
+            try limited("prompt", (.userPromptSubmit, 50, { _ in })),
+            try limited("tool", (.preToolUse, 50, { $0.action = "Read a.swift" })),
+            try limited("stop", (.stop, 50, { _ in })),
+            try limited("start", (.sessionStart, 50, { $0.source = "resume" })),
+            try limited("agent", (.subagentStart, 50, { $0.agentID = "a1" }), (.preToolUse, 40, { $0.agentID = "a1" })),
+        ]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        for id in ["prompt", "tool", "stop", "start"] {
+            #expect(controller.limit(of: id) == nil, "\(id)")
+        }
+        #expect(controller.limit(of: "agent") != nil, "a subagent's event is not the chat going on")
+
+        // While the window is open too, as soon as the store has it.
+        lists.claude = [try limited("agent", (.userPromptSubmit, 5, { _ in }))]
+        await controller.settle()
+        #expect(controller.limit(of: "agent") == nil)
+    }
+
+    @Test func anIdlePromptKeepsTheMark() async throws {
+        lists.claude = [try limited("a", (.notification, 30, { $0.notificationType = "idle_prompt" }))]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.limit(of: "a")?.stoppedMidTask == true)
+    }
+
+    /// Chats whose panes show the line of a reached limit, their processes 201, 202… in panes `%201`, `%202`…
+    private func showingTheLimit(_ sessions: [ClaudeSession], terminal: FakeChatTerminal, liveness: FakeLiveness) -> [ClaudeSession] {
+        sessions.enumerated().map { index, chat in
+            var chat = chat
+            let pid = Int32(201 + index)
+            chat.pid = pid
+            liveness.startTimes[pid] = fixedNow.addingTimeInterval(-60)
+            terminal.add(pid: pid, pane: "%\(pid)", screens: [Screens.limitReached])
+            return chat
+        }
+    }
+
+    @Test func theScreenIsReadOnlyWhenSilentAndNearlyFull() async throws {
+        let terminal = FakeChatTerminal()
+        let liveness = FakeLiveness()
+        func chat(_ id: String, silent seconds: TimeInterval, status: SessionStatus = .working, instance: String? = nil) -> ClaudeSession {
+            var chat = session(id, last: 3600 - seconds, status: status)
+            chat.instance = instance
+            return chat
+        }
+        lists.claude = showingTheLimit([
+            chat("silent", silent: 30), chat("speaking", silent: 29), chat("idle", silent: 300, status: .idle),
+            chat("waiting", silent: 300, status: .waiting), chat("room", silent: 300, instance: "room"),
+            chat("unknown", silent: 300, instance: "unknown"), chat("reset", silent: 300, instance: "reset"),
+        ], terminal: terminal, liveness: liveness)
+        tmux.names = Dictionary(uniqueKeysWithValues: lists.claude.map { ($0.id, "s-\($0.id)") })
+        usage.windows = [
+            "main": [used(.fiveHour, 20), used(.sevenDay, 90, resetsIn: 90_000)],
+            "room": [used(.fiveHour, 89.9)],
+            "reset": [used(.fiveHour, 99, resetsIn: -1)],
+        ]
+        let controller = makeController(liveness: liveness, terminal: terminal)
+        await controller.checkLimits()
+        #expect(terminal.calls.isEmpty, "nothing is read while the window is closed")
+        controller.isOpen = true
+        await controller.settle()
+        #expect(terminal.calls.isEmpty, "opening reads no screen")
+
+        await controller.checkLimits()
+        #expect(controller.limit(of: "silent")
+                == ChatLimit(account: "main", window: .sevenDay, resetsAt: clock.now.addingTimeInterval(90_000), stoppedMidTask: true))
+        #expect(Set(terminal.calls.compactMap(\.pane)) == ["%201"])
+        for id in ["speaking", "idle", "waiting", "room", "unknown", "reset"] {
+            #expect(controller.limit(of: id) == nil, "\(id)")
+        }
+        // Known to be at its limit: its screen is not read again, whatever the notification a minute later says.
+        let calls = terminal.calls.count
+        await controller.checkLimits()
+        #expect(terminal.calls.count == calls)
+        lists.claude[0].status = .idle
+        lists.claude[0].lastEventAt = clock.now
+        await controller.settle()
+        await controller.checkLimits()
+        #expect(terminal.calls.count == calls)
+        #expect(controller.limit(of: "silent")?.stoppedMidTask == true)
+
+        // The chat goes on: the mark ends, and once it is silent again its screen is read again.
+        lists.claude[0].status = .working
+        lists.claude[0].lastMoveAt = clock.now.addingTimeInterval(1)
+        lists.claude[0].lastEventAt = clock.now.addingTimeInterval(1)
+        await controller.settle()
+        #expect(controller.limit(of: "silent") == nil)
+        clock.now = clock.now.addingTimeInterval(31)
+        await controller.checkLimits()
+        #expect(controller.limit(of: "silent") != nil)
+    }
+
+    @Test func aScreenWithoutTheLineMarksNothing() async {
+        let terminal = FakeChatTerminal()
+        let controller = await writableController([session("a", status: .working)], terminal: terminal)
+        usage.windows = ["main": [used(.fiveHour, 95)]]
+        await controller.checkLimits()
+        #expect(captures(terminal) == 1, "one that does not show it settles it")
+        #expect(controller.limit(of: "a") == nil)
+    }
+
+    @Test func codexAndOutsideTmuxAreLeftOut() async throws {
+        let terminal = FakeChatTerminal()
+        let liveness = FakeLiveness()
+        let placed = showingTheLimit(
+            [session("codex", agent: .codex, status: .working), session("outside", status: .working), try limited("failed")],
+            terminal: terminal, liveness: liveness
+        )
+        lists.codex = [placed[0]]
+        lists.claude = [placed[1], placed[2]]
+        tmux.names = ["codex": "s1"]
+        usage.windows = ["main": [used(.fiveHour, 100)]]
+        let controller = makeController(liveness: liveness, terminal: terminal)
+        controller.isOpen = true
+        await controller.settle()
+        await controller.checkLimits()
+        for id in ["codex", "outside", "failed"] {
+            #expect(controller.limit(of: id) == nil, "\(id)")
+        }
+        #expect(terminal.calls.isEmpty)
+        // One that comes to Workdeck's tmux is at it.
+        tmux.names["failed"] = "s2"
+        #expect(await controller.readTmuxNow())
+        #expect(controller.limit(of: "failed") != nil)
+    }
+
+    @Test(.timeLimit(.minutes(1))) func limitsAreLookedAtAfterEachPauseWhileOpen() async {
+        let terminal = FakeChatTerminal()
+        let liveness = FakeLiveness()
+        lists.claude = showingTheLimit([session("a", status: .working), session("b", status: .working)], terminal: terminal, liveness: liveness)
+        tmux.names = ["a": "s1", "b": "s2"]
+        usage.windows = ["main": [used(.fiveHour, 95)]]
+        let (pauses, asked) = AsyncStream.makeStream(of: CheckedContinuation<Void, Never>.self)
+        let controller = makeController(liveness: liveness, terminal: terminal, limitPause: { await withCheckedContinuation { asked.yield($0) } })
+        controller.isOpen = true
+        await controller.settle()
+        var pause = pauses.makeAsyncIterator()
+        let first = await pause.next()
+        #expect(terminal.calls.isEmpty)
+
+        // One look, one chat after the other; then the next pause.
+        first?.resume()
+        let second = await pause.next()
+        #expect(terminal.calls.compactMap(\.pane) == ["%201", "%201", "%201", "%202", "%202", "%202"])
+        #expect(controller.limit(of: "a") != nil && controller.limit(of: "b") != nil)
+
+        // Closed meanwhile: no look comes after it, also once the window is open again with a pause of its own.
+        controller.isOpen = false
+        controller.isOpen = true
+        let third = await pause.next()
+        await controller.settle()
+        let calls = terminal.calls.count
+        second?.resume()
+        for _ in 0..<20 { await Task.yield() }
+        await controller.settle()
+        #expect(terminal.calls.count == calls)
+        controller.isOpen = false
+        third?.resume()
+    }
+
+    @Test(.timeLimit(.minutes(1))) func closingDropsAScreenBeingRead() async {
+        let terminal = FakeChatTerminal()
+        let liveness = FakeLiveness()
+        lists.claude = showingTheLimit([session("a", status: .working), session("b", status: .working)], terminal: terminal, liveness: liveness)
+        tmux.names = ["a": "s1", "b": "s2"]
+        usage.windows = ["main": [used(.fiveHour, 95)]]
+        let controller = makeController(liveness: liveness, terminal: terminal)
+        controller.isOpen = true
+        await controller.settle()
+        let (held, hold) = AsyncStream.makeStream(of: Void.self)
+        let (reached, reach) = AsyncStream.makeStream(of: Void.self)
+        terminal.captureGate = {
+            terminal.captureGate = nil
+            reach.yield()
+            for await _ in held { break }
+        }
+        let look = Task { await controller.checkLimits() }
+        for await _ in reached { break }
+        controller.isOpen = false
+        controller.isOpen = true
+        await controller.settle()
+        hold.yield()
+        await look.value
+        #expect(controller.limit(of: "a") == nil, "read for a window that closed since")
+        #expect(!terminal.calls.contains(.capture("%202")))
     }
 }
 

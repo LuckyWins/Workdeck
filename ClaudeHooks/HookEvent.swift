@@ -67,9 +67,20 @@ nonisolated struct HookEvent: Codable, Equatable, Sendable {
     var editedFiles: [String]?
     /// The extra instance whose hook wrote this event (`--instance <name>`); `nil` for the main one.
     var instance: String?
+    /// `StopFailure` only: `rate_limit` when the turn was cut short by a plan limit, else nothing. Text, so that a value a
+    /// later build may keep does not lose the event.
+    var errorKind: String?
     /// Codex's session file, written by hooks before 2026-10-16; still decoded from old event files, never read (Codex
     /// sessions spec §4).
     var transcriptPath: String?
+
+    /// The one value of `StopFailure`'s `error` that is kept.
+    static let rateLimit = "rate_limit"
+
+    /// A plan limit cut the turn short.
+    var isRateLimitFailure: Bool {
+        name == .stopFailure && errorKind == Self.rateLimit
+    }
 
     /// The counts of an applied edit; `nil` for every other event.
     var lineCounts: LineCounts? {

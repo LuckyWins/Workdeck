@@ -36,6 +36,11 @@ nonisolated enum ChatScreen: Equatable, Sendable, CustomStringConvertible, Custo
         }
     }
 
+    /// The lines' text without their attributes and trailing spaces, the blank ones at the bottom left out.
+    static func text(of lines: [String]) -> [String] {
+        ScreenLine.parse(lines).map(\.text)
+    }
+
     var description: String {
         switch self {
         case .promptEmpty: "ChatScreen.promptEmpty"

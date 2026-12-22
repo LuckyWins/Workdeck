@@ -41,6 +41,8 @@ enum ChatScreenFixtures {
         claudeBox("❯" + nbsp + "Ship it", above: history + ["\u{1B}[38;5;174m\(spinner)\u{1B}[39m"],
                   footer: ["  5h 12%", "  ⏸ manual mode on · esc to interrupt"])
     }
+    /// A chat that waits at its plan limit for the reset (its line as the docs quote it; how it is drawn is made up).
+    static let limitReached = claudeBox("❯" + nbsp, above: history + [gray("Usage limit reached · limit resets 3:45pm"), ""])
     /// A pasted text that starts with `!`: Claude Code's bash mode, which the recognizers do not know.
     static let bashMode = claudeBox("\u{1B}[38;5;211m!" + nbsp + "\u{1B}[39mls -la", footer: ["  5h 12%", "  ! for bash mode"])
     /// The box without its bottom rule.

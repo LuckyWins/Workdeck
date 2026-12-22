@@ -538,4 +538,53 @@ struct SessionReducerTests {
         let failed = SessionReducer.apply(hookEvent(.stopFailure, at: 900), to: working)
         #expect(SessionAlertPolicy.alerts(previous: [working], current: [failed], notifyFinished: true, finishedAfter: 0, notifyNeedsYou: true, frontmostBundleID: nil).isEmpty)
     }
+
+    // MARK: A turn cut short by a plan limit (dialogs spec §5)
+
+    private let limited = hookEvent(.stopFailure, at: 100) { $0.errorKind = "rate_limit" }
+
+    private func rateLimitedAt(_ events: HookEvent...) throws -> Date? {
+        try #require(SessionReducer.reduce([start, hookEvent(.userPromptSubmit, at: 1), limited] + events)).rateLimitedAt
+    }
+
+    @Test func aRateLimitFailureIsRemembered() throws {
+        #expect(try rateLimitedAt() == limited.time)
+        // Another failure of the API says nothing of the plan.
+        let other = try #require(SessionReducer.reduce([start, hookEvent(.userPromptSubmit, at: 1), hookEvent(.stopFailure, at: 100)]))
+        #expect(other.rateLimitedAt == nil)
+    }
+
+    @Test func theChatMovingEndsARateLimitFailure() throws {
+        #expect(try rateLimitedAt(hookEvent(.userPromptSubmit, at: 110)) == nil)
+        #expect(try rateLimitedAt(hookEvent(.preToolUse, at: 110)) == nil)
+        // `PreToolUse` is optional in a settings file: the call's other event says it too.
+        #expect(try rateLimitedAt(hookEvent(.postToolUse, at: 110)) == nil)
+        #expect(try rateLimitedAt(hookEvent(.stop, at: 110)) == nil)
+        for source in ["resume", "clear", "startup", "compact"] {
+            #expect(try rateLimitedAt(hookEvent(.sessionStart, at: 110) { $0.source = source }) == nil, "\(source)")
+        }
+        // A second failure marks it again.
+        let again = hookEvent(.stopFailure, at: 120) { $0.errorKind = "rate_limit" }
+        #expect(try rateLimitedAt(hookEvent(.userPromptSubmit, at: 110), again) == again.time)
+    }
+
+    @Test func notificationsAndSubagentsLeaveARateLimitFailure() throws {
+        #expect(try rateLimitedAt(hookEvent(.notification, at: 160) { $0.notificationType = "idle_prompt" }) == limited.time)
+        #expect(try rateLimitedAt(hookEvent(.notification, at: 160) { $0.notificationType = "permission_prompt" }) == limited.time)
+        #expect(try rateLimitedAt(
+            hookEvent(.subagentStart, at: 110) { $0.agentID = "a1" },
+            hookEvent(.preToolUse, at: 111) { $0.agentID = "a1"; $0.action = "Read a.swift" },
+            hookEvent(.postToolUse, at: 112) { $0.agentID = "a1" },
+            hookEvent(.subagentStop, at: 113) { $0.agentID = "a1" }
+        ) == limited.time)
+    }
+
+    /// Async hooks are written out of order, by more than the store holds events back to sort them.
+    @Test func whatHappenedBeforeTheFailureDoesNotEndIt() throws {
+        let session = try #require(SessionReducer.reduce([start, hookEvent(.userPromptSubmit, at: 1), limited]))
+        let late = SessionReducer.apply(hookEvent(.postToolUse, at: 99), to: session)
+        #expect(late.rateLimitedAt == limited.time)
+        let moved = SessionReducer.apply(hookEvent(.userPromptSubmit, at: 200), to: session)
+        #expect(SessionReducer.apply(limited, to: moved).rateLimitedAt == nil)
+    }
 }

@@ -165,6 +165,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) lazy var controlRoom: ControlRoomController = {
         let claudeStore = claudeCode.sessions.store
         let codexStore = codex.sessions.store
+        let limits = claudeCode.limits
         let home = FileManager.default.homeDirectoryForCurrentUser
         return ControlRoomController(
             claudeSessions: { claudeStore.sessions + claudeStore.blankSessions },
@@ -181,7 +182,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             activateClaude: { [unowned self] in claudeCode.sessions.activateSession(id: $0) },
             activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) },
             // Workdeck's tmux, found at each write; without tmux nothing is written.
-            terminal: { WorkdeckTmuxController.installedTmux().map { TmuxChatTerminal(tmux: $0) } }
+            terminal: { WorkdeckTmuxController.installedTmux().map { TmuxChatTerminal(tmux: $0) } },
+            usage: { limits.account(named: $0)?.store.allWindows ?? [] }
         )
     }()
 

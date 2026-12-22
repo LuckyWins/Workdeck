@@ -77,6 +77,9 @@ final class ControlRoomController {
     /// Writes messages and answers into the chats in Workdeck's tmux (part 3 spec §6).
     @ObservationIgnored let writer: ControlRoomWriter
     @ObservationIgnored private let liveness: any ProcessLiveness
+    /// An account's usage windows as last read, by its instance's name (`nil`: the main one).
+    @ObservationIgnored private let usage: (String?) -> [UsageWindow]
+    @ObservationIgnored private let limitPause: @Sendable () async -> Void
 
     // Kept while closed: limit alerts (in no file) and the interrupts the store adds (in no file either).
     @ObservationIgnored private var limits: [(Date, String)] = []
@@ -105,13 +108,17 @@ final class ControlRoomController {
     /// Each live chat's waiting request as last worked out, with the summary and count of the events it came from: a
     /// chat whose events did not change is not walked again.
     @ObservationIgnored private var waitingMemo: [String: (summary: HeldEvents.Summary, count: Int, request: ControlRoomWaitingRequest?)] = [:]
+    /// What said each chat reached its plan limit, beside its account's usage.
+    @ObservationIgnored private var limitMarks: [String: LimitMark] = [:]
+    @ObservationIgnored private var limitChecks: Task<Void, Never>?
     /// Changes on every open and close, so work started while shown never lands after the window closed.
     @ObservationIgnored private var showing = 0
     @ObservationIgnored private var tasks: [UUID: Task<Void, Never>] = [:]
 
     /// `historyDirectories`: each agent's live event folder and its archive. `terminal`: Workdeck's tmux for the writer,
-    /// `nil` without tmux. `liveness` tells a chat's own process from a later one that took its PID. `dayChanges` calls its
-    /// handler when the calendar day changes.
+    /// `nil` without tmux. `liveness` tells a chat's own process from a later one that took its PID. `usage`: an
+    /// account's windows by its instance's name, `nil` for the main one; `limitPause` ends when the plan limits are to be
+    /// looked at again. `dayChanges` calls its handler when the calendar day changes.
     init(
         claudeSessions: @escaping () -> [ClaudeSession],
         codexSessions: @escaping () -> [ClaudeSession],
@@ -125,6 +132,8 @@ final class ControlRoomController {
         sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) },
         terminal: @escaping () -> (any ChatTerminal)? = { nil },
         liveness: any ProcessLiveness = SystemProcessLiveness(),
+        usage: @escaping (String?) -> [UsageWindow] = { _ in [] },
+        limitPause: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: limitCheckInterval) },
         dayChanges: (@escaping @MainActor @Sendable () -> Void) -> Void = { ControlRoomController.observeDayChanges($0) }
     ) {
         self.claudeSessions = claudeSessions
@@ -139,6 +148,8 @@ final class ControlRoomController {
         self.sleep = sleep
         writer = ControlRoomWriter(terminal: terminal, sleep: sleep)
         self.liveness = liveness
+        self.usage = usage
+        self.limitPause = limitPause
         today = calendar.startOfDay(for: clock())
         reader.onRead = { [weak self] in self?.rebuildRows() }
         reader.heldEvents = { [weak self] in self?.held.events[$0] ?? [] }
@@ -678,6 +689,91 @@ final class ControlRoomController {
         }
     }
 
+    // MARK: Plan limits (dialogs spec §5)
+
+    /// The usage is looked at again this often while the window is open, since a window fills and resets with no event of
+    /// a chat, and so are the screens that may show a reached limit: a chat's own at most once in that time.
+    nonisolated static let limitCheckInterval: Duration = .seconds(30)
+    /// A working chat silent this long may be waiting at its limit.
+    static let limitSilence: TimeInterval = 30
+
+    /// The live Claude Code chats in Workdeck's tmux that are at their limit, by session ID.
+    private(set) var chatLimits: [String: ChatLimit] = [:]
+
+    /// The plan limit a chat is at; `nil` when it is at none, for a Codex chat or one outside Workdeck's tmux, and while
+    /// the window is closed.
+    func limit(of sessionID: String) -> ChatLimit? {
+        chatLimits[sessionID]
+    }
+
+    /// Looks at the accounts' usage again, then at the screen of each chat that may wait at its limit, one after another.
+    func checkLimits() async {
+        guard isOpen else { return }
+        rebuildChatLimits()
+        let showing = showing
+        for session in currentSessionList where mayWaitAtLimit(session.id) {
+            // A prompt that comes while the screen is read is after the mark, and ends it.
+            let at = clock()
+            let isShown = await writer.showsUsageLimit(sessionID: session.id)
+            guard self.showing == showing else { return }
+            if isShown {
+                limitMarks[session.id] = LimitMark(at: at)
+                rebuildChatLimits()
+            }
+        }
+    }
+
+    /// Whether a chat's screen is worth reading for the line of a reached limit: nothing else said so yet, it reads as
+    /// working but has been silent, and its account is nearly out. Asked right before each, as the ones before took time.
+    private func mayWaitAtLimit(_ sessionID: String) -> Bool {
+        guard let session = tmuxClaudeSessions.first(where: { $0.id == sessionID }), session.status == .working,
+              limitMarks[sessionID]?.hasEnded != false else { return false }
+        let now = clock()
+        return now.timeIntervalSince(session.lastEventAt) >= Self.limitSilence && ChatLimit.isNear(usage(session.instance), now: now)
+    }
+
+    /// Works out each chat's limit from its account's usage and its mark. A mark goes once the chat moved or left, and one
+    /// that ended at a reset is kept until then, so that later usage does not bring it back.
+    private func rebuildChatLimits() {
+        let now = clock()
+        var marks: [String: LimitMark] = [:]
+        var atLimit: [String: ChatLimit] = [:]
+        for session in tmuxClaudeSessions {
+            let windows = usage(session.instance)
+            var mark = limitMarks[session.id].flatMap { session.hasMoved(since: $0.at) ? nil : $0 }
+            if let failed = session.rateLimitedAt, failed > mark?.at ?? .distantPast {
+                mark = LimitMark(at: failed)
+            }
+            mark?.update(windows: windows, now: now)
+            marks[session.id] = mark
+            atLimit[session.id] = ChatLimit.of(session, windows: windows, mark: mark, now: now)
+        }
+        limitMarks = marks
+        if atLimit != chatLimits {
+            chatLimits = atLimit
+        }
+    }
+
+    /// The Claude Code chats Workdeck's tmux sessions show now, blank ones included.
+    private var tmuxClaudeSessions: [ClaudeSession] {
+        let shown = Set(tmuxChats.values.map(\.chat.sessionID))
+        return currentSessionList.filter { $0.agent == .claudeCode && shown.contains($0.id) }
+    }
+
+    /// Checks the limits after each pause until the window closes: never two looks at once, and a chat's screen is not read
+    /// sooner than a whole pause after its last time, whatever the look took.
+    private func startLimitChecks() {
+        let showing = showing
+        let pause = limitPause
+        limitChecks = Task { [weak self] in
+            while !Task.isCancelled {
+                await pause()
+                guard let self, self.showing == showing else { return }
+                await track { [weak self] in await self?.checkLimits() }.value
+            }
+        }
+    }
+
     // MARK: Inputs
 
     /// A store's tap: the raw events it read, in file order.
@@ -746,6 +842,7 @@ final class ControlRoomController {
         currentSessionList = currentSessions()
         tmuxIsRequested = true
         refreshTmux()
+        startLimitChecks()
         let directories = historyDirectories
         let since = clock().addingTimeInterval(-FeedBuilder.history)
         historyLoad = track { [weak self] in
@@ -775,6 +872,10 @@ final class ControlRoomController {
         showing += 1
         historyLoad?.cancel()
         historyLoad = nil
+        limitChecks?.cancel()
+        limitChecks = nil
+        limitMarks = [:]
+        chatLimits = [:]
         pendingTaps = nil
         isLoading = false
         held = HeldEvents()
@@ -1117,6 +1218,7 @@ final class ControlRoomController {
             tmuxChats = tmuxRows
             onTmuxChatsChange?()
         }
+        rebuildChatLimits()
         let endedRows = ControlRoomChat.ended(
             held.summaries,
             live: liveIDs,
