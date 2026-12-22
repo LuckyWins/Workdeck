@@ -2788,6 +2788,62 @@ struct ControlRoomControllerTests {
         try reduced(id, [(.userPromptSubmit, 100, { _ in }), (.stopFailure, 90, { $0.errorKind = "rate_limit" })] + events)
     }
 
+    /// The chat's own feed follows its limit with no event of the chat: the row comes at the time it was known, or after the
+    /// chat's last event, and goes with the limit.
+    @Test func aChatsFeedFollowsItsLimit() async throws {
+        lists.claude = [session("a", last: 2, status: .working), session("b", last: 1)]
+        tmux.names = ["a": "s1", "b": "s2"]
+        write(turn("a", at: 0), to: claudeLive)
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        controller.filter.chat = "a"
+        await controller.settle()
+        func row() -> (limit: ChatLimit, at: Date)? {
+            guard case let .system(chat?, .reached(limit), at)? = controller.items.last, chat.sessionID == "a" else { return nil }
+            return (limit, at)
+        }
+        #expect(row() == nil)
+        let known = clock.now
+        usage.windows = ["main": [used(.fiveHour, 100)]]
+        await controller.checkLimits()
+        #expect(row()?.limit == controller.limit(of: "a") && row()?.at == known)
+        // Later looks change nothing.
+        clock.now = known.addingTimeInterval(30)
+        let builds = controller.itemRebuilds
+        await controller.checkLimits()
+        #expect(row()?.at == known && controller.itemRebuilds == builds)
+        // Another chat's feed has its own.
+        controller.filter.chat = "b"
+        #expect(controller.items.contains { if case let .system(chat?, .reached, _) = $0 { chat.sessionID == "b" } else { false } })
+        controller.filter.chat = nil
+        #expect(!controller.items.contains { if case .system(_, .reached, _) = $0 { true } else { false } })
+        controller.filter.chat = "a"
+        #expect(row()?.at == known)
+        usage.windows = ["main": [used(.fiveHour, 3)]]
+        await controller.checkLimits()
+        #expect(row() == nil && !controller.items.isEmpty)
+        controller.isOpen = false
+    }
+
+    /// The row stands under what a silent chat said days ago; it is no message that would leave that out of the days shown.
+    @Test func theLimitOfASilentChatStandsUnderItsLastWords() async {
+        let days: TimeInterval = 4 * 86_400
+        lists.claude = [session("a", last: 2 - days), session("b", last: 2)]
+        tmux.names = ["a": "s1"]
+        write(turn("a", at: -days) + turn("b", at: 0), to: claudeLive)
+        usage.windows = ["main": [used(.sevenDay, 100)]]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        #expect(controller.limit(of: "a") != nil)
+        controller.filter.chat = "a"
+        await controller.settle()
+        #expect(controller.items.contains { if case .you = $0 { true } else { false } }, "\(controller.items)")
+        #expect(controller.items.last.map { if case .system(_, .reached, _) = $0 { true } else { false } } == true)
+        controller.isOpen = false
+    }
+
     @Test func aFullWindowPutsItsAccountsChatsAtTheLimit() async {
         var work = session("work", status: .working)
         work.instance = "work"

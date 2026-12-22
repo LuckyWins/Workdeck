@@ -186,9 +186,17 @@ struct ControlRoomSidebar: View {
             .modifier(ControlRoomPickedRow(pick: .everyone, picked: picked, combinesChildren: false, onPick: { pick(.everyone) }, onOpen: nil))
     }
 
+    /// What a chat's row says now.
+    static func text(of chat: ControlRoomChat, in controller: ControlRoomController) -> ControlRoomRowText {
+        ControlRoomRowText(
+            chat, waitingLine: controller.waitingLine(for: chat.id),
+            limitLine: controller.limit(of: chat.id).map { ControlRoomText.limitLine($0, now: controller.now()) },
+            preview: chat.preview.flatMap(controller.words(for:)).map { ControlRoomText.previewLine($0.text) }
+        )
+    }
+
     private func row(_ chat: ControlRoomChat, picked: ControlRoomPick) -> some View {
-        let preview = chat.preview.flatMap(controller.words(for:)).map { ControlRoomText.previewLine($0.text) }
-        let text = ControlRoomRowText(chat, waitingLine: controller.waitingLine(for: chat.id), preview: preview)
+        let text = Self.text(of: chat, in: controller)
         let open: (() -> Void)? = chat.status != nil ? { controller.open(chat.id) } : nil
         let rowPick = ControlRoomPick.chat(chat.id)
         let highlight = ControlRoomPickedRow.Highlight.chat(indent: state.isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
@@ -496,7 +504,7 @@ struct ControlRoomChatRow: View {
                     }
                     Text(verbatim: text.line)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(text.isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
+                        .foregroundStyle(text.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
                 if isHovered, let onOpen {

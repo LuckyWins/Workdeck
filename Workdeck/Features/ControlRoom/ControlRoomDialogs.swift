@@ -9,6 +9,7 @@ final class ControlRoomDialogs {
     enum Kind {
         case welcome(WelcomeModel)
         case newChat(NewChatModel)
+        case limit(LimitSwitchModel)
     }
 
     private(set) var open: Kind?

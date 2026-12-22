@@ -31,6 +31,10 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
     var chat: ChatToMove { (isSettled ? nil : sources.chat()) ?? lastChat }
     /// The limit it reached, as it was last known.
     var limit: ChatLimit { (isSettled ? nil : sources.limit()) ?? lastLimit }
+    /// The limit ended while the card is open: its reset passed, or nothing says any more that the chat is at one.
+    var hasReset: Bool {
+        (isSettled ? lastHasReset : sources.limit() == nil && sources.chat() != nil) || limit.resetsAt.map { $0 <= now } ?? false
+    }
     /// Where it goes on: in its own pane, else the one Open would take, with the chat that gives way; `nil`: in Terminal.
     var pane: NewChatPane? { isSettled ? lastPane : currentPane }
     /// What the limits' resets count from.
@@ -38,6 +42,7 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
 
     private var lastChat: ChatToMove
     private var lastLimit: ChatLimit
+    private var lastHasReset = false
     private var lastPane: NewChatPane?
     /// The move began, and did not leave the chat as it was: what the card shows is what it was about.
     private var isSettled: Bool { isMoving || hasMoved || hasEnded }
@@ -81,6 +86,14 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
     }
     private var pickedAccount: String?
 
+    /// ↑↓: picks the account `offset` from the picked one among those that can be, held at both ends.
+    func movePick(by offset: Int) {
+        let free = choices.filter(canPick)
+        guard let index = free.firstIndex(where: { $0.name == picked }) else { return }
+        let next = free[min(max(index + offset, 0), free.count - 1)].name
+        if next != picked { picked = next }
+    }
+
     /// "Open Workdeck's new chats on work from now on".
     var setsDefault: Bool {
         get { wantsDefault }
@@ -101,8 +114,8 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
     private(set) var command: String?
     private(set) var isMoving = false
     private var hasMoved = false
-    /// The chat ended where it was, and is not known to run on the other account.
-    private var hasEnded = false
+    /// The chat ended where it was, and is not known to run on the other account: only closing the card is left.
+    private(set) var hasEnded = false
 
     var canContinue: Bool { !isSettled && picked != nil }
 
@@ -136,7 +149,7 @@ final class LimitSwitchModel: CustomStringConvertible, CustomReflectable {
             return false
         }
         // As the card shows it now, whatever comes while the chat moves.
-        (lastChat, lastLimit, lastPane) = (chat, limit, currentPane)
+        (lastChat, lastLimit, lastHasReset, lastPane) = (chat, limit, hasReset, currentPane)
         pickedAccount = target
         error = nil
         isMoving = true

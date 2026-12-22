@@ -119,6 +119,7 @@ struct ControlRoomWindow: View {
                             resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
                         )
                         ControlRoomFeedView(controller: controller)
+                            .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
                             .frame(width: shown)
                     }
                     .overlay { ControlRoomPickerScrim(grid: grid) }
@@ -269,6 +270,8 @@ private struct ControlRoomOpenDialog: View {
             }
         case let .newChat(model):
             ControlRoomNewChatCard(model: model, dialogs: dialogs)
+        case let .limit(model):
+            ControlRoomLimitCard(model: model, dialogs: dialogs)
         }
     }
 }

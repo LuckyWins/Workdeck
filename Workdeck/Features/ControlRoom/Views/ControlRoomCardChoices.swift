@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 
 /// The colors of a card's fields and choices (artboards 0C, 0F and 0E draw them alike): the artboards' on a dark window,
@@ -40,19 +41,36 @@ nonisolated enum ControlRoomChoiceMetrics {
 /// clicks: a stop of Tab, which goes through AppKit's views only (`ControlRoomCardKeyboard.Holder.moveKeyboard`), where
 /// Space picks it, and a radio button (a button, with `isPicked` nil) that VoiceOver reads as selected or not. Return
 /// stays the card's main button. A click leaves the keyboard where it is, as every click in Control Room's cards does.
+/// A choice can take the keyboard itself, as a field does (`takesKeyboard`, `onTookKeyboard`): in a card without fields
+/// the one picked at first, and the one ↑↓ (`onMove`) pick.
 struct ControlRoomCardStop: NSViewRepresentable {
     /// What VoiceOver reads.
     let label: String
     /// `nil` for a button, which picks nothing.
     var isPicked: Bool?
+    /// A checkbox, `isPicked` while it is on.
+    var isCheckbox = false
     var isEnabled = true
+    var takesKeyboard = false
+    var onTookKeyboard: () -> Void = {}
+    /// ↑ (-1) and ↓ (1), also while it cannot be picked any more.
+    var onMove: ((Int) -> Void)?
     let onFocusChange: (Bool) -> Void
     let action: () -> Void
 
     final class Stop: NSView {
         var isEnabled = true
         var action: (() -> Void)?
+        var onMove: ((Int) -> Void)?
         var onFocusChange: ((Bool) -> Void)?
+        var focusesInWindow: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, let focus = focusesInWindow else { return }
+            focusesInWindow = nil
+            focus()
+        }
 
         override var acceptsFirstResponder: Bool {
             isEnabled
@@ -73,10 +91,16 @@ struct ControlRoomCardStop: NSViewRepresentable {
             return true
         }
 
-        /// Space, once however long it is held; any other key types nothing, and no beep.
+        /// Space, once however long it is held, and ↑↓; any other key types nothing, and no beep.
         override func keyDown(with event: NSEvent) {
             if event.charactersIgnoringModifiers == " ", !event.isARepeat {
                 press()
+            } else if event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]) {
+                switch Int(event.keyCode) {
+                case kVK_UpArrow: onMove?(-1)
+                case kVK_DownArrow: onMove?(1)
+                default: break
+                }
             }
         }
 
@@ -97,6 +121,15 @@ struct ControlRoomCardStop: NSViewRepresentable {
         }
     }
 
+    final class Coordinator {
+        /// `takesKeyboard` as last seen: the keyboard is taken as it turns on.
+        var tookKeyboard = false
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     func makeNSView(context: Context) -> Stop {
         let stop = Stop()
         stop.setAccessibilityElement(true)
@@ -106,11 +139,30 @@ struct ControlRoomCardStop: NSViewRepresentable {
     func updateNSView(_ stop: Stop, context: Context) {
         stop.isEnabled = isEnabled
         stop.action = action
+        stop.onMove = onMove
         stop.onFocusChange = onFocusChange
         stop.setAccessibilityLabel(label)
         stop.setAccessibilityEnabled(isEnabled)
-        stop.setAccessibilityRole(isPicked == nil ? .button : .radioButton)
+        stop.setAccessibilityRole(isPicked == nil ? .button : isCheckbox ? .checkBox : .radioButton)
         stop.setAccessibilityValue(isPicked.map { $0 ? 1 : 0 })
+        let turnedOn = takesKeyboard && !context.coordinator.tookKeyboard
+        context.coordinator.tookKeyboard = takesKeyboard
+        guard turnedOn else { return }
+        // Not while SwiftUI updates the view: both change what the card shows.
+        let focus = { [weak stop, onTookKeyboard] in
+            DispatchQueue.main.async {
+                guard let stop, let window = stop.window else { return }
+                window.makeFirstResponder(stop)
+                // Past the fold of a card that scrolls.
+                stop.scrollToVisible(stop.bounds)
+                onTookKeyboard()
+            }
+        }
+        if stop.window == nil {
+            stop.focusesInWindow = focus
+        } else {
+            focus()
+        }
     }
 }
 
@@ -212,6 +264,8 @@ struct ControlRoomChoiceFocus: ViewModifier {
 struct ControlRoomUsageBar: View {
     let share: Double
     let level: AccountChoice.Level
+    var height = ControlRoomChoiceMetrics.barHeight
+    var radius: CGFloat = 2
 
     var body: some View {
         let color = switch level {
@@ -220,12 +274,12 @@ struct ControlRoomUsageBar: View {
         case .full: ControlRoomChoiceMetrics.full
         }
         GeometryReader { space in
-            RoundedRectangle(cornerRadius: 2)
+            RoundedRectangle(cornerRadius: radius)
                 .fill(Color(nsColor: color))
                 .frame(width: space.size.width * min(max(share, 0), 1))
         }
-        .frame(height: ControlRoomChoiceMetrics.barHeight)
-        .background(RoundedRectangle(cornerRadius: 2).fill(Color(nsColor: ControlRoomChoiceMetrics.track)))
+        .frame(height: height)
+        .background(RoundedRectangle(cornerRadius: radius).fill(Color(nsColor: ControlRoomChoiceMetrics.track)))
         .accessibilityHidden(true)
     }
 }

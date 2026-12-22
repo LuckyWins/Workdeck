@@ -10,11 +10,13 @@ nonisolated enum FeedBuilder {
         let item: FeedItem
     }
 
+    /// `reached`: the plan limit the filter's chat is at now, and since when.
     static func items(
         events: [String: [HookEvent]],
         chats: [String: FeedChat],
         live: Set<String>,
         limits: [(Date, String)],
+        reached: (limit: ChatLimit, at: Date)? = nil,
         sent: [SentMessage] = [],
         filter: FeedFilter,
         now: Date,
@@ -65,6 +67,12 @@ nonisolated enum FeedBuilder {
                 default: false
                 }
             }
+        }
+        // What the chat waits at, so the last of its own feed, under anything it said meanwhile; no request, and Everyone
+        // has the limits' own rows.
+        if let reached, !filter.needsYouOnly, let chat = filter.chat.flatMap({ chats[$0] }) {
+            let time = max(reached.at, kept.last?.time ?? reached.at)
+            kept.append(Entry(time: time, item: .system(chat, .reached(reached.limit), at: time)))
         }
         var result: [FeedItem] = []
         var lastDay: Date?

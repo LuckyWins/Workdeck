@@ -52,14 +52,16 @@ nonisolated enum ControlRoomText {
     static let paneCloseFootnote = "You can continue the chat later from Chats."
     /// The card's message under its title (0H): the reason's sentence and what ending does.
     static func paneCloseCardMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
-        let lead = switch reason {
+        paneCloseLead(reason) + " Ending it stops the agent and closes its terminal."
+    }
+    private static func paneCloseLead(_ reason: ControlRoomPaneClose.Reason) -> String {
+        switch reason {
         case .working: "The agent is working."
         case .waitingForYou: "The chat is waiting for your answer."
         case .draft: "Text you typed in it has not been sent."
         case .unreadable: "Workdeck could not read its screen."
         case .sharedTerminal: "Another program runs in its terminal too."
         }
-        return lead + " Ending it stops the agent and closes its terminal."
     }
     /// The whole message, the footnote included, as VoiceOver reads the card's.
     static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
@@ -121,21 +123,25 @@ nonisolated enum ControlRoomText {
     static func accountUse(_ account: AccountChoice, now: Date, calendar: Calendar = .current) -> String {
         guard account.isSignedIn else { return "not signed in" }
         guard let percent = account.usedPercent else { return "limits not known" }
-        let used = "\(account.level == .full ? 100 : min(99, Int(percent.rounded())))%"
+        let used = usedShare(percent)
         if account.isMostLeft { return used + " · most left" }
         guard let resetsAt = account.resetsAt else { return used }
-        let remaining = resetsAt.timeIntervalSince(now)
+        return used + " · resets " + (timeLeft(until: resetsAt, now: now) ?? LimitsText.formatted(resetsAt, "EEE", calendar: calendar))
+    }
+
+    /// How much of its limits an account used: "100%" only once it is stopped.
+    static func usedShare(_ percent: Double) -> String {
+        "\(percent >= AccountChoice.fullPercent ? 100 : min(99, Int(percent.rounded())))%"
+    }
+
+    /// "25 min", "2 h", "1 h 20"; `nil` from a day on.
+    private static func timeLeft(until date: Date, now: Date) -> String? {
+        let remaining = date.timeIntervalSince(now)
+        guard remaining < 24 * 60 * 60 else { return nil }
         let minutes = max(1, Int((remaining / 60).rounded(.up)))
-        let time = if remaining >= 24 * 60 * 60 {
-            LimitsText.formatted(resetsAt, "EEE", calendar: calendar)
-        } else if minutes < 60 {
-            "\(minutes) min"
-        } else if minutes % 60 == 0 {
-            "\(minutes / 60) h"
-        } else {
-            "\(minutes / 60) h " + (minutes % 60 < 10 ? "0" : "") + "\(minutes % 60)"
-        }
-        return used + " · resets " + time
+        if minutes < 60 { return "\(minutes) min" }
+        if minutes % 60 == 0 { return "\(minutes / 60) h" }
+        return "\(minutes / 60) h " + (minutes % 60 < 10 ? "0" : "") + "\(minutes % 60)"
     }
 
     static let newChatCodexAccount = "Codex uses its own sign-in"
@@ -159,6 +165,107 @@ nonisolated enum ControlRoomText {
     static func newChatBranchExists(_ branch: String) -> String {
         "\(branch) exists: the chat works on it, from its own last commit."
     }
+
+    /// A chat at its account's plan limit (dialogs spec §5): the word in its pane's header and in its row, and what opens
+    /// the card.
+    static let limitMark = "limit"
+    static let limitContinue = "Continue with another account…"
+
+    /// Its row's line: "limit · resets 21:40".
+    static func limitLine(_ limit: ChatLimit, now: Date, calendar: Calendar = .current) -> String {
+        guard let resetsAt = limit.resetsAt, resetsAt > now else { return limitMark }
+        return limitMark + " · " + LimitsText.resetClockText(resetsAt, now: now, calendar: calendar)
+    }
+
+    /// The card's title and the row in the chat's own feed.
+    static func limitReached(_ limit: ChatLimit) -> String {
+        let window = switch limit.window {
+        case .fiveHour: "5-hour "
+        case .sevenDay: "weekly "
+        case nil: ""
+        }
+        return "\(limit.account) reached its \(window)limit"
+    }
+
+    /// After the chat's name under the title.
+    static func limitState(isMidTask: Bool) -> String {
+        isMidTask ? "stopped mid-task." : "is at its limit."
+    }
+
+    /// "The limit resets at 21:40 (in 1 h 20 min)."; `nil` when that is not known.
+    static func limitReset(_ resetsAt: Date?, now: Date, calendar: Calendar = .current) -> String? {
+        guard let resetsAt else { return nil }
+        guard resetsAt > now else { return "The limit has reset." }
+        let time = LimitsText.formatted(resetsAt, "HH:mm", calendar: calendar)
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: now)
+        let day = if calendar.isDate(resetsAt, inSameDayAs: now) {
+            ""
+        } else if let tomorrow, calendar.isDate(resetsAt, inSameDayAs: tomorrow) {
+            "tomorrow "
+        } else {
+            "on \(LimitsText.formatted(resetsAt, "EEEE", calendar: calendar)) "
+        }
+        // One piece, so no line ends in "1 h".
+        let left = timeLeft(until: resetsAt, now: now)
+            .map { " " + "(in \($0.contains("h ") ? $0 + " min" : $0))".replacingOccurrences(of: " ", with: "\u{A0}") } ?? ""
+        return "The limit resets \(day)at \(time)\(left)."
+    }
+
+    static let limitAccounts = "Continue this chat with"
+
+    /// Beside an account's name on the card: "most left · resets 23:05", "resets in 25 min".
+    static func limitAccount(_ account: AccountChoice, isOwn: Bool, now: Date, calendar: Calendar = .current) -> String {
+        guard account.isSignedIn else { return isOwn ? limitOwnAccount : "not signed in" }
+        let lead = isOwn ? limitOwnAccount : account.isMostLeft ? "most left" : nil
+        let reset = account.resetsAt.map { resetsAt in
+            if resetsAt.timeIntervalSince(now) < 60 * 60, let left = timeLeft(until: resetsAt, now: now) {
+                "resets in " + left
+            } else {
+                LimitsText.resetClockText(resetsAt, now: now, calendar: calendar)
+            }
+        }
+        let parts = [lead, reset].compactMap(\.self)
+        return parts.isEmpty ? "limits not known" : parts.joined(separator: " · ")
+    }
+    private static let limitOwnAccount = "the chat's own account"
+
+    /// What Continue does, before and after the account's name; `isOwn`: `pane` shows the chat now.
+    static func limitSteps(in pane: NewChatPane?, isOwn: Bool) -> (before: String, after: String) {
+        let place = switch pane {
+        case let pane? where isOwn: "in the same pane (\(pane.number))"
+        case let pane?: "in pane \(pane.number)" + (pane.replaces.map { " (replaces \($0), which keeps running)" } ?? "")
+        case nil: "in Terminal"
+        }
+        return (
+            "Workdeck ends \(isOwn ? "this" : "its") terminal, links the chat into ",
+            " and resumes it \(place). Its history stays; nothing is copied."
+        )
+    }
+
+    /// What ends or is lost with the chat's terminal beside it, as × says it.
+    static func limitCaution(_ reason: ControlRoomPaneClose.Reason) -> String {
+        let end = switch reason {
+        case .working: "Continuing stops it."
+        case .waitingForYou: "Continuing drops the question."
+        case .draft: "Continuing loses it."
+        case .unreadable: "Text typed in it is lost."
+        case .sharedTerminal: "Continuing ends that too."
+        }
+        return paneCloseLead(reason) + " " + end
+    }
+
+    static func limitDefault(project: String, account: String) -> String {
+        "Open \(project)'s new chats on \(account) from now on"
+    }
+
+    static let limitWait = "Wait for the reset"
+    /// In its place once there is nothing to wait for.
+    static let limitClose = "Close"
+    static func limitContinue(on account: String?) -> String {
+        account.map { "Continue on \($0)" } ?? "Continue"
+    }
+    /// The main button for VoiceOver while the chat moves.
+    static let limitMoving = "Moving the chat"
 
     /// Why a chat cannot be continued on another account (dialogs spec §5), before anything changed: the first half of
     /// `limitSwitchError`.
@@ -540,6 +647,7 @@ nonisolated enum ControlRoomText {
         case .compacting: "Compacting"
         case .ended: "Ended"
         case let .limit(label): label
+        case let .reached(limit): limitReached(limit)
         }
     }
 
@@ -593,26 +701,32 @@ nonisolated enum ControlRoomText {
 }
 
 /// What a chat's row says (spec §12.7): its title, bold while it waits and gray while idle; under it what it asks, in
-/// orange, while it waits, else the last words' preview in gray (what it is doing when none was read); and its help
-/// tag, the title with the agent and the account, which the row leaves out. Display-only: the description and the
-/// mirror leave the text out.
+/// orange, while it waits, else its plan limit in orange when it is at one (dialogs spec §5), else the last words'
+/// preview in gray (what it is doing when none was read); and its help tag, the title with the agent and the account,
+/// which the row leaves out. Display-only: the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
-    /// The title in bold and the line in orange.
+    /// The title in bold.
     let isWaiting: Bool
+    /// The line in orange.
+    let isOrange: Bool
     /// The title in gray: the chat is idle, as artboard 0 draws a chat that neither works nor waits. Any other live
     /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
     let isQuiet: Bool
     let help: String
 
-    /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `preview`: its last words on one line.
-    init(_ chat: ControlRoomChat, waitingLine: String?, preview: String?) {
+    /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
+    /// (`ControlRoomText.limitLine`); `preview`: its last words on one line.
+    init(_ chat: ControlRoomChat, waitingLine: String?, limitLine: String? = nil, preview: String?) {
         title = ControlRoomText.rowTitle(chat)
         isWaiting = chat.status == .waiting
         isQuiet = chat.status == .idle
+        isOrange = isWaiting || limitLine != nil
         if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
+        } else if let limitLine {
+            line = limitLine
         } else if let preview, !preview.isEmpty {
             line = preview
         } else {

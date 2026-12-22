@@ -1032,15 +1032,17 @@ struct ControlRoomNewChatCardTests {
         return model
     }
 
+    // Shared with the limit card's tests.
+
     /// The card's choice whose name starts with `name`.
-    private static func stop(_ name: String, in window: NSWindow) -> ControlRoomCardStop.Stop? {
+    static func stop(_ name: String, in window: NSWindow) -> ControlRoomCardStop.Stop? {
         window.contentView.flatMap { content in
             Views.views(ControlRoomCardStop.Stop.self, in: content).first { $0.accessibilityLabel()?.hasPrefix(name) == true }
         }
     }
 
     /// VoiceOver's press.
-    private static func press(_ name: String, in window: NSWindow) throws {
+    static func press(_ name: String, in window: NSWindow) throws {
         #expect(try #require(stop(name, in: window)).accessibilityPerformPress())
     }
 
@@ -1080,29 +1082,29 @@ struct ControlRoomNewChatCardTests {
         Views.press("n", characters: "n", modifiers: .command, keyCode: UInt16(kVK_ANSI_N), in: window)
     }
 
-    private static func type(_ character: Character, in window: NSWindow) {
+    static func type(_ character: Character, in window: NSWindow) {
         // The text system types the character; the key matters only to the window's own keys, none of which are plain.
         Views.press(String(character), characters: String(character), modifiers: [], keyCode: UInt16(character == " " ? kVK_Space : kVK_ANSI_A), in: window)
     }
 
-    private static func tab(_ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
+    static func tab(_ modifiers: NSEvent.ModifierFlags = [], in window: NSWindow) {
         let typed = modifiers.contains(.shift) ? "\u{19}" : "\t"
         Views.press(typed, characters: typed, modifiers: modifiers, keyCode: UInt16(kVK_Tab), in: window)
     }
 
-    private static func `return`(in window: NSWindow) {
+    static func `return`(in window: NSWindow) {
         Views.press("\r", characters: "\r", modifiers: [], keyCode: UInt16(kVK_Return), in: window)
     }
 
-    private static func commandReturn(in window: NSWindow) {
+    static func commandReturn(in window: NSWindow) {
         Views.press("\r", characters: "\r", modifiers: .command, keyCode: UInt16(kVK_Return), in: window)
     }
 
-    private static func escape(in window: NSWindow) {
+    static func escape(in window: NSWindow) {
         Views.press("\u{1b}", characters: "\u{1b}", modifiers: [], keyCode: UInt16(kVK_Escape), in: window)
     }
 
-    private static func arrow(_ key: ControlRoomHosting.Key, in window: NSWindow) {
+    static func arrow(_ key: ControlRoomHosting.Key, in window: NSWindow) {
         let (character, code) = key == .up ? (NSUpArrowFunctionKey, kVK_UpArrow) : (NSDownArrowFunctionKey, kVK_DownArrow)
         let typed = String(UnicodeScalar(character)!)
         Views.press(typed, characters: typed, modifiers: [.function, .numericPad], keyCode: UInt16(code), in: window)
@@ -1111,7 +1113,7 @@ struct ControlRoomNewChatCardTests {
     // MARK: What is drawn
 
     /// A line of text the window draws, in the content view's points.
-    private struct Line {
+    struct Line {
         let text: String
         let frame: CGRect
 
@@ -1125,12 +1127,12 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
-    private static func lines(inTheCardOf window: NSWindow) throws -> [Line] {
+    static func lines(inTheCardOf window: NSWindow) throws -> [Line] {
         try lines(in: window, area: try #require(Views.shownCardFrame(in: window)))
     }
 
     /// The lines of text drawn in `area` of the window, top to bottom.
-    private static func lines(in window: NSWindow, area: CGRect? = nil) throws -> [Line] {
+    static func lines(in window: NSWindow, area: CGRect? = nil) throws -> [Line] {
         let content = try #require(window.contentView)
         let area = (area ?? content.bounds).intersection(content.bounds)
         let image = try #require(try ControlRoomComposerViewTests.snapshot(window).cgImage)
@@ -1139,7 +1141,16 @@ struct ControlRoomNewChatCardTests {
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        try VNImageRequestHandler(cgImage: part).perform([request])
+        // The window's background is not in the snapshot: without one, text on it is dark on nothing.
+        let context = try #require(CGContext(
+            data: nil, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        ))
+        let whole = CGRect(x: 0, y: 0, width: part.width, height: part.height)
+        context.setFillColor(ControlRoomPaneMetrics.isDark(window.effectiveAppearance) ? .black : .white)
+        context.fill(whole)
+        context.draw(part, in: whole)
+        try VNImageRequestHandler(cgImage: try #require(context.makeImage())).perform([request])
         return (request.results ?? []).compactMap { result -> Line? in
             guard let text = result.topCandidates(1).first?.string else { return nil }
             let box = result.boundingBox
@@ -1152,7 +1163,7 @@ struct ControlRoomNewChatCardTests {
     }
 
     /// The window's content as drawn, read in sRGB, 0–255.
-    private struct Pixels {
+    struct Pixels {
         let pixels: ControlRoomPixels
 
         @MainActor init(_ window: NSWindow, dark: Bool) throws {
@@ -1171,12 +1182,13 @@ struct ControlRoomNewChatCardTests {
     }
 }
 
-private extension NSView {
+extension NSView {
+    /// Its frame in its window's content view.
     var frameInContent: CGRect {
         window?.contentView.map { convert(bounds, to: $0) } ?? .zero
     }
 }
 
-private extension CGRect {
+extension CGRect {
     var center: CGPoint { CGPoint(x: midX, y: midY) }
 }

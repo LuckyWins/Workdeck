@@ -59,6 +59,8 @@ nonisolated enum FeedSystemLine: Hashable, Sendable {
     case compacting
     case ended
     case limit(String)
+    /// The chat is at its account's plan limit, in its own feed: what is true now, not what happened.
+    case reached(ChatLimit)
 }
 
 /// One row of the feed. Items never hold the agent's words: the view looks them up by `TurnKey`.
@@ -80,6 +82,8 @@ nonisolated enum FeedItem: Identifiable, Equatable, Sendable {
         case let .steps(chat, _, since, _): "steps-\(chat.sessionID)-\(since.timeIntervalSince1970)"
         case let .words(_, key): "words-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
         case let .needsYou(_, _, key, _, _): "needs-\(key.sessionID)-\(key.end.timeIntervalSince1970)"
+        // One a chat, however what it says is refined, so it does not come in again.
+        case let .system(chat, .reached, _): "limit-\(chat?.sessionID ?? "all")"
         case let .system(chat, line, at): "system-\(chat?.sessionID ?? "all")-\(line)-\(at.timeIntervalSince1970)"
         case let .day(date): "day-\(date.timeIntervalSince1970)"
         case let .sent(message): "sent-\(message.id)"

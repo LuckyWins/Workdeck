@@ -41,6 +41,24 @@ git branch -d <branch>
 
 git refuses to remove a worktree with uncommitted changes, and to delete a branch that is not merged.
 
+## When a chat reaches its plan limit
+
+An orange `limit` marks every Claude Code chat in Workdeck's tmux that its account's 5-hour or weekly limit holds: in its pane's header beside the state (a narrow header hides it, after the title), on its row in the list with the time ("limit · resets 21:40"; a chat that needs you shows its question instead), and as the last row of the chat's own feed ("main reached its 5-hour limit"). It shows while the account's limit reads 100 %, or once the chat itself said that it stopped there, and goes when the limit resets or the chat works again. An account whose chats work on past a full limit, as with paid extra usage, gets no mark until a chat says that it stopped. Codex chats and chats outside Workdeck's tmux are not marked.
+
+To go on without waiting, click `limit` in the header or **Continue with another account…** in the chat's feed. The card says which limit it is and when it resets, and lists the accounts that are on, the one with the most left picked. An account at 100 %, one nobody is signed in to, and the chat's own cannot be picked. ↑↓ choose, Return or ⌘↩ continues, Esc or **Wait for the reset** closes the card and changes nothing. The card never opens by itself, and nothing sounds or notifies. There is only the word, and nothing to click, when no other account is on or the chat has no prompt yet.
+
+**Continue on …** does this, each step only after the one before:
+
+1. It links the chat into the other account, as the Chats window does: both accounts then list the same transcript, and nothing is copied.
+2. It ends the chat's terminal and waits until its `claude` is gone, 10 seconds at most, so two never write to one chat.
+3. It resumes the chat on the other account, in the same pane with its pin, or in the pane Open would take when it was in none (in Terminal when there is none). A chat that stopped in the middle of a task gets the prompt "Continue."; an idle one waits for yours.
+
+"Open …'s new chats on … from now on" also makes that account the project's Default Account, once the chat runs there. It is off at first.
+
+**What is lost:** the terminal ends, and with it text you typed in the box and did not send, a question the chat was asking, and commands the agent left running in the background. The conversation stays. When Workdeck sees that something is lost, the card says so in orange above its buttons; if it shows only after you pressed Continue, nothing has ended yet, and a second press goes on.
+
+**When it fails,** the card stays and says why. If the chat's terminal did not end, the chat goes on where it was, and you can try again. If the chat ended but did not start on the other account, the card shows the command that continues it, with **Copy**; its history is safe. If Workdeck cannot tell whether it started, there is no command: look in the Chats window first, since writing to a chat from two places corrupts it.
+
 ## Writing to agents
 
 The field at the foot of the chat panel sends a message to a chat's terminal, and a needs-you message can be answered from the feed. Both go through Workdeck's tmux, so only chats in Workdeck's tmux can be written to (Settings → Run Terminal chats in tmux). Codex chats there get messages, not quick answers.
@@ -81,3 +99,4 @@ Hooks write one event file per session. When a session ends, Workdeck keeps its 
 - What you send and answer (messages, a question's marks, Other's words, the words after `No…`) and the screens Workdeck reads before sending live in memory only: never stored, logged, copied into diagnostics, the feedback attachment or `recap.json`. Text reaches tmux through its standard input, never as a process argument, with control characters removed.
 - A new chat's first message is the agent's own prompt, given to it as if you had typed the command: it is in the `claude` or `codex` process's arguments, which programs on this Mac can read while it runs. It reaches tmux only as the path of a private script that deletes itself. The message, the branch and the folder's path are never logged (the log names the project and the account), and what you type in the New chat card lives in memory only until the card closes.
 - To tell that a chat waits at its plan limit, Workdeck looks at the last lines on its screen for one message, Claude Code's own that the usage limit is reached, or for the row "Wait here, then continue automatically…" of its limit menu. It does so only while the window is open, only for a Claude Code chat in Workdeck's tmux that works but has been silent for 30 seconds while its account has used 90 % or more of the 5-hour or weekly limit, and at most every 30 seconds. Only whether one of them is there is remembered, in memory until the window closes; nothing of the lines is kept, stored or logged.
+- Continuing a chat with another account links its transcript and copies nothing. The command the card shows when that fails reaches the clipboard only when you click Copy.

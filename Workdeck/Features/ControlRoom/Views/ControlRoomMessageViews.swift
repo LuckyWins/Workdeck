@@ -460,6 +460,8 @@ struct ControlRoomMessage: View {
                 }
                 // Answered: the tag cross-fades to "answered", the tint goes and the capsules dim.
                 .animation(motion.change, value: isAnswered)
+            case let .system(chat?, .reached(limit), at):
+                ControlRoomLimitRow(row: .system(.reached(limit), at: at, place: nil, calendar: .current), sessionID: chat.sessionID)
             case let .system(chat, line, at):
                 ControlRoomEventRowView(row: .system(line, at: at, place: chat.flatMap(place), calendar: .current))
             case let .day(day):

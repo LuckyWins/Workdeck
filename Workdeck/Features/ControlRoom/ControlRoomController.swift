@@ -4,8 +4,9 @@ import Observation
 /// Control Room's model (control room spec §4–§7a, §12): the live and ended chats, the feed's items, the agents' words,
 /// the prompts and the calls that wait. Live chats are the session stores' own, as the notch shows them; the feed's
 /// events come from the stores' tap and, once when the window opens, from the kept days' event files and archive.
-/// Nothing is read while the window is closed, and closing drops everything but the limit alerts and which accounts work
-/// on past a full window. Titles, words, prompts and calls are display-only: never stored, logged or passed on.
+/// Nothing is read while the window is closed, and closing drops everything but the limit alerts, which accounts work on
+/// past a full window and the tmux sessions of chats that just moved to another account. Titles, words, prompts and calls
+/// are display-only: never stored, logged or passed on.
 @Observable
 final class ControlRoomController {
     /// The feed opens on today and yesterday; `loadEarlierDays()` reaches back a day at a time.
@@ -700,6 +701,8 @@ final class ControlRoomController {
 
     /// The live Claude Code chats in Workdeck's tmux that are at their limit, by session ID.
     private(set) var chatLimits: [String: ChatLimit] = [:]
+    /// Since when, as far as is known: the mark, or the usage that showed the window full.
+    @ObservationIgnored private var chatLimitsSince: [String: Date] = [:]
 
     /// The plan limit a chat is at; `nil` when it is at none, for a Codex chat or one outside Workdeck's tmux, and while
     /// the window is closed.
@@ -744,6 +747,7 @@ final class ControlRoomController {
         }
         var marks: [String: LimitMark] = [:]
         var atLimit: [String: ChatLimit] = [:]
+        var since: [String: Date] = [:]
         for session in tmuxClaudeSessions {
             var mark = limitMarks[session.id].flatMap { session.hasMoved(since: $0.at) ? nil : $0 }
             if let failed = session.rateLimitedAt, failed > mark?.at ?? .distantPast {
@@ -751,11 +755,21 @@ final class ControlRoomController {
             }
             mark?.update(usage: usage(session.instance), now: now)
             marks[session.id] = mark
-            atLimit[session.id] = ChatLimit.of(session, full: fullWindows[session.instance]?.stopping, mark: mark)
+            let full = fullWindows[session.instance]
+            atLimit[session.id] = ChatLimit.of(session, full: full?.stopping, mark: mark)
+            since[session.id] = atLimit[session.id].map { _ in mark?.at ?? full?.stoppingSince ?? now }
         }
         limitMarks = marks
+        let feedChanged = filter.chat.map { atLimit[$0] != chatLimits[$0] || since[$0] != chatLimitsSince[$0] } ?? false
+        chatLimitsSince = since
         if atLimit != chatLimits {
             chatLimits = atLimit
+        }
+        // The chat's own feed says it with no event of the chat.
+        guard feedChanged else { return }
+        itemsAreStale = true
+        if isOpen, pendingTaps == nil {
+            rebuildItems()
         }
     }
 
@@ -881,6 +895,7 @@ final class ControlRoomController {
         limitChecks = nil
         limitMarks = [:]
         chatLimits = [:]
+        chatLimitsSince = [:]
         pendingTaps = nil
         isLoading = false
         held = HeldEvents()
@@ -1210,6 +1225,7 @@ final class ControlRoomController {
             chats[id] = ControlRoomHistory.chat(id, agent: held.agents[id] ?? .claudeCode, events: held.events[id] ?? [])
         }
         let rangeStart = ControlRoomHistory.rangeStart(days: shownDays, now: now, calendar: calendar)
+        let reached = filter.chat.flatMap { id in chatLimits[id].map { (limit: $0, at: chatLimitsSince[id] ?? now) } }
         /// The items of the chats whose last event is at or after `since`: a chat that ended before it has no item there.
         func build(since: Date?) -> [FeedItem] {
             var shown: [String: [HookEvent]] = [:]
@@ -1217,7 +1233,8 @@ final class ControlRoomController {
                 shown[id] = held.events[id]
             }
             return FeedBuilder.items(
-                events: shown, chats: chats, live: liveIDs, limits: limits, sent: sentMessages, filter: filter, now: now, calendar: calendar
+                events: shown, chats: chats, live: liveIDs, limits: limits, reached: reached, sent: sentMessages, filter: filter, now: now,
+                calendar: calendar
             )
         }
         let shownItems: [FeedItem]

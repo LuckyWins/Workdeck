@@ -98,6 +98,40 @@ final class LimitSwitchModelTests {
         #expect(model.picked == "home")
     }
 
+    @Test func theArrowsPassWhatCannotBePicked() async {
+        let model = await model()
+        for (offset, name) in [(-1, "home"), (1, "work"), (1, "dev"), (1, "dev"), (-1, "work")] {
+            model.movePick(by: offset)
+            #expect(model.picked == name)
+        }
+        accounts = [usage("main", 100), usage("work", 100)]
+        model.movePick(by: 1)
+        #expect(model.picked == nil && !model.canContinue)
+    }
+
+    /// Its reset passed, or nothing says any more that the chat is at one; a chat that is gone says nothing of its limit.
+    /// While the chat moves the card stays as it was.
+    @Test func theLimitEndsUnderTheCard() async {
+        let model = await model()
+        #expect(!model.hasReset)
+        limit?.resetsAt = fixedNow
+        #expect(model.hasReset)
+        limit = nil
+        #expect(model.hasReset && model.limit.account == "main" && model.canContinue)
+        let chat = chat
+        self.chat = nil
+        #expect(!model.hasReset)
+        self.chat = chat
+        let gate = TestGate()
+        switcher.gate = { await gate.wait() }
+        let move = Task { await model.continue() }
+        await yields { model.isMoving && self.switcher.moves.count == 1 }
+        self.chat = nil
+        #expect(model.hasReset)
+        gate.open()
+        #expect(await move.value && model.hasReset)
+    }
+
     /// The pick stays while the usage moves; one that fills or is turned off meanwhile gives way to the best left.
     @Test func thePickHoldsUntilItCannot() async {
         let model = await model()

@@ -1211,6 +1211,44 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// What the marks ask as they are drawn: a chat `claude --resume` finds, in Workdeck's tmux, and an account to go to.
+    /// It never makes the card's sources, which read the sign-ins again.
+    @Test func onlyAClaudeChatWithAPromptCanGoOnElsewhere() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "blank": .idle, "work": .idle, "codex": .idle], open: false)
+        for index in fixture.lists.claude.indices {
+            switch fixture.lists.claude[index].id {
+            case "blank": fixture.lists.claude[index].isBlank = true
+            case "work": fixture.lists.claude[index].instance = "work"
+            default: break
+            }
+        }
+        fixture.lists.codex = fixture.lists.claude.filter { $0.id == "codex" }.map { session in
+            var session = session
+            session.agent = .codex
+            return session
+        }
+        fixture.lists.claude.removeAll { $0.id == "codex" }
+        fixture.lists.claude.append(session("outside"))
+        var asked = 0
+        controller.limitSwitchSources = { [unowned controller] id in
+            asked += 1
+            return LimitSwitchSources(
+                chat: { controller.chatToMove(id) }, limit: { nil }, accounts: { [] }, now: { fixedNow }, pane: { nil }, caution: { _ in nil },
+                switcher: FakeAccountSwitcher(), setDefaultAccount: { _, _ in }
+            )
+        }
+        room.isOpen = true
+        await room.settle()
+        #expect(!controller.canContinueElsewhere("a"), "the app has not set it up")
+        controller.accountsOn = { ["main", "work"] }
+        #expect(["a", "work", "blank", "codex", "outside", "gone"].map(controller.canContinueElsewhere) == [true, true, false, false, false, false])
+        controller.accountsOn = { ["main"] }
+        #expect(!controller.canContinueElsewhere("a") && controller.canContinueElsewhere("work"))
+        #expect(!controller.openLimitCard(forChat: "a") && asked == 0)
+        #expect(!controller.openLimitCard(forChat: "work") && asked == 1 && controller.dialogs.open == nil, "it is at no limit")
+        room.isOpen = false
+    }
+
     // MARK: Closing a pane (pane close spec)
 
     @Test func anIdleChatWithAnEmptyBoxEndsAtOnce() async {

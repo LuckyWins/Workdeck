@@ -441,6 +441,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await instances.refreshAccounts() }
             return newChatSources
         }
+        controlRoomGrid.accountsOn = { [unowned self] in instances.enabledInstances.map(\.name) }
         controlRoomGrid.limitSwitchSources = { [unowned self] in
             Task { await instances.refreshAccounts() }
             return limitSwitchSources(for: $0)

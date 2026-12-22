@@ -179,7 +179,8 @@ struct ControlRoomSessionPane: View {
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
-                    onTogglePin: { grid.togglePin(slot) }, onClose: { [session] in Task { await grid.close(slot, session: session) } }
+                    onTogglePin: { grid.togglePin(slot) }, onClose: { [session] in Task { await grid.close(slot, session: session) } },
+                    limit: isEnded ? nil : current.flatMap(limitMark)
                 )
             }
             if grid.mayAttach(session) {
@@ -234,6 +235,15 @@ struct ControlRoomSessionPane: View {
                     .onTapGesture {}
             }
         }
+    }
+
+    /// The mark of a chat at its plan limit, which opens the card where the chat can be moved.
+    private func limitMark(_ chat: ControlRoomTmuxChat) -> ControlRoomLimitMark? {
+        let id = chat.chat.sessionID
+        guard let limit = controlRoom.limit(of: id) else { return nil }
+        return ControlRoomLimitMark(
+            reason: ControlRoomText.limitReached(limit), onContinue: grid.canContinueElsewhere(id) ? { grid.openLimitCard(forChat: id) } : nil
+        )
     }
 
     /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17).
@@ -372,10 +382,19 @@ struct ControlRoomEmptyPane: View {
     }
 }
 
+/// A chat at its plan limit in its pane's header (dialogs spec §5).
+struct ControlRoomLimitMark {
+    /// "main reached its 5-hour limit".
+    let reason: String
+    /// Opens the card; `nil` where the chat cannot be moved: the word alone.
+    let onContinue: (() -> Void)?
+}
+
 /// A pane's header (2A, at 0's sizes): the slot's number on its repository's color, the repository in bold, "› title",
-/// the account, then on the trailing side the state in its color, ⤢, ×, and 0G's ⌄, which opens the picker as the names
-/// do. The space between yields first, then the title, which hides with its "›" below its least width; the account and
-/// the state stay whole, and the project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`).
+/// the account, then on the trailing side the state in its color, "limit" while the chat is at its plan limit, ⤢, ×, and
+/// 0G's ⌄, which opens the picker as the names do. The space between yields first, then the title, which hides with its
+/// "›" below its least width, then "limit"; the account and the state stay whole, and the project is cut only when it
+/// alone does not fit (`ControlRoomPaneHeaderLayout`).
 struct ControlRoomPaneHeader: View {
     let look: ControlRoomPaneLook
     let isZoomed: Bool
@@ -385,6 +404,7 @@ struct ControlRoomPaneHeader: View {
     let onTogglePin: () -> Void
     /// Ends the pane's chat (pane close spec); `nil` draws no ×.
     var onClose: (() -> Void)?
+    var limit: ControlRoomLimitMark?
 
     static let horizontalPadding: CGFloat = 9
     static let zoomWidth: CGFloat = 14
@@ -426,6 +446,14 @@ struct ControlRoomPaneHeader: View {
                 .foregroundStyle(look.stateTint.textStyle)
                 .lineLimit(1)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+            if let limit {
+                limitMark(limit)
+                    // Offered no room, it draws nothing and takes no click.
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .layoutValue(key: ControlRoomHeaderPartKey.self, value: .yielding)
+            }
             if ControlRoomPinButton.isInLayout(isPinned: isPinned, isHovering: isHovering) {
                 ControlRoomPinButton(number: look.number, isPinned: isPinned, action: onTogglePin)
                     .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
@@ -478,6 +506,29 @@ struct ControlRoomPaneHeader: View {
         .modifier(ControlRoomPaneHeaderBar())
         .onHover { isHovering = $0 }
         .modifier(ControlRoomPinAction(number: look.number, isPinned: isPinned, action: onTogglePin))
+    }
+
+    @ViewBuilder
+    private func limitMark(_ limit: ControlRoomLimitMark) -> some View {
+        let word = Text(verbatim: ControlRoomText.limitMark).font(.system(size: 10.5)).lineLimit(1).fixedSize()
+        let orange = Color(nsColor: ControlRoomTextColor.orange)
+        if let onContinue = limit.onContinue {
+            Button(action: onContinue) {
+                word
+                    .padding(.horizontal, 4)
+                    .frame(height: ControlRoomPaneMetrics.headerContent)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(ControlRoomHeaderButtonStyle(isWord: true, base: orange))
+            .focusable(false)
+            .help(ControlRoomText.limitContinue)
+            .accessibilityLabel("\(limit.reason), \(ControlRoomText.limitContinue)")
+        } else {
+            word
+                .foregroundStyle(orange)
+                .help(limit.reason)
+                .accessibilityLabel(limit.reason)
+        }
     }
 }
 
@@ -546,6 +597,9 @@ nonisolated enum ControlRoomHeaderPart: Sendable {
     case title
     /// On the trailing edge, never cut.
     case trailing
+    /// On the trailing edge, never cut either: hidden once the project would get less than a title may
+    /// (`ControlRoomPaneHeaderLayout.showsYielding`).
+    case yielding
 }
 
 private nonisolated struct ControlRoomHeaderPartKey: LayoutValueKey {
@@ -575,6 +629,12 @@ struct ControlRoomPaneHeaderLayout: Layout {
         return ControlRoomHeaderWidths(project: project, title: min(title, left))
     }
 
+    /// Whether the yielding part, `yielding` wide with its spacing, shows: beside it the project keeps what a title needs,
+    /// or its own width when that is less.
+    static func showsYielding(available: CGFloat, fixed: CGFloat, yielding: CGFloat, project: CGFloat) -> Bool {
+        available - fixed - yielding >= min(project, minimumTitle)
+    }
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
         let shown = sizes.filter { $0.width > 0.5 }
@@ -588,20 +648,29 @@ struct ControlRoomPaneHeaderLayout: Layout {
         func ideal(_ part: ControlRoomHeaderPart) -> CGFloat {
             parts.firstIndex(of: part).map { sizes[$0].width } ?? 0
         }
-        let others = subviews.indices.filter { parts[$0] != .project && parts[$0] != .title && sizes[$0].width > 0.5 }
+        let others = subviews.indices.filter { [.leading, .trailing].contains(parts[$0]) && sizes[$0].width > 0.5 }
         let count = others.count + (ideal(.project) > 0.5 ? 1 : 0)
-        let fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
+        var fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
+        var yielding = ideal(.yielding)
+        if yielding > 0.5 {
+            if Self.showsYielding(available: bounds.width, fixed: fixed, yielding: yielding + spacing, project: ideal(.project)) {
+                fixed += yielding + spacing
+            } else {
+                yielding = 0
+            }
+        }
         let fit = Self.widths(available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
         var widths = sizes.map(\.width)
         for index in subviews.indices {
             switch parts[index] {
             case .project: widths[index] = fit.project
             case .title: widths[index] = fit.title
+            case .yielding: widths[index] = yielding
             case .leading, .trailing: break
             }
         }
         var leading = bounds.minX
-        for index in subviews.indices where parts[index] != .trailing {
+        for index in subviews.indices where ![.trailing, .yielding].contains(parts[index]) {
             guard widths[index] > 0.5 else {
                 subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .zero)
                 continue
@@ -611,8 +680,13 @@ struct ControlRoomPaneHeaderLayout: Layout {
             leading += widths[index] + spacing
         }
         var trailing = bounds.maxX
-        for index in subviews.indices.reversed() where parts[index] == .trailing {
-            guard widths[index] > 0.5 else { continue }
+        for index in subviews.indices.reversed() where [.trailing, .yielding].contains(parts[index]) {
+            guard widths[index] > 0.5 else {
+                if parts[index] == .yielding {
+                    subviews[index].place(at: CGPoint(x: trailing, y: bounds.midY), anchor: .trailing, proposal: .zero)
+                }
+                continue
+            }
             subviews[index].place(at: CGPoint(x: trailing, y: bounds.midY), anchor: .trailing,
                                   proposal: ProposedViewSize(width: widths[index], height: sizes[index].height))
             trailing -= widths[index] + spacing

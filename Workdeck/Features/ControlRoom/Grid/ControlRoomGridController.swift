@@ -96,6 +96,8 @@ final class ControlRoomGridController {
     @ObservationIgnored var newChatSources: (() -> NewChatSources)?
     /// What the limit card of a chat reads and moves it with, by the chat's session ID; set by the app.
     @ObservationIgnored var limitSwitchSources: ((_ sessionID: String) -> LimitSwitchSources)?
+    /// The names of the accounts that are on; set by the app.
+    @ObservationIgnored var accountsOn: () -> [String] = { [] }
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -926,6 +928,23 @@ final class ControlRoomGridController {
     }
 
     // MARK: Continuing a chat on another account (dialogs spec §5)
+
+    /// Whether the marks of a chat at its limit offer another account: it runs in Workdeck's tmux, has a prompt and so a
+    /// transcript to resume, and another account is on. For drawing: it reads nothing again.
+    func canContinueElsewhere(_ sessionID: String) -> Bool {
+        guard let chat = controlRoom.tmuxChats.values.first(where: { $0.chat.sessionID == sessionID }),
+              chat.chat.agent == .claudeCode, !chat.isBlank else { return false }
+        return accountsOn().contains { $0 != chat.chat.account ?? ClaudeInstance.mainName }
+    }
+
+    /// Opens the limit card from one of a chat's marks, and never by itself; `false`, and nothing changes, while any card
+    /// shows, for a chat that cannot be moved, and once it is at its limit no more.
+    @discardableResult
+    func openLimitCard(forChat sessionID: String) -> Bool {
+        // The model has the sign-ins read again as it is made: none for a card that cannot open.
+        guard !showsCard, canContinueElsewhere(sessionID), let model = limitSwitch(forChat: sessionID) else { return false }
+        return dialogs.show(.limit(model))
+    }
 
     /// The limit card's model for a chat in Workdeck's tmux that is at its limit, while another account is on; `nil` for
     /// any other. For when the card opens, not for drawing: it has the accounts' sign-ins read again.

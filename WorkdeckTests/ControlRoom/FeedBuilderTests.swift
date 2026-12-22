@@ -46,6 +46,32 @@ struct FeedBuilderTests {
         #expect(own.contains(.system(chat, .ended, at: fixedNow.addingTimeInterval(4))))
     }
 
+    /// A chat at its plan limit says so at the end of its own feed, wherever its last event lies: what it says is about
+    /// now. Everyone has the limits' own rows, and "Needs you" lists requests only.
+    @Test func aChatsReachedLimitIsItsFeedsLastRow() throws {
+        let limit = ChatLimit(account: "main", window: .fiveHour, resetsAt: fixedNow.addingTimeInterval(4800), stoppedMidTask: true)
+        let events = [event(.userPromptSubmit, 0), step(1, "A"), event(.stopFailure, 60)]
+        func items(_ limit: ChatLimit, at seconds: TimeInterval, filter: FeedFilter = FeedFilter(chat: "s1", needsYouOnly: false), events: [HookEvent]) -> [FeedItem] {
+            FeedBuilder.items(
+                events: ["s1": events], chats: ["s1": chat], live: ["s1"], limits: [(fixedNow, "5-hour limit at 100% · main")],
+                reached: (limit, at: fixedNow.addingTimeInterval(seconds)), filter: filter, now: fixedNow.addingTimeInterval(3600), calendar: calendar
+            )
+        }
+        #expect(items(limit, at: 90, events: events).last == .system(chat, .reached(limit), at: fixedNow.addingTimeInterval(90)))
+        #expect(items(limit, at: 30, events: events).last == .system(chat, .reached(limit), at: fixedNow.addingTimeInterval(60)))
+        // With no event in the days shown it is under its day all the same.
+        #expect(items(limit, at: 30, events: []) == [.day(calendar.startOfDay(for: fixedNow)), .system(chat, .reached(limit), at: fixedNow.addingTimeInterval(30))])
+        for filter in [everyone, FeedFilter(chat: "s1", needsYouOnly: true), FeedFilter(chat: "other", needsYouOnly: false)] {
+            #expect(!items(limit, at: 90, filter: filter, events: events).contains { if case .system(_, .reached, _) = $0 { true } else { false } })
+        }
+        // The same row while what it says is refined, so it does not rise in again.
+        var later = limit
+        later.resetsAt = fixedNow.addingTimeInterval(4860)
+        #expect(items(limit, at: 90, events: events).last?.id == items(later, at: 95, events: events).last?.id)
+        let row = ControlRoomEventRow.system(.reached(limit), at: fixedNow, place: nil, calendar: calendar)
+        #expect(row.lead == "main reached its 5-hour limit" && row.tint == .orange)
+    }
+
     @Test func everyoneKeepsInterruptedAndFailed() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0), step(1, "A"), event(.interrupt, 2),

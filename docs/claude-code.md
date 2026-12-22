@@ -62,6 +62,7 @@ Turn on **Run Terminal chats in tmux** in Settings → Claude Code · Sessions (
 - A chat that runs in Workdeck's tmux shows `● tmux` in the Chats window, and **Attach** replaces **Terminal** on hover. Attach brings forward the tab already attached, else opens a window.
 - **Continue with Another Account…** in the chat's `…` menu works for it too. Continuing such a chat asks first: `This chat is open in Workdeck's tmux on this Mac. Writing to it from two places corrupts it.` with **Attach to It**, **Continue Anyway** and **Cancel**. A chat open somewhere else asks as before, with **Continue Anyway** and **Cancel**.
 - A click on that chat's session in the notch attaches to it.
+- When such a chat reaches its plan limit, [Control Room](control-room.md#when-a-chat-reaches-its-plan-limit) marks it and continues it with another account in the same pane; it ends the chat's terminal first, so there is one writer.
 - A quick-note hand-off (⌘↩) to Claude Code or Codex starts in tmux too ([Quick notes](quick-notes.md)).
 
 ## Instances window

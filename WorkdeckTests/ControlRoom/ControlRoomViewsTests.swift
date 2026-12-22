@@ -1540,6 +1540,11 @@ struct ControlRoomViewsTests {
         #expect(!ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).isQuiet)
         #expect(ControlRoomRowText(chat(.idle), waitingLine: nil, preview: "").line == "idle")
         #expect(ControlRoomRowText(chat(nil), waitingLine: nil, preview: nil).line == ControlRoomText.ended)
+        // At its limit (dialogs spec §5) the line says so in orange; what the chat asks goes first, as it can be answered.
+        let limited = ControlRoomRowText(chat(.working), waitingLine: nil, limitLine: "limit · resets 21:40", preview: "The model is ready.")
+        #expect(limited.line == "limit · resets 21:40" && limited.isOrange && !limited.isWaiting && !limited.isQuiet)
+        let asking = ControlRoomRowText(chat(.waiting), waitingLine: "May I run npm run migrate?", limitLine: "limit · resets 21:40", preview: nil)
+        #expect(asking.line == waiting.line && asking.isOrange && waiting.isOrange && !working.isOrange)
         // The main account adds nothing.
         #expect(ControlRoomRowText(chat(.idle, account: nil, agent: .codex), waitingLine: nil, preview: nil).help == "Add last_seen and migrate · Codex")
         // The account leaves the row's text; titles and words stay out of its descriptions.
@@ -2240,6 +2245,8 @@ final class ControlRoomFixture {
     let lists = FakeLiveSessions()
     let source = FakeWordsSource()
     let tmux = FakeWorkdeckTmux()
+    /// The accounts' usage; none is known until a test sets it.
+    let usage = FakeAccountUsage()
     let calendar = Calendar.current
     let now: Date
 
@@ -2270,6 +2277,7 @@ final class ControlRoomFixture {
     ) -> ControlRoomController {
         let lists = lists
         let now = now
+        let usage = usage
         return ControlRoomController(
             claudeSessions: { lists.claude },
             codexSessions: { lists.codex },
@@ -2286,6 +2294,8 @@ final class ControlRoomFixture {
             sleep: { _ in },
             terminal: { terminal },
             liveness: liveness,
+            usage: { usage.snapshot(of: $0 ?? "main", now: now) },
+            limitPause: { await endlessPause() },
             dayChanges: { _ in }
         )
     }

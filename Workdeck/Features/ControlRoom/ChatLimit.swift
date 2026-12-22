@@ -1,7 +1,7 @@
 import Foundation
 
 /// A chat at its account's plan limit (dialogs spec §5).
-nonisolated struct ChatLimit: Equatable, Sendable {
+nonisolated struct ChatLimit: Hashable, Sendable {
     /// From this share of a window on it may be the one that stopped a chat: the weekly one often does at 98–99 %.
     static let nearlyFullPercent: Double = 90
 
@@ -56,8 +56,12 @@ nonisolated struct FullWindows: Equatable, Sendable {
 
     /// The window that stops the account's chats; of two, the one that holds them longer. `nil` when none is full, or
     /// chats work on past it: then only what a chat itself says (`LimitMark`) counts, until the reset.
-    var stopping: UsageWindow? {
-        full.filter { !$0.isWorkedPast && $0.window.isFull }.map(\.window).max { $0.resetsAt < $1.resetsAt }
+    var stopping: UsageWindow? { holding?.window }
+    /// When that window was first seen full.
+    var stoppingSince: Date? { holding?.since }
+
+    private var holding: Full? {
+        full.filter { !$0.isWorkedPast && $0.window.isFull }.max { $0.window.resetsAt < $1.window.resetsAt }
     }
 
     /// Takes the account's usage as it is now and when a chat of it last worked (`ClaudeSession.lastWorkAt`).

@@ -86,20 +86,16 @@ nonisolated enum ControlRoomHistory {
         return calendar.date(byAdding: .day, value: -(max(days, 1) - 1), to: today) ?? today
     }
 
-    /// Whether `items` hold a message (anything but a day header) at or after `start`.
+    /// Whether `items` hold a message (anything but a day header and the limit a chat is at now) at or after `start`.
     static func hasMessage(_ items: [FeedItem], since start: Date) -> Bool {
-        items.contains { item in
-            if case .day = item { return false }
-            return item.time >= start
-        }
+        items.contains { $0.isMessage && $0.time >= start }
     }
 
     /// The items of the shown days, today included; when those hold no message, the range reaches back to the newest
     /// message's day, so the feed never looks empty while the kept days are not.
     static func inRange(_ items: [FeedItem], days: Int, now: Date, calendar: Calendar) -> [FeedItem] {
         var start = rangeStart(days: days, now: now, calendar: calendar)
-        let isMessage: (FeedItem) -> Bool = { if case .day = $0 { false } else { true } }
-        if !hasMessage(items, since: start), let newest = items.last(where: isMessage) {
+        if !hasMessage(items, since: start), let newest = items.last(where: \.isMessage) {
             start = min(start, calendar.startOfDay(for: newest.time))
         }
         return items.filter { $0.time >= start }
@@ -143,6 +139,14 @@ nonisolated extension FeedItem {
         case let .words(_, key), let .needsYou(_, _, key, _, _): key.end
         case let .day(date): date
         case let .sent(message): message.at
+        }
+    }
+
+    /// Something that happened: the limit a chat is at stands under its last message, however long ago that was.
+    fileprivate var isMessage: Bool {
+        switch self {
+        case .day, .system(_, .reached, _): false
+        default: true
         }
     }
 }

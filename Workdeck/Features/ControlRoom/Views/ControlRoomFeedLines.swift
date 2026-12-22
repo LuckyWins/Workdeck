@@ -331,7 +331,7 @@ nonisolated extension FeedSystemLine {
         case .failed: "exclamationmark.triangle"
         case .compacting: "arrow.down.right.and.arrow.up.left"
         case .ended: "xmark.circle"
-        case .limit: "gauge.with.dots.needle.67percent"
+        case .limit, .reached: "gauge.with.dots.needle.67percent"
         }
     }
 
@@ -340,7 +340,7 @@ nonisolated extension FeedSystemLine {
         switch self {
         case .finished: .green
         case .failed: .red
-        case .limit: .orange
+        case .limit, .reached: .orange
         case .compacting: .cyan
         case .interrupted, .ended: .secondary
         }

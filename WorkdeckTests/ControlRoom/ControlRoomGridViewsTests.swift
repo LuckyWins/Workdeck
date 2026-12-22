@@ -206,6 +206,8 @@ struct ControlRoomGridViewsTests {
         #expect(Style.symbolColor(isHovered: false, isDestructive: true, base: .secondary) == .secondary)
         #expect(Style.symbolColor(isHovered: true, isDestructive: false, base: .secondary) == .primary)
         #expect(Style.symbolColor(isHovered: true, isDestructive: true, base: .secondary) == Color(nsColor: .systemRed))
+        // "limit" stays orange: its color is what it says.
+        #expect(Style.symbolColor(isHovered: true, isDestructive: false, isWord: true, base: .orange) == .orange)
     }
 
     /// The header cuts "› title" first and hides it, "›" included, below its least width; the project is cut only
