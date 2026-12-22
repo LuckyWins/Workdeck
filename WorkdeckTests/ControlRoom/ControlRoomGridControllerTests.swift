@@ -920,11 +920,56 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// The chat's session runs before its start is over, and its pane was attached to it by hand, or left the screen and came
+    /// back: its terminal is the new chat's, and who types in it goes on.
+    @Test(arguments: [true, false]) func aPaneThatAttachedMeanwhileKeepsItsTerminal(byHand: Bool) async {
+        let grid = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1])
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: grid)
+        controller.isKeyWindow = { true }
+        controller.reserve(.picked(1), for: "b")
+        if byHand {
+            controller.clientEnded("b")
+            controller.attachAgain("b")
+        } else {
+            controller.clear(1)
+            controller.place("b", in: 1)
+        }
+        controller.focusHandled()
+        controller.keyboardSlot = 1
+        // Another chat is picked for the pane, so this one's is found anew.
+        controller.reserve(.picked(1), for: "m")
+        controller.release("m")
+        let attaches = controller.attaches["b"]
+        #expect(controller.show(session: "b", isNew: true))
+        #expect(controller.attaches["b"] == attaches && controller.keyboardSlot == 1)
+        room.isOpen = false
+    }
+
+    /// The fill had the new chat in a pane first, and a card came up over it: the keyboard goes back to the chat it was in,
+    /// where that is by then; one picked for its pane leaves it in that pane, as without a card.
+    @Test(arguments: [(PaneTarget.slot(1), 2, 1), (.picked(1), 2, 1), (.picked(1), 1, 1)])
+    func theCardsKeyboardGoesWithItsChat(target: PaneTarget, had: Int, gets: Int) async {
+        let (controller, room) = await make(chats: ["a": .working, "c": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a", "c"], pinned: [0, 1]))
+        controller.reserve(target, for: "n")
+        fixture.lists.claude.append(session("n"))
+        fixture.tmux.names["n"] = "n"
+        await room.settle()
+        #expect(controller.grid.session(in: 2) == "n")
+        controller.keyboardSlot = had
+        await controller.close(0, session: "a")
+        #expect(controller.closeConfirmation != nil && controller.keyboardSlot == nil)
+        #expect(controller.show(session: "n", isNew: true))
+        #expect(controller.grid.session(in: 1) == "n")
+        controller.cancelClose()
+        #expect(controller.focusRequest == gets)
+        room.isOpen = false
+    }
+
     /// Its pane is kept for a chat that starts: moved, it would come back to that one too.
     @Test func aChatInAPaneKeptForAnotherIsNotMoved() async {
         let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "c"], pinned: [0, 1]))
         controller.reserve(.picked(1), for: "n")
-        #expect(controller.beginMove(of: "c", in: 1, as: "c") == .busy)
+        #expect(controller.beginMove(of: "c", in: 1, as: "c") == .paneKept)
         #expect(controller.beginMove(of: "a", in: 0, as: "a") == nil)
         controller.release("n")
         #expect(controller.beginMove(of: "c", in: 1, as: "c") == nil)
@@ -2131,7 +2176,8 @@ struct ControlRoomGridControllerTests {
 
     /// The first is about a chat that runs on; × does nothing until both are answered.
     @Test func ofTwoFailuresTheCloseIsAnsweredFirst() async {
-        let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], terminal: FakeChatTerminal())
+        var time = ContinuousClock.now
+        let (controller, room) = await make(chats: ["s1": .idle, "s2": .idle], terminal: FakeChatTerminal(), clock: { time })
         controller.keyboardSlot = 1
         fixture.tmux.endSucceeds = false
         await failToContinue(in: controller)
@@ -2143,9 +2189,13 @@ struct ControlRoomGridControllerTests {
         await controller.close(0, session: "s1")
         await failToContinue(in: controller)
         #expect(fixture.tmux.endRequests == ["s1"] && controller.closeFailed)
-        controller.dismissCloseFailure()
+        time += .milliseconds(500)
+        controller.answerCloseCardByKey(.confirm)
         #expect(!controller.closeFailed && controller.continueFailure != nil && controller.showsCloseFailure)
-        controller.dismissCloseFailure()
+        controller.answerCloseCardByKey(.confirm)
+        #expect(controller.showsCloseFailure, "Return pressed twice answered the one nobody read")
+        time += .milliseconds(500)
+        controller.answerCloseCardByKey(.confirm)
         #expect(controller.continueFailure == nil && !controller.showsCloseCard)
         room.isOpen = false
     }
@@ -2532,8 +2582,9 @@ struct ControlRoomGridControllerTests {
     }
 
     /// A card that comes up while End Chat's end still holds the keyboard for a pane notes where the keyboard is now
-    /// when a pane has it (`moved`); else the pane the end holds it for.
-    @Test(arguments: [false, true]) func aCardDuringAnEndNotesWhereTheKeyboardIsNow(moved: Bool) async throws {
+    /// when a pane has it (`moved`); else the pane the end holds it for. It goes back once the end is over too: a Return
+    /// pressed again meanwhile reaches no chat.
+    @Test(arguments: [false, true], [false, true]) func aCardDuringAnEndNotesWhereTheKeyboardIsNow(moved: Bool, isDialog: Bool) async throws {
         let terminal = FakeChatTerminal()
         let (controller, room) = await make(
             chats: ["s1": .working, "s2": .working, "s3": .idle, "s4": .idle], terminal: terminal
@@ -2552,15 +2603,21 @@ struct ControlRoomGridControllerTests {
         if moved {
             controller.keyboardSlot = now
         }
-        await controller.close(asked, session: "s2")
-        #expect(controller.closeConfirmation?.slot == asked)
-        controller.cancelClose()
-        #expect(controller.focusRequest == (moved ? now : held))
+        let starting = TestGate()
+        if isDialog {
+            try await showStartingCard(of: "n", in: controller, until: starting)
+            controller.dialogs.close()
+        } else {
+            await controller.close(asked, session: "s2")
+            #expect(controller.closeConfirmation?.slot == asked)
+            controller.cancelClose()
+        }
+        #expect(!controller.showsCard && controller.focusRequest == nil && controller.keyboardSlot == nil)
         fixture.tmux.endGate = nil
         gate.continuation.yield()
         await ending.value
-        // The end gives nothing back over the pane that has it now.
         #expect(controller.focusRequest == (moved ? now : held))
+        starting.open()
         room.isOpen = false
     }
 

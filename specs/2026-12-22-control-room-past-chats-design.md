@@ -47,7 +47,8 @@ list of branches where the current one means the folder: shorter, but it hides t
   With something typed it starts on the first match *(my call)*.
 - The list is read as the picker opens, off the main actor, through the Chats window's index (it reads only files that
   changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section, and none
-  without session hooks: Workdeck could not tell that a chat still runs *(my call)*.
+  without session hooks: Workdeck could not tell that a chat still runs *(my call)*. A chat that any
+  account without them has, on or off, is left out too *(my call)*.
 - **A click or Return** closes the picker, continues the chat in that pane and pins the pane, as picking a live chat
   does. The keyboard stays where it was. The chat the pane showed leaves it and keeps running.
 
@@ -69,7 +70,9 @@ One service, `ChatContinuer`, for all three ways, in this order:
 1. A chat that runs by now is opened instead. One that is being started or moved is refused, and so is one the Chats
    window opened in Terminal, until its process reports or 30 s have passed *(my call)*.
 2. Its pane is kept, as for a new chat. An empty one says "Continuing…" in place of its buttons.
-3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`).
+3. Its transcript and folder are checked as the Chats window does (`ChatLaunch.prepare`), and the session hooks are read
+   anew. An account that has the chat and is without them refuses it: "Workdeck cannot tell whether this chat runs on
+   <account>: its session hooks are not connected. You can continue it from the Chats window."
 4. `claude --resume <id>`, without a prompt, starts in a new session of Workdeck's tmux, whatever Run Terminal chats in
    tmux says, through the private script. The command names the folder the transcript is filed under.
    Right before that tmux is listed anew, its server started when it does not answer: a session named for the chat that no

@@ -74,7 +74,7 @@ nonisolated enum ControlRoomText {
     /// Over the reason a chat that ended did not go on (past chats spec §3).
     static let notContinued = "The chat could not be continued"
     /// The card's footnote, under the chat it ends (0H).
-    static let paneCloseFootnote = "You can continue the chat later from Chats."
+    static let paneCloseFootnote = "You can continue it later, here or from Chats."
     /// The card's message under its title (0H): the reason's sentence and what ending does.
     static func paneCloseCardMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         paneCloseLead(reason) + " Ending it stops the agent and closes its terminal."
@@ -359,6 +359,7 @@ nonisolated enum ControlRoomText {
     static func limitRefusal(_ refusal: MoveRefusal) -> String {
         switch refusal {
         case .busy: "This chat is being closed or moved already."
+        case .paneKept: "This chat's pane is kept for another chat that is starting."
         case .paneChanged: "This chat's pane changed just now."
         }
     }

@@ -35,7 +35,10 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case let .accountMissing(name): ChatStartError.accountMissing(name).message
         case .chatMissing: ControlRoomText.limitNoTranscript
         case let .hooksMissing(account):
-            "Workdeck cannot tell whether this chat runs on \(account): connect its session hooks in Settings first."
+            """
+            Workdeck cannot tell whether this chat runs on \(account): its session hooks are not connected. \
+            You can continue it from the Chats window.
+            """
         case .beingOpened: "This chat is being opened already."
         case let .alreadyInTmux(session):
             "This chat may still run in Workdeck's tmux, so it was not started again. To see it: workdeck attach --session \(session)"

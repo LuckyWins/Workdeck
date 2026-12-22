@@ -370,6 +370,9 @@ struct ControlRoomGridViewsTests {
         #expect(list.resolve(.chat("c")) == .chat("c"))
         #expect(list.resolve(.chat("gone")) == nil)
         #expect(list.resolve(nil) == .chat("a"))
+        // From there ↑↓ go to the line the picker starts on: an end may be "Leave pane N empty".
+        #expect(list.step(from: .chat("gone"), by: 1) == .chat("a"))
+        #expect(list.step(from: .chat("gone"), by: -1) == .chat("a"))
 
         // No chat to show: nothing is picked until ↑↓, so Return alone neither starts a chat nor empties the pane.
         let empty = ControlRoomPickerList(sections: [])
@@ -377,6 +380,7 @@ struct ControlRoomGridViewsTests {
         #expect(empty.initial == nil)
         #expect(empty.step(from: nil, by: 1) == .newChat)
         #expect(empty.step(from: nil, by: -1) == .leaveEmpty)
+        #expect(empty.step(from: .chat("gone"), by: 1) == .newChat)
     }
 
     /// 0G: the picker hangs 420 pt wide under the pane's header, its arrow over the repository's name, inside the grid.
@@ -627,7 +631,8 @@ struct ControlRoomGridViewsTests {
     }
 
     /// The match runs by now, and leaves the list: Return is not for the next one, until that is picked.
-    @Test func aPickThatIsGoneIsNoOther() async throws {
+    @Test(arguments: [(NSDownArrowFunctionKey, kVK_DownArrow), (NSUpArrowFunctionKey, kVK_UpArrow)])
+    func aPickThatIsGoneIsNoOther(arrow: Int, code: Int) async throws {
         let (room, grid, past, continuer) = await makePast(["old", "older"].map { PastChatsFixture.chat($0, title: "An \($0) plan") })
         room.isOpen = false
         try await Self.show(ControlRoomWindow(controller: room, grid: grid), size: CGSize(width: 1400, height: 900)) { window in
@@ -643,8 +648,8 @@ struct ControlRoomGridViewsTests {
             #expect(past.past.rows(query: "old").rows.map(\.sessionID) == ["older"])
             Self.pressReturn(in: window)
             #expect(continuer.asked.isEmpty && grid.pickerSlot == 1)
-            let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
-            Self.press(down, characters: down, modifiers: [.numericPad, .function], keyCode: UInt16(kVK_DownArrow), in: window)
+            let arrow = String(UnicodeScalar(arrow)!)
+            Self.press(arrow, characters: arrow, modifiers: [.numericPad, .function], keyCode: UInt16(code), in: window)
             Self.pressReturn(in: window)
             #expect(continuer.asked.map(\.chat.sessionID) == ["older"])
         }

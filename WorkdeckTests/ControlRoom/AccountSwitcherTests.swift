@@ -667,6 +667,14 @@ final class AccountSwitcherTests {
         room.isOpen = false
     }
 
+    @Test func aChatWhosePaneIsKeptForAnotherIsNotMoved() async {
+        let switcher = await open()
+        grid.reserve(.slot(1), for: "n")
+        #expect(await switcher.move(chat(), to: "work").failure == .notLinked("This chat's pane is kept for another chat that is starting."))
+        #expect(steps.isEmpty && tmux.endRequests.isEmpty)
+        room.isOpen = false
+    }
+
     /// "Continue Anyway" in the Chats window, still starting its own `claude`.
     @Test func aChatTheChatsWindowIsOpeningIsNotMoved() async {
         let switcher = await open()

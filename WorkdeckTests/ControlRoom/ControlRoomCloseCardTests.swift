@@ -25,7 +25,7 @@ struct ControlRoomCloseCardTests {
         #expect(words.message == "The agent is working. Ending it stops the agent and closes its terminal.")
         // VoiceOver reads the message with the footnote, as the alert said it.
         #expect(words.spokenMessage == ControlRoomText.paneCloseMessage(.working))
-        #expect(words.footnote == "You can continue the chat later from Chats.")
+        #expect(words.footnote == "You can continue it later, here or from Chats.")
         #expect(words.chat?.project == "Workdeck")
         #expect(words.chat?.title == "Review screen")
         #expect(words.chat?.state == "working 22 min")

@@ -31,10 +31,11 @@ nonisolated struct ControlRoomPickerList: Equatable, Sendable {
         return items.contains(picked) ? picked : nil
     }
 
-    /// The line `offset` lines from `item`, held at both ends; from none, the first (↓) or the last (↑).
-    func step(from item: ControlRoomPickerItem?, by offset: Int) -> ControlRoomPickerItem? {
-        guard let item, let index = items.firstIndex(of: item) else {
-            return offset >= 0 ? items.first : items.last
+    /// The line `offset` lines from the one picked, held at both ends. From one that has left the list the one the picker
+    /// starts on; without that the first (↓) or the last (↑).
+    func step(from picked: ControlRoomPickerItem?, by offset: Int) -> ControlRoomPickerItem? {
+        guard let item = picked ?? initial, let index = items.firstIndex(of: item) else {
+            return initial ?? (offset >= 0 ? items.first : items.last)
         }
         return items[min(max(index + offset, 0), items.count - 1)]
     }
@@ -380,14 +381,13 @@ struct ControlRoomPanePickerView: View {
     /// A key in the field, against the picker as it is now: two keys may come before it is drawn again.
     private func handle(_ key: ControlRoomPickerKey) {
         let list = Self.list(grid: grid, controlRoom: controlRoom, slot: slot, query: query, now: controlRoom.now())
-        let selected = list.resolve(picked)
         switch key {
         case .up:
-            picked = list.step(from: selected, by: -1)
+            picked = list.step(from: picked, by: -1)
         case .down:
-            picked = list.step(from: selected, by: 1)
+            picked = list.step(from: picked, by: 1)
         case .return:
-            if let selected {
+            if let selected = list.resolve(picked) {
                 grid.choose(selected)
             }
         case .escape:

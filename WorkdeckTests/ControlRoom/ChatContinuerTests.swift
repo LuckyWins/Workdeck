@@ -467,7 +467,10 @@ final class ChatContinuerTests {
         withoutHooks = [name, "home"]
         let failure = await refusal(of: continuer)
         #expect(failure == .hooksMissing(name))
-        #expect(failure?.message == "Workdeck cannot tell whether this chat runs on \(name): connect its session hooks in Settings first.")
+        #expect(failure?.message == """
+            Workdeck cannot tell whether this chat runs on \(name): its session hooks are not connected. \
+            You can continue it from the Chats window.
+            """)
         #expect(tmux.runs.isEmpty && isGivenBack())
         #expect(log == ["continuing a chat on work stopped: hooksMissing"])
         withoutHooks = ["home"]
