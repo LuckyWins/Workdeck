@@ -35,9 +35,9 @@ final class ChatStartGuard {
         starting.contains(id) || releases[id] != nil
     }
 
-    /// Takes the chat for one start, until `cancel` or `finish`. `false`, and nothing is taken, while another start of it is
-    /// under way or the Chats window opens it, and while one has not reported yet. `takesOver` is for a move, which knows
-    /// the chat's process: that start has reported, whether the look for it saw so yet or not.
+    /// Takes the chat for one start, until `cancel` or `finish`. `false`, and nothing is taken, while another start of it, or
+    /// the Chats window's, is under way or has not reported yet. `takesOver` is for a move, which knows the chat's process:
+    /// a start of Control Room's has reported then, whether the look for it saw so yet or not.
     func begin(_ id: String, takesOver: Bool) -> Bool {
         guard !starting.contains(id), takesOver || releases[id] == nil, chats.beginMoving(id) else { return false }
         releases.removeValue(forKey: id)?.cancel()

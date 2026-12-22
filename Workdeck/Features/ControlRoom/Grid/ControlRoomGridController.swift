@@ -318,18 +318,23 @@ final class ControlRoomGridController {
         }
     }
 
-    /// A chat the user put into `slot`, with the picker or a drop (R20). The pane that had the keyboard keeps it, now on
-    /// its new chat; otherwise the keyboard stays with its terminal, which a swap may move (`place`). Under the zoom the
-    /// zoom stays on `slot`: a terminal it now hides gets no keyboard back (`finishPicker`).
+    /// A chat the user put into `slot`, with the picker or a drop (R20). Under the zoom the zoom stays on `slot`: a terminal
+    /// it now hides gets no keyboard back (`finishPicker`).
     private func put(_ session: String, in slot: Int) {
+        placeKeepingKeyboard(session, in: slot)
+        if zoomedSlot != nil {
+            zoomedSlot = slot
+        }
+    }
+
+    /// `place` for a chat picked for `slot`: a pane that had the keyboard keeps it, now on its new chat; otherwise the
+    /// keyboard stays with its terminal, which a swap may move.
+    private func placeKeepingKeyboard(_ session: String, in slot: Int) {
         let keyboard = keyboardSlot
         let back = keyboardBeforePicker
         place(session, in: slot)
         if back == slot {
             keyboardBeforePicker = slot
-        }
-        if zoomedSlot != nil {
-            zoomedSlot = slot
         }
         if keyboard == slot {
             // The chat's terminal takes the keyboard from the one that left the pane.
@@ -875,18 +880,21 @@ final class ControlRoomGridController {
 
     /// A chat that started or moved comes to the pane kept for it, whatever the person does by then: the window never comes
     /// forward for it, and its pane gets the keyboard only as `getsKeyboard` says: what is typed elsewhere meanwhile, with
-    /// its Return, would go to the agent. A closed window's grid takes it all the same, for the next opening. `false` when
-    /// no pane can take it: it opens in Terminal, as its card said.
+    /// its Return, would go to the agent. The pane it was picked for keeps the keyboard it has, as with any pick. A closed
+    /// window's grid takes it all the same, for the next opening. `false` when no pane can take it: it opens in Terminal, as
+    /// its card said.
     private func arrive(_ session: String, keptAs kept: Reservation) -> Bool {
         step {
             defer { requestFill() }
             let shown = grid.slot(of: session)
             let isAwaited = showsCard(ofChat: kept.baseName)
             guard let slot = ownPane(kept, isAwaited: isAwaited) ?? shown ?? pane(keptAs: kept) else { return false }
-            if slot != shown {
+            let isPicked = kept.target == .picked(slot)
+            if isPicked {
+                placeKeepingKeyboard(session, in: slot)
+            } else if slot != shown {
                 place(session, in: slot, pins: kept.target == .open)
             }
-            if kept.target == .picked(slot) { setPinned(true, slot) }
             // One that moved is where it was: the opening's prune must not count it among those that are gone.
             placedThisOpening.insert(session)
             // It may be back under its session's name: the pane's client is the ended one's, whether it said so yet or not.
@@ -895,7 +903,7 @@ final class ControlRoomGridController {
                 arrivals[session] = slot
             } else if getsKeyboard(kept, isAwaited: isAwaited) {
                 focus(slot)
-            } else {
+            } else if !isPicked {
                 takeKeyboard(from: slot)
             }
             return true

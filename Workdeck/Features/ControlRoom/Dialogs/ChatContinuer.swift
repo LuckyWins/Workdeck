@@ -12,7 +12,7 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
     case tmuxMissing
     case accountMissing(String)
     case chatMissing
-    /// Another start of it is under way or has not reported yet, the Chats window opens it, or it runs by now.
+    /// Another start of it, the Chats window's too, is under way or has not reported yet, or it runs by now.
     case beingOpened
     /// Its folder or its transcript is not as it should be.
     case notPrepared(ChatLaunchError)

@@ -813,20 +813,28 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
-    /// A past chat picked for a pane goes there and pins it, though the picker gave that pane its keyboard back: it does not
-    /// pass on to a chat that comes by itself. The chat it showed runs on.
-    @Test func aPickedPaneTakesItsChatAndItsPin() async {
+    /// A past chat picked for a pane goes there and pins it, and the keyboard stays where the picker gave it back to: in that
+    /// pane, now on its new chat, or in another. The chat it showed runs on.
+    @Test(arguments: [true, false]) func aPickedPaneTakesItsChatAndKeepsTheKeyboardItHad(hadKeyboard: Bool) async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))
         #expect(controller.grid.session(in: 1) == "b" && !controller.isPinned(1))
         var toList = 0
         controller.giveListKeyboard = { toList += 1 }
         controller.isKeyWindow = { true }
+        let keyboard = hadKeyboard ? 1 : 0
+        controller.keyboardSlot = keyboard
+        controller.openPicker(for: 1)
         controller.reserve(.picked(1), for: "n")
-        controller.keyboardSlot = 1
+        controller.finishPicker()
+        #expect(controller.focusRequest == keyboard)
+        controller.focusHandled()
+        controller.keyboardSlot = keyboard
         #expect(controller.show(session: "n", isNew: true))
         #expect(controller.grid.onScreen == ["a", "n", "b"])
         #expect(controller.isPinned(1) && stored().session(in: 1) == "n")
-        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil && toList == 1)
+        // The chat's terminal is a new one, which has to take the keyboard.
+        #expect(controller.keyboardSlot == keyboard && controller.focusRequest == (hadKeyboard ? 1 : nil))
+        #expect(toList == 0)
         room.isOpen = false
     }
 

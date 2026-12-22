@@ -572,16 +572,45 @@ struct ChatsControllerTests {
         #expect(launcher.commands.count == 2)
     }
 
-    /// "Continue Anyway", its `claude` still starting: a move would not see it.
-    @Test func aChatTheWindowIsOpeningIsNotMoved() async throws {
+    /// Its `claude` still starting, in tmux or in plain Terminal: Control Room would start it beside itself. It may once the
+    /// chat reported, or half a minute later when it never did.
+    @Test(arguments: [true, false]) func aChatTheWindowIsOpeningIsNotMoved(inTmux: Bool) async throws {
         try makeChat()
         let tmux = FakeWorkdeckTmux()
-        let controller = try await makeController(launcher: FakeTerminalLauncher(), tmux: tmux, settings: tmuxSetting(true))
+        var live: [ClaudeSession] = [], now = fixedNow
+        let controller = try await makeController(
+            launcher: FakeTerminalLauncher(), liveSessions: { live }, tmux: tmux, settings: tmuxSetting(inTmux), now: { now }
+        )
         let work = try #require(controller.instances.instances.last)
         var began: [Bool] = []
         tmux.runGate = { began.append(controller.beginMoving("c1")) }
         await controller.continueChat(controller.chats[0], in: work)
-        #expect(began == [false])
+        #expect(began == (inTmux ? [false] : []))
+        #expect(!controller.beginMoving("c1"), "it has not reported")
+        #expect(controller.beginMoving("c2"))
+        // Resumed, with no prompt yet.
+        var resumed = liveSession()
+        resumed.isBlank = true
+        live = [resumed]
+        #expect(controller.beginMoving("c1"))
+        controller.finishMoving("c1")
+
+        live = []
+        now += 60
+        await controller.continueChat(controller.chats[0], in: work)
+        now += 29
+        #expect(!controller.beginMoving("c1"))
+        now += 1
+        #expect(controller.beginMoving("c1"))
+    }
+
+    /// VS Code opens the folder only, and Terminal did not open: no `claude` starts there.
+    @Test(arguments: [true, false]) func aChatNoTerminalOpenedMayBeMoved(inVSCode: Bool) async throws {
+        try makeChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(fails: true))
+        let work = try #require(controller.instances.instances.last)
+        await controller.continueChat(controller.chats[0], in: work, destination: inVSCode ? .vscode : .terminal)
+        #expect(vscode.opened.count == (inVSCode ? 1 : 0))
         #expect(controller.beginMoving("c1"))
     }
 

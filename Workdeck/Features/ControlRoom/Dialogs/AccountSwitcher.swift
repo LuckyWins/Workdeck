@@ -93,7 +93,8 @@ protocol ChatMoving: AnyObject {
     /// what kept it from it, else `nil`.
     func prepare(_ chat: ChatSummary, toContinueOn target: ClaudeInstance) -> ChatLaunchError?
     /// Keeps the Chats window from opening the chat until `finishMoving`. `false`, and nothing is kept, while the window is
-    /// opening it; `true` also for a chat kept already. `ChatStartGuard` alone calls the two.
+    /// opening it, and in Terminal until it reported or 30 s passed; `true` also for a chat kept already. `ChatStartGuard`
+    /// alone calls the two.
     func beginMoving(_ id: String) -> Bool
     func finishMoving(_ id: String)
 }
