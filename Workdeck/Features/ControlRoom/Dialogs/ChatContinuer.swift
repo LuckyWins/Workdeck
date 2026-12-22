@@ -14,6 +14,8 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
     case chatMissing
     /// Another start of it, the Chats window's too, is under way or has not reported yet, or it runs by now.
     case beingOpened
+    /// tmux has a session named for it, with this name, and no chat is known to run there: it may.
+    case alreadyInTmux(String)
     /// Its folder or its transcript is not as it should be.
     case notPrepared(ChatLaunchError)
     case notStarted
@@ -26,6 +28,8 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case let .accountMissing(name): ChatStartError.accountMissing(name).message
         case .chatMissing: ControlRoomText.limitNoTranscript
         case .beingOpened: "This chat is being opened already."
+        case let .alreadyInTmux(session):
+            "This chat may still run in Workdeck's tmux, so it was not started again. To see it: workdeck attach --session \(session)"
         case let .notPrepared(error): error.message
         case .notStarted: "The chat did not start in Workdeck's tmux."
         case .startUnknown: "Workdeck does not know whether the chat started. Look for it in the list before you continue it again."
@@ -38,6 +42,7 @@ nonisolated enum ChatContinueError: Error, Equatable, Sendable, CustomStringConv
         case .accountMissing: "accountMissing"
         case .chatMissing: "chatMissing"
         case .beingOpened: "beingOpened"
+        case .alreadyInTmux: "alreadyInTmux"
         case .notPrepared: "notPrepared"
         case .notStarted: "notStarted"
         case .startUnknown: "startUnknown"
@@ -54,9 +59,9 @@ protocol ChatContinuing: AnyObject {
 }
 
 /// Continues a chat that ended (past chats spec §3, "Continuing"): keeps its pane, checks its folder and transcript, and
-/// starts `claude --resume` in a new session of Workdeck's tmux, whatever Run Terminal chats in tmux says. A chat that
-/// is being started, or runs by then, is not started beside itself. Once begun it runs to its end, whatever becomes of the
-/// window. Titles, folders and the command are never logged.
+/// starts `claude --resume` in a new session of Workdeck's tmux, whatever Run Terminal chats in tmux says. A chat that is
+/// being started, runs by then or may run is not started beside itself. Once begun it runs to its end, whatever becomes of
+/// the window. Titles, folders and the command are never logged.
 @MainActor
 final class ChatContinuer: ChatContinuing {
     private let tmux: any WorkdeckTmuxing
@@ -120,14 +125,23 @@ final class ChatContinuer: ChatContinuing {
         panes.reserve(target, for: id, takesKeyboard: takesKeyboard)
         defer { panes.release(id) }
 
+        // `claude` tells of its end before it has left: it may still write the last of its transcript.
+        if let process = controlRoom.lastProcess(ofChat: id) {
+            let limit = AccountSwitcher.endWait
+            guard await AccountSwitcher.hasEnded(within: limit, sleep: sleep, isRunning: { controlRoom.isLeaving(process) })
+            else { throw .beingOpened }
+        }
         // The folder is the one the transcript is filed under: `--resume` looks for it there.
         guard let summary = await chats.chat(id, on: account.name), let cwd = summary.cwd else { throw .chatMissing }
         if let error = chats.prepare(summary, toContinueOn: account) { throw .notPrepared(error) }
         guard let command = ShellCommand.claude(account, in: URL(filePath: cwd), resuming: id, trueColorInTmux: true) else {
             throw .notPrepared(.unsafeID)
         }
-        // Another process may have taken the chat up meanwhile, from a terminal.
+        // Asked last, on a listing made now: another process may have taken the chat up meanwhile, from a terminal, or run it
+        // in tmux since before Workdeck started. A listing that failed cannot tell.
+        guard await tmux.refresh() else { throw .notStarted }
         guard !controlRoom.isRunning(chat: id) else { throw .beingOpened }
+        if let session = controlRoom.unknownTmuxSession(ofChat: id) { throw .alreadyInTmux(session) }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
         let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
         switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: id, in: directory) {

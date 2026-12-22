@@ -1215,6 +1215,14 @@ final class ControlRoomController {
         }
     }
 
+    /// A session of tmux's last listing with one of the chat's names (`WorkdeckTmux.isSessionName`) in which no live chat of
+    /// either agent is known to run: the chat may, with no hooks or before it reports. After `/clear` such a session runs
+    /// another chat, which is known.
+    func unknownTmuxSession(ofChat sessionID: String) -> String? {
+        let known = Set((claudeSessions() + codexSessions()).compactMap(tmux.sessionName(for:)))
+        return tmux.panes.first { WorkdeckTmux.isSessionName($0.name, forChat: sessionID) && !known.contains($0.name) }?.name
+    }
+
     /// Whether tmux's last listing has the session `name`, whatever runs in it.
     func tmuxLists(_ name: String) -> Bool {
         tmux.isListed(name)
@@ -1242,6 +1250,20 @@ final class ControlRoomController {
     /// Whether `process` still runs. Another that has its PID by now started at another time.
     func isRunning(_ process: ChatProcess) -> Bool {
         liveness.startTime(of: process.pid) == process.startedAt
+    }
+
+    /// The process that sent the last of a chat's events, while it runs; also of a chat that ended, which the store has let
+    /// go of. `nil` when no event is held, as with the window closed.
+    func lastProcess(ofChat sessionID: String) -> ChatProcess? {
+        guard let last = held.events[sessionID]?.filter({ $0.pid != nil }).max(by: { $0.time < $1.time }), let pid = last.pid,
+              let started = liveness.startTime(of: pid), ClaudeSessionStore.isOwnProcess(startedAt: started, reportedAt: last.time)
+        else { return nil }
+        return ChatProcess(pid: pid, startedAt: started)
+    }
+
+    /// Whether the process of a chat that ended still runs, and no other chat since (`/clear`).
+    func isLeaving(_ process: ChatProcess) -> Bool {
+        isRunning(process) && !claudeSessions().contains { $0.pid == process.pid }
     }
 
     /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.

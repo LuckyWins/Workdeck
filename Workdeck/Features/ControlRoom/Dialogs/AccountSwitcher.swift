@@ -198,7 +198,8 @@ final class AccountSwitcher: AccountSwitching {
         }
         // tmux can end a terminal and not say so: whether the chat stays, its process tells.
         let isClosed = await grid.endForMove(chat.tmuxSession)
-        guard await hasEnded(process, within: isClosed ? Self.endWait : Self.refusedWait) else {
+        let limit = isClosed ? Self.endWait : Self.refusedWait
+        guard await Self.hasEnded(within: limit, sleep: sleep, isRunning: { controlRoom.isRunning(process) }) else {
             throw isClosed ? .stillRunning(command: command) : .notEnded
         }
         grid.dropQuestion(about: chat.tmuxSession)
@@ -219,13 +220,13 @@ final class AccountSwitcher: AccountSwitching {
         }
     }
 
-    /// Whether the process left within `limit`. Counted in checks, so a Mac that sleeps meanwhile does not use the time
+    /// Whether a chat's process left within `limit`. Counted in checks, so a Mac that sleeps meanwhile does not use the time
     /// up.
-    private func hasEnded(_ process: ChatProcess, within limit: Duration) async -> Bool {
-        for _ in 0..<Int(limit / Self.endCheckInterval) {
-            if !controlRoom.isRunning(process) { return true }
-            await sleep(Self.endCheckInterval)
+    static func hasEnded(within limit: Duration, sleep: (Duration) async -> Void, isRunning: () -> Bool) async -> Bool {
+        for _ in 0..<Int(limit / endCheckInterval) {
+            if !isRunning() { return true }
+            await sleep(endCheckInterval)
         }
-        return !controlRoom.isRunning(process)
+        return !isRunning()
     }
 }

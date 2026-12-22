@@ -24,6 +24,9 @@ final class ChatContinuerTests {
     /// Between two looks for the new process, which this never ends by itself.
     private var betweenChecks: () async -> Void
     private let forever = TestGate()
+    /// The looks for the end of the chat's old process, and what each waits for.
+    private var looks = 0
+    private var whileItLeaves: () async -> Void = {}
 
     private var tmux: FakeWorkdeckTmux { fixture.tmux }
     private let id = "c1"
@@ -64,8 +67,33 @@ final class ChatContinuerTests {
         })
         return ChatContinuer(
             tmux: starter ?? tmux, controlRoom: room, panes: grid, chats: chats, starts: starts,
-            accounts: { [unowned self] in accounts }, sleep: { _ in }, log: { [unowned self] in log.append($0) }
+            accounts: { [unowned self] in accounts },
+            sleep: { [weak self] in
+                guard let self, $0 == AccountSwitcher.endCheckInterval else { return }
+                looks += 1
+                await whileItLeaves()
+            },
+            log: { [unowned self] in log.append($0) }
         )
+    }
+
+    private func makeSwitcher(sleep: @escaping (Duration) async -> Void = { _ in }) -> AccountSwitcher {
+        AccountSwitcher(tmux: tmux, controlRoom: room, grid: grid, chats: chats, starts: starts,
+                        accounts: { [unowned self] in accounts }, sleep: sleep, log: { _ in })
+    }
+
+    private func moved(slot: Int?) -> ChatToMove {
+        ChatToMove(sessionID: id, tmuxSession: id, slot: slot, account: "work", isMidTask: false, project: "", title: nil)
+    }
+
+    /// The chat told of its end a moment ago, and its process 77 still runs.
+    private func endedJustNow() {
+        liveness.startTimes[77] = fixture.now.addingTimeInterval(-3600)
+        room.receive([(HookEventName.stop, 5.0), (.sessionEnd, 1)].map { name, secondsAgo in
+            var event = HookEvent(time: fixture.now.addingTimeInterval(-secondsAgo), name: name, sessionID: id)
+            event.pid = 77
+            return event
+        }, from: .claudeCode)
     }
 
     /// The hook of `claude --resume`, once it runs: a chat with nothing new in it.
@@ -160,6 +188,7 @@ final class ChatContinuerTests {
         #expect(await yields { !starts.isStarting(id) && chats.moving.isEmpty })
         // It ended again, and may go on again.
         fixture.lists.claude.removeAll { $0.id == id }
+        (tmux.names[id], tmux.starting) = (nil, [])
         #expect(await refusal(of: continuer) == nil)
         #expect(tmux.runs.count == 2)
         room.isOpen = false
@@ -176,23 +205,18 @@ final class ChatContinuerTests {
         reports()
         #expect(await room.readTmuxNow())
         #expect(starts.isStarting(id))
-        let switcher = AccountSwitcher(
-            tmux: tmux, controlRoom: room, grid: grid, chats: chats, starts: starts, accounts: { [unowned self] in accounts },
-            sleep: { [unowned self] _ in
-                // Its terminal has ended and its process is about to: the first start's look is over now either way, and would
-                // give the chat back.
-                guard liveness.startTimes[201] != nil else { return }
-                betweenChecks = { [forever] in await forever.wait() }
-                look.open()
-                for _ in 0..<20 { await Task.yield() }
-                #expect(chats.moving == ["c1"] && starts.isStarting(id))
-                #expect(await refusal(of: continuer) == .beingOpened)
-                liveness.startTimes[201] = nil
-            },
-            log: { _ in }
-        )
-        let moved = ChatToMove(sessionID: id, tmuxSession: id, slot: 1, account: "work", isMidTask: false, project: "", title: nil)
-        try await switcher.move(moved, to: "main").get()
+        let switcher = makeSwitcher { [unowned self] _ in
+            // Its terminal has ended and its process is about to: the first start's look is over now either way, and would
+            // give the chat back.
+            guard liveness.startTimes[201] != nil else { return }
+            betweenChecks = { [forever] in await forever.wait() }
+            look.open()
+            for _ in 0..<20 { await Task.yield() }
+            #expect(chats.moving == ["c1"] && starts.isStarting(id))
+            #expect(await refusal(of: continuer) == .beingOpened)
+            liveness.startTimes[201] = nil
+        }
+        try await switcher.move(moved(slot: 1), to: "main").get()
         for _ in 0..<20 { await Task.yield() }
         #expect(tmux.runs.count == 2)
         #expect(chats.moving == ["c1"] && starts.isStarting(id), "its new process has not reported")
@@ -200,14 +224,131 @@ final class ChatContinuerTests {
         room.isOpen = false
     }
 
-    /// Resumed in a terminal of the person's own while its transcript was looked for.
-    @Test func aChatTakenUpElsewhereIsNotStartedToo() async {
+    /// It has reported from its new session, and tmux has not answered yet.
+    @Test func aMoveDuringAStartIsRefused() async throws {
         let continuer = await open()
-        chats.onStep = { [unowned self] in
-            if $0 == "link" { fixture.lists.claude.append(session(id, pid: 301)) }
+        let start = TestGate()
+        tmux.runGate = { await start.wait() }
+        let first = Task { await continuer.continueChat(chat, in: .open, takesKeyboard: false) }
+        try #require(await yields { !tmux.runs.isEmpty })
+        reports()
+        #expect(await makeSwitcher().move(moved(slot: nil), to: "main").failure == .notLinked("This chat is being closed or moved already."))
+        #expect(!starts.begin(id, takesOver: true))
+        #expect(tmux.endRequests.isEmpty && chats.moving == ["c1"], "the first still starts it")
+        start.open()
+        try await first.value.get()
+        #expect(tmux.runs.count == 1)
+        room.isOpen = false
+    }
+
+    /// The process a move saw may be another one of the chat, gone by the time the move stops: the start it took over has not
+    /// reported still, and is looked for as before.
+    @Test func aMoveThatFailsLeavesTheStartHeld() async {
+        let continuer = await open()
+        let (look, nextLook) = (TestGate(), TestGate())
+        betweenChecks = { await look.wait() }
+        #expect(await refusal(of: continuer) == nil)
+        for _ in 0..<20 { await Task.yield() }
+        reports(pid: 301)
+        chats.failure = .chatFolderMissing
+        #expect(await makeSwitcher().move(moved(slot: nil), to: "main").failure == .notLinked("This chat's project folder no longer exists."))
+        fixture.lists.claude.removeAll { $0.id == id }
+        tmux.names[id] = nil
+        #expect(chats.moving == ["c1"] && starts.isStarting(id))
+        #expect(await refusal(of: continuer) == .beingOpened)
+
+        betweenChecks = { await nextLook.wait() }
+        look.open()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(chats.moving == ["c1"] && starts.isStarting(id), "tmux lists its session")
+        tmux.starting = []
+        nextLook.open()
+        #expect(await yields { chats.moving.isEmpty && !starts.isStarting(id) })
+        #expect(tmux.runs.count == 1)
+        room.isOpen = false
+    }
+
+    /// Resumed in a terminal of the person's own while its transcript was looked for, or while tmux was listed.
+    @Test(arguments: [true, false]) func aChatTakenUpElsewhereIsNotStartedToo(whileListed: Bool) async {
+        let continuer = await open()
+        let takeUp = { [unowned self] in fixture.lists.claude.append(session(id, pid: 301)) }
+        if whileListed {
+            tmux.refreshGate = takeUp
+        } else {
+            chats.onStep = { if $0 == "link" { takeUp() } }
         }
         #expect(await refusal(of: continuer) == .beingOpened)
         #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// tmux outlives Workdeck, which knows of no chat there that has no hooks or has not reported: a session with the chat's
+    /// name, listed just now, may be its.
+    @Test(arguments: ["c1", "c1-2"]) func aSessionOfItsNameWithNoKnownChatStartsNothing(name: String) async {
+        let continuer = await open()
+        tmux.starting = [name]
+        let failure = await refusal(of: continuer)
+        #expect(failure == .alreadyInTmux(name))
+        #expect(failure?.message == """
+            This chat may still run in Workdeck's tmux, so it was not started again. \
+            To see it: workdeck attach --session \(name)
+            """)
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        #expect(log == ["continuing a chat on work stopped: alreadyInTmux"])
+        room.isOpen = false
+    }
+
+    @Test func withoutAListingNothingStarts() async {
+        let continuer = await open()
+        tmux.refreshSucceeds = false
+        #expect(await refusal(of: continuer) == .notStarted)
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    /// `claude` tells of its end before it has left, and may still write the last of the transcript.
+    @Test func aProcessThatIsLeavingIsWaitedFor() async {
+        let continuer = await open()
+        endedJustNow()
+        whileItLeaves = { [unowned self] in
+            #expect(tmux.runs.isEmpty)
+            if looks == 3 { liveness.startTimes[77] = nil }
+        }
+        #expect(await refusal(of: continuer) == nil)
+        #expect(looks == 3 && tmux.runs.count == 1)
+        room.isOpen = false
+    }
+
+    @Test func aProcessThatStaysStartsNothing() async {
+        let continuer = await open()
+        endedJustNow()
+        #expect(await refusal(of: continuer) == .beingOpened)
+        #expect(looks == 100, "10 s")
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        room.isOpen = false
+    }
+
+    enum NotLeaving: CaseIterable { case cleared, clearedJustNow, reused }
+
+    /// After `/clear` the process runs another chat, which may report a moment later, and the tmux session named for this one
+    /// is that chat's. A process that took the PID since is neither's.
+    @Test(arguments: NotLeaving.allCases) func aProcessThatIsNoLongerTheChatsIsNotWaitedFor(which: NotLeaving) async {
+        let continuer = await open()
+        endedJustNow()
+        let clear = { [unowned self] in
+            var next = session("c2")
+            next.pid = 77
+            fixture.lists.claude.append(next)
+            tmux.names["c2"] = "c1"
+        }
+        switch which {
+        case .cleared: clear()
+        case .clearedJustNow: whileItLeaves = clear
+        case .reused: liveness.startTimes[77] = fixture.now.addingTimeInterval(60)
+        }
+        #expect(await refusal(of: continuer) == nil)
+        #expect(looks == (which == .clearedJustNow ? 1 : 0))
+        #expect(tmux.started == [which == .reused ? "c1" : "c1-2"])
         room.isOpen = false
     }
 
@@ -295,9 +436,10 @@ final class ChatContinuerTests {
         room.isOpen = false
     }
 
-    enum Keyboard: CaseIterable { case inAField, inAnotherWindow, onItsWayToAPane, inThePicker, notAskedFor }
+    enum Keyboard: CaseIterable { case inAField, inAnotherWindow, onItsWayToAPane, inThePicker, inTheNextOpening, notAskedFor }
 
-    /// What is typed elsewhere while the chat starts, with its Return, must not reach the agent.
+    /// What is typed elsewhere while the chat starts, with its Return, must not reach the agent. In a window opened again
+    /// another view may be where the one that had the keyboard was.
     @Test(arguments: Keyboard.allCases) func theKeyboardThatMovedStaysThere(keyboard: Keyboard) async throws {
         let continuer = await open()
         var (owner, isKey) = (list, true)
@@ -309,6 +451,10 @@ final class ChatContinuerTests {
             case .inAnotherWindow: isKey = false
             case .onItsWayToAPane: grid.focus(0)
             case .inThePicker: grid.openPicker(for: 0)
+            case .inTheNextOpening:
+                room.isOpen = false
+                room.isOpen = true
+                await room.settle()
             case .notAskedFor: break
             }
         }

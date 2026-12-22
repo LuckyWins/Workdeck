@@ -839,14 +839,45 @@ struct ControlRoomGridControllerTests {
     }
 
     /// The pane still shows the chat that ended, and its client has not told so yet: the chat goes on there under the same
-    /// name, so the pane attaches again, pinned.
-    @Test func aChatPickedForThePaneItEndedInAttachesAgain() async {
+    /// name, picked for that pane or not, so the pane attaches again, pinned.
+    @Test(arguments: [PaneTarget.picked(1), .open]) func aChatThatGoesOnInThePaneItEndedInAttachesAgain(target: PaneTarget) async {
         let (controller, room) = await make(chats: ["a": .idle, "b": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a"], pinned: [0]))
         endChat("b", in: room)
-        controller.reserve(.picked(1), for: "b")
+        controller.reserve(target, for: "b")
         #expect(controller.show(session: "b", isNew: true))
-        #expect(controller.grid.onScreen == ["a", "b"] && controller.isPinned(1))
+        #expect(controller.grid.onScreen == ["a", "b"] && controller.isPinned(1) && stored().session(in: 1) == "b")
         #expect(controller.attaches["b"] == 1 && controller.endedClients.isEmpty)
+        room.isOpen = false
+    }
+
+    /// Its agent reports before tmux answers, so the fill has it in a pane first: its terminal there is its own, and who
+    /// types in it goes on, also when it moves to the pane kept for it.
+    @Test(arguments: [PaneTarget.free, .slot(1)]) func aNewChatTheFillWasQuickerWithKeepsItsTerminal(target: PaneTarget) async {
+        let (controller, room) = await make(chats: ["a": .idle], grid: ControlRoomGrid(layout: .twoByTwo, slots: ["a"], pinned: [0]))
+        var toList = 0
+        controller.giveListKeyboard = { toList += 1 }
+        controller.isKeyWindow = { true }
+        controller.reserve(target, for: "n")
+        fixture.lists.claude.append(session("n"))
+        fixture.tmux.names["n"] = "n"
+        await room.settle()
+        #expect(controller.grid.session(in: 2) == "n")
+        controller.keyboardSlot = 2
+        #expect(controller.show(session: "n", isNew: true))
+        let slot = target == .free ? 2 : 1
+        #expect(controller.grid.slot(of: "n") == slot && controller.keyboardSlot == slot)
+        #expect(controller.attaches["n"] == nil && toList == 0)
+        room.isOpen = false
+    }
+
+    /// Its pane is kept for a chat that starts: moved, it would come back to that one too.
+    @Test func aChatInAPaneKeptForAnotherIsNotMoved() async {
+        let (controller, room) = await make(chats: ["a": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "c"], pinned: [0, 1]))
+        controller.reserve(.picked(1), for: "n")
+        #expect(controller.beginMove(of: "c", in: 1, as: "c") == .busy)
+        #expect(controller.beginMove(of: "a", in: 0, as: "a") == nil)
+        controller.release("n")
+        #expect(controller.beginMove(of: "c", in: 1, as: "c") == nil)
         room.isOpen = false
     }
 
