@@ -94,6 +94,11 @@ extension EnvironmentValues {
 /// the dim is `onCancel` while `canDismiss`: `false` once text a slip would lose was typed. `label` names the card's
 /// modal group for VoiceOver.
 ///
+/// `over` is a list the card has open, drawn over all of it at the row marked with `controlRoomCardAnchor`: one field and
+/// rows that take clicks. It has the keyboard, Return included (⌘↩ stays `onConfirm`), and no key or click reaches what is
+/// under it: a click anywhere else is `onCancel`, as Esc is, which then closes the list only. For a click on the dim
+/// `canDismiss` is `true` meanwhile.
+///
 /// Drawn on its own, outside the window, it is the card alone, as wide as it is offered, with nothing that scrolls or
 /// holds the keyboard (SwiftUI's renderer draws neither).
 struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
@@ -101,6 +106,7 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
     private let width: CGFloat
     private let top: CGFloat
     private let actions: ControlRoomCardActions
+    private let over: AnyView?
     private let content: Content
     private let buttons: Buttons
 
@@ -111,13 +117,14 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
 
     init(
         label: String, width: CGFloat, top: CGFloat, canDismiss: @autoclosure @escaping () -> Bool,
-        onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void,
+        onCancel: @escaping () -> Void, onConfirm: @escaping () -> Void, over: AnyView? = nil,
         @ViewBuilder content: () -> Content, @ViewBuilder buttons: () -> Buttons
     ) {
         self.label = label
         self.width = width
         self.top = top
         actions = ControlRoomCardActions(canDismiss: canDismiss, onCancel: onCancel, onConfirm: onConfirm)
+        self.over = over
         self.content = content()
         self.buttons = buttons()
     }
@@ -127,8 +134,23 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
             ControlRoomCardPlacement(width: width, top: top) {
                 card(scrolls: true)
                     .background { ControlRoomCardKeyboard(onTakeKeyboard: host.onTakeKeyboard) }
-                    .overlay { ControlRoomCardFront(actions: actions, onActions: host.onActions).allowsHitTesting(false) }
             }
+            .overlayPreferenceValue(ControlRoomCardAnchor.self) { row in
+                if let over, let row {
+                    GeometryReader { area in
+                        // A button, as the window's dim is.
+                        Button(action: actions.onCancel) { Color.clear.contentShape(Rectangle()) }
+                            .buttonStyle(.plain)
+                            .focusable(false)
+                            .accessibilityHidden(true)
+                        ControlRoomCardOverPlacement(row: area[row]) {
+                            over.background { ControlRoomCardCover() }
+                        }
+                    }
+                }
+            }
+            // Last: what is over the card is the card's too.
+            .overlay { ControlRoomCardFront(actions: actions, onActions: host.onActions).allowsHitTesting(false) }
         } else {
             card(scrolls: false)
         }
@@ -140,6 +162,8 @@ struct ControlRoomDialogCard<Content: View, Buttons: View>: View {
             if scrolls {
                 ScrollView(.vertical) { rows }
                     .scrollBounceBehavior(.basedOnSize)
+                    // The row stays where its list is.
+                    .scrollDisabled(over != nil)
                     // The scroller stays clear of the card's round corner.
                     .contentMargins(.top, Metrics.cornerRadius, for: .scrollIndicators)
             } else {
@@ -287,6 +311,70 @@ nonisolated private struct ControlRoomCardRows: Layout {
         let room = max(0, (proposal.height ?? .infinity) - natural[1])
         return (min(natural[0], room), natural[1])
     }
+}
+
+/// The row of a card that has something open over the card.
+nonisolated private struct ControlRoomCardAnchor: PreferenceKey {
+    static let defaultValue: Anchor<CGRect>? = nil
+
+    static func reduce(value: inout Anchor<CGRect>?, nextValue: () -> Anchor<CGRect>?) {
+        value = value ?? nextValue()
+    }
+}
+
+extension View {
+    /// What the card opens over itself hangs from this row.
+    func controlRoomCardAnchor() -> some View {
+        anchorPreference(key: ControlRoomCardAnchor.self, value: .bounds) { $0 }
+    }
+}
+
+/// Places what a card opens over itself in the area the card lies over: as wide as its row and `gap` under it, or over it
+/// where it does not fit under it and there is more room; as tall as it is or as the room.
+nonisolated struct ControlRoomCardOverPlacement: Layout {
+    static let gap: CGFloat = 5
+
+    /// In the area's coordinates.
+    let row: CGRect
+
+    static func frame(height: CGFloat, row: CGRect, in area: CGRect) -> CGRect {
+        let free = area.insetBy(dx: 0, dy: ControlRoomPickerPlacement.margin)
+        // A row VoiceOver pressed can be past the card's fold.
+        let (bottom, top) = (min(row.minY - gap, free.maxY), max(row.maxY + gap, free.minY))
+        let (above, under) = (bottom - free.minY, free.maxY - top)
+        let isUnder = height <= under || under >= above
+        let shown = max(0, min(height, isUnder ? under : above))
+        return CGRect(x: row.minX, y: isUnder ? top : bottom - shown, width: row.width, height: shown)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let list = subviews.first else { return }
+        let height = list.sizeThatFits(ProposedViewSize(width: row.width, height: nil)).height
+        let frame = Self.frame(height: height, row: row, in: CGRect(origin: .zero, size: bounds.size))
+        list.place(at: CGPoint(x: bounds.minX + frame.minX, y: bounds.minY + frame.minY), proposal: ProposedViewSize(frame.size))
+    }
+}
+
+/// Lies behind what a card has open over itself, over everything else in it: `ControlRoomCardKeyboard.Holder` tells by it
+/// which of the card's views are covered. Never under the mouse.
+struct ControlRoomCardCover: NSViewRepresentable {
+    final class Cover: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            nil
+        }
+    }
+
+    func makeNSView(context: Context) -> Cover {
+        let cover = Cover()
+        cover.setAccessibilityElement(false)
+        return cover
+    }
+
+    func updateNSView(_ cover: Cover, context: Context) {}
 }
 
 /// Lies over the card, over everything drawn in it, and never under the mouse: with the holder behind the card it marks

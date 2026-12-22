@@ -515,10 +515,10 @@ final class NewChatModelTests {
         model.pick(NewChatProject(path: second.path))
         gates[0].open()
         await model.settle()
-        #expect(model.branches.isEmpty)
+        #expect(model.branches.isEmpty && model.areBranchesRead == nil)
         model.place = .worktree
         await model.settle()
-        #expect(model.branchName == "new-chat-2")
+        #expect(model.branchName == "new-chat-2" && model.areBranchesRead == true)
         // Read again, as their list opens.
         fixture.git.branchList?.append(GitBranch(name: "new-chat-2"))
         model.readBranches()
@@ -527,7 +527,7 @@ final class NewChatModelTests {
         fixture.git.branchList = nil
         model.readBranches()
         await model.settle()
-        #expect(model.branches.count == 2)
+        #expect(model.branches.count == 2 && model.areBranchesRead == false)
     }
 
     @Test func aLateDefaultAccountIsNotTheNextProjects() async throws {

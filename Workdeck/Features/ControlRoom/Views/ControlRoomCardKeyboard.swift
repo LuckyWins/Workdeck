@@ -121,20 +121,28 @@ struct ControlRoomCardKeyboard: NSViewRepresentable {
         /// Whether `responder` is a view of the card `window` shows: a field, or a field's editor, which lies in its field.
         /// SwiftUI keeps the card's views beside those under it, in the order they are drawn, so the card's are the ones
         /// between its holder, drawn first, and its front marker, drawn last. Position says nothing: a pane can lie wholly
-        /// under a card. Neither does order alone: the list's column comes after the card's.
-        static func isInCard(_ responder: NSResponder?, of window: NSWindow) -> Bool {
+        /// under a card. Neither does order alone: the list's column comes after the card's. `onTop` leaves out
+        /// what the card has something over (`ControlRoomDialogCard.over`): no key and no Tab reaches it.
+        static func isInCard(_ responder: NSResponder?, of window: NSWindow, onTop: Bool = false) -> Bool {
             guard let view = responder as? NSView, let content = window.contentView, view.isDescendant(of: content) else { return false }
-            var isInside = false
-            func visit(_ current: NSView) -> Bool? {
-                if current === view { return isInside }
+            var (isInside, isFound) = (false, false)
+            func visit(_ current: NSView) {
+                if current === view { isFound = isInside }
                 if current is Holder { isInside = true }
+                if onTop, current is ControlRoomCardCover.Cover { isFound = false }
                 if current is ControlRoomCardFront.Marker { isInside = false }
-                for subview in current.subviews {
-                    if let found = visit(subview) { return found }
-                }
-                return nil
+                current.subviews.forEach(visit)
             }
-            return visit(content) ?? false
+            visit(content)
+            return isFound
+        }
+
+        /// Whether the card in `window` has something over itself.
+        static func isCovered(in window: NSWindow) -> Bool {
+            func hasCover(_ view: NSView) -> Bool {
+                view is ControlRoomCardCover.Cover || view.subviews.contains(where: hasCover)
+            }
+            return window.contentView.map(hasCover) ?? false
         }
 
         /// Whether an input method composes in a field of the card: what it composes is not in the field's text yet.
@@ -159,7 +167,7 @@ struct ControlRoomCardKeyboard: NSViewRepresentable {
             var next = start
             while let view = next, passed.insert(ObjectIdentifier(view)).inserted {
                 next = forward ? view.nextValidKeyView : view.previousValidKeyView
-                if let next, next !== start, isInCard(next, of: window) {
+                if let next, next !== start, isInCard(next, of: window, onTop: true) {
                     window.makeFirstResponder(next)
                     // Past the fold of a card that scrolls; a multi-line field with the scroll view of its own.
                     let own = next.enclosingScrollView.flatMap { $0.documentView === next ? $0 : nil }

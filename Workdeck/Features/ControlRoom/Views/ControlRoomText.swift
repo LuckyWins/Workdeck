@@ -126,6 +126,13 @@ nonisolated enum ControlRoomText {
     /// The new branch's field, for VoiceOver.
     static let newChatBranchName = "Name of the new branch"
     static let newChatFrom = "from"
+    /// The two buttons over the list of branches, for VoiceOver before what is picked, and that list.
+    static let newChatBaseLabel = "Where the new branch starts"
+    static let newChatFindBranch = "Find a branch"
+    static let newChatNewBranch = "New branch"
+    static let newChatBranches = "Branches you have"
+    static let newChatNoBranchMatch = "No branch matches."
+    static let newChatBranchesNotRead = "Workdeck could not read the branches."
     static let newChatFirstMessage = "First message"
     static let newChatMessageHint = "What should it do? (optional)"
     static let newChatStart = "Start chat"
@@ -221,6 +228,17 @@ nonisolated enum ControlRoomText {
     /// Under a branch that exists.
     static let newChatMakesWorktree = "Workdeck makes a worktree for this branch."
     static let newChatOpensWorktree = "This branch already has a worktree: the chat opens there."
+
+    /// A branch's line in the list: git has it checked out in one place only, so neither of these two can be picked.
+    static let newChatBranchHere = "open in the project folder"
+    static let newChatBranchMissing = "its worktree is missing"
+    /// Where a new branch starts at first.
+    static let newChatBranchCurrent = "current"
+
+    /// `age` is its last commit's.
+    static func newChatBranchWorktree(_ age: String) -> String {
+        "has a worktree · " + age
+    }
 
     /// A chat at its account's plan limit (dialogs spec §5): the word in its pane's header and in its row, and what opens
     /// the card.

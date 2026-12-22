@@ -13,7 +13,7 @@ import Vision
 struct ControlRoomNewChatCardTests {
     private typealias Views = ControlRoomGridViewsTests
     private let defaults = makeTestDefaults()
-    private let chat = NewChatFixture()
+    let chat = NewChatFixture()
     private let room = ControlRoomFixture()
     private let folders = Folders()
     private let panes = Panes()
@@ -42,7 +42,7 @@ struct ControlRoomNewChatCardTests {
             var last: CGFloat = -1
             for text in [
                 "New chat", "PROJECT", "Find a project", "Workdeck", "api-server", "landing", "Choose a folder", "MAC", "AGENT",
-                "Claude Code", "2.1.35", "WORKS IN", "Project folder", "on main, the files as they are", "BRANCH", "new-chat",
+                "Claude Code", "2.1.35", "WORKS IN", "Project folder", "on main, the files as they are", "BRANCH", "New branch",
                 "Starts from main's last commit. Uncommitted changes stay in the project folder.", "FIRST MESSAGE", "What should it do? (optional)",
                 "Opens in pane 3.",
             ] {
@@ -50,7 +50,8 @@ struct ControlRoomNewChatCardTests {
                 last = line.frame.minY
             }
             // Side by side: the agents, then the accounts with their limits, as wide as the artboard's 1 : 2.
-            for text in ["Worktree", "on another branch, with files of its own", "ACCOUNT", "main", "work", "dev", "62% · resets 1 h 20", "12% · most left", "91% · resets 25 min", "Codex", "0.98.0"] {
+            for text in ["Worktree", "on another branch, with files of its own", "ACCOUNT", "main", "work", "dev", "62% · resets 1 h 20", "12% · most left", "91% · resets 25 min", "Codex", "0.98.0",
+                         "new-chat", "from"] {
                 #expect(lines.contains { $0.shows(text) }, "no \(text): \(lines.map(\.text))")
             }
             for text in ["Cancel", "Start chat"] {
@@ -157,8 +158,8 @@ struct ControlRoomNewChatCardTests {
             await Views.expectSoon { model.branchName == "fix/x" }
             await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
             var lines = try Self.lines(inTheCardOf: window)
-            let from = try #require(lines.first { $0.shows("from") && abs($0.frame.midY - field.frameInContent.midY) < 6 }, "\(lines.map(\.text))")
-            #expect(from.frame.minX > field.frameInContent.maxX)
+            let base = try #require(Self.stop("Where the new branch starts, review-screen", in: window)).frameInContent
+            #expect(base.minX > field.frameInContent.maxX && abs(base.midY - field.frameInContent.midY) < 6)
             #expect(lines.contains { $0.shows("Starts from review-screen's last commit.") } && !lines.contains { $0.shows("Uncommitted") })
 
             // A name that is taken: said in orange, and nothing starts.
@@ -628,14 +629,15 @@ struct ControlRoomNewChatCardTests {
             Self.tab(in: window)
             let message = try #require(Self.message(in: window))
             #expect(window.firstResponder === message)
-            // A worktree has its branch's name there.
+            // A worktree has its branch there: the list's button, the new one's name and where it starts.
             model.place = .worktree
             await Views.expectSoon { Self.branchField(in: window) != nil }
             window.makeFirstResponder(Self.stop("Project folder", in: window))
-            try tab(through: ["Worktree"])
+            try tab(through: ["Worktree", "Branch, New branch"])
             Self.tab(in: window)
             let field = try #require(Self.branchField(in: window)?.currentEditor())
             #expect(window.firstResponder === field)
+            try tab(through: ["Where the new branch starts, main"])
             Self.tab(in: window)
             #expect(window.firstResponder === message)
             model.place = .folder
@@ -1141,7 +1143,7 @@ struct ControlRoomNewChatCardTests {
     /// Control Room's window as the artboard has it: chats in three repositories, two of them in panes 1 and 2, panes 3
     /// and 4 empty and pinned. The card's own sources are `chat`'s, its start too unless `realStarter`, and what it
     /// reads of the window unless `realPanes`: then an agent's event draws it again, and panes 3 and 4 are automatic.
-    private func showWindow(
+    func showWindow(
         _ size: CGSize = CGSize(width: 1400, height: 900), room fixture: ControlRoomFixture? = nil, dark: Bool = true, inTmux: Bool = true,
         inGit: Bool = true, realStarter: Bool = false, realPanes: Bool = false,
         _ body: (NSWindow, ControlRoomController, ControlRoomGridController) async throws -> Void
@@ -1206,7 +1208,7 @@ struct ControlRoomNewChatCardTests {
 
     /// Opens the card as ⌘N does, with the keyboard in its search and everything read.
     @discardableResult
-    private func open(_ grid: ControlRoomGridController, in window: NSWindow) async throws -> NewChatModel {
+    func open(_ grid: ControlRoomGridController, in window: NSWindow) async throws -> NewChatModel {
         try #require(grid.openNewChat())
         let model = try #require(Self.model(grid))
         await Views.expectSoon("the search did not take the keyboard") { Self.searchHasKeyboard(in: window) }
@@ -1221,7 +1223,7 @@ struct ControlRoomNewChatCardTests {
         return model
     }
 
-    // Shared with the limit card's tests.
+    // Shared with the limit card's and the branch list's tests.
 
     /// The card's choice whose name starts with `name`.
     static func stop(_ name: String, in window: NSWindow) -> ControlRoomCardStop.Stop? {
@@ -1235,7 +1237,7 @@ struct ControlRoomNewChatCardTests {
         #expect(try #require(stop(name, in: window)).accessibilityPerformPress())
     }
 
-    private static func field(_ label: String, in window: NSWindow) -> ControlRoomPlainLineField.Field? {
+    static func field(_ label: String, in window: NSWindow) -> ControlRoomPlainLineField.Field? {
         window.contentView.flatMap { content in
             Views.views(ControlRoomPlainLineField.Field.self, in: content).first { $0.accessibilityLabel() == label }
         }
@@ -1245,15 +1247,15 @@ struct ControlRoomNewChatCardTests {
         field(ControlRoomText.newChatFind, in: window)
     }
 
-    private static func branchField(in window: NSWindow) -> ControlRoomPlainLineField.Field? {
+    static func branchField(in window: NSWindow) -> ControlRoomPlainLineField.Field? {
         field(ControlRoomText.newChatBranchName, in: window)
     }
 
-    private static func message(in window: NSWindow) -> ControlRoomCardMessage.Field? {
+    static func message(in window: NSWindow) -> ControlRoomCardMessage.Field? {
         window.contentView.flatMap { Views.views(ControlRoomCardMessage.Field.self, in: $0).first }
     }
 
-    private static func searchHasKeyboard(in window: NSWindow) -> Bool {
+    static func searchHasKeyboard(in window: NSWindow) -> Bool {
         search(in: window)?.currentEditor().map { $0 === window.firstResponder } ?? false
     }
 

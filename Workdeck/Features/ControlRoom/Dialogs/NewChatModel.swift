@@ -15,6 +15,11 @@ nonisolated enum BranchPick: Equatable, Sendable, CustomStringConvertible, Custo
     case new
     case existing(String)
 
+    /// `nil` for a new one.
+    var name: String? {
+        if case let .existing(name) = self { name } else { nil }
+    }
+
     var description: String { self == .new ? "new" : "existing" }
     var customMirror: Mirror { Mirror(self, children: [], displayStyle: .enum) }
 }
@@ -134,7 +139,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         error = nil
         // The checkout is another one: what was picked for the last says nothing about it.
         (pickedPlace, pickedBranch, pickedBase) = (.folder, .new, nil)
-        (branches, worktreeChats) = ([], [:])
+        (branches, areBranchesRead, worktreeChats) = ([], nil, [:])
         readProject()
         if !wasReading { countReading() }
     }
@@ -275,6 +280,8 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
 
     /// The local branches, newest commit first, as last read.
     private(set) var branches: [GitBranch] = []
+    /// Whether git could list them the last time; `nil` until it answers.
+    private(set) var areBranchesRead: Bool?
 
     /// Under the branch: where a new one starts or why its name cannot be used, or where the chat works on one that exists.
     var branchNote: (text: String, isWarning: Bool)? {
@@ -589,8 +596,9 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
     private func loadBranches() async {
         guard let project else { return }
         let read = await Self.branches(in: URL(filePath: project.path), live: sources.liveChats(), git: sources.git)
-        guard let read, self.project == project else { return }
-        (branches, worktreeChats) = read
+        guard self.project == project else { return }
+        areBranchesRead = read != nil
+        if let read { (branches, worktreeChats) = read }
     }
 
     @concurrent

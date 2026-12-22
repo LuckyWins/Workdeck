@@ -155,12 +155,12 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             if Holder.isComposing(in: window) {
                 return event
             }
-            let field = Holder.isInCard(window.firstResponder, of: window) ? window.firstResponder : nil
+            let field = Holder.isInCard(window.firstResponder, of: window, onTop: true) ? window.firstResponder : nil
             if card.isDialog, Int(event.keyCode) == kVK_Tab, event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
                 Holder.moveKeyboard(in: window, forward: !event.modifierFlags.contains(.shift))
                 return nil
             }
-            if let answer = answer(to: event, for: card, in: field) {
+            if let answer = answer(to: event, for: card, in: field, of: window) {
                 if !event.isARepeat {
                     answeredKey = event.keyCode
                     card.answer(answer)
@@ -175,13 +175,16 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         }
 
         /// The card's answer `event` is, typed in `field` (a view of the card, or none). Return in a multi-line field is
-        /// its line break: such a field is a text view of its own, while a one-line field's editor is the window's.
-        private func answer(to event: NSEvent, for card: ControlRoomShownCard, in field: NSResponder?) -> ControlRoomCardAnswer? {
+        /// its line break: such a field is a text view of its own, while a one-line field's editor is the window's. Return
+        /// over a covered card is the pick of the list that covers it, also before that list has the keyboard.
+        private func answer(
+            to event: NSEvent, for card: ControlRoomShownCard, in field: NSResponder?, of window: NSWindow
+        ) -> ControlRoomCardAnswer? {
             if card.isDialog, ControlRoomCardAnswer.isCommandReturn(keyCode: event.keyCode, modifiers: event.modifierFlags) {
                 return .confirm
             }
             let answer = ControlRoomCardAnswer.matching(keyCode: event.keyCode, modifiers: event.modifierFlags)
-            if answer == .confirm, let text = field as? NSTextView, !text.isFieldEditor {
+            if answer == .confirm, ControlRoomCardKeyboard.Holder.isCovered(in: window) || (field as? NSTextView)?.isFieldEditor == false {
                 return nil
             }
             return answer
