@@ -623,6 +623,24 @@ struct ControlRoomGridViewsTests {
         }
     }
 
+    /// The chats on screen and the buttons are under the past chats: their room is kept while they are read, or a click would
+    /// land on another line than the one it was meant for.
+    @Test func thePastChatsComingInMoveNoLine() async {
+        let gate = TestGate()
+        let (room, grid, past, _) = await makePast((0..<8).map { PastChatsFixture.chat("c\($0)", title: "Chat \($0)") }, scanGate: gate)
+        grid.openPicker(for: 1)
+        func height() -> CGFloat {
+            NSHostingView(rootView: ControlRoomPanePickerView(grid: grid, controlRoom: room, slot: 1).frame(width: 420)).fittingSize.height
+        }
+        let reading = height()
+        #expect(past.past.isReading)
+        gate.open()
+        await past.past.refresh()?.value
+        #expect(past.past.rows(query: "").rows.count == 5 && past.past.rows(query: "").more == 3)
+        #expect(abs(height() - reading) < 0.5)
+        room.isOpen = false
+    }
+
     /// The chats that ended are there from the second opening on, above the line the picker starts on.
     @Test func theLineThePickerStartsOnIsInSight() async throws {
         let (room, grid, past, _) = await makePast((0..<5).map { PastChatsFixture.chat("c\($0)", title: "Chat \($0)") })

@@ -211,6 +211,8 @@ struct ControlRoomPanePickerView: View {
         let rows: [PastChatRow]
         let note: String?
         let namesAccounts: Bool
+        /// Their first read is under way, and nothing is searched for: the room they will take is kept.
+        let keepsRoom: Bool
 
         init?(_ chats: PastChats?, query: String) {
             guard let chats else { return nil }
@@ -218,6 +220,7 @@ struct ControlRoomPanePickerView: View {
             self.rows = rows
             note = chats.isReading ? ControlRoomText.pastChatsReading : ControlRoomText.pastChatsMore(more, isSearching: isSearching(query))
             namesAccounts = chats.namesAccounts
+            keepsRoom = chats.isReading && !isSearching(query)
             if rows.isEmpty, note == nil { return nil }
         }
     }
@@ -364,12 +367,33 @@ struct ControlRoomPanePickerView: View {
             .id(ControlRoomPickerItem.past(row.id))
         }
         if let note = past.note {
-            Text(verbatim: note)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .padding(EdgeInsets(top: 3, leading: ControlRoomPickerMetrics.nameLeading, bottom: 2, trailing: 8))
+            ZStack(alignment: .topLeading) {
+                if past.keepsRoom {
+                    roomForPast
+                }
+                self.note(note)
+            }
         }
+    }
+
+    private func note(_ text: String) -> some View {
+        Text(verbatim: text)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(EdgeInsets(top: 3, leading: ControlRoomPickerMetrics.nameLeading, bottom: 2, trailing: 8))
+    }
+
+    /// As much as the latest chats and the line under them take, unseen: once they are read, the chats on screen and the
+    /// buttons stay where they are under the pointer. With fewer chats than that they move up.
+    private var roomForPast: some View {
+        VStack(alignment: .leading, spacing: ControlRoomPickerMetrics.spacing) {
+            ForEach(0..<PastChatList.latest, id: \.self) { _ in
+                ControlRoomPickerLine(project: " ", title: " ", note: " ", isOrange: false, slot: nil, isSelected: false) {}
+            }
+            note(" ")
+        }
+        .hidden()
     }
 
     /// Typing picks the first match, which stays picked when the past chats, once they are read, come above it.
