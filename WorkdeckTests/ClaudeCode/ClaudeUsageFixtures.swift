@@ -28,6 +28,16 @@ func makeTemporaryDirectory() -> URL {
     return url
 }
 
+/// How many descriptors this process has open on `url`.
+func openDescriptors(on url: URL) -> Int {
+    guard let path = realpath(url.path, nil) else { return 0 }
+    defer { free(path) }
+    return (0..<getdtablesize()).count { descriptor in
+        var open = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        return fcntl(descriptor, F_GETPATH, &open) == 0 && strcmp(open, path) == 0
+    }
+}
+
 /// Claude Code status line stdin with the given `rate_limits` windows.
 func statusLineInput(fiveHour: (Double, TimeInterval)? = nil, sevenDay: (Double, TimeInterval)? = nil) -> Data {
     var limits: [String: Any] = [:]

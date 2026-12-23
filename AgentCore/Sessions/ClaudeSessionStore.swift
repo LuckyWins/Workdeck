@@ -98,6 +98,13 @@ final class ClaudeSessionStore {
         now = clock()
     }
 
+    /// A source that is only released never closes its descriptor, and the run loop keeps the timer.
+    isolated deinit {
+        source?.cancel()
+        fileSources.values.forEach { $0.cancel() }
+        timer?.invalidate()
+    }
+
     /// The sibling folder `<name>-ended` that keeps the event files of ended sessions.
     static func archiveDirectory(for directory: URL) -> URL {
         directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + "-ended", directoryHint: .isDirectory)
