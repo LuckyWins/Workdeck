@@ -1,6 +1,6 @@
 # Workdeck — End a Chat from Chats and `workdeck`
 
-**Status:** Approved 2026-12-24. From `TODO.md` ("End a chat that runs in tmux", asked on
+**Status:** Approved and implemented 2026-12-24. From `TODO.md` ("End a chat that runs in tmux", asked on
 2026-12-14); the user picked it on 2026-12-24. Branch `feature/control-room`. *My call* marks what the user did not decide.
 
 ## Why
@@ -42,3 +42,20 @@ once. Codex chats. Ending over a link to another Mac.
 1. **Through tmux from each place, one shared rule** (picked): the app has `endSession`, the command has tmux already.
 2. A request to the app from the command: fails without the app, and is one more thing to be asked over the socket.
 3. Typing `/exit` into the chat: gentler, but it lands in a menu or behind a draft, and a working chat takes it only later.
+
+## Decided on the way
+
+All *my call*, 2026-12-24.
+
+- **The question comes back** when the chat is busier than it said (idle, then waiting, then working or compacting) or shares its terminal
+  now. One that became quieter is ended as asked. With `--yes` there was no question: the chat is ended as it is.
+- **One question at a time** in the window. What comes after an answer is raised once the alert before is gone, and closing the window drops
+  the question. A chat whose end was confirmed is ended all the same.
+- **Esc** cancels through a key monitor of the Chats window, as a button of an alert has one key and Cancel has Return.
+- **A resumed chat** nobody has written to since can be ended too, though its row does not read as live.
+- **A listing that failed** ends nothing. The command says so also of a chat it does not see running: whether it runs is not known.
+- **"Just starting"** in the command, beside the lock, is a session named for the chat in which no known chat runs, for its first 30 seconds.
+  After that Workdeck says that something still runs there and that it cannot tell what: a split pane that outlived the chat looks the
+  same as a chat of an account without session hooks.
+- **Ctrl-C** leaves the view while tmux is waited for (10 seconds for each of its two calls at most). In the window nothing shows meanwhile,
+  and a second click does nothing.

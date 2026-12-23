@@ -26,6 +26,19 @@ nonisolated enum DialogScreens {
         ) + message
     }
 
+    static let endChoices = [ChatEnd.confirm, ChatEnd.cancel]
+
+    /// The question before a chat is ended: its title, what ends, `1. End Chat` red.
+    static func endLines(_ state: InteractiveState, question: ChatEndQuestion, width: Int, height: Int) -> [StyledLine] {
+        let message = ScreenParts.messageLines(state)
+        return QuestionBox.lines(
+            titleLines: [[StyledSpan(ChatEnd.title)], [StyledSpan(CLIChats.displayTitle(question.chat), .bold)], [StyledSpan(question.end.text)]],
+            choices: [[StyledSpan(ChatEnd.confirm, .error)], [StyledSpan(ChatEnd.cancel)]], selected: state.selection,
+            hint: QuestionBox.hint(choiceCount: endChoices.count), border: .waiting,
+            width: QuestionBox.width(forTerminal: width), height: height - 1 - message.count
+        ) + message
+    }
+
     static let runHereChoices = ["Run here", "Install tmux first", "Cancel"]
     static let installChoices = ["Install", "Cancel"]
     static let sshLines = ["Over SSH, Claude Code can't reach its login", "unless you run security unlock-keychain first."]

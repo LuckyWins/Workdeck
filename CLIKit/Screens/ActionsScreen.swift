@@ -3,7 +3,7 @@ import Foundation
 /// A chat's actions, the Chats window's `…` menu (spec §5.3).
 nonisolated struct ActionItem: Equatable, Sendable {
     nonisolated enum Kind: Equatable, Sendable {
-        case continueWith, linkInto, unlinkFrom, defaultAccount
+        case continueWith, linkInto, unlinkFrom, defaultAccount, end
     }
 
     var kind: Kind
@@ -16,6 +16,7 @@ nonisolated struct ActionItem: Equatable, Sendable {
         case .linkInto: "Link into…"
         case .unlinkFrom: "Unlink from…"
         case .defaultAccount: "Default account…"
+        case .end: "End chat…"
         }
     }
 
@@ -25,6 +26,7 @@ nonisolated struct ActionItem: Equatable, Sendable {
         case .linkInto: "action:link"
         case .unlinkFrom: "action:unlink"
         case .defaultAccount: "action:default-account"
+        case .end: "action:end"
         }
     }
 }
@@ -44,15 +46,21 @@ nonisolated enum ActionsScreen {
         return items
     }
 
+    /// Those of the chat as `data` has it: `End chat…` last while it runs in Workdeck's tmux.
+    static func items(for chat: ChatSummary, in data: InteractiveData) -> [ActionItem] {
+        items(for: chat, instances: data.enabledInstances)
+            + (data.end(ofChat: chat.id) == nil ? [] : [ActionItem(kind: .end, choices: [])])
+    }
+
     static func lines(_ state: InteractiveState, chat: ChatSummary, width: Int, height: Int) -> [StyledLine] {
-        let items = items(for: chat, instances: state.data.enabledInstances)
+        let items = items(for: chat, in: state.data)
         // The labels' column, so the accounts line up, ten spaces after the widest label (spec §5.3).
         let labelWidth = (items.map { CLIText.displayWidth($0.label) }.max() ?? 0) + 10
         var lines = [StyledLine([StyledSpan(" "), StyledSpan(CLIChats.displayTitle(chat), .bold)])]
         for (index, item) in items.enumerated() {
             var spans = ScreenParts.marker(isSelected: index == state.selection)
             spans.append(StyledSpan(item.label, index == state.selection ? .bold : .plain))
-            if item.kind != .continueWith {
+            if item.kind != .continueWith, !item.choices.isEmpty {
                 spans.append(ScreenParts.spaces(labelWidth - CLIText.displayWidth(item.label)))
                 for (position, name) in item.choices.enumerated() {
                     if position > 0 { spans.append(StyledSpan(", ", .dim)) }

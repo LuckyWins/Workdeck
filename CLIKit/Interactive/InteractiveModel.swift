@@ -73,6 +73,12 @@ nonisolated enum InteractiveModel {
         case .actions(let chat): return handleActions(key, chat, &state)
         case .projectActions(let project): return handleProjectActions(key, project, &state)
         case .confirm(let confirmation): return handleConfirm(key, confirmation, &state)
+        case .confirmEnd(let question): return handleChoice(key, count: DialogScreens.endChoices.count, &state) { index, state in
+            guard index == 0 else { return [] }
+            // Back on the list: the chat's actions are no screen to come back to once it ended.
+            if case .actions = state.screen { pop(&state) }
+            return [.endChat(question)]
+        }
         case .installTmux: return handleChoice(key, count: DialogScreens.installChoices.count, &state) { index, state in
             index == 0 ? ContinueFlow.install(&state) : []
         }
@@ -148,6 +154,7 @@ nonisolated enum InteractiveModel {
         case .accountPicker(let picker): AccountPickerScreen.lines(state, picker: picker, width: width, height: height)
         case .confirm(let confirmation):
             DialogScreens.confirmationLines(state, confirmation: confirmation, width: width, height: height)
+        case .confirmEnd(let question): DialogScreens.endLines(state, question: question, width: width, height: height)
         case .installTmux: DialogScreens.installLines(state, width: width, height: height)
         case .runHere(let question): DialogScreens.runHereLines(state, question: question, width: width, height: height)
         case .newChat: NewChatScreen.lines(state, width: width, height: height)
@@ -180,10 +187,11 @@ nonisolated enum InteractiveModel {
         case .home: HomeScreen.items(state).map(\.key)
         case .accountPicker(let picker): picker.choices.map { "account:" + $0 }
         case .chats: ChatsScreen.rows(state, now: state.now).map(\.key)
-        case .actions(let chat): ActionsScreen.items(for: chat, instances: state.data.enabledInstances).map(\.key)
+        case .actions(let chat): ActionsScreen.items(for: chat, in: state.data).map(\.key)
         case .projectActions: ActionsScreen.projectItems().map(\.key)
         case .confirm(let confirmation):
             DialogScreens.confirmChoices(inTmux: confirmation.inTmux).indices.map { "confirm:\($0)" }
+        case .confirmEnd: DialogScreens.endChoices.indices.map { "end:\($0)" }
         case .newChat: NewChatScreen.rows(state).map(\.key)
         case .installTmux: DialogScreens.installChoices.indices.map { "install:\($0)" }
         case .runHere: DialogScreens.runHereChoices.indices.map { "runHere:\($0)" }
@@ -729,7 +737,7 @@ nonisolated enum InteractiveModel {
 
     private static func handleActions(_ key: TerminalKey, _ chat: ChatSummary,
                                       _ state: inout InteractiveState) -> [InteractiveEffect] {
-        let items = ActionsScreen.items(for: chat, instances: state.data.enabledInstances)
+        let items = ActionsScreen.items(for: chat, in: state.data)
         switch key {
         case .up: move(-1, &state)
         case .down: move(1, &state)
@@ -737,17 +745,28 @@ nonisolated enum InteractiveModel {
         case .enter:
             guard items.indices.contains(state.selection) else { break }
             let item = items[state.selection]
+            if item.kind == .end {
+                if let end = state.data.end(ofChat: chat.id) { askToEnd(ChatEndQuestion(chat: chat, end: end), &state) }
+                break
+            }
             let purpose: AccountPicker.Purpose? = switch item.kind {
             case .continueWith: .continueChat(chat)
             case .linkInto: .link(chat)
             case .unlinkFrom: .unlink(chat)
             // Only a project's actions has it (`handleProjectActions`).
             case .defaultAccount: nil
+            case .end: nil
             }
             if let purpose { push(.accountPicker(AccountPicker(purpose: purpose, choices: item.choices)), &state) }
         default: break
         }
         return []
+    }
+
+    /// ⏎ pressed by habit ends nothing: Cancel is picked first.
+    static func askToEnd(_ question: ChatEndQuestion, _ state: inout InteractiveState) {
+        push(.confirmEnd(question), &state)
+        state.selection = DialogScreens.endChoices.count - 1
     }
 
     // MARK: Project actions

@@ -38,7 +38,7 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
     var startsUnanswered = false
     /// The process of each session's pane; a session `run` starts gets one of its own.
     var panePIDs: [String: Int32] = [:]
-    /// One pane for each session listed last.
+    /// The panes of the sessions listed last: each one's own, then its `morePanes`.
     private(set) var panes: [TmuxSession] = []
     /// The panes a session has besides its chat's (a split window, another window), by name; a listed session has one
     /// pane plus these. The next `refresh()` that succeeds lists them, as it does `names`.
@@ -51,7 +51,10 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         await refreshGate?()
         if refreshSucceeds {
             listed = Set(names.values).union(starting)
-            panes = listed.sorted().map { TmuxSession(name: $0, panePID: panePIDs[$0]) }
+            panes = listed.sorted().flatMap { name in
+                [TmuxSession(name: name, panePID: panePIDs[name])]
+                    + Array(repeating: TmuxSession(name: name, panePID: nil), count: morePanes[name] ?? 0)
+            }
             listedMorePanes = morePanes
         }
         return refreshSucceeds

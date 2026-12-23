@@ -61,17 +61,20 @@ nonisolated struct SystemProcessRunner: ProcessRunning {
     }
 }
 
-/// Reads a pipe to EOF on a background queue.
-private nonisolated final class PipeReader: @unchecked Sendable {
+/// Reads a pipe to EOF on a thread of its own: a block for a global queue starts only once the pool has a thread for it,
+/// and while others block theirs an answer that had long come (the Keychain's) read as a timeout.
+nonisolated final class PipeReader: @unchecked Sendable {
     private let done = DispatchSemaphore(value: 0)
     /// Written once before `done` is signalled and read only after waiting on it.
     private var data = Data()
 
     init(_ handle: FileHandle) {
-        DispatchQueue.global(qos: .userInitiated).async { [self] in
+        let thread = Thread { [self] in
             data = handle.readDataToEndOfFile()
             done.signal()
         }
+        thread.qualityOfService = .userInitiated
+        thread.start()
     }
 
     func wait(until deadline: DispatchTime) -> Data? {
