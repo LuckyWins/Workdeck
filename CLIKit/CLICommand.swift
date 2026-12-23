@@ -17,6 +17,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
     case attachSession(name: String)
     /// Closed-Lid Mode through the running app; `yes` confirms turning it off.
     case lid(LidAction?, yes: Bool)
+    /// Other Macs, through the running app (other Macs spec §5).
+    case macs(MacsAction)
     /// Installs the newest Workdeck with the app's `install.sh` (settings spec §5.6).
     case update
     /// What `sshd` runs for another Mac, with its arguments (`RemoteCommand`); nobody types it, so `--help` leaves it out.
@@ -43,6 +45,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return parseAttach(options)
         case "lid":
             return parseLid(options)
+        case "macs":
+            return .success(parseMacs(options))
         case "update":
             return parseNoOptions(options, command: name, result: .update)
         case "remote":
@@ -158,6 +162,18 @@ nonisolated enum CLICommand: Equatable, Sendable {
             }
         }
         return .success(.lid(action, yes: yes))
+    }
+
+    /// `macs [invite|add|remove NAME]`.
+    private static func parseMacs(_ options: [String]) -> CLICommand {
+        if options.contains(where: isHelp) { return .help }
+        return switch (options.first, options.count) {
+        case (nil, _): .macs(.list)
+        case ("invite", 1): .macs(.invite)
+        case ("add", 1): .macs(.add)
+        case ("remove", 2) where !options[1].hasPrefix("-"): .macs(.remove(name: options[1]))
+        default: .macs(.usage)
+        }
     }
 
     private static func isHelp(_ option: String) -> Bool {

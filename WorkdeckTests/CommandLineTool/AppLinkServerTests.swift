@@ -263,6 +263,72 @@ struct AppLinkServerTests {
         #expect(verifier.count == 2)
     }
 
+    /// Ctrl-C in `workdeck macs add`: the sign-in in the app ends with the command.
+    @Test func addingAMacEndsWithItsCommand() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let macs = FakeMacsControl()
+        macs.addsForever = true
+        let server = AppLinkServer(
+            socketURL: socketURL, verifier: FakePeerVerifier(trusted: true),
+            handler: AppLinkHandler(lid: FakeLidControl(), tmux: FakeTmuxStart().closure, settings: FakeSettingsControl(),
+                                    visitors: FakeVisitors(), macs: macs))
+        try server.start()
+        defer { server.stop() }
+        func waitFor(_ condition: () -> Bool) async -> Bool {
+            var time = OwnTime(.seconds(10))
+            while !condition() {
+                guard time.isLeft() else { return false }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return true
+        }
+
+        var command = await TestClient.Held.open(socketURL, #"{"request":"mac-add","mac":{"target":"sam@studio.local"}}"# + "\n")
+        #expect(await waitFor { !macs.calls.isEmpty })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!macs.wasCancelled && command != nil)
+        command = nil
+        #expect(await waitFor { macs.wasCancelled })
+        // One that stays gets its answer, and no other request ends early.
+        macs.addsForever = false
+        let answered = await TestClient.exchange(socketURL, #"{"request":"mac-add","mac":{"target":"sam@studio.local"}}"# + "\n")
+        #expect(try answer(answered) == AppLinkResponse(note: "Added Studio.", macs: FakeMacsControl.sample))
+        #expect(AppLinkRequest.allCases.filter { AppLinkHandler.endsWithCommand(line($0.rawValue)) } == [.macAdd])
+    }
+
+    /// Bytes after the request end nothing; the end of the client's sending does, as the command never closes only that.
+    @Test func whatFollowsTheRequestToAdd() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let macs = FakeMacsControl()
+        let server = AppLinkServer(
+            socketURL: socketURL, verifier: FakePeerVerifier(trusted: true),
+            handler: AppLinkHandler(lid: FakeLidControl(), tmux: FakeTmuxStart().closure, settings: FakeSettingsControl(),
+                                    visitors: FakeVisitors(), macs: macs))
+        try server.start()
+        defer { server.stop() }
+        let request = #"{"request":"mac-add","mac":{"target":"sam@studio.local"}}"# + "\n"
+
+        macs.addingTakes = .milliseconds(200)
+        let command = try #require(await TestClient.Held.open(socketURL, request))
+        var asked = OwnTime(.seconds(10))
+        while macs.calls.isEmpty, asked.isLeft() { try await Task.sleep(for: .milliseconds(2)) }
+        command.send("more\nand more")
+        let answered = try #require(await command.line())
+        #expect(try JSONDecoder().decode(AppLinkResponse.self, from: Data(answered.utf8)) == AppLinkResponse(note: "Added Studio.", macs: FakeMacsControl.sample))
+        #expect(!macs.wasCancelled)
+
+        macs.addsForever = true
+        let left = await TestClient.exchange(socketURL, request, endWriting: true)
+        #expect(left.closed && left.data.isEmpty)
+        var time = OwnTime(.seconds(10))
+        while !macs.wasCancelled, time.isLeft() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(macs.wasCancelled)
+    }
+
     @Test func untrustedPeerIsClosedUnanswered() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -594,7 +660,8 @@ struct AppLinkServerTests {
         #expect(await lines.next(isolation: #isolation) == nil)
     }
 
-    @Test func aNinthStreamIsRefused() async throws {
+    /// Twice the Macs that may be linked: one that comes back has its old stream still.
+    @Test func aStreamTooManyIsRefused() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let socketURL = AppLink.socketURL(supportDirectory: folder)
@@ -603,14 +670,14 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        var held = try await openStreams(8, at: socketURL)
-        let ninth = await TestClient.exchange(socketURL, linkLine)
-        #expect(ninth.closed)
-        #expect(try answer(ninth) == AppLinkResponse(refusal: .tooMany))
+        var held = try await openStreams(16, at: socketURL)
+        let next = await TestClient.exchange(socketURL, linkLine)
+        #expect(next.closed)
+        #expect(try answer(next) == AppLinkResponse(refusal: .tooMany))
         // One that ended makes room, whichever side ended it.
-        try #require(await waitFor { visitors.channels.count == 8 })
+        try #require(await waitFor { visitors.channels.count == 16 })
         held.removeFirst()
-        visitors.channels[7].close()
+        visitors.channels[15].close()
         var opened = 0
         for _ in 0..<200 where opened < 2 {
             let client = try #require(await TestClient.Held.open(socketURL, linkLine))
@@ -634,7 +701,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let streams = try await openStreams(8, at: socketURL)
+        let streams = try await openStreams(16, at: socketURL)
         // All but one of the places for requests are taken, by clients that say nothing.
         var silent: [TestClient.Held] = []
         for _ in 0..<15 { silent.append(try #require(await TestClient.Held.open(socketURL, nil))) }

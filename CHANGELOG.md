@@ -11,6 +11,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Control Room's collapsed list shows a chat's full row while the pointer rests on its avatar, to read, click or drag.
 - Control Room marks chats that reached their plan limit in orange, with the time it resets, and can continue one with another of your accounts in the same pane: click "limit" in the pane's header, or "Continue with another account…" in the chat's feed. The history stays; text you typed and did not send is lost, and the card says so first.
 - The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off, changes Workdeck's settings, adds and removes accounts, sets a project's default account and installs updates. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
+- The workdeck command connects your Macs: `workdeck macs`, or `/macs` in its view, lists them, makes an invitation, and adds and removes one, also over SSH.
 - With Run Terminal chats in tmux on (Settings), chats and quick-note hand-offs Workdeck opens in Terminal keep running when the window closes; the notch and the Chats window attach to them. Without tmux they open a plain Terminal window as before.
 - Turn a Claude Code account off for a while: it leaves limits, alerts, Statistics, Chats and the account choices until you turn it on again.
 

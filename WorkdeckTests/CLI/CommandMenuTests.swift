@@ -20,7 +20,7 @@ struct CommandMenuTests {
     @Test func matchesStartWithTheTypedText() {
         #expect(CommandMenu.matches("li").map(\.name) == ["/limits", "/lid"])
         #expect(CommandMenu.matches("lid").map(\.name) == ["/lid"])
-        #expect(CommandMenu.matches("").count == 8)
+        #expect(CommandMenu.matches("").count == 9)
         #expect(CommandMenu.matches("u").map(\.name) == ["/update"])
         #expect(CommandMenu.matches("se").map(\.name) == ["/settings"])
         #expect(CommandMenu.matches("xyz").isEmpty)
@@ -35,12 +35,13 @@ struct CommandMenuTests {
         #expect(lines.suffix(3) == [" /li▏", " › /limits      Plan limits of every account", "   /lid         Closed-Lid Mode"])
         _ = press([.backspace, .backspace], &state)
         let all = screen(state)
-        #expect(all.suffix(9) == [
+        #expect(all.suffix(10) == [
             " /▏",
             " › /chats       Browse chats by project",
             "   /limits      Plan limits of every account",
             "   /lid         Closed-Lid Mode",
             "   /settings    Workdeck settings and accounts",
+            "   /macs        Other Macs",
             "   /new         Start a chat in a project",
             "   /update      Install the newest Workdeck",
             "   /help        Keys and commands",
@@ -66,7 +67,7 @@ struct CommandMenuTests {
         _ = press([.character("/")], &state)
         let lines = screen(state, height: 12)
         #expect(lines.count <= 11)
-        #expect(lines.suffix(9).first == " /▏")
+        #expect(lines.suffix(10).first == " /▏")
         #expect(lines.last == "   /exit        Leave Workdeck")
     }
 
@@ -146,8 +147,8 @@ struct CommandMenuTests {
         var state = F.state()
         _ = press([.character("/"), .up, .up], &state)
         #expect(state.commandSelection == 0)
-        _ = press([.down, .down, .down, .down, .down, .down, .down, .down, .down], &state)
-        #expect(state.commandSelection == 7)
+        _ = press([.down, .down, .down, .down, .down, .down, .down, .down, .down, .down], &state)
+        #expect(state.commandSelection == 8)
         _ = press([.character("l")], &state)
         #expect(state.commandSelection == 0)
         _ = press([.down, .down, .down], &state)

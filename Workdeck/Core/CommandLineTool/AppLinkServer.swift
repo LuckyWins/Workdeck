@@ -129,8 +129,9 @@ nonisolated enum AppLinkSocket {
 nonisolated final class AppLinkListener: @unchecked Sendable {
     /// Connections being read or answered at once; more are closed at once.
     static let maxConnections = 16
-    /// Links of other Macs open at once, beside those; one more is refused.
-    static let maxStreams = 8
+    /// Links of other Macs open at once, beside those; one more is refused. How many Macs may be linked is
+    /// `VisitorsController`'s to say: here is room for each to come back while its old link is still open.
+    static let maxStreams = 2 * VisitorsController.maxLinks
 
     private let queue = DispatchQueue(label: "com.appcreators.workdeck.app-link")
     private let descriptor: Int32
@@ -301,7 +302,7 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
 nonisolated final class AppLinkConnection: @unchecked Sendable {
     private enum State {
         case reading
-        /// The request is with the handler; the read source is suspended meanwhile.
+        /// The request is with the handler; the read source is suspended meanwhile, but for a request that ends with its command.
         case answering
         /// The answer is going out as the socket drains; the read source stays suspended.
         case writing
@@ -325,6 +326,9 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
     private let timer: DispatchSourceTimer
     private var buffer: [UInt8] = []
     private var state = State.reading
+    private var isReaderSuspended = false
+    /// The handler's work, for a request that ends with its command.
+    private var work: Task<Void, Never>?
     private var pending: [UInt8] = []
     private var written = 0
     /// When the answer must be out; set as writing begins.
@@ -365,21 +369,21 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
 
     func close() {
         guard state != .closed else { return }
-        let wasSuspended = state == .answering || state == .writing
         state = .closed
+        work?.cancel()
+        work = nil
         // An answer still going out is dropped now, not when the connection is released.
         pending = []
         timer.cancel()
         writer?.cancel()
         writer = nil
         reader.cancel()
-        if wasSuspended {
-            reader.resume()
-        }
+        if isReaderSuspended { reader.resume() }
         onClose(self)
     }
 
     private func readAvailable() {
+        if state == .answering { return seeWhetherPeerLeft() }
         guard state == .reading else { return }
         // At most one byte past the limit is ever read.
         var chunk = [UInt8](repeating: 0, count: AppLink.maxRequestBytes + 1 - buffer.count)
@@ -406,6 +410,22 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         }
     }
 
+    /// Read while the handler works: the end tells that the command is gone, and its work ends too.
+    private func seeWhetherPeerLeft() {
+        var byte: UInt8 = 0
+        let count = recv(descriptor, &byte, 1, MSG_PEEK)
+        if count < 0, errno == EAGAIN || errno == EINTR { return }
+        // Something sent after the request is nobody's: it would wake the source again and again.
+        if count > 0 { return suspendReader() }
+        close()
+    }
+
+    private func suspendReader() {
+        guard !isReaderSuspended else { return }
+        isReaderSuspended = true
+        reader.suspend()
+    }
+
     /// Not a request line: the error answer, and nothing runs.
     private func refuse() {
         WorkdeckLog.cli.notice("unknown request")
@@ -414,25 +434,29 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
     }
 
     private func handle(_ line: String) {
-        beginAnswering()
+        let endsWithCommand = AppLinkHandler.endsWithCommand(line)
+        beginAnswering(watching: endsWithCommand)
         let answer = self.answer
         let queue = self.queue
-        Task {
+        let work = Task {
             let reply = await answer(line)
             queue.async { self.finish(reply) }
         }
+        if endsWithCommand { self.work = work }
     }
 
     /// The read timeout is over once the line is in: working out the answer takes as long as the handler needs (a
     /// Closed-Lid switch may wait 10 s); the client's own timeout bounds it. The timer waits for `finish`'s deadline.
-    private func beginAnswering() {
+    private func beginAnswering(watching: Bool = false) {
         state = .answering
         timer.schedule(deadline: .distantFuture)
-        reader.suspend()
+        if !watching { suspendReader() }
     }
 
     private func finish(_ reply: AppLinkReply) {
         guard state == .answering else { return }
+        work = nil
+        suspendReader()
         let response: AppLinkResponse
         switch reply {
         case .answer(let answer):

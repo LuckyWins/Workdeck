@@ -179,7 +179,7 @@ final class ClaudeProcessesTests {
 
     @Test func theUsersProcessesAreListed() async throws {
         let pid = try start("bin/claude")
-        let listed = SystemClaudeProcesses.processesOfThisUser()
+        let listed = UserProcesses.all()
         #expect(listed.contains(pid) && listed.contains(getpid()) && !listed.contains(1))
         #expect(await SystemClaudeProcesses(processes: { [] }).mayRun(chat: id, in: folder, besides: [], startedIn: []), "a list that was not read")
     }

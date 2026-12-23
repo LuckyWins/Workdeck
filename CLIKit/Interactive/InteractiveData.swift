@@ -37,6 +37,10 @@ nonisolated struct InteractiveData: Equatable, Sendable {
     var lid: LidView?
     /// What the app said about its settings and accounts; `nil` while `/settings` asks.
     var settings: SettingsLoad?
+    /// What the app said about other Macs; `nil` until `/macs` has asked, and once it closed.
+    var macs: MacsLoad?
+    /// `CLIEnvironment.userName`.
+    var userName = ""
     /// Whether the view runs over SSH (`CLIEnvironment.isSSH`).
     var isSSH = false
     /// The update the app remembers while it is newer than this command's app (settings spec §5.6).

@@ -9,6 +9,8 @@ nonisolated enum AuthorizedKeysError: Error, Equatable {
     case changed
     /// Every Workdeck's key is an ed25519 one.
     case wrongKeyType
+    /// The app runs from an App Translocation path, which is gone once it quits.
+    case translocated
     case writeFailed
 }
 
@@ -81,6 +83,7 @@ struct AuthorizedKeys {
     private func commandOption() throws(AuthorizedKeysError) -> String {
         // No option can hold a line break.
         guard !command.path.utf8.contains(UInt8(ascii: "\n")) else { throw .writeFailed }
+        guard !CommandLineToolLink.isTranslocated(command) else { throw .translocated }
         let path = command.path.unicodeScalars.map { scalar in
             switch scalar {
             case "'": #"'\''"#

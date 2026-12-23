@@ -58,6 +58,13 @@ nonisolated enum InteractiveModel {
         // `claude` is about to take the terminal: a second ⏎ must not launch it twice.
         guard !state.isLaunching else { return [] }
         state.message = nil
+        // What was typed there and the invitation go as `/macs` closes, whichever way.
+        defer {
+            if !state.stack.contains(.macs) {
+                state.macs = MacsEntry()
+                state.data.macs = nil
+            }
+        }
         if state.commandMenu != nil { return handleCommandMenu(key, &state) }
         switch state.screen {
         case .home: return handleHome(key, &state)
@@ -105,6 +112,12 @@ nonisolated enum InteractiveModel {
         case .confirmUpdate: return handleChoice(key, count: CLIUpdate.choices.count, &state) { index, _ in
             index == 0 ? [.installUpdate] : []
         }
+        case .macs: return handleMacs(key, &state)
+        case .addMac: return handleAddMac(key, &state)
+        case .macActions(let row): return handleMacActions(key, row, &state)
+        case .confirmRemoveMac(let row): return handleChoice(key, count: MacsScreen.removeChoices.count, &state) { index, _ in
+            index == 0 ? [.removeMac(row.id)] : []
+        }
         default: return handleOther(key, &state)
         }
     }
@@ -150,6 +163,10 @@ nonisolated enum InteractiveModel {
         case .addAccount: AccountScreens.addLines(state, width: width, height: height)
         case .confirmRemove(let name): AccountScreens.removeLines(state, name: name, width: width, height: height)
         case .confirmUpdate(let from, let to): DialogScreens.updateLines(state, from: from, to: to, width: width, height: height)
+        case .macs: MacsScreen.lines(state, width: width, height: height, calendar: calendar)
+        case .addMac: MacsScreen.addLines(state, width: width, height: height)
+        case .macActions(let row): MacsScreen.actionLines(state, row: row, width: width, height: height)
+        case .confirmRemoveMac(let row): MacsScreen.removeLines(state, row: row, width: width, height: height)
         }
         // Never taller than the terminal less a row, never wider than its width less a column.
         return lines.prefix(max(0, height - 1)).map { $0.cut(to: max(0, width - 1)) }
@@ -178,6 +195,10 @@ nonisolated enum InteractiveModel {
         case .accountActions(let name): AccountScreens.actions(for: name, report: state.data.settings?.report).map(\.key)
         case .confirmRemove: AccountScreens.removeChoices.indices.map { "remove:\($0)" }
         case .confirmUpdate: CLIUpdate.choices.indices.map { "update:\($0)" }
+        case .macs: MacsScreen.itemKeys(state)
+        case .addMac: MacsScreen.addKeys(state)
+        case .macActions(let row): MacsScreen.actions(row).map { "mac-action:" + $0 }
+        case .confirmRemoveMac: MacsScreen.removeChoices.indices.map { "remove-mac:\($0)" }
         case .review: (0...scrollLimit(state)).map { "review-scroll:\($0)" }
         case .limits: (0...scrollLimit(state)).map { "limits:\($0)" }
         case .help: (0...scrollLimit(state)).map { "help:\($0)" }
@@ -239,6 +260,7 @@ nonisolated enum InteractiveModel {
         case "help": screen = .help
         case "lid": screen = .lid
         case "settings": screen = .settings
+        case "macs": screen = .macs
         // Checked where it is typed: the question opens on top, a line says why not.
         case "update": return [.checkUpdate]
         case "exit": return [.quit]
@@ -260,6 +282,11 @@ nonisolated enum InteractiveModel {
             state.settingsNote = nil
             return [.loadSettings]
         }
+        if screen == .macs {
+            state.macs = MacsEntry()
+            state.data.macs = nil
+            return [.loadMacs]
+        }
         return []
     }
 
@@ -272,7 +299,7 @@ nonisolated enum InteractiveModel {
         }
     }
 
-    private static func move(_ delta: Int, _ state: inout InteractiveState) {
+    static func move(_ delta: Int, _ state: inout InteractiveState) {
         let count = itemKeys(state).count
         state.selection = max(0, min(state.selection + delta, count - 1))
     }
@@ -449,8 +476,8 @@ nonisolated enum InteractiveModel {
     // MARK: Without tmux
 
     /// A box of `count` choices: ↑↓, a digit or ⏎ chooses, Esc cancels. The box closes first, then `choose` runs.
-    private static func handleChoice(_ key: TerminalKey, count: Int, _ state: inout InteractiveState,
-                                     _ choose: (Int, inout InteractiveState) -> [InteractiveEffect]) -> [InteractiveEffect] {
+    static func handleChoice(_ key: TerminalKey, count: Int, _ state: inout InteractiveState,
+                             _ choose: (Int, inout InteractiveState) -> [InteractiveEffect]) -> [InteractiveEffect] {
         var index: Int?
         switch key {
         case .up: move(-1, &state)
@@ -747,7 +774,7 @@ nonisolated enum InteractiveModel {
     }
 
     /// Navigation every other screen shares.
-    private static func handleOther(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
+    static func handleOther(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
         let screen = state.screen
         switch key {
         case .up: move(-1, &state)
@@ -766,7 +793,7 @@ nonisolated enum InteractiveModel {
                 state.filter.removeLast()
                 state.selection = 0
             }
-        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat, .lid, .settings].contains(screen):
+        case .character("/") where state.filter.isEmpty && [.chats, .limits, .help, .newChat, .lid, .settings, .macs].contains(screen):
             openCommandMenu(&state)
         case .character(let character) where filters(screen):
             state.filter.append(character)

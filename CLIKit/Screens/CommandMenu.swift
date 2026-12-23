@@ -7,6 +7,7 @@ nonisolated enum CommandMenu {
         ("/limits", "Plan limits of every account"),
         ("/lid", "Closed-Lid Mode"),
         ("/settings", "Workdeck settings and accounts"),
+        ("/macs", "Other Macs"),
         ("/new", "Start a chat in a project"),
         ("/update", "Install the newest Workdeck"),
         ("/help", "Keys and commands"),

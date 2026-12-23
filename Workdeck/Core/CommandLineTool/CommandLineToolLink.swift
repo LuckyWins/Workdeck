@@ -28,7 +28,10 @@ nonisolated struct CommandLineToolLink {
         )
     }
 
-    private var isTranslocated: Bool { toolURL.path.contains("/AppTranslocation/") }
+    /// Whether an app's file is where macOS runs an app that was not moved yet: gone once it quits.
+    static func isTranslocated(_ file: URL) -> Bool { file.path.contains("/AppTranslocation/") }
+
+    private var isTranslocated: Bool { Self.isTranslocated(toolURL) }
 
     func status() -> CommandLineToolLinkStatus {
         let manager = FileManager.default

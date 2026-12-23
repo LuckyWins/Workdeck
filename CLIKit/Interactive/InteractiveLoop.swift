@@ -6,6 +6,7 @@ import Foundation
 /// after `claude`), the others leave the state alone and keys wait their turn.
 final class InteractiveLoop {
     private static let sessionsPeriod: Duration = .seconds(2)
+    private static let macsPeriod: Duration = .seconds(2)
     private static let limitsPeriod: Duration = .seconds(10)
     private static let chatsPeriod: Duration = .seconds(30)
     /// How long a lone Escape waits for the rest of a key's sequence: long enough for one sent over a slow SSH link.
@@ -20,6 +21,10 @@ final class InteractiveLoop {
     private var isTmuxReloadPending = false
     private var isLoadingLid = false
     private var isLoadingSettings = false
+    private var isLoadingMacs = false
+    private var macsLoadedAt = ContinuousClock.now
+    /// A Mac is being added: Ctrl-C does not wait for it, and the app ends the sign-in with the command.
+    private var isAddingMac = false
     private let lidPeriod: Duration
     private let lidRead: @MainActor () async -> LidView
     /// Counts the effects run: an answer read before one changed the switch or a setting is stale and dropped.
@@ -174,6 +179,7 @@ final class InteractiveLoop {
 
     private func enqueue(_ new: [TerminalKey]) {
         keys += new
+        if isAddingMac, new.contains(.controlC) { return quit() }
         guard !isHandlingKeys, !keys.isEmpty else { return }
         isHandlingKeys = true
         Task { await handleKeys() }
@@ -200,6 +206,10 @@ final class InteractiveLoop {
                     reloadSettings()
                     continue
                 }
+                if effect == .loadMacs {
+                    reloadMacs(startsApp: true)
+                    continue
+                }
                 // Typed after ⏎, so meant for `claude`: never for the view once `claude` is gone, an Escape read with ⏎
                 // and waiting for the rest of its sequence included. A Ctrl-C among them still quits.
                 if effect.runsClaude, dropTypeAhead() {
@@ -211,7 +221,9 @@ final class InteractiveLoop {
                     state.message = notice
                     redraw()
                 }
+                if case .addMac = effect { isAddingMac = true }
                 await run(effect)
+                isAddingMac = false
                 if isFinished { return }
             }
         }
@@ -225,10 +237,12 @@ final class InteractiveLoop {
         var state = self.state
         var renderer = self.renderer
         let outcome = await effects.perform(effect, state: &state, renderer: &renderer)
+        // Ctrl-C while a Mac was added: the terminal is the shell's already.
+        guard !isFinished else { return }
         self.state = state
         self.renderer = renderer
         // The settings' read may have ended meanwhile; its starting line goes with it.
-        if !isLoadingSettings { self.state.isStartingApp = false }
+        if !isLoadingSettings, !isLoadingMacs { self.state.isStartingApp = false }
         // A resize while the effect reloaded the data was ignored: the height follows the terminal now.
         self.state.viewHeight = terminal.size.rows
         self.state.viewWidth = terminal.size.columns
@@ -308,6 +322,10 @@ final class InteractiveLoop {
         }
         if state.screen == .lid || state.screen == .confirmLidOff, now - lidLoadedAt >= lidPeriod {
             reloadLid()
+        }
+        if state.stack.contains(.macs), now - macsLoadedAt >= Self.macsPeriod {
+            // The app is started once, as the screen opens: whoever quits it meanwhile meant it.
+            reloadMacs(startsApp: false)
         }
         if isWorking {
             state.spinnerFrame += 1
@@ -413,6 +431,33 @@ final class InteractiveLoop {
         }
     }
 
+    /// Asks the app about other Macs, as `reloadLid` about Closed-Lid Mode.
+    private func reloadMacs(startsApp: Bool) {
+        guard !isLoadingMacs else { return }
+        isLoadingMacs = true
+        macsLoadedAt = ContinuousClock.now
+        let generation = effectGeneration
+        let isLooking = state.stack.contains(.addMac)
+        let starting: @Sendable () -> Void = {
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self.startingApp() }
+            }
+        }
+        Task {
+            let load = await effects.macsLoad(isLooking: isLooking, starting: startsApp ? starting : nil)
+            isLoadingMacs = false
+            macsLoadedAt = ContinuousClock.now
+            guard !isRunningEffect, !isFinished else { return }
+            state.isStartingApp = false
+            if generation == effectGeneration, state.stack.contains(.macs) {
+                var data = state.data
+                data.macs = load
+                InteractiveModel.replaceData(data, &state)
+            }
+            redraw()
+        }
+    }
+
     /// A line from the effect that runs, such as the app being started for its request: drawn over the notice drawn
     /// before it, until the effect's own state replaces it.
     private func showWhileWaiting(_ line: StyledLine) {
@@ -426,9 +471,9 @@ final class InteractiveLoop {
         state.data.settings == nil && state.stack.contains(.settings)
     }
 
-    /// The app is being started for `/settings`: its screen says so until the answer.
+    /// The app is being started for `/settings` or `/macs`: its screen says so until the answer.
     private func startingApp() {
-        guard isLoadingSettings, !isFinished else { return }
+        guard isLoadingSettings || isLoadingMacs, !isFinished else { return }
         state.isStartingApp = true
         redraw()
     }

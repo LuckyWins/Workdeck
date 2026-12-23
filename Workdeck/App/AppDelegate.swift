@@ -399,6 +399,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store: macsStore, folder: MacsFolder(supportDirectory: WorkdeckPaths.standard().supportDirectory), facts: SystemMacFacts(),
         ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil), network: SystemNetworkChanges())
 
+    /// What a Mac is added with, one of each for the command and Control Room (other Macs spec §5).
+    private lazy var macFinder = MacFinder(
+        browser: BonjourBrowser(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil), facts: SystemMacFacts(),
+        home: FileManager.default.homeDirectoryForCurrentUser)
+    private lazy var macAdder = MacAdder(
+        store: macsStore, facts: SystemMacFacts(), macs: macs, ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil),
+        home: FileManager.default.homeDirectoryForCurrentUser, isNetworkRefused: { [unowned self] in macFinder.isRefused })
+
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
     /// A separate instance of Workdeck bootstraps the server's job (`TmuxJobInstance`): one Workdeck bootstrapped itself
@@ -603,7 +611,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 version: info["CFBundleShortVersionString"] as? String ?? "",
                 build: Int(info["CFBundleVersion"] as? String ?? "") ?? 0
             ),
-            visitors: visitors
+            visitors: visitors,
+            macs: AppMacsLink(visitors: visitors, macs: macs, adder: macAdder, finder: macFinder, added: { [macsStore] in macsStore.macs },
+                              isCardLooking: { false })
         )
         let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
         do {
