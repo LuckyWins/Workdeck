@@ -105,6 +105,84 @@ struct ControlRoomMacRowsTests {
         macs.controller.stop()
     }
 
+    /// Rows over them come and go: the section stays at the window's bottom.
+    @Test(arguments: [400.0, 700]) func rowsThatGoLeaveTheSectionAtTheBottom(height: Double) async throws {
+        let macs = try ControlRoomMacsFixture()
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let room = fixture.makeController()
+        let grid = fixture.makeGrid(for: room)
+        grid.macs = macs.macs
+        let shown = ShownEnded()
+        try await Views.show(ListAlone(room: room, grid: grid, shown: shown), size: CGSize(width: 280, height: height)) { window in
+            await Views.expectSoon { window.contentView.map { !Views.views(NSTableView.self, in: $0).isEmpty } == true }
+            @MainActor func gap() -> CGFloat? {
+                guard let add = (try? Self.list(in: window))?.first(where: { $0.shows("Add a Mac") }), let content = window.contentView else { return nil }
+                return content.bounds.height - add.frame.maxY
+            }
+            // A longer list than the window has the section at its end, which only a scroll shows.
+            if height > 500 { await Views.expectSoon("not at the bottom: \(gap() ?? -1)") { gap().map { (10..<32).contains($0) } == true } }
+            for showsEnded in height > 500 ? [false, true, false] : [false] {
+                withAnimation(.smooth(duration: 0.25)) { shown.value = showsEnded }
+                await ControlRoomHosting.poll(timeout: .milliseconds(500)) { false }
+                await Views.expectSoon("Ended \(showsEnded): \(gap() ?? -1)") { gap().map { (10..<32).contains($0) } == true }
+            }
+            fixture.lists.claude.removeAll { $0.id == "migrate" }
+            room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "migrate")], from: .claudeCode)
+            await room.settle()
+            await ControlRoomHosting.poll(timeout: .milliseconds(500)) { false }
+            await Views.expectSoon("a chat ended: \(gap() ?? -1)") { gap().map { (10..<32).contains($0) } == true }
+        }
+    }
+
+    /// The table keeps its height while there is room under its rows: that the section's own row moved is all there is to see.
+    @Test func theSectionsPlaceIsToldAsItsRowMoves() async throws {
+        let (scroll, table) = (NSScrollView(frame: CGRect(x: 0, y: 0, width: 200, height: 400)), NSTableView(frame: CGRect(x: 0, y: 0, width: 200, height: 400)))
+        let row = NSTableRowView(frame: CGRect(x: 0, y: 300, width: 200, height: 40))
+        let probe = ControlRoomListPlace.Probe(frame: CGRect(x: 0, y: 0, width: 200, height: 40))
+        scroll.documentView = table
+        table.addSubview(row)
+        var tops: [CGFloat] = []
+        probe.onChange = { top, _ in tops.append(top) }
+        let window = OffscreenWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 200, height: 400), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = scroll
+        row.addSubview(probe)
+        await Views.expectSoon("\(tops)") { tops == [300] }
+        row.setFrameOrigin(CGPoint(x: 0, y: 100))
+        await Views.expectSoon("\(tops)") { tops == [300, 100] }
+        row.setFrameOrigin(CGPoint(x: 0, y: 100.4))
+        await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+        #expect(tops.count == 2, "less than half a point")
+        // The list has it in another of its rows.
+        let other = NSTableRowView(frame: CGRect(x: 0, y: 200, width: 200, height: 40))
+        table.addSubview(other)
+        other.addSubview(probe)
+        probe.look()
+        await Views.expectSoon("\(tops)") { tops == [300, 100, 200] }
+        other.setFrameOrigin(CGPoint(x: 0, y: 50))
+        await Views.expectSoon("\(tops)") { tops == [300, 100, 200, 50] }
+        window.close()
+    }
+
+    @MainActor @Observable final class ShownEnded {
+        var value = true
+    }
+
+    private struct ListAlone: View {
+        let room: ControlRoomController
+        let grid: ControlRoomGridController
+        @Bindable var shown: ShownEnded
+
+        var body: some View {
+            ControlRoomSidebar(controller: room, state: Binding(
+                get: { ControlRoomWindowState(showsEnded: shown.value) }, set: { shown.value = $0.showsEnded }
+            ), grid: grid)
+            // The rows slide to their places, as in the app.
+            .transaction { $0.disablesAnimations = false }
+        }
+    }
+
     /// The middle and the edge of a Mac's dot, 8 pt wide at the row's start.
     private func dot(_ status: MacStatus?) throws -> (isDisk: Bool, color: (red: Double, green: Double, blue: Double, alpha: Double)) {
         let row = ControlRoomMacRow(name: "Studio", note: "note", status: status).frame(width: 200).padding(4).background(.black)
