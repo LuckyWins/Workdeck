@@ -15,6 +15,11 @@ struct SettingsView: View {
     let commandLineTool: CommandLineToolController
     let tmux: any WorkdeckTmuxing
     let tmuxServer: TmuxServerStarter
+    let macs: MacsController
+    let visitors: VisitorsController
+    /// Control Room's cards for the Macs.
+    let openAddMac: () -> Void
+    let openRemoveMac: (MacID) -> Void
 
     @State private var diagnosticsState = DiagnosticsCopyState.idle
 
@@ -75,6 +80,8 @@ struct SettingsView: View {
                 }
             )
 
+            MacsSettingsSection(macs: macs, visitors: visitors, settings: settings, openAddMac: openAddMac, openRemoveMac: openRemoveMac)
+
             ClaudeLimitsSettingsSection(controller: claudeCode.limits)
             ClaudeSessionsSettingsSection(controller: claudeCode.sessions, settings: claudeCode.settings, tmux: tmux)
             InstancesSettingsSection(controller: instances, claudeCode: claudeCode)
@@ -123,7 +130,10 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
-        .modifier(SettingsHooksReveal(sessions: claudeCode.sessions))
+        .modifier(SettingsReveal(places: [
+            .init(row: SettingsReveal.hooks, isAsked: claudeCode.sessions.asksForHooksInSettings, shown: claudeCode.sessions.hooksShownInSettings),
+            .init(row: SettingsReveal.macs, isAsked: visitors.asksForSettings) { visitors.asksForSettings = false },
+        ]))
         .frame(width: 420)
         // One review block at a time; closing Settings cancels it (settings diff spec §2.1).
         .onChange(of: claudeCode.limits.review != nil) { _, isOpen in
@@ -218,7 +228,7 @@ struct SettingsView: View {
     private func copyDiagnostics() {
         diagnosticsState = .copying
         Task {
-            let text = await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer)
+            let text = await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer, macs: macs, visitors: visitors)
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(text, forType: .string)
             diagnosticsState = .copied

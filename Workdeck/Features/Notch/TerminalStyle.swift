@@ -95,6 +95,7 @@ extension NotchFlashColor {
     var color: Color {
         switch self {
         case .blue: .blue
+        case .teal: Color(red: 0x64 / 255, green: 0xD2 / 255, blue: 1)
         case .green: .green
         case .orange: .orange
         case .red: .red

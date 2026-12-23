@@ -50,6 +50,8 @@ final class VisitorsController: VisitorsControlling {
     private(set) var invitation: OpenInvitation?
     /// `nil` until it was looked for.
     private(set) var isRemoteLoginOn: Bool?
+    /// Settings is still to scroll to the Macs (`SettingsReveal`); a click on the notch's alert asks for it.
+    var asksForSettings = false
     /// A new Mac has its first link; told with its name.
     @ObservationIgnored var onNewVisitor: ((String) -> Void)?
 

@@ -5,6 +5,7 @@ struct MenuBarLabel: View {
     let lidSleep: LidSleepController
     let claudeCode: ClaudeCodeController
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         HStack(spacing: 4) {
@@ -15,7 +16,7 @@ struct MenuBarLabel: View {
             }
         }
         .accessibilityLabel("Workdeck")
-        .onAppear { WindowOpener.shared.openWindow = openWindow }
+        .onAppear { WindowOpener.shared.setActions(openWindow: openWindow, openSettings: openSettings) }
     }
 }
 

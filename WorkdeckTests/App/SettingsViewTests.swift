@@ -88,6 +88,20 @@ struct SettingsViewTests {
         }
     }
 
+    /// A click on the notch's alert of a new Mac.
+    @Test func theMacsAreScrolledTo() async throws {
+        let visitors = fixture.macs.visitors
+        for isOpenFirst in [true, false] {
+            if !isOpenFirst { visitors.asksForSettings = true }
+            try await show { window, offset in
+                if isOpenFirst { visitors.asksForSettings = true }
+                await Views.expectSoon("the Macs are under the fold") { offset() > 400 }
+                #expect(!visitors.asksForSettings)
+                try await expectShown("Macs you see", "Macs that see this one", "Invite Another Mac", in: window)
+            }
+        }
+    }
+
     // MARK: Helpers
 
     @discardableResult
@@ -128,6 +142,7 @@ private final class SettingsFixture {
     let work = makeTemporaryDirectory()
     let defaults = makeTestDefaults()
     let hooks = FakeHooksConnector()
+    let macs = FakeMacs()
     private let notch: NotchSettings
     private let claudeSettings: ClaudeCodeSettings
     let sessions: ClaudeSessionsController
@@ -194,7 +209,8 @@ private final class SettingsFixture {
             tmuxServer: TmuxServerStarter(
                 supportDirectory: work, environment: [:], isExecutable: { _ in false }, socketName: "workdeck-test-none",
                 label: "workdeck-test-none", call: { _ in nil }, signal: { _, _ in -1 }
-            )
+            ),
+            macs: macs.macs, visitors: macs.visitors, openAddMac: {}, openRemoveMac: { _ in }
         )
     }()
 }

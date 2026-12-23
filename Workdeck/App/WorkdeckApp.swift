@@ -15,7 +15,7 @@ struct WorkdeckApp: App {
         .menuBarExtraStyle(.window)
 
         Settings {
-            SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux, tmuxServer: appDelegate.tmuxStarter)
+            SettingsContent(appDelegate: appDelegate)
         }
 
         Window(ControlRoomText.title, id: ControlRoomWindow.id) {
@@ -57,5 +57,15 @@ struct WorkdeckApp: App {
         .defaultSize(width: 560, height: 420)
         .defaultLaunchBehavior(.suppressed)
         .restorationBehavior(.disabled)
+    }
+}
+
+/// Settings once it is open and not before: the Macs it lists come with this Mac's key, which the tests' host, whose scenes
+/// are made too, must not write.
+private struct SettingsContent: View {
+    let appDelegate: AppDelegate
+
+    var body: some View {
+        SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux, tmuxServer: appDelegate.tmuxStarter, macs: appDelegate.macs, visitors: appDelegate.visitors, openAddMac: appDelegate.openAddMac, openRemoveMac: appDelegate.openRemoveMac)
     }
 }

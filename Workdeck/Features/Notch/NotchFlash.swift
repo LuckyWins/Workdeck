@@ -4,6 +4,8 @@ import Foundation
 nonisolated enum NotchFlashColor: Int, Comparable, Sendable {
     /// A new Workdeck: the least urgent, used only for an update alert's wash (in-app updates spec §2.3).
     case blue
+    /// A new Mac that sees this one: only the badge and the wash too (other Macs spec §5).
+    case teal
     case green
     case orange
     case red
@@ -38,6 +40,7 @@ nonisolated enum NotchFlash {
         case .sessionFinished, .reset: .green
         case .sessionNeedsYou: .orange
         case .updateAvailable: .blue
+        case .macConnected: .teal
         case let .threshold(_, threshold, _, _):
             thresholds.count > 1 && threshold >= (thresholds.max() ?? .max) ? .red : .orange
         }
@@ -49,8 +52,8 @@ nonisolated enum NotchFlash {
     }
 
     static func event(for alerts: [LimitsAlert], thresholds: [Int], id: Int) -> NotchFlashEvent? {
-        // An update alert never flashes the compact notch (in-app updates spec §2.3).
-        let alerts = alerts.filter { !$0.isUpdate }
+        // An alert about the app never flashes the compact notch (in-app updates spec §2.3).
+        let alerts = alerts.filter { !$0.isAboutApp }
         guard !alerts.isEmpty else { return nil }
         let ring = alerts.filter { !isSessionAlert($0) }.map { color(of: $0, thresholds: thresholds) }.max()
         let dot = alerts.filter(isSessionAlert).map { color(of: $0, thresholds: thresholds) }.max()
@@ -86,7 +89,7 @@ nonisolated enum NotchFlash {
     private static func isSessionAlert(_ alert: LimitsAlert) -> Bool {
         switch alert {
         case .sessionFinished, .sessionNeedsYou: true
-        case .threshold, .reset, .updateAvailable: false
+        case .threshold, .reset, .updateAvailable, .macConnected: false
         }
     }
 }
