@@ -198,6 +198,11 @@ struct ControlRoomLoadBarTests {
         #expect(Text.loadDetail(row(.chat("a"), 1), by: nil) == "swift-frontend")
         #expect(Text.loadDetail(row(.program("Workdeck"), 2, fromBuild: true), by: nil) == "from a build · swift-frontend, 2 processes")
         #expect(Text.loadDetail(row(.others, 0), by: nil) == "")
+        // One process of the program's own name says nothing new; several do, and so does one of another name.
+        #expect(Text.loadDetail(row(.program("swift-frontend"), 1), by: nil) == "")
+        #expect(Text.loadDetail(row(.program("swift-frontend"), 1), by: .memory) == "node")
+        #expect(Text.loadDetail(row(.program("swift-frontend"), 3), by: nil) == "swift-frontend, 3 processes")
+        #expect(Text.loadDetail(row(.program("swift-frontend"), 1, fromBuild: true), by: nil) == "from a build")
         #expect(Text.loadPercent(0.956) == "96%" && Text.loadPercent(nil) == "–")
         #expect(Text.loadGigabytes(7_301_444_403) == "6.8 GB" && Text.loadSwap(nil) == "Swap –")
         #expect([.enough, .short, .veryShort, nil].map(Text.loadPressure) == ["enough", "short", "very short", "–"])

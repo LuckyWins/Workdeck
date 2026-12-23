@@ -87,7 +87,8 @@ loading the Mac; what runs on the Mac stored or logged anywhere.
   It does not take the keyboard from a pane.
 - "What loads this Mac", with Processor and Memory: at most six chats and programs, then "macOS and others". By memory when
   memory is the reason for the color, else by processor. The second line is the heaviest program and how many there are:
-  `swift-frontend, 14 processes`.
+  `swift-frontend, 14 processes`. With memory as the reason it is the one with the most memory. It is left out when it would
+  only repeat the program's name: one process of that name.
 - The number that colors the bar has its color in the first row.
 - It follows each reading, but the rows keep their places while the pointer is over them.
 - A click on a chat's row does what §3 says and closes the list. A program's row is no button.

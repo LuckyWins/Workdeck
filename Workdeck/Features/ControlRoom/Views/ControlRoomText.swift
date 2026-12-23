@@ -623,12 +623,14 @@ nonisolated enum ControlRoomText {
         }
     }
 
-    /// A row's second line: "swift-frontend, 14 processes"; one process is its name alone.
+    /// A row's second line: "swift-frontend, 14 processes"; one process is its name alone, and nothing when the row has that
+    /// name already.
     static func loadDetail(_ row: LoadRow, by reason: LoadState.Reason?) -> String {
         guard row.owner != .others else { return "" }
         let program = reason == .memory ? row.largest : row.heaviest
+        let isNamed = row.processes == 1 && row.owner == .program(program)
         let count = row.processes > 1 ? ", \(row.processes) processes" : ""
-        return (row.isFromBuild ? "from a build · " : "") + program + count
+        return [row.isFromBuild ? "from a build" : nil, isNamed ? nil : program + count].compactMap(\.self).joined(separator: " · ")
     }
 
     /// The bar as VoiceOver reads it, in one sentence; `most` is "Workdeck › Review screen, 71%".
