@@ -1,33 +1,37 @@
 # Workdeck — Control Room: Other Macs
 
-**Status:** Approved by the user 2026-12-23. §12's first plan, the link and adding, built 2026-12-23, not merged; seeing
-and working are not built. Part 5 of Control Room, its first project: other Macs' chats, terminals,
-messages and new chats. Runs on other Macs are a project of their own, later. Follows the past chats spec
-(`2026-12-22-control-room-past-chats-design.md`). Branch `feature/control-room`. Drawn on the private design canvas:
-artboards 0P (the window), 0Q (a Mac offline), 0R (the notch), 0S (the terminal), 0B and 0B′ (Add a Mac, the other Mac's
-side), 0T (New chat with Macs), 0H (Remove). The canvas's link stays out of the repository. *My call* marks what neither
-the user nor an artboard decided. **Here** is the Mac whose Control Room is open, **there** the other one.
+**Status:** Approved by the user 2026-12-23. §12's first plan, the link and adding, is built. **Narrowed on 2026-12-24 at the
+user's word:** another Mac's chats stand in the list and the notch and open in a terminal, where they are read and answered;
+the chat panel (feed, field, `@`) stays this Mac's own. That dropped their feed, words, messages and quick answers. The
+narrowed text waits for the user's approval. Part 5 of Control Room, its first project; runs on other Macs are a project of
+their own, later. Follows the past chats spec (`2026-12-22-control-room-past-chats-design.md`). Branch
+`feature/control-room`. Drawn on the private design canvas: artboards 0P (the window), 0Q (a Mac offline), 0R (the notch),
+0S (the terminal), 0B and 0B′ (Add a Mac, the other Mac's side), 0T (New chat with Macs, for later), 0H (Remove); where they
+show more than this text, the text holds. The canvas's link stays out of the repository. *My call* marks what neither the
+user nor an artboard decided. **Here** is the Mac whose Control Room is open, **there** the other one.
 
 ## 1. Intent
 
 The user works on several Macs: a MacBook, a Mac mini at home, another in the office, not always on one network. Agents
-run on all of them, and today each Mac shows only its own. One window and one notch should tell of all of them, and a
-chat there should work like one here: its terminal, messages, quick answers, a new chat.
+run on all of them, and today each Mac shows only its own. One list and one notch should tell of all of them, and a chat
+there should open in a terminal here.
 
 **Goals**
-1. Chats of all Macs in one list by repository, with their words, terminals and quick answers.
-2. The notch here tells when a chat there needs you or has finished, with Control Room closed too.
-3. A Mac is added without knowing its IP address, in the window or in a terminal.
-4. A Mac that sleeps or leaves the network is said to be offline and comes back by itself; its agents work on meanwhile.
+1. Chats of all Macs in one list by repository, each with its title, its Mac and its state.
+2. A chat there that runs in Workdeck's tmux opens in a pane like one here, to be read and answered in it.
+3. The notch here tells when a chat there needs you or has finished, with Control Room closed too.
+4. A Mac is added without knowing its IP address, in the window or in a terminal.
+5. A Mac that sleeps or leaves the network is said to be offline and comes back by itself; its agents work on meanwhile.
 
-**Non-goals:** runs on other Macs; other Macs' chats inside `workdeck` (`TODO.md`); Statistics of all Macs; the other
-Mac's Settings, accounts, Chats and Instances windows, quick notes or Closed-Lid Mode from here; waking a Mac; reaching
-one across networks without a VPN; pictures and files pasted or dropped into a terminal there; opening a `localhost`
-link of a chat there (it opens this Mac's `localhost`, as any link would); a Mac without Workdeck; iPhone.
+**Non-goals:** other Macs' chats in the chat panel: no feed, words, messages, quick answers or `@` of theirs. Later, if
+wanted (§8): a new chat on another Mac, continuing an ended one or one at its limit, their accounts' limits here. Also not:
+runs on other Macs; other Macs' chats inside `workdeck` (`TODO.md`); Statistics of all Macs; the other Mac's Settings,
+accounts, Chats and Instances windows, quick notes or Closed-Lid Mode from here; waking a Mac; reaching one across networks
+without a VPN; pictures and files pasted or dropped into a terminal there; opening a `localhost` link of a chat there (it
+opens this Mac's `localhost`, as any link would); a Mac without Workdeck; iPhone.
 
-**Anti-goals:** a message sent twice, or lost without a word; another Mac's words or titles on this Mac's disk; a chat
-of one Mac answered as another's; one account's limit shown or warned of twice; a door on either Mac that stays open
-after Remove.
+**Anti-goals:** another Mac's titles or screens on this Mac's disk; typing that lands in another chat than the pane says; a
+chat ended because a pane here was closed or the link broke; a door on either Mac that stays open after Remove.
 
 ## 2. Facts this rests on (checked 2026-12-23, macOS 27.0.1, OpenSSH 10.3)
 
@@ -53,10 +57,8 @@ after Remove.
 ## 3. Approaches
 
 **(A, picked) Through the Workdeck app there.** One SSH connection runs `workdeck remote` there, which only passes lines
-between the connection and the app there. The app there already has the chats, the words, tmux in the login session and
-every guarded way to write to a chat, so the same code does the work for both Macs. Control Room's part of it runs today
-only while its window is open; it is split from the window for this (§4). Needs the app running there, so someone logged
-in at that Mac.
+between the connection and the app there. The app there already has the chats and tmux in the login session. Needs the app
+running there, so someone logged in at that Mac.
 
 **(B) The command there reads everything itself.** Works with no app there. But an SSH login has the protected folders
 and the Keychain closed, Workdeck's tmux needs the app anyway, and the app's logic would exist twice.
@@ -91,36 +93,19 @@ full path in the app. The app compares that with the Mac's line as it is now: a 
 opened with an older key of the same Mac may still ask, and is refused.
 Asked for `link`, it opens the app's socket and passes lines both ways. Asked for `attach <session>`, it checks the name
 as `workdeck attach` does and becomes the tmux client. Anything else ends with an error. `attach` keeps a connection to
-the app open too, so Remove… there ends it.
+the app open too, so Remove… there ends it: then the client ends, never its session.
 
 **The messages.** One JSON object a line, at most 1 MB. The first line there begins with a fixed marker, and everything
 before it is dropped. Then both say hello: the Mac's ID, its name, model and chip, Workdeck's version, the range of link
 versions it speaks, its addresses and host keys, eight of each at most.
 - **There → here, by itself:** the *state*, whole: live chats as that Mac's own notch has them (status and since when,
   title, project, account, tmux session, the running step with its line counts, subagents, what a "finished" alert goes
-  by), the accounts with their limits, whether tmux and the session hooks are there. A changed status goes at once,
-  steps at most once a second *(my call)*. Whole and small, so nothing missed leaves a stale chat.
-- **While Control Room is open here:** the events of the seven days Workdeck keeps, newest first, in pages of 256 KB
-  asked for one after another (so a terminal is never held up), then each new one, and what a chat waits for and whether
-  a limit has it stopped. After a break only the newer events are asked for.
-- **On request:** words, prompts, waiting calls (as `AgentWordsSource` asks for them); message, answer, permission menu,
-  prompt box, end a chat; projects, branches, a new chat, past chats, continue one, move one at a limit; forget me.
+  by) and whether tmux and the session hooks are there. A changed status goes at once, steps at most once a second *(my
+  call)*. Whole and small, so nothing missed leaves a stale chat.
+- **On request:** forget me.
 
-What a chat reads as, whether text can be written to it, and which chats can be continued is worked out **there**, by
-the code that does so for that Mac's own window. An action is one request and runs there as a whole: a break in the
-middle never leaves half of it to do.
-
-**What is read there, and when.** While Control Room is open here, its data part runs there without a window: event
-files, transcripts, the screens of chats that may be at a limit. With it closed on both Macs nothing of this is read, as
-today; the state is what that Mac's notch has anyway. A chat started, continued or moved from here takes no pane of that
-Mac's window and opens no Terminal there *(my call)*; its own automatic filling may show it, as any chat.
-
-**Never twice, never late.** Each action has an ID, and it is sent once. When the connection breaks before the outcome,
-this Mac asks, once it is back, what became of that ID; the app there keeps the outcomes for ten minutes. Done: it shows
-as done. Never arrived: "Not sent: Mac mini went offline.", and sending it again is the user's to decide, as the chat
-may have moved on. Not known any more (later, or the app there was restarted): "Workdeck does not know whether it was
-sent. Look at the chat." An action whose window was closed meanwhile is not followed; the chat shows what came of it
-*(my call)*.
+**What is read there.** Nothing more than that Mac's notch has anyway, whether Control Room is open here or not. No event,
+transcript or screen is read for this Mac; a terminal carries its own screen.
 
 **Versions.** The highest link version both speak is used; Workdeck versions need not match. With none in common the
 Mac's row says "update Workdeck there" or "update Workdeck here", and it counts as offline.
@@ -212,80 +197,60 @@ drawing's Pause is dropped *(my call)*: removing and inviting again takes a minu
 
 ## 6. In Control Room (0P, 0Q)
 
-**The list.** Other Macs' chats stand in the same repository groups, grouped by the repository's name as today. A chat
-there starts its second line with its Mac: "Mac mini · …". Below everything the **Macs** section: this Mac and each
-other one, with how many chats, an orange "1 waits", or gray "offline · 18:04". A click on one opens a menu: Try Now,
-Settings…, Remove… *(my call)*. Without other Macs the section is only "Add a Mac…" *(my call)*.
+**The list.** Other Macs' live chats stand in the same repository groups, grouped by the repository's name as today. A chat
+there starts its second line with its Mac: "Mac mini · …", then what its step or state says; there is no preview of words.
+Ended chats of other Macs are not listed *(my call)*. Below everything the **Macs** section: this Mac and each other one,
+with how many chats, an orange "1 waits", or gray "offline · 18:04". A click on one opens a menu: Try Now, Settings…,
+Remove… *(my call)*. Without other Macs the section is only "Add a Mac…" *(my call)*.
 
-**The feed.** Everyone's has all Macs' messages in the order of their times. Chats there have the Mac's name after the
-project in the header ("api-server · Claude · work · Mac mini"). Clocks are not corrected *(my call)*: Macs keep theirs.
-Words, prompts and titles are held in memory only, as this Mac's own; closing the window drops all but the state.
+**Opening one.** A click on a chat there opens its terminal at once, as Return, a double-click and Open do, and a drag
+places it: the chat panel has nothing to show of it *(my call)*. The row is highlighted, ↑↓ pass over it as over any other
+without opening it, and meanwhile the chat panel shows Everyone. A chat outside Workdeck's tmux only gets the highlight and
+says why on hover: "Not in Workdeck's tmux on Mac mini, so it can't be opened here." *(my call)*
+
+**The chat panel** is this Mac's: Everyone, the field, the `@` picker and `@all` know no other Mac's chat.
 
 **A chat's identity** is its Mac and its session ID: a copied home folder gives two Macs a chat with the same ID, and
 they stay two chats.
 
-**Offline** (0Q). The Mac's row turns gray with the time of the last contact. Its chats leave the list, ended ones too.
-A pane with one keeps its last screen, dimmed, with "Mac mini is offline. This is its screen at 19:52."; it keeps its
-place and gives up the keyboard; the automatic filling takes it for neither empty nor ended, Open may take it *(my
-call)*. The feed says "Mac mini went offline · 19:52", keeps what was read, and has the bar with Try Now in the field's
-place. Back online, the panes attach again by themselves.
+**Offline** (0Q). The Mac's row turns gray with the time of the last contact. Its chats leave the list. A pane with one
+keeps its last screen, dimmed, with "Mac mini is offline. This is its screen at 19:52." and Try Now; it keeps its place and
+gives up the keyboard; the automatic filling takes it for neither empty nor ended, Open may take it *(my call)*. Back
+online, the panes attach again by themselves and leave the keyboard where it is.
 
 **At the window's opening** a pane kept for a chat there says "Connecting to Mac mini…" until that Mac's first state;
-then it attaches, or empties if the chat is gone.
+then it attaches, or empties if the chat is gone. Only the Mac's ID and the session's name are stored for it.
 
-## 7. Working in a chat there
+## 7. A terminal of another Mac
 
-- **Terminals.** A pane runs `ssh` on the open connection instead of the tmux client; everything else of the pane is as
-  it is (keys, mouse, wheel, copying, zoom, ⌥1–6). The pane's header has the Mac's name in a frame. The automatic
-  filling treats all Macs' chats alike: who needs you first, then the latest.
-- **No pane free for it:** it stays in the list with its feed; nothing opens in Terminal, here or there, and the cards
-  say "No pane is free: it will be in the list." *(my call)*
-- **A chat outside Workdeck's tmux** is read-only here, as today.
-- **Messages.** The field, the `@` picker (with the Mac's name) and `@all`, which reaches the chats of every connected
-  Mac *(my call)*. The app there writes, one message at a time, whoever asks: its own window or this one. "Not sent:"
-  has today's reasons plus "Mac mini is offline".
-- **Quick answers**, read from the screen there: the same menus and marks.
-- **×** asks and ends as for a chat here.
-- **A chat at its limit** can move to another account of *that* Mac, with 0F's card.
-- **Ended and past chats** of a connected Mac can be continued there: from Ended, from the feed's bar, and in the pane
-  picker, where they carry the Mac's name *(my call)*. All the checks run there.
+- A pane runs `ssh` on the open connection instead of the tmux client; everything else of the pane is as it is (keys,
+  mouse, wheel, copying, zoom, ⌥1–6, sizes). The pane's header has the Mac's name in a frame.
+- The automatic filling treats all Macs' chats alike: who needs you first, then the latest. The pane picker lists them with
+  their Mac's name.
+- **No pane free for it:** it stays in the list; nothing opens in Terminal, here or there *(my call)*.
+- **×** takes the terminal away here at once and asks nothing; the chat works on there *(my call)*. Its tooltip says so:
+  "Close here. The chat goes on on Mac mini."
+- The chat is also open on that Mac: tmux gives it the size of the screen last typed in, as with a Terminal tab today.
 
-## 8. New chat on another Mac (0T)
+## 8. Later, if wanted
 
-The card's MAC row now stands above PROJECT, as the projects are the Mac's *(my call)*. It has this Mac and every added
-one: its name and "5 chats", or "offline", which cannot be picked. It scrolls sideways past three. "Add a Mac…" stands
-at the row's title, and takes the place of today's "Coming soon" while there is none. ⌘N picks this Mac; **+** beside a
-repository the one its latest chat ran on *(my call)*.
+Drawn or thought through, and dropped from this project on 2026-12-24: a new chat on another Mac (0T), continuing ended
+chats there, moving one at its limit to another account of its Mac, ending one from here, and its accounts' limits in this
+notch, where one account on two Macs would have to count once (0R). Each would be asked of the app there as one request that
+runs there as a whole, sent once and asked about after a break. Git has the former text (`e95f0ad`).
 
-Picking a Mac reads its projects, agents, versions, accounts, branches and who works where from there; the picks made by
-then are kept where that Mac has them. A folder without a chat yet is reached by typing its path in "Find a project",
-starting with `/` or `~`: "Use this folder" appears if it exists there *(my call)*; the folder panel is for this Mac
-only. The start runs there as one request: its checks, worktree, checkout and errors are that Mac's, in the same words.
-The pane here is kept for it. If the connection breaks meanwhile, the card says that the chat may start there without
-it.
-
-## 9. The notch and the limits (0R)
+## 9. The notch (0R)
 
 **Sessions.** Other Macs' chats follow this Mac's, each project line with the Mac: "api-server · Mac mini". Today's
 three rows stay this Mac's; up to three more are the other Macs', those that need you first, then the latest; the rest
-are counted *(my call)*. Their rows show what local ones do. The working count and "With sessions" take them in. The
-closed notch's percent goes by this Mac's chats, and by the others' only while none is open here *(my call)*. A click on
-a chat there opens Control Room with it in a pane, or its feed when it is not in Workdeck's tmux *(my call)*.
+are counted *(my call)*. Their rows show what local ones do. The working count and "With sessions" take them in. A click on
+a chat there opens Control Room with it in a pane; one outside Workdeck's tmux is highlighted in the list *(my call)*.
 
 **Alerts** for chats there go by this Mac's settings and carry the Mac's name. The first state after launch alerts
 nothing. After a break one alert tells of all that wait and did not before: "2 chats need you / Mac mini is back
-online"; what finished meanwhile is in the feed only *(my call)*. The Mac there alerts on its own screen as always.
+online"; what finished meanwhile is not told *(my call)*. The Mac there alerts on its own screen as always.
 
-**One account, once.** A limit belongs to the account. Two accounts are one when their IDs are: for Claude Code the
-account's and the organization's (a missing organization on one side counts as the same one), for Codex the email and
-the plan, compared as a hash. Then the newer figures count, window by window; the name is this Mac's, in the other Mac's
-chat rows too; and a threshold warns once. An account only there shows as "team · Mac mini", on two others "team · Mac
-mini +1". One whose owner is not known stands alone with its Mac's name. The merged figures are used wherever this Mac
-shows limits, the cards included; the snapshot files stay this Mac's own. While a Mac is offline its last figures stay
-until their window resets *(my call)*.
-
-**Only this Mac's:** keeping it awake while chats work, Statistics and the weekly recap, the popover's rows, the refresh
-button.
+**Only this Mac's:** the limits, keeping it awake while chats work, Statistics and the weekly recap, the popover's rows.
 
 ## 10. Settings → Macs
 
@@ -312,27 +277,27 @@ name as it links gets that one, once a minute at most.
   the same user could start the command itself; it gains nothing it could not do with tmux and the transcripts already.
   At most 8 Macs' links, one each, and 10 terminals on each. This gets a security review of its own before the first
   install.
-- **Words over the network.** Titles go to a Mac that sees this one all the time, for its notch; words, prompts, waiting
-  calls, messages and screens only while Control Room is open there; all of it over SSH only. The rules hold on both
-  sides: memory only, never logged, stored, in a `description`, Copy Diagnostics, the feedback attachment, `recap.json`
-  or a process argument (of a chat, `ssh` is given its session's name and nothing else). Passwords and invitations
-  likewise. The log and Copy Diagnostics name states, versions and counts, no Mac's name, user or address.
-- **A work Mac:** its chats' words show on the Mac that sees it. The docs say to ask the company first.
+- **What goes over the network.** Titles and states go to a Mac that sees this one all the time, for its notch; a chat's
+  screen and what is typed only while a pane there shows it; all of it over SSH only. The rules hold on both sides: memory
+  only, never logged, stored, in a `description`, Copy Diagnostics, the feedback attachment, `recap.json` or a process
+  argument (of a chat, `ssh` is given its session's name and nothing else). Passwords and invitations likewise. The log and
+  Copy Diagnostics name states, versions and counts, no Mac's name, user or address.
+
+- **A work Mac:** its chats' titles and screens show on the Mac that sees it. The docs say to ask the company first.
 - `docs/install.md`'s list of network calls gets this one; nothing connects before a Mac is added, and the network is
   looked at only while Add a Mac is open.
 
 ## 12. Order and verification
 
-Three plans, each ending in something the user can install and try:
+Two plans, each ending in something the user can install and try:
 1. **Link and adding:** IDs, keys, `workdeck remote`, the messages, reconnecting, the card, Settings, the terminal,
    Remove. To see: Macs connect, drop and come back.
-2. **Seeing:** list, feed, words, offline, notch, alerts, limits.
-3. **Working:** terminals, messages, answers, ×, new, past and limited chats.
+2. **List and terminals:** the state, the list, panes, offline, the notch and its alerts.
 
 **Without a second Mac.** The tests use fakes for the link on both sides, and the two sides joined in memory. `make
 verify-macs` (opt-in, like `make verify-screens`) runs the real thing on one Mac: an `sshd` of its own on a high port, a
 temporary home, a private tmux server, scripted chats; adding, an invitation used twice and too late, a wrong host key,
-a cut connection in the middle of a message, an attached terminal whose link ends, a host entry with a key of its own.
+an attached terminal whose link ends or whose key is removed, a host entry with a key of its own.
 It never touches Remote Login, `~/.ssh`, the user's tmux or a real account. For the user's own check a second macOS user
 on this Mac plays the other one, logged in by fast user switching, with Workdeck opened there before switching back (it
 cannot be started for a user who is not at the screen). A real Mac mini comes last, for what this cannot show: sleep,
@@ -349,5 +314,4 @@ host keys after the loopback look.
 ## 13. Left to the builder
 
 The message types and names; how the password reaches `ssh` within §5's rule; the invitation's encoding (0S shows about
-190 characters); how the window's controllers take chats of several Macs, as long as §6's identity holds; how Control
-Room's data part is split from its window; the texts' exact widths where a Mac's name is long.
+190 characters); how the window's controllers take chats of several Macs, as long as §6's identity holds; the texts' exact widths where a Mac's name is long.
