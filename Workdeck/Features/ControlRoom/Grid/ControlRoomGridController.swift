@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Observation
 import OSLog
@@ -15,6 +16,8 @@ final class ControlRoomGridController {
     /// other sizes since (`grid`).
     private(set) var ownGrids: [ControlRoomGridLayout]
     static let ownGridLimit = 3
+    /// How large the grid is drawn, for the card that draws it smaller.
+    var panesSize = CGSize.zero
     /// The shown layout's sizes changed since they were last written.
     @ObservationIgnored private var isResized = false
     /// Sessions whose pane's client ended (detached, tmux gone, its session ended) or did not start, since the pane
@@ -489,7 +492,27 @@ final class ControlRoomGridController {
     }
 
     /// The switch's `+`, and Edit… of the own grid `id`: opens the card that builds a grid.
-    func openOwnGrid(editing id: String?) {}
+    /// `false`, and nothing changes, while any card shows, for a fourth grid and for one that is not there.
+    @discardableResult
+    func openOwnGrid(editing id: String?) -> Bool {
+        guard !showsCard else { return false }
+        resizeEnded()
+        let shape: ControlRoomGridShape
+        if let id {
+            guard let own = ownGrids.first(where: { $0.id == id }) else { return false }
+            shape = store.sized(own).shape
+        } else {
+            guard ownGrids.count < Self.ownGridLimit else { return false }
+            shape = grid.layout.shape
+        }
+        return dialogs.show(.ownGrid(OwnGridModel(
+            shape: shape, editing: id,
+            leaving: { [weak self] in self?.chatsLeaving(for: $0) ?? 0 },
+            gridSize: { [weak self] in self?.panesSize ?? .zero },
+            onSave: { [weak self] in _ = self?.saveOwnGrid($0, replacing: id) },
+            onDelete: { [weak self] in id.map { self?.deleteOwnGrid($0) } }
+        )))
+    }
 
     private func keep(_ grids: [ControlRoomGridLayout], forgettingSizesOf id: String) {
         ownGrids = grids
@@ -1112,7 +1135,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .welcome, .addMac, .removeMac, nil: false
+        case .welcome, .addMac, .removeMac, .ownGrid, nil: false
         }
     }
 

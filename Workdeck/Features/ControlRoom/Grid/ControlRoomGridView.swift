@@ -93,6 +93,7 @@ struct ControlRoomGridView: View {
             .id(id)
         }
         .anchorPreference(key: ControlRoomPanesFrame.self, value: .bounds) { $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { grid.panesSize = $0 }
     }
 
     /// The pane picker (0G) over the grid: 0G's scrim over everything but its pane's header, which it outlines, and the

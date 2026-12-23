@@ -69,6 +69,19 @@ nonisolated enum ControlRoomText {
     static let newGridLimit = "Delete a grid first"
     static let editGrid = "Edit…"
     static let deleteGrid = "Delete"
+    /// The card that builds a grid (pane sizes spec §6), and what VoiceOver calls its buttons.
+    static let editGridTitle = "Edit grid"
+    static let ownGridMadeOf = "Made of"
+    static let ownGridColumns = "Columns"
+    static let ownGridRows = "Rows"
+    static let ownGridSave = "Save"
+    static let ownGridAddRow = "+ Row"
+    static func ownGridPane(_ number: Int) -> String { "Pane \(number)" }
+    static func ownGridLine(_ axis: ControlRoomGridShape.Axis, _ number: Int) -> String { axis == .columns ? "Column \(number)" : "Row \(number)" }
+    static func ownGridStep(_ axis: ControlRoomGridShape.Axis, line: Int, adds: Bool) -> String {
+        "\(ownGridLine(axis, line)), one pane \(adds ? "more" : "less")"
+    }
+    static func ownGridAddLine(_ axis: ControlRoomGridShape.Axis) -> String { axis == .columns ? "One column more" : "One row more" }
     /// Under the grid being built: "3 of 6 panes · 1 chat leaves the screen and keeps running".
     static func ownGridNote(panes: Int, leaving: Int) -> String {
         let count = "\(panes) of \(ControlRoomGridShape.paneLimits.upperBound) panes"

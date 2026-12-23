@@ -12,12 +12,27 @@ final class OwnGridModel {
     private(set) var shape: ControlRoomGridShape
     /// How many chats would leave the screen with a grid.
     @ObservationIgnored private let leaving: (ControlRoomGridShape) -> Int
+    /// How large the window's grid is now, whose proportions and smallest pane the drawing takes.
+    @ObservationIgnored let gridSize: () -> CGSize
+    @ObservationIgnored private let onSave: (ControlRoomGridShape) -> Void
+    @ObservationIgnored private let onDelete: () -> Void
+    @ObservationIgnored private let first: ControlRoomGridShape
 
-    init(shape: ControlRoomGridShape, editing: String?, leaving: @escaping (ControlRoomGridShape) -> Int) {
-        (self.shape, self.editing, self.leaving) = (shape, editing, leaving)
+    init(
+        shape: ControlRoomGridShape, editing: String?, leaving: @escaping (ControlRoomGridShape) -> Int,
+        gridSize: @escaping () -> CGSize = { CGSize(width: 1144, height: 736) },
+        onSave: @escaping (ControlRoomGridShape) -> Void = { _ in }, onDelete: @escaping () -> Void = {}
+    ) {
+        (self.shape, self.editing, self.leaving, first) = (shape, editing, leaving, shape)
+        (self.gridSize, self.onSave, self.onDelete) = (gridSize, onSave, onDelete)
     }
 
     var isEditing: Bool { editing != nil }
+    /// There is something a slip would lose.
+    var isChanged: Bool { shape != first }
+
+    func save() { onSave(shape) }
+    func delete() { onDelete() }
 
     /// Makes it of columns or of rows: the panes in each stay up to that way's limits, all sizes are equal again.
     func turn(_ axis: ControlRoomGridShape.Axis) {
@@ -26,11 +41,11 @@ final class OwnGridModel {
         change(to: .equal(axis, counts))
     }
 
-    func canAddPane(to line: Int) -> Bool { shape(with: shape.lines[line].panes.count + 1, in: line) != nil }
-    func addPane(to line: Int) { change(to: shape(with: shape.lines[line].panes.count + 1, in: line)) }
-    func canTakePane(from line: Int) -> Bool { shape(with: shape.lines[line].panes.count - 1, in: line) != nil }
+    func canAddPane(to line: Int) -> Bool { shape(adding: 1, to: line) != nil }
+    func addPane(to line: Int) { change(to: shape(adding: 1, to: line)) }
+    func canTakePane(from line: Int) -> Bool { shape(adding: -1, to: line) != nil }
     /// The last one takes its column or row along; the others grow in proportion.
-    func takePane(from line: Int) { change(to: shape(with: shape.lines[line].panes.count - 1, in: line)) }
+    func takePane(from line: Int) { change(to: shape(adding: -1, to: line)) }
 
     var canAddLine: Bool { withNewLine != nil }
     func addLine() { change(to: withNewLine) }
@@ -48,9 +63,11 @@ final class OwnGridModel {
         if let next { shape = next }
     }
 
-    /// `line` with so many equal panes, the others as they are; `nil` past a limit.
-    private func shape(with panes: Int, in line: Int) -> ControlRoomGridShape? {
+    /// With so many panes more in `line`, all equal there, the others as they are; `nil` past a limit, or without that line.
+    private func shape(adding change: Int, to line: Int) -> ControlRoomGridShape? {
         var lines = shape.lines
+        guard lines.indices.contains(line) else { return nil }
+        let panes = lines[line].panes.count + change
         if panes == 0 {
             let left = 1 - lines.remove(at: line).share
             for index in lines.indices { lines[index].share /= left }
