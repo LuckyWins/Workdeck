@@ -1,30 +1,34 @@
-# Workdeck — Control Room: Panes Resized by Their Borders
+# Workdeck — Control Room: Panes of Any Size, and a Grid of Your Own
 
 **Status:** For approval, 2026-12-23. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
 user's call). Changes part 2's grid (`specs/2026-12-16-control-room-2-terminals-design.md`, §4), whose panes in a layout
-are all of one size until now. Drawn on the design canvas: 0U (the window, its borders can be dragged) and 0U′ (step by
-step), approved by the user on 2026-12-23.
+are all of one size until now, and whose four layouts are fixed. Drawn on the design canvas: 0U (the window, its borders
+can be dragged) and 0U′ (step by step), approved by the user on 2026-12-23; 0V (the card that builds a grid) and 0V′ (step
+by step). Where 0U still names the layouts in words, 0V's drawings count.
 
 ## Intent
 
 The user (2026-12-23): in a column with two chats they wanted to give one of them a little more height. The screen had
 the room, but the only way was to zoom that pane over the whole grid. The borders between panes should be draggable, one
-pane growing as its neighbor shrinks, and where borders meet, one drag should move both ways at once.
+pane growing as its neighbor shrinks, and where borders meet, one drag should move both ways at once. Then: the four
+layouts are not enough; an icon beside them should open a card to put together the grid one wants. Both are built together,
+and the layouts' names in words give way to small drawings, theirs and one's own alike.
 
 **Goals:** any border between panes, and any crossing, can be dragged; sizes last, for each layout its own, over closing
-the window and a restart.
+the window and a restart; up to three grids of one's own beside the four layouts.
 
-**Non-goals:** a grid of the user's own (the next plan, in `TODO.md`); sizes that follow a chat or go back by themselves;
-more than six panes; resizing by keys.
+**Non-goals:** sizes that follow a chat or go back by themselves; more than six panes; resizing by keys; names for one's
+own grids; changing or deleting the four layouts; panes nested deeper than columns of panes or rows of panes.
 
 **Must not happen:** a pane too small to answer its chat in; a client that restarts, loses its screen or its keyboard
-because of a drag; a click or drag meant for a terminal taken by a border.
+because of a drag; a click or drag meant for a terminal taken by a border; a chat ended because a grid has fewer panes.
 
 ## Approaches
 
-1. **Shares inside today's layouts (picked by the user, 2026-12-23).** A layout is columns with panes in them; it keeps
-   the columns' widths and, in each column, the panes' heights. Numbers, slots, pins and the zoom do not change. Gives no
-   new layouts, but a grid of one's own can later be stored in the same form.
+1. **Columns of panes, or rows of panes, with shares (picked by the user, 2026-12-23).** A layout keeps the columns'
+   widths and, in each column, the panes' heights; or the rows' heights and, in each row, the panes' widths. The four
+   layouts are four such grids, one's own are more of them. Slots, pins and the zoom do not change. Columns alone were
+   weighed too: they cannot give a wide pane over smaller ones.
 2. **Free splitting, as tmux and iTerm do.** Any pane split either way. The most flexible, and it covers a grid of one's
    own, but the numbers, the six slots, what is remembered and the automatic fill would all be rebuilt.
 3. **AppKit's split views.** No crossings and no lining up, both to be written anyway, and terminals would be made anew
@@ -37,8 +41,10 @@ because of a drag; a click or drag meant for a terminal taken by a border.
 - A layout's sizes are shares of the grid: the columns' widths, and in each column the heights of its panes. `2×1` has
   two columns of one pane, `1 + 2` a column of one and a column of two, `2×2` two columns of two, `3×2` three of two. The
   8 pt gaps are taken off first, then the rest is shared. Equal shares are exactly today's panes.
+- Below, "column" and "height" are for a grid of columns. In a grid of rows the same holds the other way round: a border
+  inside a row changes two panes' widths, one between rows the rows' heights.
 - Sizes belong to the place, not to the chat: a chat that moves takes its new pane's size.
-- Each layout keeps its own; changing the layout changes no other's.
+- Each layout keeps its own, one's own grids too; changing the layout changes no other's.
 - Kept in `UserDefaults` under `controlRoom.grid.sizes`: for each layout, by its raw value, the columns, each with its
   width and its panes' heights. Numbers only. A missing, unreadable or impossible value (another count, a share not above
   zero, a sum that is not 1 within rounding) gives that layout equal shares. Written once, as a drag ends.
@@ -78,8 +84,41 @@ because of a drag; a click or drag meant for a terminal taken by a border.
   the others in that row or column give the room; the kept shares do not change, so a larger window brings them back. In
   a window too small for all of them, that direction is drawn in equal parts and its borders cannot be dragged.
 
-### 5. The rest of the window
+### 5. The layout switch
 
+- Every layout is a small drawing of its panes, 22 × 14 pt, on the same capsule as today; the words are gone. Its name shows
+  on hover and is what VoiceOver reads: `2×1`, `1 + 2`, `2×2`, `3×2`, and for one's own what it is made of ("Columns of 1,
+  2 and 1 panes", *my call*). A drawing shows the sizes a grid was saved with, not every later drag; the four are drawn
+  with equal panes *(my call: a button that keeps changing is hard to find)*.
+- One's own come after a thin line, in the order they were made, three at most. Right of the capsule is a round `+`,
+  "New grid"; with three grids it is dim and its hover says "Delete a grid first".
+- A right-click on one of one's own gives Edit… and Delete. Delete asks nothing: no chat ends, and a grid is quickly made
+  again *(my call)*. When it was the one shown, 2×2 takes its place.
+- In a narrow window the counts beside "Terminals" are cut before the switch.
+
+### 6. The card that builds a grid
+
+- One of Control Room's cards (`ControlRoomDialogCard`): over the dimmed window, Return saves, Esc cancels, no key reaches
+  a pane. "New grid", or "Edit grid" with Delete.
+- A new one starts as the grid on screen, with its sizes. **Made of: Columns / Rows** turns it: the panes in each stay, up
+  to that way's limits, and the sizes are equal again.
+- The grid is drawn large with its panes' numbers. `−` and `+` at each column (or row) take or add a pane, whose heights
+  are equal then; `−` in a column of one takes the column. The dashed `+` adds a column of one pane, as wide as an equal
+  share. Borders are dragged right there by §2's rules, crossings included, down to the smallest pane at the grid's present
+  size.
+- **Limits:** two to six panes, up to 4 columns of up to 3, or up to 3 rows of up to 4. What would pass one is dim.
+- **Numbers** go column by column from the top, or row by row; columns that all have the same number of panes are numbered
+  across, as 2×2 and 3×2 are. ⌥1–6, the pins and the fill go by these numbers.
+- Under it "4 of 6 panes", and when fewer panes are left than chats on screen: "1 chat leaves the screen and keeps running".
+- **Save** shows the grid at once. Chats keep their pane numbers; those past the last one leave the screen as with a smaller
+  layout today, and are back with a larger one. Saving an edited grid sets its sizes too.
+- **Kept** in `UserDefaults` under `controlRoom.grid.own`: for each an identifier, columns or rows, and the shares; numbers
+  only. `controlRoom.grid.layout` names it by its identifier. A damaged one is left out; a layout that is not there any more
+  loads as 2×2 with the chats kept in their slots.
+
+### 7. The rest of the window
+
+- **The shortcuts line** under the grid shows the grid's own count (`⌥1–5`).
 - **Zoom:** no border can be dragged under it; the panes keep their sizes and are back as they were.
 - **The picker, a card or the welcome over the window:** borders take no pointer. The picker opens under its pane's header,
   wherever that is now.
@@ -93,9 +132,11 @@ because of a drag; a click or drag meant for a terminal taken by a border.
 ## Testing
 
 - Pure, without a window: frames for every layout from shares, equal ones the same as today to the point; drags, limits,
-  lining up, crosses and Ts, reset; a small window; reading what is stored, damaged values included.
+  lining up, crosses and Ts, reset; a small window; reading what is stored, damaged values included; the same for rows; numbers for every shape; the card's
+  adding, taking, turning and limits.
 - In an offscreen window, with events sent to the grab areas: a border, a crossing and a double-click; that a press beside
-  the gap reaches the terminal; that a drag keeps the client and the keyboard; how often a size is sent.
+  the gap reaches the terminal; that a drag keeps the client and the keyboard; how often a size is sent; the switch and its menu; the card's keys, Save,
+  Edit and Delete; that no session ends when a grid with fewer panes is saved.
 - By hand: two or more working chats while dragging, in Claude Code and Codex; the four-way pointer; a restart.
 
 ## Left to the builder
