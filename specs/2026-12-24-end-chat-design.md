@@ -1,6 +1,6 @@
 # Workdeck — End a Chat from Chats and `workdeck`
 
-**Status:** Written 2026-12-24, waiting for the user's approval. From `TODO.md` ("End a chat that runs in tmux", asked on
+**Status:** Approved 2026-12-24. From `TODO.md` ("End a chat that runs in tmux", asked on
 2026-12-14); the user picked it on 2026-12-24. Branch `feature/control-room`. *My call* marks what the user did not decide.
 
 ## Why
