@@ -19,6 +19,10 @@ private nonisolated enum TestHost {
 
 /// A blocking client for the tests, run off the main actor (the handler needs it).
 private nonisolated enum TestClient {
+    /// How long a client or a test waits for the server before it counts as hung. Never what is measured: an answer waits
+    /// for the main actor, which a full run on a busy Mac keeps for ten seconds and more.
+    static let patience: Duration = .seconds(60)
+
     struct Outcome: Sendable {
         var connected: Bool
         var connectedAt: ContinuousClock.Instant = .now
@@ -44,7 +48,7 @@ private nonisolated enum TestClient {
         }
 
         /// Whether the answer began to arrive within `limit`.
-        func wait(upTo limit: Duration = .seconds(10)) async -> Bool {
+        func wait(upTo limit: Duration = TestClient.patience) async -> Bool {
             let deadline = ContinuousClock.now + limit
             while !hasBegun, ContinuousClock.now < deadline {
                 try? await Task.sleep(for: .milliseconds(10))
@@ -63,7 +67,7 @@ private nonisolated enum TestClient {
     /// Sends `request`, then reads nothing: every 50 ms it writes one more space, which fails once the server has
     /// closed the connection. `connectedAt` is when the request was sent, `closedAt` when the server's close was
     /// seen; `data` is what had arrived by then; `arriving` begins when the first byte of the answer is there. Gives up
-    /// after 12 s.
+    /// once its patience is over.
     static func sendWithoutReading(_ socketURL: URL, _ request: String, arriving: Arriving = Arriving()) async -> Outcome {
         await onOwnThread { stall(socketURL.path(percentEncoded: false), Data(request.utf8), arriving: arriving) }
     }
@@ -99,7 +103,7 @@ private nonisolated enum TestClient {
             Data(text.utf8).withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
         }
 
-        /// The next line, or `nil` once the server has closed the connection; "nothing came" after 10 s.
+        /// The next line, or `nil` once the server has closed the connection; "nothing came" once its patience is over.
         func line() async -> String? {
             await onOwnThread { [self] in
                 var line = Data()
@@ -145,7 +149,7 @@ private nonisolated enum TestClient {
         request.withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
         let sentAt = ContinuousClock.now
         var closed = false
-        while !closed, ContinuousClock.now - sentAt < .seconds(40) {
+        while !closed, ContinuousClock.now - sentAt < patience {
             var first: UInt8 = 0
             if !arriving.hasBegun, recv(descriptor, &first, 1, MSG_PEEK | MSG_DONTWAIT) > 0 {
                 arriving.begin()
@@ -167,7 +171,7 @@ private nonisolated enum TestClient {
         let descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         var on: Int32 = 1
         _ = setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
-        var wait = timeval(tv_sec: 10, tv_usec: 0)
+        var wait = timeval(tv_sec: Int(patience.components.seconds), tv_usec: 0)
         _ = setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &wait, socklen_t(MemoryLayout<timeval>.size))
         var address = sockaddr_un()
         address.sun_family = sa_family_t(AF_UNIX)
@@ -185,7 +189,7 @@ private nonisolated enum TestClient {
         return descriptor
     }
 
-    /// Reads 1 KB at a time until the server closes (`true`), or until the client's own 10 s receive timeout or
+    /// Reads 1 KB at a time until the server closes (`true`), or until the client's patience is over or
     /// another error (`false`: the server never closed the connection).
     private static func readAll(_ descriptor: Int32) -> (Data, Bool) {
         var data = Data()
@@ -461,11 +465,14 @@ struct AppLinkServerTests {
         let arriving = TestClient.Arriving()
         let stuckClient = Task { await TestClient.sendWithoutReading(socketURL, line("start-tmux"), arriving: arriving) }
         #expect(await arriving.wait(), "the answer did not begin to arrive")
+        // A request too long is refused on the server's queue: whether that is free does not depend on the main actor's turn.
+        let refused = await TestClient.exchange(socketURL, String(repeating: "x", count: AppLink.maxRequestBytes + 1))
         let served = await TestClient.exchange(socketURL, line("lid-status"))
         let stuck = await stuckClient.value
 
+        #expect(try answer(refused) == AppLinkResponse(error: AppLinkHandler.unknownRequest))
+        #expect(refused.closedAt < stuck.closedAt)
         #expect(try answer(served) == AppLinkResponse(lid: FakeLidControl.sample))
-        #expect(served.closedAt < stuck.closedAt)
         #expect(stuck.closed)
         // Waited for the client, up to the deadline and no longer: from the answer's first byte, as working the answer out
         // waits for the main actor, which a full run keeps busy for seconds. The client looks for that byte every 50 ms.

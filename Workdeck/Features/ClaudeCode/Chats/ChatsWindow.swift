@@ -329,7 +329,7 @@ private struct ChatEndAlerts: ViewModifier {
 }
 
 /// The window's side of the question: Escape, and what is raised next waits until the sheet before is gone.
-private struct ChatEndSheets: NSViewRepresentable {
+struct ChatEndSheets: NSViewRepresentable {
     let controller: ChatsController
 
     func makeNSView(context: Context) -> SheetsView {
@@ -349,17 +349,18 @@ private struct ChatEndSheets: NSViewRepresentable {
             super.viewDidMoveToWindow()
             monitor.map(NSEvent.removeMonitor)
             monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                self?.takesEscape(event) == true ? nil : event
+                guard let self else { return event }
+                return take(event)
             }
         }
 
         /// A button of an alert has one key: with Return on Cancel, Escape would do nothing. Only this window's and its
-        /// sheet's counts: elsewhere it stops an agent or closes something else.
-        private func takesEscape(_ event: NSEvent) -> Bool {
+        /// sheet's counts, and is taken (`nil`): elsewhere it stops an agent or closes something else.
+        func take(_ event: NSEvent) -> NSEvent? {
             guard event.keyCode == 53, let controller, controller.pendingEnd != nil, let window,
-                  event.window === window || event.window?.sheetParent === window else { return false }
+                  event.window === window || event.window?.sheetParent === window else { return event }
             controller.pendingEnd = nil
-            return true
+            return nil
         }
 
         /// At least one turn, in which the view sees that the alert was answered.

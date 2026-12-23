@@ -1349,6 +1349,13 @@ struct ChatsControllerTests {
         #expect(tmux.endRequests.isEmpty)
         controller.finishMoving("c1")
         controller.endError = nil
+        // It begins to move while tmux is asked.
+        tmux.refreshGate = { #expect(controller.beginMoving("c1")) }
+        await controller.askToEnd(chat)
+        #expect(controller.endError == "It is just starting. Try again in a moment." && controller.pendingEnd == nil)
+        tmux.refreshGate = nil
+        controller.finishMoving("c1")
+        controller.endError = nil
         await controller.confirmEnd(question)
         #expect(tmux.endRequests == ["c1"] && controller.endError == nil)
     }
@@ -1431,23 +1438,9 @@ struct ChatsControllerTests {
         let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
         let window = SheetCatchingWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        // One monitor on each side of the window's own, whichever way AppKit goes: a key it takes reaches only one of them.
-        var seen = 0
-        func countKeys() -> Any? {
-            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-                if event.keyCode == 53 { seen += 1 }
-                return event
-            }
-        }
-        let before = countKeys()
         window.contentView = NSHostingView(rootView: ChatsWindow(controller: controller))
         window.orderFrontRegardless()
-        #expect(await yields { window.contentView?.subviews.isEmpty == false })
-        let after = countKeys()
-        defer {
-            [before, after].compactMap(\.self).forEach(NSEvent.removeMonitor)
-            window.close()
-        }
+        defer { window.close() }
         await controller.askToEnd(controller.chats[0])
         #expect(await yields { window.caught != nil })
         let sheet = try #require(window.caught)
@@ -1464,19 +1457,31 @@ struct ChatsControllerTests {
         // Escape cancels too, which no button of the alert has for its key: on its sheet only, not in another window's.
         let (own, other) = (SheetWindow(of: window), SheetWindow(of: nil))
         defer { [own, other].forEach { $0.close() } }
-        try pressEscape(in: other)
-        #expect(controller.pendingEnd != nil && seen == 2, "it goes on to that window")
-        try pressEscape(in: own)
-        #expect(controller.pendingEnd == nil && seen == 3 && tmux.endRequests.isEmpty)
-        try pressEscape(in: own)
-        #expect(seen == 5, "with no question the key is the window's")
+        let question = controller.pendingEnd
+        NSApp.sendEvent(try escape(in: other))
+        #expect(controller.pendingEnd != nil)
+        NSApp.sendEvent(try escape(in: own))
+        #expect(controller.pendingEnd == nil && tmux.endRequests.isEmpty)
+        // What becomes of the key, asked of the handler: AppKit calls monitors in no fixed order, so one of the test's own
+        // cannot tell whether the window's took it.
+        var inside = [try #require(window.contentView)]
+        var handler: ChatEndSheets.SheetsView?
+        while handler == nil, let view = inside.popLast() {
+            handler = view as? ChatEndSheets.SheetsView
+            inside += view.subviews
+        }
+        let sheets = try #require(handler)
+        #expect(sheets.take(try escape(in: own)) != nil, "with no question the key is the window's")
+        controller.pendingEnd = question
+        #expect(sheets.take(try escape(in: other)) != nil && controller.pendingEnd != nil, "it goes on to that window")
+        #expect(sheets.take(try escape(in: own)) == nil && controller.pendingEnd == nil)
     }
 
-    private func pressEscape(in window: NSWindow) throws {
-        NSApp.sendEvent(try #require(NSEvent.keyEvent(
+    private func escape(in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
             characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        )))
+        ))
     }
 
     /// The window as it closes and shows again: what is raised waits for its sheet, and a question goes with it.
