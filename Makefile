@@ -7,7 +7,7 @@ APP := $(BUILD_DIR)/Build/Products/Release/Workdeck.app
 INSTALL_DIR := /Applications
 INSTALLED_BIN := $(INSTALL_DIR)/Workdeck.app/Contents/MacOS/Workdeck
 
-.PHONY: build test install clean release-prep screenshots verify-screens
+.PHONY: build test install clean release-prep screenshots verify-screens verify-macs
 
 ## build: Release build into ./build (signed with the project's development team)
 build:
@@ -80,3 +80,13 @@ verify-screens:
 		| tee $(BUILD_DIR)/verify-screens.log | grep -E "error:|recorded an issue|Test run with|\*\* TEST|^LiveScreen"
 	@grep -q '^LiveScreen: [0-9]* recognized' $(BUILD_DIR)/verify-screens.log \
 		|| { echo "error: no screen was checked; the switch may not have reached the tests"; exit 1; }
+
+## verify-macs: check the link between two Macs with the system's ssh and a private sshd on 127.0.0.1 (docs/testing.md);
+## Remote Login and ~/.ssh stay untouched; run after a change to the link and after a macOS update
+verify-macs:
+	@mkdir -p $(BUILD_DIR)
+	@set -o pipefail; TEST_RUNNER_WORKDECK_VERIFY_MACS=1 xcodebuild -skipPackagePluginValidation -scheme $(SCHEME) \
+		-destination '$(DESTINATION)' test -only-testing:WorkdeckTests/LiveMacsTests < /dev/null 2>&1 \
+		| tee $(BUILD_DIR)/verify-macs.log | grep -E "error:|recorded an issue|Test run with|\*\* TEST|^LiveMacs"
+	@grep -q '^LiveMacs: .* ran' $(BUILD_DIR)/verify-macs.log \
+		|| { echo "error: nothing was checked; the switch may not have reached the tests"; exit 1; }

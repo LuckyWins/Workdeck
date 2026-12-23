@@ -27,10 +27,17 @@ struct AppMacsLinkTests {
         func stop() { onChange = nil }
     }
 
-    private nonisolated struct HostKeys: HostKeyReading {
-        var isOn = true
-        func read() async -> [SSHPublicKey]? { isOn ? [SSHKeyPair(seed: Data(64..<96))!.publicKey] : nil }
+    private nonisolated final class HostKeys: HostKeyReading, @unchecked Sendable {
+        var isOn: Bool
+        private(set) var reads = 0
+        init(isOn: Bool) { self.isOn = isOn }
+        func read() async -> [SSHPublicKey]? {
+            reads += 1
+            return isOn ? [SSHKeyPair(seed: Data(64..<96))!.publicKey] : nil
+        }
     }
+
+    private final class Dates { var now = fixedNow }
 
     /// Signs in and adds in memory.
     private final class Adder: MacAdding {
@@ -38,9 +45,14 @@ struct AppMacsLinkTests {
         var refusals: [MacAddError] = []
         var addRefusal: MacAddError?
         var whileLooking: () -> Void = {}
+        /// What goes on until `ssh` is through.
+        var signingIn: () async -> Void = {}
         var logins: [FakeSSH.Process] = []
 
-        func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError> { login("look \(target)") }
+        func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError> {
+            await signingIn()
+            return login("look \(target)")
+        }
         func signIn(_ target: MacTarget, user: String, password: String) async -> Result<MacLogin, MacAddError> { login("\(user) \(password)") }
         func redeem(_ invitation: MacInvitation) async -> Result<MacLogin, MacAddError> { login("redeem \(invitation.mac.text)") }
         func add(_ login: MacLogin) async -> Result<AddedMac, MacAddError> {
@@ -67,6 +79,8 @@ struct AppMacsLinkTests {
     private let macs: MacsController
     private let finder: MacFinder
     private let keys: AuthorizedKeys
+    private let hostKeys: HostKeys
+    private let dates = Dates()
 
     init() throws {
         try self.init(isRemoteLoginOn: true)
@@ -78,7 +92,8 @@ struct AppMacsLinkTests {
         let store = MacsStore(folder: folder, facts: Facts())
         let resolver = SSHResolver(ssh: ssh, configuration: nil)
         keys = AuthorizedKeys(home: home, command: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"))
-        visitors = VisitorsController(store: store, facts: Facts(), keys: keys, hostKeys: HostKeys(isOn: isRemoteLoginOn), clock: clock, now: { fixedNow },
+        hostKeys = HostKeys(isOn: isRemoteLoginOn)
+        visitors = VisitorsController(store: store, facts: Facts(), keys: keys, hostKeys: hostKeys, clock: clock, now: { fixedNow },
                                       beginActivity: { {} })
         macs = MacsController(store: store, folder: folder, facts: Facts(), ssh: ssh, resolver: resolver, network: Network(), clock: clock, now: { fixedNow })
         finder = MacFinder(browser: browser, resolver: resolver, facts: Facts(), home: home)
@@ -86,7 +101,7 @@ struct AppMacsLinkTests {
     }
 
     private func link(isCardLooking: Bool = false) -> AppMacsLink {
-        AppMacsLink(visitors: visitors, macs: macs, adder: adder, finder: finder, added: { [] }, isCardLooking: { isCardLooking }, clock: clock, now: { fixedNow })
+        AppMacsLink(visitors: visitors, macs: macs, adder: adder, finder: finder, added: { [] }, isCardLooking: { isCardLooking }, clock: clock, now: { [dates] in dates.now })
     }
 
     private func handler(_ macs: any MacsControlling) -> AppLinkHandler {
@@ -112,7 +127,7 @@ struct AppMacsLinkTests {
         let add = try line(.macAdd, MacCall(target: "sam@studio.local", user: "sam", password: Self.secret))
         #expect(await handler.response(to: add) == AppLinkResponse(note: "Added Studio.", macs: FakeMacsControl.sample))
         #expect(fake.calls == [.invite, .cancel, .look, .tryNow(.studio), .removeSeen(.studio), .removeVisitor(.mini), .add("sam@studio.local", "sam", Self.secret)])
-        fake.inviteError = "No."
+        fake.inviteResult = .failure(MacsRefusal(text: "No."))
         #expect(await handler.response(to: try line(.macInvite)) == AppLinkResponse(error: "No.", macs: FakeMacsControl.sample))
     }
 
@@ -150,6 +165,66 @@ struct AppMacsLinkTests {
         #expect(!dumped.contains(MacInvitation.prefix))
         #expect(await handler.response(to: try line(.macs)).macs?.invitation == invitation)
         #expect(await handler.response(to: try line(.macInviteCancel)).macs?.invitation == nil)
+    }
+
+    @Test func aNewInvitationSaysThatTheEarlierIsOver() async throws {
+        let link = link()
+        #expect(await link.invite() == .success(nil))
+        let first = visitors.invitation
+        #expect(await link.invite() == .success("The earlier invitation no longer works."))
+        #expect(visitors.invitation != nil && visitors.invitation != first)
+        link.cancelInvitation()
+        #expect(await link.invite() == .success(nil))
+    }
+
+    /// Its look runs a program, and `/macs` asks every two seconds.
+    @Test func remoteLoginIsLookedAtEveryTenSecondsAtMost() async throws {
+        let off = try Self(isRemoteLoginOn: false), link = off.link()
+        _ = await link.report()
+        let first = off.hostKeys.reads
+        for seconds in [2.0, 4, 9.9] {
+            off.dates.now = fixedNow.addingTimeInterval(seconds)
+            _ = await link.report()
+        }
+        #expect(off.hostKeys.reads == first)
+        off.hostKeys.isOn = true
+        off.dates.now = fixedNow.addingTimeInterval(10)
+        #expect(await link.report().isRemoteLoginOn == true)
+        #expect(off.hostKeys.reads == first + 1)
+    }
+
+    /// What macOS keeps Workdeck from is known only while the finder runs, and `workdeck macs add` never looks.
+    @Test func addingKnowsWhetherTheNetworkIsRefused() async throws {
+        let link = link()
+        var wasRefused = false
+        adder.signingIn = { [browser, finder] in
+            browser.onChange?([], true)
+            wasRefused = finder.isRefused
+        }
+        _ = await link.add("sam@studio.local", user: nil, password: nil)
+        #expect(wasRefused)
+        #expect(await clock.holds([.seconds(10)]))
+        #expect(await stops(after: .seconds(10)))
+    }
+
+    /// Signing in takes longer than the looking: the list stays for the retry.
+    @Test func theListStaysWhileAMacIsAdded() async throws {
+        let link = link()
+        link.look()
+        browser.onChange?([FoundService(name: "Studio", address: SSHAddress("studio.local")!)], false)
+        #expect(await clock.holds([.seconds(10)]))
+        var stayed = false
+        adder.signingIn = { [browser, clock] in
+            clock.advance(by: .seconds(11))
+            for _ in 0..<50 { await Task.yield() }
+            stayed = browser.onChange != nil
+        }
+        adder.refusals = [.noAnswer]
+        #expect(await link.add("network/studio.local", user: nil, password: nil) != .success("Added Studio."))
+        #expect(stayed)
+        #expect(await link.report().candidates.map(\.name) == ["Studio"])
+        adder.signingIn = {}
+        #expect(await link.add("network/studio.local", user: nil, password: nil) == .success("Added Studio."))
     }
 
     @Test func withoutRemoteLoginThereIsNoInvitation() async throws {

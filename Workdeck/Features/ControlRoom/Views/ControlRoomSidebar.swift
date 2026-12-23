@@ -54,13 +54,15 @@ nonisolated enum ControlRoomListMetrics {
 /// days, last the Macs (`ControlRoomMacRows`); rows move to their new places with animation and the rings move with their
 /// chats' status (spec §12.8). As a rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
 /// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
-/// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux drags onto a pane (terminals
-/// spec §7).
+/// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux, or one that
+/// ended and can go on, drags onto a pane (terminals spec §7).
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
     @Binding var state: ControlRoomWindowState
     /// The terminal grid, for the panes' numbers; `nil` draws none.
     var grid: ControlRoomGridController?
+    /// Shows the row of the rail's item under the pointer; `nil`: none does.
+    var railRow: ControlRoomRailRowModel?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -141,15 +143,17 @@ struct ControlRoomSidebar: View {
         return grid.slot(of: session)
     }
 
-    /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux as its tmux session's name only,
-    /// never its title or project; any other chat carries nothing.
-    static func dragPayload(for chat: ControlRoomChat) -> String? {
-        chat.status != nil ? chat.tmuxSession : nil
+    /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux its tmux session's name, one that
+    /// ended and `continues` (`ControlRoomGridController.canContinueEnded`) its ID, never a title or project; any other chat
+    /// nothing.
+    static func dragPayload(for chat: ControlRoomChat, continues: Bool = false) -> String? {
+        if chat.status != nil { return chat.tmuxSession.map { ControlRoomDragPayload.session($0).text } }
+        return continues ? ControlRoomDragPayload.ended(chat.id).text : nil
     }
 
-    /// The drag's item for a row: the session's name as plain text, or an empty item that no pane takes.
-    static func dragItem(for chat: ControlRoomChat) -> NSItemProvider {
-        dragPayload(for: chat).map { NSItemProvider(object: $0 as NSString) } ?? NSItemProvider()
+    /// The drag's item for a row: its payload as plain text, or an empty item that no pane takes.
+    static func dragItem(for chat: ControlRoomChat, continues: Bool = false) -> NSItemProvider {
+        dragPayload(for: chat, continues: continues).map { NSItemProvider(object: $0 as NSString) } ?? NSItemProvider()
     }
 
     /// The list's pick is the feed's filter: Everyone for none.
@@ -192,10 +196,16 @@ struct ControlRoomSidebar: View {
         return { grid.continueEnded(chat) }
     }
 
-    private func everyone(picked: ControlRoomPick) -> some View {
+    /// `onCard`: the open list's, for the collapsed list's row under the pointer.
+    func everyone(picked: ControlRoomPick, onCard: Bool = false) -> some View {
+        let isRail = state.isRail && !onCard
         let waiting = controller.live.filter { $0.status == .waiting }.count
-        return ControlRoomEveryoneRow(line: state.isRail ? nil : controller.everyoneLine, waiting: waiting, isRail: state.isRail)
-            .modifier(ControlRoomPickedRow(pick: .everyone, picked: picked, combinesChildren: false, onPick: { pick(.everyone) }, onOpen: nil))
+        return ControlRoomEveryoneRow(line: isRail ? nil : controller.everyoneLine, waiting: waiting, isRail: isRail)
+            .modifier(ControlRoomPickedRow(
+                pick: .everyone, picked: picked, highlight: onCard ? .card : .rounded, combinesChildren: false, onPick: { pick(.everyone) }, onOpen: nil,
+                clickInsets: onCard ? ControlRoomRowCard.insets(leading: ControlRoomListMetrics.highlightReach) : ControlRoomPickedRow.listInsets
+            ))
+            .background { railItem(.everyone, isRail: isRail) }
     }
 
     /// What a chat's row says now.
@@ -207,23 +217,38 @@ struct ControlRoomSidebar: View {
         )
     }
 
-    private func row(_ chat: ControlRoomChat, picked: ControlRoomPick) -> some View {
+    /// What tells of the pointer over an item of the rail.
+    @ViewBuilder
+    private func railItem(_ pick: ControlRoomPick, isRail: Bool) -> some View {
+        if isRail, let railRow {
+            ControlRoomRailItem(pick: pick, model: railRow)
+        }
+    }
+
+    /// `onCard` as for `everyone`.
+    func row(_ chat: ControlRoomChat, picked: ControlRoomPick, onCard: Bool = false) -> some View {
+        let isRail = state.isRail && !onCard
         let text = Self.text(of: chat, in: controller)
         let open = opening(chat)
         let isLive = chat.status != nil
         let rowPick = ControlRoomPick.chat(chat.id)
-        let highlight = ControlRoomPickedRow.Highlight.chat(indent: state.isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
+        let highlight = ControlRoomPickedRow.Highlight.chat(indent: isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
         let slot = grid.flatMap { Self.slot(of: chat, in: $0.grid, tmuxChats: controller.tmuxChats) }
-        return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
+        return ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
             .modifier(ControlRoomPickedRow(
-                pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open,
+                pick: rowPick, picked: picked, highlight: onCard ? .card : highlight, combinesChildren: !isRail, onPick: { pick(rowPick) }, onOpen: open,
                 openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded,
                 // On every chat's row, so a row keeps its identity when its chat enters Workdeck's tmux.
                 drag: ControlRoomRowDrag(
-                    item: { Self.dragItem(for: chat) },
-                    row: ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: nil, slot: slot)
-                )
+                    item: {
+                        railRow?.dragBegan()
+                        return Self.dragItem(for: chat, continues: grid?.canContinueEnded(chat) ?? false)
+                    },
+                    row: ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: controller.now, onOpen: nil, slot: slot)
+                ),
+                clickInsets: onCard ? ControlRoomRowCard.insets() : ControlRoomPickedRow.listInsets
             ))
+            .background { railItem(rowPick, isRail: isRail) }
     }
 }
 
@@ -238,10 +263,12 @@ struct ControlRoomPickedRow: ViewModifier {
         /// A chat, `indent` in from the list's content: from its stripe, square on that side, to past the content on
         /// the trailing side, rounded there.
         case chat(indent: CGFloat)
+        /// None: the row lies on a card, which has that gray whatever is picked.
+        case card
 
         var indent: CGFloat {
             switch self {
-            case .rounded: 0
+            case .rounded, .card: 0
             case let .chat(indent): indent
             }
         }
@@ -260,10 +287,13 @@ struct ControlRoomPickedRow: ViewModifier {
     var openTitle = ControlRoomText.open
     /// `nil` for Everyone, which cannot be dragged.
     var drag: ControlRoomRowDrag?
+    /// How far a click on the row reaches past its content.
+    var clickInsets = listInsets
 
     /// How far a click on the row reaches past its content, over the list's insets: AppKit sends a click outside the
     /// row's cell to the list, so reaching further does no harm.
     static let clickReach: CGFloat = 24
+    static let listInsets = EdgeInsets(top: clickReach, leading: clickReach, bottom: clickReach, trailing: clickReach)
 
     /// The one decision the highlight and VoiceOver's selected state share.
     var isPicked: Bool {
@@ -288,12 +318,12 @@ struct ControlRoomPickedRow: ViewModifier {
             }
             .padding(.leading, highlight.indent)
             // The click area covers the row's insets; the layout stays the content's own.
-            .padding(Self.clickReach)
+            .padding(clickInsets)
             .contentShape(Rectangle())
             // Inside the click's gesture: outside it the drag waited half a second to see whether the press was a click,
             // and a quicker move dragged nothing (the user, 2026-12-23).
             .modifier(ControlRoomRowDragging(drag: drag, inset: EdgeInsets(
-                top: Self.clickReach, leading: Self.clickReach + highlight.indent, bottom: Self.clickReach, trailing: Self.clickReach
+                top: clickInsets.top, leading: clickInsets.leading + highlight.indent, bottom: clickInsets.bottom, trailing: clickInsets.trailing
             )))
             // One gesture, so a click picks at once instead of waiting to see whether a second click follows. Not
             // simultaneous with the row's own controls: a click on the hover Open button is the button's alone.
@@ -303,7 +333,7 @@ struct ControlRoomPickedRow: ViewModifier {
                     Button(openTitle, action: onOpen)
                 }
             }
-            .padding(-Self.clickReach)
+            .padding(EdgeInsets(top: -clickInsets.top, leading: -clickInsets.leading, bottom: -clickInsets.bottom, trailing: -clickInsets.trailing))
             .accessibilityAddTraits(traits)
             .accessibilityAction { onPick() }
             .accessibilityActions {
@@ -358,26 +388,48 @@ struct ControlRoomDraggedRow: View {
     /// The row's in the list.
     let width: CGFloat
 
+    static let trailingPadding = ControlRoomRowCard.trailingPadding
+
+    var body: some View {
+        row
+            .modifier(ControlRoomRowCard(width: width + Self.trailingPadding))
+            // The system draws the card once, without what Core Animation moves.
+            .environment(\.controlRoomFrame, .now)
+    }
+}
+
+/// The card of a row that lies over the panes.
+struct ControlRoomRowCard: ViewModifier {
+    /// The card's own.
+    let width: CGFloat
+    var leading: CGFloat = 0
+    /// 0 at a chat's stripe.
+    var leadingRadius: CGFloat = 0
+
     /// Between the row's end and the card's.
     static let trailingPadding: CGFloat = 8
+
+    /// What the card adds around its row.
+    static func insets(leading: CGFloat = 0) -> EdgeInsets {
+        EdgeInsets(top: 0, leading: leading, bottom: 0, trailing: trailingPadding)
+    }
 
     /// The picked row's shape: square at the stripe, rounded at the end.
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
+            topLeadingRadius: leadingRadius, bottomLeadingRadius: leadingRadius,
             bottomTrailingRadius: ControlRoomListMetrics.chatRadius, topTrailingRadius: ControlRoomListMetrics.chatRadius, style: .continuous
         )
     }
 
-    var body: some View {
-        row
+    func body(content: Content) -> some View {
+        content
+            .padding(Self.insets(leading: leading))
             .frame(width: width)
-            .padding(.trailing, Self.trailingPadding)
             // The picked row's gray, so the card stands out from a dark pane too; under it nothing shows through.
             .background(.quaternary, in: shape)
             .background(Color(nsColor: .windowBackgroundColor), in: shape)
-            .overlay { shape.strokeBorder(Color(nsColor: .separatorColor)) }
-            // The system draws the card once, without what Core Animation moves.
-            .environment(\.controlRoomFrame, .now)
+            .overlay { shape.strokeBorder(Color(nsColor: .separatorColor)).allowsHitTesting(false) }
     }
 }
 
@@ -398,6 +450,8 @@ private struct ControlRoomPickedHighlight: View {
             )
             .fill(.quaternary)
             .padding(.trailing, -ControlRoomListMetrics.highlightReach)
+        case .card:
+            EmptyView()
         }
     }
 }

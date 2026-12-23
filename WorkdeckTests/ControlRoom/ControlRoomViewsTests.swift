@@ -3047,6 +3047,7 @@ enum ControlRoomHosting {
         if forALook {
             drawGlassContent(of: frameView, into: rep, appearance: shown.window.appearance)
             drawTerminalBackgrounds(of: frameView, into: rep)
+            drawRailRow(of: frameView, into: rep)
         }
         return rep
     }
@@ -3194,6 +3195,42 @@ enum ControlRoomHosting {
             }
             color.setFill()
             rect.fill(using: .destinationOver)
+        }
+    }
+
+    /// With the rail's row under the pointer: the panes' terminals and the rail, which macOS 27 leaves out of the window's
+    /// picture, then the row over them.
+    private static func drawRailRow(of frameView: NSView, into rep: NSBitmapImageRep) {
+        typealias Views = ControlRoomGridViewsTests
+        guard let row = Views.views(ControlRoomRailCardView.self, in: frameView).first, let context = NSGraphicsContext(bitmapImageRep: rep) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        // Off every screen a terminal draws no text: its buffer's, in its font.
+        for terminal in Views.views(ControlRoomTerminal.self, in: frameView) {
+            let line = NSMutableParagraphStyle()
+            line.minimumLineHeight = ControlRoomTerminal.lineHeight
+            line.lineBreakMode = .byClipping
+            var rect = frameView.convert(terminal.bounds, from: terminal)
+            if frameView.isFlipped {
+                rect.origin.y = frameView.bounds.height - rect.maxY
+            }
+            (Views.screen(of: terminal) as NSString).draw(in: rect, withAttributes: [
+                .font: ControlRoomTerminal.paneFont, .foregroundColor: Views.textColor(of: terminal), .paragraphStyle: line,
+            ])
+        }
+        let table = Views.views(NSTableView.self, in: frameView).first
+        // Its own look is for the glass behind it.
+        table?.appearance = frameView.window?.appearance
+        spin(0.1)
+        for view in (table.map { Views.views(NSTableRowView.self, in: $0) } ?? []) + [row] {
+            guard let drawn = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { continue }
+            view.cacheDisplay(in: view.bounds, to: drawn)
+            var rect = frameView.convert(view.bounds, from: view)
+            if frameView.isFlipped {
+                rect.origin.y = frameView.bounds.height - rect.maxY
+            }
+            drawn.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         }
     }
 

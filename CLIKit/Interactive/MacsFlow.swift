@@ -1,7 +1,7 @@
 import Foundation
 
-/// The name and password asked for in Add a Mac's box.
-nonisolated struct MacSignIn: Equatable, Sendable {
+/// The name and password asked for in Add a Mac's box. `target` may be an invitation, so the descriptions name nothing.
+nonisolated struct MacSignIn: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     var target: String
     /// The Mac's, for the box's title.
     var name: String
@@ -15,6 +15,9 @@ nonisolated struct MacSignIn: Equatable, Sendable {
         self.user = user
         isOnPassword = !user.isEmpty
     }
+
+    var description: String { "MacSignIn" }
+    var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
 }
 
 /// What is typed on `/macs`, gone when it closes. An invitation and a password are among it, so the descriptions name nothing.
@@ -101,7 +104,7 @@ extension InteractiveModel {
             guard !user.isEmpty else { signIn.isOnPassword = false; break }
             guard signIn.isOnPassword, !signIn.password.isEmpty else { signIn.isOnPassword = true; break }
             let mac = MacToAdd(target: signIn.target, name: signIn.name, user: user, password: signIn.password)
-            // From here on only the effect has it.
+            // From here on only the effect has it, which gives it back when the Mac does not take it.
             signIn.password = ""
             state.macs.signIn = signIn
             return [.addMac(mac)]
@@ -150,8 +153,17 @@ extension EffectRunner {
         if case .success = answer {
             state.macs = MacsEntry(hidesInvitation: state.macs.hidesInvitation)
             if state.screen == .addMac { InteractiveModel.pop(&state) }
+        } else if let password = mac.password {
+            state.macs.signIn?.password = password
         }
         await finishMacs(answer, state: &state)
+    }
+
+    /// The question before said what stays there, unless the Mac was connected and did not confirm.
+    func removeMac(_ id: String, state: inout InteractiveState) async {
+        let wasConnected = MacsScreen.rows(state).first { $0.id == id }?.isConnected == true
+        let answer = await appLink.macs(.macRemove, MacCall(id: id))
+        await finishMacs(answer.map { MacsAnswer(report: $0.report, note: wasConnected ? $0.note : nil) }, state: &state)
     }
 
     private func finishMacs(_ answer: Result<MacsAnswer, AppLinkError>, state: inout InteractiveState) async {

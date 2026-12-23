@@ -969,7 +969,7 @@ struct ControlRoomGridViewsTests {
     }
 
     /// Only a live chat in Workdeck's tmux drags, as its tmux session's name and nothing else (no title, no project);
-    /// any other row's drag item is empty.
+    /// any other row's drag item is empty, but an ended one's that can go on (`ControlRoomEndedBarTests`).
     @Test func onlyTmuxChatsDrag() async throws {
         func chat(tmux: String?, status: SessionStatus?) -> ControlRoomChat {
             ControlRoomChat(
@@ -2422,6 +2422,11 @@ struct ControlRoomGridViewsTests {
     /// What a terminal's screen and scrollback hold, for checks only.
     static func screen(of terminal: ControlRoomTerminal) -> String {
         String(data: terminal.getBufferAsData(), encoding: .utf8) ?? ""
+    }
+
+    /// The color a terminal draws its plain text in, for pictures.
+    static func textColor(of terminal: ControlRoomTerminal) -> NSColor {
+        terminal.nativeForegroundColor
     }
 
     /// The fixture's controller and a grid over test defaults, wired as the app wires them. `chats`: sessions of those

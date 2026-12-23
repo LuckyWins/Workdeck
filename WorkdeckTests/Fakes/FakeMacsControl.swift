@@ -16,18 +16,19 @@ final class FakeMacsControl: MacsControlling {
 
     private(set) var calls: [Call] = []
     var current = FakeMacsControl.sample
-    var inviteError: String?
+    var inviteResult: Result<String?, MacsRefusal> = .success(nil)
     var addResult: Result<String?, MacsRefusal> = .success("Added Studio.")
     var removeResult: Result<String?, MacsRefusal> = .success(nil)
     /// Adding goes on until its command is gone.
     var addsForever = false
+    var addingTakes = Duration.zero
     private(set) var wasCancelled = false
 
     func report() async -> MacsReport { current }
 
-    func invite() async -> String? {
+    func invite() async -> Result<String?, MacsRefusal> {
         calls.append(.invite)
-        return inviteError
+        return inviteResult
     }
 
     func cancelInvitation() { calls.append(.cancel) }
@@ -35,6 +36,8 @@ final class FakeMacsControl: MacsControlling {
 
     func add(_ target: String, user: String?, password: String?) async -> Result<String?, MacsRefusal> {
         calls.append(.add(target, user, password))
+        try? await Task.sleep(for: addingTakes)
+        if Task.isCancelled { wasCancelled = true }
         if addsForever {
             while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
             wasCancelled = true
