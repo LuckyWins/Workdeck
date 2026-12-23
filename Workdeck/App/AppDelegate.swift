@@ -496,6 +496,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Unit tests are hosted in this app; keep them away from the real privileged helper.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        DescriptorLimit.raise()
         restartSignal = RestartSignal.install { [unowned self] in
             lidSleep.announceRestart()
             // What a quit from the menu would also do, except restoring sleep.
