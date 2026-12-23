@@ -192,6 +192,11 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     private var screen = ControlRoomScreenFreeze()
     /// The rows and columns the client was last given.
     private var clientSize: TerminalDimensions?
+    /// Runs for `sizeInterval` after a size went out; what the pane is by its end goes out then.
+    private var sizePause: Task<Void, Never>?
+    private let clock: any Clock<Duration>
+    /// A dragged border changes a pane many times a second, and each size has tmux and the agent draw everything again.
+    private static let sizeInterval: Duration = .milliseconds(100)
     private var focusPending = false
     private var reportedFocus = false
     private var appliedDark: Bool?
@@ -205,7 +210,8 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// releases, whenever those come, so the chat's drag goes on with reporting on and its release reaches the chat.
     private var ignoredButtons: Set<Int> = []
 
-    init() {
+    init(clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
         let events = ClientEvents()
         self.events = events
         process = LocalProcess(delegate: events, dispatchQueue: .main)
@@ -259,6 +265,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// Sends the client `SIGTERM`, which detaches it; the session and its agent keep running. The process's own deinit
     /// does the same, then `SIGKILL`, when the view goes.
     func terminate() {
+        dropWaitingSize()
         process.terminate()
     }
 
@@ -431,6 +438,7 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     }
 
     func clientEnded() {
+        dropWaitingSize()
         onProcessEnd?()
     }
 
@@ -452,20 +460,40 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
                 ws_ypixel: 0)
     }
 
-    // MARK: TerminalViewDelegate
-
-    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
-        let dimensions = TerminalDimensions(cols: newCols, rows: newRows)
+    private func sendSize() {
+        let dimensions = terminalDimensions
         guard dimensions != clientSize else { return }
         var size = Self.windowSize(dimensions)
         // Only while the client runs; one that starts later asks for its size.
-        if process.updateWindowSize(&size) {
-            clientSize = dimensions
+        guard process.updateWindowSize(&size) else { return }
+        clientSize = dimensions
+        sizePause = Task { [weak self, clock] in
+            guard (try? await clock.sleep(for: Self.sizeInterval)) != nil, !Task.isCancelled, let self else { return }
+            self.sizePause = nil
+            self.sendSize()
         }
     }
 
+    private func dropWaitingSize() {
+        sizePause?.cancel()
+        sizePause = nil
+    }
+
+    // MARK: TerminalViewDelegate
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {
+        guard sizePause == nil else { return }
+        sendSize()
+    }
+
+    /// tmux asks the terminal for its size on each resize (`CSI 18 t`). SwiftTerm answers with the pane's, which may still
+    /// wait to go out; the client gets the one it was sent, or it would keep the other when the pane goes back.
     func send(source: TerminalView, data: ArraySlice<UInt8>) {
-        process.send(data: data)
+        if let clientSize, data.starts(with: Array("\u{1B}[8;".utf8)), data.last == UInt8(ascii: "t") {
+            process.send(data: Array("\u{1B}[8;\(clientSize.rows);\(clientSize.cols)t".utf8)[...])
+        } else {
+            process.send(data: data)
+        }
     }
 
     /// A copy made in the client (OSC 52, tmux's copy mode) reaches the pasteboard, as in Terminal. The client never
