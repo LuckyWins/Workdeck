@@ -15,6 +15,12 @@ nonisolated enum AppLinkRequest: String, Codable, Equatable, Sendable, CaseItera
     case accountRemove = "account-remove"
     case defaultAccount = "default-account"
     case accountPower = "account-power"
+    /// Who this Mac is, for one that wants to see it (other Macs spec §4, §5).
+    case macHello = "mac-hello"
+    /// Lets another Mac's key in.
+    case macPair = "mac-pair"
+    /// Another Mac's link. After its answer, an empty one, the connection carries the link's lines until either side ends it.
+    case macLink = "mac-link"
 }
 
 /// A setting `set` changes.
@@ -55,6 +61,28 @@ nonisolated enum LinkReviewKind: String, Codable, Equatable, Sendable, CaseItera
     case codexHooks = "codex-hooks"
 }
 
+/// What a request about other Macs carries (other Macs spec §4, §5). A password and an invitation are among them, so the
+/// descriptions name the fields that are set, never their values.
+nonisolated struct MacCall: Codable, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    var id: String?
+    var name: String?
+    /// A public key as `SSHPublicKey` writes it.
+    var key: String?
+    /// The one a pairing came by: 16 hex digits, not its text.
+    var invitation: String?
+    var target: String?
+    var user: String?
+    var password: String?
+
+    private var fields: [String] {
+        [("id", id), ("name", name), ("key", key), ("invitation", invitation), ("target", target), ("user", user), ("password", password)]
+            .filter { $0.1 != nil }.map(\.0)
+    }
+
+    var description: String { "MacCall(\(fields.joined(separator: ", ")))" }
+    var customMirror: Mirror { Mirror(self, unlabeledChildren: fields, displayStyle: .struct) }
+}
+
 /// One request with its fields, as sent: `{"request":"<name>", …fields}`, the fields left out when `nil`. Anything
 /// that does not decode into it, an unknown name or a value of another type, is not a request.
 nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
@@ -67,6 +95,7 @@ nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
     var name: String?
     var project: String?
     var account: String?
+    var mac: MacCall?
 
     init(
         request: AppLinkRequest,
@@ -77,7 +106,8 @@ nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
         digest: String? = nil,
         name: String? = nil,
         project: String? = nil,
-        account: String? = nil
+        account: String? = nil,
+        mac: MacCall? = nil
     ) {
         self.request = request
         self.setting = setting
@@ -88,6 +118,7 @@ nonisolated struct AppLinkCall: Codable, Equatable, Sendable {
         self.name = name
         self.project = project
         self.account = account
+        self.mac = mac
     }
 
     /// `account-power` as the app acts on it: the account's name in `name` and the new state as a bool in `value`.
@@ -126,6 +157,9 @@ nonisolated struct AppLinkResponse: Codable, Equatable, Sendable {
     var review: LinkReview?
     /// A line to show beside the answer, such as an alias note.
     var note: String?
+    var hello: MacHello?
+    /// Why another Mac is not let in.
+    var refusal: LinkRefusal?
 }
 
 nonisolated enum AppLink {
@@ -138,4 +172,7 @@ nonisolated enum AppLink {
 
     /// The app's answer to a request it does not know: from an app older than the command, its cue to say so.
     static let unknownRequest = "Unknown request."
+
+    /// Workdeck started with it opens no window and does not come forward: another Mac asked for it (other Macs spec §4).
+    static let backgroundArgument = "--background"
 }

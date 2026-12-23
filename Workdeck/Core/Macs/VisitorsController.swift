@@ -1,0 +1,342 @@
+import Foundation
+import Observation
+import OSLog
+
+/// An invitation that is open. Whoever has its text can connect, so the descriptions leave it out.
+nonisolated struct OpenInvitation: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    let text: String
+    let until: Date
+
+    var description: String { "OpenInvitation" }
+    var customMirror: Mirror { Mirror(self, children: [], displayStyle: .struct) }
+}
+
+/// The Macs that see this one (other Macs spec §4, §5, §10): who is let in, their links, and how one is added and removed.
+/// Who is let in is what `authorized_keys` says at that moment; nothing here remembers it.
+@Observable
+final class VisitorsController: VisitorsControlling {
+    nonisolated struct Visitor: Identifiable, Equatable, Sendable {
+        let id: MacID
+        var name: String
+        /// `nil` while it has no link.
+        var connectedSince: Date?
+        /// `nil` when it never had one.
+        var lastSeen: Date?
+    }
+
+    /// A Mac's link from its first moment, before the hello, so that Remove ends one that is only opening.
+    private final class Link {
+        let id: MacID
+        let channel: any LineChannel
+        var session: LinkSession?
+        /// Both have said hello.
+        var since: Date?
+
+        init(id: MacID, channel: any LineChannel) {
+            (self.id, self.channel) = (id, channel)
+        }
+
+        func end() {
+            if let session { session.end() } else { channel.close() }
+        }
+    }
+
+    /// A key that was let in has this long for its first link.
+    nonisolated static let firstLinkLimit: TimeInterval = 60
+    nonisolated static let invitationLimit: TimeInterval = 600
+    nonisolated static let hostKeysLimit: TimeInterval = 60
+
+    private(set) var visitors: [Visitor] = []
+    private(set) var invitation: OpenInvitation?
+    /// `nil` until it was looked for.
+    private(set) var isRemoteLoginOn: Bool?
+    /// A new Mac has its first link; told with its name.
+    @ObservationIgnored var onNewVisitor: ((String) -> Void)?
+
+    @ObservationIgnored private let store: MacsStore
+    @ObservationIgnored private let facts: any MacFacts
+    @ObservationIgnored private let keys: AuthorizedKeys
+    @ObservationIgnored private let hostKeys: any HostKeyReading
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let now: () -> Date
+    /// Begins an activity and returns what ends it.
+    @ObservationIgnored private let beginActivity: () -> () -> Void
+
+    @ObservationIgnored private var isRunning = false
+    @ObservationIgnored private var links: [MacID: Link] = [:] {
+        didSet {
+            if links.isEmpty {
+                endActivity?()
+                endActivity = nil
+            } else if endActivity == nil {
+                endActivity = beginActivity()
+            }
+        }
+    }
+    @ObservationIgnored private var endActivity: (() -> Void)?
+    /// Those that were let in and had no link yet, each with what takes its line out again.
+    @ObservationIgnored private var unproven: [MacID: Task<Void, Never>] = [:]
+    /// The open invitation's name in `authorized_keys`, and what ends it.
+    @ObservationIgnored private var invited: (id: String, end: Task<Void, Never>)?
+    @ObservationIgnored private var keptHostKeys: (keys: [SSHPublicKey], at: Date)?
+    @ObservationIgnored private var readingHostKeys: Task<[SSHPublicKey]?, Never>?
+
+    init(
+        store: MacsStore, facts: any MacFacts, keys: AuthorizedKeys, hostKeys: any HostKeyReading,
+        clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() },
+        beginActivity: @escaping () -> () -> Void = VisitorsController.holdOffAppNap
+    ) {
+        self.store = store
+        self.facts = facts
+        self.keys = keys
+        self.hostKeys = hostKeys
+        self.clock = clock
+        self.now = now
+        self.beginActivity = beginActivity
+    }
+
+    /// The Mac may still sleep.
+    nonisolated static func holdOffAppNap() -> () -> Void {
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Another Mac is linked")
+        return { ProcessInfo.processInfo.endActivity(activity) }
+    }
+
+    /// An invitation a crash left behind goes, and the keys' lines follow the app if it has moved.
+    func start() {
+        isRunning = true
+        change("old invitations") { try keys.removeInvitations { _ in true } }
+        change("paths") { try keys.correctPaths() }
+        updateList()
+    }
+
+    func stop() {
+        isRunning = false
+        cancelInvitation()
+        unproven.values.forEach { $0.cancel() }
+        unproven = [:]
+        links.keys.forEach(endLink)
+    }
+
+    /// What changed outside of Workdeck: the lines, which are the list, and Remote Login.
+    func refresh() async {
+        if let listed = updateList() {
+            links.keys.filter { !listed.contains($0) }.forEach(endLink)
+        }
+        _ = await currentHostKeys()
+    }
+
+    func hello() async -> MacHello {
+        let hostKeys = await currentHostKeys() ?? []
+        return MacHello(
+            id: store.id, name: facts.computerName, user: facts.userName, model: facts.model, chip: facts.chip, version: facts.appVersion,
+            oldest: MacHello.versions.lowerBound, newest: MacHello.versions.upperBound, addresses: facts.addresses, hostKeys: hostKeys)
+    }
+
+    // MARK: Links
+
+    func mayLink(_ id: MacID) -> LinkRefusal? {
+        do {
+            return try keys.entries().contains { $0.id == id } ? nil : .notPaired
+        } catch {
+            // Not "not paired": the Mac there would take this one for gone and not come back by itself.
+            log("a link", error)
+            return .failed
+        }
+    }
+
+    func open(_ id: MacID, over channel: any LineChannel) {
+        // The line may have gone since the request was answered.
+        guard isRunning, mayLink(id) == nil else { return channel.close() }
+        endLink(id)
+        let link = Link(id: id, channel: channel)
+        links[id] = link
+        Task {
+            let hello = await hello()
+            // Removed, replaced or stopped meanwhile.
+            if links[id] === link { begin(link, with: hello) }
+        }
+    }
+
+    private func begin(_ link: Link, with hello: MacHello) {
+        let id = link.id
+        let session = LinkSession(channel: link.channel, hello: hello, speaksFirst: true, expects: id, clock: clock)
+        session.onReady = { [weak self, weak link] _ in
+            if let link { self?.linkIsReady(link) }
+        }
+        session.onAsk = { [weak self] in self?.answer($0, of: id) ?? .unknownRequest }
+        session.onAnswered = { [weak session] request, answer in
+            if request == .forget, answer == .done { session?.end() }
+        }
+        session.onEnd = { [weak self, weak link] end in
+            if let link { self?.linkEnded(link, end) }
+        }
+        link.session = session
+        session.start()
+    }
+
+    private func linkIsReady(_ link: Link) {
+        guard links[link.id] === link else { return }
+        WorkdeckLog.macs.notice("a Mac that sees this one connected")
+        link.since = now()
+        note(link.id, at: link.since)
+        let isNew = unproven.removeValue(forKey: link.id)
+        isNew?.cancel()
+        updateList()
+        if isNew != nil, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
+    }
+
+    private func endLink(_ id: MacID) {
+        links[id]?.end()
+        // One that had no session yet did not take itself out.
+        links[id] = nil
+    }
+
+    private func linkEnded(_ link: Link, _ end: LinkEnd) {
+        guard links[link.id] === link else { return }
+        WorkdeckLog.macs.notice("the link of a Mac that sees this one ended: \(String(describing: end), privacy: .public)")
+        links[link.id] = nil
+        if link.since != nil { note(link.id, at: now()) }
+        updateList()
+    }
+
+    private func answer(_ request: LinkRequest, of id: MacID) -> LinkAnswer {
+        switch request {
+        case .forget: takeOut(id) ? .done : .failed("Workdeck could not change authorized_keys.")
+        // A key is let in for someone signed in to this Mac, or invited, and never over a link.
+        case .pair, .unknown: .unknownRequest
+        }
+    }
+
+    // MARK: Adding and removing
+
+    func pair(_ request: MacPairRequest, invitation id: String?) async -> LinkRefusal? {
+        if let id {
+            guard let invited, let invitation, id == invited.id, now() < invitation.until else { return .invitationEnded }
+        }
+        let isAdded = change("a new Mac") { try keys.add(request.id, name: request.name, key: request.key) }
+        guard isAdded else { return .failed }
+        if id != nil { cancelInvitation() }
+        // One that is added again: its old key is gone, and so is the link that came with it.
+        endLink(request.id)
+        unproven[request.id]?.cancel()
+        unproven[request.id] = after(Self.firstLinkLimit) { $0.takeOutUnproven(request.id) }
+        updateList()
+        return nil
+    }
+
+    /// Nobody will use a key whose adding was broken off: it must not stay good.
+    private func takeOutUnproven(_ id: MacID) {
+        unproven[id] = nil
+        // Listed when it could not be done, so that it can be removed by hand.
+        if !remove(id) { updateList() }
+    }
+
+    /// `false` when its line could not be taken out; the Mac still sees this one then.
+    func remove(_ id: MacID) -> Bool {
+        guard takeOut(id) else { return false }
+        endLink(id)
+        return true
+    }
+
+    /// The line, before the link is ended: the other way round the Mac would be back at once.
+    private func takeOut(_ id: MacID) -> Bool {
+        guard change("a removed Mac", { try keys.remove(id) }) else { return false }
+        unproven.removeValue(forKey: id)?.cancel()
+        updateList()
+        return true
+    }
+
+    // MARK: Invitations
+
+    func invite() async -> Result<OpenInvitation, LinkRefusal> {
+        guard let hostKeys = await currentHostKeys() else { return .failure(.remoteLoginOff) }
+        guard isRunning, let hostKey = hostKeys.first(where: { $0.type == SSHPublicKey.ed25519 }) else { return .failure(.failed) }
+        cancelInvitation()
+        let id = String(format: "%016llx", UInt64.random(in: .min ... .max))
+        let key = SSHKeyPair(), until = now() + Self.invitationLimit
+        let isAdded = change("an invitation") { try keys.addInvitation(id, key: key.publicKey, until: until) }
+        guard isAdded else { return .failure(.failed) }
+        let text = MacInvitation(
+            mac: store.id, name: facts.computerName, user: facts.userName, addresses: facts.addresses.compactMap { SSHAddress($0) },
+            hostKey: hostKey, key: key, until: until).text
+        let open = OpenInvitation(text: text, until: until)
+        invitation = open
+        invited = (id, after(Self.invitationLimit) { $0.cancelInvitation() })
+        return .success(open)
+    }
+
+    func cancelInvitation() {
+        guard let invited else { return }
+        invited.end.cancel()
+        self.invited = nil
+        invitation = nil
+        // When it cannot be taken out, `sshd` refuses it once its time is over.
+        change("an ended invitation") { try keys.removeInvitations { _ in true } }
+    }
+
+    // MARK: Parts
+
+    /// The lines are the list. Returns whose they are; `nil` when the file cannot be read, and the list stays as it was.
+    @discardableResult
+    private func updateList() -> Set<MacID>? {
+        let entries: [AuthorizedKeys.Entry]
+        do {
+            entries = try keys.entries()
+        } catch {
+            log("the list", error)
+            return nil
+        }
+        let listed = Set(entries.map(\.id))
+        for id in store.visitorsSeen.keys where !listed.contains(id) { note(id, at: nil) }
+        visitors = entries.filter { unproven[$0.id] == nil }.map {
+            Visitor(id: $0.id, name: $0.name, connectedSince: links[$0.id]?.since, lastSeen: store.visitorsSeen[$0.id])
+        }
+        return listed
+    }
+
+    private func note(_ id: MacID, at date: Date?) {
+        do {
+            try store.noteVisitor(id, at: date)
+        } catch {
+            WorkdeckLog.macs.error("When a Mac was last here could not be written")
+        }
+    }
+
+    /// Kept for a minute, as macOS runs its key maker at each look. That nothing answered is not kept: Remote Login may be
+    /// turned on any moment.
+    private func currentHostKeys() async -> [SSHPublicKey]? {
+        if let keptHostKeys, abs(now().timeIntervalSince(keptHostKeys.at)) < Self.hostKeysLimit { return keptHostKeys.keys }
+        let reading = readingHostKeys ?? Task { [hostKeys] in await hostKeys.read() }
+        readingHostKeys = reading
+        let keys = await reading.value
+        readingHostKeys = nil
+        keptHostKeys = keys.map { ($0, now()) }
+        isRemoteLoginOn = keys != nil
+        return keys
+    }
+
+    private func after(_ limit: TimeInterval, _ work: @escaping (VisitorsController) -> Void) -> Task<Void, Never> {
+        Task { [weak self, clock] in
+            guard (try? await clock.sleep(for: .seconds(limit))) != nil, !Task.isCancelled, let self else { return }
+            work(self)
+        }
+    }
+
+    /// `false` when it was not done.
+    @discardableResult
+    private func change(_ what: String, _ work: () throws -> Void) -> Bool {
+        do {
+            try work()
+            return true
+        } catch {
+            log(what, error)
+            return false
+        }
+    }
+
+    private func log(_ what: String, _ error: any Error) {
+        // Another error's text could name a path.
+        let reason = (error as? AuthorizedKeysError).map { "\($0)" } ?? "failed"
+        WorkdeckLog.macs.error("authorized_keys, \(what, privacy: .public): \(reason, privacy: .public)")
+    }
+}

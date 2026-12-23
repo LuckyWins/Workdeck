@@ -393,6 +393,40 @@ struct AppLinkClientTests {
         #expect(process.executableURL?.path == "/usr/bin/open")
         #expect(process.arguments == ["-g", bundle.path(percentEncoded: false)])
         #expect(process.environment == ["HOME": "/Users/me", "USER": "me", "LOGNAME": "me", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])
+
+        // For another Mac it says so: no window, and nothing comes forward.
+        let quiet = CLIEnvironment.openProcess(bundle, arguments: [AppLink.backgroundArgument], home: "/Users/me", user: "me")
+        #expect(quiet.arguments == ["-g", bundle.path(percentEncoded: false), "--args", "--background"])
+        #expect(quiet.environment == process.environment)
+    }
+
+    /// The app's first line comes right behind its answer, in one piece with it.
+    @Test func aStreamLosesNothingAfterTheAnswer() async throws {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(json: "{}\nhello")
+        let stream = client(server.socketURL)
+        let descriptor = try await blocking { stream.openStream(AppLinkCall(.macLink)) }.get()
+        defer { close(descriptor) }
+        let text = await blocking {
+            var text = "", byte: UInt8 = 0
+            while byte != UInt8(ascii: "\n") {
+                var item = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+                guard poll(&item, 1, 5000) > 0, read(descriptor, &byte, 1) == 1 else { break }
+                text.unicodeScalars.append(UnicodeScalar(byte))
+            }
+            return text
+        }
+        #expect(text == "hello\n")
+        #expect(server.requests == [#"{"request":"mac-link"}"# + "\n"])
+    }
+
+    @Test func aRefusedStreamSaysWhy() async {
+        let server = TestServer()
+        defer { server.stop() }
+        server.start(json: #"{"refusal":"too-many"}"#)
+        let stream = client(server.socketURL)
+        #expect(await blocking { stream.openStream(AppLinkCall(.macLink)) } == .failure(.refused(.tooMany)))
     }
 
     @Test func theAppBundleIsTheFirstAppFolderOfTheExecutable() {

@@ -1,0 +1,500 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Workdeck
+
+/// `sshd`'s keys as the test has them.
+private nonisolated final class FakeHostKeys: HostKeyReading {
+    static let ed25519 = SSHKeyPair(seed: Data(64..<96))!.publicKey
+
+    private let state = Mutex<(keys: [SSHPublicKey]?, count: Int)>(([ed25519], 0))
+
+    var count: Int { state.withLock { $0.count } }
+
+    func set(_ keys: [SSHPublicKey]?) { state.withLock { $0.keys = keys } }
+
+    func read() async -> [SSHPublicKey]? {
+        state.withLock { state in
+            state.count += 1
+            return state.keys
+        }
+    }
+}
+
+/// What the Mac at the other end of a link was told.
+@MainActor
+private final class Told {
+    var hellos: [MacHello] = []
+    var ends: [LinkEnd] = []
+}
+
+/// The Macs that see this one (other Macs spec §4, §5), with `authorized_keys` in a temporary home folder and the links in
+/// memory.
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct VisitorsControllerTests {
+    private struct Facts: MacFacts {
+        var computerName = "Mac mini"
+        var userName = "sam"
+        var model = "Mac16,10"
+        var chip = "M5 Pro"
+        var hardwareID = "HARDWARE-ONE"
+        var appVersion = "1.5.0"
+        var addresses = ["mac-mini.local", "192.168.1.5"]
+    }
+
+    private let home: URL
+    private let clock = ManualClock()
+    private let hostKeys = FakeHostKeys()
+    private let store: MacsStore
+    private let keys: AuthorizedKeys
+    private let controller: VisitorsController
+    private let started: ContinuousClock.Instant
+    private let activities = Activities()
+    private let sessions = Sessions()
+    private let book = MacID("5a1c2e3f-0b4d-4e6f-8a7b-9c0d1e2f3a4b")!
+    private let studio = MacID("3d2c1b0a-52d4-4c1a-9f6e-2a8d7b1c4e50")!
+    private let key = SSHKeyPair(seed: Data(0..<32))!.publicKey
+
+    private final class Activities {
+        var begun = 0
+        var ended = 0
+    }
+
+    /// One that is let go ends, so they are kept as long as the test runs.
+    private final class Sessions {
+        var all: [LinkSession] = []
+    }
+
+    init() {
+        home = makeTemporaryDirectory()
+        store = MacsStore(folder: MacsFolder(supportDirectory: home), facts: Facts())
+        keys = AuthorizedKeys(home: home, command: URL(filePath: "/Applications/Workdeck.app/Contents/Helpers/workdeck"))
+        started = clock.now
+        controller = VisitorsController(
+            store: store, facts: Facts(), keys: keys, hostKeys: hostKeys, clock: clock,
+            now: { [clock, started] in Self.date(clock.now - started) },
+            beginActivity: { [activities] in
+                activities.begun += 1
+                return { activities.ended += 1 }
+            })
+        controller.start()
+    }
+
+    /// The controller's clock and its dates go together.
+    private static func date(_ passed: Duration) -> Date { Date(timeIntervalSince1970: 1_800_000_000 + passed / .seconds(1)) }
+
+    private var file: URL { home.appending(path: ".ssh/authorized_keys") }
+
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        var time = OwnTime(.seconds(10))
+        while !condition() {
+            guard time.isLeft() else { return false }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return true
+    }
+
+    @discardableResult
+    private func pair(_ id: MacID, _ name: String = "MacBook Pro", invitation: String? = nil) async -> LinkRefusal? {
+        await controller.pair(MacPairRequest(id: id, name: name, key: key), invitation: invitation)
+    }
+
+    /// The end of a link at the other Mac, which has not said hello yet.
+    private func session(_ id: MacID) -> (LinkSession, Told) {
+        let (there, here) = MemoryChannel.pair()
+        let told = Told()
+        let hello = MacHello(id: id, name: "MacBook Pro", user: "sam", model: "Mac16,7", chip: "M5 Pro", version: "1.5.0",
+                             oldest: 1, newest: 1, addresses: [], hostKeys: [])
+        let session = LinkSession(channel: there, hello: hello, speaksFirst: false, expects: store.id, clock: clock)
+        session.onReady = { told.hellos.append($0) }
+        session.onEnd = { told.ends.append($0) }
+        sessions.all.append(session)
+        controller.open(id, over: here)
+        return (session, told)
+    }
+
+    /// A link both sides are ready on.
+    private func link(_ id: MacID) async throws -> (LinkSession, Told) {
+        let (session, told) = session(id)
+        session.start()
+        try #require(await waitFor { !told.hellos.isEmpty && controller.visitors.contains { $0.id == id && $0.connectedSince != nil } })
+        return (session, told)
+    }
+
+    // MARK: Who may link
+
+    @Test func aMacWithoutALineIsRefused() async throws {
+        await pair(studio, "Studio")
+        #expect(controller.mayLink(book) == .notPaired)
+        let (session, told) = session(book)
+        session.start()
+        #expect(await waitFor { !told.ends.isEmpty })
+        // Not a word goes there, this Mac's name included.
+        #expect(told.ends == [.closed] && told.hellos.isEmpty)
+        #expect(controller.mayLink(studio) == nil)
+
+        // The line counts as it is now: one put back by hand lets in, one taken out does not.
+        let lines = try Data(contentsOf: file)
+        try Data().write(to: file)
+        #expect(controller.mayLink(studio) == .notPaired)
+        try lines.write(to: file)
+        #expect(controller.mayLink(studio) == nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        #expect(controller.mayLink(studio) == .failed)
+    }
+
+    @Test func itSaysWhoItIs() async throws {
+        await pair(book)
+        let (_, told) = try await link(book)
+        let hello = MacHello(id: store.id, name: "Mac mini", user: "sam", model: "Mac16,10", chip: "M5 Pro", version: "1.5.0",
+                             oldest: 1, newest: 1, addresses: ["mac-mini.local", "192.168.1.5"], hostKeys: [FakeHostKeys.ed25519])
+        #expect(told.hellos == [hello])
+        #expect(await controller.hello() == hello)
+        hostKeys.set(nil)
+        clock.advance(by: .seconds(60))
+        #expect(await controller.hello().hostKeys.isEmpty)
+    }
+
+    @Test func aLinkOfTheSameMacReplacesTheOld() async throws {
+        await pair(book)
+        let (_, old) = try await link(book)
+        clock.advance(by: .seconds(5))
+        let (_, new) = try await link(book)
+        #expect(await waitFor { !old.ends.isEmpty })
+        #expect(old.ends == [.closed])
+        #expect(controller.visitors == [.init(id: book, name: "MacBook Pro", connectedSince: Self.date(.seconds(5)), lastSeen: Self.date(.seconds(5)))])
+        #expect(new.ends.isEmpty)
+        #expect(activities.begun == activities.ended + 1)
+    }
+
+    @Test func aLinkForAnotherIDIsEnded() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (there, here) = MemoryChannel.pair()
+        controller.open(book, over: here)
+        var lines = there.lines.makeAsyncIterator()
+        #expect(await lines.next(isolation: #isolation) != nil)
+        var hello = FakeVisitors.hello
+        hello.id = studio
+        there.send(LinkMessage.hello(hello).line)
+        #expect(await lines.next(isolation: #isolation) == nil)
+        #expect(controller.visitors.isEmpty)
+    }
+
+    // MARK: Adding
+
+    @Test func aKeyThatNeverLinkedIsTakenOut() async throws {
+        var told: [String] = []
+        controller.onNewVisitor = { told.append($0) }
+        #expect(await pair(book) == nil)
+        #expect(controller.visitors.isEmpty)
+        #expect(try keys.entries().map(\.id) == [book])
+        try #require(await clock.holds([.seconds(60)]))
+        clock.advance(by: .seconds(59))
+        // It asks for a link and says nothing.
+        let (there, here) = MemoryChannel.pair()
+        controller.open(book, over: here)
+        var lines = there.lines.makeAsyncIterator()
+        #expect(await lines.next(isolation: #isolation) != nil)
+        #expect(try keys.entries().map(\.id) == [book])
+        clock.advance(by: .seconds(1))
+        #expect(await lines.next(isolation: #isolation) == nil)
+        #expect(try keys.entries().isEmpty)
+        #expect(controller.visitors.isEmpty && told.isEmpty)
+    }
+
+    @Test func aNewMacIsToldOnceAtItsFirstLink() async throws {
+        var told: [String] = []
+        controller.onNewVisitor = { told.append($0) }
+        await pair(book, "Mac\nBook")
+        #expect(told.isEmpty && controller.visitors.isEmpty)
+        let (session, _) = try await link(book)
+        #expect(told == ["MacBook"])
+        #expect(controller.visitors.map(\.name) == ["MacBook"])
+        session.end()
+        #expect(await waitFor { controller.visitors.first?.connectedSince == nil })
+        _ = try await link(book)
+        #expect(told == ["MacBook"])
+        // Proven: its minute does not run any more, only the link's own times do.
+        #expect(await clock.holds([.seconds(10), .seconds(10), .seconds(30), .seconds(30)]))
+    }
+
+    @Test func aMacAddedAgainStartsOver() async throws {
+        await pair(book)
+        let (_, old) = try await link(book)
+        let other = SSHKeyPair(seed: Data(32..<64))!.publicKey
+        #expect(await controller.pair(MacPairRequest(id: book, name: "MacBook Air", key: other), invitation: nil) == nil)
+        // The key that link came with is no longer let in.
+        #expect(await waitFor { !old.ends.isEmpty })
+        #expect(controller.visitors.isEmpty)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains(other.line))
+        #expect(try !String(contentsOf: file, encoding: .utf8).contains(key.line))
+        _ = try await link(book)
+        #expect(controller.visitors.map(\.name) == ["MacBook Air"])
+    }
+
+    @Test func aKeyOfAnotherTypeIsRefused() async throws {
+        let blob = Data([0, 0, 0, 7]) + Data("ssh-rsa".utf8) + Data([0, 0, 0, 1, 3])
+        let rsa = try #require(SSHPublicKey(line: "ssh-rsa \(blob.base64EncodedString())"))
+        #expect(await controller.pair(MacPairRequest(id: book, name: "MacBook Pro", key: rsa), invitation: nil) == .failed)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(controller.mayLink(book) == .notPaired)
+        #expect(await clock.holds([]))
+    }
+
+    // MARK: Removing
+
+    @Test func removeEndsTheLinkAtOnce() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (_, told) = try await link(book)
+        let (_, other) = try await link(studio)
+        #expect(controller.remove(book))
+        #expect(controller.visitors.map(\.id) == [studio])
+        #expect(try keys.entries().map(\.id) == [studio])
+        #expect(Array(store.visitorsSeen.keys) == [studio])
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(other.ends.isEmpty)
+
+        // One that is only opening is ended too, before a word is said.
+        await pair(book)
+        let (there, here) = MemoryChannel.pair()
+        controller.open(book, over: here)
+        #expect(controller.remove(book))
+        var lines = there.lines.makeAsyncIterator()
+        #expect(await lines.next(isolation: #isolation) == nil)
+        #expect(controller.mayLink(book) == .notPaired)
+    }
+
+    @Test func aLineThatStaysIsSaid() async throws {
+        await pair(book)
+        let (_, told) = try await link(book)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        #expect(!controller.remove(book))
+        // It still sees this Mac, and the list says so.
+        #expect(controller.visitors.map(\.id) == [book])
+        #expect(told.ends.isEmpty)
+    }
+
+    @Test func forgetTakesOutItsOwnLineOnly() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (session, told) = try await link(book)
+        let (_, other) = try await link(studio)
+        // No key comes in over a link.
+        #expect(await session.ask(.pair(MacPairRequest(id: studio, name: "Studio", key: key))) == .unknownRequest)
+        #expect(try keys.entries().map(\.id) == [book, studio])
+
+        #expect(await session.ask(.forget) == .done)
+        #expect(try keys.entries().map(\.id) == [studio])
+        // This side ends it, whatever the other Mac does.
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(told.ends == [.closed])
+        #expect(controller.visitors.map(\.id) == [studio])
+        #expect(Array(store.visitorsSeen.keys) == [studio])
+        #expect(other.ends.isEmpty)
+    }
+
+    @Test func aForgetThatFailsIsSaid() async throws {
+        await pair(book)
+        let (session, told) = try await link(book)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+        #expect(await session.ask(.forget) == .failed("Workdeck could not change authorized_keys."))
+        #expect(told.ends.isEmpty)
+    }
+
+    // MARK: Invitations
+
+    /// What the invitation's line runs `workdeck remote --invitation` with.
+    private func invitationID() throws -> String { try #require(keys.invitations().first) }
+
+    @Test func anInvitationWorksOnce() async throws {
+        let open = try await controller.invite().get()
+        #expect(controller.invitation == open)
+        #expect(open.until == Self.date(.seconds(600)))
+        let read = try MacInvitation.read(open.text).get()
+        #expect(read.mac == store.id && read.name == "Mac mini" && read.user == "sam" && read.until == open.until)
+        #expect(read.addresses.map(\.text) == ["mac-mini.local", "192.168.1.5"])
+        #expect(read.hostKey == FakeHostKeys.ed25519)
+        #expect(try String(contentsOf: file, encoding: .utf8).contains(read.key.publicKey.line))
+        for text in ["\(open)", String(reflecting: open), String(describing: controller.invitation)] { #expect(!text.contains(MacInvitation.prefix)) }
+
+        let id = try invitationID()
+        #expect(await pair(book, invitation: "0000000000000000") == .invitationEnded)
+        #expect(await pair(book, invitation: id) == nil)
+        #expect(controller.invitation == nil)
+        #expect(try keys.invitations().isEmpty)
+        #expect(try keys.entries().map(\.id) == [book])
+        #expect(await pair(studio, invitation: id) == .invitationEnded)
+        #expect(try keys.entries().map(\.id) == [book])
+        #expect(await clock.holds([.seconds(60)]))
+    }
+
+    @Test func anInvitationEndsAfterTenMinutes() async throws {
+        _ = await controller.invite()
+        let id = try invitationID()
+        try #require(await clock.holds([.seconds(600)]))
+        clock.advance(by: .seconds(599))
+        #expect(controller.invitation != nil)
+        clock.advance(by: .seconds(1))
+        // Its time counts, also when what takes it out has not run yet.
+        #expect(await pair(book, invitation: id) == .invitationEnded)
+        #expect(await waitFor { controller.invitation == nil })
+        #expect(try keys.invitations().isEmpty)
+        #expect(try keys.entries().isEmpty)
+    }
+
+    @Test func aNewInvitationReplacesTheLast() async throws {
+        let first = try await controller.invite().get()
+        let id = try invitationID()
+        clock.advance(by: .seconds(60))
+        let second = try await controller.invite().get()
+        #expect(first.text != second.text)
+        #expect(controller.invitation == second)
+        #expect(try keys.invitations().count == 1)
+        #expect(await clock.holds([.seconds(600)]))
+        #expect(await pair(book, invitation: id) == .invitationEnded)
+
+        let last = try invitationID()
+        controller.cancelInvitation()
+        #expect(controller.invitation == nil)
+        #expect(try keys.invitations().isEmpty)
+        #expect(await pair(book, invitation: last) == .invitationEnded)
+        #expect(await clock.holds([]))
+    }
+
+    @Test func withoutRemoteLoginThereIsNoInvitation() async throws {
+        #expect(controller.isRemoteLoginOn == nil)
+        hostKeys.set(nil)
+        #expect(await controller.invite() == .failure(.remoteLoginOff))
+        #expect(controller.isRemoteLoginOn == false)
+        // The invitation has room for an ed25519 key only.
+        let blob = Data([0, 0, 0, 7]) + Data("ssh-rsa".utf8) + Data([0, 0, 0, 1, 3])
+        hostKeys.set([try #require(SSHPublicKey(line: "ssh-rsa \(blob.base64EncodedString())"))])
+        #expect(await controller.invite() == .failure(.failed))
+        #expect(controller.isRemoteLoginOn == true)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
+    // MARK: Around it
+
+    @Test func anOldInvitationsLineIsGoneAtLaunch() throws {
+        let moved = AuthorizedKeys(home: home, command: URL(filePath: "/Users/sam/Downloads/Workdeck.app/Contents/Helpers/workdeck"))
+        try moved.add(book, name: "MacBook Pro", key: key)
+        try moved.addInvitation("0123456789abcdef", key: key, until: .now)
+        controller.start()
+        #expect(try keys.invitations().isEmpty)
+        #expect(controller.visitors == [.init(id: book, name: "MacBook Pro", connectedSince: nil, lastSeen: nil)])
+        #expect(try String(contentsOf: file, encoding: .utf8).contains("'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac"))
+    }
+
+    @Test func aLineDeletedByHandIsGoneFromTheList() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (_, told) = try await link(book)
+        let (_, other) = try await link(studio)
+        let lines = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        try Data((lines.filter { !$0.contains(book.text) }.joined(separator: "\n") + "\n").utf8).write(to: file)
+        await controller.refresh()
+        #expect(controller.visitors.map(\.id) == [studio])
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(other.ends.isEmpty)
+        #expect(Array(store.visitorsSeen.keys) == [studio])
+    }
+
+    @Test func whenAMacWasLastHereIsKept() async throws {
+        await pair(book)
+        let (session, _) = try await link(book)
+        clock.advance(by: .seconds(8))
+        session.end()
+        let gone = VisitorsController.Visitor(id: book, name: "MacBook Pro", connectedSince: nil, lastSeen: Self.date(.seconds(8)))
+        #expect(await waitFor { controller.visitors == [gone] })
+        let next = VisitorsController(
+            store: MacsStore(folder: MacsFolder(supportDirectory: home), facts: Facts()), facts: Facts(), keys: keys, hostKeys: hostKeys)
+        next.start()
+        #expect(next.visitors == [gone])
+        next.stop()
+    }
+
+    @Test func anOpenLinkHoldsAnActivity() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        #expect(activities.begun == 0)
+        let (first, _) = try await link(book)
+        let (second, _) = try await link(studio)
+        #expect(activities.begun == 1)
+        first.end()
+        #expect(await waitFor { controller.visitors.first?.connectedSince == nil })
+        #expect(activities.ended == 0)
+        second.end()
+        #expect(await waitFor { activities.ended == 1 })
+        _ = try await link(book)
+        #expect(activities.begun == 2 && activities.ended == 1)
+    }
+
+    @Test func stoppingEndsEverything() async throws {
+        await pair(book)
+        let (_, told) = try await link(book)
+        await pair(studio, "Studio")
+        _ = await controller.invite()
+        for _ in 0..<2 {
+            controller.stop()
+            #expect(controller.invitation == nil)
+            #expect(try keys.invitations().isEmpty)
+            #expect(activities.begun == 1 && activities.ended == 1)
+        }
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(await clock.holds([]))
+        // The keys stay: they are for after the restart.
+        #expect(try keys.entries().map(\.id) == [book, studio])
+        let (late, toldLate) = session(book)
+        late.start()
+        #expect(await waitFor { !toldLate.ends.isEmpty })
+        #expect(toldLate.hellos.isEmpty)
+        #expect(await controller.invite() == .failure(.failed))
+        #expect(activities.begun == 1)
+    }
+
+    // MARK: The host's keys
+
+    @Test func theHostsKeysAreKeptForAMinute() async {
+        await controller.refresh()
+        #expect(controller.isRemoteLoginOn == true)
+        clock.advance(by: .seconds(59))
+        await controller.refresh()
+        _ = await controller.hello()
+        #expect(hostKeys.count == 1)
+        clock.advance(by: .seconds(1))
+        hostKeys.set(nil)
+        await controller.refresh()
+        #expect(controller.isRemoteLoginOn == false)
+        // Turned on a moment later, it is seen at the next look.
+        hostKeys.set([FakeHostKeys.ed25519])
+        await controller.refresh()
+        #expect(controller.isRemoteLoginOn == true)
+        #expect(hostKeys.count == 3)
+    }
+
+    @Test func aScansLinesAreReadWithoutTheirHost() {
+        let key = FakeHostKeys.ed25519
+        let output = """
+        # 127.0.0.1:22 SSH-2.0-OpenSSH_10.3
+        127.0.0.1 \(key.line)
+        # 127.0.0.1:22 SSH-2.0-OpenSSH_10.3
+        127.0.0.1 ssh-rsa not-a-key
+        [127.0.0.1]:22 \(key.line) comment
+
+        """
+        #expect(LoopbackHostKeys.keys(in: output) == [key, key])
+        #expect(LoopbackHostKeys.keys(in: "") == nil)
+        #expect(LoopbackHostKeys.keys(in: "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.3\n") == nil)
+    }
+
+    @Test func theScanIsOfTheLoopbackOnly() async {
+        let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data("127.0.0.1 \(FakeHostKeys.ed25519.line)\n".utf8), timedOut: false))
+        #expect(await LoopbackHostKeys(runner: runner).read() == [FakeHostKeys.ed25519])
+        #expect(runner.lastCall?.0.path == "/usr/bin/ssh-keyscan")
+        #expect(runner.lastCall?.1 == ["-T", "3", "127.0.0.1"])
+    }
+}
