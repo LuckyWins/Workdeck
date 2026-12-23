@@ -149,6 +149,41 @@ struct MacsScreenTests {
         #expect(state.macs.signIn == nil && state.screen == .addMac)
     }
 
+    @Test func aSignInIsInNoDescription() {
+        var signIn = MacSignIn(target: "workdeck-invite-abc", name: "Studio", user: "sam")
+        signIn.password = "s3cret"
+        var dumped = "\(signIn) \(String(reflecting: signIn)) "
+        dump(signIn, to: &dumped)
+        #expect(!dumped.contains("s3cret") && !dumped.contains("workdeck-invite"))
+    }
+
+    @MainActor static func runner(_ link: FakeAppLinking, _ environment: CLIEnvironment) -> EffectRunner {
+        EffectRunner(environment: environment, terminal: SystemTerminal(calls: .none), launcher: HereLauncher(),
+                     linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
+    }
+
+    /// Studio's box after a password it did not take: every step is the view's own.
+    @MainActor static func refused() async throws -> InteractiveState {
+        let link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
+        let (runner, listed) = (runner(link, .test()), report(candidates: candidates))
+        var (state, renderer) = (state(.report(listed)), FrameRenderer())
+        state.data.userName = "sam"
+        InteractiveModel.push(.addMac, &state)
+        for (keys, error) in [([], AppLink.needsPassword), (Array("password").map(TerminalKey.character), MacAddError.wrongPassword.message("Studio"))] {
+            link.respond = { $0 == .macAdd ? .failure(.failed(error)) : .success(AppLinkResponse(macs: listed)) }
+            for effect in (keys + [.enter]).flatMap({ InteractiveModel.handle($0, &state, now: evening) }) {
+                _ = await runner.perform(effect, state: &state, renderer: &renderer)
+            }
+        }
+        return state
+    }
+
+    @MainActor @Test func aRefusedPasswordStaysInItsBox() async throws {
+        let lines = Self.text(try await Self.refused())
+        #expect(lines.contains(" │ Password   ••••••••▍                             │"))
+        #expect(lines.last == " Studio did not accept this name and password.")
+    }
+
     @MainActor @Test func theInvitationsKeys() {
         var state = Self.invited()
         #expect(press([.character("x")], &state) == [.cancelMacInvitation])
@@ -202,11 +237,10 @@ struct MacsScreenTests {
     }
 
     /// The pictures of the report: only where the variable names a file.
-    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["WORKDECK_MACS_SCREENS"] != nil)) func printTheScreens() throws {
+    @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["WORKDECK_MACS_SCREENS"] != nil)) func printTheScreens() async throws {
         var typing = Self.state(.report(Self.report()))
         press([.down, .down, .down, .enter] + typed("sam@studio.local"), &typing)
-        var failed = Self.signingIn()
-        failed.message = MacsScreen.message(MacAddError.noAnswer.message("Studio"), .error, width: 58)
+        let failed = try await Self.refused()
         var remove = Self.state(.report(Self.report()))
         press([.down, .down, .enter, .character("2")], &remove)
         let remoteOff = MacsReport(visitors: [], macs: [], isRemoteLoginOn: false, candidates: [])

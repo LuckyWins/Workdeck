@@ -39,8 +39,9 @@ nonisolated struct MacToAdd: Equatable, Sendable, CustomStringConvertible, Custo
 }
 
 extension AppLinkClient {
-    /// Signing in and the first link: each `ssh` in it ends by itself before.
-    nonisolated static let macAddTimeout: Duration = .seconds(60)
+    /// Workdeck there may have to start first, for which the app waits up to 60 s each time: at an invitation's four addresses
+    /// at most, then for the pairing, then for the first link.
+    nonisolated static let macAddTimeout: Duration = .seconds(6 * 60)
 }
 
 extension AppLinking {
@@ -54,7 +55,9 @@ extension AppLinking {
     }
 
     func addMac(_ mac: MacToAdd) async -> Result<MacsAnswer, AppLinkError> {
-        await macs(.macAdd, MacCall(target: mac.target, user: mac.user, password: mac.password))
+        let answer = await macs(.macAdd, MacCall(target: mac.target, user: mac.user, password: mac.password))
+        // Once the new key has worked there, the app adds the Mac though nobody waits.
+        return answer == .failure(AppLinkClient.timedOut) ? .failure(.failed(CLIMacs.mayBeAdded)) : answer
     }
 }
 
@@ -78,6 +81,8 @@ struct CLIMacs {
     nonisolated static let visitorsTitle = "See this one"
     nonisolated static let seenTitle = "Seen from here"
     nonisolated static let notAnAddress = "This is neither an invitation nor user@host."
+    nonisolated static let mayBeAdded = "Workdeck didn't answer in time. The Mac may still be added: look in the list before you try again."
+    nonisolated static let onlyTrusted = "Used once, not saved. First time on this Mac: sign in only on a network you trust."
     nonisolated static let usage = """
         Usage:
           workdeck macs                  Other Macs: those that see this one, those seen from here
@@ -101,7 +106,7 @@ struct CLIMacs {
         if case .failure(let error) = link.ensureApp(starting: { err(TmuxRunner.startingApp + "\n") }) { return failed(error.message) }
         return switch action {
         case .list: await result(of: .macs) { list($0.report) }
-        case .invite: await result(of: .macInvite) { invitation($0.report) }
+        case .invite: await result(of: .macInvite) { invitation($0) }
         case .add: await add()
         case .remove(let name): await remove(name)
         case .usage: failed("", code: 2)
@@ -150,10 +155,11 @@ struct CLIMacs {
         return CLIResult(out: lines.map { $0 + "\n" }.joined(), err: "", code: 0)
     }
 
-    private func invitation(_ report: MacsReport) -> CLIResult {
-        guard let invitation = report.invitation else { return failed("Workdeck's answer was unreadable.") }
+    private func invitation(_ answer: MacsAnswer) -> CLIResult {
+        guard let invitation = answer.report.invitation else { return failed("Workdeck's answer was unreadable.") }
         let hint = "Works once, for 10 minutes. Paste it in Add a Mac on the other Mac."
-        return CLIResult(out: invitation.text + "\n" + (environment.isTerminal ? styled([StyledSpan(hint, .dim)]) + "\n" : ""), err: "", code: 0)
+        return CLIResult(out: invitation.text + "\n" + (environment.isTerminal ? styled([StyledSpan(hint, .dim)]) + "\n" : ""),
+                         err: answer.note.map { $0 + "\n" } ?? "", code: 0)
     }
 
     // MARK: Adding
@@ -165,6 +171,9 @@ struct CLIMacs {
     }
 
     private func add() async -> CLIResult {
+        // Until the answer: a password typed before its question would show, or be the shell's.
+        questions.hide()
+        defer { questions.show() }
         guard let line = secret("Invitation or user@host:", isUnfinished: { MacLine($0) == .unusable(MacLine.incomplete) }) else {
             return failed("Nothing was added.")
         }
@@ -181,7 +190,9 @@ struct CLIMacs {
                 say("User name: ")
                 mac.user = questions.line()?.trimmingCharacters(in: .whitespaces)
             }
-            guard mac.user?.isEmpty == false, let password = secret("Password:") else { return failed("Nothing was added.") }
+            guard mac.user?.isEmpty == false else { return failed("Nothing was added.") }
+            say(styled([StyledSpan(Self.onlyTrusted, .dim)]) + "\n")
+            guard let password = secret("Password:") else { return failed("Nothing was added.") }
             mac.password = password
             answer = await link.addMac(mac)
             mac.password = nil

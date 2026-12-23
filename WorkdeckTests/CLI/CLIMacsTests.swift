@@ -12,12 +12,19 @@ struct CLIMacsTests {
         var lines: [String] = []
         /// Which were asked for unseen.
         var secrets: [String] = []
+        /// `true` while nothing typed shows, and whether that was so at each secret's start.
+        var isHidden = false
+        var wasHidden: [Bool] = []
         func line() -> String? { lines.isEmpty ? nil : lines.removeFirst() }
         func secret(isUnfinished: (String) -> Bool) -> String? {
-            let line = line()
-            secrets.append(line ?? "")
-            return line
+            wasHidden.append(isHidden)
+            var text = line()
+            while let typed = text, isUnfinished(typed), let more = line() { text = typed + more }
+            secrets.append(text ?? "")
+            return text
         }
+        func hide() { isHidden = true }
+        func show() { isHidden = false }
     }
 
     private final class Printed { var (out, err) = ("", "") }
@@ -113,12 +120,50 @@ struct CLIMacsTests {
         printed.out = ""
         typist.lines = ["studio.local", "sam", "s3cret"]
         #expect(await run(.add).out == "Added Studio.\n")
-        #expect(printed.out == "Invitation or user@host: (not shown)\nUser name: Password: (not shown)\n")
+        #expect(printed.out == "Invitation or user@host: (not shown)\nUser name: \(CLIMacs.onlyTrusted)\nPassword: (not shown)\n")
         #expect(link.calls.last?.mac == MacCall(target: "studio.local", user: "sam", password: "s3cret"))
         // A name typed with the address is not asked for again.
         typist.lines = ["sam@studio.local", "s3cret"]
         #expect(await run(.add).code == 0)
         #expect(typist.secrets.suffix(2) == ["sam@studio.local", "s3cret"])
+    }
+
+    /// A password typed while the first request still runs shows no more than one typed at its question.
+    @Test func nothingTypedShowsUntilTheAnswer() async {
+        link.respond = { [typist] request in
+            #expect(typist.isHidden == (request == .macAdd))
+            return .failure(.failed(AppLink.needsPassword))
+        }
+        typist.lines = ["sam@studio.local", "s3cret"]
+        #expect(await run(.add).code == 1)
+        #expect(typist.wasHidden == [true, true] && !typist.isHidden)
+        typist.lines = [""]
+        _ = await run(.add)
+        #expect(!typist.isHidden)
+    }
+
+    @Test func anInvitationTheTerminalWrappedIsJoined() async {
+        let whole = MacInvitation(mac: .mini, name: "Mac mini", user: "sam", addresses: [], hostKey: SSHKeyPair().publicKey, key: SSHKeyPair(), until: MacsScreenTests.evening).text
+        link.answer = .success(AppLinkResponse(note: "Added Mac mini.", macs: MacsScreenTests.report()))
+        typist.lines = [String(whole.prefix(52)), " " + whole.dropFirst(52).prefix(52), String(whole.dropFirst(104)), "left alone"]
+        #expect(await run(.add).out == "Added Mac mini.\n")
+        #expect(link.calls.map(\.mac?.target) == [whole])
+        #expect(typist.lines == ["left alone"])
+    }
+
+    /// The app may be past the point where the Mac is added all the same.
+    @Test func atItsLimitAnAddSaysItMayStillHappen() async {
+        #expect(AppLinkClient.macAddTimeout >= PairingSSH.limit * (MacInvitation.maxAddresses + 2))
+        link.answer = .failure(AppLinkClient.timedOut)
+        typist.lines = ["sam@studio.local"]
+        #expect(await run(.add) == CLIResult(out: "", err: CLIMacs.mayBeAdded + "\n", code: 1))
+    }
+
+    @Test func aNewInvitationNamesTheEarlier() async {
+        link.answer = .success(AppLinkResponse(note: "The earlier invitation no longer works.", macs: MacsScreenTests.report(invited: true)))
+        let result = await run(.invite, isTerminal: false)
+        #expect(result.out == MacsScreenTests.invitation + "\n")
+        #expect(result.err == "The earlier invitation no longer works.\n")
     }
 
     @Test func whatCannotBeAddedIsSaidWithoutTheApp() async {
@@ -220,14 +265,55 @@ struct CLIMacsTests {
         }
     }
 
+    /// Hidden from the first question to the answer, but for the user's name.
+    @Test func onlyTheNameIsSeenBetweenQuestions() async throws {
+        let (all, hidden) = (tcflag_t(ECHO | ICANON | ISIG), tcflag_t(ISIG))
+        let (keyboard, screen) = try terminal()
+        defer { [keyboard, screen].forEach { _ = close($0) } }
+        func type(_ text: String) { text.withCString { _ = write(keyboard, $0, strlen($0)) } }
+        // Asked by one at a time.
+        nonisolated(unsafe) let questions = TerminalQuestions(input: screen, arm: { _ in })
+        questions.hide()
+        #expect(Self.flags(screen) == hidden)
+        type("studio.local\n")
+        #expect(questions.secret { _ in false } == "studio.local")
+        #expect(Self.flags(screen) == hidden)
+        // Typed too early, it would show with the name.
+        type("s3cret")
+        let reading = Task.detached { questions.line() }
+        var time = OwnTime(.seconds(10))
+        while Self.flags(screen) != all, time.isLeft() { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(Self.flags(screen) == all)
+        type("sam\n")
+        #expect(await reading.value == "sam")
+        #expect(Self.flags(screen) == hidden)
+        questions.show()
+        #expect(Self.flags(screen) == all)
+    }
+
+    /// The shell would run it.
+    @Test func theRestOfASlowPasteIsDropped() throws {
+        let (keyboard, screen) = try terminal()
+        defer { [keyboard, screen].forEach { _ = close($0) } }
+        let questions = TerminalQuestions(input: screen, arm: { _ in })
+        questions.hide()
+        "one\n".withCString { _ = write(keyboard, $0, strlen($0)) }
+        #expect(questions.secret { _ in true } == "one")
+        "two\nthree\n".withCString { _ = write(keyboard, $0, strlen($0)) }
+        questions.show()
+        var waiting = pollfd(fd: screen, events: Int16(POLLIN), revents: 0)
+        #expect(poll(&waiting, 1, 100) == 0)
+    }
+
     /// What `/macs` or a terminal wrapped is one invitation.
     @Test func aPasteWithLineBreaksIsOne() async throws {
         let (keyboard, screen) = try terminal()
         defer { [keyboard, screen].forEach { _ = close($0) } }
-        "one\ntwo\nthree\nn\n".withCString { _ = write(keyboard, $0, strlen($0)) }
+        "one\ntwo\nthree\n".withCString { _ = write(keyboard, $0, strlen($0)) }
         let questions = TerminalQuestions(input: screen, arm: { _ in })
         #expect(questions.isTerminal)
         #expect(questions.secret { $0 != "onetwothree" } == "onetwothree")
+        "n\n".withCString { _ = write(keyboard, $0, strlen($0)) }
         #expect(questions.line() == "n")
     }
 
@@ -291,8 +377,7 @@ struct CLIMacsTests {
     @Test func theViewAsksForThePasswordThenShowsTheMac() async {
         var environment = environment
         environment.userName = "sam"
-        let runner = EffectRunner(environment: environment, terminal: SystemTerminal(calls: .none), launcher: HereLauncher(),
-                                  linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
+        let runner = MacsScreenTests.runner(link, environment)
         var state = MacsScreenTests.state(.report(MacsScreenTests.report(candidates: MacsScreenTests.candidates)))
         state.data.userName = "sam"
         InteractiveModel.push(.addMac, &state)
@@ -303,9 +388,19 @@ struct CLIMacsTests {
         #expect(state.message == nil)
         let mac = MacToAdd(target: "network/studio.local", name: "Studio", user: "sam", password: "s3cret")
         link.answer = .failure(.failed("Studio did not accept this name and password."))
+        state.macs.signIn?.password = ""
         await runner.perform(.addMac(mac), state: &state, renderer: &renderer)
         #expect(state.message?.plainText == "Studio did not accept this name and password.")
-        #expect(state.macs.signIn != nil && state.screen == .addMac)
+        // What was typed stays, the password too.
+        #expect(state.macs.signIn?.password == "s3cret" && state.screen == .addMac)
+        #expect(!"\(state)".contains("s3cret"))
+        var left = state
+        for _ in 0..<2 { _ = InteractiveModel.handle(.escape, &left, now: MacsScreenTests.evening) }
+        #expect(left.macs.signIn == nil && left.screen == .macs)
+        link.respond = { $0 == .macAdd ? .failure(AppLinkClient.timedOut) : .success(AppLinkResponse(macs: MacsScreenTests.report())) }
+        await runner.perform(.addMac(mac), state: &state, renderer: &renderer)
+        #expect(state.message?.plainText.replacing("\n", with: " ") == CLIMacs.mayBeAdded)
+        link.respond = nil
         link.answer = .success(AppLinkResponse(note: "Added Studio.", macs: MacsScreenTests.report()))
         await runner.perform(.addMac(mac), state: &state, renderer: &renderer)
         #expect(state.screen == .macs && state.macs == MacsEntry())
@@ -313,7 +408,23 @@ struct CLIMacsTests {
     }
 }
 
-private extension SystemTerminal.Calls {
+extension CLIMacsTests {
+    /// The question before said that the key stays; only one that was connected and did not confirm is news.
+    @Test func whatStaysThereIsSaidOnce() async {
+        let (runner, id) = (viewRunner(), MacsReport.Row.id(ofSeen: .mini))
+        for (isConnected, message) in [(false, nil), (true, "Mac mini is offline.")] as [(Bool, String?)] {
+            var renderer = FrameRenderer()
+            var state = MacsScreenTests.state(.report(MacsReport(visitors: [], macs: [MacsReport.Row(id: id, name: "Mac mini", state: "", isConnected: isConnected)], candidates: [])))
+            link.answer = .success(AppLinkResponse(note: "Mac mini is offline.", macs: MacsScreenTests.report()))
+            await runner.perform(.removeMac(id), state: &state, renderer: &renderer)
+            #expect(state.message?.plainText == message)
+        }
+    }
+
+    private func viewRunner() -> EffectRunner { MacsScreenTests.runner(link, environment) }
+}
+
+extension SystemTerminal.Calls {
     /// No terminal at all.
     static var none: Self {
         Self(getAttributes: { nil }, setAttributes: { _ in true }, flushInput: {}, write: { _ in }, windowSize: { (80, 24) }, read: { _ in nil }, rawModeChanged: { _ in })

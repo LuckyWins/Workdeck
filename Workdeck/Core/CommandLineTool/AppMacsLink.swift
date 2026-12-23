@@ -9,8 +9,8 @@ struct MacsRefusal: Error, Equatable {
 @MainActor
 protocol MacsControlling: AnyObject {
     func report() async -> MacsReport
-    /// `nil` once the report has it, else why there is none.
-    func invite() async -> String?
+    /// The report has it then. The success value says that an earlier one is over.
+    func invite() async -> Result<String?, MacsRefusal>
     func cancelInvitation()
     /// Looks for Macs to add, for `AppMacsLink.lookingLimit` from now.
     func look()
@@ -28,6 +28,7 @@ final class AppMacsLink: MacsControlling {
     static let lookingLimit: Duration = .seconds(10)
     /// The list is asked for every two seconds, and each look at Remote Login runs a program.
     static let refreshLimit: TimeInterval = 10
+    static let earlierEnded = "The earlier invitation no longer works."
 
     private let visitors: VisitorsController
     private let macs: MacsController
@@ -39,6 +40,8 @@ final class AppMacsLink: MacsControlling {
     private let now: () -> Date
     private var refreshedAt: Date?
     private var looking: Task<Void, Never>?
+    /// Macs being added: the finder runs all the while, as only it learns that macOS keeps Workdeck from the network.
+    private var adding = 0
 
     /// `added` are not offered again. `isCardLooking`: Control Room's card runs the finder, and ends it.
     init(visitors: VisitorsController, macs: MacsController, adder: any MacAdding, finder: MacFinder, added: @escaping () -> [AddedMac],
@@ -66,7 +69,7 @@ final class AppMacsLink: MacsControlling {
             macs: macs.macs.map { row(MacsReport.Row.id(ofSeen: $0.id), $0.name, $0.status) },
             invitation: visitors.invitation.map { MacsReport.Invitation(text: $0.text, until: $0.until) },
             isRemoteLoginOn: visitors.isRemoteLoginOn,
-            candidates: looking == nil ? [] : finder.candidates)
+            candidates: looking == nil && adding == 0 ? [] : finder.candidates)
     }
 
     private func row(_ id: String, _ name: String, _ status: MacStatus) -> MacsReport.Row {
@@ -79,11 +82,12 @@ final class AppMacsLink: MacsControlling {
         return MacsReport.Row(id: id, name: name, state: MacsText.state(state, now: now()), isConnected: isConnected, since: since)
     }
 
-    func invite() async -> String? {
-        switch await visitors.invite() {
-        case .success: nil
-        case .failure(.remoteLoginOff): "Other Macs connect through Remote Login. Turn it on first."
-        case .failure: "The invitation could not be made. Try again."
+    func invite() async -> Result<String?, MacsRefusal> {
+        let hadOne = visitors.invitation != nil
+        return switch await visitors.invite() {
+        case .success: .success(hadOne ? Self.earlierEnded : nil)
+        case .failure(.remoteLoginOff): .failure(MacsRefusal(text: "Other Macs connect through Remote Login. Turn it on first."))
+        case .failure: .failure(MacsRefusal(text: "The invitation could not be made. Try again."))
         }
     }
 
@@ -94,18 +98,27 @@ final class AppMacsLink: MacsControlling {
         looking?.cancel()
         looking = Task { [weak self, clock] in
             guard (try? await clock.sleep(for: Self.lookingLimit)) != nil, !Task.isCancelled else { return }
-            self?.stopLooking()
+            self?.looking = nil
+            self?.stopUnlessNeeded()
         }
     }
 
-    private func stopLooking() {
-        looking = nil
-        if !isCardLooking() { finder.stop() }
+    private func stopUnlessNeeded() {
+        if looking == nil, adding == 0, !isCardLooking() { finder.stop() }
     }
 
     func add(_ target: String, user: String?, password: String?) async -> Result<String?, MacsRefusal> {
+        let line = MacLine(target)
+        if case .unusable(let text) = line { return .failure(MacsRefusal(text: text)) }
+        adding += 1
+        finder.start(leavingOut: added())
+        defer {
+            adding -= 1
+            // The list stays for another try.
+            look()
+        }
         let name: String, login: Result<MacLogin, MacAddError>
-        switch MacLine(target) {
+        switch line {
         case .invitation(let invitation):
             name = invitation.name.allSatisfy(\.isWhitespace) ? MacName.none : invitation.name
             login = await adder.redeem(invitation)
