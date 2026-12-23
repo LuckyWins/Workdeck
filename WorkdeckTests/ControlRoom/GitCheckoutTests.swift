@@ -964,15 +964,18 @@ struct GitCheckoutTests {
         try letGo("one")
         _ = try await one.get()
         _ = try await pipe(of: "two")
+        // The second call may be given the same pipe again, with the same numbers: then git is at its other end. At one that
+        // stayed open there is nobody any more.
+        func isLeftOpen() -> Bool { openPipes().contains { $0.id == reading && $0.peer == 0 } }
         // A moment later than the call: the system closes it on a queue of its own.
         var time = OwnTime(.seconds(5))
-        while openPipes().contains(where: { $0.id == reading }), time.isLeft() { try await Task.sleep(for: .milliseconds(50)) }
-        #expect(!openPipes().contains { $0.id == reading })
+        while isLeftOpen(), time.isLeft() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!isLeftOpen())
         try letGo("two")
         _ = try await two.get()
     }
 
-    /// The ends of pipes this process has open, and what is at their other end.
+    /// The ends of pipes this process has open, and what is at their other end: 0 once that is closed.
     private func openPipes() -> [(id: UInt64, peer: UInt64)] {
         (0..<getdtablesize()).compactMap { descriptor in
             var pipe = pipe_fdinfo()
