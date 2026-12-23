@@ -3,7 +3,7 @@
 **Status:** Approved by the user 2026-12-23. §12's first plan, the link and adding, is built. **Narrowed on 2026-12-24 at the
 user's word:** another Mac's chats stand in the list and the notch and open in a terminal, where they are read and answered;
 the chat panel (feed, field, `@`) stays this Mac's own. That dropped their feed, words, messages and quick answers. The
-narrowed text waits for the user's approval. Part 5 of Control Room, its first project; runs on other Macs are a project of
+narrowed text was approved the same day. Part 5 of Control Room, its first project; runs on other Macs are a project of
 their own, later. Follows the past chats spec (`2026-12-22-control-room-past-chats-design.md`). Branch
 `feature/control-room`. Drawn on the private design canvas: artboards 0P (the window), 0Q (a Mac offline), 0R (the notch),
 0S (the terminal), 0B and 0B′ (Add a Mac, the other Mac's side), 0T (New chat with Macs, for later), 0H (Remove); where they
