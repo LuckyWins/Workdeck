@@ -133,6 +133,25 @@ nonisolated enum ControlRoomPaneMetrics {
         headerContent + 2 * headerVertical
     }
 
+    /// The least text a pane shows: Claude Code's question with four answers can still be read and answered at this size
+    /// (tried on 2.1.357; pane sizes spec §4).
+    static let smallestColumns = 40
+    static let smallestRows = 8
+    /// The smallest pane a border can be dragged to: that text, the space around it and the header. The panes' layout
+    /// asks for it off the main actor, where `ControlRoomTerminal`'s font cannot be read, so its size is here again; a
+    /// test holds the two together.
+    static let smallestPane: CGSize = {
+        let fontSize: CGFloat = 11.5
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let advance = ("W" as NSString).size(withAttributes: [.font: font]).width
+        // SwiftTerm's cell: a letter's advance to the nearest pixel, the line (1.5 times the font) up to a whole point.
+        let cell = CGSize(width: (advance * 2).rounded() / 2, height: (fontSize * 1.5).rounded(.up))
+        return CGSize(
+            width: CGFloat(smallestColumns) * cell.width + 2 * terminalHorizontal,
+            height: CGFloat(smallestRows) * cell.height + 2 * terminalVertical + headerHeight
+        )
+    }()
+
     /// The pane's body: the terminal's own background, so the space around it is part of the screen.
     static let body = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x12, 0x12, 0x14) : .white

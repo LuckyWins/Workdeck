@@ -23,7 +23,7 @@ import Foundation
     /// A missing or unreadable value (unknown layout, a slots array of the wrong length) gives the default grid.
     func load() -> ControlRoomGrid {
         guard let raw = defaults.string(forKey: Keys.layout),
-              let layout = ControlRoomGridLayout(rawValue: raw),
+              let layout = ControlRoomGridLayout.fixed.first(where: { $0.id == raw }),
               let stored = defaults.stringArray(forKey: Keys.slots),
               stored.count == ControlRoomGrid.slotLimit
         else { return ControlRoomGrid() }
@@ -73,7 +73,7 @@ import Foundation
     }
 
     func save(_ grid: ControlRoomGrid) {
-        defaults.set(grid.layout.rawValue, forKey: Keys.layout)
+        defaults.set(grid.layout.id, forKey: Keys.layout)
         // Automatic panes too: a chat that still runs is back in its place, under the number it had.
         defaults.set(grid.slots.map { $0 ?? "" }, forKey: Keys.slots)
         defaults.set(grid.pinned.sorted(), forKey: Keys.pinned)

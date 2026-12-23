@@ -222,14 +222,14 @@ struct ControlRoomLayoutSwitch: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            ForEach(ControlRoomGridLayout.allCases, id: \.self) { option in
+            ForEach(ControlRoomGridLayout.fixed, id: \.id) { option in
                 Text(verbatim: option.label)
                     .font(.system(size: 11.5))
                     .foregroundStyle(.primary)
                     .padding(.vertical, 3)
                     .padding(.horizontal, 10)
                     .background {
-                        if option == layout {
+                        if option.id == layout.id {
                             Capsule()
                                 .fill(Color(nsColor: Self.pill))
                                 .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.15), radius: 1, y: 0.5)
@@ -243,12 +243,16 @@ struct ControlRoomLayoutSwitch: View {
         .background(Capsule().fill(Color(nsColor: Self.track)))
         .fixedSize()
         .accessibilityRepresentation {
-            Picker("Layout", selection: Binding(get: { layout }, set: onPick)) {
-                ForEach(ControlRoomGridLayout.allCases, id: \.self) { option in
-                    Text(verbatim: option.label).tag(option)
+            Picker("Layout", selection: Binding(get: { layout.id }, set: pick)) {
+                ForEach(ControlRoomGridLayout.fixed, id: \.id) { option in
+                    Text(verbatim: option.label).tag(option.id)
                 }
             }
         }
+    }
+
+    private func pick(_ id: String) {
+        if let option = ControlRoomGridLayout.fixed.first(where: { $0.id == id }) { onPick(option) }
     }
 }
 
@@ -282,10 +286,10 @@ struct ControlRoomShortcutsLine: View {
     }
 }
 
-/// Places the panes as the layout draws them, `spacing` apart (spec §4): `2×2`, `1 + 2` (pane 1 tall on the left, 2 and
-/// 3 stacked on the right), `3×2`. A zoomed pane takes the whole grid over the others, which keep their places.
+/// Places the panes as the layout's shape draws them, `spacing` apart (control room pane sizes spec §1). A zoomed pane
+/// takes the whole grid over the others, which keep their places.
 struct ControlRoomPaneArrangement: Layout {
-    static let spacing: CGFloat = 8
+    static let spacing = ControlRoomGridShape.spacing
 
     let layout: ControlRoomGridLayout
     let zoomed: Int?
@@ -302,23 +306,9 @@ struct ControlRoomPaneArrangement: Layout {
         }
     }
 
-    /// Where `slot` sits in `bounds`, slots numbered in reading order.
+    /// Where `slot` sits in `bounds`; a slot the layout does not show has no size.
     static func frame(of slot: Int, layout: ControlRoomGridLayout, in bounds: CGRect) -> CGRect {
-        let columns = layout == .threeByTwo ? 3 : 2
-        let rows = layout == .twoByOne ? 1 : 2
-        let width = (bounds.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-        let height = (bounds.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
-        func cell(column: Int, row: Int, rowSpan: Int = 1) -> CGRect {
-            CGRect(
-                x: bounds.minX + CGFloat(column) * (width + spacing),
-                y: bounds.minY + CGFloat(row) * (height + spacing),
-                width: width,
-                height: height * CGFloat(rowSpan) + spacing * CGFloat(rowSpan - 1)
-            )
-        }
-        if layout == .oneAndTwo {
-            return slot == 0 ? cell(column: 0, row: 0, rowSpan: 2) : cell(column: 1, row: slot - 1)
-        }
-        return cell(column: slot % columns, row: slot / columns)
+        let frames = layout.shape.frames(in: bounds, smallest: ControlRoomPaneMetrics.smallestPane)
+        return frames.indices.contains(slot) ? frames[slot] : CGRect(origin: bounds.origin, size: .zero)
     }
 }
