@@ -17,14 +17,11 @@ enum CLIResume {
         if let account, let unknown = CLIResult.unknownAccount(account, in: instances) { return unknown }
         if let account, let off = CLIResult.accountOff(account, in: store) { return off }
         let tmux = here ? nil : tmuxRunner(environment, launcher: launcher, appLink: appLink, streams: streams)
-        let live = CLISessions.open(in: environment)
         // A chat with a live session in Workdeck's tmux is attached to, even while it is open elsewhere too: starting
-        // it again would write to it from one more place. Matched by the pane's process, not the name, which `/clear`
-        // leaves on another conversation. Asked before the chats are read, so a new chat that has no transcript yet is
-        // found too; tmux is listed only when a live session has the ID.
+        // it again would write to it from one more place. Asked before the chats are read, so a new chat that has no
+        // transcript yet is found too.
         // (A live session of an account that is off is still attached to: live sessions still show.)
-        if let tmux, live.contains(where: { $0.id == id && $0.pid != nil }), let listed = tmux.sessions(),
-           let name = WorkdeckTmux.sessionName(runningChat: id, live: live, parent: environment.parentPID, in: listed) {
+        if let tmux, let name = sessionName(running: id, tmux: tmux, environment: environment) {
             return finished(tmux.attach(name: name))
         }
         let links = ChatLinkStore(defaults: environment.appDefaults)
@@ -40,22 +37,51 @@ enum CLIResume {
         let targetName = account.map(CLIResult.accountName) ?? ContinueFlow.defaultTarget(for: chat, data: data)
         guard let target = instances.first(where: { $0.name == targetName }) else { return .noAccount(targetName, in: instances) }
         guard let owner = instances.first(where: { $0.name == chat.owner }) else { return .noAccount(chat.owner, in: instances) }
-        // Read again: the chats' scan above may have taken a while, and the chat may have been opened meanwhile.
+        // A title is display-only: shown on a terminal, never in piped output.
+        let shownName = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
+        let turn = await ChatStartTurn.take(chat.id, in: environment, waits: !force) {
+            if environment.isErrorTerminal { streams.err(ChatStartTurn.waiting + "\n") }
+        }
+        var lock: ChatStartLock?
+        switch turn {
+        case .ours(let taken): lock = taken
+        case .opened: break
+        case .stillStarting where force: break
+        case .stillStarting:
+            return refusal("\"\(shownName)\" is still being opened in Workdeck. Try again in a moment, or use --force to continue anyway.")
+        }
+        defer { lock?.release() }
+        // Read again: the chats' scan and the wait above may have taken a while, and the chat may have been opened meanwhile.
+        if !force, let tmux, let name = sessionName(running: chat.id, tmux: tmux, environment: environment) {
+            lock?.release()
+            return finished(tmux.attach(name: name))
+        }
         if !force, let session = CLISessions.open(in: environment).first(where: { $0.id == chat.id }) {
-            // A title is display-only: shown on a terminal, never in piped output.
-            let name = environment.isErrorTerminal ? CLIChats.displayTitle(chat) : chat.id
-            return refusal("\"\(name)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
+            return refusal("\"\(shownName)\" is open in \(CLIText.sanitized(session.hostName)) on this Mac. Writing to it from two places corrupts it. Use --force to continue anyway.")
         }
         if let tmux {
-            switch tmux.openChat(chat, target: target, owner: owner, linkStore: links) {
+            let opened = tmux.openChat(chat, target: target, owner: owner, linkStore: links)
+            // Control Room finds the chat's session in tmux from here on.
+            lock?.release()
+            switch opened {
             case .success(let name): return finished(tmux.attach(name: name))
             case .failure(let error): return refusal(error.message)
             }
         }
         switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: links) {
-        case .success(let arguments): return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams)
+        case .success(let arguments):
+            lock?.release(after: ChatStartTurn.hereLimit)
+            return launchedHere(arguments, environment: environment, launcher: launcher, streams: streams)
         case .failure(let error): return refusal(error.message)
         }
+    }
+
+    /// The session of Workdeck's tmux in which a live session of the chat `id` runs. Matched by the pane's process, not the
+    /// name, which `/clear` leaves on another conversation; tmux is listed only when a live session has the ID.
+    private static func sessionName(running id: String, tmux: TmuxRunner, environment: CLIEnvironment) -> String? {
+        let live = CLISessions.open(in: environment)
+        guard live.contains(where: { $0.id == id && $0.pid != nil }), let listed = tmux.sessions() else { return nil }
+        return WorkdeckTmux.sessionName(runningChat: id, live: live, parent: environment.parentPID, in: listed)
     }
 
     static func new(folder: String, account: String?, here: Bool = false, environment: CLIEnvironment,

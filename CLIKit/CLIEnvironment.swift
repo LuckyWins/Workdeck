@@ -42,6 +42,8 @@ struct CLIEnvironment {
     var tmuxCall: TmuxCall
     /// Whether a path is an executable file: where tmux and Homebrew are looked for. Tests answer in memory.
     var isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+    /// Between two looks for something that is about to happen (`ChatStartTurn`). Tests do not wait.
+    var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
     /// `appBundle`'s version (`CFBundleShortVersionString`), what `workdeck update` names; empty outside an app.
     var appVersion = ""
     /// `appBundle`'s build (`CFBundleVersion`), what `workdeck update` compares with the feed's; 0 outside an app.

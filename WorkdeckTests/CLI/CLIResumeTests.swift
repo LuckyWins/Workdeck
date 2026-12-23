@@ -295,6 +295,90 @@ struct CLIResumeTests {
         #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
 
+    // MARK: A chat Workdeck starts at this moment
+
+    private var locks: ChatStartLocks { ChatStartLocks(supportDirectory: environment.paths.supportDirectory) }
+
+    private func isStarted(_ id: String = "c1") -> Bool { locks.take(id).isBusy }
+
+    /// Control Room continues the chat, and its `claude` has not told of itself: a second one beside it would write the same
+    /// transcript. Once it has, the terminal goes to that one.
+    @Test func resumeWaitsForTheChatWorkdeckStarts() async throws {
+        var run = try InTmux(environment)
+        run.tmux.sessions = ["c1"]
+        run.tmux.panePIDs = ["c1": 21]
+        let lock = try #require(locks.take("c1").lock)
+        var waits = 0
+        run.environment.sleep = { _ in
+            waits += 1
+            if waits == 3 {
+                openElsewhere(resumed: true)
+                lock.release()
+            }
+        }
+        #expect(await run.resume("c1") == CLIResult(out: "", err: "", code: 0))
+        #expect(waits == 3)
+        #expect(run.launcher.launched == [run.attachArguments("c1")])
+        #expect(!run.tmux.calls.contains { $0.contains("new-session") })
+        #expect(!isStarted())
+    }
+
+    /// On a terminal, once.
+    @Test func resumeSaysThatItWaits() async throws {
+        var run = try InTmux(environment)
+        run.tmux.sessions = []
+        for isTerminal in [true, false] {
+            run.environment.isErrorTerminal = isTerminal
+            let lock = try #require(locks.take("c1").lock)
+            var waits = 0
+            run.environment.sleep = { _ in
+                waits += 1
+                if waits == 2 { lock.release() }
+            }
+            let before = run.timeline.events.count
+            #expect(await run.resume("c1").code == 0)
+            let said = run.timeline.events.dropFirst(before).filter { $0 == "err Workdeck is opening this chat…\n" }
+            #expect(said.count == (isTerminal ? 1 : 0))
+        }
+    }
+
+    /// It never started, or its hooks report nothing: `resume` gives up, unless it is told to go on anyway.
+    @Test func resumeDoesNotWaitForEver() async throws {
+        var run = try InTmux(environment)
+        run.tmux.sessions = []
+        let lock = try #require(locks.take("c1").lock)
+        defer { lock.release() }
+        var waited = Duration.zero
+        run.environment.sleep = { waited += $0 }
+        let refused = await run.resume("c1")
+        #expect(refused.code == 1)
+        #expect(refused.err == "\"c1\" is still being opened in Workdeck. Try again in a moment, or use --force to continue anyway.\n")
+        #expect(waited == ChatStartTurn.longestWait && run.launcher.launched.isEmpty)
+
+        waited = .zero
+        #expect(await run.resume("c1", force: true).code == 0)
+        #expect(waited == .zero && run.launcher.launched.count == 1)
+        #expect(isStarted(), "the other's lock is not taken away")
+    }
+
+    /// In tmux the chat's session shows Control Room that it may run, so the lock goes before the terminal is handed over, for
+    /// hours perhaps; `claude` in this terminal shows only once it has told of itself.
+    @Test func resumeHoldsTheChatWhileItStartsIt() async throws {
+        let run = try InTmux(environment)
+        run.tmux.sessions = []
+        var held: [Bool] = []
+        run.tmux.onCall = { [locks] arguments in
+            guard arguments.contains("new-session") else { return }
+            MainActor.assumeIsolated { held.append(locks.take("c1").isBusy) }
+        }
+        run.launcher.whileRunning = { held.append(isStarted()) }
+        #expect(await run.resume("c1").code == 0)
+        #expect(held == [true, false])
+        #expect(await run.resume("c1", here: true).code == 0)
+        #expect(held == [true, false, true])
+        #expect(!isStarted(), "`claude` ended")
+    }
+
     /// `resume` and `new` in Workdeck's tmux tell `claude` to use true color; with `--here` they do not.
     @Test func resumeAndNewInTmuxUseTrueColorAndHereDoesNot() async throws {
         let run = try InTmux(environment)

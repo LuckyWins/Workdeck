@@ -745,6 +745,61 @@ struct EffectRunnerTests {
         #expect(tmux.calls.isEmpty)
     }
 
+    /// The chat Control Room starts at this moment, as `CLIResumeTests` has it: the view waits, says so, and attaches to it.
+    @Test func continuingWaitsForTheChatWorkdeckStarts() async throws {
+        let locks = ChatStartLocks(supportDirectory: environment.paths.supportDirectory)
+        tmux.sessions = ["c1"]
+        tmux.panePIDs = ["c1": 21]
+        var state = await loadedState()
+        let chat = try #require(state.data.chats.first)
+        for here in [false, true] {
+            let lock = try #require(locks.take("c1").lock)
+            var said: [StyledLine] = []
+            var environment = environment
+            (environment.tmux, environment.tmuxCall) = (tmux.binary, tmux.call)
+            environment.sleep = { _ in
+                writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 21 }, to: environment.sessionsDirectory)
+                (environment.liveness as! FakeLiveness).startTimes[21] = fixedNow.addingTimeInterval(-3600)
+                lock.release()
+            }
+            let runner = EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
+                                      linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
+            runner.showWhileWaiting = { said.append($0) }
+            var renderer = drawnRenderer()
+            state.isLaunching = true
+            await runner.perform(.continueChat(chat, "main", here: here), state: &state, renderer: &renderer)
+            #expect(said == [StyledLine("Workdeck is opening this chat…", .dim)])
+            #expect(launcher.launched.last == attachArguments("c1") && !state.isLaunching)
+        }
+        #expect(launcher.launched.count == 2 && !tmux.calls.contains { $0.contains("new-session") })
+    }
+
+    @Test func aChatStillBeingStartedIsNotContinued() async throws {
+        let locks = ChatStartLocks(supportDirectory: environment.paths.supportDirectory)
+        tmux.sessions = []
+        var state = await loadedState()
+        let lock = try #require(locks.take("c1").lock)
+        var environment = environment
+        (environment.tmux, environment.tmuxCall, environment.sleep) = (tmux.binary, tmux.call, { _ in })
+        let runner = EffectRunner(environment: environment, terminal: terminal, launcher: launcher,
+                                  linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
+        var renderer = drawnRenderer()
+        let chat = try #require(state.data.chats.first)
+        // A second ⏎ typed meanwhile starts nothing.
+        #expect(await runner.perform(.continueChat(chat, "main", here: false), state: &state, renderer: &renderer).dropsTypeAhead)
+        #expect(state.message == StyledLine("This chat is still being opened in Workdeck. Try again in a moment.", .error))
+        #expect(launcher.launched.isEmpty)
+
+        // The view's own start holds the chat until its session is there, or until `claude` here has told of itself.
+        lock.release()
+        var held: [Bool] = []
+        launcher.whileRunning = { held.append(locks.take("c1").isBusy) }
+        for here in [false, true] {
+            await runner.perform(.continueChat(chat, "main", here: here), state: &state, renderer: &renderer)
+        }
+        #expect(held == [false, true] && locks.take("c1").lock != nil)
+    }
+
     @Test func continuingInTmuxStartsTheSessionThenAttaches() async throws {
         tmux.sessions = []
         var state = await loadedState()

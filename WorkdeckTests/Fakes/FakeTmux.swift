@@ -337,6 +337,7 @@ final class TimelineLauncher: ClaudeLaunching {
     let timeline: TmuxTimeline
     var launched: [[String]] = []
     var status: Int32? = 0
+    var whileRunning: () -> Void = {}
 
     init(timeline: TmuxTimeline) {
         self.timeline = timeline
@@ -345,6 +346,7 @@ final class TimelineLauncher: ClaudeLaunching {
     func run(_ arguments: [String]) -> Int32? {
         launched.append(arguments)
         timeline.record("launch")
+        whileRunning()
         return status
     }
 }

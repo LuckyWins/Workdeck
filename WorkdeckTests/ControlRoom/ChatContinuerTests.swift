@@ -22,6 +22,8 @@ final class ChatContinuerTests {
     private var room: ControlRoomController!
     private var grid: ControlRoomGridController!
     private var starts: ChatStartGuard!
+    /// Shared with `workdeck resume`.
+    private lazy var locks = ChatStartLocks(folder: project.appending(path: "Starts"))
     private var log: [String] = []
     /// Between two looks for the new process, which this never ends by itself.
     private var betweenChecks: () async -> Void
@@ -62,7 +64,7 @@ final class ChatContinuerTests {
         tmux.showsInControlRoom = { [unowned self] in grid.show(session: $0, isNew: $1) }
         room.isOpen = true
         await room.settle()
-        starts = ChatStartGuard(tmux: starter ?? tmux, controlRoom: room, chats: chats, sleep: { [weak self, forever] _ in
+        starts = ChatStartGuard(tmux: starter ?? tmux, controlRoom: room, chats: chats, locks: locks, sleep: { [weak self, forever] _ in
             // A chat that never reports is still looked for when its test is over.
             guard let pause = self?.betweenChecks else { return await forever.wait() }
             await pause()
@@ -204,6 +206,39 @@ final class ChatContinuerTests {
         (tmux.names[id], tmux.starting) = (nil, [])
         #expect(await refusal(of: continuer) == nil)
         #expect(tmux.runs.count == 2)
+        room.isOpen = false
+    }
+
+    /// `workdeck resume` is starting the chat, and its `claude` has not told of itself.
+    @Test func aChatTheCommandStartsIsNotStartedToo() async throws {
+        let continuer = await open()
+        let lock = try #require(locks.take(id).lock)
+        #expect(await refusal(of: continuer) == .beingOpened)
+        #expect(tmux.runs.isEmpty && isGivenBack())
+        lock.release()
+        #expect(await refusal(of: continuer) == nil)
+        room.isOpen = false
+    }
+
+    /// The command waits until the chat's new process has told of itself, through a move that takes the start over too, and
+    /// no longer than that.
+    @Test func theCommandIsKeptOffUntilTheChatReports() async throws {
+        let continuer = await open()
+        chats.summaries = []
+        #expect(await refusal(of: continuer) == .chatMissing)
+        #expect(locks.take(id).lock != nil, "nothing was started")
+
+        let next = await open()
+        let look = TestGate()
+        betweenChecks = { await look.wait() }
+        #expect(await refusal(of: next) == nil)
+        #expect(locks.take(id).isBusy && starts.begin(id, takesOver: true))
+        starts.cancel(id)
+        #expect(locks.take(id).isBusy, "the first start has not reported")
+        reports()
+        look.open()
+        #expect(await yields { !starts.isStarting(id) })
+        #expect(locks.take(id).lock != nil)
         room.isOpen = false
     }
 

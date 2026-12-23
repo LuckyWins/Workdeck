@@ -61,15 +61,33 @@ final class EffectRunner {
         /// The view waited for the app to change the accounts: the keys typed meanwhile were meant for the old screen.
         var waited = false
         var signsIn: String?
-        switch effect {
+        effects: switch effect {
         case .quit:
             return Outcome()
         case .continueChat(let chat, let account, let here):
             state.isLaunching = false
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
+            let lock: ChatStartLock?
+            switch await ChatStartTurn.take(chat.id, in: environment, onWait: { [showWhileWaiting] in
+                showWhileWaiting(StyledLine(ChatStartTurn.waiting, .dim))
+            }) {
+            case .ours(let taken): lock = taken
+            case .opened:
+                // Workdeck has it open by now: this terminal goes to it, or the message says where it is.
+                guard let runner = tmuxRunner(&state) else { break effects }
+                let running = runner.session(for: chat.id, live: CLISessions.open(in: environment), parentPID: environment.parentPID)
+                (keepsTerminal, ranClaude, refused, interrupted) = attachInTmux(running, runner: runner, state: &state, renderer: &renderer)
+                break effects
+            case .stillStarting:
+                state.message = StyledLine(ChatStartTurn.stillStarting, .error)
+                refused = true
+                break effects
+            }
+            defer { lock?.release() }
             if here {
                 switch ChatLaunch.prepare(chat: chat, target: target, owner: owner, linkStore: linkStore) {
                 case .success(let arguments):
+                    lock?.release(after: ChatStartTurn.hereLimit)
                     keepsTerminal = runHere(arguments, state: &state, renderer: &renderer)
                     ranClaude = true
                 case .failure(let error): state.message = StyledLine(error.message, .error)
@@ -77,9 +95,10 @@ final class EffectRunner {
                 break
             }
             guard let runner = tmuxRunner(&state) else { break }
-            (keepsTerminal, ranClaude, refused, interrupted) = attachInTmux(
-                runner.openChat(chat, target: target, owner: owner, linkStore: linkStore), runner: runner,
-                state: &state, renderer: &renderer)
+            let opened = runner.openChat(chat, target: target, owner: owner, linkStore: linkStore)
+            // Control Room finds the chat's session in tmux from here on.
+            lock?.release()
+            (keepsTerminal, ranClaude, refused, interrupted) = attachInTmux(opened, runner: runner, state: &state, renderer: &renderer)
         case .newChat(let folder, let account, let here):
             state.isLaunching = false
             guard let target = instance(account, &state) else { break }
