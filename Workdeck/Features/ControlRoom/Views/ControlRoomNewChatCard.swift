@@ -319,14 +319,23 @@ struct ControlRoomNewChatCard: View {
         ControlRoomNewChatLink(title: ControlRoomText.newChatChooseFolder, isEnabled: !model.isStarting) { _ in chooseFolder() }
     }
 
-    /// Other Macs come later (dialogs spec §1): there is nothing to pick here yet.
+    /// Chats start on this Mac only, so far; the other card adds a Mac, in place of this one.
     private var macs: some View {
         ControlRoomChoiceRow {
             let name = system.macName()
             ControlRoomChoiceCard(title: name, note: ControlRoomText.newChatThisMac(chats: model.liveChatCount), help: name, isPicked: true)
-            ControlRoomChoiceCard(title: ControlRoomText.newChatOtherMacs, note: ControlRoomText.newChatComingSoon, isPicked: false, isOffered: false)
+            ControlRoomChoiceCard(
+                title: ControlRoomText.newChatOtherMacs, note: ControlRoomText.addMacLink, drawnNote: Self.addMacLink, isPicked: nil,
+                isEnabled: !model.isStarting, onPick: dialogs.openAddMac
+            )
         }
     }
+
+    private static let addMacLink: AttributedString = {
+        var link = AttributedString(ControlRoomText.addMacLink)
+        link.foregroundColor = Color(nsColor: ControlRoomChoiceMetrics.link)
+        return link
+    }()
 
     private var agents: some View {
         ControlRoomChoiceRow(fillsHeight: true) {
@@ -634,6 +643,7 @@ struct ControlRoomCardFieldBox: ViewModifier {
     let hasKeyboard: Bool
     var vertical: CGFloat = 7
     var horizontal: CGFloat = 10
+    var fill = ControlRoomPickerMetrics.fieldBackground
     var onClick: () -> Void = {}
 
     func body(content: Content) -> some View {
@@ -642,7 +652,7 @@ struct ControlRoomCardFieldBox: ViewModifier {
             .padding(.vertical, vertical)
             .padding(.horizontal, horizontal)
             .background {
-                shape.fill(Color(nsColor: ControlRoomPickerMetrics.fieldBackground))
+                shape.fill(Color(nsColor: fill))
                     .onTapGesture(perform: onClick)
             }
             .overlay {

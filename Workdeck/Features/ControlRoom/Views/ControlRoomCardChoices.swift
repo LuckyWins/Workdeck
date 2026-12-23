@@ -179,7 +179,8 @@ struct ControlRoomChoiceCard: View {
     var spokenTitle: String?
     /// Shown under the resting pointer: the whole of a name that a narrow card can cut. None for a text of Workdeck's own.
     var help = ""
-    let isPicked: Bool
+    /// `nil` for a button, which picks nothing.
+    let isPicked: Bool?
     /// Whether it can be picked at all; dimmed when not.
     var isOffered = true
     /// Whether it takes a pick now.
@@ -213,7 +214,7 @@ struct ControlRoomChoiceCard: View {
             card
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spoken)
-                .accessibilityAddTraits(isPicked ? .isSelected : [])
+                .accessibilityAddTraits(isPicked == true ? .isSelected : [])
         }
     }
 
@@ -241,8 +242,8 @@ struct ControlRoomChoiceCard: View {
         .padding(.vertical, 8)
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(shape.fill(Color(nsColor: isPicked ? Metrics.picked : ControlRoomDialogCardMetrics.box)))
-        .overlay(shape.strokeBorder(Color(nsColor: isPicked ? Metrics.pickedBorder : Metrics.border), lineWidth: 1))
+        .background(shape.fill(Color(nsColor: isPicked == true ? Metrics.picked : ControlRoomDialogCardMetrics.box)))
+        .overlay(shape.strokeBorder(Color(nsColor: isPicked == true ? Metrics.pickedBorder : Metrics.border), lineWidth: 1))
         .modifier(ControlRoomChoiceFocus(isOn: hasKeyboard, radius: Metrics.radius))
         .contentShape(shape)
         .opacity(isOffered ? 1 : Metrics.dimmed)

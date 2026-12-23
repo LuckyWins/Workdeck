@@ -90,8 +90,8 @@ extension EnvironmentValues {
 ///
 /// Its keys come from the window's key monitor (`ControlRoomWindowKeys`): Esc is `onCancel`, ⌘↩ `onConfirm`, and so is
 /// Return outside a multi-line field. A card with fields gives one of them the keyboard itself as it appears (a
-/// `FocusState`); every field belongs in the content, and the buttons take clicks only (`focusable(false)`). A click on
-/// the dim is `onCancel` while `canDismiss`: `false` once text a slip would lose was typed. `label` names the card's
+/// `FocusState`); a field belongs in the content or, one that must stay in view, over the buttons, which take clicks only
+/// (`focusable(false)`). A click on the dim is `onCancel` while `canDismiss`: `false` once text a slip would lose was typed. `label` names the card's
 /// modal group for VoiceOver.
 ///
 /// `over` is a list the card has open, drawn over all of it at the row marked with `controlRoomCardAnchor`: one field and

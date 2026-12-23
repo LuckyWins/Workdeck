@@ -113,6 +113,8 @@ final class FakeSSH: SSHRunning {
 
         var (output, input): ([Int32], [Int32]) = ([0, 0], [0, 0])
         try #require(pipe(&output) == 0 && pipe(&input) == 0)
+        // A terminal pane's client would keep them open, and the link with them.
+        (output + input).forEach { _ = fcntl($0, F_SETFD, FD_CLOEXEC) }
         let process = Process(read: output[0], write: input[1]) { [weak self] in self?.runs.append("terminate") }
         process.ignoresTerminate = ignoresTerminate
         processes[id] = process
@@ -162,6 +164,8 @@ final class FakeSSH: SSHRunning {
         let address = try #require(SSHAddress("[\(host)]:\(after("-p") ?? values["Port"] ?? "22")")).text
         var (output, input): ([Int32], [Int32]) = ([0, 0], [0, 0])
         try #require(pipe(&output) == 0 && pipe(&input) == 0)
+        // A terminal pane's client would keep them open, and the link with them.
+        (output + input).forEach { _ = fcntl($0, F_SETFD, FD_CLOEXEC) }
         let process = Process(read: output[0], write: input[1]) { [weak self] in self?.runs.append("terminate") }
         let login = Login(arguments: arguments, environment: environment, process: process)
         logins.append(login)

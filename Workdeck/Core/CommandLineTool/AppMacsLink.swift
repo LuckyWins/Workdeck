@@ -42,6 +42,8 @@ final class AppMacsLink: MacsControlling {
     private var looking: Task<Void, Never>?
     /// Macs being added: the finder runs all the while, as only it learns that macOS keeps Workdeck from the network.
     private var adding = 0
+    /// The command looks for Macs or adds one: Control Room's card leaves the finder running as it closes.
+    var isLooking: Bool { looking != nil || adding > 0 }
 
     /// `added` are not offered again. `isCardLooking`: Control Room's card runs the finder, and ends it.
     init(visitors: VisitorsController, macs: MacsController, adder: any MacAdding, finder: MacFinder, added: @escaping () -> [AddedMac],
@@ -69,7 +71,7 @@ final class AppMacsLink: MacsControlling {
             macs: macs.macs.map { row(MacsReport.Row.id(ofSeen: $0.id), $0.name, $0.status) },
             invitation: visitors.invitation.map { MacsReport.Invitation(text: $0.text, until: $0.until) },
             isRemoteLoginOn: visitors.isRemoteLoginOn,
-            candidates: looking == nil && adding == 0 ? [] : finder.candidates)
+            candidates: isLooking ? finder.candidates : [])
     }
 
     private func row(_ id: String, _ name: String, _ status: MacStatus) -> MacsReport.Row {

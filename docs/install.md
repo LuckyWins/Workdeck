@@ -32,6 +32,7 @@ With automatic checks on (Workdeck asks once, on its second launch), it looks fo
 4. **Optional:** add a second account in Settings → Claude Code · Instances.
 5. **Optional:** turn on **Codex** in the popover to see its limits (it needs Codex signed in with ChatGPT), and connect its session hooks in Settings → Codex.
 6. **Quick notes** need nothing set up: tap the right Option key and save a note; the first save asks for access to Reminders. See [Quick Notes](quick-notes.md).
+7. **Optional:** link your other Macs, to see in Control Room which of them are there. Turn on Remote Login on the Mac to add (System Settings → General → Sharing), install Workdeck there too, then use **Add a Mac…** in Settings → Macs here. Ask your company before you link a work Mac. See [Other Macs](control-room.md#other-macs).
 
 Claude Code reports plan usage only for Pro and Max subscriptions. Details: [Claude Code](claude-code.md).
 
@@ -92,7 +93,8 @@ Open Settings from the gear in the popover and click **Try Demo** under General.
 
 ## Privacy
 
-- No account, no analytics, no telemetry. The only network calls are the opt-in usage endpoint, to Anthropic, and the daily update check, to GitHub.
+- No account, no analytics, no telemetry. The only network calls are the opt-in usage endpoint, to Anthropic, the daily update check, to GitHub, and, once you add a Mac, SSH connections to the Macs you added.
+- **Other Macs:** nothing connects to another Mac before you add one, and Workdeck looks around your network only while you add one. A link goes straight between the two Macs, over SSH only. Over it go each Mac's name, user name, model, chip, addresses and Workdeck version, and the seen Mac's SSH host keys; nothing of a chat. The password you sign in with goes to `ssh` and nowhere else: never into an argument, an environment variable, a file or the log. An invitation is good for one use and 10 minutes, and Copy marks it as a secret for clipboard managers. This Mac's key (without a passphrase, for your user only, left out of backups) and the names, users, addresses and host keys of the Macs you added are in `~/Library/Application Support/Workdeck/Macs`. On a Mac that others see, Workdeck changes only its own marked lines in `~/.ssh/authorized_keys`; while Settings or an invitation needs it, it asks that Mac's own SSH server for its keys, without leaving the Mac. Workdeck only reads `~/.ssh/config` and `~/.ssh/known_hosts`. The log and Copy Diagnostics have states, versions and counts, no Mac's name, user or address. [What a key gives](control-room.md#what-a-key-gives).
 - Prompts, answers, file contents and chat titles are never stored or logged; tool calls keep only the tool name, a short description or target with secret-looking values masked, and line counts.
 - Control Room reads what an agent said, what you asked and the input of a call a chat waits on (a question or a command) and your answers to its questions from its transcript (Claude Code) or session file (Codex) to draw its window, for display only, in memory while the window is open; the hooks still never store prompts. Event files of ended sessions are kept for 7 days. Its terminal panes show a chat's screen and scrollback in memory only, never stored or logged; a pane's tmux client carries only the session name, the layout, the session names of the pinned panes' chats and whether the chat panel is hidden and its width are saved, never titles, and a pane never answers a program's request to read your clipboard. While the window is open, Control Room also looks at the last lines on the screen of a Claude Code chat in Workdeck's tmux that works but has been silent for 30 seconds while its account has used 90 % or more of a plan limit, at most every 30 seconds and only for Claude Code's message that the usage limit is reached or the row "Wait here, then continue automatically…" of its limit menu; nothing of those lines is kept, stored or logged. Continuing a chat with another account from there links its transcript into that account and copies nothing. A new chat's first message is the agent's own prompt, so it is in the `claude` or `codex` process's arguments, which programs on this Mac can read while it runs; Workdeck never stores or logs it.
 - Before Control Room continues a past chat, Workdeck looks at your own `claude` processes that it does not know: the folder each works in, and whether its arguments name the chat. Nothing of it is kept or logged.
@@ -112,11 +114,25 @@ Open Settings from the gear in the popover and click **Try Demo** under General.
 - **Claude Code:** Settings → About → **Copy Diagnostics** copies Workdeck's recent log and current state, without prompts, answers or tool details. It also says whether Workdeck's tmux server runs as its own background job (`yes`), so its chats outlive Workdeck, or not (`no`: they end if Workdeck quits or crashes while in front).
 - **Tell the developer:** Settings → About → **Send Feedback…** opens an email in your mail app with the diagnostics attached; nothing is sent until you press Send.
 
+### Other Macs
+
+What each state in the list means: [Other Macs](control-room.md#what-the-states-mean).
+
+- **The Mac is not under "On this network":** turn on Remote Login there (System Settings → General → Sharing). On networks that keep devices apart, as in many offices and hotels, type `user@host` or use an invitation; if that fails too, you need a [VPN or a jump host](control-room.md#macs-on-different-networks).
+- **"macOS keeps Workdeck from this network."**, or every Mac at home reads offline: allow Workdeck in System Settings → Privacy & Security → Local Network, on the Mac that looks.
+- **"… doesn't answer."** Wake it, and check that both Macs are on the same network or VPN. `ssh user@host` in Terminal shows whether the way there works at all.
+- **"Workdeck isn't on …"** Install it there, in `/Applications`.
+- **"… did not accept this name and password."** The user name is the short one of your account there (`whoami` in Terminal), and Remote Login must allow that user.
+- **"… does not take keys for this user."** Workdeck's key was put in place there and `sshd` did not take it. Its configuration may turn keys off, or look for them in another file than `~/.ssh/authorized_keys`.
+- **"This is not the Mac you added: its key is different."** Another Mac has that address now, or `~/.ssh/known_hosts` has an older key of it. If you know why it changed, as after macOS was erased, take the old one out with `ssh-keygen -R <host>` and add the Mac again.
+- **"This invitation has ended."** It was used, its 10 minutes are over, a newer one took its place, or Workdeck was quit there. Make a new one.
+- **"removed there" though nobody removed it:** Workdeck here was set up from a backup, which leaves the key out, or its line in `authorized_keys` there was deleted. Remove the Mac here and add it again.
+
 More in [Closed-Lid Mode](closed-lid-mode.md#troubleshooting) and [Claude Code](claude-code.md#troubleshooting).
 
 ## Uninstalling
 
-1. Turn off Closed-Lid Mode, disconnect Claude Code in Settings (restores your status line and removes the hooks), and quit Workdeck.
+1. Turn off Closed-Lid Mode, disconnect Claude Code in Settings (restores your status line and removes the hooks), remove the Macs under Settings → Macs, in both lists, and quit Workdeck. Turn Remote Login off if you had turned it on for them. If Workdeck is gone already, delete the lines with `workdeck-mac:` from `~/.ssh/authorized_keys`.
 2. In **System Settings → General → Login Items & Extensions**, turn off Workdeck.
 3. Delete `Workdeck.app`.
 4. Delete the `workdeck` command's link, which now points nowhere: `rm ~/.local/bin/workdeck`.

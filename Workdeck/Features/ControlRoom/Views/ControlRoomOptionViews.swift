@@ -604,10 +604,17 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
     var textColor = NSColor.controlTextColor
     /// ↑ (-1) and ↓ (1), which do nothing in one line of text.
     var onMove: ((Int) -> Void)?
+    /// For a password: drawn as dots, and gone from the field with it.
+    var isSecure = false
 
-    final class Field: NSTextField {
-        var onFocusChange: ((Bool) -> Void)?
+    protocol Bare: NSTextField {
+        var onFocusChange: ((Bool) -> Void)? { get set }
         /// Asked to take the keyboard before it was in a window.
+        var focusesInWindow: (() -> Void)? { get set }
+    }
+
+    final class Field: NSTextField, Bare {
+        var onFocusChange: ((Bool) -> Void)?
         var focusesInWindow: (() -> Void)?
 
         override func becomeFirstResponder() -> Bool {
@@ -626,6 +633,42 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
             focusesInWindow = nil
             focus()
         }
+    }
+
+    /// AppKit's own, whose editor neither corrects nor copies. What is typed is for `onChange` alone: VoiceOver reads the label
+    /// only, not even how long it is, and no undo and no saved window keeps it.
+    final class SecureField: NSSecureTextField, Bare {
+        var onFocusChange: ((Bool) -> Void)?
+        var focusesInWindow: (() -> Void)?
+
+        override func becomeFirstResponder() -> Bool {
+            guard super.becomeFirstResponder() else { return false }
+            (currentEditor() as? NSTextView)?.allowsUndo = false
+            onFocusChange?(true)
+            return true
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard window != nil, let focus = focusesInWindow else { return }
+            focusesInWindow = nil
+            focus()
+        }
+
+        override func accessibilityValue() -> String? { nil }
+        override func accessibilityNumberOfCharacters() -> Int { 0 }
+        override func encodeRestorableState(with coder: NSCoder) {}
+
+        func empty() {
+            // The editor is the window's, and outlives the field.
+            (currentEditor() as? NSTextView)?.string = ""
+            abortEditing()
+            stringValue = ""
+        }
+    }
+
+    static func dismantleNSView(_ field: NSTextField, coordinator: Coordinator) {
+        (field as? SecureField)?.empty()
     }
 
     final class Coordinator: NSObject, NSTextFieldDelegate {
@@ -676,8 +719,8 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
         Coordinator(self)
     }
 
-    func makeNSView(context: Context) -> Field {
-        let field = Field()
+    func makeNSView(context: Context) -> NSTextField {
+        let field = isSecure ? SecureField() : Field()
         field.delegate = context.coordinator
         field.isBordered = false
         field.isBezeled = false
@@ -697,9 +740,10 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
         return field
     }
 
-    func updateNSView(_ field: Field, context: Context) {
+    func updateNSView(_ field: NSTextField, context: Context) {
         context.coordinator.line = self
-        field.onFocusChange = onFocusChange
+        let bare = field as? any Bare
+        bare?.onFocusChange = onFocusChange
         // While an input method composes, the editor holds more than was typed: giving the field its text again would end
         // the composition and leave its letters there. What it confirms comes as typed.
         if (field.currentEditor() as? NSTextView)?.hasMarkedText() != true, field.stringValue != text {
@@ -711,9 +755,9 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
             if hadKeyboard, field.currentEditor() == nil {
                 // AppKit takes the keyboard from a field that is turned off without telling its delegate. Not while SwiftUI
                 // updates the view: it changes what it shows.
-                DispatchQueue.main.async { [weak field] in
-                    guard let field, field.currentEditor() == nil else { return }
-                    field.onFocusChange?(false)
+                DispatchQueue.main.async { [weak bare] in
+                    guard let bare, bare.currentEditor() == nil else { return }
+                    bare.onFocusChange?(false)
                 }
             }
         }
@@ -733,13 +777,13 @@ struct ControlRoomPlainLineField: NSViewRepresentable {
             }
         }
         if field.window == nil {
-            field.focusesInWindow = focus
+            bare?.focusesInWindow = focus
         } else {
             focus()
         }
     }
 
-    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: Field, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView field: NSTextField, context: Context) -> CGSize? {
         let height = field.intrinsicContentSize.height
         return CGSize(width: proposal.width ?? field.intrinsicContentSize.width, height: height)
     }

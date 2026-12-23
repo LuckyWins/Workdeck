@@ -59,7 +59,8 @@ final class ControlRoomGridController {
         }
     }
     /// From when Return and Esc answer the close card (`keyGrace` after it shows): for a question in the place of a dialog
-    /// or a failure, and for a failure, which comes by itself; `nil` for any other question, which takes them at once.
+    /// or a failure, and for a failure, which comes by itself; `nil` for any other question, which takes them at once. The
+    /// same for a dialog that comes back (`answerDialogByKey`).
     @ObservationIgnored private var keysCountFrom: ContinuousClock.Instant?
     /// End Chat cannot be undone: a Return pressed twice on the card before, or meant for it, must not reach the question that
     /// takes its place; and a Return or an Esc meant for a pane must not answer a failure nobody has read.
@@ -130,6 +131,10 @@ final class ControlRoomGridController {
     @ObservationIgnored var welcomeSources: (() -> WelcomeSources?)?
     /// The window opened for someone first run's card has not greeted, and another card was in its way.
     @ObservationIgnored private var greetingIsDue = false
+    /// The other Macs, for the list's section and the cards that add and remove one; set by the app.
+    var macs: ControlRoomMacs?
+    /// The card the window opens for (`showMacCard`).
+    @ObservationIgnored private var dueCard: (() -> ControlRoomDialogs.Kind?)?
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -166,9 +171,15 @@ final class ControlRoomGridController {
         dialogs.changing = { [weak self] change in
             guard let self else { return change() }
             changingCard {
+                let wasAddingMac = dialogs.isAddingMac
                 change()
                 showWaitingQuestion()
+                if wasAddingMac, dialogs.open != nil { keysCountFrom = clock() + Self.keyGrace }
             }
+        }
+        dialogs.openAddMac = { [weak self] in
+            guard let self, let macs else { return }
+            dialogs.showInPlace(AddMacModel(sources: macs.adding))
         }
     }
 
@@ -218,6 +229,9 @@ final class ControlRoomGridController {
                 pastChats?.forget()
             }
         }
+        let card = isOpen ? dueCard?() : nil
+        dueCard = nil
+        if let card { dialogs.show(card) }
         if isOpen { greet() }
     }
 
@@ -693,6 +707,13 @@ final class ControlRoomGridController {
         answerCloseCard(answer)
     }
 
+    /// A dialog's keys. A New chat card that comes back from Add a Mac ignores them at first: a Return pressed twice there
+    /// would start a chat, an Esc lose what was typed.
+    func answerDialogByKey(_ answer: ControlRoomCardAnswer) {
+        if let keysCountFrom, clock() < keysCountFrom { return }
+        dialogs.answer(answer)
+    }
+
     /// A dialog closed: a question that waited for it is asked now, only while its pane still shows the chat it is about
     /// and that chat has not ended.
     private func showWaitingQuestion() {
@@ -1006,7 +1027,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .welcome, nil: false
+        case .welcome, .addMac, .removeMac, nil: false
         }
     }
 
@@ -1269,6 +1290,36 @@ final class ControlRoomGridController {
         case nil, .failure(.chatMissing): return content(slot: slot, account: nil, isStarting: isAwaited)
         case let .failure(error): return ControlRoomEndedBar.Content(note: error.message, isStarting: false, isEnabled: false)
         }
+    }
+
+    // MARK: Other Macs (other Macs spec §5)
+
+    /// Opens the Add a Mac card, from the list, the New chat card or Settings; `false` while any card shows.
+    @discardableResult
+    func openAddMac() -> Bool {
+        guard let macs else { return false }
+        return showMacCard { .addMac(AddMacModel(sources: macs.adding)) }
+    }
+
+    /// Opens the card a Mac's Remove… asks with, from the list or Settings; `false` while any card shows, and for a Mac that is
+    /// not in the list.
+    @discardableResult
+    func openRemoveMac(_ id: MacID) -> Bool {
+        guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
+        return showMacCard { RemoveMacModel(id, macs: macs.controller).map { .removeMac($0) } }
+    }
+
+    /// Also from outside the window: it comes forward, or opens first and shows the card then. `card` is made only for one that
+    /// can show: Add a Mac looks around the network from the start.
+    private func showMacCard(_ card: @escaping () -> ControlRoomDialogs.Kind?) -> Bool {
+        guard controlRoom.isOpen else {
+            dueCard = card
+            bringForward()
+            return true
+        }
+        bringForward()
+        guard !showsCard, let card = card() else { return false }
+        return dialogs.show(card)
     }
 
     // MARK: Continuing a chat on another account (dialogs spec §5)

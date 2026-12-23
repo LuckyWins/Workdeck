@@ -1013,3 +1013,62 @@ nonisolated struct ControlRoomShortcut: Equatable, Sendable {
         "\(keys) \(action)"
     }
 }
+
+/// Other Macs in the list, and the cards that add and remove one (other Macs spec §5, §6).
+nonisolated extension ControlRoomText {
+    /// The list's last section, and what a click on a Mac there offers.
+    static let macs = "Macs"
+    static let macTryNow = "Try Now"
+    static let macSettings = "Settings…"
+    static let macRemove = "Remove…"
+
+    static let addMac = "Add a Mac"
+    /// What opens the card where no other Mac is yet.
+    static let addMacLink = "Add a Mac…"
+    static let addMacNote = "See its chats here and work in them."
+    static let addMacNetwork = "On this network"
+    static let addMacConfig = "From your SSH config"
+    static let addMacLine = "Not in the list"
+    static let addMacPlaceholder = "Paste an invitation, or type user@host"
+    static let addMacInvitationHint = "An invitation is made on that Mac, in Workdeck's Settings → Macs."
+    static let addMacInvitationCut = "This invitation is not complete. Copy it again."
+    static let addMacUser = "User name on that Mac"
+    static let addMacPassword = "Password"
+    static let addMacPasswordNote = "Used once, not saved. First time on this Mac: sign in only on a network you trust."
+    static let addMacFootnote = "Workdeck adds a key of its own there. It can only run Workdeck."
+    static let addMacConfirm = "Add Mac"
+    /// The main button for VoiceOver while the Mac is added.
+    static let addMacAdding = "Adding the Mac"
+    static let addMacTryAgain = "Try Again"
+    static let addMacCopyCommand = "Copy Command"
+    static let addMacOpenSettings = "Open Settings"
+    /// Installs Workdeck; the README's line.
+    static let installCommand = "curl -fsSL https://luckywins.github.io/Workdeck/install.sh | bash"
+
+    /// The box over the card's buttons: its bold line, then the one under it or under its fields; `nil` while there is none.
+    static func addMacBox(_ way: AddMacModel.Way, name: String) -> (title: String, note: String)? {
+        switch way {
+        case .nothing: nil
+        case .looking: (name, MacsText.state(.connecting, now: .distantPast))
+        case let .password(mac): ("Sign in to \(mac)", addMacPasswordNote)
+        case let .key(mac, through):
+            ("Your SSH key opens \(mac)", (through.map { "Through \($0), as in your SSH config. " } ?? "") + "No password needed.")
+        case let .invitation(mac, minutes):
+            ("Invitation from \(mac)", "No password needed. Good for \(minutes) more \(minutes == 1 ? "minute" : "minutes"), once.")
+        }
+    }
+
+    static func removeMacTitle(_ mac: String) -> String { "Remove \(mac)?" }
+    static let removeMac = "Remove"
+    /// The main button for VoiceOver while the Mac there is asked.
+    static let removeMacRemoving = "Removing the Mac"
+
+    /// `keyStays`: the Mac there cannot be asked to take this one's key out, or did not say that it did.
+    static func removeMacMessage(keyStays: Bool) -> String {
+        "Its chats and limits leave this Mac\(keyStays ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
+    }
+
+    static func removeMacKeyStays(_ mac: String) -> String {
+        "\(mac) is offline, so this Mac's key stays there. Take it out there too, in Workdeck's Settings → Macs."
+    }
+}

@@ -203,7 +203,7 @@ struct ControlRoomWindow: View {
     /// the composer or the list, and none is a shortcut of the window's.
     private var shownCard: ControlRoomShownCard? {
         if grid.dialogs.open != nil {
-            return ControlRoomShownCard(isDialog: true, answer: grid.dialogs.answer)
+            return ControlRoomShownCard(isDialog: true, answer: grid.answerDialogByKey)
         }
         return grid.showsCloseCard ? ControlRoomShownCard(isDialog: false, answer: grid.answerCloseCardByKey) : nil
     }
@@ -279,6 +279,10 @@ private struct ControlRoomOpenDialog: View {
             ControlRoomNewChatCard(model: model, dialogs: dialogs)
         case let .limit(model):
             ControlRoomLimitCard(model: model, dialogs: dialogs)
+        case let .addMac(model):
+            ControlRoomAddMacCard(model: model, dialogs: dialogs)
+        case let .removeMac(model):
+            ControlRoomRemoveMacCard(model: model, dialogs: dialogs)
         }
     }
 }

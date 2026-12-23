@@ -407,6 +407,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store: macsStore, facts: SystemMacFacts(), macs: macs, ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil),
         home: FileManager.default.homeDirectoryForCurrentUser, isNetworkRefused: { [unowned self] in macFinder.isRefused })
 
+    /// What Control Room shows of them, and adds and removes them with (other Macs spec §5, §6).
+    private var controlRoomMacs: ControlRoomMacs {
+        let adding = AddMacSources(
+            finder: macFinder, adder: macAdder, added: { [macsStore] in macsStore.macs }, isCommandLooking: { [macsLink] in macsLink.isLooking },
+            userName: SystemMacFacts().userName)
+        return ControlRoomMacs(controller: macs, adding: adding, openMacsSettings: { [unowned self] in openMacsSettings() })
+    }
+
+    /// The same for the command (other Macs spec §5).
+    private lazy var macsLink = AppMacsLink(
+        visitors: visitors, macs: macs, adder: macAdder, finder: macFinder, added: { [macsStore] in macsStore.macs },
+        isCardLooking: { [unowned self] in controlRoomGrid.dialogs.isAddingMac })
+
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
     /// A separate instance of Workdeck bootstraps the server's job (`TmuxJobInstance`): one Workdeck bootstrapped itself
@@ -442,8 +455,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }()
 
     /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).
-    func openAddMac() { WindowOpener.shared.open(ControlRoomWindow.id) }
-    func openRemoveMac(_ id: MacID) { WindowOpener.shared.open(ControlRoomWindow.id) }
+    func openAddMac() { controlRoomGrid.openAddMac() }
+    func openRemoveMac(_ id: MacID) { controlRoomGrid.openRemoveMac(id) }
+
+    /// Settings, scrolled to its Macs.
+    private func openMacsSettings() {
+        visitors.asksForSettings = true
+        WindowOpener.shared.open(WindowOpener.settings)
+    }
 
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
@@ -469,6 +488,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // What a quit from the menu would also do, except restoring sleep.
             demo.stop()
             recap.save()
+            controlRoomGrid.dialogs.discard()
             macs.stop()
             appLink?.stop()
             visitors.stop()
@@ -528,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard !demo.isActive else { return nil }
             return WelcomeSources(controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, tmux: workdeckTmux)
         }
+        controlRoomGrid.macs = controlRoomMacs
         claudeCode.sessions.store.onEvents = { [chats] in
             controlRoom.receive($0, from: .claudeCode)
             chats.noteReports($0)
@@ -567,10 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowOpener.shared.open(ReleaseNotesWindow.id)
         }
         visitors.onNewVisitor = { [unowned self] in notch.refresh(alerts: [.macConnected(name: $0)]) }
-        notch.onOpenMacsSettings = { [unowned self] in
-            visitors.asksForSettings = true
-            WindowOpener.shared.open(WindowOpener.settings)
-        }
+        notch.onOpenMacsSettings = { [unowned self] in openMacsSettings() }
         updates.start()
         MacAdder.removeLeftBehind()
         macs.start()
@@ -612,8 +630,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 build: Int(info["CFBundleVersion"] as? String ?? "") ?? 0
             ),
             visitors: visitors,
-            macs: AppMacsLink(visitors: visitors, macs: macs, adder: macAdder, finder: macFinder, added: { [macsStore] in macsStore.macs },
-                              isCardLooking: { false })
+            macs: macsLink
         )
         let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
         do {
@@ -632,6 +649,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recap.save()
         // Not in the tests' host, which has not started them: making them writes this Mac's key.
         if restartSignal != nil {
+            controlRoomGrid.dialogs.discard()
             macs.stop()
             visitors.stop()
         }
