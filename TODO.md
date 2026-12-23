@@ -80,6 +80,8 @@ Left for later by the CLI specs (`specs/2026-12-09-cli-design.md` §13, `specs/2
 - **Commands for scripts and `--json`.** `workdeck set …` to change one setting without the view, and `--json` output for `chats`, `sessions` and `limits`. Decide first what `--json` does with chat titles, which today never leave the terminal's screen.
 - **`/update` without leaving the view.** Today `/update` leaves the view to run the install script; run it inside and come back to Home.
 - **Codex chats in `workdeck`**, once the app lists them (see "Codex chats list").
+- **A VPN that comes up on a linked Mac.** Its new address is learned only at the next link; plan 2's state message is to carry the addresses.
+- **Do the retries wake a sleeping Mac?** One a minute may, with "Wake for network access" on: on the first real second Mac look at `pmset -g log | grep -i wake` there after 15 minutes of sleep, and if so pause 10 to 15 minutes after an hour without an answer.
 - **Other Macs' chats in `workdeck`.** Once Control Room shows them (item 22, part 5): Home and `/chats` list every connected Mac's chats too, so that one SSH login, from a tablet for example, reaches them all. Put off on 2026-12-23: part 5 brings only connecting Macs to the terminal (`/macs`, `workdeck macs`).
 - **Launch at login refused, in the window.** `/settings` says why when macOS refuses Launch at login; the Settings window's row could show the same text.
 

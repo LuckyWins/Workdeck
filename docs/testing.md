@@ -396,7 +396,9 @@ It needs no second Mac and leaves this one alone: the test app plays both, each 
 
 - adding with the user's own key, and by an invitation: the link comes up over the line that Workdeck wrote, whose command has a path with quotes, spaces, `\`, `$` and `%` in it; removing the Mac takes the line out there;
 - an invitation used twice, and one past its time, which `sshd` itself refuses;
-- a host key that is not the expected one: nothing is sent, not even the user's name;
+- a host key that is not the expected one: nothing is sent, not even the user's name; nor with `StrictHostKeyChecking yes` and a key that is new;
+- a server that hangs up with a refusal's words before it has shown its key: it is "offline", not "removed there";
+- two Macs that see each other, linked at the same time;
 - a host of the SSH configuration with a key of its own: without Workdeck's line it is "removed there", though that key opens a shell;
 - a connection that is cut comes back; a Mac removed there is out within a second;
 - with Workdeck's key or an invitation's, no shell, no other command and no forwarding; the same words work with an unrestricted key;

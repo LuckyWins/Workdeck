@@ -79,6 +79,56 @@ struct LiveMacsTests {
         }
     }
 
+    @Test func aNewKeyIsNotTakenAgainstTheUsersRules() async throws {
+        try await onTwoMacs { macs in
+            try macs.letInOwnKey(running: "remote pair")
+            try macs.takeNoNewKeys()
+            #expect(await macs.adder.look(.configHost(TwoMacs.host)).failure == .unknownKey)
+            #expect(await macs.adder.signIn(.configHost(TwoMacs.host), user: NSUserName(), password: "s3cret").failure == .unknownKey)
+            #expect(!macs.log.contains { $0.contains("user \(NSUserName())") })
+            try macs.know(macs.hostKey)
+            try await macs.adder.look(.configHost(TwoMacs.host)).get().close()
+        }
+    }
+
+    /// Before any key was exchanged a server can hang up with words of its own, line breaks among them.
+    @Test func aServersWordsAreNoRefusal() async throws {
+        try await onTwoMacs { macs in
+            let impostor = try Impostor(saying: "Bye\n\(NSUserName())@127.0.0.1: Permission denied (publickey).")
+            defer { impostor.end() }
+            var mac = macs.mac(hostKeys: [macs.hostKey])
+            mac.addresses = [SSHAddress("127.0.0.1:\(impostor.port)")!]
+            try macs.macs.add(mac)
+            try await eventually("offline") { macs.offline != nil }
+            #expect(macs.offline == .noAnswer)
+            // `ssh` did print them, as a refusal's line would be.
+            let outcome = await macs.ssh(["-F", macs.files.configURL(macs.there.id).path, "-oControlPath=none", macs.there.id.text, "link"])
+            #expect(outcome?.errors.split(whereSeparator: \.isNewline).contains("\(NSUserName())@127.0.0.1: Permission denied (publickey).") == true)
+        }
+    }
+
+    @Test func eachSeesTheOther() async throws {
+        try await onTwoMacs { macs in
+            let back = try TwoMacs(back: macs)
+            do {
+                try await back.start()
+                async let one: Void = macs.link()
+                async let other: Void = back.link()
+                _ = try await (one, other)
+                #expect(macs.commandsThere() == 1 && back.commandsThere() == 1)
+                // One way ends without the other.
+                #expect(await back.macs.remove(back.there.id))
+                try await eventually("nothing runs here") { back.commandsThere() == 0 }
+                try await macs.areLinked()
+                #expect(macs.commandsThere() == 1)
+            } catch {
+                await Task { await back.end() }.value
+                throw error
+            }
+            await Task { await back.end() }.value
+        }
+    }
+
     @Test func aHostEntryWithAKeyOfItsOwn() async throws {
         try await onTwoMacs { macs in
             // No command: this key opens a shell.
@@ -240,6 +290,7 @@ private final class TwoMacs {
     private let folder: URL
     private let homeHere: URL
     private let homeThere: URL
+    private let factsHere: FakeMacFacts
     private let factsThere: FakeMacFacts
     private let ownKeyPair = SSHKeyPair()
     private let started = WatchedSSH()
@@ -247,10 +298,11 @@ private final class TwoMacs {
     private var logFile: URL { folder.appending(path: "sshd.log") }
     private var configuration: URL { homeHere.appending(path: ".ssh/config") }
 
-    init() throws {
+    /// With `other`, the way back between its two Macs.
+    init(back other: TwoMacs? = nil) throws {
         // Short, as a socket's path has room for 103 bytes.
         folder = URL(filePath: "/tmp/workdeck-macs-" + String(format: "%08x", UInt32.random(in: .min ... .max)))
-        (homeHere, homeThere) = (folder.appending(path: "here"), folder.appending(path: "there"))
+        (homeHere, homeThere) = (other?.homeThere ?? folder.appending(path: "here"), other?.homeHere ?? folder.appending(path: "there"))
         shellFolder = homeThere.appending(path: "shell")
         files = MacsFolder(url: homeHere.appending(path: "Macs"))
         // The path `sshd` hands to a shell in its command, with all that is special to either. A link: no program is copied.
@@ -273,7 +325,10 @@ private final class TwoMacs {
                 try manager.createDirectory(at: url, withIntermediateDirectories: true)
             }
             try manager.createSymbolicLink(at: command, withDestinationURL: builtApp.appending(path: "Contents/Helpers/workdeck"))
-            port = try Self.freePort()
+            // Free again for `sshd`.
+            let (socket, port) = try listeningSocket()
+            close(socket)
+            self.port = port
 
             let hostKeyPair = SSHKeyPair()
             hostKey = hostKeyPair.publicKey
@@ -304,6 +359,7 @@ private final class TwoMacs {
               IdentityFile \(homeHere.path)/.ssh/id_ed25519
               IdentitiesOnly yes
               IdentityAgent none
+              UserKnownHostsFile "\(homeHere.path)/.ssh/known hosts"
 
             """.write(to: homeHere.appending(path: ".ssh/config"), atomically: true, encoding: .utf8)
         } catch {
@@ -311,11 +367,11 @@ private final class TwoMacs {
             throw error
         }
 
-        let factsHere = FakeMacFacts(computerName: "MacBook Pro", model: "Mac16,1", chip: "M4 Max", hardwareID: "HERE")
+        factsHere = other?.factsThere ?? FakeMacFacts(computerName: "MacBook Pro", model: "Mac16,1", chip: "M4 Max", hardwareID: "HERE")
         // The one user that this `sshd` can let in, and the one place it answers at.
         factsThere = FakeMacFacts(userName: NSUserName(), hardwareID: "THERE", addresses: ["127.0.0.1:\(port)"])
-        here = MacsStore(folder: files, facts: factsHere)
-        there = MacsStore(folder: MacsFolder(url: homeThere.appending(path: "Macs")), facts: factsThere)
+        here = other?.there ?? MacsStore(folder: files, facts: factsHere)
+        there = other?.here ?? MacsStore(folder: MacsFolder(url: homeThere.appending(path: "Macs")), facts: factsThere)
         keys = AuthorizedKeys(home: homeThere, command: command)
         let resolver = SSHResolver(ssh: started, configuration: homeHere.appending(path: ".ssh/config"))
         macs = MacsController(store: here, folder: files, facts: factsHere, ssh: started, resolver: resolver, network: SameNetwork())
@@ -368,7 +424,12 @@ private final class TwoMacs {
 
     /// In the user's `known_hosts` here.
     func know(_ key: SSHPublicKey) throws {
-        try "[127.0.0.1]:\(port) \(key.line)\n".write(to: homeHere.appending(path: ".ssh/known_hosts"), atomically: true, encoding: .utf8)
+        try "[127.0.0.1]:\(port) \(key.line)\n".write(to: homeHere.appending(path: ".ssh/known hosts"), atomically: true, encoding: .utf8)
+    }
+
+    /// The user here wants no key accepted that is not known.
+    func takeNoNewKeys() throws {
+        try "StrictHostKeyChecking yes\n\(String(contentsOf: configuration, encoding: .utf8))".write(to: configuration, atomically: true, encoding: .utf8)
     }
 
     /// The Mac there, as it is added.
@@ -439,20 +500,52 @@ private final class TwoMacs {
         let command = Bundle.main.bundleURL.appending(path: "Contents/Helpers/workdeck").resolvingSymlinksInPath().path
         return sessions().count { UserProcesses.file(of: $0) == command }
     }
+}
 
-    /// One that nobody listens on at the moment.
-    private static func freePort() throws -> Int {
-        let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
-        defer { close(socket) }
-        var address = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        (address.sin_family, address.sin_addr.s_addr) = (sa_family_t(AF_INET), inet_addr("127.0.0.1"))
-        let isBound = withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socket, $0, length) == 0 && getsockname(socket, $0, &length) == 0 }
+/// Something on another port that speaks just enough of SSH to hang up with a reason.
+private final class Impostor {
+    let port: Int
+    private let source: any DispatchSourceRead
+
+    init(saying words: String) throws {
+        let (listening, port) = try listeningSocket()
+        self.port = port
+        // SSH_MSG_DISCONNECT, a protocol error, the words, no language; then the packet around it, not encrypted.
+        let text = Data(words.utf8)
+        var payload = Data([1, 0, 0, 0, 2]) + Data([0, 0, UInt8(text.count >> 8), UInt8(text.count & 255)]) + text + Data(count: 4)
+        let padding = 4 + (8 - (payload.count + 9) % 8) % 8
+        payload = Data([UInt8(padding)]) + payload + Data(count: padding)
+        let said = Data("SSH-2.0-Impostor\r\n".utf8) + Data([0, 0, UInt8(payload.count >> 8), UInt8(payload.count & 255)]) + payload
+        source = DispatchSource.makeReadSource(fileDescriptor: listening, queue: .global())
+        source.setEventHandler { @Sendable in
+            let connection = accept(listening, nil, nil)
+            guard connection >= 0 else { return }
+            _ = said.withUnsafeBytes { write(connection, $0.baseAddress, $0.count) }
+            // Until `ssh` hangs up: closing with its words unread would take these back.
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while read(connection, &buffer, buffer.count) > 0 {}
+            close(connection)
         }
-        let port = Int(UInt16(bigEndian: address.sin_port))
-        try #require(isBound && port > 1024)
-        return port
+        source.setCancelHandler { @Sendable in close(listening) }
+        source.resume()
     }
+
+    func end() { source.cancel() }
+}
+
+/// On 127.0.0.1 and a port that nobody used. Whoever takes it closes it.
+private func listeningSocket() throws -> (Int32, port: Int) {
+    let socket = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    var address = sockaddr_in(), length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    (address.sin_family, address.sin_addr.s_addr) = (sa_family_t(AF_INET), inet_addr("127.0.0.1"))
+    let isListening = withUnsafeMutablePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            bind(socket, $0, length) == 0 && getsockname(socket, $0, &length) == 0 && listen(socket, 5) == 0
+        }
+    }
+    let port = Int(UInt16(bigEndian: address.sin_port))
+    try #require(isListening && port > 1024)
+    return (socket, port)
 }
 
 /// The system's `ssh`, with every one it started kept to be ended.
