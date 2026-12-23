@@ -487,6 +487,9 @@ final class ControlRoomGridController {
         if grid.layout.id == id { apply(store.sized(.twoByTwo)) }
     }
 
+    /// The switch's `+`, and Edit… of the own grid `id`: opens the card that builds a grid.
+    func openOwnGrid(editing id: String?) {}
+
     private func keep(_ grids: [ControlRoomGridLayout], forgettingSizesOf id: String) {
         ownGrids = grids
         store.saveOwnGrids(grids)

@@ -62,6 +62,13 @@ nonisolated enum ControlRoomText {
     static let paste = "Paste"
     /// The terminal grid (part 2 spec §4, §5, §11).
     static let terminals = "Terminals"
+    /// The layout switch (pane sizes spec §5): what VoiceOver calls it, its `+`, also when there are three own grids, and
+    /// the menu of an own grid.
+    static let layout = "Layout"
+    static let newGrid = "New grid"
+    static let newGridLimit = "Delete a grid first"
+    static let editGrid = "Edit…"
+    static let deleteGrid = "Delete"
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
     /// An empty pane kept for a chat that is being continued.
