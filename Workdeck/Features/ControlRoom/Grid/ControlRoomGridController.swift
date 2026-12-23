@@ -67,8 +67,13 @@ final class ControlRoomGridController {
     /// tmux could not end the chat a pane's × ended (pane close spec): the window's card says so until its OK, once no
     /// dialog is open.
     private(set) var closeFailed = false
-    /// Why a chat that ended did not go on (past chats spec §3): the same card says so until its OK, after a `closeFailed`.
-    private(set) var continueFailure: ControlRoomContinueFailure?
+    /// Why each chat that ended did not go on (past chats spec §3), the first one first: the same card says so until its OK,
+    /// one after another, after a `closeFailed`.
+    private var continueFailures: [ControlRoomContinueFailure] = []
+    /// Those answered, which tells two alike apart.
+    @ObservationIgnored private var answeredFailures = 0
+    /// The one the card says, or will.
+    var continueFailure: ControlRoomContinueFailure? { continueFailures.first }
     /// How each chat was continued last (`continueChat`), by session ID.
     private var continued: [String: Continuation] = [:]
     /// Chats asked to go on (`continueEnded`) whose account is being read.
@@ -190,7 +195,7 @@ final class ControlRoomGridController {
             // keyboard.
             closeConfirmation = nil
             closeFailed = false
-            continueFailure = nil
+            continueFailures = []
             dialogs.discard()
             keyboardBeforeCard = nil
             let held = cardKeyboard
@@ -611,22 +616,24 @@ final class ControlRoomGridController {
 
     private enum Failure: Equatable {
         case notEnded
-        case notContinued(ControlRoomContinueFailure)
+        /// How many were answered before it.
+        case notContinued(Int)
     }
 
     private var shownFailure: Failure? {
         guard showsCloseFailure else { return nil }
-        return closeFailed ? .notEnded : continueFailure.map(Failure.notContinued)
+        return closeFailed ? .notEnded : continueFailure.map { _ in .notContinued(answeredFailures) }
     }
 
-    /// The failure's OK: a second one shows after it.
+    /// The failure's OK: the next one shows after it.
     func dismissCloseFailure() {
         guard closeFailed || continueFailure != nil else { return }
         changingCard {
             if closeFailed {
                 closeFailed = false
             } else {
-                continueFailure = nil
+                continueFailures.removeFirst()
+                answeredFailures += 1
             }
         }
     }
@@ -1163,7 +1170,7 @@ final class ControlRoomGridController {
     private func showFailure(_ error: ChatContinueError, ofContinuing id: String) {
         let row = (controlRoom.ended + controlRoom.live).first { $0.id == id }
         let chat = row.map { PastChatName(project: $0.chat.project, title: $0.title) } ?? pastChats?.name(of: id)
-        changingCard { continueFailure = ControlRoomContinueFailure(error: error, chat: chat) }
+        changingCard { continueFailures.append(ControlRoomContinueFailure(error: error, chat: chat)) }
     }
 
     /// Whether `continueChat` is at work on the chat: it is neither in its pane yet, nor known not to come.

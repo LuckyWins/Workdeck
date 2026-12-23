@@ -2217,6 +2217,35 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// The first one first; the next one's card is not answered by a Return meant for the one before, two alike either.
+    @Test func everyChatThatDidNotGoOnIsToldOf() async {
+        var time = ContinuousClock.now
+        let (controller, room) = await make(chats: ["s1": .working], terminal: FakeChatTerminal(), clock: { time })
+        let continuer = FakeChatContinuer()
+        controller.continuer = continuer
+        let ids = ["a", "b", "c"]
+        func failAll() async {
+            continuer.results = [.failure(.notStarted), .failure(.unknownProcess), .failure(.unknownProcess)]
+            for id in ids {
+                controller.continueChat(ChatToContinue(sessionID: id, account: "main"), in: .free, takesKeyboard: false)
+            }
+            #expect(await yields { !ids.contains(where: controller.isContinuing) })
+        }
+        await failAll()
+        for error in [ChatContinueError.notStarted, .unknownProcess, .unknownProcess] {
+            #expect(controller.showsCloseFailure && controller.continueFailure?.error == error)
+            controller.answerCloseCardByKey(.confirm)
+            #expect(controller.continueFailure?.error == error, "Return pressed twice answered the one nobody read")
+            time += .milliseconds(500)
+            controller.answerCloseCardByKey(.confirm)
+        }
+        #expect(controller.continueFailure == nil && !controller.showsCloseCard)
+
+        await failAll()
+        room.isOpen = false
+        #expect(controller.continueFailure == nil)
+    }
+
     /// Starts `close(slot, session:)` and returns once its screen read is held at its first capture of `pane`;
     /// yielding the continuation lets the read go on. Later captures are not held.
     private func closeHeldAtTheScreenRead(
