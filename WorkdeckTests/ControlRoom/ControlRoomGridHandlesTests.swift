@@ -60,9 +60,30 @@ struct ControlRoomGridHandlesTests {
         #expect(handles.handle(at: CGPoint(x: 100, y: 349)) == nil)
         #expect(handles.handle(at: CGPoint(x: 100, y: 351)) == inside(0))
         #expect(handles.handle(at: CGPoint(x: 900, y: 351)) == inside(1))
-        // The crossing's area is 20 pt each way around the middle of the gaps.
-        #expect(handles.handle(at: CGPoint(x: 495, y: 345)) == Self.cross)
+        // The crossing's area is 20 pt each way around the middle of the gaps, and no point of a pane's corner.
+        #expect(handles.handle(at: CGPoint(x: 495, y: 354)) == Self.cross)
+        #expect(handles.handle(at: CGPoint(x: 504, y: 345)) == Self.cross)
+        #expect(handles.handle(at: CGPoint(x: 495, y: 345)) == nil)
         #expect(handles.handle(at: CGPoint(x: 493, y: 354)) == inside(0))
+    }
+
+    /// The pointer changes where what a press takes does.
+    @Test func thePointersAreasAreTheGaps() throws {
+        for shape in [ControlRoomGridLayout.threeByTwo.shape, try columns([[0.5, 0.5], [0.51, 0.49]]), try columns([[0.5, 0.5], [0.7, 0.3]])] {
+            let handles = handles(shape)
+            let areas = handles.pointerAreas
+            for x in stride(from: 0.5, to: 1008, by: 3) {
+                for y in stride(from: 0.5, to: 708, by: 3) {
+                    let point = CGPoint(x: x, y: y)
+                    let taken = handles.handle(at: point)?.borders.count
+                    let shown = areas.filter { $0.area.contains(point) }.map(\.handle.borders.count)
+                    guard shown.isEmpty == (taken == nil), shown.allSatisfy({ ($0 > 1) == ((taken ?? 0) > 1) }) else {
+                        Issue.record("at \(point) the pointer's are \(shown), taken is \(String(describing: taken))")
+                        return
+                    }
+                }
+            }
+        }
     }
 
     /// Two Ts nearer than their areas are wide: each is reached from its own side.
