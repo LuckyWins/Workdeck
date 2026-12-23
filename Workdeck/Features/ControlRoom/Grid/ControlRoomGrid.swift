@@ -75,6 +75,11 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
         visibleSlots.first { slots[$0] == session }
     }
 
+    /// Each session on screen with its slot.
+    var paneNumbers: [String: Int] {
+        Dictionary(visibleSlots.compactMap { slot in slots[slot].map { ($0, slot) } }, uniquingKeysWith: { first, _ in first })
+    }
+
     var onScreen: [String] {
         visibleSlots.compactMap { slots[$0] }
     }

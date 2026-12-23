@@ -981,15 +981,15 @@ struct ControlRoomGridViewsTests {
                 title: chat.title, status: chat.status, since: chat.since, lastActivity: chat.lastActivity, isBlank: false
             )
         }
-        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid, tmuxChats: running) == 0)
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid.paneNumbers, tmuxChats: running) == 0)
         // In tmux but off screen, not in tmux, remembered in a slot the layout hides, ended.
-        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid.paneNumbers, tmuxChats: running) == nil)
         // Two chats in one session (Codex's app-server): only the one the session runs now carries the number.
-        #expect(ControlRoomSidebar.slot(of: chat("c9", tmux: "s1"), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid, tmuxChats: [:]) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c9", tmux: "s1"), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid.paneNumbers, tmuxChats: [:]) == nil)
 
         // Drawn: the number on the repository's color at the row's end; off screen the row keeps its colors.
         let width: CGFloat = 280

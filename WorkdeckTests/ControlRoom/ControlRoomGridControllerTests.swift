@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import SwiftUI
 import Testing
 @testable import Workdeck
 
@@ -2749,6 +2751,26 @@ struct ControlRoomGridControllerTests {
         defaults.removeObject(forKey: "controlRoom.grid.sizes")
         controller.resizeEnded()
         #expect(defaults.object(forKey: "controlRoom.grid.sizes") == nil)
+    }
+
+    /// A border's step changes nothing the list's rows read; a chat that changes its pane does.
+    @Test func aDragLeavesTheListAlone() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
+        let sidebar = ControlRoomSidebar(controller: room, state: .constant(ControlRoomWindowState()), grid: controller)
+        let chat = try #require(room.live.first { $0.tmuxSession == "a" })
+        let slot = try #require(controller.grid.slot(of: "a"))
+        let changes = Counter()
+        withObservationTracking {
+            _ = sidebar.row(chat, picked: .everyone)
+        } onChange: {
+            MainActor.assumeIsolated { changes.count += 1 }
+        }
+        controller.resize(to: try twoByTwo(left: 0.6), of: "2x2")
+        #expect(controller.grid.layout.shape == (try twoByTwo(left: 0.6)))
+        #expect(changes.count == 0, "a step made the row work itself out again")
+        controller.place("a", in: slot == 3 ? 2 : 3)
+        #expect(changes.count == 1, "the row keeps its old number")
+        room.isOpen = false
     }
 
     @Test func aSizeForAnotherLayoutOrFormIsIgnored() async throws {

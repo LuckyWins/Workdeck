@@ -10,8 +10,15 @@ import OSLog
 @MainActor @Observable
 final class ControlRoomGridController {
     private(set) var grid: ControlRoomGrid {
-        didSet { forgetPanesOffScreen() }
+        didSet {
+            forgetPanesOffScreen()
+            let numbers = grid.paneNumbers
+            if numbers != paneNumbers { paneNumbers = numbers }
+        }
     }
+    /// The slot of each session on screen. The list reads it in the place of `grid`, which every step of a border's drag
+    /// changes, and with it would work out all its rows again.
+    private(set) var paneNumbers: [String: Int] = [:]
     /// The user's own grids as they were saved, in the order they were made: the switch draws these. The one shown may have
     /// other sizes since (`grid`).
     private(set) var ownGrids: [ControlRoomGridLayout]
@@ -169,7 +176,9 @@ final class ControlRoomGridController {
         self.store = store
         self.bringForward = bringForward
         self.clock = clock
-        grid = store.load()
+        let stored = store.load()
+        grid = stored
+        paneNumbers = stored.paneNumbers
         ownGrids = store.loadOwnGrids()
         isChatPanelHidden = store.loadChatPanelHidden()
         chatPanelWidth = store.loadChatPanelWidth()
