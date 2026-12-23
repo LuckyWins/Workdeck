@@ -764,8 +764,8 @@ struct ControlRoomSlotSquare: View {
     }
 }
 
-/// A pane takes a list row dropped on it (spec §7): its tmux session's name, which `onDrop` places or refuses. While a
-/// drag that `accepts` takes is over it the pane is tinted; other text (from another app, say) leaves it as it is.
+/// A pane takes a list row dropped on it (spec §7): its text (`ControlRoomDragPayload`), which `onDrop` places, continues
+/// or refuses. While a drag that `accepts` takes is over it the pane is tinted; other text (from another app, say) leaves it as it is.
 struct ControlRoomPaneDrop: ViewModifier {
     @Binding var isTargeted: Bool
     let accepts: ([String]) -> Bool

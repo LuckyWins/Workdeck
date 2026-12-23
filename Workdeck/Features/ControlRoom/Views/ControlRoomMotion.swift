@@ -24,6 +24,7 @@ nonisolated struct ControlRoomMotion: Equatable, Sendable {
     static let arrivalDuration: TimeInterval = 0.25
     /// A change in place: a count rolling, a tag cross-fading, capsules dimming, a row moving in the list.
     static let changeDuration: TimeInterval = 0.25
+    static let hoverDuration: TimeInterval = 0.12
     /// A new "needs you" border's glow settles over this.
     static let glowDuration: TimeInterval = 1.2
     /// A running step's symbol and the working dots pulse once per this, as the notch's working dot does.
@@ -55,6 +56,11 @@ nonisolated struct ControlRoomMotion: Equatable, Sendable {
     /// A change in place; `nil`: at once.
     var change: Animation? {
         reduceMotion ? nil : .smooth(duration: Self.changeDuration)
+    }
+
+    /// The collapsed list's row coming and going under the pointer; `nil`: at once.
+    var hover: Animation? {
+        reduceMotion ? nil : .easeOut(duration: Self.hoverDuration)
     }
 
     /// A new "needs you" border settling from its glow; `nil`: no glow.

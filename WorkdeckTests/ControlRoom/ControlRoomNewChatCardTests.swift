@@ -74,16 +74,16 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
-    @Test func theMacRowHasThisMacAndComingSoon() async throws {
+    @Test func theMacRowHasThisMacAndAddAMac() async throws {
         try await showWindow { window, _, grid in
             try await open(grid, in: window)
             let lines = try Self.lines(inTheCardOf: window)
             let mac = try #require(lines.first { $0.shows("Mac mini") })
             let others = try #require(lines.first { $0.shows("Other Macs") })
             #expect(abs(mac.frame.minY - others.frame.minY) < 3 && others.frame.minX > mac.frame.maxX)
-            #expect(lines.contains { $0.shows("this Mac · 3 chats") } && lines.contains { $0.shows("Coming soon") })
-            // There is nothing to choose yet: neither takes the keyboard.
-            #expect(Self.stop("Mac mini", in: window) == nil && Self.stop("Other Macs", in: window) == nil)
+            #expect(lines.contains { $0.shows("this Mac · 3 chats") } && lines.contains { $0.shows("Add a Mac…") })
+            // There is nothing to choose yet, but the other opens its card.
+            #expect(Self.stop("Mac mini", in: window) == nil && Self.stop("Other Macs", in: window)?.accessibilityRole() == .button)
         }
     }
 
@@ -636,7 +636,7 @@ struct ControlRoomNewChatCardTests {
                     #expect(stop.accessibilityLabel()?.hasPrefix(name) == true, "\(stop.accessibilityLabel() ?? "") instead of \(name)")
                 }
             }
-            try tab(through: ["Choose a folder", "Claude Code", "Codex", "main", "work", "dev", "Project folder", "Worktree", "Use a worktree"])
+            try tab(through: ["Choose a folder", "Other Macs", "Claude Code", "Codex", "main", "work", "dev", "Project folder", "Worktree", "Use a worktree"])
             Self.tab(in: window)
             let message = try #require(Self.message(in: window))
             #expect(window.firstResponder === message)
@@ -1349,18 +1349,23 @@ struct ControlRoomNewChatCardTests {
         let content = try #require(window.contentView)
         let area = (area ?? content.bounds).intersection(content.bounds)
         let image = try #require(try ControlRoomComposerViewTests.snapshot(window).cgImage)
+        // The window's background is not in the snapshot: without one, text on it is dark on nothing.
+        return try lines(in: image, of: content, area: area, over: ControlRoomPaneMetrics.isDark(window.effectiveAppearance) ? .black : .white)
+    }
+
+    /// The same of a picture of `content`, laid over a color.
+    static func lines(in image: CGImage, of content: NSView, area: CGRect, over background: CGColor) throws -> [Line] {
         let scale = CGFloat(image.width) / content.bounds.width
         let part = try #require(image.cropping(to: area.applying(CGAffineTransform(scaleX: scale, y: scale))))
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = false
-        // The window's background is not in the snapshot: without one, text on it is dark on nothing.
         let context = try #require(CGContext(
             data: nil, width: part.width, height: part.height, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
             bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
         ))
         let whole = CGRect(x: 0, y: 0, width: part.width, height: part.height)
-        context.setFillColor(ControlRoomPaneMetrics.isDark(window.effectiveAppearance) ? .black : .white)
+        context.setFillColor(background)
         context.fill(whole)
         context.draw(part, in: whole)
         try VNImageRequestHandler(cgImage: try #require(context.makeImage())).perform([request])

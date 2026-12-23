@@ -107,7 +107,7 @@ struct ControlRoomRowDragTests {
 
     // MARK: The mouse
 
-    private static func event(_ type: NSEvent.EventType, _ point: CGPoint, _ window: NSWindow, after: TimeInterval = 0, clicks: Int = 1) -> NSEvent {
+    static func event(_ type: NSEvent.EventType, _ point: CGPoint, _ window: NSWindow, after: TimeInterval = 0, clicks: Int = 1) -> NSEvent {
         NSEvent.mouseEvent(
             with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime + after,
             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks, pressure: type == .leftMouseUp ? 0 : 1
@@ -116,7 +116,7 @@ struct ControlRoomRowDragTests {
 
     /// A press at `start` whose pointer moves by `offset` in a fifth of a second, and the release. The list tracks the
     /// mouse itself from the press on, so what follows waits in the queue.
-    private static func drag(from start: CGPoint, by offset: CGSize, in window: NSWindow) {
+    static func drag(from start: CGPoint, by offset: CGSize, in window: NSWindow) {
         let steps = 12
         let moves = (1...steps).map { step in
             let part = CGFloat(step) / CGFloat(steps)
@@ -126,7 +126,7 @@ struct ControlRoomRowDragTests {
     }
 
     /// Hands the first event to the window with the rest waiting in the queue, then those nobody took.
-    private static func send(_ events: [NSEvent], to window: NSWindow) {
+    static func send(_ events: [NSEvent], to window: NSWindow) {
         events.dropFirst().forEach { NSApp.postEvent($0, atStart: false) }
         events.first.map(window.sendEvent)
         while let next = NSApp.nextEvent(matching: [.leftMouseDragged, .leftMouseUp], until: .now, inMode: .default, dequeue: true) {
@@ -137,7 +137,7 @@ struct ControlRoomRowDragTests {
 
 /// Counts the drag sessions views ask AppKit for and begins none, until `stop`.
 @MainActor
-private final class DragCatcher {
+final class DragCatcher {
     private(set) var count = 0
     private var restores: [() -> Void] = []
 

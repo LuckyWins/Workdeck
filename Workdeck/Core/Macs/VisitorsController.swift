@@ -88,7 +88,7 @@ final class VisitorsController: VisitorsControlling {
     init(
         store: MacsStore, facts: any MacFacts, keys: AuthorizedKeys, hostKeys: any HostKeyReading,
         clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() },
-        beginActivity: @escaping () -> () -> Void = VisitorsController.holdOffAppNap
+        beginActivity: @escaping () -> () -> Void = MacsController.holdOffAppNap
     ) {
         self.store = store
         self.facts = facts
@@ -97,12 +97,6 @@ final class VisitorsController: VisitorsControlling {
         self.clock = clock
         self.now = now
         self.beginActivity = beginActivity
-    }
-
-    /// The Mac may still sleep.
-    nonisolated static func holdOffAppNap() -> () -> Void {
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Another Mac is linked")
-        return { ProcessInfo.processInfo.endActivity(activity) }
     }
 
     /// An invitation a crash left behind goes, and the keys' lines follow the app if it has moved.

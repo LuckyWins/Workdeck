@@ -69,6 +69,8 @@ struct ControlRoomWindow: View {
     /// The widest the chat panel may be in the window's width; its narrowest until the window is measured. Only this
     /// is kept, so a live resize of the window redraws it only between 1130 and 1402 pt.
     @State private var chatPanelRoom = ControlRoomChatPanelWidth.minimum
+    /// The rail's row under the pointer.
+    @State private var railRow = ControlRoomRailRowModel()
     @Environment(\.controlRoomPaneTmux) private var paneTmux
 
     /// `initialState` is for tests; the window starts from it once.
@@ -80,7 +82,10 @@ struct ControlRoomWindow: View {
 
     var body: some View {
         NavigationSplitView(columnVisibility: $state.visibility) {
-            ControlRoomSidebar(controller: controller, state: $state, grid: grid)
+            list
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [railRow, isRail = state.isRail] width in
+                    if !isRail, width >= ControlRoomListBorder.minimum { railRow.listWidth = width }
+                }
                 // While the pane picker is open 0G's scrim dims the list, and a click on it closes the picker; while a
                 // card shows, it cancels.
                 .overlay { ControlRoomPickerScrim(grid: grid) }
@@ -131,6 +136,7 @@ struct ControlRoomWindow: View {
                 ControlRoomCardLayer(grid: grid, controlRoom: controller)
             }
         }
+        .overlay { ControlRoomRailRowLayer(list: list, model: railRow) }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -188,12 +194,16 @@ struct ControlRoomWindow: View {
         }
     }
 
+    private var list: ControlRoomSidebar {
+        ControlRoomSidebar(controller: controller, state: $state, grid: grid, railRow: railRow)
+    }
+
     /// The card over the window, whose keys come before any view or shortcut sees them (close dialog spec, dialogs spec
     /// §3): Return is End Chat (OK on a failure) or a dialog's main button, Esc Cancel (OK); no other key reaches a pane,
     /// the composer or the list, and none is a shortcut of the window's.
     private var shownCard: ControlRoomShownCard? {
         if grid.dialogs.open != nil {
-            return ControlRoomShownCard(isDialog: true, answer: grid.dialogs.answer)
+            return ControlRoomShownCard(isDialog: true, answer: grid.answerDialogByKey)
         }
         return grid.showsCloseCard ? ControlRoomShownCard(isDialog: false, answer: grid.answerCloseCardByKey) : nil
     }
@@ -269,6 +279,10 @@ private struct ControlRoomOpenDialog: View {
             ControlRoomNewChatCard(model: model, dialogs: dialogs)
         case let .limit(model):
             ControlRoomLimitCard(model: model, dialogs: dialogs)
+        case let .addMac(model):
+            ControlRoomAddMacCard(model: model, dialogs: dialogs)
+        case let .removeMac(model):
+            ControlRoomRemoveMacCard(model: model, dialogs: dialogs)
         }
     }
 }
