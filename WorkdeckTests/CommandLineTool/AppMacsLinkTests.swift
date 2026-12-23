@@ -55,7 +55,7 @@ struct AppMacsLinkTests {
             guard refusals.isEmpty else { return .failure(refusals.removeFirst()) }
             let process = FakeSSH.Process(read: -1, write: -1) {}
             logins.append(process)
-            let ssh = PairingSSH(process: process, channel: MemoryChannel.pair().0, clock: ManualClock(), refused: .failed)
+            let ssh = PairingSSH(process: process, channel: MemoryChannel.pair().0, clock: ManualClock(), means: .keys)
             return .success(MacLogin(hello: .made("Studio"), through: nil, mac: .made("Studio"), ssh: ssh))
         }
     }
