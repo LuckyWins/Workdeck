@@ -110,6 +110,11 @@ final class FakeVisitors: VisitorsControlling {
     func open(_ id: MacID, over channel: any LineChannel) {
         channels.append(channel)
     }
+
+    /// Those that are over, before another is waited for.
+    func forgetChannels() {
+        channels = []
+    }
 }
 
 extension AppLinkHandler {

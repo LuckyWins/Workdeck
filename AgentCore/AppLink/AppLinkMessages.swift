@@ -172,4 +172,7 @@ nonisolated enum AppLink {
 
     /// The app's answer to a request it does not know: from an app older than the command, its cue to say so.
     static let unknownRequest = "Unknown request."
+
+    /// Workdeck started with it opens no window and does not come forward: another Mac asked for it (other Macs spec §4).
+    static let backgroundArgument = "--background"
 }

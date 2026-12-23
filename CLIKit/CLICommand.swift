@@ -19,6 +19,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
     case lid(LidAction?, yes: Bool)
     /// Installs the newest Workdeck with the app's `install.sh` (settings spec §5.6).
     case update
+    /// What `sshd` runs for another Mac, with its arguments (`RemoteCommand`); nobody types it, so `--help` leaves it out.
+    case remote([String])
 
     /// `arguments` without the program name. The first one names the command; the rest are its options.
     static func parse(_ arguments: [String]) -> Result<CLICommand, CLIUsageError> {
@@ -43,6 +45,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return parseLid(options)
         case "update":
             return parseNoOptions(options, command: name, result: .update)
+        case "remote":
+            return .success(.remote(options))
         default:
             if name.hasPrefix("-") {
                 return .failure(CLIUsageError(message: "Unknown option \"\(name)\". See workdeck --help."))

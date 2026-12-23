@@ -6,6 +6,8 @@ nonisolated enum AppLinkError: Error, Equatable {
     case nobodyLoggedIn
     case appNotFound
     case appDidNotStart
+    /// Another Mac's link is not let in.
+    case refused(LinkRefusal)
     case failed(String)
 
     /// What the command says when the app answers `Unknown request.`: it is older than the command, which sends every
@@ -19,6 +21,7 @@ nonisolated enum AppLinkError: Error, Equatable {
         case .nobodyLoggedIn: "Workdeck's chats need someone logged in at this Mac's screen (or automatic login)."
         case .appNotFound: "This workdeck isn't inside Workdeck.app."
         case .appDidNotStart: "Workdeck didn't start on this Mac. Start it there, then try again."
+        case .refused: "Workdeck does not let that Mac in."
         case .failed(AppLink.unknownRequest): Self.olderApp
         case .failed(let text): text
         }
@@ -33,6 +36,8 @@ nonisolated struct AppLinkClient: Sendable {
     /// The app's tmux start waits up to 11 s.
     nonisolated static let tmuxTimeout: Duration = .seconds(15)
     nonisolated static let statusTimeout: Duration = .seconds(5)
+    /// Other Macs' requests: the app asks its Mac's `sshd` for the host keys, 10 s at most.
+    nonisolated static let macTimeout: Duration = .seconds(15)
     /// Diffs make long answers.
     nonisolated static let maxAnswerBytes = 1024 * 1024
 
@@ -74,6 +79,27 @@ nonisolated struct AppLinkClient: Sendable {
     }
 
     func send(_ call: AppLinkCall, timeout: Duration) -> Result<AppLinkResponse, AppLinkError> {
+        exchange(call, timeout: timeout).map { descriptor, response in
+            close(descriptor)
+            return response
+        }
+    }
+
+    /// A connection that stays open after the app's empty answer (other Macs spec §4): all that comes and goes from then on is
+    /// the caller's, who closes it.
+    func openStream(_ call: AppLinkCall) -> Result<Int32, AppLinkError> {
+        // Read byte by byte: the app's own first line may come right behind the answer.
+        exchange(call, timeout: Self.macTimeout, chunk: 1).flatMap { descriptor, response in
+            guard let refusal = response.refusal else { return .success(descriptor) }
+            close(descriptor)
+            return .failure(.refused(refusal))
+        }
+    }
+
+    /// The app's answer and its connection, still open.
+    private func exchange(
+        _ call: AppLinkCall, timeout: Duration, chunk: Int = 64 * 1024
+    ) -> Result<(descriptor: Int32, response: AppLinkResponse), AppLinkError> {
         guard var request = try? JSONEncoder().encode(call) else {
             return .failure(.failed("The request could not be written."))
         }
@@ -87,8 +113,14 @@ nonisolated struct AppLinkClient: Sendable {
         case .success(let value): descriptor = value
         case .failure(let error): return .failure(error)
         }
-        defer { close(descriptor) }
+        let answer = answer(to: request, on: descriptor, timeout: timeout, chunk: chunk)
+        if case .failure = answer { close(descriptor) }
+        return answer.map { (descriptor, $0) }
+    }
 
+    private func answer(
+        to request: Data, on descriptor: Int32, timeout: Duration, chunk: Int
+    ) -> Result<AppLinkResponse, AppLinkError> {
         guard verifier.isTrusted(descriptor) else {
             return .failure(.failed("Something other than Workdeck answers on its socket."))
         }
@@ -99,7 +131,7 @@ nonisolated struct AppLinkClient: Sendable {
         case .closed: return .failure(Self.closedByApp)
         }
         let line: [UInt8]
-        switch readLine(from: descriptor, deadline: deadline) {
+        switch readLine(from: descriptor, chunk: chunk, deadline: deadline) {
         case .success(let value): line = value
         case .failure(let error): return .failure(error)
         }
@@ -223,10 +255,12 @@ nonisolated struct AppLinkClient: Sendable {
     }
 
     /// Reads until a newline or the end of the answer, at most `maxAnswerBytes`. Only each new chunk is searched for
-    /// the newline, so a long answer is read in linear time.
-    private func readLine(from descriptor: Int32, deadline: ContinuousClock.Instant) -> Result<[UInt8], AppLinkError> {
+    /// the newline, so a long answer is read in linear time; what follows the newline in its chunk is dropped.
+    private func readLine(
+        from descriptor: Int32, chunk: Int, deadline: ContinuousClock.Instant
+    ) -> Result<[UInt8], AppLinkError> {
         var answer: [UInt8] = []
-        var buffer = [UInt8](repeating: 0, count: 64 * 1024)
+        var buffer = [UInt8](repeating: 0, count: chunk)
         while true {
             var item = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
             let left = millisecondsLeft(until: deadline)

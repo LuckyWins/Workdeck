@@ -33,6 +33,8 @@ struct CLIEnvironment {
     var consoleUserIsMe: @Sendable () -> Bool
     /// Starts the app in the background (`open -g`); whether `open` exited 0.
     var openApp: @Sendable (URL) -> Bool
+    /// The same without Control Room, for another Mac (`AppLink.backgroundArgument`).
+    var openAppInBackground: @Sendable (URL) -> Bool
     /// A process's parent (`sysctl`), so a live session whose `claude` is a child of a tmux pane's shell is found in
     /// Workdeck's tmux; `nil` when the process is gone. Tests answer in memory.
     var parentPID: @Sendable (Int32) -> Int32?
@@ -69,7 +71,7 @@ struct CLIEnvironment {
             home: home,
             // `nil` only inside the app itself, whose standard defaults are that domain.
             appDefaults: UserDefaults(suiteName: HelperConstants.appIdentifier) ?? .standard,
-            paths: .standard(),
+            paths: paths(variables: variables, bundle: bundle),
             sessionsDirectory: SessionsDirectory.standard(),
             codexSessionsDirectory: SessionsDirectory.codex(),
             codexRoot: CodexSessionFiles.root(home: home),
@@ -82,7 +84,8 @@ struct CLIEnvironment {
             isSSH: !(variables["SSH_CONNECTION"] ?? "").isEmpty,
             appBundle: bundle,
             consoleUserIsMe: consoleUserIsMe,
-            openApp: openApp,
+            openApp: { openApp($0) },
+            openAppInBackground: { openApp($0, arguments: [AppLink.backgroundArgument]) },
             parentPID: CodexProcess.parentPID,
             tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }),
             tmuxCall: TmuxSessions.runProcess,
@@ -108,6 +111,14 @@ struct CLIEnvironment {
             return URL(fileURLWithPath: path, isDirectory: true)
         }
         return FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    /// Workdeck's support folder, with the app's socket: in `WORKDECK_CLI_HOME` too, but not for the installed app. `sshd` runs
+    /// that one's command for other Macs, and one that is set up to take any variable from them must not let them pick the
+    /// socket.
+    nonisolated static func paths(variables: [String: String], bundle: URL?) -> WorkdeckPaths {
+        guard variables["WORKDECK_CLI_HOME"] != nil, bundle?.path != CLIUpdate.applicationsCopy.path else { return .standard() }
+        return WorkdeckPaths(supportDirectory: homeFolder(variables: variables).appending(path: "Library/Application Support/Workdeck"))
     }
 
     /// The Mac's local host name ("mac-mini", as Bonjour announces it), read from the system's configuration without
@@ -147,16 +158,17 @@ struct CLIEnvironment {
     /// `open -g` for the app, with a clean environment as the installer's `clean_env`: HOME, USER, LOGNAME and the system
     /// PATH. An app opened from a shell gets that shell's variables (an SSH session's, an agent's), and Workdeck hands
     /// its environment on to the chats in its tmux; launchd adds the login session's own for any app.
-    nonisolated static func openProcess(_ bundle: URL, home: String, user: String) -> Process {
+    /// `arguments` reach only an app that starts, not one that runs.
+    nonisolated static func openProcess(_ bundle: URL, arguments: [String] = [], home: String, user: String) -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        process.arguments = ["-g", bundle.path(percentEncoded: false)]
+        process.arguments = ["-g", bundle.path(percentEncoded: false)] + (arguments.isEmpty ? [] : ["--args"] + arguments)
         process.environment = ["HOME": home, "USER": user, "LOGNAME": user, "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         return process
     }
 
-    nonisolated static func openApp(_ bundle: URL) -> Bool {
-        let process = openProcess(bundle, home: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory(),
+    nonisolated static func openApp(_ bundle: URL, arguments: [String] = []) -> Bool {
+        let process = openProcess(bundle, arguments: arguments, home: ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory(),
                                   user: NSUserName())
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice

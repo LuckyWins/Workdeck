@@ -94,6 +94,8 @@ enum CLIRunner {
         case .success(.update):
             let result = CLIUpdate.run(environment, runner: updates, streams: streams)
             return CLIResult(out: result.out, err: result.err, code: result.code)
+        case .success(.remote(let arguments)):
+            return CLIResult(out: "", err: "", code: RemoteRunner(arguments, environment: environment).run())
         case .success(.limits):
             let lines = CLILimits.lines(CLILimits.blocks(in: environment), now: environment.now())
             return CLIResult(out: lines.joined(separator: "\n") + "\n", err: "", code: 0)
