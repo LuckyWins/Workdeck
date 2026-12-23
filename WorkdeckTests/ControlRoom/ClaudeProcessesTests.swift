@@ -3,13 +3,19 @@ import Foundation
 import Testing
 @testable import Workdeck
 
-/// Finding a `claude` that Workdeck does not know (past chats spec §3), on processes these tests start: copies of a small
-/// program in a temporary folder, stopped before they run anything. Nobody else's process is read.
+/// Finding a `claude` that Workdeck does not know (past chats spec §3), on processes these tests start: the system's `bash`
+/// through links in a temporary folder, stopped before they run anything. Nobody else's process is read.
+///
+/// Links, never copies: macOS checks each new program as it starts, and dozens of copies that were gone again before that
+/// was done ended its `syspolicyd` on every run. Until that is back no program starts on the Mac, once for 13 minutes
+/// (2026-12-23).
 final class ClaudeProcessesTests {
     private let home = makeTemporaryDirectory()
     private let folder: String
     private let id = "0f0e0d0c-1111-4222-8333-444455556666"
     private var started: [Int32] = []
+    /// The file each process stands for: the system tells `bash`'s own for all of them.
+    private var files: [Int32: String] = [:]
 
     init() throws {
         folder = home.appending(path: "project").path
@@ -26,11 +32,11 @@ final class ClaudeProcessesTests {
         waitpid(pid, nil, 0)
     }
 
-    /// A process of the program at `file` in the temporary folder, called `name`, that works in the folder, or in `directory`.
+    /// A process as of a program at `file` in the temporary folder, called `name`, that works in the folder, or in `directory`.
     private func start(_ file: String, as name: String? = nil, _ arguments: [String] = [], in directory: String? = nil) throws -> Int32 {
         let program = home.appending(path: file)
         try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: URL(filePath: "/bin/bash"), to: program)
+        try? FileManager.default.createSymbolicLink(at: program, withDestinationURL: URL(filePath: "/bin/bash"))
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
@@ -44,11 +50,17 @@ final class ClaudeProcessesTests {
         var pid: Int32 = 0
         try #require(posix_spawn(&pid, program.path, &actions, &attributes, &words, environ) == 0)
         started.append(pid)
+        files[pid] = program.path
         return pid
     }
 
+    /// The system as it is, but for the files of the processes the tests started.
+    private func system(_ pids: [Int32]) -> SystemClaudeProcesses {
+        SystemClaudeProcesses(processes: { pids }, file: { [files] in files[$0] })
+    }
+
     private func mayRun(_ pid: Int32, known: Set<Int32> = [], startedIn panes: [TmuxSession] = []) async -> Bool {
-        await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: folder, besides: known, startedIn: panes)
+        await system([pid]).mayRun(chat: id, in: folder, besides: known, startedIn: panes)
     }
 
     @Test func oneInTheChatsFolderMayRunIt() async throws {
@@ -58,8 +70,8 @@ final class ClaudeProcessesTests {
         // The same folder by another way there.
         let link = home.appending(path: "link").path
         try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: folder)
-        #expect(await SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: link, besides: [], startedIn: []))
-        #expect(await !SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: home.path, besides: [], startedIn: []))
+        #expect(await system([pid]).mayRun(chat: id, in: link, besides: [], startedIn: []))
+        #expect(await !system([pid]).mayRun(chat: id, in: home.path, besides: [], startedIn: []))
     }
 
     @Test(arguments: [["--resume", "ID"], ["--model", "opus", "--session-id=ID"], ["-r", "0f0e"], []])
@@ -145,14 +157,24 @@ final class ClaudeProcessesTests {
     /// A doubt while it runs, and none once it has gone.
     @Test func aFolderThatCannotBeRead() async throws {
         let pid = try start("bin/claude", in: home.path)
-        #expect(await SystemClaudeProcesses(processes: { [pid] }, folder: { _ in nil }).mayRun(chat: id, in: folder, besides: [], startedIn: []))
+        var system = system([pid])
+        system.folder = { _ in nil }
+        #expect(await system.mayRun(chat: id, in: folder, besides: [], startedIn: []))
         let leaves: @Sendable (Int32) -> String? = {
             Self.end($0)
             return nil
         }
-        #expect(await !SystemClaudeProcesses(processes: { [pid] }, folder: leaves).mayRun(chat: id, in: folder, besides: [], startedIn: []))
+        system.folder = leaves
+        #expect(await !system.mayRun(chat: id, in: folder, besides: [], startedIn: []))
         started = []
         #expect(await !mayRun(pid))
+    }
+
+    /// Without the tests' own word for it: the program's real file is read, so a link's name counts for nothing.
+    @Test func aProgramIsKnownByItsFileNotByALink() async throws {
+        let pid = try start("bin/claude")
+        #expect(await mayRun(pid))
+        #expect(await !SystemClaudeProcesses(processes: { [pid] }).mayRun(chat: id, in: folder, besides: [], startedIn: []))
     }
 
     @Test func theUsersProcessesAreListed() async throws {
