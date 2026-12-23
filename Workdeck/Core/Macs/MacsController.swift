@@ -97,15 +97,34 @@ final class MacsController {
 
     // MARK: Adding and removing
 
-    /// One round without a row; `nil` when no way there led to a hello.
-    func check(_ mac: AddedMac) async -> MacHello? {
+    /// Adds a Mac that has let this one's key in, once a link with that key worked; `false` when none did. From the hello on the
+    /// Mac there keeps the key, so it is saved here in that moment, whatever becomes of the caller. When it cannot be, the Mac
+    /// there is asked to forget this one while the link holds.
+    func addOnceLinked(_ mac: AddedMac) async throws -> Bool {
+        var failure: (any Error)?
+        let hello = await check(mac) { [self] link in
+            do {
+                _ = try keep(mac)
+            } catch {
+                failure = error
+                if await !forget(over: link) { WorkdeckLog.macs.error("a Mac that could not be saved here may keep this one's key") }
+            }
+        }
+        if let failure { throw failure }
+        guard hello != nil else { return false }
+        try add(mac)
+        return true
+    }
+
+    /// One round without a row; `nil` when no way there led to a hello. With the hello comes `onHello`, while the link holds.
+    func check(_ mac: AddedMac, onHello: @escaping (MacConnection) async -> Void = { _ in }) async -> MacHello? {
         guard checks[mac.id] == nil else { return nil }
         let check = connection(for: mac)
         checks[mac.id] = check
         // The Mac is added again: both have the same files. One that waits for Try Now goes on waiting.
         let old = connection(mac.id).flatMap { $0.isRunning ? $0 : nil }
         await old?.stop()
-        let hello = await check.check()
+        let hello = await check.check { await onHello(check) }
         // Workdeck quits.
         guard checks.removeValue(forKey: mac.id) != nil else { return hello }
         if let current = connection(mac.id) {
@@ -118,11 +137,8 @@ final class MacsController {
 
     /// Takes the place of the one with its ID, whose given name stays.
     func add(_ mac: AddedMac) throws {
-        var mac = mac
-        let old = connection(mac.id)
-        mac.givenName = mac.givenName ?? old?.mac.givenName
-        try store.save(mac)
-        guard let old else { return connect(mac) }
+        let mac = try keep(mac)
+        guard let old = connection(mac.id) else { return connect(mac) }
         old.mac = mac
         old.start()
         show()
@@ -131,12 +147,7 @@ final class MacsController {
     /// `true` when that Mac took this one's key out. It is gone from here either way.
     func remove(_ id: MacID) async -> Bool {
         guard let connection = connection(id) else { return false }
-        let limit = Task { [clock] in
-            // An ask has no limit of its own; it ends with the link.
-            if (try? await clock.sleep(for: Self.forgetLimit)) != nil { await connection.stop() }
-        }
-        let isForgotten = await connection.ask(.forget) == .done
-        limit.cancel()
+        let isForgotten = await forget(over: connection)
         await connection.stop()
         connections.removeAll { $0 === connection }
         do {
@@ -150,6 +161,24 @@ final class MacsController {
     }
 
     // MARK: Parts
+
+    /// In the list's file, as it will be shown.
+    private func keep(_ mac: AddedMac) throws -> AddedMac {
+        var mac = mac
+        mac.givenName = mac.givenName ?? connection(mac.id)?.mac.givenName
+        try store.save(mac)
+        return mac
+    }
+
+    /// `true` when that Mac took this one's key out.
+    private func forget(over connection: MacConnection) async -> Bool {
+        let limit = Task { [clock] in
+            // An ask has no limit of its own; it ends with the link.
+            if (try? await clock.sleep(for: Self.forgetLimit)) != nil { await connection.stop() }
+        }
+        defer { limit.cancel() }
+        return await connection.ask(.forget) == .done
+    }
 
     private func connection(_ id: MacID) -> MacConnection? { connections.first { $0.mac.id == id } }
 

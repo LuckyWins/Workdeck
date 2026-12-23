@@ -120,12 +120,21 @@ final class MacConnection {
         process?.terminate()
     }
 
-    /// One round, for a Mac that is about to be added: its hello, once the link that brought it has ended.
-    func check() async -> MacHello? {
-        onChange = { [unowned self] _, _ in session?.end() }
+    /// One round, for a Mac that is about to be added: its hello, once the link that brought it has ended. That waits for
+    /// `onHello`; a caller cancelled from the hello on changes nothing any more.
+    func check(onHello: @escaping () async -> Void) async -> MacHello? {
+        onChange = { [unowned self] status, _ in
+            guard case .connected = status else { return }
+            Task {
+                await onHello()
+                session?.end()
+            }
+        }
         // Of its own, so that a cancelled caller ends it in order.
         let round = Task { await self.round(startsApp: false).hello }
-        return await withTaskCancellationHandler { await round.value } onCancel: { Task { await self.stop() } }
+        return await withTaskCancellationHandler { await round.value } onCancel: {
+            Task { if await !self.isConnected { await self.stop() } }
+        }
     }
 
     // MARK: Rounds
@@ -247,7 +256,8 @@ final class MacConnection {
         case .otherKey: .otherMac
         // Workdeck is away there, as in the moment of an update.
         case .noCommand: .notRunning
-        case .noAnswer: .noAnswer
+        // Once the disk of a Mac is open that was still locked, the key counts there.
+        case .noAnswer, .refusedWithoutKeys: .noAnswer
         // It got in, and what ran there was not Workdeck: another key opened a shell.
         case .other: outcome.status == 255 ? .noAnswer : .removedThere
         }

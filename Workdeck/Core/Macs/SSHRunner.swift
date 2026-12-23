@@ -31,6 +31,9 @@ nonisolated struct SSHOutcome: Sendable {
 /// Why `ssh` ended, by its own words, which it never translates.
 nonisolated enum SSHFailure: Equatable, Sendable {
     case refusedKey
+    /// Of a Mac that takes no keys at all, or not yet: one whose disk is locked takes a password only
+    /// (`man apple_ssh_and_filevault`).
+    case refusedWithoutKeys
     /// Another Mac's key, or none that is known.
     case otherKey
     case noAnswer
@@ -49,9 +52,8 @@ nonisolated enum SSHFailure: Equatable, Sendable {
     private static func reason(_ line: Substring) -> SSHFailure? {
         // With what it had tried in brackets; without them it is a file's, in a message of the shell there.
         if let bracket = line.firstRange(of: "Permission denied (") {
-            // A Mac whose disk is locked takes a password only (`man apple_ssh_and_filevault`). Once it is open there, the key counts.
             let methods = line[bracket.upperBound...].prefix { $0 != ")" }.split(separator: ",")
-            return methods.contains("publickey") ? .refusedKey : .noAnswer
+            return methods.contains("publickey") ? .refusedKey : .refusedWithoutKeys
         }
         if line.contains("Too many authentication failures") { return .refusedKey }
         if line.contains("Host key verification failed") || line.hasPrefix("No ") && line.contains(" host key is known") { return .otherKey }
