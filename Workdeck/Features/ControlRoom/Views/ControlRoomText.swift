@@ -69,6 +69,12 @@ nonisolated enum ControlRoomText {
     static let newGridLimit = "Delete a grid first"
     static let editGrid = "Edit…"
     static let deleteGrid = "Delete"
+    /// Under the grid being built: "3 of 6 panes · 1 chat leaves the screen and keeps running".
+    static func ownGridNote(panes: Int, leaving: Int) -> String {
+        let count = "\(panes) of \(ControlRoomGridShape.paneLimits.upperBound) panes"
+        guard leaving > 0 else { return count }
+        return count + (leaving == 1 ? " · 1 chat leaves the screen and keeps running" : " · \(leaving) chats leave the screen and keep running")
+    }
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
     /// An empty pane kept for a chat that is being continued.
