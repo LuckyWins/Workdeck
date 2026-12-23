@@ -106,10 +106,10 @@ struct VisitorsControllerTests {
     }
 
     /// The end of a link at the other Mac, which has not said hello yet.
-    private func session(_ id: MacID, key: SSHPublicKey? = nil) -> (LinkSession, Told) {
+    private func session(_ id: MacID, key: SSHPublicKey? = nil, name: String? = nil) -> (LinkSession, Told) {
         let (there, here) = MemoryChannel.pair()
         let told = Told()
-        let hello = MacHello(id: id, name: "MacBook Pro", user: "sam", model: "Mac16,7", chip: "M5 Pro", version: "1.5.0",
+        let hello = MacHello(id: id, name: name ?? "", user: "sam", model: "Mac16,7", chip: "M5 Pro", version: "1.5.0",
                              oldest: 1, newest: 1, addresses: [], hostKeys: [])
         let session = LinkSession(channel: there, hello: hello, speaksFirst: false, expects: store.id, clock: clock)
         session.onReady = { told.hellos.append($0) }
@@ -120,8 +120,8 @@ struct VisitorsControllerTests {
     }
 
     /// A link both sides are ready on.
-    private func link(_ id: MacID, key: SSHPublicKey? = nil) async throws -> (LinkSession, Told) {
-        let (session, told) = session(id, key: key)
+    private func link(_ id: MacID, key: SSHPublicKey? = nil, name: String? = nil) async throws -> (LinkSession, Told) {
+        let (session, told) = session(id, key: key, name: name)
         session.start()
         try #require(await waitFor { !told.hellos.isEmpty && controller.visitors.contains { $0.id == id && $0.connectedSince != nil } })
         return (session, told)
@@ -259,6 +259,24 @@ struct VisitorsControllerTests {
             controller.stop()
             controller.start()
         }
+    }
+
+    @Test func aMacRenamedThereIsRenamedHere() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (first, _) = try await link(book, name: "MacBook Pro")
+        #expect(controller.visitors.map(\.name) == ["MacBook Pro"])
+        first.end()
+        #expect(await waitFor { controller.visitors.first?.connectedSince == nil })
+        let (second, _) = try await link(book, name: "Büro\n\u{202E}")
+        #expect(controller.visitors.map(\.name) == ["Büro"])
+        #expect(try keys.entries() == [.init(id: book, name: "Büro"), .init(id: studio, name: "Studio")])
+        // It is let in as before.
+        #expect(mayLink(book) == nil)
+        second.end()
+        #expect(await waitFor { controller.visitors.first?.connectedSince == nil })
+        _ = try await link(book, name: " ")
+        #expect(controller.visitors.map(\.name) == ["Büro"])
     }
 
     @Test func aMacWithoutANameIsCalledSomething() async throws {

@@ -174,8 +174,8 @@ final class VisitorsController: VisitorsControlling {
     private func begin(_ link: Link, with hello: MacHello) {
         let id = link.id
         let session = LinkSession(channel: link.channel, hello: hello, speaksFirst: true, expects: id, clock: clock)
-        session.onReady = { [weak self, weak link] _ in
-            if let link { self?.linkIsReady(link) }
+        session.onReady = { [weak self, weak link] hello in
+            if let link { self?.linkIsReady(link, name: hello.name) }
         }
         session.onAsk = { [weak self] in self?.answer($0, of: id) ?? .unknownRequest }
         session.onAnswered = { [weak session] request, answer in
@@ -188,8 +188,10 @@ final class VisitorsController: VisitorsControlling {
         session.start()
     }
 
-    private func linkIsReady(_ link: Link) {
+    private func linkIsReady(_ link: Link, name: String) {
         guard links[link.id] === link else { return }
+        // It may have been renamed there since. One without a name keeps the one it had.
+        if !name.allSatisfy(\.isWhitespace) { change("a Mac's name") { try keys.rename(link.id, to: name) } }
         WorkdeckLog.macs.notice("a Mac that sees this one connected")
         let since = now(), seen = store.visitorsSeen[link.id]
         link.since = since

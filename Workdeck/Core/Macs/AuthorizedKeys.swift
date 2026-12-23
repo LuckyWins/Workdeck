@@ -53,6 +53,17 @@ struct AuthorizedKeys {
         try put(options, key, "\(OwnLine.macMarker)\(id.text) \(MacName.clean(name))", of: .mac(id))
     }
 
+    /// A Mac's new name. The rest of its line stays, whatever the user made of it.
+    func rename(_ id: MacID, to name: String) throws(AuthorizedKeysError) {
+        let name = MacName.clean(name)
+        try change { lines in
+            lines.map { line in
+                guard let own = OwnLine(line), own.owner == .mac(id), own.name != name else { return line }
+                return own.beforeName + Data(" \(name)".utf8) + (line.last == UInt8(ascii: "\r") ? line.suffix(1) : Data())
+            }
+        }
+    }
+
     func remove(_ id: MacID) throws(AuthorizedKeysError) {
         try change { Self.dropping($0) { $0.owner == .mac(id) } }
     }
@@ -220,6 +231,8 @@ private nonisolated struct OwnLine {
     let owner: Owner
     /// To be shown: the file may hold anything by now.
     let name: String
+    /// The line up to its marker's end.
+    let beforeName: Data
     /// A slice of the line, before the key; empty when there are none.
     let options: Data
     /// `nil` for one that `sshd` takes no key from either.
@@ -242,6 +255,7 @@ private nonisolated struct OwnLine {
         key = SSHPublicKey(line: String(decoding: type + Data(" ".utf8) + blob, as: UTF8.self))
 
         let marker = String(decoding: rest.takeWord(), as: UTF8.self)
+        beforeName = line[..<rest.startIndex]
         name = MacName.clean(String(decoding: rest.dropFirst(), as: UTF8.self))
         if marker.hasPrefix(Self.macMarker), let id = MacID(String(marker.dropFirst(Self.macMarker.count))) {
             owner = .mac(id)

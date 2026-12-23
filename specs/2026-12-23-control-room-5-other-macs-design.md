@@ -275,7 +275,8 @@ button.
 Below Notch *(my call)*: **Macs you see** (name, state, Workdeck's version, Rename, Remove…) and Add a Mac…; **Macs that
 see this one** ("connected now" or since when not, Remove…) and Invite Another Mac…, with 0B′'s texts. While Remote
 Login is off, its line and Open Sharing…. The list of Macs that see this one *is* the lines Workdeck wrote to
-`authorized_keys`, so a line deleted by hand is gone here too *(my call)*.
+`authorized_keys`, so a line deleted by hand is gone here too *(my call)*. A Mac that says another
+name as it links gets that one.
 
 ## 11. Security and privacy
 

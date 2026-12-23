@@ -139,6 +139,28 @@ struct AuthorizedKeysTests {
         #expect(try keys.entries().map(\.id) == [mini])
     }
 
+    @Test func aNewNameChangesNothingElse() throws {
+        try write("\(otherKey.line) sam\r\n")
+        try keys.add(mini, name: "Mac mini", key: key)
+        try keys.add(studio, name: "Studio", key: studioKey)
+        let number = try fileNumber()
+        try keys.rename(mini, to: "Mac mini")
+        #expect(try fileNumber() == number)
+        try keys.rename(mini, to: "Büro\n\(line(studio, "x", key))")
+        #expect(try text() == "\(otherKey.line) sam\r\n\(line(mini, MacName.clean("Büro\(line(studio, "x", key))"), key))\n\(line(studio, "Studio", studioKey))\n")
+        #expect(try keysFound() == 3)
+
+        // One the user gave other options, and one without a name.
+        let own = "from=\"10.0.0.0/8\"  \(key.line)\tworkdeck-mac:\(mini.text)"
+        for (before, after) in [("\(own) Old\r\n", "\(own) Büro\r\n"), ("\(own)\n", "\(own) Büro\n")] {
+            try write(before)
+            try keys.rename(mini, to: "Büro")
+            #expect(try text() == after)
+        }
+        try keys.rename(studio, to: "Studio")
+        #expect(try text() == "\(own) Büro\n")
+    }
+
     @Test func onlyThatMacsLineGoes() throws {
         try write("\(otherKey.line) sam\n")
         try keys.add(mini, name: "Mac mini", key: key)
