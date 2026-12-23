@@ -1,6 +1,6 @@
 # Workdeck — Control Room: the Mac's Load
 
-**Status:** Written 2026-12-24, waiting for the user's approval. `TODO.md`, "The Mac's load at the bottom of Control Room".
+**Status:** Approved by the user, 2026-12-24. `TODO.md`, "The Mac's load at the bottom of Control Room".
 Branch `feature/control-room`. Drawn on the design canvas and approved by the user on 2026-12-24: 0W (the window) and 0W′
 (state by state). Where this spec differs from them, it says so (§3, §4).
 
