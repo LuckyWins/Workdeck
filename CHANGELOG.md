@@ -34,6 +34,8 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Chats in Workdeck's tmux no longer inherit the variables of the terminal or tool that opened Workdeck (such as `GIT_EDITOR` from a coding agent, which changed what `git commit` did in those chats); they get your login shell's environment, as a new terminal does. The installer, `workdeck update` and the workdeck command also open Workdeck with a clean environment. A Workdeck tmux that is already running keeps its environment until it is restarted.
 - Workdeck finds its tmux again in more cases instead of starting a second one, and never stops it while chats may still run in it. Copy Diagnostics says whether chats in Workdeck's tmux keep running when Workdeck quits.
 - Control Room: a chat you open or start while every pane is pinned now takes a pinned pane that is empty or whose chat ended, or opens in Terminal when no pane is free, instead of not showing anywhere. A chat continued in a pane that shows it ended now appears there.
+- Control Room's feed shows a Codex chat as needing you until you answer it, as the notch does.
+- Control Room's feed follows new messages again after a scroll that stopped just above its end.
 
 ## 1.4.1 — 2026-11-10
 

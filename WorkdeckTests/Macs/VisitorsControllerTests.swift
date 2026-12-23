@@ -31,7 +31,7 @@ private final class Told {
 /// The Macs that see this one (other Macs spec §4, §5), with `authorized_keys` in a temporary home folder and the links in
 /// memory.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct VisitorsControllerTests {
     private struct Facts: MacFacts {
         var computerName = "Mac mini"

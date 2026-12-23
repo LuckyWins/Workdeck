@@ -4,7 +4,7 @@ import Testing
 
 /// Signing in to another Mac once and adding it (other Macs spec §5).
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 final class MacAdderTests {
     private struct Facts: MacFacts {
         var computerName = "MacBook Pro"

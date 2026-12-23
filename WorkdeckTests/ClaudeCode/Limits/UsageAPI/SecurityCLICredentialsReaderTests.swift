@@ -76,7 +76,7 @@ struct SystemProcessRunnerTests {
         #expect(!result.timedOut)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func timesOutAndKillsTheProcess() {
         let start = Date()
         let result = SystemProcessRunner().run(URL(filePath: "/bin/sleep"), arguments: ["30"], timeout: 0.3)
@@ -88,7 +88,7 @@ struct SystemProcessRunnerTests {
 
     /// A grandchild that keeps stdout open after the child exited is not waited for: the run returns as it does
     /// when the output never ends (`timedOut`, no output), long before the grandchild's sleep ends.
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aGrandchildHoldingThePipeIsNotWaitedFor() {
         let start = Date()
         let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "(sleep 30) & printf hi"], timeout: 30)
@@ -103,7 +103,7 @@ struct SystemProcessRunnerTests {
         #expect(!result.timedOut)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func readsOutputLargerThanThePipeBuffer() {
         // The run's own limit is generous, so a loaded Mac does not cut it off; the wait for the end of the output
         // after exit stays the runner's 5 s at most.
@@ -113,7 +113,7 @@ struct SystemProcessRunnerTests {
         #expect(result.stdout.count == 200_000)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func killsAProcessThatIgnoresTerminate() {
         let start = Date()
         let result = SystemProcessRunner().run(URL(filePath: "/bin/sh"), arguments: ["-c", "trap '' TERM; sleep 30"], timeout: 0.3)

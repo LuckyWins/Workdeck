@@ -940,7 +940,7 @@ struct GitCheckoutTests {
 
     /// The queue of the worktrees goes from one call to the next without a pause, and what a call opened must not stay open
     /// until it has one: the app would run out of descriptors.
-    @Test(.timeLimit(.minutes(5))) func aCallsPipesAreClosedWithIt() async throws {
+    @Test(.hangGuard) func aCallsPipesAreClosedWithIt() async throws {
         let repository = try TestRepository(addTimeout: .seconds(120))
         defer { repository.remove() }
         // Each says which pipe has git's errors, and waits to be let go.

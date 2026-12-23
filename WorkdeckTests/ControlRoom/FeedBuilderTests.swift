@@ -190,6 +190,22 @@ struct FeedBuilderTests {
         #expect(calls(nextTurn) == [nil, "c"])
     }
 
+    /// Its `SubagentStop` never came: the turn's end names the background agents that still run.
+    @Test func aSubagentTheTurnsEndDoesNotNameRunsNoMore() {
+        func calls(alive: [String]?) -> [String?] {
+            self.calls(withoutDays(build([
+                event(.userPromptSubmit, 0), event(.subagentStart, 1) { $0.agentID = "x"; $0.agentType = "Explore" },
+                event(.stop, 2) { $0.backgroundAgentIDs = alive },
+                // A background agent that finished sets the main one to work again, without a prompt.
+                pre(3, "Bash", "b"), event(.notification, 4) { $0.notificationType = "permission_prompt" },
+            ])))
+        }
+        #expect(calls(alive: []) == ["b"])
+        #expect(calls(alive: ["x"]) == [nil])
+        // Not said.
+        #expect(calls(alive: nil) == [nil])
+    }
+
     @Test func stepsCarryTheirKind() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0), pre(1, "Bash", "a"), pre(2, "Edit", "b"), pre(3, "Grep", "c"), pre(4, "WebFetch", "d"), pre(5, "TodoWrite", "e"),
@@ -350,10 +366,22 @@ struct FeedBuilderTests {
         #expect(isAnswered(mainAsked + [step(3, "Read d.swift")]) == false)
     }
 
-    @Test func aCodexRequestEndsOnThatAgentsNextEvent() {
+    @Test func aCodexRequestEndsOnThatAgentsNextCall() {
         let asked = [event(.userPromptSubmit, 0), event(.permissionRequest, 2) { $0.action = "Bash · Run the tests" }]
         #expect(isAnswered(asked + [event(.preToolUse, 3) { $0.agentID = "worker"; $0.action = "Read a.swift" }]) == false)
         #expect(isAnswered(asked + [event(.preToolUse, 3) { $0.action = "Bash · Run the tests" }]) == true)
+    }
+
+    /// Whatever comes next, the feed and the notch agree whether a Codex chat still waits.
+    @Test(arguments: [nil, "worker"]) func aCodexRequestEndsAsTheNotchSaysSo(asking: String?) {
+        let asked = [event(.userPromptSubmit, 0), event(.permissionRequest, 2) { $0.agentID = asking }]
+        // Another request takes the place of this one, and a chat that ended is on no list.
+        for name in HookEventName.allCases where ![.permissionRequest, .sessionEnd].contains(name) {
+            for agent in [nil, "worker"] {
+                let events = asked + [event(name, 3) { $0.agentID = agent }]
+                #expect(isAnswered(events) == (SessionReducer.reduce(events)?.status != .waiting), "\(name) of \(agent ?? "main")")
+            }
+        }
     }
 
     @Test func aSubagentsRequestNamesItsOwnAction() {

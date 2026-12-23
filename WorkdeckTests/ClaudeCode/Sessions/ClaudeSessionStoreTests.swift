@@ -129,7 +129,7 @@ struct ClaudeSessionStoreTests {
         #expect(calls == 1)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func appendsAreSeenWithoutWaitingForTheTimer() async throws {
         start("s1")
         let store = makeStore()
@@ -334,8 +334,8 @@ struct ClaudeSessionStoreTests {
         HookEventFile.url(for: session, in: archive)
     }
 
-    private func makeArchivingStore(ownsFiles: Bool = true) -> ClaudeSessionStore {
-        ClaudeSessionStore(directory: directory, liveness: liveness, ownsFiles: ownsFiles, archiveDirectory: archive, clock: { fixedNow })
+    private func makeArchivingStore(ownsFiles: Bool = true, now: Date = fixedNow) -> ClaudeSessionStore {
+        ClaudeSessionStore(directory: directory, liveness: liveness, ownsFiles: ownsFiles, archiveDirectory: archive, clock: { now })
     }
 
     @Test func theTapGetsEveryEventInOrder() {
@@ -395,6 +395,27 @@ struct ClaudeSessionStoreTests {
         #expect(modified == lastWrite)
     }
 
+    /// A chat resumed every few days never expires, so its old days leave as the next ones come.
+    @Test func anAppendLeavesOutWhatIsOlderThanTheArchiveKeeps() throws {
+        let day: TimeInterval = 86_400
+        endedSession("s1")
+        makeArchivingStore().reload()
+        endedSession("s1", at: 5 * day)
+        makeArchivingStore(now: fixedNow.addingTimeInterval(5 * day + 1)).reload()
+        // Whoever reads it meanwhile, or a crash, finds the whole file: it is replaced, never cut in place.
+        let reading = try FileHandle(forReadingFrom: archivedFile("s1"))
+        let before = try Data(contentsOf: archivedFile("s1"))
+
+        endedSession("s1", at: 10 * day)
+        makeArchivingStore(now: fixedNow.addingTimeInterval(10 * day + 1)).reload()
+        #expect(!fileExists("s1"))
+        let events = try HookEventFile.read(from: archivedFile("s1"), offset: 0).events
+        #expect(events.map(\.time) == [5 * day, 5 * day + 1, 10 * day, 10 * day + 1].map { fixedNow.addingTimeInterval($0) })
+        #expect(try reading.readToEnd() == before)
+        #expect(try FileManager.default.attributesOfItem(atPath: archivedFile("s1").path)[.posixPermissions] as? Int == 0o600)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: archive.path) == ["s1.jsonl"])
+    }
+
     @Test func anArchiveWithoutItsLastNewlineGetsOneBeforeTheNextLines() throws {
         try FileManager.default.createDirectory(at: archive, withIntermediateDirectories: true)
         let first = try HookEventFile.line(for: hookEvent(.sessionStart, at: 0, session: "s1"))
@@ -430,7 +451,12 @@ struct ClaudeSessionStoreTests {
         writeSessionEvent(hookEvent(.sessionStart, at: 0, session: "new"), to: archive)
         try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-8 * 86_400)], ofItemAtPath: archivedFile("old").path)
         try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-6 * 86_400)], ofItemAtPath: archivedFile("new").path)
+        // What a crash left as it wrote one.
+        let left = archive.appending(path: ".new.jsonl.0123")
+        try Data().write(to: left)
+        try FileManager.default.setAttributes([.modificationDate: fixedNow.addingTimeInterval(-8 * 86_400)], ofItemAtPath: left.path)
         makeArchivingStore().removeExpiredArchives(now: fixedNow)
+        #expect(!FileManager.default.fileExists(atPath: left.path))
         #expect(!FileManager.default.fileExists(atPath: archivedFile("old").path))
         #expect(FileManager.default.fileExists(atPath: archivedFile("new").path))
     }

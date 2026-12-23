@@ -145,7 +145,7 @@ struct CodexLimitsSourceTests {
         #expect(source.takeAlerts(isEnabled: false, notch: NotchSettings(defaults: defaults), settings: CodexSettings(defaults: defaults)).isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aTimerLetsResetsBeNoticed() async {
         let source = CodexLimitsSource(root: root, watcher: watcher, fetcher: FakeFetcher(.failed), clock: { [now] in now.value }, tickInterval: .milliseconds(20))
         let ticks = Box(0)
@@ -157,7 +157,7 @@ struct CodexLimitsSourceTests {
         source.stop()
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aFileAppendedWithoutAnEventIsReadOnTheTick() async throws {
         let url = try writeSession(3, at: "2026-10-05T11:00:00.000Z")
         let source = CodexLimitsSource(root: root, watcher: watcher, fetcher: FakeFetcher(.failed), clock: { [now] in now.value }, tickInterval: .milliseconds(20))

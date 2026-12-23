@@ -101,7 +101,7 @@ struct DemoModeTests {
         #expect(participant.calls == ["start", "tick", "stop"])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theTimerTicks() async {
         let demo = DemoMode(clock: { [now] in now.value }, tickInterval: .milliseconds(20))
         demo.register(participant)

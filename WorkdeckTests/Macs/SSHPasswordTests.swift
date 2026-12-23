@@ -4,7 +4,7 @@ import Testing
 
 /// The password on its way to `ssh` (other Macs spec §5): the real script under `/bin/sh`, and the pipe it reads.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct SSHPasswordTests {
     private let folder = makeTemporaryDirectory()
     private let clock = ContinuousClock()

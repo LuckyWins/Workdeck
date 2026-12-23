@@ -39,7 +39,7 @@ struct CodexSessionFilesTests {
         #expect(CodexSessionFiles.tail(of: url, maxBytes: 50)?.count == 50)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theWatcherReportsANewFile() async throws {
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let watcher = FSEventsSessionsWatcher()

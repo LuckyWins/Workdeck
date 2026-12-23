@@ -6,7 +6,7 @@ import Testing
 
 /// Settings → Macs (other Macs spec §10), off every screen and with a pasteboard of its own.
 @MainActor
-@Suite(.serialized, .timeLimit(.minutes(1)))
+@Suite(.serialized, .hangGuard)
 final class MacsSettingsTests {
     private typealias Views = ControlRoomMarkdownViewTests
     private let pasteboard = NSPasteboard.withUniqueName()

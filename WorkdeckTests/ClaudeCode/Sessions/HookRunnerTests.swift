@@ -69,7 +69,7 @@ struct HookRunnerTests {
         HookRunner(directory: file).run(stdin: input(["hook_event_name": "Stop", "session_id": sessionID]), environment: [:], now: fixedNow)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func boundedInputDrainsOversizedInput() async throws {
         let pipe = Pipe()
         let writer = pipe.fileHandleForWriting
