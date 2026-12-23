@@ -74,3 +74,58 @@ final class FakePeerVerifier: PeerVerifying, @unchecked Sendable {
         return trusted
     }
 }
+
+/// Other Macs as the socket brings them: records what was asked, and holds the channels it was given.
+@MainActor
+final class FakeVisitors: VisitorsControlling {
+    static let hello = MacHello(
+        id: MacID("0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50")!, name: "Mac mini", user: "sam", model: "Mac16,10", chip: "M5 Pro",
+        version: "1.5.0", oldest: 1, newest: 1, addresses: ["mac-mini.local"], hostKeys: [SSHKeyPair(seed: Data(0..<32))!.publicKey])
+
+    var refusal: LinkRefusal?
+    private(set) var helloCount = 0
+    private(set) var pairs: [MacPairRequest] = []
+    private(set) var invitations: [String?] = []
+    private(set) var links: [MacID] = []
+    private(set) var channels: [any LineChannel] = []
+
+    var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty }
+
+    func hello() async -> MacHello {
+        helloCount += 1
+        return Self.hello
+    }
+
+    func pair(_ request: MacPairRequest, invitation: String?) async -> LinkRefusal? {
+        pairs.append(request)
+        invitations.append(invitation)
+        return refusal
+    }
+
+    func mayLink(_ id: MacID) -> LinkRefusal? {
+        links.append(id)
+        return refusal
+    }
+
+    func open(_ id: MacID, over channel: any LineChannel) {
+        channels.append(channel)
+    }
+
+    /// Those that are over, before another is waited for.
+    func forgetChannels() {
+        channels = []
+    }
+}
+
+extension AppLinkHandler {
+    /// For what is not about other Macs.
+    convenience init(lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: any SettingsControlling) {
+        self.init(lid: lid, tmux: tmux, settings: settings, visitors: FakeVisitors())
+    }
+
+    /// What is answered; a stream reads as an error no request has.
+    func response(to line: String) async -> AppLinkResponse {
+        guard case .answer(let response) = await answer(line) else { return AppLinkResponse(error: "a stream") }
+        return response
+    }
+}

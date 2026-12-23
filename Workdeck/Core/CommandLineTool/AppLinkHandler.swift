@@ -9,9 +9,31 @@ protocol LidControlling: AnyObject {
     func set(_ on: Bool) async -> String?
 }
 
+/// Other Macs as the command brings them: who this Mac is to them, adding one's key, and a link's own say (other Macs spec
+/// §4, §5).
+@MainActor
+protocol VisitorsControlling: AnyObject {
+    func hello() async -> MacHello
+    /// `nil` once its key is let in. `invitation` is the one it came by; without one it was signed in to this Mac.
+    func pair(_ request: MacPairRequest, invitation: String?) async -> LinkRefusal?
+    /// `nil` when it may.
+    func mayLink(_ id: MacID) -> LinkRefusal?
+    func open(_ id: MacID, over channel: any LineChannel)
+}
+
+/// What a request gets.
+nonisolated enum AppLinkReply: Sendable {
+    /// Takes the connection over, for as long as the channel lives.
+    typealias Stream = @MainActor (any LineChannel) -> Void
+
+    case answer(AppLinkResponse)
+    /// An empty answer, then the connection is the stream's.
+    case stream(Stream)
+}
+
 /// Answers the command's requests: one JSON `AppLinkCall` per line (settings spec §6.1). Only the requests of
-/// `AppLinkRequest` run (settings spec §6.2): Closed-Lid Mode, Workdeck's tmux server, and the settings and accounts
-/// through `SettingsControlling`; a new request needs its own security review.
+/// `AppLinkRequest` run (settings spec §6.2): Closed-Lid Mode, Workdeck's tmux server, the settings and accounts
+/// through `SettingsControlling`, and other Macs through `VisitorsControlling`; a new request needs its own security review.
 @MainActor
 final class AppLinkHandler {
     /// The answer to anything that is not a request this handler answers.
@@ -23,32 +45,51 @@ final class AppLinkHandler {
     private let lid: LidControlling
     private let tmux: @Sendable () async -> String?
     private let settings: any SettingsControlling
+    private let visitors: any VisitorsControlling
 
     /// `tmux` starts Workdeck's tmux server off the main actor: `nil` when it runs, else the error line.
-    init(lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: any SettingsControlling) {
+    init(
+        lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: any SettingsControlling,
+        visitors: any VisitorsControlling
+    ) {
         self.lid = lid
         self.tmux = tmux
         self.settings = settings
+        self.visitors = visitors
     }
 
     /// `line` is the request line without its newline.
-    func answer(_ line: String) async -> AppLinkResponse {
-        guard let request = Self.requestName(in: line) else { return unknown() }
+    func answer(_ line: String) async -> AppLinkReply {
+        guard let request = Self.requestName(in: line) else { return .answer(unknown()) }
         // A known request with a field of another type runs nothing, whichever request it is.
-        guard let call = Self.call(from: line) else { return bad(request) }
+        guard let call = Self.call(from: line) else { return .answer(bad(request)) }
         switch request {
         case .lidStatus:
             logRequest(request)
-            return AppLinkResponse(lid: lid.report)
+            return .answer(AppLinkResponse(lid: lid.report))
         case .lidOn, .lidOff:
             logRequest(request)
             let error = await lid.set(request == .lidOn)
-            return AppLinkResponse(error: error, lid: lid.report)
+            return .answer(AppLinkResponse(error: error, lid: lid.report))
         case .startTmux:
             logRequest(request)
-            return AppLinkResponse(error: await tmux())
+            return .answer(AppLinkResponse(error: await tmux()))
         case .settings, .set, .review, .apply, .accountAdd, .accountRemove, .defaultAccount, .accountPower:
-            return await answerSettings(call)
+            return .answer(await answerSettings(call))
+        case .macHello:
+            logRequest(request)
+            return .answer(AppLinkResponse(hello: await visitors.hello()))
+        case .macPair:
+            guard let mac = call.mac, let id = mac.id.flatMap(MacID.init(rawValue:)), let name = mac.name,
+                  let key = mac.key.flatMap(SSHPublicKey.init(line:)) else { return .answer(bad(request)) }
+            logRequest(request)
+            let refusal = await visitors.pair(MacPairRequest(id: id, name: name, key: key), invitation: mac.invitation)
+            return .answer(AppLinkResponse(refusal: refusal))
+        case .macLink:
+            guard let id = call.mac?.id.flatMap(MacID.init(rawValue:)) else { return .answer(bad(request)) }
+            logRequest(request)
+            if let refusal = visitors.mayLink(id) { return .answer(AppLinkResponse(refusal: refusal)) }
+            return .stream { [visitors] in visitors.open(id, over: $0) }
         }
     }
 
@@ -91,7 +132,7 @@ final class AppLinkHandler {
             logRequest(call)
             let refusal = settings.setAccountPower(name: power.name, on: power.on)
             return AppLinkResponse(error: refusal?.text, settings: await settings.report())
-        case .lidStatus, .lidOn, .lidOff, .startTmux:
+        case .lidStatus, .lidOn, .lidOff, .startTmux, .macHello, .macPair, .macLink:
             // Never reached: only keeps the switch exhaustive.
             return unknown()
         }
@@ -126,7 +167,7 @@ final class AppLinkHandler {
         return try? JSONDecoder().decode(AppLinkCall.self, from: Data(line.utf8))
     }
 
-    /// The request and its fixed fields; never `name`, `project`, `account` or `digest`.
+    /// The request and its fixed fields; never `name`, `project`, `account`, `digest` or `mac`.
     nonisolated static func logDescription(of call: AppLinkCall) -> String {
         var parts = ["request \(call.request.rawValue)"]
         if let setting = call.setting { parts.append("setting \(setting.rawValue)") }

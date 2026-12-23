@@ -76,6 +76,49 @@ private nonisolated enum TestClient {
         }
     }
 
+    /// A connection that stays open, as a link's does. Its waits are on threads of their own.
+    final class Held: Sendable {
+        private let descriptor: Int32
+
+        /// `nil` when nothing takes the connection. Without a `request` it only connects.
+        static func open(_ socketURL: URL, _ request: String?) async -> Held? {
+            await onOwnThread {
+                let descriptor = connected(to: socketURL.path(percentEncoded: false))
+                guard descriptor >= 0 else { return nil }
+                let held = Held(descriptor)
+                if let request { held.send(request) }
+                return held
+            }
+        }
+
+        private init(_ descriptor: Int32) { self.descriptor = descriptor }
+
+        deinit { close(descriptor) }
+
+        func send(_ text: String) {
+            Data(text.utf8).withUnsafeBytes { _ = write(descriptor, $0.baseAddress!, $0.count) }
+        }
+
+        /// The next line, or `nil` once the server has closed the connection; "nothing came" after 10 s.
+        func line() async -> String? {
+            await onOwnThread { [self] in
+                var line = Data()
+                var byte: UInt8 = 0
+                while true {
+                    let count = read(descriptor, &byte, 1)
+                    if count == 1, byte == UInt8(ascii: "\n") { return String(decoding: line, as: UTF8.self) }
+                    if count == 1 {
+                        line.append(byte)
+                    } else if count == 0 || errno == ECONNRESET {
+                        return nil
+                    } else if errno != EINTR {
+                        return "nothing came"
+                    }
+                }
+            }
+        }
+    }
+
     private static func run(_ path: String, _ request: Data?, endWriting: Bool) -> Outcome {
         let descriptor = connected(to: path)
         defer { if descriptor >= 0 { close(descriptor) } }
@@ -181,12 +224,13 @@ struct AppLinkServerTests {
         _ socketURL: URL,
         lid: FakeLidControl,
         tmux: FakeTmuxStart = FakeTmuxStart(),
+        visitors: FakeVisitors = FakeVisitors(),
         verifier: PeerVerifying,
         timeout: Duration = .seconds(2)
     ) -> AppLinkServer {
         AppLinkServer(
-            socketURL: socketURL, verifier: verifier, handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl()),
-            timeout: timeout)
+            socketURL: socketURL, verifier: verifier,
+            handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl(), visitors: visitors), timeout: timeout)
     }
 
     private func answer(_ outcome: TestClient.Outcome) throws -> AppLinkResponse {
@@ -464,7 +508,7 @@ struct AppLinkServerTests {
         let bound = try AppLinkSocket.listen(at: socketURL)
         var listener: AppLinkListener? = AppLinkListener(
             descriptor: bound.descriptor, verifier: FakePeerVerifier(trusted: true), timeout: .seconds(1),
-            answer: { _ in AppLinkResponse() })
+            answer: { _ in .answer(AppLinkResponse()) })
         listener?.resume()
         listener?.pauseAcceptingForTests()
         listener = nil
@@ -495,6 +539,145 @@ struct AppLinkServerTests {
         let server = makeServer(
             AppLink.socketURL(supportDirectory: folder), lid: FakeLidControl(), verifier: FakePeerVerifier(trusted: true))
         #expect(throws: AppLinkSocket.Failure.pathTooLong) { try server.start() }
+    }
+
+    // MARK: Other Macs' links
+
+    private let linkLine = #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50"}}"# + "\n"
+
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        var time = OwnTime(.seconds(10))
+        while !condition() {
+            guard time.isLeft() else { return false }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+        return true
+    }
+
+    /// Links that are open: each was answered `{}`.
+    private func openStreams(_ count: Int, at socketURL: URL) async throws -> [TestClient.Held] {
+        var held: [TestClient.Held] = []
+        for _ in 0..<count {
+            let client = try #require(await TestClient.Held.open(socketURL, linkLine))
+            #expect(await client.line() == "{}")
+            held.append(client)
+        }
+        return held
+    }
+
+    @Test func aStreamStaysOpenAndCarriesLines() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let visitors = FakeVisitors()
+        let server = makeServer(
+            socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true), timeout: .milliseconds(200))
+        try server.start()
+        defer { server.stop() }
+
+        let client = try await openStreams(1, at: socketURL)[0]
+        try #require(await waitFor { !visitors.channels.isEmpty })
+        let channel = visitors.channels[0]
+        var lines = channel.lines.makeAsyncIterator()
+        // Well past the time a request has.
+        try await Task.sleep(for: .milliseconds(600))
+        let long = String(repeating: "a", count: 200_000)
+        client.send("one\n")
+        #expect(await lines.next(isolation: #isolation) == Data("one".utf8))
+        channel.send(Data(long.utf8))
+        #expect(await client.line() == long)
+        // What was said before the end arrives, then the end.
+        channel.send(Data("last".utf8))
+        channel.close()
+        #expect(await client.line() == "last")
+        #expect(await client.line() == nil)
+        #expect(await lines.next(isolation: #isolation) == nil)
+    }
+
+    @Test func aNinthStreamIsRefused() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let visitors = FakeVisitors()
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+        defer { server.stop() }
+
+        var held = try await openStreams(8, at: socketURL)
+        let ninth = await TestClient.exchange(socketURL, linkLine)
+        #expect(ninth.closed)
+        #expect(try answer(ninth) == AppLinkResponse(refusal: .tooMany))
+        // One that ended makes room, whichever side ended it.
+        try #require(await waitFor { visitors.channels.count == 8 })
+        held.removeFirst()
+        visitors.channels[7].close()
+        var opened = 0
+        for _ in 0..<200 where opened < 2 {
+            let client = try #require(await TestClient.Held.open(socketURL, linkLine))
+            if await client.line() == "{}" {
+                opened += 1
+                held.append(client)
+            } else {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
+        #expect(opened == 2)
+        #expect(try answer(await TestClient.exchange(socketURL, linkLine)).refusal == .tooMany)
+        withExtendedLifetime(held) {}
+    }
+
+    @Test func streamsDoNotUseUpTheConnections() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let server = makeServer(socketURL, lid: FakeLidControl(), verifier: FakePeerVerifier(trusted: true), timeout: .seconds(30))
+        try server.start()
+        defer { server.stop() }
+
+        let streams = try await openStreams(8, at: socketURL)
+        // All but one of the places for requests are taken, by clients that say nothing.
+        var silent: [TestClient.Held] = []
+        for _ in 0..<15 { silent.append(try #require(await TestClient.Held.open(socketURL, nil))) }
+        let outcome = await TestClient.exchange(socketURL, line("lid-status"))
+        #expect(try answer(outcome) == AppLinkResponse(lid: FakeLidControl.sample))
+        withExtendedLifetime((streams, silent)) {}
+    }
+
+    @Test func stoppingEndsTheStreams() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let visitors = FakeVisitors()
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true))
+        try server.start()
+
+        let streams = try await openStreams(2, at: socketURL)
+        try #require(await waitFor { visitors.channels.count == 2 })
+        server.stop()
+        for (client, channel) in zip(streams, visitors.channels) {
+            #expect(await client.line() == nil)
+            var lines = channel.lines.makeAsyncIterator()
+            #expect(await lines.next(isolation: #isolation) == nil)
+        }
+    }
+
+    @Test func anUntrustedPeerGetsNoStream() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let visitors = FakeVisitors()
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: false))
+        try server.start()
+        defer { server.stop() }
+
+        let key = SSHKeyPair(seed: Data(0..<32))!.publicKey.line
+        let pair = #"{"request":"mac-pair","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","name":"Mac mini","key":"\#(key)"}}"#
+        for request in [linkLine, line("mac-hello"), pair + "\n"] {
+            let outcome = await TestClient.exchange(socketURL, request)
+            #expect(outcome.closed)
+            #expect(outcome.data.isEmpty)
+        }
+        #expect(!visitors.wasTouched)
     }
 
     // MARK: The real signature check

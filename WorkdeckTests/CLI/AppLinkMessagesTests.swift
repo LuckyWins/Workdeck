@@ -6,7 +6,7 @@ struct AppLinkMessagesTests {
     @Test func requestRawValues() {
         #expect(AppLinkRequest.allCases.map(\.rawValue) == [
             "lid-status", "lid-on", "lid-off", "start-tmux", "settings", "set", "review", "apply", "account-add",
-            "account-remove", "default-account", "account-power",
+            "account-remove", "default-account", "account-power", "mac-hello", "mac-pair", "mac-link",
         ])
         #expect(LinkSetting.allCases.map(\.rawValue) == ["launch-at-login", "battery-floor", "fetch-usage", "tmux-chats"])
         #expect(LinkReviewKind.allCases.map(\.rawValue) == ["status-line", "claude-hooks", "codex-hooks"])
@@ -53,7 +53,8 @@ struct AppLinkMessagesTests {
     @Test func everyFieldRoundTrips() throws {
         let call = AppLinkCall(
             request: .apply, setting: .tmuxChats, value: .bool(false), kind: .codexHooks, action: .disconnect,
-            digest: String(repeating: "ab", count: 32), name: "work", project: "-Users-me-code", account: "work")
+            digest: String(repeating: "ab", count: 32), name: "work", project: "-Users-me-code", account: "work",
+            mac: MacCall(id: "i", name: "n", key: "k", invitation: "v", target: "t", user: "u", password: "p"))
         #expect(try JSONDecoder().decode(AppLinkCall.self, from: JSONEncoder().encode(call)) == call)
     }
 
@@ -78,6 +79,17 @@ struct AppLinkMessagesTests {
         let response = AppLinkResponse(error: nil, lid: report)
         let decoded = try JSONDecoder().decode(AppLinkResponse.self, from: JSONEncoder().encode(response))
         #expect(decoded == response)
+    }
+
+    /// Logs and test failures print descriptions, and an invitation or a password lets someone in.
+    @Test func aMacsFieldsAreNamedOnly() {
+        let mac = MacCall(name: "Mac mini", invitation: "0123456789abcdef", password: "s3cret")
+        let call = AppLinkCall(request: .macPair, mac: mac)
+        #expect("\(mac)" == "MacCall(name, invitation, password)")
+        for text in ["\(call)", String(reflecting: call), { var out = ""; dump(call, to: &out); return out }()] {
+            #expect(text.contains("invitation"))
+            #expect(!text.contains("mini") && !text.contains("0123") && !text.contains("s3cret"))
+        }
     }
 
     @Test func requestsAreCappedAtOneKilobyte() {

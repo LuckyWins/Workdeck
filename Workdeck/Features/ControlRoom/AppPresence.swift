@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// How the app was started, read from its launch Apple event (control room spec §3).
+/// How the app was started, read from its arguments and its launch Apple event (control room spec §3).
 nonisolated enum LaunchKind: String, Equatable, Sendable {
     /// Started as a login item: nothing opens.
     case login
@@ -9,10 +9,14 @@ nonisolated enum LaunchKind: String, Equatable, Sendable {
     case byHand
     /// macOS gave no flag: Spotlight, Finder and `open` launch this way; the window opens.
     case unknown
+    /// Another Mac asked for it (other Macs spec §4): nothing opens.
+    case background
 
-    /// Reads `keyAEPropData` of the launch event. Only a login flag and a different, present flag are told apart; an
-    /// event without the parameter is `.unknown`, since a login launch may arrive that way too.
-    static func detect(event: NSAppleEventDescriptor?) -> LaunchKind {
+    /// The argument first: `open` gives such a launch no flag of its own. Then `keyAEPropData` of the launch event. Only a
+    /// login flag and a different, present flag are told apart; an event without the parameter is `.unknown`, since a login
+    /// launch may arrive that way too.
+    static func detect(arguments: [String], event: NSAppleEventDescriptor?) -> LaunchKind {
+        if arguments.dropFirst().contains(AppLink.backgroundArgument) { return .background }
         guard let flag = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData)) else { return .unknown }
         if flag.enumCodeValue == OSType(keyAELaunchedAsLogInItem) { return .login }
         return .byHand
@@ -37,7 +41,7 @@ struct SystemActivationPolicy: ActivationPolicySetting {
 }
 
 /// Workdeck shows in the Dock and ⌘Tab while Control Room is open and goes back to the menu bar when it closes; it
-/// opens the window when the app is reopened or started any way but as a login item (spec §12.1).
+/// opens the window when the app is reopened or started any way but as a login item or for another Mac (spec §12.1).
 final class ControlRoomPresence {
     private let policy: any ActivationPolicySetting
     private let openWindow: () -> Void
@@ -54,7 +58,7 @@ final class ControlRoomPresence {
     }
 
     func shouldOpenAtLaunch(_ kind: LaunchKind) -> Bool {
-        kind != .login
+        kind != .login && kind != .background
     }
 
     func launched(_ kind: LaunchKind) {

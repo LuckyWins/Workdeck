@@ -19,6 +19,7 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
 
     let lines: AsyncStream<Data>
     private let received: AsyncStream<Data>.Continuation
+    private let onClose: (@Sendable () -> Void)?
     private let queue = DispatchQueue(label: "com.appcreators.workdeck.link")
     private let input: SourcedDescriptor
     private let output: SourcedDescriptor
@@ -34,9 +35,10 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
     private var isClosed = false
 
     /// Takes over the descriptors, which may be the same one, and closes them. With `waitsForMarker` the first line is the
-    /// first one that starts with `LinkLine.marker`, without it.
-    init(read: Int32, write: Int32, waitsForMarker: Bool) {
+    /// first one that starts with `LinkLine.marker`, without it. `onClose` is told once, whichever side ended the channel.
+    init(read: Int32, write: Int32, waitsForMarker: Bool, onClose: (@Sendable () -> Void)? = nil) {
         self.waitsForMarker = waitsForMarker
+        self.onClose = onClose
         (lines, received) = AsyncStream.makeStream()
         input = SourcedDescriptor(read)
         output = write == read ? input : SourcedDescriptor(write)
@@ -86,6 +88,7 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
         writer = nil
         queue.async { [output] in output.release() }
         received.finish()
+        onClose?()
     }
 
     private func readAvailable() {

@@ -22,13 +22,17 @@ struct AppPresenceTests {
         return event
     }
 
+    private func detect(event: NSAppleEventDescriptor?, arguments: [String] = []) -> LaunchKind {
+        LaunchKind.detect(arguments: ["/Applications/Workdeck.app/Contents/MacOS/Workdeck"] + arguments, event: event)
+    }
+
     private func presence(opened: @escaping () -> Void = {}) -> (ControlRoomPresence, FakeActivationPolicy) {
         let policy = FakeActivationPolicy()
         return (ControlRoomPresence(policy: policy, openWindow: opened), policy)
     }
 
     @Test func aLoginLaunchOpensNothing() {
-        let kind = LaunchKind.detect(event: event(flag: OSType(keyAELaunchedAsLogInItem)))
+        let kind = detect(event: event(flag: OSType(keyAELaunchedAsLogInItem)))
         #expect(kind == .login)
         var opened = 0
         let (presence, _) = presence { opened += 1 }
@@ -41,7 +45,7 @@ struct AppPresenceTests {
     /// CoreServicesUIAgent) and `open` launch with no flag and log `unknown` (manual pass, 2026-12-15), which opens the
     /// window too.
     @Test func aLaunchWithAFlagOtherThanLoginOpensTheWindow() {
-        let kind = LaunchKind.detect(event: event(flag: OSType(keyAELaunchedAsServiceItem)))
+        let kind = detect(event: event(flag: OSType(keyAELaunchedAsServiceItem)))
         #expect(kind == .byHand)
         var opened = 0
         let (presence, _) = presence { opened += 1 }
@@ -50,11 +54,33 @@ struct AppPresenceTests {
     }
 
     @Test func anUnknownLaunchOpensTheWindow() {
-        #expect(LaunchKind.detect(event: event(flag: nil)) == .unknown)
-        #expect(LaunchKind.detect(event: nil) == .unknown)
+        #expect(detect(event: event(flag: nil)) == .unknown)
+        #expect(detect(event: nil) == .unknown)
         var opened = 0
         let (presence, _) = presence { opened += 1 }
         presence.launched(.unknown)
+        #expect(opened == 1)
+    }
+
+    /// Another Mac's Try Now starts Workdeck so: whoever works at this Mac sees nothing of it.
+    @Test func aBackgroundLaunchOpensNoWindow() {
+        // `open` gives it no flag, and a flag would not count either.
+        for flag in [nil, OSType(keyAELaunchedAsServiceItem), OSType(keyAELaunchedAsLogInItem)] {
+            #expect(detect(event: event(flag: flag), arguments: ["--background"]) == .background)
+        }
+        #expect(detect(event: nil, arguments: ["--background"]) == .background)
+        var opened = 0
+        let (presence, policy) = presence { opened += 1 }
+        presence.launched(.background)
+        #expect(!presence.shouldOpenAtLaunch(.background))
+        #expect(opened == 0)
+        #expect(policy.calls.isEmpty)
+
+        // Any other argument changes nothing, nor does where the app is.
+        #expect(detect(event: event(flag: nil), arguments: ["-ApplePersistenceIgnoreState", "YES"]) == .unknown)
+        #expect(LaunchKind.detect(arguments: ["--background"], event: nil) == .unknown)
+        // It counts for the launch alone: a click on Workdeck opens the window as ever.
+        presence.reopened()
         #expect(opened == 1)
     }
 

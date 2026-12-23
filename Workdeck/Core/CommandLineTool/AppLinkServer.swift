@@ -2,8 +2,9 @@ import Foundation
 import OSLog
 
 /// The app's end of the `workdeck` command's socket (CLI spec §7.3): one JSON request line per connection, answered
-/// with one JSON line, written whole, then closed (settings spec §6.1). Sockets are accepted, checked, read and written
-/// on a background queue; only the request line reaches the main actor, through the handler.
+/// with one JSON line, written whole, then closed (settings spec §6.1). Another Mac's link keeps its connection after the
+/// answer (other Macs spec §4). Sockets are accepted, checked, read and written on a background queue; only the request
+/// line reaches the main actor, through the handler.
 final class AppLinkServer {
     private let socketURL: URL
     private let verifier: PeerVerifying
@@ -41,7 +42,7 @@ final class AppLinkServer {
         boundFile = bound.file
     }
 
-    /// Stops accepting, closes open connections and removes the socket file.
+    /// Stops accepting, closes open connections and links and removes the socket file.
     func stop() {
         guard let listener else { return }
         listener.cancel()
@@ -128,22 +129,25 @@ nonisolated enum AppLinkSocket {
 nonisolated final class AppLinkListener: @unchecked Sendable {
     /// Connections being read or answered at once; more are closed at once.
     static let maxConnections = 16
+    /// Links of other Macs open at once, beside those; one more is refused.
+    static let maxStreams = 8
 
     private let queue = DispatchQueue(label: "com.appcreators.workdeck.app-link")
     private let descriptor: Int32
     private let verifier: PeerVerifying
     private let timeout: Duration
-    private let answer: @Sendable (String) async -> AppLinkResponse
+    private let answer: @Sendable (String) async -> AppLinkReply
     private var source: DispatchSourceRead?
     /// The accept source is suspended for a moment after the process ran out of descriptors.
     private var isAcceptPaused = false
     private var connections: [ObjectIdentifier: AppLinkConnection] = [:]
+    private var streams: [UUID: DescriptorChannel] = [:]
 
     init(
         descriptor: Int32,
         verifier: PeerVerifying,
         timeout: Duration,
-        answer: @escaping @Sendable (String) async -> AppLinkResponse
+        answer: @escaping @Sendable (String) async -> AppLinkReply
     ) {
         self.descriptor = descriptor
         self.verifier = verifier
@@ -163,6 +167,7 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
         for connection in connections.values {
             connection.close()
         }
+        streams.values.forEach { $0.close() }
     }
 
     func resume() {
@@ -173,7 +178,7 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
         source.resume()
     }
 
-    /// Closes the listening socket and every open connection; an answer still on its way is dropped.
+    /// Closes the listening socket and every open connection and stream; an answer still on its way is dropped.
     func cancel() {
         queue.sync {
             if let source {
@@ -190,6 +195,8 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
             for connection in open {
                 connection.close()
             }
+            streams.values.forEach { $0.close() }
+            streams.removeAll()
         }
     }
 
@@ -260,6 +267,8 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
             queue: queue,
             timeout: timeout,
             answer: answer,
+            hasRoomForStream: { [weak self] in self?.hasRoomForStream ?? false },
+            onStream: { [weak self] in self?.openStream($0, $1) },
             onClose: { [weak self] connection in
                 self?.connections[ObjectIdentifier(connection)] = nil
             }
@@ -267,11 +276,28 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
         connections[ObjectIdentifier(connection)] = connection
         connection.start()
     }
+
+    /// Those whose `{}` is still going out count too.
+    private var hasRoomForStream: Bool {
+        streams.count + connections.values.count(where: \.isStream) < Self.maxStreams
+    }
+
+    /// A descriptor of its own for the stream: the connection's one is closed with the sources on it.
+    private func openStream(_ connected: Int32, _ open: @escaping AppLinkReply.Stream) {
+        let descriptor = fcntl(connected, F_DUPFD_CLOEXEC, 0)
+        guard descriptor >= 0 else { return }
+        let id = UUID()
+        let channel = DescriptorChannel(read: descriptor, write: descriptor, waitsForMarker: false) { [weak self] in
+            self?.queue.async { [weak self] in self?.streams[id] = nil }
+        }
+        streams[id] = channel
+        Task { @MainActor in open(channel) }
+    }
 }
 
 /// One accepted, trusted connection: reads one line within the timeout, asks the handler (which is not cut off), writes
-/// one JSON line, closes. The answer goes out as the client reads it, within `writeTimeout`. Lives on its listener's
-/// queue.
+/// one JSON line, closes; a stream goes on over a descriptor of its own. The answer goes out as the client reads it, within
+/// `writeTimeout`. Lives on its listener's queue.
 nonisolated final class AppLinkConnection: @unchecked Sendable {
     private enum State {
         case reading
@@ -289,7 +315,9 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
     private var descriptor: Int32 { sourced.descriptor }
     private let queue: DispatchQueue
     private let timeout: Duration
-    private let answer: @Sendable (String) async -> AppLinkResponse
+    private let answer: @Sendable (String) async -> AppLinkReply
+    private let hasRoomForStream: () -> Bool
+    private let onStream: (Int32, @escaping AppLinkReply.Stream) -> Void
     private let onClose: (AppLinkConnection) -> Void
     private let reader: DispatchSourceRead
     /// Made when the socket first takes no more of the answer; fires each time it has room again (`POLLOUT`).
@@ -301,18 +329,25 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
     private var written = 0
     /// When the answer must be out; set as writing begins.
     private var writeDeadline: DispatchTime?
+    /// What takes the connection over once its answer, `{}`, is out.
+    private var stream: AppLinkReply.Stream?
+    var isStream: Bool { stream != nil }
 
     init(
         descriptor: Int32,
         queue: DispatchQueue,
         timeout: Duration,
-        answer: @escaping @Sendable (String) async -> AppLinkResponse,
+        answer: @escaping @Sendable (String) async -> AppLinkReply,
+        hasRoomForStream: @escaping () -> Bool,
+        onStream: @escaping (Int32, @escaping AppLinkReply.Stream) -> Void,
         onClose: @escaping (AppLinkConnection) -> Void
     ) {
         sourced = SourcedDescriptor(descriptor)
         self.queue = queue
         self.timeout = timeout
         self.answer = answer
+        self.hasRoomForStream = hasRoomForStream
+        self.onStream = onStream
         self.onClose = onClose
         reader = DispatchSource.makeReadSource(fileDescriptor: descriptor, queue: queue)
         timer = DispatchSource.makeTimerSource(queue: queue)
@@ -375,7 +410,7 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
     private func refuse() {
         WorkdeckLog.cli.notice("unknown request")
         beginAnswering()
-        finish(AppLinkResponse(error: AppLinkHandler.unknownRequest))
+        finish(.answer(AppLinkResponse(error: AppLinkHandler.unknownRequest)))
     }
 
     private func handle(_ line: String) {
@@ -383,8 +418,8 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         let answer = self.answer
         let queue = self.queue
         Task {
-            let response = await answer(line)
-            queue.async { self.finish(response) }
+            let reply = await answer(line)
+            queue.async { self.finish(reply) }
         }
     }
 
@@ -396,8 +431,19 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         reader.suspend()
     }
 
-    private func finish(_ response: AppLinkResponse) {
+    private func finish(_ reply: AppLinkReply) {
         guard state == .answering else { return }
+        let response: AppLinkResponse
+        switch reply {
+        case .answer(let answer):
+            response = answer
+        case .stream(let open) where hasRoomForStream():
+            stream = open
+            response = AppLinkResponse()
+        case .stream:
+            WorkdeckLog.cli.notice("too many streams")
+            response = AppLinkResponse(refusal: .tooMany)
+        }
         var data = (try? JSONEncoder().encode(response)) ?? Data()
         data.append(UInt8(ascii: "\n"))
         pending = Array(data)
@@ -427,9 +473,10 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
                 return
             } else {
                 // A peer that left gets nothing more.
-                break
+                return close()
             }
         }
+        if let stream { onStream(descriptor, stream) }
         close()
     }
 

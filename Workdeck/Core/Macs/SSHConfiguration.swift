@@ -6,6 +6,8 @@ nonisolated struct SSHRoute: Equatable, Sendable {
     var port: Int
     var user: String
     var way: Way
+    /// The name its key goes by in the user's `known_hosts`, when their configuration gives it one.
+    var keyAlias: String?
 
     nonisolated enum Way: Equatable, Sendable {
         case direct
@@ -98,7 +100,7 @@ nonisolated enum SSHConfiguration {
     }
 
     /// A path as one value; `nil` when it holds what cannot be written there.
-    private static func quoted(_ url: URL) -> String? {
+    static func quoted(_ url: URL) -> String? {
         let path = url.path
         guard !path.contains("\""), !path.contains("${"), !path.hasControlCharacters else { return nil }
         return "\"\(escaped(path.replacing("\\", with: "\\\\")))\""

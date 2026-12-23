@@ -1,0 +1,210 @@
+import Darwin
+import Foundation
+
+/// `workdeck remote`: what `sshd` runs here for another Mac (other Macs spec §4, §5). Its output is the link and nothing else:
+/// a message that says why not, or this Mac's hello and what follows it.
+nonisolated struct RemoteRunner: Sendable {
+    /// `nil`: something that may not be asked for.
+    let command: RemoteCommand?
+    let client: AppLinkClient
+    let input: Int32
+    let output: Int32
+
+    /// Before the first message: what the login shell printed may have left a line open.
+    private static let opening = Data(("\n" + LinkLine.marker).utf8)
+
+    @MainActor
+    init(
+        _ arguments: [String], environment: CLIEnvironment, verifier: PeerVerifying = SignedPeerVerifier(requirement: .app),
+        input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO
+    ) {
+        command = .read(arguments: arguments, wish: environment.variables["SSH_ORIGINAL_COMMAND"])
+        client = AppLinkClient(
+            socketURL: AppLink.socketURL(supportDirectory: environment.paths.supportDirectory), verifier: verifier,
+            appBundle: environment.appBundle, consoleUserIsMe: environment.consoleUserIsMe, openApp: environment.openAppInBackground)
+        self.input = input
+        self.output = output
+    }
+
+    /// Blocks until it is over. The exit code: 1 after a refusal.
+    func run() -> Int32 {
+        // Writing to a Mac that left is an error then, not a signal that ends the command.
+        _ = fcntl(output, F_SETNOSIGPIPE, 1)
+        switch command {
+        case .link(let id, let startsApp): return link(id, startsApp: startsApp)
+        case .pair(let invitation): return pair(invitation)
+        case nil: return refuse(.failed)
+        }
+    }
+
+    private func link(_ id: MacID, startsApp: Bool) -> Int32 {
+        if startsApp, case .failure(let error) = client.ensureApp() { return refuse(error.refusal) }
+        switch client.openStream(AppLinkCall(request: .macLink, mac: MacCall(id: id.text))) {
+        case .success(let socket):
+            // The app's first line is its hello, so the marker goes before what it sends.
+            LinkRelay(input: input, output: output, socket: socket).run(opening: Self.opening)
+            close(socket)
+            return 0
+        case .failure(let error):
+            return refuse(error.refusal)
+        }
+    }
+
+    private func pair(_ invitation: String?) -> Int32 {
+        if case .failure(let error) = client.ensureApp() { return refuse(error.refusal) }
+        switch client.send(AppLinkCall(.macHello), timeout: AppLinkClient.macTimeout) {
+        case .success(let answer):
+            guard let hello = answer.hello else { return refuse(.failed) }
+            say(.hello(hello))
+        case .failure(let error):
+            return refuse(error.refusal)
+        }
+        // Whoever is asked there may take their time, or decide against it.
+        guard let line = readLine() else { return 0 }
+        guard line.count <= AppLink.maxRequestBytes, case .ask(let id, let request)? = LinkMessage(line: line) else {
+            return refuse(.failed, isFirst: false)
+        }
+        guard case .pair(let mac) = request else {
+            say(.answer(id: id, .unknownRequest), isFirst: false)
+            return 1
+        }
+        let call = AppLinkCall(request: .macPair, mac: MacCall(
+            id: mac.id.text, name: mac.name, key: mac.key.line, invitation: invitation))
+        switch client.send(call, timeout: AppLinkClient.macTimeout) {
+        case .success(let answer):
+            if let refusal = answer.refusal { return refuse(refusal, isFirst: false) }
+            say(.answer(id: id, .done), isFirst: false)
+            return 0
+        case .failure(let error):
+            return refuse(error.refusal, isFirst: false)
+        }
+    }
+
+    private func refuse(_ refusal: LinkRefusal, isFirst: Bool = true) -> Int32 {
+        say(.refused(refusal), isFirst: isFirst)
+        return 1
+    }
+
+    /// A Mac that left hears nothing: that shows as its input ends.
+    private func say(_ message: LinkMessage, isFirst: Bool = true) {
+        var bytes = (isFirst ? Self.opening : Data()) + message.line + Data("\n".utf8)
+        while output.take(&bytes), !bytes.isEmpty {
+            var room = pollfd(fd: output, events: Int16(POLLOUT), revents: 0)
+            poll(&room, 1, -1)
+        }
+    }
+
+    /// The other Mac's one line; `nil` when it left without one. Longer than a request may be, it is cut a byte past that.
+    private func readLine() -> Data? {
+        var line = Data()
+        while line.count <= AppLink.maxRequestBytes {
+            var ready = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
+            poll(&ready, 1, -1)
+            guard let bytes = input.bytes(upTo: AppLink.maxRequestBytes + 1 - line.count) else { return nil }
+            line += bytes
+            if let end = line.firstIndex(of: UInt8(ascii: "\n")) { return line[..<end] }
+        }
+        return line
+    }
+}
+
+private nonisolated extension AppLinkError {
+    /// As the other Mac is told.
+    var refusal: LinkRefusal {
+        switch self {
+        case .refused(let refusal): refusal
+        case .notRunning, .appDidNotStart: .notRunning
+        case .nobodyLoggedIn: .nobodyLoggedIn
+        case .appNotFound: .notInstalled
+        case .failed: .failed
+        }
+    }
+}
+
+/// A link's bytes, passed both ways between the connection and the app's socket until either side ends. They are the two apps'
+/// lines, and nothing here reads them.
+nonisolated struct LinkRelay {
+    /// Each way.
+    static let bufferSize = 64 * 1024
+    /// Once one side has left: what it said before that still goes through, for this long at most.
+    var lastWordsLimit: Duration = .seconds(5)
+
+    let input: Int32
+    let output: Int32
+    let socket: Int32
+
+    /// `opening` goes out before anything the app sends.
+    func run(opening: Data) {
+        let flags = [input, output, socket].map { ($0, fcntl($0, F_GETFL)) }
+        for (descriptor, flag) in flags { _ = fcntl(descriptor, F_SETFL, flag | O_NONBLOCK) }
+        // By hand it is a terminal's, which the shell goes on using.
+        defer { for (descriptor, flag) in flags { _ = fcntl(descriptor, F_SETFL, flag) } }
+
+        // -1 once there is no use for it: `poll` passes over that.
+        var (input, output) = (input, output)
+        var toApp = Data(), toThere = opening
+        /// Set as the first side leaves.
+        var limit: ContinuousClock.Instant?
+        while limit.map({ .now < $0 }) ?? true {
+            // A side is read only once what it sent before is out, so a slow one holds up the other and not the processor. One
+            // that is not read meanwhile is still watched for its end: macOS tells of that when asked for POLLHUP alone.
+            let end = limit == nil ? POLLHUP : 0
+            var sides = [
+                pollfd(fd: input, events: Int16(toApp.isEmpty ? POLLIN : end), revents: 0),
+                pollfd(fd: output, events: Int16(toThere.isEmpty ? end : POLLOUT), revents: 0),
+                pollfd(fd: socket, events: Int16((toThere.isEmpty && output >= 0 ? POLLIN : end) | (toApp.isEmpty ? 0 : POLLOUT)), revents: 0),
+            ]
+            let ready = poll(&sides, nfds_t(sides.count), wait(until: limit, isIdle: toApp.isEmpty && toThere.isEmpty))
+            if ready < 0 && errno == EINTR || ready == 0 && limit == nil { continue }
+            guard ready > 0 else { return }
+
+            var hasLeft = sides.contains { $0.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 }
+            if toApp.isEmpty, sides[0].revents != 0 {
+                guard let bytes = input.bytes(upTo: Self.bufferSize) else { return }
+                toApp = bytes
+            }
+            if toThere.isEmpty, output >= 0, sides[2].revents != 0 {
+                guard let bytes = socket.bytes(upTo: Self.bufferSize) else { return }
+                toThere = bytes
+            }
+            // The app may be gone and its last words still wait to be read; the same the other way round.
+            if !socket.take(&toApp) { (input, toApp, hasLeft) = (-1, Data(), true) }
+            if !output.take(&toThere) { (output, toThere, hasLeft) = (-1, Data(), true) }
+            if hasLeft, limit == nil { limit = .now + lastWordsLimit }
+        }
+    }
+
+    /// In milliseconds. While something waits to go out, each second: an end that comes after unread bytes shows only to a new
+    /// `poll`. After an end with nothing on its way, only what is there already counts.
+    private func wait(until limit: ContinuousClock.Instant?, isIdle: Bool) -> Int32 {
+        guard let limit else { return isIdle ? -1 : 1000 }
+        return isIdle ? 0 : Int32(max(.zero, limit - .now) / .milliseconds(1))
+    }
+}
+
+/// A descriptor's two calls, whether it blocks or not.
+private nonisolated extension Int32 {
+    /// What is there now, which may be nothing; `nil` at its end.
+    func bytes(upTo count: Int) -> Data? {
+        var buffer = [UInt8](repeating: 0, count: count)
+        while true {
+            let count = read(self, &buffer, count)
+            if count > 0 { return Data(buffer[..<count]) }
+            if count == 0 || errno != EINTR && errno != EAGAIN { return nil }
+            if errno == EAGAIN { return Data() }
+        }
+    }
+
+    /// Writes what there is room for and takes that off `bytes`; `false` once nobody reads there.
+    func take(_ bytes: inout Data) -> Bool {
+        while !bytes.isEmpty {
+            let count = bytes.withUnsafeBytes { write(self, $0.baseAddress, $0.count) }
+            if count > 0 {
+                bytes = bytes.dropFirst(count)
+            } else if errno != EINTR {
+                return errno == EAGAIN
+            }
+        }
+        return true
+    }
+}

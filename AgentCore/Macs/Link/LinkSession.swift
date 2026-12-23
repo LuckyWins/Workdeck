@@ -32,6 +32,8 @@ final class LinkSession {
     var onReady: ((MacHello) -> Void)?
     /// What the other Mac asks. The answer goes out as this returns, so ending the link before that loses it.
     var onAsk: ((LinkRequest) async -> LinkAnswer)?
+    /// An answer is out: from here on the link may be ended without losing it.
+    var onAnswered: ((LinkRequest, LinkAnswer) -> Void)?
     var onEnd: ((LinkEnd) -> Void)?
     /// A line came from the other Mac, after its hello.
     var onSignOfLife: (() -> Void)?
@@ -145,8 +147,10 @@ final class LinkSession {
     /// In a task of its own, so a slow answer holds up no line; what was begun is done even when the link ends meanwhile.
     private func answer(_ request: LinkRequest, id: String) {
         Task { [weak self, onAsk] in
-            let answer = request == .unknown ? nil : await onAsk?(request)
-            self?.send(.answer(id: id, answer ?? .unknownRequest))
+            let answer = (request == .unknown ? nil : await onAsk?(request)) ?? .unknownRequest
+            guard let self, state == .ready else { return }
+            send(.answer(id: id, answer))
+            onAnswered?(request, answer)
         }
     }
 

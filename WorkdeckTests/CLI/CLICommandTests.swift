@@ -151,4 +151,25 @@ struct CLICommandTests {
         #expect(CLIEnvironment.homeFolder(variables: ["WORKDECK_CLI_HOME": "relative"]) == real)
         #expect(CLIEnvironment.homeFolder(variables: [:]) == real)
     }
+
+    /// The app's socket is in that folder. `sshd` runs the installed command for other Macs, and must not let them move it.
+    @Test func theOverrideMovesTheSocketOfABuildThatIsNotInstalled() {
+        func folder(_ variables: [String: String], _ bundle: String?) -> String {
+            CLIEnvironment.paths(variables: variables, bundle: bundle.map { URL(filePath: $0) }).supportDirectory.path
+        }
+        let fixture = ["WORKDECK_CLI_HOME": "/tmp/fixture-home"], real = WorkdeckPaths.standard().supportDirectory.path
+        #expect(folder(fixture, "/tmp/build/Release/Workdeck.app") == "/tmp/fixture-home/Library/Application Support/Workdeck")
+        #expect(folder(fixture, nil) == "/tmp/fixture-home/Library/Application Support/Workdeck")
+        #expect(folder(fixture, "/Applications/Workdeck.app") == real)
+        #expect(folder(["WORKDECK_CLI_HOME": "relative"], nil) == real)
+        #expect(folder([:], nil) == real)
+    }
+
+    /// Only `sshd` runs it.
+    @Test func theHelpDoesNotNameIt() {
+        #expect(!CLIHelp.text.contains("remote"))
+        #expect(CLICommand.parse(["remote", "--mac", "x"]) == .success(.remote(["--mac", "x"])))
+        // Not the help either: whatever it prints is a link's.
+        #expect(CLICommand.parse(["remote", "--help"]) == .success(.remote(["--help"])))
+    }
 }
