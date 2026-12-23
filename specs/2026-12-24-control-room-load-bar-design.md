@@ -1,6 +1,7 @@
 # Workdeck — Control Room: the Mac's Load
 
-**Status:** Approved by the user, 2026-12-24. `TODO.md`, "The Mac's load at the bottom of Control Room".
+**Status:** Approved and implemented 2026-12-24; the checks by hand are open (`docs/testing.md`, CR102–CR110). From `TODO.md`,
+"The Mac's load at the bottom of Control Room". What was decided while building is at the end.
 Branch `feature/control-room`. Drawn on the design canvas and approved by the user on 2026-12-24: 0W (the window) and 0W′
 (state by state). Where this spec differs from them, it says so (§3, §4).
 
@@ -122,3 +123,18 @@ Control Room is open.
 
 Files and types, how the kernel is read, the exact colors in a light window (0W′ has the metrics), how the list is built, as long
 as it takes no keyboard.
+
+## Decided while building
+
+- **Names.** A file that is only a version, as a natively installed Claude Code's, is named by the folder that holds the versions.
+  A process several chats share is a program's row with everything under it, whatever process macOS holds responsible.
+- **Starting anew.** Ten seconds or more between two readings, as after a sleep, drop the numbers, the graph and the color.
+- **The bar** names only one that is still there in the last reading. A chat off screen has no tile there; in the list its tile
+  has its repository's color and no number, a program's is gray.
+- **The list.** A card or the picker closes it. Esc held on after it closed does not reach the agent either. A click beside it
+  only closes it; the wheel beside it scrolls what lies there. "macOS and others" has no second line.
+- **A chat without a prompt yet** is called "new chat" and is not in the chat list, so a click only gives its pane the keyboard. A click
+  on a chat that ended meanwhile does nothing.
+- **Memory** is counted in 1024s, as Activity Monitor does.
+- **The demo** has programs only, one of them busy for about half a minute.
+- **Known limits.** A process that becomes another program of the same name keeps the file it had first.
