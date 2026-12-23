@@ -11,6 +11,12 @@ final class ControlRoomGridController {
     private(set) var grid: ControlRoomGrid {
         didSet { forgetPanesOffScreen() }
     }
+    /// The user's own grids as they were saved, in the order they were made: the switch draws these. The one shown may have
+    /// other sizes since (`grid`).
+    private(set) var ownGrids: [ControlRoomGridLayout]
+    static let ownGridLimit = 3
+    /// The shown layout's sizes changed since they were last written.
+    @ObservationIgnored private var isResized = false
     /// Sessions whose pane's client ended (detached, tmux gone, its session ended) or did not start, since the pane
     /// last attached; told by the panes. A pane that leaves the screen, or the window's closing, forgets it.
     private(set) var endedClients: Set<String> = []
@@ -161,6 +167,7 @@ final class ControlRoomGridController {
         self.bringForward = bringForward
         self.clock = clock
         grid = store.load()
+        ownGrids = store.loadOwnGrids()
         isChatPanelHidden = store.loadChatPanelHidden()
         chatPanelWidth = store.loadChatPanelWidth()
         // The controller tells each finished tmux refresh; the first one of an opening prunes. Each read and each change
@@ -203,6 +210,7 @@ final class ControlRoomGridController {
     func windowOpenChanged(_ isOpen: Bool) {
         step {
             openings += 1
+            resizeEnded()
             // The question, a failure and a dialog belong to the window they were raised in, and so does the card's
             // keyboard.
             closeConfirmation = nil
@@ -406,11 +414,18 @@ final class ControlRoomGridController {
 
     // MARK: Grid
 
+    /// Shows the layout of that identifier, with the sizes kept for it.
+    func setLayout(_ layout: ControlRoomGridLayout) {
+        guard layout.id != grid.layout.id,
+              let known = (ControlRoomGridLayout.fixed + ownGrids).first(where: { $0.id == layout.id }) else { return }
+        resizeEnded()
+        apply(store.sized(known))
+    }
+
     /// A smaller layout forgets the automatic panes it hides (pinned ones are remembered); a larger one fills its new
     /// automatic panes (part 2b spec §4).
-    func setLayout(_ layout: ControlRoomGridLayout) {
+    private func apply(_ layout: ControlRoomGridLayout) {
         step {
-            guard layout.id != grid.layout.id else { return }
             var next = grid
             next.layout = layout
             next.forgetHiddenAutomatic()
@@ -424,6 +439,66 @@ final class ControlRoomGridController {
             save()
             requestFill()
         }
+    }
+
+    /// A border of the layout `layoutID` is being dragged: its sizes follow, in memory only. One for another layout, or
+    /// of another form, is a drag the layout was switched or edited under.
+    func resize(to shape: ControlRoomGridShape, of layoutID: String) {
+        guard grid.layout.id == layoutID, shape.hasForm(of: grid.layout.shape), shape != grid.layout.shape else { return }
+        grid.layout.shape = shape
+        isResized = true
+    }
+
+    /// The drag ended, or its layout or window goes: the sizes are kept for that layout.
+    func resizeEnded() {
+        guard isResized else { return }
+        isResized = false
+        store.saveSizes(of: grid.layout)
+    }
+
+    // MARK: Own grids (pane sizes spec §6)
+
+    /// Saves `shape` as a new grid, or in the place of the own grid `id`, and shows it with the sizes it has now. `false`,
+    /// and nothing changes, when there are three already or `id` is none of them.
+    @discardableResult
+    func saveOwnGrid(_ shape: ControlRoomGridShape, replacing id: String?) -> Bool {
+        let saved: ControlRoomGridLayout
+        var grids = ownGrids
+        if let id {
+            guard let index = grids.firstIndex(where: { $0.id == id }) else { return false }
+            saved = ControlRoomGridLayout(id: id, shape: shape)
+            grids[index] = saved
+        } else {
+            guard grids.count < Self.ownGridLimit else { return false }
+            saved = .own(shape)
+            grids.append(saved)
+        }
+        resizeEnded()
+        keep(grids, forgettingSizesOf: saved.id)
+        apply(saved)
+        return true
+    }
+
+    /// Takes one of the user's own grids away; when it is the one shown, 2×2 takes its place. No chat ends.
+    func deleteOwnGrid(_ id: String) {
+        guard ownGrids.contains(where: { $0.id == id }) else { return }
+        resizeEnded()
+        keep(ownGrids.filter { $0.id != id }, forgettingSizesOf: id)
+        if grid.layout.id == id { apply(store.sized(.twoByTwo)) }
+    }
+
+    private func keep(_ grids: [ControlRoomGridLayout], forgettingSizesOf id: String) {
+        ownGrids = grids
+        store.saveOwnGrids(grids)
+        store.forgetSizes(of: id)
+    }
+
+    /// How many chats on screen are past the last pane of `shape`: they would leave the screen and keep running. An empty
+    /// pane has none, and one that ended does not run.
+    func chatsLeaving(for shape: ControlRoomGridShape) -> Int {
+        grid.visibleSlots.filter { slot in
+            slot >= shape.paneCount && grid.session(in: slot).map { !isEnded($0) } ?? false
+        }.count
     }
 
     /// A hand placement (a pick, a drop, Open): pins its pane. A swap of two chats leaves the other pane's pin as it was;
@@ -782,10 +857,10 @@ final class ControlRoomGridController {
     }
 
     /// The keyboard goes back from the card: to the pane that had it, else to what the card took it from (the list, the
-    /// composer), else, or when the zoom now hides that pane, to the list, as in a window that opens without a card. Only
-    /// while nothing took it since: no pane has it or is about to, and no picker is open; otherwise the card only lets
-    /// go. It waits while a card shows (a close card that waited for a dialog, the failure of an end), and while End Chat
-    /// is ending a chat, whichever card goes meanwhile.
+    /// composer), else, or when the zoom or a smaller grid now hides that pane, to the list, as in a window that opens
+    /// without a card. Only while nothing took it since: no pane has it or is about to, and no picker is open; otherwise
+    /// the card only lets go. It waits while a card shows (a close card that waited for a dialog, the failure of an end),
+    /// and while End Chat is ending a chat, whichever card goes meanwhile.
     private func giveCardKeyboardBack() {
         guard !showsCard, confirmedEnds.isEmpty else { return }
         let back = keyboardBeforeCard
@@ -798,7 +873,7 @@ final class ControlRoomGridController {
         }
         if let back {
             keyboard?.release()
-            if zoomedSlot == nil || zoomedSlot == back {
+            if grid.visibleSlots.contains(back), zoomedSlot == nil || zoomedSlot == back {
                 focus(back)
             } else {
                 giveListKeyboard?()
@@ -1511,6 +1586,9 @@ final class ControlRoomGridController {
             if !hasPruned {
                 hasPruned = true
                 let before = grid
+                // A grid that is not there any more loaded as 2×2 with every chat in its slot (`ControlRoomGridStore.load`):
+                // automatic ones past its end are candidates for the fill again, as after a change to a smaller layout.
+                grid.forgetHiddenAutomatic()
                 // A pinned pane whose chat moves keeps its pin for it, though its session is gone.
                 grid.keepOnly(Set(controlRoom.tmuxChats.keys).union(placedThisOpening).union(moves.keys)
                     .union(arrivals.filter(controlRoom.tmuxLists)))
