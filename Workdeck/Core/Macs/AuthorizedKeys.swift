@@ -7,14 +7,17 @@ nonisolated enum AuthorizedKeysError: Error, Equatable {
     case linkOutside
     /// Someone else wrote it meanwhile, twice.
     case changed
+    /// Every Workdeck's key is an ed25519 one.
+    case wrongKeyType
     case writeFailed
 }
 
 /// The Macs that see this one: each has a line in this user's `~/.ssh/authorized_keys`, and those lines are the list (other
 /// Macs spec §10, §11). The user's own logins are in the same file, so all of it is work on bytes, and every line that is
 /// not Workdeck's stays as it is.
-nonisolated struct AuthorizedKeys: Sendable {
-    struct Entry: Equatable, Sendable {
+/// On the main actor, so that no two changes run at once: one could bring back a line the other removed.
+struct AuthorizedKeys {
+    nonisolated struct Entry: Equatable, Sendable {
         let id: MacID
         let name: String
     }
@@ -35,11 +38,11 @@ nonisolated struct AuthorizedKeys: Sendable {
     /// The name is another Mac's word: cleaned, it cannot end the line.
     func add(_ id: MacID, name: String, key: SSHPublicKey) throws(AuthorizedKeysError) {
         let options = Self.options(for: id, command: try commandOption())
-        try put("\(options) \(key.line) \(OwnLine.macMarker)\(id.text) \(MacName.clean(name))", of: .mac(id))
+        try put(options, key, "\(OwnLine.macMarker)\(id.text) \(MacName.clean(name))", of: .mac(id))
     }
 
     func remove(_ id: MacID) throws(AuthorizedKeysError) {
-        try change { $0.filter { OwnLine($0)?.owner != .mac(id) } }
+        try change { Self.dropping($0) { $0.owner == .mac(id) } }
     }
 
     /// A key that can only pair, and that `sshd` itself refuses after `until`. `id` is 16 hex digits.
@@ -47,7 +50,7 @@ nonisolated struct AuthorizedKeys: Sendable {
         guard OwnLine.isInvitation(id) else { throw .writeFailed }
         let time = until.formatted(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted)).replacing("T", with: "")
         let options = "restrict,\(try commandOption()) remote --invitation \(id)\",expiry-time=\"\(time)\""
-        try put("\(options) \(key.line) \(OwnLine.invitationMarker)\(id)", of: .invitation(id))
+        try put(options, key, "\(OwnLine.invitationMarker)\(id)", of: .invitation(id))
     }
 
     func invitations() throws(AuthorizedKeysError) -> [String] {
@@ -55,7 +58,7 @@ nonisolated struct AuthorizedKeys: Sendable {
     }
 
     func removeInvitations(where isOver: (String) -> Bool) throws(AuthorizedKeysError) {
-        try change { $0.filter { !(OwnLine($0)?.invitation.map(isOver) ?? false) } }
+        try change { Self.dropping($0) { $0.invitation.map(isOver) ?? false } }
     }
 
     /// After the app has moved. A line the user gave other options keeps them, its old path too.
@@ -90,15 +93,24 @@ nonisolated struct AuthorizedKeys: Sendable {
 
     /// In the place of the owner's line, any other of its lines dropped, or at the end. A line of ours that comes last has a
     /// line break, so nothing the user appends joins it.
-    private func put(_ line: String, of owner: OwnLine.Owner) throws(AuthorizedKeysError) {
-        try change { lines in
+    private func put(_ options: String, _ key: SSHPublicKey, _ comment: String, of owner: OwnLine.Owner) throws(AuthorizedKeysError) {
+        // `OwnLine` would not find one with a very long type again.
+        guard key.type == SSHPublicKey.ed25519 else { throw .wrongKeyType }
+        try change(narrowsAlways: true) { lines in
             // An empty last one is what follows the file's last line break.
             let end = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
             let place = lines.firstIndex { OwnLine($0)?.owner == owner } ?? end
-            var kept = lines.filter { OwnLine($0)?.owner != owner }
-            kept.insert(Data(line.utf8), at: place)
+            var kept = Self.dropping(lines) { $0.owner == owner }
+            kept.insert(Data("\(options) \(key.line) \(comment)".utf8), at: place)
             return kept.last.flatMap(OwnLine.init) == nil ? kept : kept + [Data()]
         }
+    }
+
+    /// `lines` without those of ours that `isOver` names. The line break before a last one that had none of its own stays: it
+    /// ends the user's line.
+    private static func dropping(_ lines: [Data], where isOver: (OwnLine) -> Bool) -> [Data] {
+        let isDropped = lines.map { OwnLine($0).map(isOver) ?? false }
+        return zip(lines, isDropped).filter { !$0.1 }.map(\.0) + (isDropped.last == true ? [Data()] : [])
     }
 
     // MARK: - The file
@@ -122,30 +134,32 @@ nonisolated struct AuthorizedKeys: Sendable {
         }
     }
 
-    /// Tried once more when the file changed meanwhile, from what it holds then.
-    private func change(_ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
+    /// Tried once more when the file changed meanwhile, from what it holds then. With `narrowsAlways`, `sshd` has to take the
+    /// file afterwards even when no byte changes.
+    private func change(narrowsAlways: Bool = false, _ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
         do throws(AuthorizedKeysError) {
-            try changeOnce(edit)
+            try changeOnce(narrowsAlways, edit)
         } catch {
             guard error == .changed else { throw error }
-            try changeOnce(edit)
+            try changeOnce(narrowsAlways, edit)
         }
     }
 
-    private func changeOnce(_ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
+    private func changeOnce(_ narrowsAlways: Bool, _ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
         let file = try read()
         let bytes = Data(edit(file.lines).joined(separator: [UInt8(ascii: "\n")]))
-        guard bytes != file.bytes ?? Data() else { return }
+        let isChanged = bytes != file.bytes ?? Data()
+        guard isChanged || narrowsAlways else { return }
 
-        // `sshd` takes no key from a file or folder that others can write to; the other permissions are the user's.
+        // `sshd` takes no key from a file or folder that others can write to; the other permissions are the user's. The folder is
+        // the one the file really is in: behind a link to a file directly in the home folder, the home folder itself.
         let url = URL(filePath: file.path), folder = url.deletingLastPathComponent().path
         let mode = Self.mode(file.path) ?? 0o600
-        let isFolderReady = if let mode = Self.mode(folder) {
-            mode & 0o022 == 0 || chmod(folder, mode & ~0o022) == 0
-        } else {
-            mkdir(folder, 0o700) == 0
+        guard Self.mode(folder) == nil ? mkdir(folder, 0o700) == 0 : Self.narrow(folder) else { throw .writeFailed }
+        guard isChanged else {
+            guard Self.narrow(file.path) else { throw .writeFailed }
+            return
         }
-        guard isFolderReady else { throw .writeFailed }
         do {
             try PrivateFile.write(bytes, to: url) {
                 guard try read() == file else { throw AuthorizedKeysError.changed }
@@ -154,6 +168,12 @@ nonisolated struct AuthorizedKeys: Sendable {
             throw error as? AuthorizedKeysError ?? .writeFailed
         }
         chmod(file.path, mode & ~0o022)
+    }
+
+    /// Takes from others the right to write to `path`; `false` when they keep it.
+    private static func narrow(_ path: String) -> Bool {
+        guard let mode = mode(path) else { return false }
+        return mode & 0o022 == 0 || chmod(path, mode & ~0o022) == 0
     }
 
     private static func mode(_ path: String) -> mode_t? {

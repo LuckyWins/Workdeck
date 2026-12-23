@@ -4,6 +4,7 @@ import Testing
 
 /// Workdeck's lines in `authorized_keys` (other Macs spec §11), in a temporary home folder. The user's own logins depend on
 /// the rest of that file.
+@MainActor
 struct AuthorizedKeysTests {
     private let home = makeTemporaryDirectory()
     private let mini = MacID("0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50")!
@@ -94,6 +95,15 @@ struct AuthorizedKeysTests {
             #expect(try keys.entries() == [.init(id: mini, name: "Mac mini")])
             try keys.remove(mini)
             #expect(try Data(contentsOf: file) == ended)
+
+            // An editor took the line break after ours: the one before it belongs to the user's last line.
+            try write(ended + Data(line(mini, "Mac mini", key).utf8))
+            try keys.remove(mini)
+            #expect(try Data(contentsOf: file) == ended)
+            try keys.addInvitation("0123456789abcdef", key: key, until: .now)
+            try write(Data(contentsOf: file).dropLast())
+            try keys.removeInvitations { _ in true }
+            #expect(try Data(contentsOf: file) == ended)
         }
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path) == ["authorized_keys"])
     }
@@ -143,6 +153,18 @@ struct AuthorizedKeysTests {
         #expect(try keys.entries() == [.init(id: mini, name: "")])
     }
 
+    /// Workdeck makes no other, and a line with a type this long could not be told as ours again.
+    @Test func onlyAnEd25519KeyIsTaken() throws {
+        let type = String(repeating: "x", count: 300)
+        let long = Data([0, 0, 1, 44]) + Data(type.utf8) + Data([0, 0, 0, 1, 1])
+        for other in ["ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAAAEBAECAw==", "\(type) \(long.base64EncodedString())"] {
+            let other = try #require(SSHPublicKey(line: other))
+            #expect(throws: AuthorizedKeysError.wrongKeyType) { try keys.add(mini, name: "Mac mini", key: other) }
+            #expect(throws: AuthorizedKeysError.wrongKeyType) { try keys.addInvitation("0123456789abcdef", key: other, until: .now) }
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+    }
+
     @Test func aLinkIsFollowedInsideTheHomeOnly() throws {
         let files = FileManager.default
         let target = home.appending(path: "dotfiles/keys")
@@ -177,6 +199,20 @@ struct AuthorizedKeysTests {
             try keys.add(mini, name: "Mac mini", key: key)
             #expect(try mode(file) == after)
             #expect(try mode(folder) == 0o755)
+
+            // Widened since, with the line there already: `sshd` would refuse a Mac that was just added.
+            let until = Date(timeIntervalSince1970: 1_798_067_109)
+            try keys.addInvitation("0123456789abcdef", key: key, until: until)
+            let number = try fileNumber()
+            for add in [{ try keys.add(mini, name: "Mac mini", key: key) },
+                        { try keys.addInvitation("0123456789abcdef", key: key, until: until) }] {
+                try setMode(before, file)
+                try setMode(0o775, folder)
+                try add()
+                #expect(try mode(file) == after)
+                #expect(try mode(folder) == 0o755)
+            }
+            #expect(try fileNumber() == number)
         }
     }
 
