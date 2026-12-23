@@ -100,8 +100,10 @@ nonisolated enum WorkdeckTmux {
         return ["new-session", "-d", "-s", name, "-c", folder, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
     }
 
+    /// `-E`: a session keeps its environment. Without it one that attaches over SSH leaves its `SSH_CONNECTION` there and takes the
+    /// key agent away from the panes that come later.
     static func attach(name: String) -> [String] {
-        ["attach-session", "-t", "=" + name]
+        ["attach-session", "-E", "-t", "=" + name]
     }
 
     static func killSession(name: String) -> [String] {

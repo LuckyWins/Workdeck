@@ -70,7 +70,7 @@ struct WorkdeckTmuxTests {
     }
 
     @Test func attachMatchesTheNameExactly() {
-        #expect(WorkdeckTmux.attach(name: "abc") == ["attach-session", "-t", "=abc"])
+        #expect(WorkdeckTmux.attach(name: "abc") == ["attach-session", "-E", "-t", "=abc"])
     }
 
     @Test func configurationHasTheSpecsSettings() {

@@ -35,11 +35,11 @@ struct ControlRoomTerminalTests {
         let command = ControlRoomPaneClient.command(tmux: tmux, session: "abc")
         #expect(command.executable == "/usr/bin/env")
         #expect(command.arguments == ["-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path,
-                                      "-N", "-u", "-L", "workdeck", "attach-session", "-t", "=abc"])
+                                      "-N", "-u", "-L", "workdeck", "attach-session", "-E", "-t", "=abc"])
         #expect([command.executable] + command.arguments
             == WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.attach(name: "abc")))
         let test = ControlRoomPaneClient.command(tmux: tmux, session: "abc", socketName: "workdeck-test-1")
-        #expect(Array(test.arguments.suffix(7)) == ["-N", "-u", "-L", "workdeck-test-1", "attach-session", "-t", "=abc"])
+        #expect(Array(test.arguments.suffix(8)) == ["-N", "-u", "-L", "workdeck-test-1", "attach-session", "-E", "-t", "=abc"])
     }
 
     @Test func theEnvironmentDropsTmuxAndAsksForColor() {

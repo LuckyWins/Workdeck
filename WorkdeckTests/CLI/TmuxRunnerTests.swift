@@ -27,7 +27,7 @@ private struct Rig {
 
     func attachArguments(_ name: String) -> [String] {
         ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.binary.path, "-N", "-u", "-L", "workdeck",
-         "attach-session", "-t", "=" + name]
+         "attach-session", "-E", "-t", "=" + name]
     }
 }
 
