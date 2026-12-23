@@ -28,12 +28,17 @@ final class MacsController {
     @ObservationIgnored private let network: any NetworkChanges
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let now: () -> Date
+    /// Begins an activity and returns what ends it.
+    @ObservationIgnored private let beginActivity: () -> () -> Void
     @ObservationIgnored private var connections: [MacConnection] = []
     /// Those of Macs that are about to be added.
     @ObservationIgnored private var checks: [MacID: MacConnection] = [:]
+    /// Held while a Mac is connected.
+    @ObservationIgnored private var endActivity: (() -> Void)?
 
     init(store: MacsStore, folder: MacsFolder, facts: any MacFacts, ssh: any SSHRunning, resolver: SSHResolver, network: any NetworkChanges,
-         clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() }) {
+         clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() },
+         beginActivity: @escaping () -> () -> Void = MacsController.holdOffAppNap) {
         self.store = store
         self.folder = folder
         self.facts = facts
@@ -42,9 +47,17 @@ final class MacsController {
         self.network = network
         self.clock = clock
         self.now = now
+        self.beginActivity = beginActivity
+    }
+
+    /// The Mac may still sleep.
+    nonisolated static func holdOffAppNap() -> () -> Void {
+        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Linked to another Mac")
+        return { ProcessInfo.processInfo.endActivity(activity) }
     }
 
     func start() {
+        removeLeftBehind()
         store.macs.forEach(connect)
         network.onChange = { [weak self] in self?.tryAll() }
         network.start()
@@ -53,10 +66,12 @@ final class MacsController {
     /// As Workdeck quits, which waits for nothing.
     func stop() {
         checks.values.forEach { $0.quit() }
+        checks = [:]
         for connection in connections {
             connection.quit()
             save(connection.mac)
         }
+        hold(false)
     }
 
     /// Also starts Workdeck there when it does not run.
@@ -87,11 +102,17 @@ final class MacsController {
         guard checks[mac.id] == nil else { return nil }
         let check = connection(for: mac)
         checks[mac.id] = check
-        // One that waits for Try Now, when the Mac is added again. Both have the same files.
-        await connection(mac.id)?.stop()
+        // The Mac is added again: both have the same files. One that waits for Try Now goes on waiting.
+        let old = connection(mac.id).flatMap { $0.isRunning ? $0 : nil }
+        await old?.stop()
         let hello = await check.check()
-        checks[mac.id] = nil
-        if connection(mac.id) == nil { removeFiles(of: mac.id) }
+        // Workdeck quits.
+        guard checks.removeValue(forKey: mac.id) != nil else { return hello }
+        if let current = connection(mac.id) {
+            if current === old { current.start() }
+        } else {
+            removeFiles(of: mac.id)
+        }
         return hello
     }
 
@@ -153,9 +174,10 @@ final class MacsController {
         case .connected: "connected"
         case .offline(let reason, _): "offline, \(reason)"
         }
-        let connected = macs.count { if case .connected = $0.status { true } else { false } }
-        WorkdeckLog.macs.notice("a Mac seen from here: \(state, privacy: .public); \(connected) of \(self.macs.count) connected")
+        WorkdeckLog.macs.notice("a Mac seen from here: \(state, privacy: .public); \(self.connected) of \(self.macs.count) connected")
     }
+
+    private var connected: Int { macs.count { if case .connected = $0.status { true } else { false } } }
 
     /// Only one that is in the list, and when it changed.
     private func save(_ mac: AddedMac) {
@@ -175,6 +197,17 @@ final class MacsController {
             return SeenMac(id: mac.id, name: isShared ? "\(name) (\(mac.chip))" : name, version: mac.version, status: connection.status)
         }
         if shown != macs { macs = shown }
+        hold(connected > 0)
+    }
+
+    /// App Nap would hold the link's timers back, and the other side takes a silent one for gone.
+    private func hold(_ isLinked: Bool) {
+        if !isLinked {
+            endActivity?()
+            endActivity = nil
+        } else if endActivity == nil {
+            endActivity = beginActivity()
+        }
     }
 
     /// This Mac's. Without its host keys: nobody comes here by this link.
@@ -187,6 +220,15 @@ final class MacsController {
     private func writeKnownHosts() throws {
         let known = connections.map(\.mac).filter { checks[$0.id] == nil } + checks.values.map(\.mac)
         try PrivateFile.write(Data(SSHConfiguration.knownHosts(known).utf8), to: folder.knownHostsURL)
+    }
+
+    /// Of a Mac that was being checked or removed as Workdeck ended.
+    private func removeLeftBehind() {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder.url, includingPropertiesForKeys: nil)) ?? []
+        for file in files where file.pathExtension == "conf" {
+            let id = MacID(file.deletingPathExtension().lastPathComponent)
+            if let id, !store.macs.contains(where: { $0.id == id }) { removeFiles(of: id) }
+        }
     }
 
     private func removeFiles(of id: MacID) {

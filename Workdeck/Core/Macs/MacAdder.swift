@@ -1,0 +1,343 @@
+import Foundation
+import OSLog
+
+/// Adds other Macs (other Macs spec §5): signs in there once, has Workdeck there let this Mac's key in, and adds the Mac when a
+/// connection with that key worked. A cancelled call ends its `ssh` at once.
+protocol MacAdding: AnyObject {
+    /// With the user's own SSH keys.
+    func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError>
+    func signIn(_ target: MacTarget, user: String, password: String) async -> Result<MacLogin, MacAddError>
+    func redeem(_ invitation: MacInvitation) async -> Result<MacLogin, MacAddError>
+    /// Closes the login, also when it fails.
+    func add(_ login: MacLogin) async -> Result<AddedMac, MacAddError>
+}
+
+/// Signed in to another Mac, with nothing changed there yet.
+final class MacLogin {
+    let hello: MacHello
+    /// The jump hosts on the way; `nil` without one.
+    let through: String?
+    /// As it will be added.
+    let mac: AddedMac
+    fileprivate let ssh: PairingSSH
+
+    init(hello: MacHello, through: String?, mac: AddedMac, ssh: PairingSSH) {
+        self.hello = hello
+        self.through = through
+        self.mac = mac
+        self.ssh = ssh
+    }
+
+    func close() { ssh.close() }
+}
+
+nonisolated enum MacAddError: Error, Equatable, Sendable {
+    /// None of the user's keys opens it.
+    case needsPassword
+    case wrongPassword
+    case noAnswer
+    case notInstalled
+    case tooOld
+    case invitationEnded
+    case otherKey
+    case nobodyLoggedIn
+    /// macOS keeps Workdeck from the network.
+    case localNetwork
+    case thisMac
+    case alreadyHere
+    case keysRefused
+    case failed
+
+    /// `mac` is the Mac's name.
+    func message(_ mac: String) -> String {
+        switch self {
+        // Not told: a name and password are asked for.
+        case .needsPassword: ""
+        case .wrongPassword: "\(mac) did not accept this name and password."
+        case .noAnswer: "\(mac) doesn't answer. Is it awake, and on this network or VPN?"
+        case .notInstalled: "Workdeck isn't on \(mac). Install it there, then add the Mac again."
+        case .tooOld: "Workdeck on \(mac) is too old for this. Update it there first."
+        case .invitationEnded: "This invitation has ended. Make a new one on \(mac)."
+        case .otherKey: "This is not the Mac you added: its key is different. Nothing was sent."
+        case .nobodyLoggedIn: AppLinkError.nobodyLoggedIn.message
+        case .localNetwork: "macOS keeps Workdeck from this network. Allow it in System Settings → Privacy & Security → Local Network."
+        case .thisMac: "This is this Mac."
+        case .alreadyHere: "\(mac) is already here."
+        case .keysRefused: "\(mac) does not take keys for this user."
+        case .failed: "\(mac) could not be added. Try again."
+        }
+    }
+
+    init(_ refusal: LinkRefusal) {
+        self = switch refusal {
+        case .notInstalled: .notInstalled
+        case .nobodyLoggedIn: .nobodyLoggedIn
+        case .invitationEnded: .invitationEnded
+        case .notRunning, .notPaired, .remoteLoginOff, .tooMany, .failed: .failed
+        }
+    }
+}
+
+/// An `ssh` with `workdeck remote` at its other end, which says hello, may be asked to pair, answers and leaves.
+struct PairingSSH {
+    /// For each of the two things it says: Workdeck there may have to start first.
+    static let limit: Duration = .seconds(60)
+
+    let process: any SSHProcess
+    let channel: any LineChannel
+    let clock: any Clock<Duration>
+    /// What it means that nobody was let in.
+    let refused: MacAddError
+
+    /// What it says next, or why nothing comes.
+    func next() async -> Result<LinkMessage, MacAddError> {
+        let limit = Task {
+            guard (try? await clock.sleep(for: Self.limit)) != nil else { return false }
+            process.terminate()
+            return true
+        }
+        let said = await withTaskCancellationHandler { await hear() } onCancel: { process.terminate() }
+        limit.cancel()
+        return await limit.value ? .failure(.noAnswer) : said
+    }
+
+    func close() {
+        channel.close()
+        process.terminate()
+    }
+
+    private func hear() async -> Result<LinkMessage, MacAddError> {
+        for await line in channel.lines {
+            switch LinkMessage(line: line) {
+            case nil: return .failure(.failed)
+            case .refused(let refusal): return .failure(MacAddError(refusal))
+            // A newer Workdeck's.
+            case .unknown: continue
+            case let message?: return .success(message)
+            }
+        }
+        let outcome = await process.ended()
+        let error: MacAddError = switch SSHFailure.read(outcome) {
+        case .refusedKey: refused
+        case .otherKey: .otherKey
+        case .noAnswer: .noAnswer
+        case .noCommand: .notInstalled
+        // The words of a `workdeck` from before other Macs.
+        case .other: outcome.errors.contains("Unknown command \"remote\"") ? .tooOld : .failed
+        }
+        return .failure(error)
+    }
+}
+
+final class MacAdder: MacAdding {
+    /// What a login runs there, whatever the user's shell is. An invitation's key has its own command.
+    static let command = #"""
+        exec /bin/sh -c 'for w in /Applications/Workdeck.app/Contents/Helpers/workdeck "$HOME/.local/bin/workdeck"; do [ -x "$w" ] && exec "$w" remote pair; done; printf "\nWORKDECK-LINK %s\n" "{\"type\":\"refused\",\"reason\":\"not-installed\"}"'
+        """#
+
+    private let store: MacsStore
+    private let facts: any MacFacts
+    private let macs: MacsController
+    private let ssh: any SSHRunning
+    private let resolver: SSHResolver
+    private let clock: any Clock<Duration>
+    private let home: URL
+    private let temporary: URL
+    private let isNetworkRefused: () -> Bool
+
+    /// `resolver` names the user's configuration, and `home` has their `known_hosts`, which is only read. `isNetworkRefused`:
+    /// macOS keeps Workdeck from the local network, as `MacFinder` learns.
+    init(store: MacsStore, facts: any MacFacts, macs: MacsController, ssh: any SSHRunning, resolver: SSHResolver,
+         clock: any Clock<Duration> = ContinuousClock(), home: URL, temporary: URL = FileManager.default.temporaryDirectory,
+         isNetworkRefused: @escaping () -> Bool) {
+        self.store = store
+        self.facts = facts
+        self.macs = macs
+        self.ssh = ssh
+        self.resolver = resolver
+        self.clock = clock
+        self.home = home
+        self.temporary = temporary
+        self.isNetworkRefused = isNetworkRefused
+    }
+
+    func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError> {
+        await told(withFolder { folder in
+            guard let way = await self.way(to: target), let options = options(way.route, folder: folder) else { return .failure(.failed) }
+            // The user's configuration goes by the name they gave, and has the keys.
+            let arguments = (resolver.configuration.map { ["-F", $0.path] } ?? []) + ["-oBatchMode=yes"] + options
+                + (way.user.map { ["-l", $0] } ?? []) + (way.port.map { ["-p", String($0)] } ?? []) + ["-T", "--", way.host, Self.command]
+            return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true), refused: .needsPassword)
+                .map { hello, ssh in login(hello, ssh, over: way.route, configHost: way.configHost) }
+        })
+    }
+
+    /// `ssh` reads nothing of the user's configuration here, as a program named in it would get the variables that `ssh` asks for
+    /// the password with. What it says of the way there is asked before, without them.
+    func signIn(_ target: MacTarget, user: String, password: String) async -> Result<MacLogin, MacAddError> {
+        guard SSHAddress.isUser(user) else { return .failure(.wrongPassword) }
+        return await told(withFolder { folder in
+            guard let way = await self.way(to: target, as: user), let options = options(way.route, folder: folder),
+                  let pipe = try? SSHPassword.makePipe(in: folder) else { return .failure(.failed) }
+            let route = way.route
+            let arguments = ["-F", "none", "-oPubkeyAuthentication=no", "-oPreferredAuthentications=keyboard-interactive,password",
+                             "-oNumberOfPasswordPrompts=1"] + options + (route.keyAlias.map { ["-oHostKeyAlias=\($0)"] } ?? [])
+                + ["-l", route.user, "-p", String(route.port), "-T", "--", route.host, Self.command]
+            let answering = SSHPassword.environment(user: route.user, host: route.keyAlias ?? route.host, pipe: pipe)
+            let handing = Task { [clock] in await SSHPassword.handOver(password, through: pipe, clock: clock) }
+            defer { handing.cancel() }
+            return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true).merging(answering) { $1 },
+                               refused: .wrongPassword)
+                .map { hello, ssh in login(hello, ssh, over: route, configHost: way.configHost) }
+        })
+    }
+
+    /// Nothing of the user's is asked or read: the invitation has the key, and the Mac's.
+    func redeem(_ invitation: MacInvitation) async -> Result<MacLogin, MacAddError> {
+        await told(withFolder { folder in
+            let (files, id) = (MacsFolder(url: folder), invitation.mac)
+            guard (try? PrivateFile.write(Data(invitation.key.privateFile().utf8), to: files.keyURL)) != nil,
+                  (try? PrivateFile.write(Data("\(id.text) \(invitation.hostKey.line)\n".utf8), to: files.knownHostsURL)) != nil
+            else { return .failure(.failed) }
+            var found = MacAddError.noAnswer
+            for address in invitation.addresses where !Task.isCancelled {
+                let route = SSHRoute(host: address.host, port: address.port, user: invitation.user, way: .direct)
+                guard let configuration = SSHConfiguration.text(route, id: id, folder: files),
+                      (try? PrivateFile.write(Data(configuration.utf8), to: files.configURL(id))) != nil else { return .failure(.failed) }
+                let arguments = ["-F", files.configURL(id).path, "-oControlPath=none", "-oLogLevel=INFO", "-T", id.text, "pair"]
+                switch await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: false), refused: .invitationEnded) {
+                case .success((let hello, let ssh)): return .success(login(hello, ssh, over: route, configHost: nil))
+                case .failure(.noAnswer): continue
+                // Another Mac has this address where this one is now.
+                case .failure(.otherKey): found = .otherKey
+                case .failure(let error): return .failure(error)
+                }
+            }
+            return .failure(found)
+        })
+    }
+
+    func add(_ login: MacLogin) async -> Result<AddedMac, MacAddError> {
+        defer { login.close() }
+        let mac = login.mac
+        guard mac.id != store.id else { return told(.failure(.thisMac)) }
+        if let listed = macs.macs.first(where: { $0.id == mac.id }) {
+            guard case .offline(.removedThere, _) = listed.status else { return told(.failure(.alreadyHere)) }
+        }
+        let request = MacPairRequest(id: store.id, name: MacName.clean(facts.computerName), key: store.publicKey)
+        login.ssh.channel.send(LinkMessage.ask(id: UUID().uuidString, .pair(request)).line)
+        switch await login.ssh.next() {
+        case .success(.answer(_, .done)): break
+        case .success: return told(.failure(.failed))
+        case .failure(let error): return told(.failure(error))
+        }
+        // Without a link the Mac there takes the key out by itself.
+        guard await macs.check(mac) != nil, !Task.isCancelled else { return told(.failure(.keysRefused)) }
+        return told(Result { try macs.add(mac) }.map { mac }.mapError { _ in .failed })
+    }
+
+    // MARK: Parts
+
+    /// The way to a target, and what of it was given with the target.
+    private struct Way {
+        var host: String
+        var user: String?
+        var port: Int?
+        var route: SSHRoute
+        /// By which its configuration is asked again at each connect; `nil` when the address alone is enough.
+        var configHost: String?
+    }
+
+    /// As the user's configuration has it, but for what was given.
+    private func way(to target: MacTarget, as user: String? = nil) async -> Way? {
+        // Port 22 may just be one that was not given.
+        func given(_ address: SSHAddress) -> Int? { address.port == 22 ? nil : address.port }
+        let (host, typed, port): (String, String?, Int?) = switch target {
+        case .found(_, let address): (address.host, nil, given(address))
+        case .configHost(let host): (host, nil, nil)
+        case .address(let user, let address): (address.host, user, given(address))
+        }
+        let user = user ?? typed
+        guard var route = await resolver.route(host) else { return nil }
+        // `ssh` takes a user with the host's name too.
+        let destination = user.map { $0 == route.user ? host : "\($0)@\(host)" } ?? host
+        route.user = user ?? route.user
+        route.port = port ?? route.port
+        let isNamed = if case .configHost = target { true } else { route.way != .direct }
+        return Way(host: host, user: user, port: port, route: route, configHost: isNamed ? destination : nil)
+    }
+
+    /// For every login but an invitation's: nothing of the user's configuration that would do more than sign in, and what is new
+    /// of the Macs' keys noted in the folder, while what is known must match. `nil` for a value that cannot be written.
+    private func options(_ route: SSHRoute, folder: URL) -> [String]? {
+        guard let new = SSHConfiguration.quoted(folder.appending(path: "known_hosts")),
+              let known = SSHConfiguration.quoted(home.appending(path: ".ssh/known_hosts")) else { return nil }
+        let proxy: String?
+        switch route.way {
+        case .direct: proxy = nil
+        case .jumps(let jumps):
+            guard let command = SSHConfiguration.jumpCommand(jumps) else { return nil }
+            proxy = command
+        case .command(let command): proxy = command
+        }
+        // The command before the jump: an older `ssh` takes only the first of the two.
+        return (proxy.map { ["-oProxyCommand=\(SSHPassword.withoutAsking)\($0)"] } ?? []) + [
+            "-oProxyJump=none", "-oRemoteCommand=none", "-oRequestTTY=no", "-oControlPath=none", "-oForwardAgent=no",
+            "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oStrictHostKeyChecking=accept-new",
+            // With it `ssh` would also take keys out of the user's file.
+            "-oUserKnownHostsFile=\(new) \(known)", "-oUpdateHostKeys=no",
+            // A host made for a tunnel has these.
+            "-oSessionType=default", "-oStdinNull=no", "-oForkAfterAuthentication=no",
+            "-oConnectTimeout=5", "-oLogLevel=INFO",
+        ]
+    }
+
+    /// Runs `ssh` until Workdeck there has said hello. When it does not, `ssh` has ended.
+    private func login(_ arguments: [String], environment: [String: String],
+                       refused: MacAddError) async -> Result<(MacHello, PairingSSH), MacAddError> {
+        guard let process = try? ssh.start(arguments, environment: environment) else { return .failure(.failed) }
+        let channel = DescriptorChannel(read: process.read, write: process.write, waitsForMarker: true)
+        let ssh = PairingSSH(process: process, channel: channel, clock: clock, refused: refused)
+        let said = await ssh.next()
+        var error = MacAddError.failed
+        switch said {
+        case .success(.hello(let hello)) where !Task.isCancelled:
+            let ours = MacHello.versions
+            if hello.newest < ours.lowerBound {
+                error = .tooOld
+            } else if hello.oldest <= ours.upperBound {
+                return .success((hello, ssh))
+            }
+        case .success: break
+        case .failure(let reason): error = reason
+        }
+        ssh.close()
+        _ = await process.ended()
+        return .failure(error)
+    }
+
+    private func login(_ hello: MacHello, _ ssh: PairingSSH, over route: SSHRoute, configHost: String?) -> MacLogin {
+        // The address that worked is tried first from now on, also when the Mac there does not know of it.
+        let worked = route.way == .direct ? SSHAddress("[\(route.host)]:\(route.port)") : nil
+        let addresses = (worked.map { [$0] } ?? []) + hello.addresses.compactMap { SSHAddress($0) }.filter { $0 != worked }
+        return MacLogin(hello: hello, through: route.through, mac: AddedMac(
+            id: hello.id, name: hello.name, chip: hello.chip, user: route.user, version: hello.version, addresses: addresses,
+            configHost: configHost, hostKeys: hello.hostKeys), ssh: ssh)
+    }
+
+    /// A folder of one login's own, gone when `body` returns: a connected `ssh` needs its files no more.
+    private func withFolder(_ body: (URL) async -> Result<MacLogin, MacAddError>) async -> Result<MacLogin, MacAddError> {
+        let folder = temporary.appending(path: "workdeck-login-\(UUID().uuidString)")
+        guard mkdir(folder.path, 0o700) == 0 else { return .failure(.failed) }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        return await body(folder)
+    }
+
+    /// Notes how it went, and why nothing answers when macOS is the reason.
+    private func told<Value>(_ result: Result<Value, MacAddError>) -> Result<Value, MacAddError> {
+        guard case .failure(let error) = result else { return result }
+        let told = error == .noAnswer && isNetworkRefused() ? .localNetwork : error
+        WorkdeckLog.macs.notice("a Mac to add: \(String(describing: told), privacy: .public)")
+        return .failure(told)
+    }
+}

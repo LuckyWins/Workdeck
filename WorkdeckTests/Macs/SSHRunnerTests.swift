@@ -61,6 +61,9 @@ struct SSHRunnerTests {
         for (words, failure) in [
             ("sam@10.0.0.2: Permission denied (publickey).", SSHFailure.refusedKey),
             ("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\nDisconnected from 10.0.0.2 port 22", .refusedKey),
+            ("sam@10.0.0.2: Permission denied (publickey,password,keyboard-interactive).", .refusedKey),
+            // A Mac whose disk is still locked (`man apple_ssh_and_filevault`).
+            ("sam@10.0.0.2: Permission denied (password,keyboard-interactive).", .noAnswer),
             ("Host key verification failed.", .otherKey),
             ("No ED25519 host key is known for mac and you have requested strict checking.", .otherKey),
             ("ssh: connect to host 10.0.0.2 port 22: Connection refused", .noAnswer),
@@ -124,8 +127,9 @@ struct SSHRunnerTests {
         // Asked again, it says the same.
         #expect(await process.ended().status == 0)
 
+        // As when `ssh` itself cannot go on, and never a status of the command there.
         later.terminate()
-        #expect(await later.ended().status == SIGTERM)
+        #expect(await later.ended().status == 255)
         // Writing to one that is gone fails, and does not end the app.
         #expect(write(later.write, "x", 1) == -1)
         close(later.write)
@@ -162,7 +166,7 @@ struct SSHRunnerTests {
         process.terminate()
         // Its end comes only once all that could write are gone.
         #expect(read(process.read, 1) == "")
-        #expect(await process.ended().status == SIGTERM)
+        #expect(await process.ended().status == 255)
         close(process.write)
         close(process.read)
     }

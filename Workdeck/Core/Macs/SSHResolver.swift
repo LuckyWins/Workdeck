@@ -24,6 +24,6 @@ nonisolated struct SSHResolver: Sendable {
         } else {
             .direct
         }
-        return SSHRoute(host: name, port: port, user: user, way: way)
+        return SSHRoute(host: name, port: port, user: user, way: way, keyAlias: values["hostkeyalias"])
     }
 }
