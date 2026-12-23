@@ -1,0 +1,233 @@
+import Foundation
+
+nonisolated enum AuthorizedKeysError: Error, Equatable {
+    /// It is there but cannot be read; writing would lose the user's lines.
+    case unreadable
+    /// A link leads out of the home folder, or into a folder macOS protects.
+    case linkOutside
+    /// Someone else wrote it meanwhile, twice.
+    case changed
+    case writeFailed
+}
+
+/// The Macs that see this one: each has a line in this user's `~/.ssh/authorized_keys`, and those lines are the list (other
+/// Macs spec §10, §11). The user's own logins are in the same file, so all of it is work on bytes, and every line that is
+/// not Workdeck's stays as it is.
+nonisolated struct AuthorizedKeys: Sendable {
+    struct Entry: Equatable, Sendable {
+        let id: MacID
+        let name: String
+    }
+
+    let home: URL
+    /// The `workdeck` that a key's line runs, whatever the other Mac asks for.
+    let command: URL
+
+    /// A Mac with several lines, copied by hand, comes once.
+    func entries() throws(AuthorizedKeysError) -> [Entry] {
+        var ids = Set<MacID>()
+        return try read().lines.compactMap { line in
+            guard let own = OwnLine(line), case let .mac(id) = own.owner, ids.insert(id).inserted else { return nil }
+            return Entry(id: id, name: own.name)
+        }
+    }
+
+    /// The name is another Mac's word: cleaned, it cannot end the line.
+    func add(_ id: MacID, name: String, key: SSHPublicKey) throws(AuthorizedKeysError) {
+        let options = Self.options(for: id, command: try commandOption())
+        try put("\(options) \(key.line) \(OwnLine.macMarker)\(id.text) \(MacName.clean(name))", of: .mac(id))
+    }
+
+    func remove(_ id: MacID) throws(AuthorizedKeysError) {
+        try change { $0.filter { OwnLine($0)?.owner != .mac(id) } }
+    }
+
+    /// A key that can only pair, and that `sshd` itself refuses after `until`. `id` is 16 hex digits.
+    func addInvitation(_ id: String, key: SSHPublicKey, until: Date) throws(AuthorizedKeysError) {
+        guard OwnLine.isInvitation(id) else { throw .writeFailed }
+        let time = until.formatted(.iso8601.dateSeparator(.omitted).timeSeparator(.omitted)).replacing("T", with: "")
+        let options = "restrict,\(try commandOption()) remote --invitation \(id)\",expiry-time=\"\(time)\""
+        try put("\(options) \(key.line) \(OwnLine.invitationMarker)\(id)", of: .invitation(id))
+    }
+
+    func invitations() throws(AuthorizedKeysError) -> [String] {
+        try read().lines.compactMap { OwnLine($0)?.invitation }
+    }
+
+    func removeInvitations(where isOver: (String) -> Bool) throws(AuthorizedKeysError) {
+        try change { $0.filter { !(OwnLine($0)?.invitation.map(isOver) ?? false) } }
+    }
+
+    /// After the app has moved. A line the user gave other options keeps them, its old path too.
+    func correctPaths() throws(AuthorizedKeysError) {
+        let command = try commandOption()
+        try change { lines in
+            lines.map { line in
+                guard let own = OwnLine(line), case let .mac(id) = own.owner, own.hasOurOptions(for: id) else { return line }
+                return line[..<own.options.startIndex] + Data(Self.options(for: id, command: command).utf8) + line[own.options.endIndex...]
+            }
+        }
+    }
+
+    // MARK: - Lines
+
+    private static func options(for id: MacID, command: String) -> String { "restrict,pty,\(command) remote --mac \(id.text)\"" }
+
+    /// `command="'<path>'`, for the arguments and the closing `"` to follow. The path is one word of the shell; then, for
+    /// `sshd`, a `"` in it is `\"`. Nothing else is special there: a `\` made two would reach the shell as two.
+    private func commandOption() throws(AuthorizedKeysError) -> String {
+        // No option can hold a line break.
+        guard !command.path.utf8.contains(UInt8(ascii: "\n")) else { throw .writeFailed }
+        let path = command.path.unicodeScalars.map { scalar in
+            switch scalar {
+            case "'": #"'\''"#
+            case "\"": #"\""#
+            default: String(scalar)
+            }
+        }
+        return "command=\"'\(path.joined())'"
+    }
+
+    /// In the place of the owner's line, any other of its lines dropped, or at the end. A line of ours that comes last has a
+    /// line break, so nothing the user appends joins it.
+    private func put(_ line: String, of owner: OwnLine.Owner) throws(AuthorizedKeysError) {
+        try change { lines in
+            // An empty last one is what follows the file's last line break.
+            let end = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
+            let place = lines.firstIndex { OwnLine($0)?.owner == owner } ?? end
+            var kept = lines.filter { OwnLine($0)?.owner != owner }
+            kept.insert(Data(line.utf8), at: place)
+            return kept.last.flatMap(OwnLine.init) == nil ? kept : kept + [Data()]
+        }
+    }
+
+    // MARK: - The file
+
+    private struct File: Equatable {
+        /// Behind every link.
+        let path: String
+        /// `nil` when it is missing.
+        let bytes: Data?
+
+        var lines: [Data] { (bytes ?? Data()).split(separator: UInt8(ascii: "\n"), omittingEmptySubsequences: false) }
+    }
+
+    private func read() throws(AuthorizedKeysError) -> File {
+        let url = home.appending(path: ".ssh/authorized_keys")
+        guard case let .allowed(path) = LinkedFileRule.resolve(url, home: home) else { throw .linkOutside }
+        switch LinkSafeRead.read(realPath: path, shownAs: url, home: home) {
+        case .bytes(let bytes): return File(path: path, bytes: bytes)
+        case .missing: return File(path: path, bytes: nil)
+        case .refused: throw .unreadable
+        }
+    }
+
+    /// Tried once more when the file changed meanwhile, from what it holds then.
+    private func change(_ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
+        do throws(AuthorizedKeysError) {
+            try changeOnce(edit)
+        } catch {
+            guard error == .changed else { throw error }
+            try changeOnce(edit)
+        }
+    }
+
+    private func changeOnce(_ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
+        let file = try read()
+        let bytes = Data(edit(file.lines).joined(separator: [UInt8(ascii: "\n")]))
+        guard bytes != file.bytes ?? Data() else { return }
+
+        // `sshd` takes no key from a file or folder that others can write to; the other permissions are the user's.
+        let url = URL(filePath: file.path), folder = url.deletingLastPathComponent().path
+        let mode = Self.mode(file.path) ?? 0o600
+        let isFolderReady = if let mode = Self.mode(folder) {
+            mode & 0o022 == 0 || chmod(folder, mode & ~0o022) == 0
+        } else {
+            mkdir(folder, 0o700) == 0
+        }
+        guard isFolderReady else { throw .writeFailed }
+        do {
+            try PrivateFile.write(bytes, to: url) {
+                guard try read() == file else { throw AuthorizedKeysError.changed }
+            }
+        } catch {
+            throw error as? AuthorizedKeysError ?? .writeFailed
+        }
+        chmod(file.path, mode & ~0o022)
+    }
+
+    private static func mode(_ path: String) -> mode_t? {
+        var info = stat()
+        return stat(path, &info) == 0 ? info.st_mode & 0o7777 : nil
+    }
+}
+
+/// A key's line that Workdeck wrote, told by its comment, whatever else the user made of it.
+private nonisolated struct OwnLine {
+    enum Owner: Equatable {
+        case mac(MacID)
+        case invitation(String)
+    }
+
+    static let macMarker = "workdeck-mac:"
+    static let invitationMarker = "workdeck-invitation:"
+
+    let owner: Owner
+    /// To be shown: the file may hold anything by now.
+    let name: String
+    /// A slice of the line, before the key; empty when there are none.
+    let options: Data
+
+    var invitation: String? { if case let .invitation(id) = owner { id } else { nil } }
+
+    /// Taken apart as `sshd` does it, so that no line it takes a key from is missed. A line turned off with `#` is the user's.
+    init?(_ line: Data) {
+        var rest = line.last == UInt8(ascii: "\r") ? line.dropLast() : line
+        let first = rest.takeWord()
+        guard first.first != UInt8(ascii: "#") else { return nil }
+        // Every key starts so: the length of its type, in four bytes. It comes after the type, options before that.
+        let key = Data("AAAA".utf8)
+        let hasOptions = !rest.takeWord().starts(with: key)
+        guard !hasOptions || rest.takeWord().starts(with: key) else { return nil }
+        options = hasOptions ? first : first.prefix(0)
+
+        let marker = String(decoding: rest.takeWord(), as: UTF8.self)
+        name = MacName.clean(String(decoding: rest.dropFirst(), as: UTF8.self))
+        if marker.hasPrefix(Self.macMarker), let id = MacID(String(marker.dropFirst(Self.macMarker.count))) {
+            owner = .mac(id)
+        } else if marker.hasPrefix(Self.invitationMarker), Self.isInvitation(String(marker.dropFirst(Self.invitationMarker.count))) {
+            owner = .invitation(String(marker.dropFirst(Self.invitationMarker.count)))
+        } else {
+            return nil
+        }
+    }
+
+    static func isInvitation(_ id: String) -> Bool {
+        id.utf8.count == 16 && id.utf8.allSatisfy { "0123456789abcdef".utf8.contains($0) }
+    }
+
+    /// Those `add` writes, with any path that is quoted as `add` quotes it.
+    func hasOurOptions(for id: MacID) -> Bool {
+        let form = /restrict,pty,command="'(?:[^'"]|'\\''|\\")*' remote --mac ([0-9a-f\-]+)"/.matchingSemantics(.unicodeScalar)
+        return String(decoding: options, as: UTF8.self).wholeMatch(of: form)?.1 == id.text[...]
+    }
+}
+
+private nonisolated extension Data {
+    /// Takes the next word off the front, up to a space or tab outside quotes, where `\"` is no quote.
+    mutating func takeWord() -> Data {
+        func isBlank(_ byte: UInt8) -> Bool { byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") }
+        self = drop(while: isBlank)
+        var end = startIndex, isQuoted = false
+        while end < endIndex, isQuoted || !isBlank(self[end]) {
+            if self[end] == UInt8(ascii: "\\"), self[(end + 1)...].first == UInt8(ascii: "\"") {
+                end += 1
+            } else if self[end] == UInt8(ascii: "\"") {
+                isQuoted.toggle()
+            }
+            end += 1
+        }
+        defer { self = self[end...] }
+        return self[..<end]
+    }
+}
