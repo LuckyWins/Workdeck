@@ -1,12 +1,11 @@
 # Workdeck — Control Room: Other Macs
 
-**Status:** Draft of 2026-12-23, read by a builder's check, waits for the user's approval. Part 5 of Control Room, its
-first project: other Macs' chats, terminals, messages and new chats. Runs on other Macs are a project of their own,
-later. Follows the past chats spec (`2026-12-22-control-room-past-chats-design.md`). Branch `feature/control-room`.
-Drawn on the private design canvas: artboards 0P (the window), 0Q (a Mac offline), 0R (the notch), 0S (the terminal), 0B
-and 0B′ (Add a Mac, the other Mac's side), 0T (New chat with Macs), 0H (Remove). The canvas's link stays out of the
-repository. *My call* marks what neither the user nor an artboard decided. **Here** is the Mac whose Control Room is
-open, **there** the other one.
+**Status:** Approved by the user 2026-12-23. Part 5 of Control Room, its first project: other Macs' chats, terminals,
+messages and new chats. Runs on other Macs are a project of their own, later. Follows the past chats spec
+(`2026-12-22-control-room-past-chats-design.md`). Branch `feature/control-room`. Drawn on the private design canvas:
+artboards 0P (the window), 0Q (a Mac offline), 0R (the notch), 0S (the terminal), 0B and 0B′ (Add a Mac, the other Mac's
+side), 0T (New chat with Macs), 0H (Remove). The canvas's link stays out of the repository. *My call* marks what neither
+the user nor an artboard decided. **Here** is the Mac whose Control Room is open, **there** the other one.
 
 ## 1. Intent
 
