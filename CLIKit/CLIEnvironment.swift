@@ -48,6 +48,8 @@ struct CLIEnvironment {
     var isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     /// Between two looks for something that is about to happen (`ChatStartTurn`). Tests do not wait.
     var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// This Mac's user, most often the one on another Mac too.
+    var userName = NSUserName()
     /// `appBundle`'s version (`CFBundleShortVersionString`), what `workdeck update` names; empty outside an app.
     var appVersion = ""
     /// `appBundle`'s build (`CFBundleVersion`), what `workdeck update` compares with the feed's; 0 outside an app.

@@ -134,6 +134,7 @@ struct CLIUpdateTests {
     @Test func helpListsUpdate() {
         #expect(CLIHelp.text.contains("""
               workdeck lid [on|off|status] [--yes]
+              workdeck macs [invite|add|remove NAME]
               workdeck update                Install the newest Workdeck
 
             """))

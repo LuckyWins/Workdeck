@@ -21,6 +21,16 @@ nonisolated enum AppLinkRequest: String, Codable, Equatable, Sendable, CaseItera
     case macPair = "mac-pair"
     /// Another Mac's link. After its answer, an empty one, the connection carries the link's lines until either side ends it.
     case macLink = "mac-link"
+    /// The other Macs as `/macs` lists them. This one and those below are answered with that list.
+    case macs
+    case macInvite = "mac-invite"
+    case macInviteCancel = "mac-invite-cancel"
+    /// The same with the Macs that can be added, which are looked for until 10 s after the last ask.
+    case macLook = "mac-look"
+    /// Signs in to a Mac and adds it. The only one whose work ends with the command.
+    case macAdd = "mac-add"
+    case macTry = "mac-try"
+    case macRemove = "mac-remove"
 }
 
 /// A setting `set` changes.
@@ -64,12 +74,14 @@ nonisolated enum LinkReviewKind: String, Codable, Equatable, Sendable, CaseItera
 /// What a request about other Macs carries (other Macs spec §4, §5). A password and an invitation are among them, so the
 /// descriptions name the fields that are set, never their values.
 nonisolated struct MacCall: Codable, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// A Mac's, or a row's of the list (`MacsReport.Row`).
     var id: String?
     var name: String?
     /// A public key as `SSHPublicKey` writes it.
     var key: String?
     /// The one a pairing came by: 16 hex digits, not its text.
     var invitation: String?
+    /// The Mac to add: an invitation, `user@host` or a candidate's ID.
     var target: String?
     var user: String?
     var password: String?
@@ -160,6 +172,7 @@ nonisolated struct AppLinkResponse: Codable, Equatable, Sendable {
     var hello: MacHello?
     /// Why another Mac is not let in.
     var refusal: LinkRefusal?
+    var macs: MacsReport?
 }
 
 nonisolated enum AppLink {
@@ -172,6 +185,9 @@ nonisolated enum AppLink {
 
     /// The app's answer to a request it does not know: from an app older than the command, its cue to say so.
     static let unknownRequest = "Unknown request."
+
+    /// The error of a `mac-add` that no key of the user's opens: the command's cue to ask for a name and a password.
+    static let needsPassword = "This Mac needs a name and a password."
 
     /// Workdeck started with it opens no window and does not come forward: another Mac asked for it (other Macs spec §4).
     static let backgroundArgument = "--background"

@@ -263,6 +263,41 @@ struct AppLinkServerTests {
         #expect(verifier.count == 2)
     }
 
+    /// Ctrl-C in `workdeck macs add`: the sign-in in the app ends with the command.
+    @Test func addingAMacEndsWithItsCommand() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let macs = FakeMacsControl()
+        macs.addsForever = true
+        let server = AppLinkServer(
+            socketURL: socketURL, verifier: FakePeerVerifier(trusted: true),
+            handler: AppLinkHandler(lid: FakeLidControl(), tmux: FakeTmuxStart().closure, settings: FakeSettingsControl(),
+                                    visitors: FakeVisitors(), macs: macs))
+        try server.start()
+        defer { server.stop() }
+        func waitFor(_ condition: () -> Bool) async -> Bool {
+            var time = OwnTime(.seconds(10))
+            while !condition() {
+                guard time.isLeft() else { return false }
+                try? await Task.sleep(for: .milliseconds(5))
+            }
+            return true
+        }
+
+        var command = await TestClient.Held.open(socketURL, #"{"request":"mac-add","mac":{"target":"sam@studio.local"}}"# + "\n")
+        #expect(await waitFor { !macs.calls.isEmpty })
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(!macs.wasCancelled && command != nil)
+        command = nil
+        #expect(await waitFor { macs.wasCancelled })
+        // One that stays gets its answer, and no other request ends early.
+        macs.addsForever = false
+        let answered = await TestClient.exchange(socketURL, #"{"request":"mac-add","mac":{"target":"sam@studio.local"}}"# + "\n")
+        #expect(try answer(answered) == AppLinkResponse(note: "Added Studio.", macs: FakeMacsControl.sample))
+        #expect(AppLinkRequest.allCases.filter { AppLinkHandler.endsWithCommand(line($0.rawValue)) } == [.macAdd])
+    }
+
     @Test func untrustedPeerIsClosedUnanswered() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

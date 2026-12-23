@@ -11,7 +11,7 @@ final class EffectRunner {
     private let launcher: ClaudeLaunching
     private let linkStore: ChatLinkStore
     private let dataSource: InteractiveDataSource
-    private let appLink: any AppLinking
+    let appLink: any AppLinking
     private let updates: any UpdateScriptRunning
     /// Draws a line in the view while an effect waits, over the notice drawn before it (the loop sets it); the
     /// effect's own state replaces it when the effect ends.
@@ -210,6 +210,25 @@ final class EffectRunner {
             return flushedAfterWaiting()
         case .installUpdate:
             return Outcome(installsUpdate: true)
+        case .loadMacs:
+            // Asked by the loop in the background; the app is only read.
+            state.data.macs = await macsLoad(isLooking: state.screen == .addMac, starting: startingApp)
+            return Outcome()
+        case .inviteMac:
+            await performMacs(.macInvite, state: &state)
+            return flushedAfterWaiting()
+        case .cancelMacInvitation:
+            await performMacs(.macInviteCancel, state: &state)
+            return flushedAfterWaiting()
+        case .addMac(let mac):
+            await addMac(mac, state: &state)
+            return flushedAfterWaiting()
+        case .tryMac(let id):
+            await performMacs(.macTry, MacCall(id: id), state: &state)
+            return flushedAfterWaiting()
+        case .removeMac(let id):
+            await performMacs(.macRemove, MacCall(id: id), state: &state)
+            return flushedAfterWaiting()
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             do {
@@ -232,6 +251,7 @@ final class EffectRunner {
         loaded.tmuxSessions = state.data.tmuxSessions
         loaded.lid = state.data.lid
         loaded.settings = state.data.settings
+        loaded.macs = state.data.macs
         InteractiveModel.replaceData(loaded, &state)
         if ranClaude {
             InteractiveModel.returnHome(&state)
@@ -361,6 +381,9 @@ final class EffectRunner {
         case .signIn(let name): AccountScreens.signingInNotice(name)
         // Up to `SystemUpdateScript.checkSeconds`.
         case .checkUpdate: StyledLine(CLIUpdate.checking, .dim)
+        case .inviteMac: StyledLine("Making an invitation…", .dim)
+        case .addMac(let mac): StyledLine("Adding \(CLIText.sanitized(mac.name))…", .dim)
+        case .removeMac: StyledLine("Removing…", .dim)
         default: nil
         }
     }

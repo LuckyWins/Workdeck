@@ -14,6 +14,7 @@ nonisolated enum CLIHelp {
           workdeck new FOLDER [--as NAME] [--here]
           workdeck attach [--session] ID
           workdeck lid [on|off|status] [--yes]
+          workdeck macs [invite|add|remove NAME]
           workdeck update                Install the newest Workdeck
 
           --here     run in this terminal instead of tmux

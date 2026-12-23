@@ -54,6 +54,7 @@ enum CLIRunner {
     /// `updates` runs the app's `install.sh`; tests give a fake.
     static func run(_ arguments: [String], environment: CLIEnvironment, launcher: ClaudeLaunching = HereLauncher(),
                     appLink: (any AppLinking)? = nil, updates: (any UpdateScriptRunning)? = nil,
+                    questions: any TerminalAsking = TerminalQuestions(),
                     streams: CLIStreams = .standard) async -> CLIResult {
         let updates = updates ?? SystemUpdateScript(variables: environment.variables)
         switch CLICommand.parse(arguments) {
@@ -91,6 +92,9 @@ enum CLIRunner {
                                     streams: streams)
         case .success(.lid(let action, let yes)):
             return CLILid.run(action, yes: yes, environment: environment, appLink: appLink)
+        case .success(.macs(let action)):
+            let macs = CLIMacs(environment: environment, link: appLink ?? AppLinkClient.standard(environment), questions: questions, streams: streams)
+            return await macs.run(action)
         case .success(.update):
             let result = CLIUpdate.run(environment, runner: updates, streams: streams)
             return CLIResult(out: result.out, err: result.err, code: result.code)

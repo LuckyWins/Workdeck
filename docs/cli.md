@@ -51,7 +51,7 @@ Press ⏎ on a chat to continue it with the project's Default Account, or the ch
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…, or a project's: Default account…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…, or a project's: Default account…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/macs` ([other Macs](#workdeck-macs)), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -87,7 +87,7 @@ With **Run Terminal chats in tmux** on (Settings → Claude Code · Sessions), t
 
 ### The app link
 
-To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers exactly twelve requests: the state of Closed-Lid Mode, turning it on, turning it off, starting Workdeck's tmux server, and for [settings and accounts](#settings-accounts-and-updates) the settings state, changing one setting, reviewing and applying a connection, adding an account, turning an account on or off, removing an account and setting a project's Default Account. Nothing else: no files, no chat content, no shell commands, and no path from the command, only account and project names, fixed setting names and a digest of a change you were shown. The files a request names are checked first: a symbolic link into `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` or `~/Library`, or out of your home folder, is refused (the app may hold privacy permissions the command's user does not), and the answer says which link and to change that in Settings on the Mac. A diff is answered only from bytes read again without following links. If a file changes while the app reads it for you, a diff asks you to try again and that account's email is left out; an account whose email file is refused is shown without its email. Workdeck's own connects of other accounts, at launch and when an account is added, still follow links, so do not point an account's `settings.json` at anything you keep elsewhere. Workdeck's tmux runs as its own process for macOS's privacy permissions: chats in it never use Workdeck's permissions (such as Reminders or controlling Terminal), and when one needs a protected folder, macOS asks at the Mac's screen for tmux, not Workdeck.
+To start chats in the login session and to control Closed-Lid Mode, the command talks to the app over a socket at `~/Library/Application Support/Workdeck/cli.sock`. Only Workdeck's signed command may connect, and the app answers only a fixed list of requests: the state of Closed-Lid Mode, turning it on, turning it off, starting Workdeck's tmux server, and for [settings and accounts](#settings-accounts-and-updates) the settings state, changing one setting, reviewing and applying a connection, adding an account, turning an account on or off, removing an account and setting a project's Default Account; for [other Macs](#workdeck-macs) their list, making and cancelling an invitation, looking for Macs to add, adding one, trying one again and removing one. Nothing else: no files, no chat content, no shell commands, and no path from the command, only account and project names, fixed setting names, a digest of a change you were shown, and, to add a Mac, what you typed for it. A password typed for another Mac goes over this socket once and is not kept. The files a request names are checked first: a symbolic link into `~/Desktop`, `~/Documents`, `~/Downloads`, `~/Pictures`, `~/Movies`, `~/Music` or `~/Library`, or out of your home folder, is refused (the app may hold privacy permissions the command's user does not), and the answer says which link and to change that in Settings on the Mac. A diff is answered only from bytes read again without following links. If a file changes while the app reads it for you, a diff asks you to try again and that account's email is left out; an account whose email file is refused is shown without its email. Workdeck's own connects of other accounts, at launch and when an account is added, still follow links, so do not point an account's `settings.json` at anything you keep elsewhere. Workdeck's tmux runs as its own process for macOS's privacy permissions: chats in it never use Workdeck's permissions (such as Reminders or controlling Terminal), and when one needs a protected folder, macOS asks at the Mac's screen for tmux, not Workdeck.
 
 ## Settings, accounts and updates
 
@@ -253,6 +253,19 @@ Closed-Lid Mode
 Power   power adapter
 Heat    normal
 ```
+
+### workdeck macs
+
+```bash
+workdeck macs [invite|add|remove NAME]
+```
+
+Other Macs, also over SSH: which see this one's chats and limits, and which are seen from here. `/macs` in the interactive view does the same. Each command asks the app, and starts it when it is not running.
+
+- `workdeck macs` lists both; piped, one Mac a line: list, name, state and time, tab-separated.
+- `workdeck macs invite` prints an invitation, alone when piped. It works once, for 10 minutes, and whoever has it can connect until then. It needs Remote Login on this Mac.
+- `workdeck macs add` asks for an invitation or `user@host`, and for a name and password only when your SSH keys do not open that Mac. The invitation or address and the password are not shown as you type, and the password is used once and not saved. It needs a terminal, else it exits 2.
+- `workdeck macs remove NAME` says what removing means and asks first; a Mac in both lists is asked about twice.
 
 ### workdeck update
 
