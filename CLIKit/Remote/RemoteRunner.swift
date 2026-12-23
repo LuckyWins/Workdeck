@@ -9,6 +9,9 @@ nonisolated struct RemoteRunner: Sendable {
     let client: AppLinkClient
     let input: Int32
     let output: Int32
+    /// How long the key to let in is waited for: an invitation's own life. One who only holds the connection open leaves nothing
+    /// running here.
+    let pairingLimit: Duration
 
     /// Before the first message: what the login shell printed may have left a line open.
     private static let opening = Data(("\n" + LinkLine.marker).utf8)
@@ -16,7 +19,8 @@ nonisolated struct RemoteRunner: Sendable {
     @MainActor
     init(
         _ arguments: [String], environment: CLIEnvironment, verifier: PeerVerifying = SignedPeerVerifier(requirement: .app),
-        input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO
+        input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO,
+        pairingLimit: Duration = .seconds(600)
     ) {
         command = .read(arguments: arguments, wish: environment.variables["SSH_ORIGINAL_COMMAND"])
         client = AppLinkClient(
@@ -25,6 +29,7 @@ nonisolated struct RemoteRunner: Sendable {
             appIsRunning: environment.appIsRunning)
         self.input = input
         self.output = output
+        self.pairingLimit = pairingLimit
     }
 
     /// Blocks until it is over. The exit code: 1 after a refusal.
@@ -61,7 +66,10 @@ nonisolated struct RemoteRunner: Sendable {
             return refuse(error.refusal)
         }
         // Whoever is asked there may take their time, or decide against it.
-        guard let line = readLine() else { return 0 }
+        let limit = ContinuousClock.now + pairingLimit
+        guard let line = readLine(until: limit) else {
+            return .now < limit ? 0 : refuse(invitation == nil ? .failed : .invitationEnded, isFirst: false)
+        }
         guard line.count <= AppLink.maxRequestBytes, case .ask(let id, let request)? = LinkMessage(line: line) else {
             return refuse(.failed, isFirst: false)
         }
@@ -95,12 +103,15 @@ nonisolated struct RemoteRunner: Sendable {
         }
     }
 
-    /// The other Mac's one line; `nil` when it left without one. Longer than a request may be, it is cut a byte past that.
-    private func readLine() -> Data? {
+    /// The other Mac's one line; `nil` when it left without one, or none was whole by `limit`. Longer
+    /// than a request may be, it is cut a byte past that.
+    private func readLine(until limit: ContinuousClock.Instant) -> Data? {
         var line = Data()
         while line.count <= AppLink.maxRequestBytes {
+            guard .now < limit else { return nil }
             var ready = pollfd(fd: input, events: Int16(POLLIN), revents: 0)
-            poll(&ready, 1, -1)
+            // Read only when something is there: the descriptor may block. Rounded up, or the last moment would be spent asking.
+            guard poll(&ready, 1, Int32((limit - .now) / .milliseconds(1)) + 1) > 0 else { continue }
             guard let bytes = input.bytes(upTo: AppLink.maxRequestBytes + 1 - line.count) else { return nil }
             line += bytes
             if let end = line.firstIndex(of: UInt8(ascii: "\n")) { return line[..<end] }

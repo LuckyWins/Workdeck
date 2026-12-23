@@ -157,8 +157,8 @@ One card, opened by **+** beside MACS, "Add a Mac…" in the New chat card, Sett
 name and password; the password goes to `ssh` when it asks, never into an argument, an environment variable or a file,
 and is dropped when the card closes. Over that login `workdeck remote pair` is run by its full path in `/Applications`,
 or by `~/.local/bin/workdeck`; it gets this Mac's ID, name and public key on standard input, and the app there adds the
-key's line to `~/.ssh/authorized_keys`. Pairing starts the app there when it does not run. The Mac is added only once a
-connection with the new key has worked; if that fails the line is taken out again and the card says "Mac mini does not
+key's line to `~/.ssh/authorized_keys`. `remote pair` waits for them for ten minutes at most. Pairing starts the app there
+when it does not run. The Mac is added only once a connection with the new key has worked; if that fails the line is taken out again and the card says "Mac mini does not
 take keys for this user." *(my call)*
 
 Workdeck there asks its own `sshd` for the host's keys over the loopback (`ssh-keyscan`). That also tells whether Remote

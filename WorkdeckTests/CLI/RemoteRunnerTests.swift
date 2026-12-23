@@ -120,7 +120,8 @@ struct RemoteRunnerTests {
         }
     }
 
-    private func run(_ arguments: [String], wish: String?, on app: App, atTheScreen: Bool = true, starts: Bool = true, runs: Bool = false) throws -> OtherMac {
+    private func run(_ arguments: [String], wish: String?, on app: App, atTheScreen: Bool = true, starts: Bool = true, runs: Bool = false,
+                     pairingLimit: Duration = .seconds(600)) throws -> OtherMac {
         var environment = CLIEnvironment.test()
         environment.paths = WorkdeckPaths(supportDirectory: app.folder)
         environment.variables["SSH_ORIGINAL_COMMAND"] = wish
@@ -141,7 +142,8 @@ struct RemoteRunnerTests {
             // Made on the main actor, as the command does, and run off it: the app here needs it.
             DispatchQueue.main.sync {
                 MainActor.assumeIsolated {
-                    RemoteRunner(arguments, environment: quiet, verifier: FakePeerVerifier(trusted: true), input: input, output: output)
+                    RemoteRunner(arguments, environment: quiet, verifier: FakePeerVerifier(trusted: true), input: input, output: output,
+                                 pairingLimit: pairingLimit)
                 }
             }.run()
         }
@@ -449,6 +451,22 @@ struct RemoteRunnerTests {
         gone.stopReading()
         gone.stopSending()
         #expect(await gone.code.value == 0)
+        #expect(app.visitors.pairs.isEmpty)
+        app.server.stop()
+    }
+
+    /// One who signs in and says nothing, or never ends the line, does not leave a command running here.
+    @Test func aPairingThatNeverComesEnds() async throws {
+        let app = App()
+        try app.server.start()
+        for (arguments, wish, refusal) in [(["pair"], nil, LinkRefusal.failed), (["--invitation", Self.invitation], "pair", .invitationEnded)] {
+            let there = try run(arguments, wish: wish, on: app, pairingLimit: .milliseconds(300))
+            #expect(await there.first() == .hello(FakeVisitors.hello))
+            there.send(#"{"type":"ask","#)
+            #expect(await there.message() == .refused(refusal))
+            #expect(await there.line() == nil)
+            #expect(await there.code.value == 1)
+        }
         #expect(app.visitors.pairs.isEmpty)
         app.server.stop()
     }
