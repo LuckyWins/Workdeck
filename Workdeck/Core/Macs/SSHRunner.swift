@@ -15,9 +15,12 @@ nonisolated protocol SSHProcess: AnyObject, Sendable {
     var write: Int32 { get }
     func ended() async -> SSHOutcome
     func terminate()
+    /// For one that does not go when asked.
+    func kill()
 }
 
 nonisolated struct SSHOutcome: Sendable {
+    /// 255 also when a signal ended it.
     var status: Int32
     /// Empty for a started one: that went to `read`.
     var output: String
@@ -45,7 +48,12 @@ nonisolated enum SSHFailure: Equatable, Sendable {
 
     private static func reason(_ line: Substring) -> SSHFailure? {
         // With what it had tried in brackets; without them it is a file's, in a message of the shell there.
-        if line.contains("Permission denied (") || line.contains("Too many authentication failures") { return .refusedKey }
+        if let bracket = line.firstRange(of: "Permission denied (") {
+            // A Mac whose disk is locked takes a password only (`man apple_ssh_and_filevault`). Once it is open there, the key counts.
+            let methods = line[bracket.upperBound...].prefix { $0 != ")" }.split(separator: ",")
+            return methods.contains("publickey") ? .refusedKey : .noAnswer
+        }
+        if line.contains("Too many authentication failures") { return .refusedKey }
         if line.contains("Host key verification failed") || line.hasPrefix("No ") && line.contains(" host key is known") { return .otherKey }
         let noAnswer = ["connect to host", "Connection refused", "timed out", "No route to host", "Could not resolve", "Connection closed",
                         "Connection reset", "Broken pipe"]
@@ -84,7 +92,7 @@ nonisolated struct SystemSSH: SSHRunning {
             }
             let outcome = await group.next() ?? nil
             // Nothing it could still clean up is worth waiting for.
-            if outcome == nil { process.signal(SIGKILL) }
+            if outcome == nil { process.kill() }
             group.cancelAll()
             return outcome
         }
@@ -143,17 +151,19 @@ private nonisolated final class SystemSSHProcess: SSHProcess, @unchecked Sendabl
             end.notify(queue: queue) { [self] in
                 // The end of its words comes with its own, unless something it started keeps the pipes open.
                 let deadline = DispatchTime.now() + 1
+                let status = process.terminationReason == .uncaughtSignal ? 255 : process.terminationStatus
                 continuation.resume(returning: SSHOutcome(
-                    status: process.terminationStatus, output: output?.text(by: deadline) ?? "", errors: errors.text(by: deadline)))
+                    status: status, output: output?.text(by: deadline) ?? "", errors: errors.text(by: deadline)))
             }
         }
     }
 
     func terminate() { signal(SIGTERM) }
+    func kill() { signal(SIGKILL) }
 
     /// To what it started too, as the `ssh` to a jump: `Process` gives each program a process group of its own.
-    func signal(_ signal: Int32) {
-        if process.isRunning { kill(-process.processIdentifier, signal) }
+    private func signal(_ signal: Int32) {
+        if process.isRunning { Darwin.kill(-process.processIdentifier, signal) }
     }
 }
 

@@ -5,7 +5,7 @@ import Testing
 /// The link to one Mac: the ways there, what a round came to, and when the next one follows (other Macs spec §4).
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
-struct MacConnectionTests {
+final class MacConnectionTests {
     private final class Told {
         var statuses: [MacStatus] = []
         var hellos: [MacHello] = []
@@ -16,6 +16,8 @@ struct MacConnectionTests {
     private let ssh = FakeSSH()
     private let folder = MacsFolder.made()
     private let told = Told()
+
+    deinit { try? FileManager.default.removeItem(at: folder.url) }
 
     private func connection(_ mac: AddedMac = .made()) -> MacConnection {
         let connection = MacConnection(
@@ -96,6 +98,21 @@ struct MacConnectionTests {
         await connection.stop()
     }
 
+    /// Of a Mac reached that way no address has worked: the old one may be another Mac's by now.
+    @Test(arguments: [
+        ("hostname studio.example.com\nport 2222\n", ["10.0.0.9"], ["10.0.0.9"]), ("hostname studio.example.com\nport 2222\n", [], ["10.0.0.2"]),
+        ("hostname 10.0.0.2\nport 22\n", ["10.0.0.9"], ["10.0.0.2", "10.0.0.9"]),
+    ])
+    func overAConfigHostTheAddressesAreTheMacs(route: String, names: [String], kept: [String]) async {
+        ssh.routes = ["mini": route + "user sam\n"]
+        ssh.answers = ["studio.example.com:2222": .mac(.made(addresses: names)), "10.0.0.2": .mac(.made(addresses: names))]
+        let connection = connection(.made(addresses: ["10.0.0.2", "10.0.0.3"], configHost: "mini"))
+        connection.start()
+        #expect(await links(connection))
+        #expect(connection.mac.addresses.map(\.text) == kept)
+        await connection.stop()
+    }
+
     @Test(arguments: [FakeSSH.Answer.otherKey, .mac(.made("Studio", id: .studio))])
     func anotherMacAtAnAddressIsPassedOver(answer: FakeSSH.Answer) async {
         ssh.answers = ["mac-mini.local": answer, "10.0.0.2": .mac(.made())]
@@ -148,6 +165,10 @@ struct MacConnectionTests {
         (.refusal(.tooMany), .noAnswer), (.refusal(.failed), .noAnswer), (.refusal(.notInstalled), .noAnswer),
         (.mac(.made(versions: 2...3)), .updateHere), (.mac(.made(versions: 0...0)), .updateThere),
         (.ends(255), .noAnswer),
+        // Its disk is still locked, so it takes no key yet.
+        (.ends(255, errors: "sam@10.0.0.2: Permission denied (password,keyboard-interactive).\r\n"), .noAnswer),
+        // Workdeck is away there, as in the moment of an update.
+        (.ends(127, errors: "zsh:1: no such file or directory: /Applications/Workdeck.app\n"), .notRunning), (.ends(126), .notRunning),
         // Workdeck there quit in that moment: it is back by itself.
         (.ends(0, output: "\nWORKDECK-LINK "), .noAnswer), (.ends(1, output: "Welcome\nWORKDECK-LINK {\"type\""), .noAnswer),
     ])
@@ -190,7 +211,6 @@ struct MacConnectionTests {
     /// Another key got in: a shell ran what was asked of Workdeck.
     @Test(arguments: [
         FakeSSH.Answer.ends(1, output: "Welcome\nusage: link source_file target_file\n"), .ends(0),
-        .ends(127, errors: "zsh:1: command not found: link\n"), .ends(126),
     ])
     func aShellWithoutTheMarkerIsRemovedThere(answer: FakeSSH.Answer) async {
         ssh.answers = ["mac-mini.local": answer]
@@ -198,6 +218,20 @@ struct MacConnectionTests {
         connection.start()
         #expect(await rests(nil, tried: 1))
         #expect(told.statuses == [.offline(.removedThere, since: nil)])
+    }
+
+    /// The command there ends as the link does: that is not a shell's answer.
+    @Test(arguments: [Int32(0), 1]) func aSlowMacIsTriedAgain(status: Int32) async {
+        ssh.answers = ["10.0.0.2": .nothing]
+        let connection = connection(.made(addresses: ["10.0.0.2"]))
+        connection.start()
+        #expect(await clock.holds([.seconds(20)]))
+        clock.advance(by: .seconds(20))
+        #expect(await clock.holds([.seconds(2)]))
+        ssh.end(status)
+        #expect(await rests(.seconds(1), tried: 1))
+        #expect(told.statuses == [.offline(.noAnswer, since: nil)])
+        await connection.stop()
     }
 
     // MARK: When it is tried
@@ -288,6 +322,37 @@ struct MacConnectionTests {
         await connection.stop()
     }
 
+    /// Else Workdeck there would start as the user quits it, hours later.
+    @Test func aCallDuringARoundThatLinksIsOver() async {
+        ssh.answers = ["mac-mini.local": .nothing, "10.0.0.2": .mac(.made())]
+        let connection = connection()
+        connection.start()
+        #expect(await clock.holds([.seconds(20)]))
+        connection.tryNow()
+        for seconds in [20, 2, 2] {
+            #expect(await clock.holds([.seconds(seconds)]))
+            clock.advance(by: .seconds(seconds))
+        }
+        #expect(await links(connection))
+        ssh.there?.end()
+        #expect(await rests(.seconds(1), tried: 2))
+        ssh.staysOpen = true
+        clock.advance(by: .seconds(1))
+        #expect(await links(connection))
+        #expect(ssh.tried == ["mac-mini.local link", "10.0.0.2 link", "10.0.0.2 link"])
+
+        // One that comes as the link has ended counts.
+        ssh.there?.end()
+        #expect(await waitFor { connection.status == .offline(.noAnswer, since: told.date) })
+        #expect(await clock.holds([.seconds(2)]))
+        connection.tryNow()
+        ssh.staysOpen = false
+        clock.advance(by: .seconds(2))
+        #expect(await links(connection))
+        #expect(ssh.tried.last == "10.0.0.2 link start")
+        await connection.stop()
+    }
+
     @Test func tryNowStartsTheAppThere() async {
         ssh.answers = ["mac-mini.local": .refusal(.notRunning)]
         let connection = connection()
@@ -299,11 +364,18 @@ struct MacConnectionTests {
         #expect(connection.status == .connecting)
         #expect(await rests(.seconds(1), tried: 2))
         #expect(connection.status == .offline(.nobodyLoggedIn, since: nil))
-        // By itself it starts nothing.
+        // By itself it starts nothing, and hears less: what Try Now came to stays.
+        ssh.answers = ["mac-mini.local": .refusal(.notRunning)]
+        clock.advance(by: .seconds(1))
+        #expect(await rests(.seconds(2), tried: 3))
+        #expect(connection.status == .offline(.nobodyLoggedIn, since: nil))
+        connection.tryNow()
+        #expect(await rests(.seconds(1), tried: 4))
+        #expect(connection.status == .offline(.notRunning, since: nil))
         ssh.answers = ["mac-mini.local": .mac(.made())]
         clock.advance(by: .seconds(1))
         #expect(await links(connection))
-        #expect(ssh.tried == ["mac-mini.local link", "mac-mini.local link start", "mac-mini.local link"])
+        #expect(ssh.tried.map { $0.hasSuffix("start") } == [false, true, false, true, false])
         await connection.stop()
     }
 
@@ -335,6 +407,30 @@ struct MacConnectionTests {
         #expect(await rests(.seconds(1), tried: 2))
         #expect(ssh.runs == ["exit", "mac-mini.local link", "exit", "exit", "10.0.0.2 link", "exit"])
         #expect(!FileManager.default.fileExists(atPath: folder.controlURL(.mini).path))
+        await connection.stop()
+    }
+
+    @Test(arguments: [true, false]) func anSSHThatWillNotGoIsKilled(isStopped: Bool) async {
+        ssh.answers = ["10.0.0.2": .nothing]
+        ssh.ignoresTerminate = true
+        let connection = connection(.made(addresses: ["10.0.0.2"]))
+        connection.start()
+        #expect(await clock.holds([.seconds(20)]))
+        let stopped = Task { if isStopped { await connection.stop() } }
+        if !isStopped { clock.advance(by: .seconds(20)) }
+        // For its last words, for the shared connection's exit, and for SIGTERM.
+        for _ in 1...3 {
+            #expect(await clock.holds([.seconds(2)]))
+            #expect(ssh.isRunning)
+            clock.advance(by: .seconds(2))
+        }
+        guard await waitFor({ !ssh.isRunning }) else {
+            Issue.record("It still runs")
+            return ssh.end(255)
+        }
+        await stopped.value
+        #expect(ssh.runs.last == "terminate")
+        #expect(await clock.holds(isStopped ? [] : [.seconds(1)]))
         await connection.stop()
     }
 
