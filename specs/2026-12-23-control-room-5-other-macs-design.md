@@ -83,7 +83,7 @@ only use the open connection, never make one. When the link ends for any reason,
 
 **Signs of life** go both ways every 10 seconds; after 30 without one either side ends the link *(my call)*. There, the
 end of a Mac's link ends its terminals too, and a new link of the same Mac replaces the old one, so a MacBook that went
-to sleep leaves nothing behind.
+to sleep leaves nothing behind. More than 1000 lines in a second end the link as well *(my call)*.
 
 **What may be asked of `sshd`.** The key's line there runs `workdeck remote --mac <ID> --key <the key's SHA-256>` by its
 full path in the app. The app compares that with the Mac's line as it is now: a connection outlives its key's line, so one

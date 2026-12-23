@@ -49,6 +49,9 @@ final class VisitorsController: VisitorsControlling {
     nonisolated static let firstLinkLimit: TimeInterval = 60
     nonisolated static let invitationLimit: TimeInterval = 600
     nonisolated static let hostKeysLimit: TimeInterval = 60
+    /// When a Mac was last here is written at a link's end, and as one begins only when what is written is older than this: a Mac
+    /// that comes and goes would keep the disk busy.
+    nonisolated static let lastSeenLimit: TimeInterval = 60
 
     private(set) var visitors: [Visitor] = []
     private(set) var invitation: OpenInvitation?
@@ -185,11 +188,12 @@ final class VisitorsController: VisitorsControlling {
     private func linkIsReady(_ link: Link) {
         guard links[link.id] === link else { return }
         WorkdeckLog.macs.notice("a Mac that sees this one connected")
-        link.since = now()
-        // One added before a restart is no longer in `unproven`, and was never here.
-        let isNew = unproven[link.id] != nil || store.visitorsSeen[link.id] == nil
+        let since = now(), seen = store.visitorsSeen[link.id]
+        link.since = since
+        // One whose Workdeck here crashed meanwhile is no longer in `unproven`, and was never here.
+        let isNew = unproven[link.id] != nil || seen == nil
         unproven.removeValue(forKey: link.id)?.cancel()
-        note(link.id, at: link.since)
+        if seen.map({ abs(since.timeIntervalSince($0)) >= Self.lastSeenLimit }) ?? true { note(link.id, at: since) }
         updateList()
         if isNew, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
     }

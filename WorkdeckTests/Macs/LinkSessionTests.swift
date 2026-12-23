@@ -271,6 +271,23 @@ struct LinkSessionTests {
         #expect(told.ends == [.garbled])
     }
 
+    @Test func aFloodEndsIt() async throws {
+        let (session, told, end, _) = try await linkByHand()
+        var heard = 0
+        session.onSignOfLife = { heard += 1 }
+        // Its hello was in the first second too.
+        for count in [LinkSession.maxLinesPerSecond - 1, LinkSession.maxLinesPerSecond] {
+            let before = heard
+            for _ in 0..<count { end.send(LinkMessage.alive.line) }
+            #expect(await waitFor { heard == before + count })
+            #expect(told.ends.isEmpty)
+            clock.advance(by: .seconds(1))
+        }
+        for _ in 0...LinkSession.maxLinesPerSecond { end.send(LinkMessage.alive.line) }
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(told.ends == [.garbled])
+    }
+
     @Test func oneLetGoLeavesNothingRunning() async throws {
         let (a, b) = MemoryChannel.pair()
         var held: LinkSession? = session(a, here, speaksFirst: false, expects: nil).0

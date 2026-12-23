@@ -534,6 +534,34 @@ struct VisitorsControllerTests {
         next.stop()
     }
 
+    /// A Mac that comes and goes all the time keeps no disk busy.
+    @Test func itIsWrittenAsALinkBeginsOnceAMinute() async throws {
+        let list = MacsFolder(supportDirectory: home).listURL
+        // Another one after each write, as the file is replaced whole.
+        func written() throws -> Int? { try FileManager.default.attributesOfItem(atPath: list.path)[.systemFileNumber] as? Int }
+        await pair(book)
+        let (first, _) = try await link(book)
+        #expect(store.visitorsSeen == [book: Self.date(.zero)])
+        clock.advance(by: .seconds(5))
+        first.end()
+        #expect(await waitFor { store.visitorsSeen == [book: Self.date(.seconds(5))] })
+
+        let before = try written()
+        clock.advance(by: .seconds(5))
+        let (second, _) = try await link(book)
+        #expect(try written() == before)
+        #expect(controller.visitors.first?.connectedSince == Self.date(.seconds(10)))
+        second.end()
+        #expect(await waitFor { store.visitorsSeen == [book: Self.date(.seconds(10))] })
+        clock.advance(by: .seconds(60))
+        _ = try await link(book)
+        #expect(store.visitorsSeen == [book: Self.date(.seconds(70))])
+        // Quitting writes it too.
+        clock.advance(by: .seconds(5))
+        controller.stop()
+        #expect(store.visitorsSeen == [book: Self.date(.seconds(75))])
+    }
+
     @Test func anOpenLinkHoldsAnActivity() async throws {
         await pair(book)
         await pair(studio, "Studio")
