@@ -24,9 +24,11 @@ nonisolated struct SSHResolver: Sendable {
         } else {
             .direct
         }
-        let check = SSHRoute.KeyCheck(
-            files: Self.files(values["userknownhostsfile"]), systemFiles: Self.files(values["globalknownhostsfile"]),
-            isStrict: values["stricthostkeychecking"] == "true", command: values["knownhostscommand"])
+        // An `ssh` that does not print them has the usual ones.
+        let check = values["userknownhostsfile"].map { files in SSHRoute.KeyCheck(
+            files: Self.files(files), systemFiles: Self.files(values["globalknownhostsfile"]),
+            isStrict: values["stricthostkeychecking"] == "true", command: values["knownhostscommand"],
+            revoked: values["revokedhostkeys"].flatMap { $0 == "none" ? nil : $0 }) }
         return SSHRoute(host: name, port: port, user: user, way: way, keyAlias: values["hostkeyalias"], keyCheck: check)
     }
 

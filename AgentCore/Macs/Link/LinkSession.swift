@@ -48,6 +48,7 @@ final class LinkSession {
     private let speaksFirst: Bool
     private let expects: MacID?
     private let clock: any Clock<Duration>
+    private let maxLinesPerSecond: Int
     /// How long there has been this session.
     private let passed: () -> Duration
     private var state = State.opening
@@ -57,12 +58,14 @@ final class LinkSession {
     private var silence: Task<Void, Never>?
     private var asks: [String: CheckedContinuation<LinkAnswer?, Never>] = [:]
 
-    init(channel: any LineChannel, hello: MacHello, speaksFirst: Bool, expects: MacID?, clock: any Clock<Duration>) {
+    init(channel: any LineChannel, hello: MacHello, speaksFirst: Bool, expects: MacID?, clock: any Clock<Duration>,
+         maxLinesPerSecond: Int = LinkSession.maxLinesPerSecond) {
         self.channel = channel
         self.hello = hello
         self.speaksFirst = speaksFirst
         self.expects = expects
         self.clock = clock
+        self.maxLinesPerSecond = maxLinesPerSecond
         passed = Self.stopwatch(clock)
     }
 
@@ -78,12 +81,12 @@ final class LinkSession {
         guard state == .opening, reading == nil else { return }
         if speaksFirst { send(.hello(hello)) }
         endIfSilent(for: Self.helloLimit)
-        reading = Task { [weak self, lines = channel.lines, passed] in
+        reading = Task { [weak self, lines = channel.lines, passed, maxLinesPerSecond] in
             var second = passed(), count = 0
             for await line in lines {
                 if passed() - second >= .seconds(1) { (second, count) = (passed(), 0) }
                 count += 1
-                guard count <= Self.maxLinesPerSecond else { return self?.finish(.garbled) ?? () }
+                guard count <= maxLinesPerSecond else { return self?.finish(.garbled) ?? () }
                 let message = await Self.read(line)
                 self?.receive(message)
             }

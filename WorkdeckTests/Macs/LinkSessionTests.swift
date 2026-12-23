@@ -23,9 +23,11 @@ struct LinkSessionTests {
                  oldest: versions.lowerBound, newest: versions.upperBound, addresses: ["mac-mini.local"], hostKeys: [])
     }
 
-    private func session(_ channel: MemoryChannel, _ hello: MacHello, speaksFirst: Bool, expects: MacID?) -> (LinkSession, Told) {
+    private func session(_ channel: MemoryChannel, _ hello: MacHello, speaksFirst: Bool, expects: MacID?,
+                         maxLinesPerSecond: Int = LinkSession.maxLinesPerSecond) -> (LinkSession, Told) {
         let told = Told()
-        let session = LinkSession(channel: channel, hello: hello, speaksFirst: speaksFirst, expects: expects, clock: clock)
+        let session = LinkSession(channel: channel, hello: hello, speaksFirst: speaksFirst, expects: expects, clock: clock,
+                                  maxLinesPerSecond: maxLinesPerSecond)
         session.onReady = { told.hellos.append($0) }
         session.onEnd = { told.ends.append($0) }
         session.onAsk = { told.asked.append($0); return .done }
@@ -53,9 +55,9 @@ struct LinkSessionTests {
     }
 
     /// One session that is ready, the other end in the test's hands.
-    private func linkByHand(speaksFirst: Bool = false) async throws -> (LinkSession, Told, MemoryChannel, AsyncStream<Data>.Iterator) {
+    private func linkByHand(speaksFirst: Bool = false, maxLinesPerSecond: Int = LinkSession.maxLinesPerSecond) async throws -> (LinkSession, Told, MemoryChannel, AsyncStream<Data>.Iterator) {
         let (a, b) = MemoryChannel.pair()
-        let (session, told) = session(a, here, speaksFirst: speaksFirst, expects: there.id)
+        let (session, told) = session(a, here, speaksFirst: speaksFirst, expects: there.id, maxLinesPerSecond: maxLinesPerSecond)
         session.start()
         b.send(LinkMessage.hello(there).line)
         var lines = b.lines.makeAsyncIterator()
@@ -271,19 +273,22 @@ struct LinkSessionTests {
         #expect(told.ends == [.garbled])
     }
 
+    /// With a small limit: each line is read by itself, and other tests may keep the main actor busy in between.
     @Test func aFloodEndsIt() async throws {
-        let (session, told, end, _) = try await linkByHand()
+        #expect(LinkSession.maxLinesPerSecond == 1000)
+        let limit = 10
+        let (session, told, end, _) = try await linkByHand(maxLinesPerSecond: limit)
         var heard = 0
         session.onSignOfLife = { heard += 1 }
         // Its hello was in the first second too.
-        for count in [LinkSession.maxLinesPerSecond - 1, LinkSession.maxLinesPerSecond] {
+        for count in [limit - 1, limit] {
             let before = heard
             for _ in 0..<count { end.send(LinkMessage.alive.line) }
             #expect(await waitFor { heard == before + count })
             #expect(told.ends.isEmpty)
             clock.advance(by: .seconds(1))
         }
-        for _ in 0...LinkSession.maxLinesPerSecond { end.send(LinkMessage.alive.line) }
+        for _ in 0...limit { end.send(LinkMessage.alive.line) }
         #expect(await waitFor { !told.ends.isEmpty })
         #expect(told.ends == [.garbled])
     }

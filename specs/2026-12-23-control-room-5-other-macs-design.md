@@ -173,14 +173,17 @@ Login is on, and has macOS make the keys on a Mac that no one has connected to y
 
 **The Mac's own key** is taken on trust at a first sign-in by password or `user@host`, unless `~/.ssh/known_hosts` knows
 it, in which case it must match. The card says to do this only on a network you trust. What the user's SSH configuration
-says of host keys holds, for the password too: their `UserKnownHostsFile`, `GlobalKnownHostsFile`, `KnownHostsCommand` and
-`StrictHostKeyChecking yes`. With the last a new key is refused, and the card says how to make it known. When Workdeck
-there cannot name its keys, the one this sign-in took counts; with none it is not added.
+says of host keys holds, for the password too: their `UserKnownHostsFile`, `GlobalKnownHostsFile`, `KnownHostsCommand`,
+`RevokedHostKeys` and `StrictHostKeyChecking yes`. With the last a new key is refused, and the card says how to make it
+known. When Workdeck there cannot name its keys, the one this sign-in took counts, or those the user's files have for it
+(`ssh-keygen -F`); with none it is not added.
 
 **One that is in the list** is known by a key kept here, never by its ID alone: without one in common it is refused ("Mac
 mini is already here with a different key. …"), and the link that adds it anew has to prove such a key. When it only was
-not reached, the address of this sign-in is saved and tried at once: "Mac mini is already here. Its new address is saved,
-and it is tried again."
+not reached, it is tried at once where this sign-in found it: "Mac mini is already here. It is tried again at this address,
+which is kept once it works." Until a link came over it nothing that is stored changes. Then it takes the place of the
+address the Mac was added at only when the Mac does not name it itself, so a name for the way in from outside is not lost
+to an address at home.
 
 **An invitation** is made there (Settings → Macs → Invite Another Mac…, `/macs`, `workdeck macs invite`). It holds the
 Mac's addresses, user name and host key, and a key of its own made for it, good for 10 minutes and for one use. There it

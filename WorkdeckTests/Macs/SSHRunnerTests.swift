@@ -87,6 +87,8 @@ struct SSHRunnerTests {
         for (words, failure) in [
             ("sam@10.0.0.2: Permission denied (publickey).", SSHFailure.refusedKey),
             ("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\nDisconnected from 10.0.0.2 port 22", .tooManyTries),
+            // A jump host's: the way ended before the Mac was reached.
+            ("Received disconnect from 10.0.0.9 port 22:2: Too many authentication failures\r\nDisconnected from 10.0.0.9 port 22\r\nConnection closed by UNKNOWN port 65535", .noAnswer),
             // These words are the server's, before it has shown whose it is.
             ("Received disconnect from 10.0.0.2 port 22:2: sam@10.0.0.2: Permission denied (publickey).", .noAnswer),
             ("Received disconnect from 10.0.0.2 port 22:2: Bye\nsam@10.0.0.2: Permission denied (publickey).\r\nDisconnected from 10.0.0.2 port 22", .noAnswer),
