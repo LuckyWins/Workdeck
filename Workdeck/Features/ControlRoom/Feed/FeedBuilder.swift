@@ -226,7 +226,7 @@ nonisolated enum FeedBuilder {
     /// Whether `event`, after `request`, ends the wait it began, as the notch's reducer decides (`SessionReducer`): a
     /// new prompt, the turn's end, a compaction, the idle prompt or a new start always do. Claude Code's wait ends on a
     /// `PostToolUse` of the agent that asked (`nil` for the main agent), or its next request; the other agents work on
-    /// meanwhile. Codex's (`PermissionRequest`) ends on that agent's next event.
+    /// meanwhile. Codex's (`PermissionRequest`) ends on that agent's next call too.
     private static func endsWait(_ request: HookEvent, _ event: HookEvent) -> Bool {
         switch event.name {
         case .userPromptSubmit, .stop, .stopFailure, .interrupt, .preCompact, .sessionEnd:
@@ -237,10 +237,8 @@ nonisolated enum FeedBuilder {
             return true
         default:
             guard event.agentID == request.agentID else { return false }
-            if request.name == .permissionRequest {
-                return true
-            }
             return event.name == .postToolUse || ControlRoomHistory.isNeedsYou(event)
+                || request.name == .permissionRequest && event.name == .preToolUse
         }
     }
 

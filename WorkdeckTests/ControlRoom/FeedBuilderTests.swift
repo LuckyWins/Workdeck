@@ -350,10 +350,22 @@ struct FeedBuilderTests {
         #expect(isAnswered(mainAsked + [step(3, "Read d.swift")]) == false)
     }
 
-    @Test func aCodexRequestEndsOnThatAgentsNextEvent() {
+    @Test func aCodexRequestEndsOnThatAgentsNextCall() {
         let asked = [event(.userPromptSubmit, 0), event(.permissionRequest, 2) { $0.action = "Bash · Run the tests" }]
         #expect(isAnswered(asked + [event(.preToolUse, 3) { $0.agentID = "worker"; $0.action = "Read a.swift" }]) == false)
         #expect(isAnswered(asked + [event(.preToolUse, 3) { $0.action = "Bash · Run the tests" }]) == true)
+    }
+
+    /// Whatever comes next, the feed and the notch agree whether a Codex chat still waits.
+    @Test(arguments: [nil, "worker"]) func aCodexRequestEndsAsTheNotchSaysSo(asking: String?) {
+        let asked = [event(.userPromptSubmit, 0), event(.permissionRequest, 2) { $0.agentID = asking }]
+        // Another request takes the place of this one, and a chat that ended is on no list.
+        for name in HookEventName.allCases where ![.permissionRequest, .sessionEnd].contains(name) {
+            for agent in [nil, "worker"] {
+                let events = asked + [event(name, 3) { $0.agentID = agent }]
+                #expect(isAnswered(events) == (SessionReducer.reduce(events)?.status != .waiting), "\(name) of \(agent ?? "main")")
+            }
+        }
     }
 
     @Test func aSubagentsRequestNamesItsOwnAction() {
