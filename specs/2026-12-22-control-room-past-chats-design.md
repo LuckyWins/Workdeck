@@ -46,7 +46,8 @@ list of branches where the current one means the folder: shorter, but it hides t
 - With nothing typed, the picker starts on its first live chat, never on a past one, so Return alone continues nothing.
   With something typed it starts on the first match *(my call)*.
 - The list is read as the picker opens, off the main actor, through the Chats window's index (it reads only files that
-  changed). Until the first read is done the section says "Reading past chats…". Without tmux there is no section, and none
+  changed). Until the first read is done the section says "Reading past chats…" and keeps the room of the
+  latest five, so nothing under it moves when they come *(my call, 2026-12-23)*. Without tmux there is no section, and none
   without session hooks: Workdeck could not tell that a chat still runs *(my call)*. A chat that any
   account without them has, on or off, is left out too *(my call)*.
 - **A click or Return** closes the picker, continues the chat in that pane and pins the pane, as picking a live chat
@@ -98,6 +99,10 @@ One service, `ChatContinuer`, for all three ways, in this order:
 5. The chat is listed under its title at once, though it says nothing until its next prompt. Until its process has
    reported, nothing starts it a second time: neither Control Room nor the Chats window. The guard is shared with the
    move to another account, which has it today.
+   `workdeck resume` and the terminal view keep to it too *(2026-12-23)*: whoever starts a chat holds its lock, a file in the
+   support folder (`ChatStartLocks`, `flock`), from before the checks until the chat's process has reported or, for the
+   command, its tmux session is there. Control Room refuses a chat whose lock is taken, as one being opened; the command
+   waits up to 20 s and then attaches to it.
 
 **A failure** shows in Control Room's own card, the one that says a chat could not be ended: "The chat could not be
 continued", the reason ("This chat's project folder no longer exists."), OK. It names the chat in the same box, without
