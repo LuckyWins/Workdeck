@@ -54,7 +54,7 @@ struct VisitorsControllerTests {
     private let sessions = Sessions()
     private let book = MacID("5a1c2e3f-0b4d-4e6f-8a7b-9c0d1e2f3a4b")!
     private let studio = MacID("3d2c1b0a-52d4-4c1a-9f6e-2a8d7b1c4e50")!
-    private let key = SSHKeyPair(seed: Data(0..<32))!.publicKey
+    private var key: SSHPublicKey { key(book) }
 
     private final class Activities {
         var begun = 0
@@ -95,13 +95,18 @@ struct VisitorsControllerTests {
         return true
     }
 
+    /// Each Mac has one of its own.
+    private func key(_ id: MacID) -> SSHPublicKey { SSHKeyPair(seed: Data(id.text.utf8.suffix(32)))!.publicKey }
+
+    private func mayLink(_ id: MacID) -> LinkRefusal? { controller.mayLink(id, key: key(id).fingerprint) }
+
     @discardableResult
     private func pair(_ id: MacID, _ name: String = "MacBook Pro", invitation: String? = nil) async -> LinkRefusal? {
-        await controller.pair(MacPairRequest(id: id, name: name, key: key), invitation: invitation)
+        await controller.pair(MacPairRequest(id: id, name: name, key: key(id)), invitation: invitation)
     }
 
     /// The end of a link at the other Mac, which has not said hello yet.
-    private func session(_ id: MacID) -> (LinkSession, Told) {
+    private func session(_ id: MacID, key: SSHPublicKey? = nil) -> (LinkSession, Told) {
         let (there, here) = MemoryChannel.pair()
         let told = Told()
         let hello = MacHello(id: id, name: "MacBook Pro", user: "sam", model: "Mac16,7", chip: "M5 Pro", version: "1.5.0",
@@ -110,13 +115,13 @@ struct VisitorsControllerTests {
         session.onReady = { told.hellos.append($0) }
         session.onEnd = { told.ends.append($0) }
         sessions.all.append(session)
-        controller.open(id, over: here)
+        controller.open(id, key: (key ?? self.key(id)).fingerprint, over: here)
         return (session, told)
     }
 
     /// A link both sides are ready on.
-    private func link(_ id: MacID) async throws -> (LinkSession, Told) {
-        let (session, told) = session(id)
+    private func link(_ id: MacID, key: SSHPublicKey? = nil) async throws -> (LinkSession, Told) {
+        let (session, told) = session(id, key: key)
         session.start()
         try #require(await waitFor { !told.hellos.isEmpty && controller.visitors.contains { $0.id == id && $0.connectedSince != nil } })
         return (session, told)
@@ -126,22 +131,22 @@ struct VisitorsControllerTests {
 
     @Test func aMacWithoutALineIsRefused() async throws {
         await pair(studio, "Studio")
-        #expect(controller.mayLink(book) == .notPaired)
+        #expect(mayLink(book) == .notPaired)
         let (session, told) = session(book)
         session.start()
         #expect(await waitFor { !told.ends.isEmpty })
         // Not a word goes there, this Mac's name included.
         #expect(told.ends == [.closed] && told.hellos.isEmpty)
-        #expect(controller.mayLink(studio) == nil)
+        #expect(mayLink(studio) == nil)
 
         // The line counts as it is now: one put back by hand lets in, one taken out does not.
         let lines = try Data(contentsOf: file)
         try Data().write(to: file)
-        #expect(controller.mayLink(studio) == .notPaired)
+        #expect(mayLink(studio) == .notPaired)
         try lines.write(to: file)
-        #expect(controller.mayLink(studio) == nil)
+        #expect(mayLink(studio) == nil)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
-        #expect(controller.mayLink(studio) == .failed)
+        #expect(mayLink(studio) == .failed)
     }
 
     @Test func itSaysWhoItIs() async throws {
@@ -172,7 +177,7 @@ struct VisitorsControllerTests {
         await pair(book)
         await pair(studio, "Studio")
         let (there, here) = MemoryChannel.pair()
-        controller.open(book, over: here)
+        controller.open(book, key: key.fingerprint, over: here)
         var lines = there.lines.makeAsyncIterator()
         #expect(await lines.next(isolation: #isolation) != nil)
         var hello = FakeVisitors.hello
@@ -188,19 +193,19 @@ struct VisitorsControllerTests {
         for id in macs { await pair(id) }
         let (_, old) = try await link(macs[0])
         for id in macs[1..<8] { _ = try await link(id) }
-        #expect(controller.mayLink(macs[0]) == nil)
+        #expect(mayLink(macs[0]) == nil)
         let (_, new) = try await link(macs[0])
         #expect(await waitFor { !old.ends.isEmpty })
         #expect(new.ends.isEmpty)
 
-        #expect(controller.mayLink(macs[8]) == .tooMany)
+        #expect(mayLink(macs[8]) == .tooMany)
         let (ninth, told) = session(macs[8])
         ninth.start()
         #expect(await waitFor { !told.ends.isEmpty })
         #expect(told.hellos.isEmpty)
         #expect(controller.visitors.filter { $0.connectedSince != nil }.map(\.id) == Array(macs[..<8]))
         #expect(controller.remove(macs[1]))
-        #expect(controller.mayLink(macs[8]) == nil)
+        #expect(mayLink(macs[8]) == nil)
     }
 
     // MARK: Adding
@@ -215,7 +220,7 @@ struct VisitorsControllerTests {
         clock.advance(by: .seconds(59))
         // It asks for a link and says nothing.
         let (there, here) = MemoryChannel.pair()
-        controller.open(book, over: here)
+        controller.open(book, key: key.fingerprint, over: here)
         var lines = there.lines.makeAsyncIterator()
         #expect(await lines.next(isolation: #isolation) != nil)
         #expect(try keys.entries().map(\.id) == [book])
@@ -276,7 +281,15 @@ struct VisitorsControllerTests {
         #expect(controller.visitors.isEmpty)
         #expect(try String(contentsOf: file, encoding: .utf8).contains(other.line))
         #expect(try !String(contentsOf: file, encoding: .utf8).contains(key.line))
-        _ = try await link(book)
+
+        // Its connection may be open still, and asks again.
+        #expect(mayLink(book) == .notPaired)
+        let (late, toldLate) = session(book)
+        late.start()
+        #expect(await waitFor { !toldLate.ends.isEmpty })
+        #expect(toldLate.hellos.isEmpty && controller.visitors.isEmpty)
+        #expect(controller.mayLink(book, key: other.fingerprint) == nil)
+        _ = try await link(book, key: other)
         #expect(controller.visitors.map(\.name) == ["MacBook Air"])
     }
 
@@ -285,7 +298,7 @@ struct VisitorsControllerTests {
         let rsa = try #require(SSHPublicKey(line: "ssh-rsa \(blob.base64EncodedString())"))
         #expect(await controller.pair(MacPairRequest(id: book, name: "MacBook Pro", key: rsa), invitation: nil) == .failed)
         #expect(!FileManager.default.fileExists(atPath: file.path))
-        #expect(controller.mayLink(book) == .notPaired)
+        #expect(mayLink(book) == .notPaired)
         #expect(await clock.holds([]))
     }
 
@@ -306,11 +319,11 @@ struct VisitorsControllerTests {
         // One that is only opening is ended too, before a word is said.
         await pair(book)
         let (there, here) = MemoryChannel.pair()
-        controller.open(book, over: here)
+        controller.open(book, key: key.fingerprint, over: here)
         #expect(controller.remove(book))
         var lines = there.lines.makeAsyncIterator()
         #expect(await lines.next(isolation: #isolation) == nil)
-        #expect(controller.mayLink(book) == .notPaired)
+        #expect(mayLink(book) == .notPaired)
     }
 
     @Test func aLineThatStaysIsSaid() async throws {
@@ -495,6 +508,16 @@ struct VisitorsControllerTests {
         #expect(await waitFor { !told.ends.isEmpty })
         #expect(other.ends.isEmpty)
         #expect(Array(store.visitorsSeen.keys) == [studio])
+    }
+
+    @Test func aLinkWhoseKeyWasReplacedByHandIsEnded() async throws {
+        await pair(book)
+        let (_, told) = try await link(book)
+        let other = SSHKeyPair(seed: Data(32..<64))!.publicKey
+        try String(contentsOf: file, encoding: .utf8).replacing(key.line, with: other.line).write(to: file, atomically: true, encoding: .utf8)
+        await controller.refresh()
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(controller.visitors.map(\.id) == [book] && controller.visitors.first?.connectedSince == nil)
     }
 
     @Test func whenAMacWasLastHereIsKept() async throws {

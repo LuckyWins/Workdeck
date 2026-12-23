@@ -4,19 +4,23 @@ import Foundation
 /// line has. What that Mac asked for, its wish, comes beside them: it is compared as a whole with what is listed here and used
 /// for nothing else.
 nonisolated enum RemoteCommand: Equatable, Sendable {
-    /// Its link. Only Try Now there starts Workdeck here: whoever quit it meant it.
-    case link(MacID, startsApp: Bool)
+    /// Its link; `key` is the fingerprint of the key that opened the connection. Only Try Now there starts Workdeck here:
+    /// whoever quit it meant it.
+    case link(MacID, key: String, startsApp: Bool)
     /// Letting its key in: it came by this invitation, or, without one, as someone who signed in to this Mac.
     case pair(invitation: String?)
 
     /// `arguments` are those after `remote`; `nil` for anything that is not listed.
     static func read(arguments: [String], wish: String?) -> RemoteCommand? {
         if arguments == ["pair"] { return .pair(invitation: nil) }
-        guard arguments.count == 2 else { return nil }
-        switch (arguments[0], wish) {
-        case ("--mac", "link"): return MacID(arguments[1]).map { .link($0, startsApp: false) }
-        case ("--mac", "link start"): return MacID(arguments[1]).map { .link($0, startsApp: true) }
-        case ("--invitation", "pair") where isInvitation(arguments[1]): return .pair(invitation: arguments[1])
+        if arguments.count == 2, arguments[0] == "--invitation", isInvitation(arguments[1]), wish == "pair" {
+            return .pair(invitation: arguments[1])
+        }
+        guard arguments.count == 4, arguments[0] == "--mac", let id = MacID(arguments[1]),
+              arguments[2] == "--key", SSHPublicKey.isFingerprint(arguments[3]) else { return nil }
+        switch wish {
+        case "link": return .link(id, key: arguments[3], startsApp: false)
+        case "link start": return .link(id, key: arguments[3], startsApp: true)
         default: return nil
         }
     }

@@ -7,6 +7,8 @@ import Testing
 struct RemoteRunnerTests {
     private static let id = MacID("5f0c2a9e-7b1d-4e36-8a4f-c1d2e3f40516")!
     private static let invitation = "0123456789abcdef"
+    /// The arguments of its line.
+    private static let mac = ["--mac", id.text, "--key", request.key.fingerprint]
     private static let bundle = URL(filePath: "/Applications/Workdeck.app")
     private static let request = MacPairRequest(id: id, name: "MacBook Pro", key: SSHKeyPair(seed: Data(32..<64))!.publicKey)
 
@@ -146,7 +148,7 @@ struct RemoteRunnerTests {
     }
 
     private func link(_ wish: String = "link", on app: App) throws -> OtherMac {
-        try run(["--mac", Self.id.text], wish: wish, on: app)
+        try run(Self.mac, wish: wish, on: app)
     }
 
     /// The next `count` lines, or all until the channel ends.
@@ -162,9 +164,9 @@ struct RemoteRunnerTests {
     // MARK: What may be asked
 
     @Test func onlyTheListedWishesRun() async throws {
-        let mac = ["--mac", Self.id.text], invitation = ["--invitation", Self.invitation]
-        #expect(RemoteCommand.read(arguments: mac, wish: "link") == .link(Self.id, startsApp: false))
-        #expect(RemoteCommand.read(arguments: mac, wish: "link start") == .link(Self.id, startsApp: true))
+        let mac = Self.mac, key = Self.request.key.fingerprint, invitation = ["--invitation", Self.invitation]
+        #expect(RemoteCommand.read(arguments: mac, wish: "link") == .link(Self.id, key: key, startsApp: false))
+        #expect(RemoteCommand.read(arguments: mac, wish: "link start") == .link(Self.id, key: key, startsApp: true))
         #expect(RemoteCommand.read(arguments: invitation, wish: "pair") == .pair(invitation: Self.invitation))
         // An ordinary login's, which may do anything anyway.
         #expect(RemoteCommand.read(arguments: ["pair"], wish: nil) == .pair(invitation: nil))
@@ -173,7 +175,10 @@ struct RemoteRunnerTests {
         for wish in others + ["pair"] { #expect(RemoteCommand.read(arguments: mac, wish: wish) == nil) }
         for wish in others + ["link", "link start"] { #expect(RemoteCommand.read(arguments: invitation, wish: wish) == nil) }
         let wrong = [
-            [], ["link"], ["--mac"], ["--mac", Self.id.text.uppercased()], ["--mac", "../../x"], mac + ["x"], mac + invitation,
+            [], ["link"], ["--mac"], Array(mac[..<2]), Array(mac[..<3]), Array(mac[2...]), Array(mac[2...] + mac[..<2]), mac + ["x"], mac + invitation,
+            ["--mac", Self.id.text.uppercased(), "--key", key], ["--mac", "../../x", "--key", key],
+            ["--mac", Self.id.text, "--key", ""], ["--mac", Self.id.text, "--key", String(key.dropLast())], ["--mac", Self.id.text, "--key", key + "x"],
+            ["--mac", Self.id.text, "--key", key.dropLast() + ";"], ["--mac", Self.id.text, "--key", Self.request.key.line],
             ["--invitation", "0123456789ABCDEF"], ["--invitation", "0123456789abcde"], ["--invitation", ""], ["pair", "x"], ["--help"],
         ]
         for arguments in wrong {
@@ -212,6 +217,7 @@ struct RemoteRunnerTests {
         #expect(await there.first() == .hello(FakeVisitors.hello))
         #expect(app.opened.value == [Self.bundle])
         #expect(app.visitors.links == [Self.id])
+        #expect(app.visitors.linkKeys == [Self.request.key.fingerprint])
         app.server.stop()
 
         for (arguments, wish) in [(["pair"], nil), (["--invitation", Self.invitation], "pair")] {
@@ -229,7 +235,7 @@ struct RemoteRunnerTests {
 
     /// A second `open` would reach the app that runs, and could bring it forward.
     @Test func anAppThatRunsIsNotOpenedAgain() async throws {
-        for (arguments, wish) in [(["--mac", Self.id.text], "link start"), (["pair"], nil), (["--invitation", Self.invitation], "pair")] {
+        for (arguments, wish) in [(Self.mac, "link start"), (["pair"], nil), (["--invitation", Self.invitation], "pair")] {
             let app = App()
             let there = try run(arguments, wish: wish, on: app, starts: false, runs: true)
             // It is still starting.
@@ -244,7 +250,7 @@ struct RemoteRunnerTests {
 
     @Test func nobodyAtTheScreenIsSaid() async throws {
         let app = App()
-        for (arguments, wish) in [(["--mac", Self.id.text], "link start"), (["pair"], nil), (["--invitation", Self.invitation], "pair")] {
+        for (arguments, wish) in [(Self.mac, "link start"), (["pair"], nil), (["--invitation", Self.invitation], "pair")] {
             let there = try run(arguments, wish: wish, on: app, atTheScreen: false)
             #expect(await there.first() == .refused(.nobodyLoggedIn))
             #expect(await there.code.value == 1)

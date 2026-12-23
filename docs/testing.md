@@ -399,6 +399,7 @@ It needs no second Mac and leaves this one alone: the test app plays both, each 
 - a host key that is not the expected one: nothing is sent, not even the user's name;
 - a host of the SSH configuration with a key of its own: without Workdeck's line it is "removed there", though that key opens a shell;
 - a connection that is cut comes back; a Mac removed there is out within a second;
+- a connection that an older key of the same Mac opened gets no link, though `sshd` still serves it;
 - with Workdeck's key or an invitation's, no shell, no other command and no forwarding; the same words work with an unrestricted key;
 - a login shell that prints before the link.
 

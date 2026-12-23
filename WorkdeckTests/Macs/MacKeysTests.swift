@@ -112,6 +112,15 @@ struct MacKeysTests {
         #expect(throws: DecodingError.self) { try read(hello(user: "-oProxyCommand=x")) }
     }
 
+    @Test func aFingerprintIsWhatSSHSays() throws {
+        let key = SSHKeyPair(seed: Data(0..<32))!.publicKey
+        let file = makeTemporaryDirectory().appending(path: "key.pub")
+        try Data((key.line + "\n").utf8).write(to: file)
+        let said = try #require(TmuxSessions.runProcess(["/usr/bin/ssh-keygen", "-l", "-f", file.path])).output
+        #expect(said.split(separator: " ").dropFirst().first.map(String.init) == key.fingerprint)
+        #expect(SSHPublicKey.isFingerprint(key.fingerprint))
+    }
+
     /// Whatever network this runs on.
     @Test func thisMacsFactsCanBeSaid() {
         let facts = SystemMacFacts()

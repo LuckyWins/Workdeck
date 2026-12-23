@@ -20,7 +20,7 @@ struct AuthorizedKeysTests {
 
     /// The line for a Mac, as the spec has it.
     private func line(_ id: MacID, _ name: String, _ key: SSHPublicKey) -> String {
-        #"restrict,pty,command="'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac \#(id.text)" "#
+        #"restrict,pty,command="'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac \#(id.text) --key \#(key.fingerprint)" "#
             + "\(key.line) workdeck-mac:\(id.text) \(name)"
     }
 
@@ -121,6 +121,20 @@ struct AuthorizedKeysTests {
         let number = try fileNumber()
         try keys.add(mini, name: "Mini", key: otherKey)
         #expect(try fileNumber() == number)
+    }
+
+    /// What a link is let in by.
+    @Test func theKeyThatLetsItInIsTheOneOnItsLineNow() throws {
+        #expect(try keys.fingerprints(of: mini).isEmpty)
+        try keys.add(mini, name: "Mac mini", key: key)
+        #expect(try keys.fingerprints(of: mini) == [key.fingerprint])
+        #expect(try keys.fingerprints(of: studio).isEmpty)
+        // The key itself counts, not what the line's command says of it.
+        try write(text().replacing(key.line, with: otherKey.line))
+        #expect(try keys.fingerprints(of: mini) == [otherKey.fingerprint])
+        try write(text().replacing(otherKey.line, with: "ssh-ed25519 AAAAx"))
+        #expect(try keys.fingerprints(of: mini).isEmpty)
+        #expect(try keys.entries().map(\.id) == [mini])
     }
 
     @Test func onlyThatMacsLineGoes() throws {
@@ -247,7 +261,8 @@ struct AuthorizedKeysTests {
         let ours = try text()
         let options = String(ours[..<ours.firstRange(of: "ssh-")!.lowerBound])
         for (part, other) in [
-            ("restrict,", "from=\"10.0.0.0/8\",restrict,"), ("restrict,pty", "pty,restrict"), ("--mac \(mini.text)", "--mac \(studio.text)"),
+            ("restrict,", "from=\"10.0.0.0/8\",restrict,"), ("restrict,pty", "pty,restrict"), ("--mac \(mini.text)", "--mac \(studio.text)"), (key.fingerprint, otherKey.fingerprint),
+            (" --key \(key.fingerprint)", ""),
             ("'/old/workdeck'", "/old/workdeck"), ("'/old/workdeck'", "'/bin/echo' 'a' && '/old/workdeck'"), ("\" ssh", "\",no-pty\tssh"),
             (options, "restrict "), (options, ""),
         ] {
@@ -269,7 +284,7 @@ struct AuthorizedKeysTests {
             let option = try #require(try text().firstMatch(of: /command="((?:\\"|[^"])*)" ssh-/.matchingSemantics(.unicodeScalar)))
             let command = option.1.replacing("\\\"", with: "\"")
             let read = try #require(TmuxSessions.runProcess(["/bin/sh", "-c", "printf '%s\\n' \(command)"]))
-            #expect(read.output == "\(path)\nremote\n--mac\n\(mini.text)\n")
+            #expect(read.output == "\(path)\nremote\n--mac\n\(mini.text)\n--key\n\(key.fingerprint)\n")
             #expect(try keysFound() == 1)
         }
         #expect(throws: AuthorizedKeysError.writeFailed) { try keys(at: "/a\r\nb/workdeck").add(studio, name: "Studio", key: key) }

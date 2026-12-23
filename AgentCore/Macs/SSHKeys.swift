@@ -10,6 +10,16 @@ nonisolated struct SSHPublicKey: RawRepresentable, Hashable, Codable, Sendable {
     let blob: Data
     /// Without a comment.
     var line: String { "\(type) \(blob.base64EncodedString())" }
+    /// As `ssh-keygen -l` prints it. Nothing in it is special to a shell.
+    var fingerprint: String {
+        Self.fingerprintStart + Data(SHA256.hash(data: blob)).base64EncodedString().replacing("=", with: "")
+    }
+
+    private static let fingerprintStart = "SHA256:"
+
+    static func isFingerprint(_ text: String) -> Bool {
+        text.hasPrefix(fingerprintStart) && text.utf8.count == 50 && String(text.dropFirst(fingerprintStart.count)).isPlain(with: "+/")
+    }
 
     init?(line: String) {
         let parts = line.split(separator: " ", maxSplits: 2).map(String.init)

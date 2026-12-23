@@ -609,7 +609,8 @@ struct AppLinkServerTests {
 
     // MARK: Other Macs' links
 
-    private let linkLine = #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50"}}"# + "\n"
+    private let linkLine = #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":""#
+        + SSHKeyPair(seed: Data(0..<32))!.publicKey.fingerprint + "\"}}\n"
 
     private func waitFor(_ condition: () -> Bool) async -> Bool {
         var time = OwnTime(.seconds(10))

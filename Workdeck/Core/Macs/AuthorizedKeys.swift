@@ -37,9 +37,17 @@ struct AuthorizedKeys {
         }
     }
 
+    /// Of the keys that let this Mac in now: one, unless its line was copied by hand.
+    func fingerprints(of id: MacID) throws(AuthorizedKeysError) -> [String] {
+        try read().lines.compactMap { line in
+            guard let own = OwnLine(line), own.owner == .mac(id) else { return nil }
+            return own.key?.fingerprint
+        }
+    }
+
     /// The name is another Mac's word: cleaned, it cannot end the line.
     func add(_ id: MacID, name: String, key: SSHPublicKey) throws(AuthorizedKeysError) {
-        let options = Self.options(for: id, command: try commandOption())
+        let options = Self.options(for: id, key, command: try commandOption())
         try put(options, key, "\(OwnLine.macMarker)\(id.text) \(MacName.clean(name))", of: .mac(id))
     }
 
@@ -68,15 +76,18 @@ struct AuthorizedKeys {
         let command = try commandOption()
         try change { lines in
             lines.map { line in
-                guard let own = OwnLine(line), case let .mac(id) = own.owner, own.hasOurOptions(for: id) else { return line }
-                return line[..<own.options.startIndex] + Data(Self.options(for: id, command: command).utf8) + line[own.options.endIndex...]
+                guard let own = OwnLine(line), case let .mac(id) = own.owner, let key = own.key, own.hasOurOptions(for: id, key) else { return line }
+                return line[..<own.options.startIndex] + Data(Self.options(for: id, key, command: command).utf8) + line[own.options.endIndex...]
             }
         }
     }
 
     // MARK: - Lines
 
-    private static func options(for id: MacID, command: String) -> String { "restrict,pty,\(command) remote --mac \(id.text)\"" }
+    /// The command says which key it came by: a connection stays open when its key's line goes, and may ask for a link again.
+    private static func options(for id: MacID, _ key: SSHPublicKey, command: String) -> String {
+        "restrict,pty,\(command) remote --mac \(id.text) --key \(key.fingerprint)\""
+    }
 
     /// `command="'<path>'`, for the arguments and the closing `"` to follow. The path is one word of the shell; then, for
     /// `sshd`, a `"` in it is `\"`. Nothing else is special there: a `\` made two would reach the shell as two.
@@ -200,6 +211,8 @@ private nonisolated struct OwnLine {
     let name: String
     /// A slice of the line, before the key; empty when there are none.
     let options: Data
+    /// `nil` for one that `sshd` takes no key from either.
+    let key: SSHPublicKey?
 
     var invitation: String? { if case let .invitation(id) = owner { id } else { nil } }
 
@@ -209,10 +222,13 @@ private nonisolated struct OwnLine {
         let first = rest.takeWord()
         guard first.first != UInt8(ascii: "#") else { return nil }
         // Every key starts so: the length of its type, in four bytes. It comes after the type, options before that.
-        let key = Data("AAAA".utf8)
-        let hasOptions = !rest.takeWord().starts(with: key)
-        guard !hasOptions || rest.takeWord().starts(with: key) else { return nil }
+        let start = Data("AAAA".utf8)
+        var type = first, blob = rest.takeWord()
+        let hasOptions = !blob.starts(with: start)
+        if hasOptions { (type, blob) = (blob, rest.takeWord()) }
+        guard blob.starts(with: start) else { return nil }
         options = hasOptions ? first : first.prefix(0)
+        key = SSHPublicKey(line: String(decoding: type + Data(" ".utf8) + blob, as: UTF8.self))
 
         let marker = String(decoding: rest.takeWord(), as: UTF8.self)
         name = MacName.clean(String(decoding: rest.dropFirst(), as: UTF8.self))
@@ -230,9 +246,10 @@ private nonisolated struct OwnLine {
     }
 
     /// Those `add` writes, with any path that is quoted as `add` quotes it.
-    func hasOurOptions(for id: MacID) -> Bool {
-        let form = /restrict,pty,command="'(?:[^'"]|'\\''|\\")*' remote --mac ([0-9a-f\-]+)"/.matchingSemantics(.unicodeScalar)
-        return String(decoding: options, as: UTF8.self).wholeMatch(of: form)?.1 == id.text[...]
+    func hasOurOptions(for id: MacID, _ key: SSHPublicKey) -> Bool {
+        let form = /restrict,pty,command="'(?:[^'"]|'\\''|\\")*' remote --mac ([0-9a-f\-]+) --key ([A-Za-z0-9+\/:]+)"/.matchingSemantics(.unicodeScalar)
+        guard let match = String(decoding: options, as: UTF8.self).wholeMatch(of: form) else { return false }
+        return match.1 == id.text && match.2 == key.fingerprint
     }
 }
 

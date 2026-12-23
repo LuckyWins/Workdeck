@@ -16,9 +16,9 @@ protocol VisitorsControlling: AnyObject {
     func hello() async -> MacHello
     /// `nil` once its key is let in. `invitation` is the one it came by; without one it was signed in to this Mac.
     func pair(_ request: MacPairRequest, invitation: String?) async -> LinkRefusal?
-    /// `nil` when it may.
-    func mayLink(_ id: MacID) -> LinkRefusal?
-    func open(_ id: MacID, over channel: any LineChannel)
+    /// `nil` when it may. `key` is the fingerprint of the key its connection was opened with.
+    func mayLink(_ id: MacID, key: String) -> LinkRefusal?
+    func open(_ id: MacID, key: String, over channel: any LineChannel)
 }
 
 /// What a request gets.
@@ -88,10 +88,12 @@ final class AppLinkHandler {
             let refusal = await visitors.pair(MacPairRequest(id: id, name: name, key: key), invitation: mac.invitation)
             return .answer(AppLinkResponse(refusal: refusal))
         case .macLink:
-            guard let id = call.mac?.id.flatMap(MacID.init(rawValue:)) else { return .answer(bad(request)) }
+            guard let id = call.mac?.id.flatMap(MacID.init(rawValue:)), let key = call.mac?.key, SSHPublicKey.isFingerprint(key) else {
+                return .answer(bad(request))
+            }
             logRequest(call)
-            if let refusal = visitors.mayLink(id) { return .answer(AppLinkResponse(refusal: refusal)) }
-            return .stream { [visitors] in visitors.open(id, over: $0) }
+            if let refusal = visitors.mayLink(id, key: key) { return .answer(AppLinkResponse(refusal: refusal)) }
+            return .stream { [visitors] in visitors.open(id, key: key, over: $0) }
         case .macs, .macInvite, .macInviteCancel, .macLook, .macAdd, .macTry, .macRemove:
             return .answer(await answerMacs(call))
         }

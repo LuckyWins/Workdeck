@@ -87,6 +87,8 @@ final class FakeVisitors: VisitorsControlling {
     private(set) var pairs: [MacPairRequest] = []
     private(set) var invitations: [String?] = []
     private(set) var links: [MacID] = []
+    /// The keys they came by.
+    private(set) var linkKeys: [String] = []
     private(set) var channels: [any LineChannel] = []
 
     var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty }
@@ -102,12 +104,13 @@ final class FakeVisitors: VisitorsControlling {
         return refusal
     }
 
-    func mayLink(_ id: MacID) -> LinkRefusal? {
+    func mayLink(_ id: MacID, key: String) -> LinkRefusal? {
         links.append(id)
+        linkKeys.append(key)
         return refusal
     }
 
-    func open(_ id: MacID, over channel: any LineChannel) {
+    func open(_ id: MacID, key: String, over channel: any LineChannel) {
         channels.append(channel)
     }
 

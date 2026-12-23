@@ -290,7 +290,7 @@ struct AppLinkHandlerTests {
         #expect(fake.pairs == [request, request])
         #expect(fake.invitations == [nil, "0123456789abcdef"])
 
-        let link = try encoded(AppLinkCall(request: .macLink, mac: MacCall(id: mini)))
+        let link = try encoded(AppLinkCall(request: .macLink, mac: MacCall(id: mini, key: key.fingerprint)))
         fake.refusal = .notPaired
         #expect(await handler.response(to: link) == AppLinkResponse(refusal: .notPaired))
         fake.refusal = nil
@@ -299,6 +299,7 @@ struct AppLinkHandlerTests {
         open(MemoryChannel.pair().0)
         #expect(fake.channels.count == 1)
         #expect(fake.links == [MacID(mini), MacID(mini)])
+        #expect(fake.linkKeys == [key.fingerprint, key.fingerprint])
     }
 
     @Test(arguments: [
@@ -313,13 +314,17 @@ struct AppLinkHandlerTests {
         #"{"request":"mac-pair","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","name":"Mac mini","key":"KEY","invitation":7}}"#,
         #"{"request":"mac-link"}"#,
         #"{"request":"mac-link","mac":{}}"#,
-        #"{"request":"mac-link","mac":{"id":"0B7C3F1E-52D4-4C1A-9F6E-2A8D7B1C4E50"}}"#,
-        #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50 --x"}}"#,
+        #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50"}}"#,
+        #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"KEY"}}"#,
+        #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"SHA256:x"}}"#,
+        #"{"request":"mac-link","mac":{"key":"PRINT"}}"#,
+        #"{"request":"mac-link","mac":{"id":"0B7C3F1E-52D4-4C1A-9F6E-2A8D7B1C4E50","key":"PRINT"}}"#,
+        #"{"request":"mac-link","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50 --x","key":"PRINT"}}"#,
         #"{"request":"mac-hello","mac":[]}"#,
     ])
     func aMacRequestWithABadFieldRunsNothing(request: String) async {
         let fake = FakeVisitors()
-        #expect(await macsHandler(fake).response(to: request.replacing("KEY", with: key.line)) == AppLinkResponse(error: "Bad request."))
+        #expect(await macsHandler(fake).response(to: request.replacing("KEY", with: key.line).replacing("PRINT", with: key.fingerprint)) == AppLinkResponse(error: "Bad request."))
         #expect(!fake.wasTouched)
     }
 

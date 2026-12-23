@@ -27,13 +27,15 @@ final class VisitorsController: VisitorsControlling {
     /// A Mac's link from its first moment, before the hello, so that Remove ends one that is only opening.
     private final class Link {
         let id: MacID
+        /// The fingerprint of the key it came by.
+        let key: String
         let channel: any LineChannel
         var session: LinkSession?
         /// Both have said hello.
         var since: Date?
 
-        init(id: MacID, channel: any LineChannel) {
-            (self.id, self.channel) = (id, channel)
+        init(id: MacID, key: String, channel: any LineChannel) {
+            (self.id, self.key, self.channel) = (id, key, channel)
         }
 
         func end() {
@@ -123,9 +125,8 @@ final class VisitorsController: VisitorsControlling {
 
     /// What changed outside of Workdeck: the lines, which are the list, and Remote Login.
     func refresh() async {
-        if let listed = updateList() {
-            links.keys.filter { !listed.contains($0) }.forEach(endLink)
-        }
+        for link in links.values where mayLink(link.id, key: link.key) == .notPaired { endLink(link.id) }
+        updateList()
         _ = await currentHostKeys()
     }
 
@@ -138,9 +139,10 @@ final class VisitorsController: VisitorsControlling {
 
     // MARK: Links
 
-    func mayLink(_ id: MacID) -> LinkRefusal? {
+    func mayLink(_ id: MacID, key: String) -> LinkRefusal? {
         do {
-            guard try keys.entries().contains(where: { $0.id == id }) else { return .notPaired }
+            // The key too: `sshd` looks at it only as a connection begins, and one that an older key opened may ask again.
+            guard try keys.fingerprints(of: id).contains(key) else { return .notPaired }
             // Its own link does not count: this one takes its place, and that one may be dead without a word.
             return links.keys.count(where: { $0 != id }) < Self.maxLinks ? nil : .tooMany
         } catch {
@@ -150,11 +152,11 @@ final class VisitorsController: VisitorsControlling {
         }
     }
 
-    func open(_ id: MacID, over channel: any LineChannel) {
+    func open(_ id: MacID, key: String, over channel: any LineChannel) {
         // The line may have gone since the request was answered.
-        guard isRunning, mayLink(id) == nil else { return channel.close() }
+        guard isRunning, mayLink(id, key: key) == nil else { return channel.close() }
         endLink(id)
-        let link = Link(id: id, channel: channel)
+        let link = Link(id: id, key: key, channel: channel)
         links[id] = link
         Task {
             let hello = await hello()
@@ -283,15 +285,14 @@ final class VisitorsController: VisitorsControlling {
 
     // MARK: Parts
 
-    /// The lines are the list. Returns whose they are; `nil` when the file cannot be read, and the list stays as it was.
-    @discardableResult
-    private func updateList() -> Set<MacID>? {
+    /// The lines are the list. When the file cannot be read it stays as it was.
+    private func updateList() {
         let entries: [AuthorizedKeys.Entry]
         do {
             entries = try keys.entries()
         } catch {
             log("the list", error)
-            return nil
+            return
         }
         let listed = Set(entries.map(\.id))
         for id in store.visitorsSeen.keys where !listed.contains(id) { note(id, at: nil) }
@@ -299,7 +300,6 @@ final class VisitorsController: VisitorsControlling {
             Visitor(id: $0.id, name: $0.name.allSatisfy(\.isWhitespace) ? MacName.none : $0.name,
                     connectedSince: links[$0.id]?.since, lastSeen: store.visitorsSeen[$0.id])
         }
-        return listed
     }
 
     private func note(_ id: MacID, at date: Date?) {

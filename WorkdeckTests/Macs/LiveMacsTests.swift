@@ -25,7 +25,7 @@ struct LiveMacsTests {
             #expect(macs.newVisitors == ["MacBook Pro"])
             // It came by the line that Workdeck there wrote, and `sshd` ran that line's command.
             #expect(try macs.keys.entries().map(\.id) == [macs.here.id])
-            #expect(macs.log.contains { $0.contains("forced-command (key-option)") && $0.contains("remote --mac \(macs.here.id.text)") })
+            #expect(macs.log.contains { $0.contains("forced-command (key-option)") && $0.contains("remote --mac \(macs.here.id.text) --key \(macs.here.publicKey.fingerprint)") })
             #expect(macs.commandsThere() == 1)
 
             // Removed here, the Mac there forgets the key.
@@ -120,6 +120,21 @@ struct LiveMacsTests {
             try await eventually("the link is over on both sides", within: .seconds(1)) { macs.offline != nil && macs.commandsThere() == 0 }
             try await eventually("removed there") { macs.offline == .removedThere }
             #expect(macs.visitors.visitors.isEmpty)
+        }
+    }
+
+    /// Its connection stays open, and `sshd` looks at no key for what is asked over it.
+    @Test func aConnectionOfAnOlderKeyMayNotLink() async throws {
+        try await onTwoMacs { macs in
+            try await macs.link()
+            let overIt = ["-F", macs.files.configURL(macs.there.id).path, "-T", macs.there.id.text, "link"]
+            try macs.keys.add(macs.here.id, name: "MacBook Pro", key: SSHKeyPair().publicKey)
+            let logins = macs.log.count { $0.contains("Accepted ") }
+            let outcome = try #require(await macs.ssh(overIt))
+            #expect(outcome.status == 1)
+            #expect(outcome.output.split(separator: "\n").last.flatMap { LinkMessage(line: Data($0.dropFirst(LinkLine.marker.count).utf8)) }
+                == .refused(.notPaired))
+            #expect(macs.log.count { $0.contains("Accepted ") } == logins)
         }
     }
 

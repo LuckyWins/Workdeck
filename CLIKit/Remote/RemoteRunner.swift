@@ -32,15 +32,15 @@ nonisolated struct RemoteRunner: Sendable {
         // Writing to a Mac that left is an error then, not a signal that ends the command.
         _ = fcntl(output, F_SETNOSIGPIPE, 1)
         switch command {
-        case .link(let id, let startsApp): return link(id, startsApp: startsApp)
+        case .link(let id, let key, let startsApp): return link(id, key: key, startsApp: startsApp)
         case .pair(let invitation): return pair(invitation)
         case nil: return refuse(.failed)
         }
     }
 
-    private func link(_ id: MacID, startsApp: Bool) -> Int32 {
+    private func link(_ id: MacID, key: String, startsApp: Bool) -> Int32 {
         if startsApp, case .failure(let error) = client.ensureApp() { return refuse(error.refusal) }
-        switch client.openStream(AppLinkCall(request: .macLink, mac: MacCall(id: id.text))) {
+        switch client.openStream(AppLinkCall(request: .macLink, mac: MacCall(id: id.text, key: key))) {
         case .success(let socket):
             // The app's first line is its hello, so the marker goes before what it sends.
             LinkRelay(input: input, output: output, socket: socket).run(opening: Self.opening)

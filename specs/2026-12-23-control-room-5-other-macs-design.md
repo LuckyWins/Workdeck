@@ -85,7 +85,9 @@ only use the open connection, never make one. When the link ends for any reason,
 end of a Mac's link ends its terminals too, and a new link of the same Mac replaces the old one, so a MacBook that went
 to sleep leaves nothing behind.
 
-**What may be asked of `sshd`.** The key's line there runs `workdeck remote --mac <ID>` by its full path in the app.
+**What may be asked of `sshd`.** The key's line there runs `workdeck remote --mac <ID> --key <the key's SHA-256>` by its
+full path in the app. The app compares that with the Mac's line as it is now: a connection outlives its key's line, so one
+opened with an older key of the same Mac may still ask, and is refused.
 Asked for `link`, it opens the app's socket and passes lines both ways. Asked for `attach <session>`, it checks the name
 as `workdeck attach` does and becomes the tmux client. Anything else ends with an error. `attach` keeps a connection to
 the app open too, so Remove… there ends it.
@@ -284,8 +286,8 @@ Login is off, its line and Open Sharing…. The list of Macs that see this one *
 - **There:** Workdeck writes only its own marked lines in `~/.ssh/authorized_keys`, keeps every other byte, the file's
   and folder's permissions as `sshd` wants them, and corrects its lines at launch when the app has moved.
 - **The app's socket** gets requests for pairing, the link, `attach` and `/macs`. The peer is still the signed command
-  and nothing else. `link` and `attach` need an ID that has a line in `authorized_keys`; messages are a closed list, a
-  name or path in one is checked as if typed by a stranger, and nothing in one is ever a command to run. Any program of
+  and nothing else. `link` and `attach` need an ID and a key that have a line in `authorized_keys`; messages are a closed list,
+  a name or path in one is checked as if typed by a stranger, and nothing in one is ever a command to run. Any program of
   the same user could start the command itself; it gains nothing it could not do with tmux and the transcripts already.
   At most 8 Macs' links, one each, and 10 terminals on each. This gets a security review of its own before the first
   install.

@@ -77,7 +77,7 @@ nonisolated struct MacCall: Codable, Equatable, Sendable, CustomStringConvertibl
     /// A Mac's, or a row's of the list (`MacsReport.Row`).
     var id: String?
     var name: String?
-    /// A public key as `SSHPublicKey` writes it.
+    /// A public key as `SSHPublicKey` writes it; for a link the fingerprint of the one it came by.
     var key: String?
     /// The one a pairing came by: 16 hex digits, not its text.
     var invitation: String?
