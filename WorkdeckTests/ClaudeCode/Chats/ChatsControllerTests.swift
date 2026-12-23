@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import SwiftUI
 import Testing
 @testable import Workdeck
 
@@ -60,7 +61,7 @@ struct ChatsControllerTests {
         try FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: url.path)
     }
 
-    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], liveSessions: (() -> [ClaudeSession])? = nil, tmux: (any WorkdeckTmuxing)? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
+    private func makeController(launcher: FakeTerminalLauncher, live: [ClaudeSession] = [], liveSessions: (() -> [ClaudeSession])? = nil, codexSessions: [ClaudeSession] = [], tmux: (any WorkdeckTmuxing)? = nil, settings: ClaudeCodeSettings? = nil, now: @escaping () -> Date = { fixedNow }, more: [String] = [], off: [String] = []) async throws -> ChatsController {
         let instances = ClaudeInstancesController(
             store: ClaudeInstanceStore(defaults: defaults, home: home),
             aliasFile: ShellAliasFile(url: home.appending(path: ".zshrc")),
@@ -71,7 +72,7 @@ struct ChatsControllerTests {
         for name in off { try instances.setOn(try #require(instances.instances.first { $0.name == name }), false) }
         // As the app wires it: the setting, and tmux installed.
         let runsInTmux = { (settings?.runsTerminalChatsInTmux ?? false) && (tmux?.isAvailable ?? false) }
-        let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: liveSessions ?? { live }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, defaults: defaults, now: now)
+        let controller = ChatsController(instances: instances, index: ChatIndex(), launcher: launcher, liveSessions: liveSessions ?? { live }, codexSessions: { codexSessions }, vscode: vscode, vscodeWorkspaces: home.appending(path: "vscode"), tmux: tmux, runsInTmux: runsInTmux, parentPID: { $0 == 4242 ? 1 : nil }, defaults: defaults, now: now)
         await controller.reload()
         return controller
     }
@@ -1158,5 +1159,208 @@ struct ChatsControllerTests {
             try #require(ShellCommand.claude(work, in: project, resuming: "c1")),
             try #require(ShellCommand.claude(work, in: project)),
         ])
+    }
+
+    // MARK: Ending a chat (end chat spec)
+
+    /// The chat c1 in the session c1, by its process.
+    private func tmuxWithChat() -> FakeWorkdeckTmux {
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["c1": "c1"]
+        tmux.panePIDs = ["c1": 4242]
+        return tmux
+    }
+
+    private let endText = "Text typed in it and not sent is lost. The chat stays in Chats, and you can continue it."
+
+    @Test func onlyAChatInTmuxCanBeEnded() async throws {
+        try makeChat("c1")
+        try makeChat("c2", modified: fixedNow.addingTimeInterval(-60))
+        try makeChat("c3", modified: fixedNow.addingTimeInterval(-120))
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux)
+        await controller.refreshTmux()
+        #expect(controller.chats.map(controller.canEnd) == [true, false, false])
+        for chat in controller.chats.dropFirst() {
+            await controller.askToEnd(chat)
+            #expect(controller.pendingEnd == nil)
+        }
+        // Open, but not in tmux; and not open at all.
+        #expect(controller.endError == "The chat is no longer in that terminal.")
+        #expect(tmux.endRequests.isEmpty)
+    }
+
+    /// Resumed and not written to since: no row shows it as live, and its agent runs.
+    @Test func aResumedChatInTmuxCanBeEnded() async throws {
+        try makeChat()
+        var resumed = liveSession()
+        resumed.isBlank = true
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [resumed], tmux: tmux)
+        #expect(controller.canEnd(controller.chats[0]))
+        await controller.askToEnd(controller.chats[0])
+        await controller.confirmEnd(try #require(controller.pendingEnd))
+        #expect(tmux.endRequests == ["c1"])
+    }
+
+    @Test func endingEndsItsSessionOnce() async throws {
+        try makeChat(title: "Secret plans")
+        let tmux = tmuxWithChat()
+        tmux.names["other"] = "other"
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        let chat = controller.chats[0]
+        await controller.askToEnd(chat)
+        #expect(tmux.refreshes == 1 && tmux.endRequests.isEmpty)
+        let question = try #require(controller.pendingEnd)
+        #expect(question.end == ChatEnd(chat: "c1", session: "c1", process: 4242, state: .idle, isShared: false))
+        #expect(ChatsText.endMessage(question) == "Secret plans\n\n" + endText)
+        #expect(!"\(question)".contains("Secret") && !String(reflecting: question).contains("Secret"))
+        // While tmux ends it, a second answer, a click and a move of Control Room's do nothing.
+        tmux.endGate = {
+            await controller.confirmEnd(question)
+            await controller.askToEnd(chat)
+            await controller.attach(chat)
+            #expect(!controller.beginMoving("c1"))
+        }
+        await controller.confirmEnd(question)
+        #expect(tmux.endRequests == ["c1"] && tmux.refreshes == 2 && tmux.attached.isEmpty)
+        #expect(controller.pendingEnd == nil && controller.endError == nil)
+        #expect(tmux.names == ["other": "other"] && !controller.canEnd(chat))
+        #expect(controller.beginMoving("c1"))
+    }
+
+    /// What the question said is looked at again as it is answered.
+    @Test func itIsAskedAnew() async throws {
+        try makeChat()
+        var live = [liveSession()]
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), liveSessions: { live }, tmux: tmux)
+        await controller.askToEnd(controller.chats[0])
+        let first = try #require(controller.pendingEnd)
+        // A pane was split beside it: the question comes back saying so.
+        tmux.morePanes = ["c1": 1]
+        await controller.confirmEnd(first)
+        let second = try #require(controller.pendingEnd)
+        #expect(second.end.isShared && tmux.endRequests.isEmpty)
+        #expect(ChatsText.endMessage(second) == "Fix login\n\nAnother pane or chat runs in the same terminal and ends too. " + endText)
+        // `/clear` meanwhile: its process runs another chat now.
+        live = [liveSession("c9")]
+        await controller.confirmEnd(second)
+        #expect(tmux.endRequests.isEmpty && controller.pendingEnd == nil)
+        #expect(controller.endError == "The chat is no longer in that terminal.")
+        // It ended meanwhile: nothing is said.
+        controller.endError = nil
+        live = []
+        await controller.confirmEnd(second)
+        #expect(tmux.endRequests.isEmpty && controller.endError == nil && controller.pendingEnd == nil)
+    }
+
+    @Test func aCodexInItsTerminalIsSaid() async throws {
+        try makeChat()
+        var codex = liveSession("codex")
+        codex.agent = .codex
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], codexSessions: [codex], tmux: tmuxWithChat())
+        await controller.askToEnd(controller.chats[0])
+        #expect(controller.pendingEnd?.end.isShared == true)
+    }
+
+    @Test func aStartingChatIsLeftAlone() async throws {
+        try makeChat()
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        let chat = controller.chats[0]
+        await controller.askToEnd(chat)
+        let question = try #require(controller.pendingEnd)
+        // Control Room moves it since the question.
+        #expect(controller.beginMoving("c1"))
+        await controller.confirmEnd(question)
+        #expect(controller.endError == "It is just starting. Try again in a moment." && controller.pendingEnd == nil)
+        controller.endError = nil
+        await controller.askToEnd(chat)
+        #expect(controller.endError == "It is just starting. Try again in a moment." && controller.pendingEnd == nil)
+        #expect(tmux.endRequests.isEmpty)
+        controller.finishMoving("c1")
+        controller.endError = nil
+        await controller.confirmEnd(question)
+        #expect(tmux.endRequests == ["c1"] && controller.endError == nil)
+    }
+
+    @Test func aFailureIsSaid() async throws {
+        try makeChat()
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        let chat = controller.chats[0]
+        await controller.askToEnd(chat)
+        let question = try #require(controller.pendingEnd)
+        // tmux hangs: what runs there is not known, though the last listing still has the chat.
+        tmux.refreshSucceeds = false
+        await controller.confirmEnd(question)
+        #expect(controller.endError == "tmux could not end the chat." && tmux.endRequests.isEmpty)
+        controller.endError = nil
+        await controller.askToEnd(chat)
+        #expect(controller.endError == "tmux could not end the chat." && controller.pendingEnd == nil)
+        // It answers, and does not end it.
+        controller.endError = nil
+        (tmux.refreshSucceeds, tmux.endSucceeds) = (true, false)
+        await controller.confirmEnd(question)
+        #expect(controller.endError == "tmux could not end the chat." && tmux.endRequests == ["c1"])
+        #expect(controller.canEnd(chat) && controller.liveSession(of: chat) != nil)
+        #expect(controller.beginMoving("c1"), "nothing holds it any more")
+    }
+
+    @Test func anEndedChatCanBeContinuedAtOnce() async throws {
+        try makeChat()
+        var live = [liveSession()]
+        let tmux = tmuxWithChat()
+        let launcher = FakeTerminalLauncher()
+        let controller = try await makeController(launcher: launcher, liveSessions: { live }, tmux: tmux)
+        let chat = controller.chats[0]
+        await controller.attach(chat)
+        await controller.askToEnd(chat)
+        tmux.endGate = { live = [] }
+        await controller.confirmEnd(try #require(controller.pendingEnd))
+        await controller.continueChat(chat, in: controller.instances.instances[0])
+        #expect(launcher.commands.count == 1 && controller.pendingContinue == nil && controller.actionError == nil)
+    }
+
+    /// The alert as macOS gets it, kept from showing.
+    @Test(.hangGuard) func returnCancels() async throws {
+        try makeChat()
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        let window = SheetCatchingWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ChatsWindow(controller: controller))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await controller.askToEnd(controller.chats[0])
+        #expect(await yields { window.caught != nil })
+        let sheet = try #require(window.caught)
+        var views = [try #require(sheet.contentView)]
+        var buttons: [NSButton] = []
+        while let view = views.popLast() {
+            if let button = view as? NSButton { buttons.append(button) }
+            views += view.subviews
+        }
+        let keys = Dictionary(buttons.map { ($0.title, $0.keyEquivalent) }, uniquingKeysWith: { first, _ in first })
+        #expect(keys["Cancel"] == "\r")
+        #expect(keys["End Chat"] == "")
+        #expect(buttons.first { $0.title == "End Chat" }?.hasDestructiveAction == true)
+        // Escape cancels too, which no button of the alert has for its key.
+        let escape = try #require(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
+        ))
+        NSApp.sendEvent(escape)
+        #expect(controller.pendingEnd == nil && tmux.endRequests.isEmpty)
+    }
+}
+
+/// Takes the sheet a view asks for and shows none.
+private final class SheetCatchingWindow: OffscreenWindow {
+    private(set) var caught: NSWindow?
+
+    override func beginSheet(_ sheetWindow: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
+        caught = sheetWindow
     }
 }
