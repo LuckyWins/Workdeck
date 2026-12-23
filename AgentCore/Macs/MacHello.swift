@@ -1,0 +1,65 @@
+import Foundation
+
+/// What two Workdecks tell each other as their link opens (other Macs spec §4). Read as a stranger's: what is only shown is
+/// cleaned, what `ssh` would be given is checked.
+nonisolated struct MacHello: Codable, Equatable, Sendable {
+    var id: MacID
+    /// The computer's name.
+    var name: String
+    var user: String
+    /// "Mac16,10".
+    var model: String
+    /// "M5 Pro".
+    var chip: String
+    /// Workdeck's.
+    var version: String
+    /// The link versions it speaks, from and to.
+    var oldest: Int
+    var newest: Int
+    /// Hosts, each an `SSHAddress`, `maxAddresses` at most.
+    var addresses: [String]
+    var hostKeys: [SSHPublicKey]
+
+    static let maxAddresses = 8
+
+    /// The highest link version both speak.
+    static func common(_ a: MacHello, _ b: MacHello) -> Int? {
+        let newest = min(a.newest, b.newest)
+        return newest >= max(a.oldest, b.oldest) ? newest : nil
+    }
+}
+
+nonisolated extension MacHello {
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        func text(_ key: CodingKeys) throws -> String { MacName.clean(try values.decode(String.self, forKey: key)) }
+        id = try values.decode(MacID.self, forKey: .id)
+        name = try text(.name)
+        user = try values.decode(String.self, forKey: .user)
+        guard SSHAddress.isUser(user) else {
+            throw DecodingError.dataCorruptedError(forKey: .user, in: values, debugDescription: "Not a user name")
+        }
+        model = try text(.model)
+        chip = try text(.chip)
+        version = try text(.version)
+        oldest = try values.decode(Int.self, forKey: .oldest)
+        newest = try values.decode(Int.self, forKey: .newest)
+        addresses = Array(try values.decode([String].self, forKey: .addresses).filter { SSHAddress($0) != nil }.prefix(Self.maxAddresses))
+        hostKeys = try values.decode([SSHPublicKey].self, forKey: .hostKeys)
+    }
+}
+
+/// A Mac's name as another Mac gives it.
+nonisolated enum MacName {
+    /// Without control characters and line separators, nor the format characters that reorder or hide text (all but the joiner
+    /// inside an emoji), and 63 characters at most (Unicode scalars, so its length in bytes has an end too).
+    static func clean(_ name: String) -> String {
+        String(String.UnicodeScalarView(name.unicodeScalars.filter { scalar in
+            switch scalar.properties.generalCategory {
+            case .control, .lineSeparator, .paragraphSeparator: false
+            case .format: scalar == "\u{200D}"
+            default: true
+            }
+        }.prefix(63)))
+    }
+}

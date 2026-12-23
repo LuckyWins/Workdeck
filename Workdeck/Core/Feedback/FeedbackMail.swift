@@ -43,13 +43,7 @@ nonisolated enum FeedbackMail {
     }
 
     /// The Mac's model identifier, e.g. "Mac16,7".
-    static func modelIdentifier() -> String {
-        var size = 0
-        guard sysctlbyname("hw.model", nil, &size, nil, 0) == 0, size > 0 else { return "Mac" }
-        var bytes = [CChar](repeating: 0, count: size)
-        guard sysctlbyname("hw.model", &bytes, &size, nil, 0) == 0 else { return "Mac" }
-        return String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
-    }
+    static func modelIdentifier() -> String { SystemMacFacts().model }
 
     /// "27.0.1".
     static func macOSVersion() -> String {

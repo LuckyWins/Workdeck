@@ -280,7 +280,7 @@ nonisolated final class TmuxServerStarter: Sendable {
         let configuration = supportDirectory.appending(path: "tmux.conf")
         do {
             try FileManager.default.createDirectory(at: supportDirectory, withIntermediateDirectories: true)
-            try Self.writePrivately(Data(WorkdeckTmux.configuration.utf8), to: configuration)
+            try PrivateFile.write(Data(WorkdeckTmux.configuration.utf8), to: configuration)
         } catch {
             return "Couldn't start Workdeck's tmux."
         }
@@ -370,7 +370,7 @@ nonisolated final class TmuxServerStarter: Sendable {
             environment: environment.filter { $0.key != "SSH_AUTH_SOCK" })
         let file = supportDirectory.appending(path: Self.jobFileName)
         do {
-            try Self.writePrivately(try job.propertyList(), to: file)
+            try PrivateFile.write(try job.propertyList(), to: file)
         } catch {
             logOnce("the job's file was not written")
             return false
@@ -492,22 +492,6 @@ nonisolated final class TmuxServerStarter: Sendable {
             WorkdeckLog.cli.notice("\(line, privacy: .public)")
         }
         logged(line)
-    }
-
-    /// Writes a temporary file created with mode 0600, then renames it over `url`: no moment with a wider mode.
-    private static func writePrivately(_ data: Data, to url: URL) throws {
-        let temporary = url.deletingLastPathComponent().appending(path: ".\(url.lastPathComponent).\(UUID().uuidString)")
-        let descriptor = open(temporary.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard descriptor >= 0 else { throw CocoaError(.fileWriteUnknown) }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        do {
-            try handle.write(contentsOf: data)
-            try handle.close()
-            guard rename(temporary.path, url.path) == 0 else { throw CocoaError(.fileWriteUnknown) }
-        } catch {
-            unlink(temporary.path)
-            throw error
-        }
     }
 }
 

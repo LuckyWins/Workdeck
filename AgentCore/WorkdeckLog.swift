@@ -19,4 +19,6 @@ nonisolated enum WorkdeckLog {
     static let cli = Logger(subsystem: subsystem, category: "cli")
     /// Control Room's writing to chats: the action, counts and reasons only, never text, screens, titles or names.
     static let controlRoom = Logger(subsystem: subsystem, category: "controlRoom")
+    /// Other Macs: states, versions and counts only, never a Mac's name, user or address.
+    static let macs = Logger(subsystem: subsystem, category: "macs")
 }
