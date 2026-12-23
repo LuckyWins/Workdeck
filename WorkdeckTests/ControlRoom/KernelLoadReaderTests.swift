@@ -22,7 +22,8 @@ struct KernelLoadReaderTests {
         let after = try own(reader.read())
         #expect(after.id == before.id)
         let grown = after.time - before.time
-        #expect(grown > 40_000_000 && grown < 500_000_000, "\(grown) ns")
+        // Other tests work in this process meanwhile. Units converted twice, or not at all, would be 2 s and 1 ms.
+        #expect(grown > 40_000_000 && grown < 1_500_000_000, "\(grown) ns")
     }
 
     @Test func aReadingIsQuick() throws {
@@ -35,8 +36,12 @@ struct KernelLoadReaderTests {
     @Test func theWholeMacIsRead() async throws {
         let reader = KernelLoadReader()
         let old = try #require(reader.read())
-        try await Task.sleep(for: .milliseconds(100))
-        let new = try #require(reader.read())
+        // A program that asks several times a second, as the tests beside this one do, gets the kernel's last answer again.
+        var new = old
+        for _ in 0..<30 where new.allTicks == old.allTicks {
+            try await Task.sleep(for: .milliseconds(100))
+            new = try #require(reader.read())
+        }
         #expect(new.allTicks > old.allTicks)
         #expect(new.busyTicks >= old.busyTicks)
         #expect(new.busyTicks - old.busyTicks <= new.allTicks - old.allTicks)

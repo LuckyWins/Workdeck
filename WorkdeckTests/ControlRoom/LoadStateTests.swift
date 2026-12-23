@@ -26,7 +26,7 @@ struct LoadStateTests {
     }
 
     private func row(_ owner: LoadOwner, _ processor: Double, _ memory: UInt64? = 0) -> LoadRow {
-        LoadRow(owner: owner, processor: processor, memory: memory, heaviest: "tool", processes: 1, isFromBuild: false)
+        LoadRow(owner: owner, processor: processor, memory: memory, heaviest: "tool", largest: "tool", processes: 1, isFromBuild: false)
     }
 
     // MARK: Colors

@@ -56,8 +56,8 @@ nonisolated struct LoadRow: Equatable, Sendable, LoadUntold {
     var processor: Double
     /// `nil` for the others.
     var memory: UInt64?
-    /// A program's file name; empty for the others.
-    var heaviest: String
+    /// The file names of the programs with the most time and with the most memory; empty for the others.
+    var heaviest, largest: String
     var processes: Int
     var isFromBuild: Bool
 }

@@ -22,12 +22,12 @@ nonisolated enum LoadSums {
         // The ticks and the processes are not read at the very same moment.
         let scale = shares > processor ? processor / shares : 1
         var rows = sums.map { key, sum in
-            LoadRow(owner: key.owner, processor: Double(sum.time) / whole * scale, memory: sum.memory, heaviest: sum.heaviest,
+            LoadRow(owner: key.owner, processor: Double(sum.time) / whole * scale, memory: sum.memory, heaviest: sum.heaviest, largest: sum.largest,
                     processes: sum.processes, isFromBuild: key.isFromBuild)
         }
         // Equal ones keep an order: a dictionary has another one each time.
         rows.sort { ($0.processor, $0.memory ?? 0, $0.heaviest) > ($1.processor, $1.memory ?? 0, $1.heaviest) }
-        rows.append(LoadRow(owner: .others, processor: max(0, processor - shares), memory: nil, heaviest: "", processes: 0,
+        rows.append(LoadRow(owner: .others, processor: max(0, processor - shares), memory: nil, heaviest: "", largest: "", processes: 0,
                             isFromBuild: false))
         return LoadTick(processor: processor, pressure: new.pressure, swap: new.swap, rows: rows)
     }
@@ -56,6 +56,11 @@ nonisolated enum LoadSums {
         var heaviest: String {
             programs.max { ($0.value.time, $0.value.memory, $0.key) < ($1.value.time, $1.value.memory, $1.key) }?.key ?? ""
         }
+
+        /// The one with the most memory.
+        var largest: String {
+            programs.max { ($0.value.memory, $0.value.time, $0.key) < ($1.value.memory, $1.value.time, $1.key) }?.key ?? ""
+        }
     }
 
     // MARK: How much
@@ -81,8 +86,8 @@ nonisolated enum LoadSums {
                 let own = growth(from: earlier.time, to: process.time)
                 let children = growth(from: earlier.endedChildrenTime + counted[process.id, default: 0], to: process.endedChildrenTime)
                 // More than the Mac can do is the whole life of one that could not be read, as of a closed Terminal tab,
-                // which hangs under root's `login`.
-                times[process.id] = own + (Double(children) > 2 * whole ? 0 : children)
+                // which hangs under root's `login`. The tenth is for readings that take a moment themselves.
+                times[process.id] = own + (Double(children) > 1.1 * whole ? 0 : children)
             } else if process.id.start > youngest {
                 times[process.id] = process.time + process.endedChildrenTime
             }
@@ -96,17 +101,20 @@ nonisolated enum LoadSums {
 
     /// The chat's or program's; `nil` when nothing names it.
     private static func key(of process: LoadProcess, in running: [Int32: LoadProcess], chats: [Int32: [String]]) -> Key? {
-        if let agent = line(of: process, in: running).first(where: { chats[$0.id.pid] != nil }),
-           let chat = chat(of: agent.id.pid, in: chats) {
-            return Key(owner: .chat(chat))
+        if let agent = line(of: process, in: running).first(where: { chats[$0.id.pid] != nil }) {
+            // One that several chats share is a program, with all it started.
+            return chat(of: agent.id.pid, in: chats).map { Key(owner: .chat($0)) } ?? agent.file.map(program)
         }
-        var file = process.file
         // What tmux or an agent started is not theirs: each names itself.
-        if let responsible = process.responsible, let other = running[responsible]?.file, name(other) != "tmux",
+        if let responsible = process.responsible, let file = running[responsible]?.file, name(file) != "tmux",
            chat(of: responsible, in: chats) == nil {
-            file = other
+            return program(file)
         }
-        guard let file else { return nil }
+        return process.file.map(program)
+    }
+
+    /// The outermost app the file is in, else the file.
+    private static func program(_ file: String) -> Key {
         let parts = file.split(separator: "/")
         guard let app = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return Key(owner: .program(name(file))) }
         let folder = "/" + parts[..<app].joined(separator: "/") + "/"
@@ -118,7 +126,13 @@ nonisolated enum LoadSums {
         chats[pid].flatMap { $0.count == 1 ? $0[0] : nil }
     }
 
-    private static func name(_ file: String) -> String { file.split(separator: "/").last.map(String.init) ?? file }
+    /// The file's name. Of one that is only a version, as Claude Code's `claude/versions/2.1.357`, the folder's that holds
+    /// the versions.
+    private static func name(_ file: String) -> String {
+        let parts = file.split(separator: "/")
+        let name = parts.last { $0 != "versions" && $0.wholeMatch(of: /\d+(\.\d+)+(-[\w.]+)?/) == nil }
+        return (name ?? parts.last).map(String.init) ?? file
+    }
 
     // MARK: The processes
 

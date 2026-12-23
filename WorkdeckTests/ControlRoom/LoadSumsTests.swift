@@ -60,16 +60,38 @@ struct LoadSumsTests {
     }
 
     @Test func aProcessOfSeveralChatsIsAProgram() {
-        let codex = "/Applications/Codex.app/Contents/Resources/codex"
-        func processes(_ time: Double) -> [LoadProcess] {
-            [process(99), process(100, under: 99, codex, time: time), process(101, under: 100, "/usr/bin/cc", time: time, responsible: 100)]
+        // Whatever macOS holds responsible: tmux, or the editor it was started from.
+        for (file, name) in [("/opt/bin/codex", "codex"), ("/Applications/Codex.app/Contents/Resources/codex", "Codex")] {
+            func processes(_ time: Double) -> [LoadProcess] {
+                [process(98, "/Applications/Editor.app/Contents/MacOS/Editor"), process(99, "/opt/bin/tmux"),
+                 process(100, under: 99, file, time: time, responsible: 98), process(101, under: 100, "/bin/zsh", time: time, responsible: 99),
+                 process(102, under: 101, "/usr/bin/cc", time: time, responsible: 98)]
+            }
+            // Also when it runs under a chat.
+            let tick = tick(processes(0), processes(1), chats: [99: ["above"], 100: ["one", "two"]])
+            #expect(isClose(row(.program(name), in: tick)?.processor, 0.15))
+            #expect(row(.program(name), in: tick)?.processes == 3)
+            #expect(isClose(row(.chat("above"), in: tick)?.processor, 0))
+            #expect(tick?.rows.count == 4)
         }
-        // Also when that one runs under a chat.
-        let tick = tick(processes(0), processes(1), chats: [99: ["above"], 100: ["one", "two"]])
-        #expect(isClose(row(.program("Codex"), in: tick)?.processor, 0.1))
-        #expect(row(.program("Codex"), in: tick)?.processes == 2)
-        #expect(isClose(row(.chat("above"), in: tick)?.processor, 0))
-        #expect(tick?.rows.count == 3)
+    }
+
+    @Test func aVersionIsNoName() {
+        let claude = "/Users/me/.local/share/claude/versions/2.1.357", other = "/Users/me/.local/share/claude/versions/2.2.0-beta.1"
+        let processes = [process(10, claude), process(11, other), process(12, claude), process(13, "/opt/tool/1.2/bin/python3.12"), process(14, "/1.0")]
+        let tick = tick(processes, processes, chats: [12: ["chat"]])
+        #expect(Set(tick?.rows.map(\.owner) ?? []) == [.program("claude"), .program("python3.12"), .program("1.0"), .chat("chat"), .others])
+        #expect(row(.program("claude"), in: tick)?.processes == 2)
+        #expect(row(.chat("chat"), in: tick)?.heaviest == "claude")
+    }
+
+    @Test func theLargestIsNotTheHeaviest() {
+        func processes(_ time: Double) -> [LoadProcess] {
+            [process(10, "/opt/claude", memory: 5), process(11, under: 10, "/bin/zsh", time: time), process(12, under: 10, "/usr/bin/node", memory: 9)]
+        }
+        let chat = row(.chat("chat"), in: tick(processes(0), processes(1), chats: [10: ["chat"]]))
+        #expect(chat?.heaviest == "zsh")
+        #expect(chat?.largest == "node")
     }
 
     @Test func helpersCountForTheirApp() {
@@ -99,7 +121,7 @@ struct LoadSumsTests {
         #expect(isClose(row(.program("Workdeck"), in: tick, fromBuild: true)?.processor, 0.1))
     }
 
-    @Test func aLoopOfParentsEnds() {
+    @Test(.hangGuard) func aLoopOfParentsEnds() {
         let processes = [process(10, under: 11), process(11, under: 10), process(12, under: 12)]
         #expect(row(.program("tool"), in: tick(processes, processes))?.processes == 3)
         // Also when they are gone.
@@ -132,6 +154,10 @@ struct LoadSumsTests {
         // Root's `login` ended, with the hours of the shell under it.
         let tick = tick([process(10, "/usr/bin/terminal")], [process(10, "/usr/bin/terminal", time: 1, ended: 7200)])
         #expect(isClose(row(.program("terminal"), in: tick)?.processor, 0.05))
+        // A little over what the Mac can do is enough to know; what it can do counts.
+        func children(_ ended: Double) -> Double? { row(.program("make"), in: self.tick([process(10, "/usr/bin/make")], [process(10, "/usr/bin/make", ended: ended)]))?.processor }
+        #expect(isClose(children(25), 0))
+        #expect(isClose(children(19), 0.95))
     }
 
     @Test func anIDUsedAgainIsAnother() {
@@ -140,6 +166,11 @@ struct LoadSumsTests {
         let tick = tick(old, new)
         #expect(isClose(row(.program("new"), in: tick)?.processor, 0.1))
         #expect(isClose(row(.program("zsh"), in: tick)?.processor, 0))
+
+        // What ended under the old one went on to the shell above, not to the new one of its ID.
+        let ended = self.tick([process(9, "/bin/zsh"), process(10, under: 9, time: 5), process(11, under: 10, time: 3)],
+                              [process(9, "/bin/zsh", ended: 8.4), process(10, under: 9, "/usr/bin/new", start: 900)])
+        #expect(isClose(row(.program("zsh"), in: ended)?.processor, 0.02))
     }
 
     @Test func aLateReadableProcessWaitsForTheNextReading() {
@@ -178,7 +209,8 @@ struct LoadSumsTests {
 
     @Test func descriptionsTellNothing() throws {
         let secret = process(10, "/usr/bin/secret"), tick = try #require(tick([secret], [secret], chats: [10: ["secret"]]))
-        for value: Any in [secret, tick, tick.rows[0], tick.rows[0].owner] {
+        let reading = LoadReading(at: Self.start, busyTicks: 1, allTicks: 2, cores: 10, pressure: .short, swap: 7, processes: [secret])
+        for value: Any in [secret, reading, tick, tick.rows[0], tick.rows[0].owner] {
             var dumped = ""
             dump(value, to: &dumped)
             #expect(!(dumped + String(describing: value) + String(reflecting: value)).contains("secret"))
