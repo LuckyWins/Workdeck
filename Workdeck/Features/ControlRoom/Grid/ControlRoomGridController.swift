@@ -59,7 +59,8 @@ final class ControlRoomGridController {
         }
     }
     /// From when Return and Esc answer the close card (`keyGrace` after it shows): for a question in the place of a dialog
-    /// or a failure, and for a failure, which comes by itself; `nil` for any other question, which takes them at once.
+    /// or a failure, and for a failure, which comes by itself; `nil` for any other question, which takes them at once. The
+    /// same for a dialog that comes back (`answerDialogByKey`).
     @ObservationIgnored private var keysCountFrom: ContinuousClock.Instant?
     /// End Chat cannot be undone: a Return pressed twice on the card before, or meant for it, must not reach the question that
     /// takes its place; and a Return or an Esc meant for a pane must not answer a failure nobody has read.
@@ -170,14 +171,15 @@ final class ControlRoomGridController {
         dialogs.changing = { [weak self] change in
             guard let self else { return change() }
             changingCard {
+                let wasAddingMac = dialogs.isAddingMac
                 change()
                 showWaitingQuestion()
+                if wasAddingMac, dialogs.open != nil { keysCountFrom = clock() + Self.keyGrace }
             }
         }
         dialogs.openAddMac = { [weak self] in
-            guard let self, macs != nil else { return }
-            dialogs.close()
-            openAddMac()
+            guard let self, let macs else { return }
+            dialogs.showInPlace(AddMacModel(sources: macs.adding))
         }
     }
 
@@ -680,6 +682,13 @@ final class ControlRoomGridController {
     func answerCloseCardByKey(_ answer: ControlRoomCardAnswer) {
         if let keysCountFrom, clock() < keysCountFrom { return }
         answerCloseCard(answer)
+    }
+
+    /// A dialog's keys. A New chat card that comes back from Add a Mac ignores them at first: a Return pressed twice there
+    /// would start a chat, an Esc lose what was typed.
+    func answerDialogByKey(_ answer: ControlRoomCardAnswer) {
+        if let keysCountFrom, clock() < keysCountFrom { return }
+        dialogs.answer(answer)
     }
 
     /// A dialog closed: a question that waited for it is asked now, only while its pane still shows the chat it is about

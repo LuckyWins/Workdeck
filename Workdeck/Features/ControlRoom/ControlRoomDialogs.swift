@@ -26,6 +26,8 @@ final class ControlRoomDialogs {
     @ObservationIgnored var changing: (_ change: () -> Void) -> Void = { $0() }
     /// "Add a Mac…" on the New chat card: its card takes the open one's place; set by the grid controller.
     @ObservationIgnored var openAddMac: () -> Void = {}
+    /// The New chat card whose place the Add a Mac card took: it comes back as it was left once that one is done.
+    @ObservationIgnored private var givenWay: NewChatModel?
 
     var isAddingMac: Bool { if case .addMac = open { true } else { false } }
 
@@ -33,17 +35,32 @@ final class ControlRoomDialogs {
     @discardableResult
     func show(_ kind: Kind) -> Bool {
         guard open == nil, !isBlocked() else { return false }
-        changing {
-            open = kind
-            openings += 1
-        }
+        changing { replace(with: kind) }
         return true
+    }
+
+    /// Shows the Add a Mac card in the New chat card's place.
+    func showInPlace(_ model: AddMacModel) {
+        guard case let .newChat(newChat) = open else { return model.close() }
+        changing {
+            replace(with: .addMac(model))
+            givenWay = newChat
+        }
     }
 
     /// The open card is done, however it was answered.
     func close() {
         guard open != nil else { return }
-        changing { discard() }
+        let back = givenWay
+        changing {
+            discard()
+            if let back { replace(with: .newChat(back)) }
+        }
+    }
+
+    private func replace(with kind: Kind) {
+        (open, actions) = (kind, nil)
+        openings += 1
     }
 
     /// The card of opening `opening` is done, once what its button began is over: closes it while it is still the open one.
@@ -56,8 +73,7 @@ final class ControlRoomDialogs {
     /// The window closed, or Workdeck quits: its card goes with it, and gives no keyboard back.
     func discard() {
         if case let .addMac(model) = open { model.close() }
-        open = nil
-        actions = nil
+        (open, actions, givenWay) = (nil, nil, nil)
     }
 
     /// The card of opening `opening` tells what its answers do, each time it is drawn. SwiftUI may draw a card once more

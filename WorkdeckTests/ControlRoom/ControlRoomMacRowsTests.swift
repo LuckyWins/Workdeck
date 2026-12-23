@@ -172,6 +172,65 @@ struct ControlRoomMacRowsTests {
         }
     }
 
+    /// Nothing typed or picked there is lost, however the other card is done.
+    @Test func theNewChatCardComesBackAsItWas() async throws {
+        let macs = try ControlRoomMacsFixture()
+        try await cards.showWindow { window, controller, grid in
+            grid.macs = macs.macs
+            let model = try await cards.open(grid, in: window)
+            let project = try #require(model.projects.last)
+            model.find(project.name)
+            model.pick(project)
+            await model.settle()
+            (model.place, model.message, model.agent) = (.worktree, "Fix the header", .codex)
+            await model.settle()
+            @MainActor func isBack() -> Bool { if case let .newChat(shown) = grid.dialogs.open { shown === model } else { false } }
+            for way in ["Esc", "Cancel", "Add Mac"] {
+                #expect(isBack())
+                Views.click(try #require(Cards.stop("Other Macs", in: window)), in: window)
+                guard case let .addMac(adding) = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
+                await Views.expectSoon { Cards.field(ControlRoomText.addMacPlaceholder, in: window) != nil }
+                switch way {
+                case "Esc": Cards.escape(in: window)
+                case "Cancel": grid.dialogs.close()
+                default:
+                    macs.announce()
+                    adding.picked = ControlRoomMacsFixture.mini
+                    await Views.expectSoon { adding.canAdd }
+                    Cards.return(in: window)
+                }
+                await Views.expectSoon("\(way) lost the card") { isBack() }
+                #expect(!macs.isLooking)
+                await Views.expectSoon("the search did not take the keyboard") {
+                    Cards.field(ControlRoomText.newChatFind, in: window)?.currentEditor().map { $0 === window.firstResponder } == true
+                }
+            }
+            #expect(model.message == "Fix the header" && model.project == project && model.query == project.name)
+            #expect(model.place == .worktree && model.agent == .codex)
+            // A second Return, or Esc, meant for the card before starts nothing and loses nothing.
+            grid.dialogs.openAddMac()
+            grid.dialogs.close()
+            Cards.escape(in: window)
+            Cards.return(in: window)
+            #expect(isBack() && !model.isStarting)
+            try await Task.sleep(for: .milliseconds(550))
+            Cards.escape(in: window)
+            #expect(grid.dialogs.open == nil)
+            // Only from there: another Add a Mac brings no card back, and neither does a window that closed meanwhile.
+            #expect(grid.openAddMac())
+            grid.dialogs.close()
+            #expect(grid.dialogs.open == nil)
+            #expect(grid.openNewChat())
+            grid.dialogs.openAddMac()
+            controller.isOpen = false
+            controller.isOpen = true
+            #expect(grid.dialogs.open == nil && !macs.isLooking)
+            #expect(grid.openAddMac())
+            grid.dialogs.close()
+            #expect(grid.dialogs.open == nil)
+        }
+    }
+
     /// From Settings: the window opens first and shows the card then, first run's after it.
     @Test func aClosedWindowOpensWithTheCard() async throws {
         let macs = try added(.nothing)
