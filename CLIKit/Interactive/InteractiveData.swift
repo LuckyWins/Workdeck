@@ -58,6 +58,11 @@ nonisolated struct InteractiveData: Equatable, Sendable {
         WorkdeckTmux.sessionName(runningProcess: session.pid, parent: { parentPIDs[$0] }, in: tmuxSessions)
     }
 
+    /// What ending the chat would do; `nil` when it does not run in Workdeck's tmux.
+    func end(ofChat id: String) -> ChatEnd? {
+        ChatEnd.of(id, live: sessions + blankSessions, panes: tmuxSessions, parentPID: { parentPIDs[$0] })
+    }
+
     /// The accounts that are on, in the list's order.
     var enabledInstances: [ClaudeInstance] {
         instances.filter { !off.contains($0.name) }

@@ -96,8 +96,9 @@ struct EffectRunnerTests {
 
     /// With `withTmux`, the environment has the fake tmux (in memory); without it, tmux is not installed. `isSSH` as
     /// with `SSH_CONNECTION` set.
-    private func makeRunner(withTmux: Bool = false, isSSH: Bool = false) -> EffectRunner {
+    private func makeRunner(withTmux: Bool = false, isSSH: Bool = false, parents: [Int32: Int32] = [:]) -> EffectRunner {
         var environment = environment
+        environment.parentPID = { parents[$0] }
         environment.tmux = withTmux ? tmux.binary : nil
         environment.tmuxCall = tmux.call
         environment.isSSH = isSSH
@@ -120,9 +121,9 @@ struct EffectRunnerTests {
 
     @discardableResult
     private func perform(_ effect: InteractiveEffect, _ state: inout InteractiveState,
-                         withTmux: Bool = false, isSSH: Bool = false) async -> EffectRunner.Outcome {
+                         withTmux: Bool = false, isSSH: Bool = false, parents: [Int32: Int32] = [:]) async -> EffectRunner.Outcome {
         var renderer = drawnRenderer()
-        return await makeRunner(withTmux: withTmux, isSSH: isSSH).perform(effect, state: &state, renderer: &renderer)
+        return await makeRunner(withTmux: withTmux, isSSH: isSSH, parents: parents).perform(effect, state: &state, renderer: &renderer)
     }
 
     /// The arguments that run `claude` here, or in Workdeck's tmux with true color.
@@ -1315,6 +1316,64 @@ struct EffectRunnerTests {
         let outcome = await makeRunner().perform(.continueChat(try #require(state.data.chats.first), "main", here: true), state: &state, renderer: &renderer)
         #expect(outcome == EffectRunner.Outcome(keepsTerminal: false, dropsTypeAhead: false))
         #expect(state.isLaunching == false)
+    }
+
+    // MARK: Ending a chat (end chat spec)
+
+    /// The chat c1 live in the session c1 of tmux, and the question about it.
+    private func endQuestion(_ state: inout InteractiveState) throws -> ChatEndQuestion {
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 500 }, to: environment.sessionsDirectory)
+        (environment.liveness as! FakeLiveness).startTimes[500] = fixedNow.addingTimeInterval(-3600)
+        InteractiveDataSource().loadSessions(into: &state.data, environment)
+        tmux.sessions = ["c1", "other"]
+        tmux.panePIDs = ["c1": 500, "other": 600]
+        state.data.tmuxSessions = [TmuxSession(name: "c1", panePID: 500), TmuxSession(name: "other", panePID: 600)]
+        state.isLaunching = false
+        return ChatEndQuestion(chat: try #require(state.data.chats.first), end: try #require(state.data.end(ofChat: "c1")))
+    }
+
+    @Test func theListFollowsTheEnd() async throws {
+        var state = await loadedState()
+        let question = try endQuestion(&state)
+        let outcome = await perform(.endChat(question), &state, withTmux: true)
+        #expect(tmux.commands == ["list-panes", "kill-session"])
+        #expect(tmux.calls.last?.last == "=c1")
+        #expect(state.data.tmuxSessions.map(\.name) == ["other"] && state.data.end(ofChat: "c1") == nil)
+        #expect(state.message == nil)
+        // A Return typed while it waited is for no row of the list.
+        #expect(outcome.dropsTypeAhead && !outcome.quits)
+        #expect(ChatStartLocks(supportDirectory: environment.paths.supportDirectory).take("c1").lock != nil)
+    }
+
+    @Test func aChatThatCannotBeEndedStaysAndSaysWhy() async throws {
+        var state = await loadedState()
+        let question = try endQuestion(&state)
+        let lock = try #require(ChatStartLocks(supportDirectory: environment.paths.supportDirectory).take("c1").lock)
+        await perform(.endChat(question), &state, withTmux: true)
+        #expect(state.message == StyledLine("It is just starting. Try again in a moment.", .error) && tmux.calls.isEmpty)
+        lock.release()
+        // Split since: asked again, Cancel picked.
+        tmux.morePanes = ["c1": [510]]
+        await perform(.endChat(question), &state, withTmux: true)
+        guard case .confirmEnd(let again) = state.screen else { return #expect(Bool(false), "not asked again") }
+        #expect(again.end.isShared && state.selection == 1 && state.message == nil)
+        InteractiveModel.pop(&state)
+        // Another chat has its process.
+        writeSessionEvent(hookEvent(.sessionEnd, at: -30, session: "c1") { $0.pid = 500 }, to: environment.sessionsDirectory)
+        writeSessionEvent(hookEvent(.sessionStart, at: -20, session: "c2") { $0.pid = 500 }, to: environment.sessionsDirectory)
+        await perform(.endChat(question), &state, withTmux: true, parents: [500: 1])
+        #expect(state.message == StyledLine("The chat is no longer in that terminal.", .error))
+        #expect(!tmux.commands.contains("kill-session"))
+        #expect(state.data.tmuxSessions.map(\.name) == ["c1", "other"])
+    }
+
+    @Test func aTmuxThatHangsSaysSo() async throws {
+        var state = await loadedState()
+        let question = try endQuestion(&state)
+        tmux.listingTimesOut = true
+        await perform(.endChat(question), &state, withTmux: true, parents: [500: 1])
+        #expect(state.message == StyledLine("tmux could not end the chat.", .error))
+        #expect(!tmux.commands.contains("kill-session") && state.data.end(ofChat: "c1") != nil)
     }
 }
 

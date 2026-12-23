@@ -184,6 +184,42 @@ struct TmuxRunner {
         TmuxSessions.panes(tmux: tmux, call: call)
     }
 
+    /// What came of ending a chat.
+    nonisolated enum EndResult: Equatable, Sendable {
+        case ended(session: String)
+        /// Its process had gone already.
+        case hadEnded
+        case askAgain(ChatEnd)
+        /// Nothing was ended, and why.
+        case notEnded(String)
+    }
+
+    /// Ends the tmux session of the chat `end` asks about, if what it says still holds on a listing made now
+    /// (`ChatEnd.recheck`); every doubt ends nothing. The caller has the chat's lock. The calls wait off the main actor.
+    func end(_ end: ChatEnd, live: () -> [ClaudeSession], parentPID: (Int32) -> Int32?) async -> EndResult {
+        let (tmux, call) = (tmux, call)
+        let panes = await Self.offThePool { TmuxSessions.panes(tmux: tmux, call: call) }
+        switch end.recheck(live: live(), panes: panes, parentPID: parentPID) {
+        case .go(let session):
+            // A name tmux would read as another target is refused.
+            guard WorkdeckTmux.sessionName(forChat: session) == session else { return .notEnded(ChatEnd.failed) }
+            let kill = WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.killSession(name: session))
+            let hasEnded = await Self.offThePool { call(kill)?.status == 0 }
+            return hasEnded ? .ended(session: session) : .notEnded(ChatEnd.failed)
+        case .askAgain(let now): return .askAgain(now)
+        case .hasEnded: return .hadEnded
+        case .movedOn: return .notEnded(ChatEnd.hasMovedOn)
+        case .unknown: return .notEnded(ChatEnd.failed)
+        }
+    }
+
+    /// A short call waits for its process, which must hold neither the main actor nor a thread of the cooperative pool.
+    private nonisolated static func offThePool<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: work()) }
+        }
+    }
+
     /// The session to attach for `target` (`workdeck attach`). While a live session has that chat ID, only the tmux
     /// session running it (`WorkdeckTmux.sessionName(runningProcess:parent:in:)`), else `runsElsewhere` with the Live
     /// note: after `/clear` in tmux the session named by the old ID runs another conversation, and the old one may be

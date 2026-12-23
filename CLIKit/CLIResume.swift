@@ -151,7 +151,7 @@ enum CLIResume {
 
     /// A runner for Workdeck's tmux whose detach line goes to stdout at once; `nil` without tmux. The app starting is
     /// said on stderr always, the chat's session starting only on a terminal.
-    private static func tmuxRunner(_ environment: CLIEnvironment, launcher: ClaudeLaunching, appLink: (any AppLinking)?,
+    static func tmuxRunner(_ environment: CLIEnvironment, launcher: ClaudeLaunching, appLink: (any AppLinking)?,
                                    streams: CLIStreams) -> TmuxRunner? {
         guard let tmux = environment.tmux else { return nil }
         let isErrorTerminal = environment.isErrorTerminal

@@ -15,6 +15,8 @@ nonisolated enum Screen: Equatable, Sendable {
     case accountPicker(AccountPicker)
     /// The warning before continuing a chat that is open elsewhere.
     case confirm(Confirmation)
+    /// The question before a chat in Workdeck's tmux is ended (end chat spec).
+    case confirmEnd(ChatEndQuestion)
     /// A note of a few lines, `\n` between them, e.g. where a live session runs.
     case note(String)
     /// A chat's actions, the Chats window's `…` menu.
@@ -206,6 +208,8 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case attach(String)
     case link(ChatSummary, String)
     case unlink(ChatSummary, String)
+    /// Ends the chat's session of Workdeck's tmux, if what the question said still holds.
+    case endChat(ChatEndQuestion)
     /// `brew install tmux` in this terminal, then the data is read again.
     case installTmux
     /// Reads Closed-Lid Mode from the app again.
