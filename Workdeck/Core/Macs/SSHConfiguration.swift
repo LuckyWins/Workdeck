@@ -14,6 +14,12 @@ nonisolated struct SSHRoute: Equatable, Sendable {
         /// The user's own `ProxyCommand`, as `ssh` printed it.
         case command(String)
     }
+
+    /// The names of the jump hosts on the way, for the user to read; `nil` without one.
+    var through: String? {
+        guard case .jumps(let jumps) = way else { return nil }
+        return jumps.map { SSHConfiguration.jump($0)?.host ?? $0 }.joined(separator: ", ")
+    }
 }
 
 /// The files `ssh` gets for the added Macs (other Macs spec §4). A Mac goes by its ID in both, whatever address it answers at.
@@ -79,7 +85,7 @@ nonisolated enum SSHConfiguration {
     }
 
     /// A user or port that was not given stays out: the user's configuration may have one for this host.
-    private static func jump(_ text: String) -> (user: String?, host: String, port: Int?)? {
+    static func jump(_ text: String) -> (user: String?, host: String, port: Int?)? {
         // `ssh -G` puts a numeric address without a port in brackets.
         let bracketed = text.hasSuffix("]")
         guard let (user, address) = SSHAddress.login(bracketed ? "\(text):22" : text) else { return nil }

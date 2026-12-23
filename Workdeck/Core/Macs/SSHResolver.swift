@@ -6,11 +6,11 @@ nonisolated struct SSHResolver: Sendable {
     /// `nil` reads the user's and the system's; tests give a file.
     let configuration: URL?
 
-    /// `nil` when `ssh` cannot say, or not within 5 s.
-    func route(_ host: String) async -> SSHRoute? {
+    /// `nil` when `ssh` cannot say, or not within `limit`.
+    func route(_ host: String, within limit: Duration = .seconds(5)) async -> SSHRoute? {
         // After `--` a name is never an option.
         let arguments = (configuration.map { ["-F", $0.path] } ?? []) + ["-G", "--", host]
-        guard let outcome = await ssh.run(arguments, limit: .seconds(5)), outcome.status == 0 else { return nil }
+        guard let outcome = await ssh.run(arguments, limit: limit), outcome.status == 0 else { return nil }
         var values: [Substring: String] = [:]
         for line in outcome.output.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 1)
