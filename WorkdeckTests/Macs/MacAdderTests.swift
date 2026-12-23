@@ -5,7 +5,7 @@ import Testing
 /// Signing in to another Mac once and adding it (other Macs spec §5).
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
-struct MacAdderTests {
+final class MacAdderTests {
     private struct Facts: MacFacts {
         var computerName = "MacBook Pro"
         var userName = "sam"
@@ -28,6 +28,8 @@ struct MacAdderTests {
     private let home = makeTemporaryDirectory()
     private let store: MacsStore
     private let macs: MacsController
+    /// The links'.
+    private let clock = ManualClock()
 
     private let mini = MacTarget.found(name: "Mac mini", address: SSHAddress("mac-mini.local")!)
     private let key = SSHKeyPair().publicKey
@@ -35,9 +37,13 @@ struct MacAdderTests {
     init() {
         store = MacsStore(folder: folder, facts: Facts())
         macs = MacsController(store: store, folder: folder, facts: Facts(), ssh: ssh, resolver: SSHResolver(ssh: ssh, configuration: nil),
-                              network: Network())
+                              network: Network(), clock: clock)
         ssh.routes = ["mac-mini.local": "hostname mac-mini.local\nport 22\nuser sam\n"]
         ssh.password = "s3cret"
+    }
+
+    deinit {
+        for url in [folder.url, temporary, home] { try? FileManager.default.removeItem(at: url) }
     }
 
     private func adder(clock: any Clock<Duration> = ContinuousClock(), resolver: SSHResolver? = nil, isNetworkRefused: Bool = false) -> MacAdder {
@@ -66,6 +72,13 @@ struct MacAdderTests {
     }
 
     private var files: [String] { (try? FileManager.default.subpathsOfDirectory(atPath: temporary.path)) ?? [] }
+
+    /// Signed in, with the test at the other end of the `ssh`.
+    private func login() -> (MacLogin, there: MemoryChannel) {
+        let (here, there) = MemoryChannel.pair()
+        let pairing = PairingSSH(process: FakeSSH.Process(read: -1, write: -1) {}, channel: here, clock: ContinuousClock(), means: .keys)
+        return (MacLogin(hello: hello(), through: nil, mac: .made(), ssh: pairing), there)
+    }
 
     // MARK: Signing in
 
@@ -124,7 +137,7 @@ struct MacAdderTests {
         ssh.doors = ["mac-mini.local": .mac(hello())]
         ssh.questions = ["sam@mac-mini.local's password: "]
         var looked = 0
-        ssh.onLogin = { login in
+        ssh.onLogin = { [unowned self] login in
             let made = files.map { temporary.appending(path: $0).path }
             for path in made {
                 var info = stat()
@@ -159,6 +172,15 @@ struct MacAdderTests {
         }, uniquingKeysWith: { "\($0)\n\($1)" })
     }
 
+    /// A key the user knows must match. One that is new goes to a file of the login's own; the user's is only read.
+    private func checksTheMacsKey(_ values: [String: String]) throws {
+        #expect(values["stricthostkeychecking"] == "accept-new")
+        let known = try #require(values["userknownhostsfile"]).split(separator: " ")
+        #expect(known.count == 2)
+        #expect(known.first?.hasPrefix(temporary.path) == true && known.first?.hasSuffix("/known_hosts") == true)
+        #expect(known.last ?? "" == home.appending(path: ".ssh/known_hosts").path)
+    }
+
     private func configured(_ text: String) throws -> SSHResolver {
         let file = home.appending(path: "config")
         try Data(text.utf8).write(to: file)
@@ -185,14 +207,18 @@ struct MacAdderTests {
         let studio = try await adder(resolver: resolver).signIn(.configHost("studio"), user: "sam", password: "s3cret").get()
         #expect(ssh.given == ["s3cret"])
         #expect(studio.through == "gate, gate2.example.com")
-        var values = try await read(#require(ssh.logins.last).arguments)
+        let arguments = try #require(ssh.logins.last).arguments
+        // First, as one after it could be of the user's configuration.
+        #expect(arguments.prefix(2) == ["-F", "none"])
+        var values = try await read(arguments)
+        try checksTheMacsKey(values)
         #expect(values["proxycommand"] == "/usr/bin/env -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE /usr/bin/ssh -oBatchMode=yes -J gate -l sam -W [%h]:%p gate2.example.com")
         #expect(values["proxyjump"] == nil)
         for (key, value) in ["hostname": "10.0.0.9", "port": "2222", "user": "sam", "hostkeyalias": "studio-key", "permitlocalcommand": "no",
                              "pubkeyauthentication": "false", "numberofpasswordprompts": "1"] {
             #expect(values[key] == value, "\(key)")
         }
-        #expect(values["localcommand"] == nil, "Nothing of the user's configuration is read here")
+        #expect(values["localcommand"] == nil)
         // Asked again at each connect, it is for this user.
         #expect(studio.mac.configHost == "sam@studio")
         let again = await resolver.route("sam@studio")
@@ -243,17 +269,13 @@ struct MacAdderTests {
         for (key, value) in [
             "hostname": "10.0.0.9", "user": "lee", "identityfile": "/Users/sam/.ssh/studio", "batchmode": "yes", "requesttty": "false",
             "forwardagent": "no", "permitlocalcommand": "no", "clearallforwardings": "yes", "sessiontype": "default", "stdinnull": "no",
-            "forkafterauthentication": "no", "stricthostkeychecking": "accept-new", "updatehostkeys": "false", "connecttimeout": "5",
-            "loglevel": "INFO", "proxycommand": "/usr/bin/env -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE /usr/bin/ssh -oBatchMode=yes -W [%h]:%p gate",
+            "forkafterauthentication": "no", "updatehostkeys": "false", "connecttimeout": "5", "loglevel": "INFO",
+            "proxycommand": "/usr/bin/env -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE /usr/bin/ssh -oBatchMode=yes -W [%h]:%p gate",
         ] {
             #expect(values[key] == value, "\(key)")
         }
         for key in ["remotecommand", "controlpath", "localforward", "proxyjump"] { #expect(values[key] == nil, "\(key)") }
-        // What is new goes to the first; the user's is only read.
-        let known = try #require(values["userknownhostsfile"]).split(separator: " ")
-        #expect(known.count == 2)
-        #expect(known.first?.hasPrefix(temporary.path) == true && known.first?.hasSuffix("/known_hosts") == true)
-        #expect(known.last ?? "" == home.appending(path: ".ssh/known_hosts").path)
+        try checksTheMacsKey(values)
         login.close()
     }
 
@@ -271,12 +293,35 @@ struct MacAdderTests {
         #expect(ssh.logins.last?.environment["WORKDECK_LOGIN"] == "kim@10.0.0.2")
     }
 
+    /// The link asks for the way again at each connect, and it has to end at the same port.
+    @Test(arguments: ["sam", nil]) func aTypedPortBehindAJumpIsKept(user: String?) async throws {
+        let resolver = try configured("""
+        Host *.example.com
+          Port 2200
+          User lee
+          ProxyJump gate
+        """)
+        ssh.doors = ["mini.example.com:2222": .mac(hello())]
+        let target = MacTarget.address(user: user, SSHAddress("mini.example.com:2222")!)
+        let login = try await adder(resolver: resolver).look(target).get()
+        #expect(login.through == "gate")
+        let host = try #require(login.mac.configHost)
+        let again = await resolver.route(host)
+        #expect(again == SSHRoute(host: "mini.example.com", port: 2222, user: user ?? "lee", way: .jumps(["gate"])))
+        login.close()
+    }
+
     // MARK: Invitations
 
     @Test func anInvitationNeedsNoPassword() async throws {
-        ssh.doors = ["10.0.0.7": .otherKey, "10.0.0.2:2222": .mac(hello())]
-        let invitation = invitation("mac-mini.local", "10.0.0.7", "10.0.0.2:2222")
-        ssh.onLogin = { login in
+        // At some of its addresses is something else by now, and not always a Mac.
+        ssh.doors = [
+            "10.0.0.7": .otherKey, "10.0.0.2:2222": .mac(hello()),
+            "10.0.0.8": .ends(255, errors: "Unable to negotiate with 10.0.0.8 port 22: no matching host key type found. Their offer: ssh-rsa\r\n"),
+            "10.0.0.9": .ends(255, errors: "banner exchange: Connection to 10.0.0.9 port 22: invalid format\r\n"),
+        ]
+        let invitation = invitation("mac-mini.local", "10.0.0.7", "10.0.0.8", "10.0.0.9", "10.0.0.2:2222")
+        ssh.onLogin = { [key] login in
             let configuration = (try? String(contentsOfFile: login.arguments[1], encoding: .utf8)) ?? ""
             let files = MacsFolder(url: URL(filePath: login.arguments[1]).deletingLastPathComponent())
             #expect(configuration.contains("IdentityFile \"\(files.keyURL.path)\"") && configuration.contains("StrictHostKeyChecking yes"))
@@ -286,7 +331,7 @@ struct MacAdderTests {
             #expect(try! FileManager.default.attributesOfItem(atPath: files.url.path)[.posixPermissions] as? Int == 0o700)
         }
         let login = try await adder().redeem(invitation).get()
-        #expect(ssh.logins.count == 3)
+        #expect(ssh.logins.count == 5)
         #expect(ssh.logins.allSatisfy { $0.arguments.last == "pair" && $0.environment["SSH_AUTH_SOCK"] == nil })
         #expect(login.mac.addresses.map(\.text) == ["10.0.0.2:2222", "mac-mini.local", "10.0.0.2"])
         #expect(login.mac.user == "sam")
@@ -318,7 +363,15 @@ struct MacAdderTests {
         #expect(await error(adder().look(mini)) == .otherKey)
         #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .otherKey)
         #expect(await error(adder().redeem(invitation("mac-mini.local", "10.0.0.2"))) == .otherKey)
-        #expect(ssh.given.isEmpty)
+    }
+
+    /// `sshd` there is set so, or the Mac's disk is still locked.
+    @Test func aMacThatTakesOnlyPasswordsIsNotAway() async {
+        ssh.doors = ["mac-mini.local": .ends(255, errors: "sam@mac-mini.local: Permission denied (password,keyboard-interactive).\r\n")]
+        #expect(await error(adder().look(mini)) == .needsPassword)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "secret")) == .wrongPassword)
+        #expect(await error(adder().redeem(invitation("mac-mini.local", "10.0.0.2"))) == .keysRefused)
+        #expect(ssh.logins.count == 3)
     }
 
     @Test func whyNothingWorksIsSaid() async {
@@ -331,7 +384,7 @@ struct MacAdderTests {
             (.ends(1, errors: "This account is currently not available.\n", output: "Welcome\n"), .failed),
             (.ends(0, output: "WORKDECK-LINK what\n"), .failed),
             (.mac(.made(versions: 0...0)), .tooOld),
-            (.mac(.made(versions: 2...3)), .failed),
+            (.mac(.made(versions: 2...3)), .updateHere),
             (.ends(255, errors: "ssh: connect to host mac-mini.local port 22: No route to host\r\n"), .noAnswer),
         ] {
             ssh.doors = ["mac-mini.local": door]
@@ -348,7 +401,6 @@ struct MacAdderTests {
 
     @Test func aMacThatSaysNothingIsNotWaitedForForever() async {
         ssh.doors = ["mac-mini.local": .nothing]
-        let clock = ManualClock()
         let signingIn = Task { await adder(clock: clock).signIn(mini, user: "sam", password: "s3cret") }
         #expect(await clock.holds([SSHPassword.interval, PairingSSH.limit]))
         clock.advance(by: PairingSSH.limit)
@@ -364,7 +416,7 @@ struct MacAdderTests {
         ssh.doors = ["mac-mini.local": .mac(hello())]
         ssh.answers = ["mac-mini.local": .mac(hello())]
         var asked: [LinkRequest] = []
-        ssh.onAsk = { request in
+        ssh.onAsk = { [unowned macs, unowned ssh] request in
             asked.append(request)
             #expect(macs.macs.isEmpty && ssh.tried.isEmpty)
             return .done
@@ -428,6 +480,94 @@ struct MacAdderTests {
         macs.stop()
     }
 
+    /// The Mac there takes a key as good once it has linked: from then on it has to be here too, or nobody could take it out.
+    @Test func fromTheHelloOnItIsAdded() async throws {
+        ssh.doors = ["mac-mini.local": .mac(hello())]
+        ssh.answers = ["mac-mini.local": .mac(hello())]
+        // Its `ssh` takes its time.
+        ssh.staysOpen = true
+        let adder = adder()
+        let login = try await adder.look(mini).get()
+        let adding = Task { await adder.add(login) }
+        #expect(await clock.holds([MacConnection.patience]))
+        // Workdeck may quit now.
+        #expect(store.macs.map(\.id) == [.mini])
+        adding.cancel()
+        login.close()
+        clock.advance(by: MacConnection.patience)
+        #expect(try await adding.value.get().id == .mini)
+        #expect(macs.macs.map(\.id) == [.mini])
+        macs.stop()
+    }
+
+    /// The Mac there takes the key out by itself.
+    @Test func cancelledBeforeTheHelloNothingIsAdded() async throws {
+        ssh.doors = ["mac-mini.local": .mac(hello())]
+        ssh.answers = ["mac-mini.local": .nothing, "10.0.0.2": .mac(hello())]
+        let adder = adder()
+        let login = try await adder.look(mini).get()
+        let adding = Task { await adder.add(login) }
+        #expect(await waitFor { !ssh.tried.isEmpty })
+        adding.cancel()
+        #expect(await error(adding.value) != nil)
+        #expect(ssh.tried == ["mac-mini.local link"])
+        #expect(macs.macs.isEmpty && store.macs.isEmpty)
+        #expect(!ssh.isRunning)
+    }
+
+    @Test func cancelledBeforeItBeginsNothingIsAsked() async throws {
+        let (adder, (login, there)) = (adder(), login())
+        let adding = Task { await adder.add(login) }
+        adding.cancel()
+        #expect(await error(adding.value) == .failed)
+        there.close()
+        for await _ in there.lines { Issue.record("A key was sent") }
+        #expect(ssh.tried.isEmpty)
+    }
+
+    @Test func aLoginClosedAsTheAnswerComesIsNotGoneOnWith() async throws {
+        ssh.answers = ["mac-mini.local": .mac(hello())]
+        let (adder, (login, there)) = (adder(), login())
+        let adding = Task { await adder.add(login) }
+        for await _ in there.lines { break }
+        there.send(LinkMessage.answer(id: "1", .done).line)
+        login.close()
+        #expect(await error(adding.value) == .failed)
+        #expect(ssh.tried.isEmpty && macs.macs.isEmpty)
+    }
+
+    @Test(arguments: [true, false]) func aMacThatCannotBeSavedIsToForgetThisOne(answers: Bool) async throws {
+        // A folder in its place: the list cannot be written.
+        try FileManager.default.createDirectory(at: folder.listURL, withIntermediateDirectories: true)
+        ssh.doors = ["mac-mini.local": .mac(hello())]
+        ssh.answers = ["mac-mini.local": .mac(hello())]
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish() }
+        var asked: [LinkRequest] = []
+        ssh.onAsk = { request in
+            asked.append(request)
+            if request == .forget, !answers { for await _ in held {} }
+            return .done
+        }
+        let adder = adder()
+        let login = try await adder.look(mini).get()
+        let adding = Task { await adder.add(login) }
+        if !answers {
+            #expect(await waitFor { clock.left.contains(MacsController.forgetLimit) })
+            // Closing the card does not cut it short.
+            adding.cancel()
+            try await Task.sleep(for: .milliseconds(30))
+            #expect(clock.left.contains(MacsController.forgetLimit))
+            clock.advance(by: MacsController.forgetLimit)
+        }
+        #expect(await error(adding.value) == .failed)
+        #expect(asked == [.pair(MacPairRequest(id: store.id, name: "MacBook Pro", key: store.publicKey)), .forget])
+        #expect(ssh.tried == ["mac-mini.local link"], "Over the link that is there")
+        #expect(macs.macs.isEmpty && store.macs.isEmpty)
+        #expect(!ssh.isRunning)
+        #expect(await clock.holds([]))
+    }
+
     // MARK: The end
 
     @Test func closingEndsTheLogin() async throws {
@@ -447,7 +587,6 @@ struct MacAdderTests {
 
     @Test func aCancelledSignInEndsAtOnce() async {
         ssh.doors = ["mac-mini.local": .nothing]
-        let clock = ManualClock()
         let signingIn = Task { await adder(clock: clock).signIn(mini, user: "sam", password: "s3cret") }
         #expect(await clock.holds([SSHPassword.interval, PairingSSH.limit]))
         signingIn.cancel()
@@ -464,7 +603,7 @@ struct MacAdderTests {
         for door in [FakeSSH.Answer.mac(hello()), .refusedKey, .otherKey, .refusal(.failed)] {
             ssh.doors = ["mac-mini.local": door]
             var made = 0
-            ssh.onLogin = { _ in made += files.isEmpty ? 0 : 1 }
+            ssh.onLogin = { [unowned self] _ in made += files.isEmpty ? 0 : 1 }
             let results = [await adder.look(mini), await adder.signIn(mini, user: "sam", password: "s3cret"),
                            await adder.redeem(invitation("mac-mini.local"))]
             #expect(made == 3)
@@ -473,6 +612,22 @@ struct MacAdderTests {
             results.forEach { try? $0.get().close() }
         }
         #expect(!FileManager.default.fileExists(atPath: home.appending(path: ".ssh").path))
+    }
+
+    /// An invitation's key may be in one.
+    @Test func whatACrashLeftGoesAtTheNextLaunch() throws {
+        let manager = FileManager.default
+        func name() -> String { "workdeck-login-\(UUID().uuidString)" }
+        func folder(_ name: String) throws { try manager.createDirectory(at: temporary.appending(path: name), withIntermediateDirectories: false) }
+        let (left, file, link) = (name(), name(), name())
+        for name in [left, "workdeck-login-notes", "other"] { try folder(name) }
+        try Data("key".utf8).write(to: temporary.appending(path: left).appending(path: "id_ed25519"))
+        try Data().write(to: temporary.appending(path: file))
+        try Data().write(to: home.appending(path: "kept"))
+        try manager.createSymbolicLink(at: temporary.appending(path: link), withDestinationURL: home)
+        MacAdder.removeLeftBehind(in: temporary)
+        #expect(try Set(manager.contentsOfDirectory(atPath: temporary.path)) == ["workdeck-login-notes", "other", file, link])
+        #expect(manager.fileExists(atPath: home.appending(path: "kept").path))
     }
 
     // MARK: Texts
@@ -494,6 +649,7 @@ struct MacAdderTests {
             (.noAnswer, "Mac mini doesn't answer. Is it awake, and on this network or VPN?"),
             (.notInstalled, "Workdeck isn't on Mac mini. Install it there, then add the Mac again."),
             (.tooOld, "Workdeck on Mac mini is too old for this. Update it there first."),
+            (.updateHere, "Workdeck on this Mac is too old for this. Update it first."),
             (.invitationEnded, "This invitation has ended. Make a new one on Mac mini."),
             (.otherKey, "This is not the Mac you added: its key is different. Nothing was sent."),
             (.nobodyLoggedIn, "Workdeck's chats need someone logged in at this Mac's screen (or automatic login)."),

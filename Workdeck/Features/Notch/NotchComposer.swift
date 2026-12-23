@@ -40,6 +40,8 @@ final class NotchComposer {
     @ObservationIgnored var onSuspendedAlert: (() -> Void)?
     /// A click on the update alert: open Release Notes on that version (in-app updates spec §2.3).
     @ObservationIgnored var onOpenReleaseNotes: ((String) -> Void)?
+    /// A click on a new Mac's alert: Settings at the Macs (other Macs spec §5).
+    @ObservationIgnored var onOpenMacsSettings: (() -> Void)?
     /// Every alert as it comes, with its time: Control Room keeps the limit alerts for its feed (control room spec §5).
     @ObservationIgnored var onAlert: ((LimitsAlert, Date) -> Void)?
     /// A recap card waits for Got it: the notch stays up whatever the mode.
@@ -135,6 +137,9 @@ final class NotchComposer {
         presenter.setReleaseNotesAction { [weak self] version in
             self?.onOpenReleaseNotes?(version)
         }
+        presenter.setMacsSettingsAction { [weak self] in
+            self?.onOpenMacsSettings?()
+        }
         presenter.setRecapDismissAction { [weak self] in
             self?.onRecapDismiss?()
         }
@@ -170,7 +175,7 @@ final class NotchComposer {
         guard !alerts.isEmpty else { return }
         // Session alerts are logged by their policy; the presenter decides whether anything shows.
         for alert in alerts where LimitsText.alertProject(alert) == nil {
-            WorkdeckLog.alerts.notice("\(LimitsText.alertTitle(alert, showsAccount: true), privacy: .public), alert")
+            WorkdeckLog.alerts.notice("\(LimitsText.alertLogText(alert), privacy: .public), alert")
         }
         if let onAlert {
             let now = clock()

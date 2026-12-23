@@ -377,7 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return FeedbackSender(
             system: SystemFeedbackSystem(),
             folder: FileManager.default.temporaryDirectory.appending(path: "Workdeck-Feedback"),
-            report: { @MainActor in await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer) },
+            report: { @MainActor [unowned self] in
+                await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer, macs: macs, visitors: visitors)
+            },
             appVersion: HelperConstants.version(of: .main),
             macOS: FeedbackMail.macOSVersion(),
             model: FeedbackMail.modelIdentifier()
@@ -438,6 +440,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hostKeys: LoopbackHostKeys()
         )
     }()
+
+    /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).
+    func openAddMac() { WindowOpener.shared.open(ControlRoomWindow.id) }
+    func openRemoveMac(_ id: MacID) { WindowOpener.shared.open(ControlRoomWindow.id) }
 
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
@@ -560,7 +566,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updates.showReleaseNotes(version: version)
             WindowOpener.shared.open(ReleaseNotesWindow.id)
         }
+        visitors.onNewVisitor = { [unowned self] in notch.refresh(alerts: [.macConnected(name: $0)]) }
+        notch.onOpenMacsSettings = { [unowned self] in
+            visitors.asksForSettings = true
+            WindowOpener.shared.open(WindowOpener.settings)
+        }
         updates.start()
+        MacAdder.removeLeftBehind()
         macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.
         let kind = LaunchKind.detect(arguments: CommandLine.arguments, event: NSAppleEventManager.shared().currentAppleEvent)

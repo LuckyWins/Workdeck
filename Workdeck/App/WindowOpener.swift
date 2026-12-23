@@ -1,11 +1,14 @@
 import AppKit
 import SwiftUI
 
-/// Opens SwiftUI windows from code outside views (a notch alert click); the menu bar label hands it the action.
+/// Opens SwiftUI windows, Settings too, from code outside views (a notch alert click); the menu bar label hands it the
+/// actions.
 /// An open asked for before the action arrives waits and runs when it does.
 @MainActor
 final class WindowOpener {
     static let shared = WindowOpener()
+    /// Settings, whose scene has no ID.
+    static let settings = "settings"
 
     private let activate: () -> Void
     private var perform: ((String) -> Void)?
@@ -15,14 +18,13 @@ final class WindowOpener {
         self.activate = activate
     }
 
-    var openWindow: OpenWindowAction? {
-        didSet { setPerform(openWindow.map { action in { action(id: $0) } }) }
+    func setActions(openWindow: OpenWindowAction, openSettings: OpenSettingsAction) {
+        setPerform { $0 == Self.settings ? openSettings() : openWindow(id: $0) }
     }
 
-    /// The action as a closure; also what tests hand in.
-    func setPerform(_ perform: ((String) -> Void)?) {
+    /// The actions as one closure; also what tests hand in.
+    func setPerform(_ perform: @escaping (String) -> Void) {
         self.perform = perform
-        guard perform != nil else { return }
         let ids = waiting
         waiting = []
         for id in ids { open(id) }

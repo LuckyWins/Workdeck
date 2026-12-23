@@ -25,10 +25,11 @@ final class SystemHaptics: HapticPerforming {
 }
 
 extension LimitsAlert {
-    /// Needs you, a limit threshold and a finished session tap; a limit reset is only news (spec §2.2).
+    /// Needs you, a limit threshold and a finished session tap; a limit reset, a new Workdeck and a new Mac are only
+    /// news (spec §2.2).
     var tapsHaptic: Bool {
         switch self {
-        case .reset, .updateAvailable: false
+        case .reset, .updateAvailable, .macConnected: false
         case .threshold, .sessionFinished, .sessionNeedsYou: true
         }
     }

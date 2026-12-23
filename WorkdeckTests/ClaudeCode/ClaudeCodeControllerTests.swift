@@ -112,6 +112,11 @@ final class FakePresenter: LimitsPresenting {
         releaseNotesAction = action
     }
 
+    private(set) var macsSettingsAction: (() -> Void)?
+    func setMacsSettingsAction(_ action: @escaping () -> Void) {
+        macsSettingsAction = action
+    }
+
     private(set) var expansions: [Duration] = []
     func expand(for duration: Duration) {
         expansions.append(duration)

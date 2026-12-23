@@ -63,7 +63,7 @@ struct SSHRunnerTests {
             ("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\nDisconnected from 10.0.0.2 port 22", .refusedKey),
             ("sam@10.0.0.2: Permission denied (publickey,password,keyboard-interactive).", .refusedKey),
             // A Mac whose disk is still locked (`man apple_ssh_and_filevault`).
-            ("sam@10.0.0.2: Permission denied (password,keyboard-interactive).", .noAnswer),
+            ("sam@10.0.0.2: Permission denied (password,keyboard-interactive).", .refusedWithoutKeys),
             ("Host key verification failed.", .otherKey),
             ("No ED25519 host key is known for mac and you have requested strict checking.", .otherKey),
             ("ssh: connect to host 10.0.0.2 port 22: Connection refused", .noAnswer),

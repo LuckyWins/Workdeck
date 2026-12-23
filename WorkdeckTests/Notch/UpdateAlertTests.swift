@@ -12,9 +12,9 @@ struct UpdateAlertTests {
         #expect(LimitsText.batchLine(alert, now: fixedNow) == "Workdeck 1.3.0 available")
         #expect(LimitsText.alertAccount(alert) == nil)
         #expect(LimitsText.alertProject(alert) == nil)
-        #expect(alert.isUpdate)
+        #expect(alert.isAboutApp)
         #expect(!alert.tapsHaptic)
-        #expect(!LimitsAlert.sessionNeedsYou(project: "p").isUpdate)
+        #expect(!LimitsAlert.sessionNeedsYou(project: "p").isAboutApp)
     }
 
     @Test func anUpdateAlertNeverFlashesOrOpensChats() {
