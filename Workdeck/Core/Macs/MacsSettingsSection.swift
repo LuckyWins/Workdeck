@@ -64,7 +64,7 @@ struct MacsSettingsSection: View {
                     if inviteFailed { failure("An invitation could not be made. Try again.") }
                 }
                 if let invitation = visitors.invitation {
-                    InvitationBox(invitation: invitation, copy: { copy(invitation) }, cancel: visitors.cancelInvitation)
+                    InvitationBox(invitation: invitation, isCopied: visitors.isInvitationCopied, copy: { copy(invitation) }, cancel: visitors.cancelInvitation)
                 }
             }
             .padding(.vertical, 4)
@@ -142,6 +142,7 @@ struct MacsSettingsSection: View {
         // It may be over by now.
         guard visitors.invitation == invitation else { return }
         CopiedInvitation(invitation, of: visitors, to: pasteboard)
+        visitors.isInvitationCopied = true
     }
 }
 
@@ -235,13 +236,15 @@ private struct SeenMacRow: View {
 /// The open invitation (0B′).
 private struct InvitationBox: View {
     let invitation: OpenInvitation
+    /// Not one that the command made.
+    let isCopied: Bool
     let copy: () -> Void
     let cancel: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline) {
-                Text("Invitation copied").fontWeight(.bold)
+                Text(isCopied ? "Invitation copied" : "Open invitation").fontWeight(.bold)
                 Spacer()
                 // On its own seconds.
                 TimelineView(.periodic(from: invitation.until - VisitorsController.invitationLimit, by: 1)) { context in
@@ -260,14 +263,14 @@ private struct InvitationBox: View {
                 .padding(.vertical, 7)
                 .background(Color(nsColor: .textBackgroundColor), in: .rect(cornerRadius: 7))
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)) }
-                // A secret is not read aloud; Copy Again has it.
+                // A secret is not read aloud; the button has it.
                 .accessibilityHidden(true)
             Text("On the other Mac, open Control Room, click + beside Macs and paste it. It works once. Until then whoever has this line can connect, so send it only to yourself.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("Copy Again", action: copy)
+                Button(isCopied ? "Copy Again" : "Copy", action: copy)
                 Button("Cancel Invitation", action: cancel)
             }
         }

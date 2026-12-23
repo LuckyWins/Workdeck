@@ -43,6 +43,8 @@ final class MacConnection {
 
     private var running: Task<Void, Never>?
     private var isStopping = false
+    /// Stopped to go on soon: it reads as connecting meanwhile.
+    private var isSuspended = false
     private var pause: Task<Void, Never>?
     /// One that came during a round: the next follows at once.
     private var called: Call?
@@ -70,7 +72,7 @@ final class MacConnection {
 
     func start() {
         guard running == nil else { return }
-        isStopping = false
+        (isStopping, isSuspended) = (false, false)
         set(.connecting)
         running = Task {
             await run()
@@ -111,6 +113,13 @@ final class MacConnection {
         if !isConnected { process?.terminate() }
         session?.end()
         await running?.value
+    }
+
+    /// Stops until the next `start`, for another connection to the same Mac.
+    func suspend() async {
+        isSuspended = true
+        if !isConnected { set(.connecting) }
+        await stop()
     }
 
     /// As Workdeck quits, which waits for nothing.
@@ -227,7 +236,7 @@ final class MacConnection {
         if case .connected(let since) = status {
             attempt.lasted = now().timeIntervalSince(since)
             attempt.reason = Self.reason(end, saidBySSH: nil)
-            if !isStopping { set(.offline(attempt.reason, since: mac.lastContact)) }
+            if isSuspended { set(.connecting) } else if !isStopping { set(.offline(attempt.reason, since: mac.lastContact)) }
             await close(process)
             return attempt
         }

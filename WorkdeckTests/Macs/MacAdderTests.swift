@@ -525,6 +525,28 @@ final class MacAdderTests {
         #expect(ssh.tried.isEmpty)
     }
 
+    @Test func cancelledWhileTheOtherMacDecidesNothingIsAdded() async throws {
+        ssh.doors = ["mac-mini.local": .mac(hello())]
+        ssh.answers = ["mac-mini.local": .mac(hello())]
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish() }
+        var isAsked = false
+        ssh.onAsk = { _ in
+            isAsked = true
+            for await _ in held {}
+            return .done
+        }
+        let adder = adder()
+        let login = try await adder.look(mini).get()
+        let adding = Task { await adder.add(login) }
+        #expect(await waitFor { isAsked })
+        adding.cancel()
+        // Also when Workdeck quits, which runs nothing after this.
+        #expect(!ssh.isRunning)
+        #expect(await error(adding.value) != nil)
+        #expect(ssh.tried.isEmpty && macs.macs.isEmpty && store.macs.isEmpty)
+    }
+
     @Test func aLoginClosedAsTheAnswerComesIsNotGoneOnWith() async throws {
         ssh.answers = ["mac-mini.local": .mac(hello())]
         let (adder, (login, there)) = (adder(), login())

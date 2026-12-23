@@ -50,6 +50,8 @@ final class VisitorsController: VisitorsControlling {
 
     private(set) var visitors: [Visitor] = []
     private(set) var invitation: OpenInvitation?
+    /// Settings put it on the pasteboard.
+    var isInvitationCopied = false
     /// `nil` until it was looked for.
     private(set) var isRemoteLoginOn: Bool?
     /// Settings is still to scroll to the Macs (`SettingsReveal`); a click on the notch's alert asks for it.
@@ -276,6 +278,7 @@ final class VisitorsController: VisitorsControlling {
         guard let invited else { return }
         invited.end.cancel()
         self.invited = nil
+        isInvitationCopied = false
         invitation = nil
         // When it cannot be taken out, `sshd` refuses it once its time is over.
         change("an ended invitation") { try keys.removeInvitations { _ in true } }

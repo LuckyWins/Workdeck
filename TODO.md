@@ -76,6 +76,7 @@ Left for later by the CLI specs (`specs/2026-12-09-cli-design.md` §13, `specs/2
 
 - **`/stats` in the terminal.** This week and the activity grid of Statistics as text.
 - **Compare and copy between accounts in `workdeck`.** The Instances window's compare and copy (skills, MCP servers, plugins, instructions) from the terminal.
+- **`workdeck` may ask a starting app to open twice.** `workdeck macs`, `lid`, `resume` and the view run `open -g` whenever the app's socket does not answer, also while its process is already starting; that could bring Workdeck forward and open Control Room. `workdeck remote` only waits then (`appIsRunning` in `RemoteRunner`), and `AppLinkClient.standard` could do the same.
 - **Commands for scripts and `--json`.** `workdeck set …` to change one setting without the view, and `--json` output for `chats`, `sessions` and `limits`. Decide first what `--json` does with chat titles, which today never leave the terminal's screen.
 - **`/update` without leaving the view.** Today `/update` leaves the view to run the install script; run it inside and come back to Home.
 - **Codex chats in `workdeck`**, once the app lists them (see "Codex chats list").
