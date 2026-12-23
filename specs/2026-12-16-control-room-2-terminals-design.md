@@ -118,7 +118,8 @@ The core of part 2 is a terminal inside Workdeck's window. Three ways were weigh
 
 ## 7. Placing Chats
 
-- **Drag** a chat row from the list onto a pane: it shows there; if it was in another pane, the two swap.
+- **Drag** a chat row from the list onto a pane: it shows there; if it was in another pane, the two swap. The drag starts
+  as the pointer moves, wherever the row was pressed, and the row under the pointer is on a card *(the user, 2026-12-23)*.
 - **A click on a chat row** stays part 1's pick: the feed shows that chat; the keyboard stays in the list and no pane
   changes (the user, 2026-12-16: the pick and the pane with the keyboard are two separate things).
 - **The pane picker (0G)** opens from a pane header's title (with a ⌄ after it, as 0G draws) and from an empty pane:

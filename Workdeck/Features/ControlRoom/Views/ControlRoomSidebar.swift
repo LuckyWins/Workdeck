@@ -209,10 +209,13 @@ struct ControlRoomSidebar: View {
         return ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
             .modifier(ControlRoomPickedRow(
                 pick: rowPick, picked: picked, highlight: highlight, combinesChildren: !state.isRail, onPick: { pick(rowPick) }, onOpen: open,
-                openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded
+                openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded,
+                // On every chat's row, so a row keeps its identity when its chat enters Workdeck's tmux.
+                drag: ControlRoomRowDrag(
+                    item: { Self.dragItem(for: chat) },
+                    row: ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: nil, slot: slot)
+                )
             ))
-            // One modifier on every row, so a row keeps its identity when its chat enters Workdeck's tmux.
-            .onDrag { Self.dragItem(for: chat) }
     }
 }
 
@@ -247,6 +250,8 @@ struct ControlRoomPickedRow: ViewModifier {
     let onOpen: (() -> Void)?
     /// What the menu and VoiceOver call it.
     var openTitle = ControlRoomText.open
+    /// `nil` for Everyone, which cannot be dragged.
+    var drag: ControlRoomRowDrag?
 
     /// How far a click on the row reaches past its content, over the list's insets: AppKit sends a click outside the
     /// row's cell to the list, so reaching further does no harm.
@@ -277,6 +282,11 @@ struct ControlRoomPickedRow: ViewModifier {
             // The click area covers the row's insets; the layout stays the content's own.
             .padding(Self.clickReach)
             .contentShape(Rectangle())
+            // Inside the click's gesture: outside it the drag waited half a second to see whether the press was a click,
+            // and a quicker move dragged nothing (the user, 2026-12-23).
+            .modifier(ControlRoomRowDragging(drag: drag, inset: EdgeInsets(
+                top: Self.clickReach, leading: Self.clickReach + highlight.indent, bottom: Self.clickReach, trailing: Self.clickReach
+            )))
             // One gesture, so a click picks at once instead of waiting to see whether a second click follows. Not
             // simultaneous with the row's own controls: a click on the hover Open button is the button's alone.
             .gesture(TapGesture().onEnded(onPick).simultaneously(with: TapGesture(count: 2).onEnded { onOpen?() }))
@@ -304,6 +314,62 @@ struct ControlRoomPickedRow: ViewModifier {
         } else {
             content
         }
+    }
+}
+
+/// What dragging a row carries, and the row to draw under the pointer.
+struct ControlRoomRowDrag {
+    let item: () -> NSItemProvider
+    let row: ControlRoomChatRow
+}
+
+/// Lets a row be dragged; `inset` is how far the draggable area reaches past the row itself.
+private struct ControlRoomRowDragging: ViewModifier {
+    let drag: ControlRoomRowDrag?
+    let inset: EdgeInsets
+
+    @State private var width: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        if let drag {
+            content
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+                .onDrag(drag.item) {
+                    ControlRoomDraggedRow(row: drag.row, width: max(0, width - inset.leading - inset.trailing))
+                }
+        } else {
+            content
+        }
+    }
+}
+
+/// A row under the pointer while it is dragged: as in the list, still, on a card of its own, since the bare row was hard
+/// to read over the panes (the user, 2026-12-23).
+struct ControlRoomDraggedRow: View {
+    let row: ControlRoomChatRow
+    /// The row's in the list.
+    let width: CGFloat
+
+    /// Between the row's end and the card's.
+    static let trailingPadding: CGFloat = 8
+
+    /// The picked row's shape: square at the stripe, rounded at the end.
+    private var shape: UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            bottomTrailingRadius: ControlRoomListMetrics.chatRadius, topTrailingRadius: ControlRoomListMetrics.chatRadius, style: .continuous
+        )
+    }
+
+    var body: some View {
+        row
+            .frame(width: width)
+            .padding(.trailing, Self.trailingPadding)
+            // The picked row's gray, so the card stands out from a dark pane too; under it nothing shows through.
+            .background(.quaternary, in: shape)
+            .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            .overlay { shape.strokeBorder(Color(nsColor: .separatorColor)) }
+            // The system draws the card once, without what Core Animation moves.
+            .environment(\.controlRoomFrame, .now)
     }
 }
 
