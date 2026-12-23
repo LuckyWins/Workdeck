@@ -19,11 +19,14 @@ protocol VisitorsControlling: AnyObject {
     /// `nil` when it may. `key` is the fingerprint of the key its connection was opened with.
     func mayLink(_ id: MacID, key: String) -> LinkRefusal?
     func open(_ id: MacID, key: String, over channel: any LineChannel)
-    /// `nil` when it may show the tmux session `session` in a terminal of its own.
-    func mayAttach(_ id: MacID, key: String, session: String) async -> LinkRefusal?
+    /// Whether it may show the tmux session `session` in a terminal of its own.
+    func mayAttach(_ id: MacID, key: String, session: String) async -> Result<TerminalPlace, LinkRefusal>
     /// The terminal ends with `channel`, whichever side closes it.
-    func openTerminal(_ id: MacID, key: String, over channel: any LineChannel)
+    func openTerminal(_ place: TerminalPlace, over channel: any LineChannel)
 }
+
+/// Of a terminal that may open: it counts among its Mac's from the answer on. Let go before it opened, it is free again.
+final class TerminalPlace {}
 
 /// What a request gets.
 nonisolated enum AppLinkReply: Sendable {
@@ -102,8 +105,10 @@ final class AppLinkHandler {
             guard let mac = call.mac, let id = mac.id.flatMap(MacID.init(rawValue:)), let key = mac.key, SSHPublicKey.isFingerprint(key),
                   let session = mac.session, WorkdeckTmux.sessionName(forChat: session) == session else { return .answer(bad(request)) }
             logRequest(call)
-            if let refusal = await visitors.mayAttach(id, key: key, session: session) { return .answer(AppLinkResponse(refusal: refusal)) }
-            return .stream { [visitors] in visitors.openTerminal(id, key: key, over: $0) }
+            switch await visitors.mayAttach(id, key: key, session: session) {
+            case .success(let place): return .stream { [visitors] in visitors.openTerminal(place, over: $0) }
+            case .failure(let refusal): return .answer(AppLinkResponse(refusal: refusal))
+            }
         case .macs, .macInvite, .macInviteCancel, .macLook, .macAdd, .macTry, .macRemove:
             return .answer(await answerMacs(call))
         }

@@ -93,6 +93,8 @@ final class FakeVisitors: VisitorsControlling {
     /// The sessions terminals were asked for, and the terminals.
     private(set) var sessions: [String] = []
     private(set) var terminals: [any LineChannel] = []
+    /// The last terminal's, while somebody has it.
+    private(set) weak var place: TerminalPlace?
 
     var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty || !sessions.isEmpty || !terminals.isEmpty }
 
@@ -117,14 +119,17 @@ final class FakeVisitors: VisitorsControlling {
         channels.append(channel)
     }
 
-    func mayAttach(_ id: MacID, key: String, session: String) async -> LinkRefusal? {
+    func mayAttach(_ id: MacID, key: String, session: String) async -> Result<TerminalPlace, LinkRefusal> {
         links.append(id)
         linkKeys.append(key)
         sessions.append(session)
-        return refusal
+        if let refusal { return .failure(refusal) }
+        let place = TerminalPlace()
+        self.place = place
+        return .success(place)
     }
 
-    func openTerminal(_ id: MacID, key: String, over channel: any LineChannel) {
+    func openTerminal(_ place: TerminalPlace, over channel: any LineChannel) {
         terminals.append(channel)
     }
 }

@@ -480,20 +480,27 @@ struct VisitorsControllerTests {
     // MARK: Terminals
 
     private func mayAttach(_ id: MacID, key: SSHPublicKey? = nil, _ session: String = "chat") async -> LinkRefusal? {
-        await controller.mayAttach(id, key: (key ?? self.key(id)).fingerprint, session: session)
+        if case .failure(let refusal) = await controller.mayAttach(id, key: (key ?? self.key(id)).fingerprint, session: session) { refusal } else { nil }
+    }
+
+    private func place(_ id: MacID) async throws -> TerminalPlace {
+        controller.hasSession = { _ in true }
+        return try await controller.mayAttach(id, key: key(id).fingerprint, session: "chat").get()
     }
 
     /// The command's end of a terminal, and whether this Mac has closed it.
-    private func terminal(_ id: MacID, key: SSHPublicKey? = nil) -> (channel: MemoryChannel, isOver: LockedValue<Bool>) {
+    private func terminal(_ place: TerminalPlace) -> (channel: MemoryChannel, isOver: LockedValue<Bool>) {
         let (there, here) = MemoryChannel.pair()
         let isOver = LockedValue(false)
         Task {
             for await _ in there.lines {}
             isOver.value = true
         }
-        controller.openTerminal(id, key: (key ?? self.key(id)).fingerprint, over: here)
+        controller.openTerminal(place, over: here)
         return (there, isOver)
     }
+
+    private func terminal(_ id: MacID) async throws -> (channel: MemoryChannel, isOver: LockedValue<Bool>) { terminal(try await place(id)) }
 
     @Test func aKeyThatIsGoneIsRefused() async throws {
         var asked = 0
@@ -503,7 +510,7 @@ struct VisitorsControllerTests {
         }
         await pair(book)
         _ = try await link(book)
-        #expect(await mayAttach(book) == nil)
+        let place = try await controller.mayAttach(book, key: key(book).fingerprint, session: "chat").get()
         #expect(asked == 1)
         // Replaced by hand while the link of the old one is still open: neither may, the new one having no link.
         let new = SSHKeyPair(seed: Data(32..<64))!.publicKey
@@ -514,7 +521,7 @@ struct VisitorsControllerTests {
         #expect(await mayAttach(book) == .notPaired)
         // tmux is asked nothing for them.
         #expect(asked == 1)
-        let late = terminal(book).isOver
+        let late = terminal(place).isOver
         #expect(await waitFor { late.value })
     }
 
@@ -538,9 +545,14 @@ struct VisitorsControllerTests {
         // One that has not said hello yet is no link either.
         let (session, _) = session(book)
         #expect(await mayAttach(book) == .failed)
-        let early = terminal(book).isOver
-        #expect(await waitFor { early.value })
         session.end()
+        // Nor is one that ended since the answer, though the Mac is back.
+        let (first, _) = try await link(book)
+        let place = try await place(book)
+        first.end()
+        _ = try await link(book)
+        let late = terminal(place).isOver
+        #expect(await waitFor { late.value })
     }
 
     @Test func aSessionOutsideWorkdecksTmuxIsRefused() async throws {
@@ -565,11 +577,17 @@ struct VisitorsControllerTests {
         await pair(studio, "Studio")
         _ = try await link(book)
         _ = try await link(studio)
-        let terminals = (0..<10).map { _ in terminal(book) }
+        var terminals: [(channel: MemoryChannel, isOver: LockedValue<Bool>)] = []
+        for _ in 0..<9 { terminals.append(try await terminal(book)) }
+        // The last place is taken with the answer, so of two at once the later one is told.
+        var last: TerminalPlace? = try await place(book)
         #expect(await mayAttach(book) == .tooMany)
-        // Two that were let in at once: the later one gets no place.
-        let late = terminal(book).isOver
-        #expect(await waitFor { late.value })
+        // One that never opens gives it back.
+        withExtendedLifetime(last) {}
+        last = nil
+        #expect(await mayAttach(book) == nil)
+        terminals.append(try await terminal(book))
+        #expect(await mayAttach(book) == .tooMany)
         #expect(terminals.allSatisfy { !$0.isOver.value })
         // Another Mac has its own ten.
         #expect(await mayAttach(studio) == nil)
@@ -583,7 +601,7 @@ struct VisitorsControllerTests {
             try await Task.sleep(for: .milliseconds(2))
         }
         #expect(refusal == nil)
-        _ = terminal(book)
+        _ = try await terminal(book)
         #expect(await mayAttach(book) == .tooMany)
     }
 
@@ -594,7 +612,7 @@ struct VisitorsControllerTests {
         await pair(studio, "Studio")
         let (session, _) = try await link(book)
         let (other, _) = try await link(studio)
-        let its = [terminal(book), terminal(book)], others = terminal(studio)
+        let its = [try await terminal(book), try await terminal(book)], others = try await terminal(studio)
         #expect(!its.contains { $0.isOver.value })
         switch ending {
         case .itself: session.end()

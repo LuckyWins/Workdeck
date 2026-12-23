@@ -37,6 +37,10 @@ final class VisitorsController: VisitorsControlling {
         var endsWithAnswer = false
         /// The chats of this Mac it shows: each lasts as long as the command that runs its tmux client, and no longer than the link.
         var terminals: [any LineChannel] = []
+        /// Those that may open. Weak, so one whose connection never comes takes no place.
+        var places: [Place] = []
+
+        struct Place { weak var place: TerminalPlace? }
 
         init(id: MacID, key: String, channel: any LineChannel) {
             (self.id, self.key, self.channel) = (id, key, channel)
@@ -296,17 +300,24 @@ final class VisitorsController: VisitorsControlling {
 
     // MARK: Terminals
 
-    func mayAttach(_ id: MacID, key: String, session: String) async -> LinkRefusal? {
+    func mayAttach(_ id: MacID, key: String, session: String) async -> Result<TerminalPlace, LinkRefusal> {
         // Nothing is run for one that may not anyway.
-        if let refusal = terminalRefusal(id, key: key) { return refusal }
-        guard let isListed = await hasSession(session) else { return .failed }
-        // The Mac may have been removed meanwhile.
-        return isListed ? terminalRefusal(id, key: key) : .noSession
+        if case .failure(let refusal) = linkWithRoom(id, key: key) { return .failure(refusal) }
+        guard let isListed = await hasSession(session) else { return .failure(.failed) }
+        guard isListed else { return .failure(.noSession) }
+        // The Mac may have been removed meanwhile, or its last place taken.
+        return linkWithRoom(id, key: key).map { link in
+            let place = TerminalPlace()
+            link.places.append(.init(place: place))
+            return place
+        }
     }
 
-    func openTerminal(_ id: MacID, key: String, over channel: any LineChannel) {
+    func openTerminal(_ place: TerminalPlace, over channel: any LineChannel) {
         // As with a link, what was true as the request was answered may have changed.
-        guard terminalRefusal(id, key: key) == nil, let link = links[id] else { return channel.close() }
+        guard let link = links.values.first(where: { $0.places.contains { $0.place === place } }), mayLink(link.id, key: link.key) == nil
+        else { return channel.close() }
+        link.places.removeAll { $0.place === place }
         link.terminals.append(channel)
         Task { [weak link] in
             // The command says nothing: this waits for its end.
@@ -316,10 +327,11 @@ final class VisitorsController: VisitorsControlling {
     }
 
     /// Only beside its Mac's link, and by the same key: whatever ends the link ends the terminals.
-    private func terminalRefusal(_ id: MacID, key: String) -> LinkRefusal? {
-        if let refusal = mayLink(id, key: key) { return refusal }
-        guard let link = links[id], link.since != nil, link.key == key else { return .failed }
-        return link.terminals.count < Self.maxTerminals ? nil : .tooMany
+    private func linkWithRoom(_ id: MacID, key: String) -> Result<Link, LinkRefusal> {
+        if let refusal = mayLink(id, key: key) { return .failure(refusal) }
+        guard let link = links[id], link.since != nil, link.key == key else { return .failure(.failed) }
+        link.places.removeAll { $0.place == nil }
+        return link.terminals.count + link.places.count < Self.maxTerminals ? .success(link) : .failure(.tooMany)
     }
 
     // MARK: Adding and removing

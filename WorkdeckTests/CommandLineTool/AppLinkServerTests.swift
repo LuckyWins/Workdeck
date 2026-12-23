@@ -698,6 +698,23 @@ struct AppLinkServerTests {
         withExtendedLifetime(held) {}
     }
 
+    /// A terminal's place is counted from the answer on: one that finds no room, or whose command left meanwhile, gives it back.
+    @Test func aTerminalThatNeverOpensLetsItsPlaceGo() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let visitors = FakeVisitors()
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true), maxStreams: 0)
+        try server.start()
+        defer { server.stop() }
+        let key = SSHKeyPair(seed: Data(0..<32))!.publicKey.fingerprint
+        let call = AppLinkCall(request: .macAttach, mac: MacCall(id: "0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50", key: key, session: "chat-1"))
+        let request = String(decoding: try JSONEncoder().encode(call), as: UTF8.self) + "\n"
+        #expect(try answer(await TestClient.exchange(socketURL, request)) == AppLinkResponse(refusal: .tooMany))
+        #expect(visitors.sessions == ["chat-1"] && visitors.terminals.isEmpty)
+        #expect(await waitFor { visitors.place == nil })
+    }
+
     @Test func streamsDoNotUseUpTheConnections() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
