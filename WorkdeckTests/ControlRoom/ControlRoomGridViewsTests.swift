@@ -295,17 +295,17 @@ struct ControlRoomGridViewsTests {
     }
 
     /// In a pane a small window squeezes nothing is drawn over anything: with no room left for the project the account goes,
-    /// then the project; the state stays whole.
+    /// then the project, and only then is the state cut.
     @Test func aSqueezedHeaderDrawsNothingOverTheState() throws {
-        func pixels(_ project: String, account: String = "work", state: String = "needs you", width: CGFloat) throws -> ControlRoomPixels {
+        func pixels(_ project: String, account: String = "work", state: String = "needs you", isPinned: Bool = false, width: CGFloat) throws -> ControlRoomPixels {
             let look = ControlRoomPaneLook(
                 slot: 0, project: project, title: "Checkout copy", account: account, state: state, stateTint: .orange, border: .plain, isEnded: false
             )
-            let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
+            let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: isPinned, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
             return try #require(ControlRoomPixels(header, width: width, dark: true))
         }
-        func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels) -> Bool {
-            stride(from: CGFloat(0), to: a.size.width, by: 0.5).contains { x in
+        func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels, before end: CGFloat = .infinity) -> Bool {
+            stride(from: CGFloat(0), to: min(end, a.size.width), by: 0.5).contains { x in
                 stride(from: CGFloat(2), to: a.size.height - 2, by: 0.5).contains { y in
                     abs(a.color(at: CGPoint(x: x, y: y)).red - b.color(at: CGPoint(x: x, y: y)).red) > 0.02
                 }
@@ -321,6 +321,13 @@ struct ControlRoomGridViewsTests {
         }
         for width in stride(from: CGFloat(154), through: 146, by: -4) {
             #expect(try !differ(pixels(project, width: width), pixels(other, width: width)), "the project at \(width)")
+        }
+        // Four columns in a small window: the number stays clear.
+        for isPinned in [false, true] {
+            for width in stride(from: CGFloat(170), through: 102, by: -4) {
+                let (with, without) = try (pixels(project, isPinned: isPinned, width: width), pixels(project, account: "", state: "", isPinned: isPinned, width: width))
+                #expect(!differ(with, without, before: 26), "the state over the number at \(width)")
+            }
         }
     }
 
