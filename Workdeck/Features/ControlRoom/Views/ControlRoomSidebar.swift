@@ -50,8 +50,8 @@ nonisolated enum ControlRoomListMetrics {
 /// days; rows move to their new places with animation and the rings move with their chats' status (spec §12.8). As a
 /// rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
 /// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
-/// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux drags onto a pane (terminals
-/// spec §7).
+/// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux, or one that
+/// ended and can go on, drags onto a pane (terminals spec §7).
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
     @Binding var state: ControlRoomWindowState
@@ -133,15 +133,17 @@ struct ControlRoomSidebar: View {
         return grid.slot(of: session)
     }
 
-    /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux as its tmux session's name only,
-    /// never its title or project; any other chat carries nothing.
-    static func dragPayload(for chat: ControlRoomChat) -> String? {
-        chat.status != nil ? chat.tmuxSession : nil
+    /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux its tmux session's name, one that
+    /// ended and `continues` (`ControlRoomGridController.canContinueEnded`) its ID, never a title or project; any other chat
+    /// nothing.
+    static func dragPayload(for chat: ControlRoomChat, continues: Bool = false) -> String? {
+        if chat.status != nil { return chat.tmuxSession.map { ControlRoomDragPayload.session($0).text } }
+        return continues ? ControlRoomDragPayload.ended(chat.id).text : nil
     }
 
-    /// The drag's item for a row: the session's name as plain text, or an empty item that no pane takes.
-    static func dragItem(for chat: ControlRoomChat) -> NSItemProvider {
-        dragPayload(for: chat).map { NSItemProvider(object: $0 as NSString) } ?? NSItemProvider()
+    /// The drag's item for a row: its payload as plain text, or an empty item that no pane takes.
+    static func dragItem(for chat: ControlRoomChat, continues: Bool = false) -> NSItemProvider {
+        dragPayload(for: chat, continues: continues).map { NSItemProvider(object: $0 as NSString) } ?? NSItemProvider()
     }
 
     /// The list's pick is the feed's filter: Everyone for none.
@@ -212,7 +214,7 @@ struct ControlRoomSidebar: View {
                 openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded,
                 // On every chat's row, so a row keeps its identity when its chat enters Workdeck's tmux.
                 drag: ControlRoomRowDrag(
-                    item: { Self.dragItem(for: chat) },
+                    item: { Self.dragItem(for: chat, continues: grid?.canContinueEnded(chat) ?? false) },
                     row: ControlRoomChatRow(chat: chat, text: text, isRail: state.isRail, now: controller.now, onOpen: nil, slot: slot)
                 )
             ))

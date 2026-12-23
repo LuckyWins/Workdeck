@@ -44,14 +44,14 @@ final class ControlRoomEndedBarTests {
     /// The window is open, and the chats of `names` run in the tmux sessions given; `slots` are pinned.
     private func open(
         _ names: [String: String] = ["a": "a"], slots: [String?] = ["a"], layout: ControlRoomGridLayout = .twoByOne,
-        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }
+        clock: @escaping () -> ContinuousClock.Instant = { ContinuousClock.now }, activate: @escaping (String) -> Void = { _ in }
     ) async {
         fixture.lists.claude = names.keys.sorted().map(session)
         tmux.names = names
         let defaults = makeTestDefaults()
         let pinned = Set(slots.indices.filter { slots[$0] != nil })
         ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: layout, slots: slots, pinned: pinned))
-        room = fixture.makeController()
+        room = fixture.makeController(activate: activate)
         grid = fixture.makeGrid(for: room, defaults: defaults, clock: clock)
         grid.pastChats = past.past
         grid.continuer = continuer
@@ -578,6 +578,123 @@ final class ControlRoomEndedBarTests {
         #expect(grid.endedBar(for: chat)?.isStarting == true)
         #expect(grid.beginMove(of: "old", in: 0, as: "old") == nil)
         #expect(grid.endedBar(for: chat) == nil)
+        room.isOpen = false
+    }
+
+    // MARK: Dropped on a pane
+
+    /// What a row's drag carries: `nil`, nothing.
+    private func dragged(_ id: String = "old") throws -> String? {
+        let chat = try #require((room.ended + room.live).first { $0.id == id })
+        return ControlRoomSidebar.dragPayload(for: chat, continues: grid.canContinueEnded(chat))
+    }
+
+    /// The chat's ID only, marked so no tmux session's name reads as one: those have no colon.
+    @Test func anEndedRowCarriesItsID() async throws {
+        #expect(ControlRoomDragPayload("ended-chat:old") == .ended("old"))
+        #expect(ControlRoomDragPayload("old") == .session("old"))
+        #expect(ControlRoomDragPayload.ended("old").text == "ended-chat:old" && ControlRoomDragPayload.session("old").text == "old")
+        writeEnded("cx", to: fixture.codexLive)
+        await open()
+        #expect(try dragged() == "ended-chat:old")
+        #expect(try dragged("a") == "a", "a live chat carries its session's name as before")
+        #expect(try dragged("cx") == nil)
+        let start = TestGate()
+        continuer.gate = { await start.wait() }
+        await past.past.refresh()?.value
+        grid.continueEnded(try ended())
+        #expect(try dragged() == nil, "it goes on already")
+        start.open()
+        #expect(await yields { !grid.isContinuing("old") })
+        past.starting = ["old"]
+        #expect(try dragged() == nil, "it starts or moves")
+        room.isOpen = false
+    }
+
+    /// As picked in that pane's picker: there, pinned, the keyboard where it was, and the chat it showed goes to a free pane.
+    @Test func aDroppedChatGoesOnInThatPane() async throws {
+        await open(["a": "a", "b": "b"], slots: ["a", "b"], layout: .twoByTwo)
+        let look = TestGate()
+        let starts = continueForReal(report: look)
+        defer { endStarts() }
+        grid.keyboardSlot = 0
+        let text = try #require(try dragged())
+        #expect(grid.accepts([text], in: 1) && grid.accepts([text], in: 3))
+        #expect(grid.drop([text], in: 1))
+        #expect(await yields { !tmux.started.isEmpty && !grid.isContinuing("old") })
+        #expect(grid.grid.slot(of: "old") == 1 && grid.isPinned(1))
+        #expect(grid.grid.onScreen.contains("b") && tmux.openedInTerminal.isEmpty)
+        #expect(grid.keyboardSlot == 0 && grid.focusRequest == nil && grid.continueFailure == nil)
+        look.open()
+        tmux.starting = []
+        #expect(await yields { !starts.isStarting("old") })
+    }
+
+    @Test func aPaneTakesOnlyAnEndedChatOfTheList() async throws {
+        await open(["a": "a", "b": "b"], slots: ["a", "b"], layout: .twoByTwo)
+        for items in [["ended-chat:gone"], ["ended-chat:"], ["old"], ["website"], ["ended-chat:old", "ended-chat:old"]] {
+            #expect(!grid.accepts(items, in: 2) && !grid.drop(items, in: 2), "\(items)")
+        }
+        let text = "ended-chat:old"
+        #expect(grid.accepts([text], in: 2))
+        #expect(!grid.accepts([text], in: 4), "the layout hides it")
+        grid.reserve(.slot(2), for: "n")
+        #expect(!grid.accepts([text], in: 2), "kept for a chat that is coming")
+        #expect(grid.beginMove(of: "a", in: 0, as: "a") == nil)
+        #expect(!grid.accepts([text], in: 0) && !grid.drop([text], in: 0), "its chat moves")
+        #expect(continuer.asked.isEmpty)
+        room.isOpen = false
+    }
+
+    enum Given: CaseIterable { case nothing, liveChat, empty }
+
+    /// Its account takes a moment to read: the pane is kept meanwhile, and what is dropped again is not started twice. A pane
+    /// given something else by then is not taken from it: the chat goes to a free one.
+    @Test(arguments: Given.allCases) func aDropWaitsForTheAccountInItsPane(given: Given) async throws {
+        await open(["a": "a"], slots: ["a"], layout: .twoByTwo)
+        let read = TestGate()
+        past.gate = read
+        let text = try #require(try dragged())
+        #expect(grid.drop([text], in: 1))
+        #expect(!grid.drop([text], in: 1) && !grid.drop([text], in: 2))
+        let shown = try bar()
+        #expect(grid.isContinuing(in: 1) && shown == Content(note: "Goes on in pane 2", isStarting: true, isEnabled: true))
+        switch given {
+        case .nothing: break
+        case .liveChat: #expect(grid.drop(["a"], in: 1))
+        case .empty:
+            grid.openPicker(for: 1)
+            grid.choose(.leaveEmpty)
+        }
+        #expect(grid.isContinuing(in: 1) == (given == .nothing))
+        read.open()
+        #expect(await yields { !continuer.asked.isEmpty })
+        #expect(!(await yields { continuer.asked.count > 1 }))
+        #expect(continuer.asked.first?.chat == ChatToContinue(sessionID: "old", account: "work"))
+        #expect(continuer.asked.first?.target == (given == .nothing ? .picked(1) : .free) && continuer.asked.first?.takesKeyboard == false)
+        room.isOpen = false
+    }
+
+    /// The card says why, and the pane is free again.
+    @Test func aDropThatCannotGoOnSaysWhy() async throws {
+        await open()
+        past.chats = []
+        #expect(grid.drop(["ended-chat:old"], in: 1))
+        #expect(await yields { grid.continueFailure?.error == .chatMissing })
+        #expect(!grid.isContinuing(in: 1) && grid.pane(for: .free) == 1)
+        #expect(continuer.asked.isEmpty)
+        room.isOpen = false
+    }
+
+    /// Continued elsewhere while it was dragged: it is opened, not started.
+    @Test func aDroppedChatThatRunsIsOpened() async throws {
+        let opened = OpenedChats()
+        await open(activate: { opened.ids.append($0) })
+        fixture.lists.claude.append(session("old"))
+        #expect(grid.drop(["ended-chat:old"], in: 1))
+        #expect(opened.ids == ["old"] && continuer.asked.isEmpty)
+        await room.settle()
+        #expect(!grid.isContinuing(in: 1) && grid.continueFailure == nil)
         room.isOpen = false
     }
 
