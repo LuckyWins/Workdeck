@@ -207,6 +207,13 @@ struct AppMacsLinkTests {
         #expect(await stops(after: .seconds(10)))
     }
 
+    /// Longer than the looking needs to stop once its time is over. A handful of turns while all the tests share the main
+    /// actor and each takes most of a second: fifty would take the test over its limit.
+    private static func timeToStop() async {
+        var time = OwnTime(.milliseconds(250))
+        while time.isLeft() { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
     /// Signing in takes longer than the looking: the list stays for the retry.
     @Test func theListStaysWhileAMacIsAdded() async throws {
         let link = link()
@@ -216,7 +223,7 @@ struct AppMacsLinkTests {
         var stayed = false
         adder.signingIn = { [browser, clock] in
             clock.advance(by: .seconds(11))
-            for _ in 0..<50 { await Task.yield() }
+            await Self.timeToStop()
             stayed = browser.onChange != nil
         }
         adder.refusals = [.noAnswer]
@@ -300,7 +307,7 @@ struct AppMacsLinkTests {
         link.look()
         #expect(await clock.holds([.seconds(10)]))
         clock.advance(by: .seconds(11))
-        for _ in 0..<50 { await Task.yield() }
+        await Self.timeToStop()
         #expect(browser.onChange != nil)
     }
 

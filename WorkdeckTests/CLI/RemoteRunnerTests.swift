@@ -319,39 +319,39 @@ struct RemoteRunnerTests {
         app.server.stop()
     }
 
-    @Test func eitherEndEndsIt() async throws {
+    /// One way a test, as the time limit counts for each: in a full run every turn of the main actor can take a second.
+    @Test(arguments: [(sending: true, reading: true), (true, false), (false, true)])
+    func theOtherMacEndsIt(stops: (sending: Bool, reading: Bool)) async throws {
         let app = App()
         try app.server.start()
-        let ways: [(OtherMac) -> Void] = [
-            { $0.stopSending(); $0.stopReading() }, { $0.stopSending() }, { $0.stopReading() },
-        ]
-        for leaves in ways {
-            let there = try link(on: app)
-            let channel = try await app.channel()
-            channel.send(Data("hello".utf8))
-            #expect(await there.line() == "")
-            #expect(await there.line() == "WORKDECK-LINK hello")
-            // What it said last still arrives.
-            there.send("bye\n")
-            leaves(there)
-            #expect(await lines(channel) == [Data("bye".utf8)])
-            #expect(await there.code.value == 0)
-            app.visitors.forgetChannels()
-        }
+        let there = try link(on: app)
+        let channel = try await app.channel()
+        channel.send(Data("hello".utf8))
+        #expect(await there.line() == "")
+        #expect(await there.line() == "WORKDECK-LINK hello")
+        // What it said last still arrives.
+        there.send("bye\n")
+        if stops.sending { there.stopSending() }
+        if stops.reading { there.stopReading() }
+        #expect(await lines(channel) == [Data("bye".utf8)])
+        #expect(await there.code.value == 0)
+        app.server.stop()
+    }
 
-        // Workdeck quits, or ends the link: its last word arrives too.
-        for quits in [false, true] {
-            let there = try link(on: app)
-            let channel = try await app.channel()
-            channel.send(Data("hello\nbye".utf8))
-            #expect(await there.line() == "")
-            #expect(await there.line() == "WORKDECK-LINK hello")
-            if quits { app.server.stop() } else { channel.close() }
-            #expect(await there.line() == "bye")
-            #expect(await there.line() == nil)
-            #expect(await there.code.value == 0)
-            app.visitors.forgetChannels()
-        }
+    /// Workdeck quits, or ends the link: its last word arrives too.
+    @Test(arguments: [false, true]) func theAppEndsIt(quits: Bool) async throws {
+        let app = App()
+        try app.server.start()
+        let there = try link(on: app)
+        let channel = try await app.channel()
+        channel.send(Data("hello\nbye".utf8))
+        #expect(await there.line() == "")
+        #expect(await there.line() == "WORKDECK-LINK hello")
+        if quits { app.server.stop() } else { channel.close() }
+        #expect(await there.line() == "bye")
+        #expect(await there.line() == nil)
+        #expect(await there.code.value == 0)
+        app.server.stop()
     }
 
     /// The other Mac went to sleep: nothing is lost, no processor is spent on waiting, and once the app gives the link up the
