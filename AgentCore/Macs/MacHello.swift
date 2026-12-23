@@ -18,9 +18,13 @@ nonisolated struct MacHello: Codable, Equatable, Sendable {
     var newest: Int
     /// Hosts, each an `SSHAddress`, `maxAddresses` at most.
     var addresses: [String]
+    /// `maxHostKeys` at most, each `maxHostKeyBytes` long at most.
     var hostKeys: [SSHPublicKey]
 
     static let maxAddresses = 8
+    static let maxHostKeys = 8
+    /// An RSA key of 16384 bits, the longest that `ssh` takes, has half of it.
+    static let maxHostKeyBytes = 4096
     /// The link versions this Workdeck speaks.
     static let versions = 1...1
 
@@ -47,7 +51,8 @@ nonisolated extension MacHello {
         oldest = try values.decode(Int.self, forKey: .oldest)
         newest = try values.decode(Int.self, forKey: .newest)
         addresses = Array(try values.decode([String].self, forKey: .addresses).filter { SSHAddress($0) != nil }.prefix(Self.maxAddresses))
-        hostKeys = try values.decode([SSHPublicKey].self, forKey: .hostKeys)
+        hostKeys = Array(try values.decode([SSHPublicKey].self, forKey: .hostKeys)
+            .filter { $0.blob.count <= Self.maxHostKeyBytes }.prefix(Self.maxHostKeys))
     }
 }
 

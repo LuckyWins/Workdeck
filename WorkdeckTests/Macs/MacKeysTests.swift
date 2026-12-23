@@ -112,6 +112,19 @@ struct MacKeysTests {
         #expect(throws: DecodingError.self) { try read(hello(user: "-oProxyCommand=x")) }
     }
 
+    /// They are kept, and written for `ssh`.
+    @Test func aStrangersHostKeysHaveALimit() throws {
+        func rsa(bytes: Int) throws -> SSHPublicKey {
+            let blob = Data([0, 0, 0, 7]) + Data("ssh-rsa".utf8) + withUnsafeBytes(of: UInt32(bytes - 15).bigEndian) { Data($0) }
+                + Data(repeating: 1, count: bytes - 15)
+            return try #require(SSHPublicKey(line: "ssh-rsa \(blob.base64EncodedString())"))
+        }
+        let keys = (0..<9).map { SSHKeyPair(seed: Data(repeating: $0, count: 32))!.publicKey }
+        var given = hello()
+        given.hostKeys = [try rsa(bytes: 4097), try rsa(bytes: 4096)] + keys
+        #expect(try read(given).hostKeys == [try rsa(bytes: 4096)] + keys[..<7])
+    }
+
     @Test func aFingerprintIsWhatSSHSays() throws {
         let key = SSHKeyPair(seed: Data(0..<32))!.publicKey
         let file = makeTemporaryDirectory().appending(path: "key.pub")

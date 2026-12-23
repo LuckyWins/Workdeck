@@ -94,7 +94,7 @@ the app open too, so Remove… there ends it.
 
 **The messages.** One JSON object a line, at most 1 MB. The first line there begins with a fixed marker, and everything
 before it is dropped. Then both say hello: the Mac's ID, its name, model and chip, Workdeck's version, the range of link
-versions it speaks, its addresses and host keys.
+versions it speaks, its addresses and host keys, eight of each at most.
 - **There → here, by itself:** the *state*, whole: live chats as that Mac's own notch has them (status and since when,
   title, project, account, tmux session, the running step with its line counts, subagents, what a "finished" alert goes
   by), the accounts with their limits, whether tmux and the session hooks are there. A changed status goes at once,
