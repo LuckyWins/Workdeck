@@ -158,8 +158,9 @@ name and password; the password goes to `ssh` when it asks, never into an argume
 and is dropped when the card closes. Over that login `workdeck remote pair` is run by its full path in `/Applications`,
 or by `~/.local/bin/workdeck`; it gets this Mac's ID, name and public key on standard input, and the app there adds the
 key's line to `~/.ssh/authorized_keys`. `remote pair` waits for them for ten minutes at most. Pairing starts the app there
-when it does not run. The Mac is added only once a connection with the new key has worked; if that fails the line is taken out again and the card says "Mac mini does not
-take keys for this user." *(my call)*
+when it does not run. The Mac is added only once a connection with the new key has worked; if that fails, or
+Workdeck there quits meanwhile, the line is taken out again, and the card says "Mac mini does not take keys for this
+user." *(my call)*
 
 Workdeck there asks its own `sshd` for the host's keys over the loopback (`ssh-keyscan`). That also tells whether Remote
 Login is on, and has macOS make the keys on a Mac that no one has connected to yet. Only a key that is in

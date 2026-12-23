@@ -246,12 +246,11 @@ struct VisitorsControllerTests {
         #expect(await clock.holds([.seconds(10), .seconds(10), .seconds(30), .seconds(30)]))
     }
 
-    /// The alert is how the user learns that a key was let in, so a restart before the first link does not lose it.
-    @Test func aMacNeverSeenIsToldAfterARestartToo() async throws {
+    /// The alert is how the user learns that a key was let in, so a crash before the first link does not lose it.
+    @Test func aMacNeverSeenIsToldAfterACrashToo() async throws {
         var told: [String] = []
         controller.onNewVisitor = { told.append($0) }
-        await pair(book)
-        controller.stop()
+        try keys.add(book, name: "MacBook Pro", key: key)
         controller.start()
         #expect(told.isEmpty)
         for _ in 0..<2 {
@@ -603,8 +602,8 @@ struct VisitorsControllerTests {
         }
         #expect(await waitFor { !told.ends.isEmpty })
         #expect(await clock.holds([]))
-        // The keys stay: they are for after the restart.
-        #expect(try keys.entries().map(\.id) == [book, studio])
+        // A key that was used stays, for after the restart. One that never was goes, as its minute ends here.
+        #expect(try keys.entries().map(\.id) == [book])
         let (late, toldLate) = session(book)
         late.start()
         #expect(await waitFor { !toldLate.ends.isEmpty })

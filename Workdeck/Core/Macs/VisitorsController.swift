@@ -121,8 +121,11 @@ final class VisitorsController: VisitorsControlling {
     func stop() {
         isRunning = false
         cancelInvitation()
-        unproven.values.forEach { $0.cancel() }
-        unproven = [:]
+        // Their minute would end with Workdeck, and the keys stay good.
+        for (id, end) in unproven {
+            end.cancel()
+            takeOutUnproven(id)
+        }
         links.keys.forEach(endLink)
     }
 
