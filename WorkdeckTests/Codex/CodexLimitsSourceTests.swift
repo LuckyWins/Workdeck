@@ -168,8 +168,8 @@ struct CodexLimitsSourceTests {
         try handle.seekToEnd()
         try handle.write(contentsOf: Data((CodexRateLimitsTests.line(primary: (7, 10080, 1_792_581_359), at: "2026-10-05T11:30:00.000Z") + "\n").utf8))
         try handle.close()
-        let deadline = Date().addingTimeInterval(5)
-        while source.limits?.windows.first?.usedPercent != 7, Date() < deadline {
+        var time = OwnTime(.seconds(5))
+        while source.limits?.windows.first?.usedPercent != 7, time.isLeft() {
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(source.limits?.windows.first?.usedPercent == 7)
