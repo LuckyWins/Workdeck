@@ -27,6 +27,7 @@ extension CLIEnvironment {
             consoleUserIsMe: { true },
             openApp: { _ in false },
             openAppInBackground: { _ in false },
+            appIsRunning: { _ in false },
             // No process's parent is read: a test that needs one answers it.
             parentPID: { _ in nil },
             tmux: nil,

@@ -21,7 +21,8 @@ nonisolated struct RemoteRunner: Sendable {
         command = .read(arguments: arguments, wish: environment.variables["SSH_ORIGINAL_COMMAND"])
         client = AppLinkClient(
             socketURL: AppLink.socketURL(supportDirectory: environment.paths.supportDirectory), verifier: verifier,
-            appBundle: environment.appBundle, consoleUserIsMe: environment.consoleUserIsMe, openApp: environment.openAppInBackground)
+            appBundle: environment.appBundle, consoleUserIsMe: environment.consoleUserIsMe, openApp: environment.openAppInBackground,
+            appIsRunning: environment.appIsRunning)
         self.input = input
         self.output = output
     }

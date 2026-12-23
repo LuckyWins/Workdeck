@@ -118,12 +118,13 @@ struct RemoteRunnerTests {
         }
     }
 
-    private func run(_ arguments: [String], wish: String?, on app: App, atTheScreen: Bool = true, starts: Bool = true) throws -> OtherMac {
+    private func run(_ arguments: [String], wish: String?, on app: App, atTheScreen: Bool = true, starts: Bool = true, runs: Bool = false) throws -> OtherMac {
         var environment = CLIEnvironment.test()
         environment.paths = WorkdeckPaths(supportDirectory: app.folder)
         environment.variables["SSH_ORIGINAL_COMMAND"] = wish
         environment.appBundle = Self.bundle
         environment.consoleUserIsMe = { atTheScreen }
+        environment.appIsRunning = { _ in runs }
         environment.openApp = { _ in
             Issue.record("opened with its window")
             return false
@@ -222,6 +223,21 @@ struct RemoteRunnerTests {
             let again = try run(arguments, wish: wish, on: app)
             #expect(await again.first() == .hello(FakeVisitors.hello))
             #expect(app.opened.value == [Self.bundle])
+            app.server.stop()
+        }
+    }
+
+    /// A second `open` would reach the app that runs, and could bring it forward.
+    @Test func anAppThatRunsIsNotOpenedAgain() async throws {
+        for (arguments, wish) in [(["--mac", Self.id.text], "link start"), (["pair"], nil), (["--invitation", Self.invitation], "pair")] {
+            let app = App()
+            let there = try run(arguments, wish: wish, on: app, starts: false, runs: true)
+            // It is still starting.
+            try await Task.sleep(for: .milliseconds(300))
+            try app.server.start()
+            if wish == "link start" { try await app.channel().send(LinkMessage.hello(FakeVisitors.hello).line) }
+            #expect(await there.first() == .hello(FakeVisitors.hello))
+            #expect(app.opened.value.isEmpty)
             app.server.stop()
         }
     }

@@ -98,11 +98,12 @@ private func client(
     wait: Duration = .milliseconds(300),
     appBundle: URL? = nil,
     consoleUserIsMe: @escaping @Sendable () -> Bool = { true },
-    openApp: @escaping @Sendable (URL) -> Bool = { _ in false }
+    openApp: @escaping @Sendable (URL) -> Bool = { _ in false },
+    appIsRunning: @escaping @Sendable (URL) -> Bool = { _ in false }
 ) -> AppLinkClient {
     AppLinkClient(
         socketURL: socketURL, wait: wait, verifier: FakeVerifier(trusted: trusted),
-        appBundle: appBundle, consoleUserIsMe: consoleUserIsMe, openApp: openApp)
+        appBundle: appBundle, consoleUserIsMe: consoleUserIsMe, openApp: openApp, appIsRunning: appIsRunning)
 }
 
 private func send(_ client: AppLinkClient, _ request: AppLinkRequest, timeout: Duration) async -> Result<AppLinkResponse, AppLinkError> {
@@ -354,6 +355,31 @@ struct AppLinkClientTests {
             openApp: { opened.add($0); return true }))
         #expect(failure(result) == nil)
         #expect(opened.urls.isEmpty)
+    }
+
+    /// One that is starting, or whose socket went for a moment: opening it again would bring it forward.
+    @Test func ensureAppOnlyWaitsForAnAppThatRuns() async {
+        let server = TestServer()
+        defer { server.stop() }
+        let bundle = URL(fileURLWithPath: "/Applications/Workdeck.app")
+        let opened = OpenedBundles()
+        let asked = OpenedBundles()
+        let late = client(server.socketURL, wait: .milliseconds(500), appBundle: bundle, consoleUserIsMe: { false },
+                          openApp: { opened.add($0); return true }, appIsRunning: { asked.add($0); return true })
+        #expect(failure(await blocking { late.ensureApp(starting: { Issue.record("said to start") }) }) == .appDidNotStart)
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: 0.3)
+            server.start(json: "{}")
+        }
+        #expect(failure(await ensure(late)) == nil)
+        #expect(opened.urls.isEmpty)
+        #expect(asked.urls == [bundle, bundle])
+    }
+
+    /// The tests run in Workdeck itself.
+    @Test func aRunningAppIsFoundByItsProgram() {
+        #expect(CLIEnvironment.isRunning(Bundle.main.bundleURL))
+        #expect(!CLIEnvironment.isRunning(makeTemporaryDirectory().appending(path: "Workdeck.app")))
     }
 
     @Test func ensureAppWithNobodyAtTheScreenOpensNothing() async {

@@ -13,8 +13,8 @@ nonisolated protocol ClaudeProcessLooking: Sendable {
 /// kept, told or logged.
 nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
     /// Tests give those they started, and a file or folder that cannot be read.
-    var processes: @Sendable () -> [Int32] = { Self.processesOfThisUser() }
-    var file: @Sendable (Int32) -> String? = { Self.file(of: $0) }
+    var processes: @Sendable () -> [Int32] = { UserProcesses.all() }
+    var file: @Sendable (Int32) -> String? = { UserProcesses.file(of: $0) }
     var folder: @Sendable (Int32) -> String? = { Self.folder(of: $0) }
 
     @concurrent func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool {
@@ -73,22 +73,6 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
     private static func name(_ path: String) -> String { path.split(separator: "/").last.map(String.init) ?? "" }
 
     // MARK: Reading a process
-
-    static func processesOfThisUser() -> [Int32] {
-        // Told without a buffer: the bytes for every process, other users' too, and some to spare.
-        let size = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), nil, 0)
-        guard size > 0 else { return [] }
-        var pids = [Int32](repeating: 0, count: Int(size) / MemoryLayout<Int32>.stride)
-        let filled = proc_listpids(UInt32(PROC_UID_ONLY), getuid(), &pids, size)
-        return pids.prefix(max(0, Int(filled)) / MemoryLayout<Int32>.stride).filter { $0 > 0 }
-    }
-
-    /// The program's file, links followed. `nil` also when an update has removed it since: `start(of:)` still names it.
-    private static func file(of pid: Int32) -> String? {
-        var buffer = [UInt8](repeating: 0, count: 4 * Int(MAXPATHLEN))
-        let length = proc_pidpath(pid, &buffer, UInt32(buffer.count))
-        return length > 0 ? String(decoding: buffer.prefix(Int(length)), as: UTF8.self) : nil
-    }
 
     /// The file the process was started from and its arguments. Its environment comes after them and is not looked at.
     private static func start(of pid: Int32) -> (file: String, arguments: [String])? {
