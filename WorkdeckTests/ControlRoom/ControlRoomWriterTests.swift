@@ -268,7 +268,7 @@ struct ControlRoomWriterTests {
     /// were queued, so the second task's start (queued when it is made) runs before the first send resumes (queued by
     /// `release()`), and its calls would land between the first send's capture and its paste. With the chain the
     /// order below holds whatever the scheduling.
-    @Test(.timeLimit(.minutes(1))) func writesGoOutOneAtATime() async {
+    @Test(.hangGuard) func writesGoOutOneAtATime() async {
         place("a", pid: 65, screens: [Screens.empty, Screens.pasted])
         place("b", pid: 66, screens: [Screens.empty, Screens.pasted])
         let held = HeldSleep()
@@ -400,7 +400,7 @@ struct ControlRoomWriterTests {
         #expect(terminal.calls(for: "%77").isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aCheckMakesABoundedNumberOfCaptures() async {
+    @Test(.hangGuard) func aCheckMakesABoundedNumberOfCaptures() async {
         var marks = AnswerMarks()
         marks.toggle(question: 0, option: 1, allowsSeveral: false)
         marks.toggle(question: 1, option: 1, allowsSeveral: true)
@@ -777,7 +777,7 @@ struct ControlRoomWriterTests {
         #expect(terminal.calls == [.pane(182), .panes([183]), .mode("%182"), .capture("%182"), .capture("%182")])
     }
 
-    @Test(.timeLimit(.minutes(1))) func readingForALimitHoldsNoWriteUp() async {
+    @Test(.hangGuard) func readingForALimitHoldsNoWriteUp() async {
         place("limited", pid: 180, screens: [Screens.limitReached])
         place("open", pid: 181, screens: [Screens.empty, Screens.pasted])
         let writer = writer

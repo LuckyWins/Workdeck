@@ -180,7 +180,7 @@ struct NotchPresenterTests {
         #expect(NotchPresenter.target(display: display, isHovering: hovering, isShowingAlert: alert, hasScreen: screen, hidesResting: hidesResting) == expected)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func everyAlertExpandsWithItsTextThenFlashesTheCompactNotch() async {
         // Every alert expands with its text again, and its ring or dot flash still plays once the alert closes.
         var targetsWhileFlashing: [NotchTarget] = []
@@ -203,7 +203,7 @@ struct NotchPresenterTests {
         #expect(presenter.appliedTarget == .compact)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func needsYouExpandsWithItsTextThenRests() async {
         let (presenter, _) = makePresenter()
         presenter.show(state(.notch(.normal)))
@@ -215,7 +215,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.alerts.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func needsYouExpandsOverAFullScreenApp() async {
         fullScreen.isOn = true
         let (presenter, _) = makePresenter(virtual: true)
@@ -227,7 +227,7 @@ struct NotchPresenterTests {
         #expect(presenter.appliedTarget == .hidden)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func flashesInARowMerge() async throws {
         let (presenter, _) = makePresenter(flashDuration: .seconds(30))
         presenter.show(state(.notch(.normal)))
@@ -242,7 +242,7 @@ struct NotchPresenterTests {
         #expect(flash.startedAt >= queuedAt)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theNeedsYouBlinkPlaysOnTheCompactNotch() async {
         var targetsWhileFlashing: [NotchTarget] = []
         // A flash long enough that a poll slowed by a loaded Mac still sees it.
@@ -260,7 +260,7 @@ struct NotchPresenterTests {
         #expect(targetsWhileFlashing.allSatisfy { $0 == .compact })
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func needsYouAlertsTogetherShowAsOneBatch() async {
         let (presenter, _) = makePresenter()
         presenter.show(state(.notch(.normal)))
@@ -271,7 +271,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.alerts.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aNeedsYouArrivingDuringAnotherJoinsIt() async throws {
         let (presenter, _) = makePresenter(alertDuration: .seconds(1))
         presenter.show(state(.notch(.normal)))
@@ -294,7 +294,7 @@ struct NotchPresenterTests {
         #expect(created() == 0)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func alertsTogetherMakeOneFlash() async throws {
         let (presenter, _) = makePresenter(flashDuration: .seconds(30))
         presenter.show(state(.notch(.normal)))
@@ -363,7 +363,7 @@ struct NotchPresenterTests {
         #expect(presenter.appliedTarget == .hidden)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func fullScreenIsReadOnlyForARestingNotch() async {
         let (presenter, _) = makePresenter(virtual: true)
         presenter.show(state(.hidden))
@@ -507,7 +507,7 @@ struct NotchPresenterTests {
         #expect(haptics.performed.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func alertsThatAskForAttentionTapOncePerBatch() async {
         let hand = HandTime()
         let (presenter, _) = makePresenter(alertDuration: .milliseconds(300), time: hand.time)
@@ -539,7 +539,7 @@ struct NotchPresenterTests {
         #expect(haptics.performed == [.alert, .alert, .alert])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aResetDoesNotTap() async {
         let (presenter, _) = makePresenter()
         presenter.show(state(.notch(.normal)))
@@ -550,7 +550,7 @@ struct NotchPresenterTests {
         #expect(haptics.performed.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func alertsBehindTheRecapTapWhenTheyComeUp() async {
         let hand = HandTime()
         let (presenter, _) = makePresenter(time: hand.time)
@@ -577,7 +577,7 @@ struct NotchPresenterTests {
         #expect(haptics.performed == [.alert])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aNeedsYouJoiningAResetTaps() async {
         let hand = HandTime()
         let (presenter, _) = makePresenter(alertDuration: .milliseconds(300), time: hand.time)
@@ -594,7 +594,7 @@ struct NotchPresenterTests {
         #expect(haptics.performed == [.alert])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theAlertTapComesWithTheExpansion() async {
         // A long alert: a loaded machine can expand the notch later than a short one would stay up, and the tap is
         // felt only while the alert is on screen.
@@ -609,7 +609,7 @@ struct NotchPresenterTests {
         #expect(expansionsAtTap == [1])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func turningHapticsOffWhileAnAlertWaitsStopsItsTap() async {
         let enabled = Box(true)
         let (presenter, _) = makePresenter(hapticsEnabled: { enabled.value })
@@ -625,7 +625,7 @@ struct NotchPresenterTests {
         #expect(haptics.performed.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func hapticsCanBeTurnedOff() async {
         let (presenter, _) = makePresenter(hapticsEnabled: { false })
         presenter.show(state(.notch(.normal)))
@@ -908,7 +908,7 @@ struct NotchPresenterTests {
         #expect(surface.calls.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func hoverFlipsDuringAnExpandNeverOverlapCalls() async {
         let (presenter, _) = makePresenter()
         presenter.show(state(.notch(.normal)))
@@ -999,7 +999,7 @@ struct NotchPresenterTests {
         }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func expandForHoldsTheNotchWithoutACountdown() async throws {
         let (presenter, _) = makePresenter()
         presenter.show(state(.notch(.normal)))
@@ -1013,7 +1013,7 @@ struct NotchPresenterTests {
         #expect(!surface.overlapped)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func clearAlertsDropsAlertsHoldsAndFlashes() async throws {
         let (presenter, _) = makePresenter(flashDuration: .milliseconds(100), alertDuration: .seconds(5))
         presenter.show(state(.notch(.normal)))
@@ -1033,7 +1033,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.countdown != nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func takeAlertsCollapsesAndHandsBackWhatWasShowing() async throws {
         let (presenter, _) = makePresenter(alertDuration: .seconds(5))
         presenter.show(state(.notch(.normal)))
@@ -1048,7 +1048,7 @@ struct NotchPresenterTests {
         #expect(presenter.takeAlerts().isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aRecapForAShorterTimeCountsThatDown() async throws {
         let hand = HandTime()
         let (presenter, _) = makePresenter(time: hand.time)
@@ -1064,7 +1064,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.recap != nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aRecapForNoTimeShowsOnlyItsMark() async throws {
         let (presenter, _) = makePresenter()
         presenter.show(state(.notch(.normal)))
@@ -1080,7 +1080,7 @@ struct NotchPresenterTests {
         presenter.showRecap(nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func showRecapNilEndsAHoveredRecap() async throws {
         let (presenter, _) = makePresenter(hoverEnterDelay: .zero)
         presenter.show(state(.notch(.normal)))
@@ -1095,7 +1095,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.recap == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theCountdownEndsWithTheAlert() async throws {
         let (presenter, _) = makePresenter(alertDuration: .milliseconds(300))
         presenter.show(state(.notch(.normal)))
@@ -1108,7 +1108,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.countdown == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aJoiningAlertRestartsTheCountdown() async throws {
         let hand = HandTime()
         let (presenter, _) = makePresenter(alertDuration: .milliseconds(400), time: hand.time)
@@ -1132,7 +1132,7 @@ struct NotchPresenterTests {
         await waitFor { presenter.model.alerts.isEmpty }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theRecapCountsDownItsMinute() async throws {
         let (presenter, _) = makePresenter(recapDuration: .milliseconds(300))
         presenter.show(state(.notch(.normal)))
@@ -1145,7 +1145,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.countdown == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aHoveredRecapRestartsItsCountdown() async throws {
         let hand = HandTime()
         let (presenter, _) = makePresenter(recapDuration: .milliseconds(200), time: hand.time)
@@ -1167,7 +1167,7 @@ struct NotchPresenterTests {
         await waitFor { presenter.model.countdown == nil }
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func needsYouEndsTheRecapsCountdown() async {
         let (presenter, _) = makePresenter(alertDuration: .milliseconds(200), recapDuration: .seconds(30))
         presenter.show(state(.notch(.normal)))
@@ -1183,7 +1183,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.countdown == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theModelFollowsTheDelayedHover() async {
         let (presenter, _) = makePresenter(hoverEnterDelay: .milliseconds(100), hoverExitDelay: .milliseconds(100))
         presenter.show(state(.notch(.normal)))
@@ -1200,7 +1200,7 @@ struct NotchPresenterTests {
         WeeklyRecapSummary(weekStart: fixedNow, seconds: 3600, sessions: 2)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theRecapExpandsThenLeavesItsMark() async {
         let (presenter, _) = makePresenter(recapDuration: .milliseconds(200))
         presenter.show(state(.notch(.normal)))
@@ -1215,7 +1215,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.recap == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func needsYouCutsTheRecapShort() async {
         let (presenter, _) = makePresenter(recapDuration: .seconds(30))
         presenter.show(state(.notch(.normal)))
@@ -1230,7 +1230,7 @@ struct NotchPresenterTests {
         #expect(presenter.model.recap == recap())
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func otherAlertsWaitForTheRecap() async {
         let (presenter, _) = makePresenter(recapDuration: .milliseconds(300))
         presenter.show(state(.notch(.normal)))
@@ -1255,7 +1255,7 @@ struct NotchPresenterTests {
         #expect(!shownDuringRecap)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func anAlertThatWaitedForTheRecapStillFlashesAfterIt() async {
         var targetsWhileFlashing: [NotchTarget] = []
         let (presenter, _) = makePresenter(recapDuration: .milliseconds(300))
@@ -1277,7 +1277,7 @@ struct NotchPresenterTests {
         #expect(targetsWhileFlashing.allSatisfy { $0 == .compact })
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func turningTheIndicatorOffEndsAnExpandedRecap() async {
         let (presenter, _) = makePresenter(recapDuration: .seconds(30))
         presenter.show(state(.notch(.normal)))

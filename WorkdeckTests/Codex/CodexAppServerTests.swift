@@ -67,7 +67,7 @@ struct CodexAppServerTests {
         #expect(await client("ignored", installed: false).fetch(now: fixedNow) == .notInstalled)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theRunnerReturnsWhenTheAnswerArrives() async {
         let data = await SystemCodexProcessRunner().exchange(
             executable: URL(filePath: "/bin/cat"), arguments: [], input: Data("{\"id\":2,\"result\":{}}\n".utf8),
@@ -76,7 +76,7 @@ struct CodexAppServerTests {
         #expect(data.map { String(decoding: $0, as: UTF8.self) }?.contains("\"id\":2") == true)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aHangingProcessTimesOut() async {
         let start = Date()
         let data = await SystemCodexProcessRunner().exchange(
@@ -87,7 +87,7 @@ struct CodexAppServerTests {
         #expect(Date().timeIntervalSince(start) < 20)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aFloodIsCut() async {
         let data = await SystemCodexProcessRunner().exchange(
             executable: URL(filePath: "/bin/cat"), arguments: [], input: Data(repeating: 0x61, count: 64 * 1024),

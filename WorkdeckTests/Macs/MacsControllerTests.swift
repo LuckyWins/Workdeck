@@ -4,7 +4,7 @@ import Testing
 
 /// The Macs seen from here: what is kept of them, their names, adding and removing (other Macs spec §4, §5).
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 final class MacsControllerTests {
     private struct Facts: MacFacts {
         var computerName = "MacBook Pro"
@@ -545,6 +545,35 @@ final class MacsControllerTests {
         #expect(kept.addedAddress?.text == (isNamed ? outside : "10.0.0.7"))
         #expect(kept.addresses.map(\.text) == (isNamed ? ["10.0.0.7", outside] : ["10.0.0.7", "mac-mini.local"]))
         #expect(kept.configHost == "mini")
+        macs.stop()
+    }
+
+    /// `ssh -G` prints a name in lowercase, a Mac says its own as it was given.
+    @Test(arguments: [true, false]) func aNameIsTheSameInCapitals(isAdded: Bool) async throws {
+        let macs = try await away()
+        ssh.answers = ["mac-mini.local": .mac(.made(addresses: ["Mac-mini.local"]))]
+        let login = AddedMac.made(addresses: ["mac-mini.local"], addedAddress: "mac-mini.local")
+        let isDone = if isAdded { try await macs.addOnceLinked(login) } else { macs.tryNow(at: login) }
+        #expect(isDone)
+        #expect(await waitFor { isConnected(macs) })
+        let kept = try #require(store().macs.first)
+        #expect(kept.addresses.map { $0.text.lowercased() } == ["mac-mini.local", outside])
+        #expect(kept.addedAddress?.text == outside)
+        macs.stop()
+    }
+
+    /// Signed in while a round of its own was on the way, which then found the Mac at an address from before.
+    @Test func aNewWayWaitsForItsTurn() async throws {
+        let macs = try await away()
+        ssh.answers = ["10.0.0.2": .mac(.made(addresses: ["10.0.0.2"]))]
+        #expect(macs.tryNow(at: .made(addresses: ["10.0.0.7"], addedAddress: "10.0.0.7")))
+        #expect(await waitFor { isConnected(macs) })
+        #expect(store().macs.first?.addresses.map(\.text) == ["10.0.0.2", outside])
+        ssh.answers = ["10.0.0.7": .mac(.made(addresses: ["10.0.0.2"]))]
+        ssh.end(255)
+        #expect(await waitFor { if case .offline = macs.macs.first?.status { true } else { false } })
+        macs.tryNow(.mini)
+        #expect(await waitFor { store().macs.first?.addresses.first?.text == "10.0.0.7" })
         macs.stop()
     }
 

@@ -674,6 +674,30 @@ struct ControlRoomViewsTests {
         #expect(scrolls(view(at: 470, height: 1300)))
     }
 
+    /// Their scroll stopped a few points above the end, and SwiftUI never said that it is over.
+    @Test func aScrollThatRestsWithinTheSlackIsOver() {
+        var follow = ControlRoomScrollFollow()
+        let start = ContinuousClock.now
+        func scrolls(_ new: ControlRoomScrollEdges, after seconds: Double) -> Bool {
+            follow.take(new, now: start + .seconds(seconds))
+        }
+        _ = follow.take(view(at: 300, height: 1000, bottom: true), now: start)
+        follow.userScrolling(true)
+        #expect(!scrolls(view(at: 290, height: 1000, bottom: true, end: false), after: 1))
+        // It may still be under way: what arrives waits, however often.
+        #expect(!scrolls(view(at: 290, height: 1100), after: 2))
+        #expect(!scrolls(view(at: 290, height: 1200), after: 3))
+        // Still where it was for long: the next words are followed.
+        #expect(scrolls(view(at: 290, height: 1300), after: 5))
+        #expect(!scrolls(view(at: 600, height: 1300, bottom: true), after: 5.1))
+        #expect(scrolls(view(at: 600, height: 1400), after: 5.2))
+
+        // One that rests above the bottom goes on holding it.
+        _ = follow.take(view(at: 700, height: 1400, bottom: true), now: start + .seconds(6))
+        #expect(!scrolls(view(at: 699.5, height: 1500), after: 7))
+        #expect(!scrolls(view(at: 699.5, height: 1600), after: 60))
+    }
+
     @Test func smallGrowthWithinTheSlackIsFollowedToTheEnd() {
         var follow = ControlRoomScrollFollow()
         func scrolls(_ new: ControlRoomScrollEdges) -> Bool {

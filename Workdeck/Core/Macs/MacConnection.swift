@@ -210,8 +210,9 @@ final class MacConnection {
         return found
     }
 
+    /// In lowercase, as `ssh` prints those of the user's configuration.
     private func route(to address: SSHAddress) -> SSHRoute {
-        SSHRoute(host: address.host, port: address.port, user: mac.user, way: .direct)
+        SSHRoute(host: address.host.lowercased(), port: address.port, user: mac.user, way: .direct)
     }
 
     private func route(to host: String) async -> SSHRoute? {
@@ -314,10 +315,11 @@ final class MacConnection {
         case .configHost(let host): mac.configHost = host
         case nil: break
         }
-        self.newWay = nil
+        // One that this link did not come over is still to be tried.
+        if self.newWay == newWay { self.newWay = nil }
         // The last one that worked stays first, also one that the Mac there does not know of. By a host of the user's configuration
         // none has: the old one is only better than nothing.
-        let worked = mac.addresses.first { route.way == .direct && $0.host == route.host && $0.port == route.port }
+        let worked = mac.addresses.first { route.way == .direct && $0.host.lowercased() == route.host && $0.port == route.port }
         let first = worked ?? (told.isEmpty ? mac.addresses.first : nil)
         mac.addresses = (first.map { [$0] } ?? []) + told.filter { $0 != first }
         // One, so the list does not grow with the places this Mac has been.

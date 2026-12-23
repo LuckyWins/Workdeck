@@ -775,7 +775,7 @@ struct ClaudeCodeControllerTests {
         #expect(controller.state.display == .hidden)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func theLingerEndsWithARefresh() async throws {
         connector.status = .connected
         hooksConnector.status = .connected

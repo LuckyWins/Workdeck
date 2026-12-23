@@ -93,8 +93,8 @@ struct MacFinderTests {
     }
 
     private func waitUntil(_ condition: () -> Bool) async {
-        let deadline = ContinuousClock.now + .seconds(10)
-        while !condition(), ContinuousClock.now < deadline { try? await Task.sleep(for: .milliseconds(5)) }
+        var time = OwnTime(.seconds(10))
+        while !condition(), time.isLeft() { try? await Task.sleep(for: .milliseconds(5)) }
         #expect(condition())
     }
 

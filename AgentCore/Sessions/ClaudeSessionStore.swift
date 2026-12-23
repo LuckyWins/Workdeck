@@ -98,6 +98,13 @@ final class ClaudeSessionStore {
         now = clock()
     }
 
+    /// A source that is only released never closes its descriptor, and the run loop keeps the timer.
+    isolated deinit {
+        source?.cancel()
+        fileSources.values.forEach { $0.cancel() }
+        timer?.invalidate()
+    }
+
     /// The sibling folder `<name>-ended` that keeps the event files of ended sessions.
     static func archiveDirectory(for directory: URL) -> URL {
         directory.deletingLastPathComponent().appending(path: directory.lastPathComponent + "-ended", directoryHint: .isDirectory)
@@ -108,7 +115,8 @@ final class ClaudeSessionStore {
         guard ownsFiles, let archiveDirectory, archiveDirectory != directory else { return }
         let manager = FileManager.default
         let files = (try? manager.contentsOfDirectory(at: archiveDirectory, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        for file in files where file.pathExtension == "jsonl" {
+        // Whatever its name: a crash may have left one that was being written.
+        for file in files {
             guard let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
                   now.timeIntervalSince(modified) > Self.archiveLifetime else { continue }
             try? manager.removeItem(at: file)
@@ -306,7 +314,7 @@ final class ClaudeSessionStore {
                 try? manager.createDirectory(at: archiveDirectory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
                 // `claude --resume` keeps the session ID: a chat that ended before has its earlier days there already.
                 let archived = manager.fileExists(atPath: target.path)
-                    ? Self.appendLines(of: url, to: target)
+                    ? appendLines(of: url, to: target)
                     : (try? manager.moveItem(at: url, to: target)) != nil
                 if !archived {
                     try? manager.removeItem(at: url)
@@ -320,31 +328,31 @@ final class ClaudeSessionStore {
 
     /// Appends the live file's lines to the session's archived file (each line is a whole JSON line, so the archive
     /// is made to end with a newline first) and deletes the live file; the archive takes the live file's modification
-    /// time, its last event's. Reads and deletes under the lock appends take, so no line is cut. `false` when the
-    /// archive could not be written: the live file is then left to the caller.
-    private static func appendLines(of url: URL, to archive: URL) -> Bool {
+    /// time, its last event's. The lines older than `archiveLifetime` leave it, or the file of a chat resumed every few
+    /// days would only grow. Reads and deletes under the lock appends take, so no line is cut, and replaces the archive
+    /// whole, so a crash leaves the old one or the new one. `false` when the archive could not be written: the live file
+    /// is then left to the caller.
+    private func appendLines(of url: URL, to archive: URL) -> Bool {
         let descriptor = open(url.path, O_RDONLY | O_CLOEXEC)
         guard descriptor >= 0 else { return false }
         defer { close(descriptor) }
         _ = flock(descriptor, LOCK_EX)
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
-        guard let lines = try? FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data(),
-              let handle = try? FileHandle(forUpdating: archive) else { return false }
-        do {
-            defer { try? handle.close() }
-            let size = try handle.seekToEnd()
-            if size > 0 {
-                try handle.seek(toOffset: size - 1)
-                let last = try handle.read(upToCount: 1)
-                try handle.seekToEnd()
-                if last != Data("\n".utf8) {
-                    try handle.write(contentsOf: Data("\n".utf8))
-                }
-            }
-            try handle.write(contentsOf: lines)
-        } catch {
-            return false
+        let newline = UInt8(ascii: "\n")
+        guard let live = try? FileHandle(fileDescriptor: descriptor, closeOnDealloc: false).readToEnd() ?? Data(),
+              var lines = try? Data(contentsOf: archive) else { return false }
+        if let last = lines.last, last != newline {
+            lines.append(newline)
         }
+        lines += live
+        // The oldest come first, so only what leaves is decoded, and the line that stays.
+        let decoder = HookEventFile.decoder()
+        let cutoff = now.addingTimeInterval(-Self.archiveLifetime)
+        while let end = lines.firstIndex(of: newline) {
+            if let event = try? decoder.decode(HookEvent.self, from: lines[..<end]), event.time >= cutoff { break }
+            lines = lines[(end + 1)...]
+        }
+        guard (try? PrivateFile.write(lines, to: archive)) != nil else { return false }
         if let modified {
             try? FileManager.default.setAttributes([.modificationDate: modified], ofItemAtPath: archive.path)
         }

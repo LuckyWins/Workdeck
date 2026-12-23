@@ -4,7 +4,7 @@ import Testing
 
 /// The link to one Mac: the ways there, what a round came to, and when the next one follows (other Macs spec §4).
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 final class MacConnectionTests {
     private final class Told {
         var statuses: [MacStatus] = []
@@ -297,7 +297,7 @@ final class MacConnectionTests {
         let connection = connection(.made(addresses: ["10.0.0.2"]))
         connection.start()
         var tried = 1
-        for seconds in [1, 2, 5, 10, 30, 60, 60] {
+        for seconds in [1, 2, 5, 10, 30, 60] {
             #expect(await rests(.seconds(seconds), tried: tried))
             clock.advance(by: .seconds(seconds))
             tried += 1

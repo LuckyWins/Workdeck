@@ -261,7 +261,8 @@ nonisolated struct ControlRoomScrollEdges: Equatable, Sendable {
 /// keyboard) still show as the view moving up over content of the same height, which nothing of Workdeck's does:
 /// its own scrolls go down. No state waits for a scroll to land, so a scroll that never lands leaves nothing behind;
 /// and growth under a view resting on the content's very end follows whatever the scroll phase last said, so an end
-/// SwiftUI never reports cannot hold the following either. What stands under the feed growing over that end (the message
+/// SwiftUI never reports cannot hold the following either; within the slack above that end it can for `restLimit`, as
+/// the user may still hold the view there. What stands under the feed growing over that end (the message
 /// field, an ended chat's bar) is followed as well.
 ///
 /// The view keeps it where SwiftUI does not observe it (`ControlRoomFeedScroll`): it changes on every scroll frame.
@@ -278,6 +279,10 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     /// The user's scroll under way has moved the view: within the bottom's slack it may be holding the view a few
     /// points above the end, so growth there waits too. Cleared when a scroll of theirs begins and when it ends.
     private(set) var userScrollMoved = false
+    /// When it last did, if that left the view within the bottom's slack.
+    private var restsAtBottomSince: ContinuousClock.Instant?
+    /// A scroll that rests there this long counts as over, though SwiftUI has not said so: it does not always.
+    static let restLimit: Duration = .seconds(3)
     /// A row's height moves (`hold()`): the view does not scroll until `release()`.
     private(set) var isHeld = false
 
@@ -293,7 +298,7 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
     }
 
     /// Takes the scroll view's new geometry; `true` when the view is to scroll to its bottom.
-    mutating func take(_ new: ControlRoomScrollEdges) -> Bool {
+    mutating func take(_ new: ControlRoomScrollEdges, now: ContinuousClock.Instant = .now) -> Bool {
         defer { edges = new }
         guard !isHeld else { return false }
         // Nothing in the feed changed, but its end went under what stands over its bottom, which grew.
@@ -306,6 +311,9 @@ nonisolated struct ControlRoomScrollFollow: Equatable, Sendable {
             if isUserScrolling {
                 userScrollMoved = true
             }
+            restsAtBottomSince = new.bottom ? now : nil
+        } else if let since = restsAtBottomSince, now - since >= Self.restLimit {
+            growthWaits = false
         } else if edges.bottom || new.bottom, edges.atEnd || new.atEnd || !userScrollMoved {
             // The content changed under a view resting on the bottom, and no scroll holds it there: it rests on the
             // very end, which no drag holds a view above, or the user's scroll has not moved it. So an end of a scroll

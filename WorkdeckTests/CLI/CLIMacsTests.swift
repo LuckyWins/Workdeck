@@ -5,7 +5,7 @@ import Testing
 
 /// `workdeck macs` (other Macs spec §5), with the app and the terminal in memory.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct CLIMacsTests {
     private nonisolated final class Typist: TerminalAsking {
         var isTerminal = true

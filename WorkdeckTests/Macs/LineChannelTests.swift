@@ -3,7 +3,7 @@ import Testing
 @testable import Workdeck
 
 /// Lines over the descriptors of `ssh`'s pipes or of a socket.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct LineChannelTests {
     /// Two connected sockets.
     private func sockets() throws -> (Int32, Int32) {
@@ -133,8 +133,16 @@ struct LineChannelTests {
         let channel = DescriptorChannel(read: coming.read, write: going.write, waitsForMarker: false)
         #expect(fcntl(going.write, F_GETNOSIGPIPE) == 1)
         close(going.read)
-        channel.send(Data("anyone?".utf8))
+        // More than once: a program another test starts holds a copy of every descriptor for a moment, also of the reading
+        // end, and what is written then goes nowhere without an error.
+        let asking = Task {
+            while !Task.isCancelled {
+                channel.send(Data("anyone?".utf8))
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+        }
         #expect(await all(channel).isEmpty)
+        asking.cancel()
     }
 
     @Test(arguments: [true, false]) func bothPipesAreClosedWithIt(byHand: Bool) async throws {

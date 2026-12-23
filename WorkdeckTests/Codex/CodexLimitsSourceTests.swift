@@ -145,7 +145,7 @@ struct CodexLimitsSourceTests {
         #expect(source.takeAlerts(isEnabled: false, notch: NotchSettings(defaults: defaults), settings: CodexSettings(defaults: defaults)).isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aTimerLetsResetsBeNoticed() async {
         let source = CodexLimitsSource(root: root, watcher: watcher, fetcher: FakeFetcher(.failed), clock: { [now] in now.value }, tickInterval: .milliseconds(20))
         let ticks = Box(0)
@@ -157,7 +157,7 @@ struct CodexLimitsSourceTests {
         source.stop()
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func aFileAppendedWithoutAnEventIsReadOnTheTick() async throws {
         let url = try writeSession(3, at: "2026-10-05T11:00:00.000Z")
         let source = CodexLimitsSource(root: root, watcher: watcher, fetcher: FakeFetcher(.failed), clock: { [now] in now.value }, tickInterval: .milliseconds(20))
@@ -168,8 +168,8 @@ struct CodexLimitsSourceTests {
         try handle.seekToEnd()
         try handle.write(contentsOf: Data((CodexRateLimitsTests.line(primary: (7, 10080, 1_792_581_359), at: "2026-10-05T11:30:00.000Z") + "\n").utf8))
         try handle.close()
-        let deadline = Date().addingTimeInterval(5)
-        while source.limits?.windows.first?.usedPercent != 7, Date() < deadline {
+        var time = OwnTime(.seconds(5))
+        while source.limits?.windows.first?.usedPercent != 7, time.isLeft() {
             try? await Task.sleep(for: .milliseconds(10))
         }
         #expect(source.limits?.windows.first?.usedPercent == 7)

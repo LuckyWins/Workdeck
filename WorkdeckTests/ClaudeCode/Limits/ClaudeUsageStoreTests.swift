@@ -43,7 +43,7 @@ struct ClaudeUsageStoreTests {
         #expect(store.age == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func picksUpAtomicallyReplacedFile() async throws {
         let store = ClaudeUsageStore(fileURL: fileURL) { fixedNow }
         store.startWatching()
@@ -53,6 +53,17 @@ struct ClaudeUsageStoreTests {
             try await Task.sleep(for: .milliseconds(20))
         }
         #expect(store.snapshot == updated)
+    }
+
+    @Test func aStoreThatIsGoneWatchesNothing() async throws {
+        let directory = fileURL.deletingLastPathComponent()
+        var store: ClaudeUsageStore? = ClaudeUsageStore(fileURL: fileURL) { fixedNow }
+        store?.startWatching()
+        #expect(openDescriptors(on: directory) == 1)
+        store = nil
+        var time = OwnTime(.seconds(10))
+        while openDescriptors(on: directory) > 0, time.isLeft() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(openDescriptors(on: directory) == 0)
     }
 
     // MARK: Account (spec 2026-10-22 §3)
