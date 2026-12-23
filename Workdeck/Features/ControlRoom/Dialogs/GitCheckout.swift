@@ -656,6 +656,12 @@ private nonisolated struct GitCall: Sendable {
     /// each program a process group of its own, which its children share. One stuck in the file system outlives even that;
     /// it is left behind, or with `untilGone` waited for, so that no other is started beside it.
     static func run(_ arguments: [String], environment: [String: String], by end: DispatchTime, untilGone: Bool = false) -> GitCall {
+        // `Process` leaves itself and its pipes to the thread's pool, which a queue empties only once it has nothing to
+        // do: until then every call would keep two descriptors open.
+        autoreleasepool { runToEnd(arguments, environment: environment, by: end, untilGone: untilGone) }
+    }
+
+    private static func runToEnd(_ arguments: [String], environment: [String: String], by end: DispatchTime, untilGone: Bool) -> GitCall {
         let process = Process()
         process.executableURL = URL(filePath: arguments[0])
         process.arguments = Array(arguments.dropFirst())

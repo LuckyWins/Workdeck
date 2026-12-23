@@ -938,6 +938,50 @@ struct GitCheckoutTests {
         kill(left, SIGKILL)
     }
 
+    /// The queue of the worktrees goes from one call to the next without a pause, and what a call opened must not stay open
+    /// until it has one: the app would run out of descriptors.
+    @Test(.timeLimit(.minutes(5))) func aCallsPipesAreClosedWithIt() async throws {
+        let repository = try TestRepository(addTimeout: .seconds(120))
+        defer { repository.remove() }
+        // Each says which pipe has git's errors, and waits to be let go.
+        let held = repository.sandbox.appending(path: "held")
+        try repository.hook("""
+            name=$(git symbolic-ref --short HEAD); mkdir -p '\(held.path)'
+            /usr/bin/stat -f %i <&2 > "\(held.path)/$name.new" && mv "\(held.path)/$name.new" "\(held.path)/$name"
+            while [ -e "\(held.path)/$name" ]; do sleep 0.05; done
+            """)
+        func pipe(of name: String) async throws -> UInt64 {
+            let file = held.appending(path: name)
+            for _ in 0..<2_400 where !FileManager.default.fileExists(atPath: file.path) { try await Task.sleep(for: .milliseconds(50)) }
+            return try #require(UInt64(try String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .newlines)))
+        }
+        func letGo(_ name: String) throws { try FileManager.default.removeItem(at: held.appending(path: name)) }
+
+        async let one = repository.checkouts.addWorktree(.new(branch: "one", from: nil), in: repository.root)
+        let writing = try await pipe(of: "one")
+        let reading = try #require(openPipes().first { $0.peer == writing }).id
+        async let two = repository.checkouts.addWorktree(.new(branch: "two", from: nil), in: repository.root)
+        try letGo("one")
+        _ = try await one.get()
+        _ = try await pipe(of: "two")
+        // A moment later than the call: the system closes it on a queue of its own.
+        var time = OwnTime(.seconds(5))
+        while openPipes().contains(where: { $0.id == reading }), time.isLeft() { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(!openPipes().contains { $0.id == reading })
+        try letGo("two")
+        _ = try await two.get()
+    }
+
+    /// The ends of pipes this process has open, and what is at their other end.
+    private func openPipes() -> [(id: UInt64, peer: UInt64)] {
+        (0..<getdtablesize()).compactMap { descriptor in
+            var pipe = pipe_fdinfo()
+            let size = Int32(MemoryLayout<pipe_fdinfo>.size)
+            guard proc_pidfdinfo(getpid(), descriptor, PROC_PIDFDPIPEINFO, &pipe, size) == size else { return nil }
+            return (pipe.pipeinfo.pipe_handle, pipe.pipeinfo.pipe_peerhandle)
+        }
+    }
+
     // MARK: - git's environment
 
     @Test func gitsEnvironmentIsItsOwn() async throws {
