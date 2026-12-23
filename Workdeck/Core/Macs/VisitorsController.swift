@@ -35,18 +35,28 @@ final class VisitorsController: VisitorsControlling {
         var since: Date?
         /// It is over once the answer that is on its way is out.
         var endsWithAnswer = false
+        /// The chats of this Mac it shows: each lasts as long as the command that runs its tmux client, and no longer than the link.
+        var terminals: [any LineChannel] = []
 
         init(id: MacID, key: String, channel: any LineChannel) {
             (self.id, self.key, self.channel) = (id, key, channel)
         }
 
         func end() {
+            endTerminals()
             if let session { session.end() } else { channel.close() }
+        }
+
+        func endTerminals() {
+            terminals.forEach { $0.close() }
+            terminals = []
         }
     }
 
     /// Macs linked at once.
     nonisolated static let maxLinks = 8
+    /// Of one Mac at once.
+    nonisolated static let maxTerminals = 10
     /// A key that was let in has this long for its first link.
     nonisolated static let firstLinkLimit: TimeInterval = 60
     nonisolated static let invitationLimit: TimeInterval = 600
@@ -68,6 +78,8 @@ final class VisitorsController: VisitorsControlling {
     var asksForSettings = false
     /// A new Mac has its first link; told with its name.
     @ObservationIgnored var onNewVisitor: ((String) -> Void)?
+    /// Whether Workdeck's tmux has a session of this name now; `nil` when it could not be listed.
+    @ObservationIgnored var hasSession: (String) async -> Bool? = { _ in nil }
 
     @ObservationIgnored private let store: MacsStore
     @ObservationIgnored private let facts: any MacFacts
@@ -224,6 +236,7 @@ final class VisitorsController: VisitorsControlling {
     }
 
     private func linkEnded(_ link: Link, _ end: LinkEnd) {
+        link.endTerminals()
         guard links[link.id] === link else { return }
         WorkdeckLog.macs.notice("the link of a Mac that sees this one ended: \(String(describing: end), privacy: .public)")
         links[link.id] = nil
@@ -254,6 +267,34 @@ final class VisitorsController: VisitorsControlling {
         // A key is let in for someone signed in to this Mac, or invited, and never over a link.
         case .pair, .unknown: return .unknownRequest
         }
+    }
+
+    // MARK: Terminals
+
+    func mayAttach(_ id: MacID, key: String, session: String) async -> LinkRefusal? {
+        // Nothing is run for one that may not anyway.
+        if let refusal = terminalRefusal(id, key: key) { return refusal }
+        guard let isListed = await hasSession(session) else { return .failed }
+        // The Mac may have been removed meanwhile.
+        return isListed ? terminalRefusal(id, key: key) : .noSession
+    }
+
+    func openTerminal(_ id: MacID, key: String, over channel: any LineChannel) {
+        // As with a link, what was true as the request was answered may have changed.
+        guard terminalRefusal(id, key: key) == nil, let link = links[id] else { return channel.close() }
+        link.terminals.append(channel)
+        Task { [weak link] in
+            // The command says nothing: this waits for its end.
+            for await _ in channel.lines {}
+            link?.terminals.removeAll { $0 === channel }
+        }
+    }
+
+    /// Only beside its Mac's link, and by the same key: whatever ends the link ends the terminals.
+    private func terminalRefusal(_ id: MacID, key: String) -> LinkRefusal? {
+        if let refusal = mayLink(id, key: key) { return refusal }
+        guard let link = links[id], link.since != nil, link.key == key else { return .failed }
+        return link.terminals.count < Self.maxTerminals ? nil : .tooMany
     }
 
     // MARK: Adding and removing

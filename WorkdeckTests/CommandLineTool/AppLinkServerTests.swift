@@ -226,11 +226,13 @@ struct AppLinkServerTests {
         tmux: FakeTmuxStart = FakeTmuxStart(),
         visitors: FakeVisitors = FakeVisitors(),
         verifier: PeerVerifying,
-        timeout: Duration = .seconds(2)
+        timeout: Duration = .seconds(2),
+        maxStreams: Int = AppLinkListener.maxStreams
     ) -> AppLinkServer {
         AppLinkServer(
             socketURL: socketURL, verifier: verifier,
-            handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl(), visitors: visitors), timeout: timeout)
+            handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl(), visitors: visitors), timeout: timeout,
+            maxStreams: maxStreams)
     }
 
     private func answer(_ outcome: TestClient.Outcome) throws -> AppLinkResponse {
@@ -661,13 +663,15 @@ struct AppLinkServerTests {
         #expect(await lines.next(isolation: #isolation) == nil)
     }
 
-    /// Twice the Macs that may be linked: one that comes back has its old stream still.
+    /// The room is for each Mac's ten terminals and its link twice: one that comes back has its old stream still.
     @Test func aStreamTooManyIsRefused() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let socketURL = AppLink.socketURL(supportDirectory: folder)
         let visitors = FakeVisitors()
-        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true))
+        #expect(AppLinkListener.maxStreams == 8 * 12)
+        // Fewer here, as each takes two of the descriptors all tests share.
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true), maxStreams: 16)
         try server.start()
         defer { server.stop() }
 

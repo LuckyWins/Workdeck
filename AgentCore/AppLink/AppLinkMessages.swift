@@ -21,6 +21,8 @@ nonisolated enum AppLinkRequest: String, Codable, Equatable, Sendable, CaseItera
     case macPair = "mac-pair"
     /// Another Mac's link. After its answer, an empty one, the connection carries the link's lines until either side ends it.
     case macLink = "mac-link"
+    /// A chat's terminal on another Mac. After its answer, an empty one, the connection carries nothing: its end ends the terminal.
+    case macAttach = "mac-attach"
     /// The other Macs as `/macs` lists them. This one and those below are answered with that list.
     case macs
     case macInvite = "mac-invite"
@@ -77,7 +79,7 @@ nonisolated struct MacCall: Codable, Equatable, Sendable, CustomStringConvertibl
     /// A Mac's, or a row's of the list (`MacsReport.Row`).
     var id: String?
     var name: String?
-    /// A public key as `SSHPublicKey` writes it; for a link the fingerprint of the one it came by.
+    /// A public key as `SSHPublicKey` writes it; for a link or a terminal the fingerprint of the one it came by.
     var key: String?
     /// The one a pairing came by: 16 hex digits, not its text.
     var invitation: String?
@@ -85,9 +87,12 @@ nonisolated struct MacCall: Codable, Equatable, Sendable, CustomStringConvertibl
     var target: String?
     var user: String?
     var password: String?
+    /// The tmux session a terminal is to show.
+    var session: String?
 
     private var fields: [String] {
-        [("id", id), ("name", name), ("key", key), ("invitation", invitation), ("target", target), ("user", user), ("password", password)]
+        [("id", id), ("name", name), ("key", key), ("invitation", invitation), ("target", target), ("user", user), ("password", password),
+         ("session", session)]
             .filter { $0.1 != nil }.map(\.0)
     }
 

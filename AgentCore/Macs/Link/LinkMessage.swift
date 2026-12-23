@@ -53,6 +53,8 @@ nonisolated enum LinkRefusal: String, Codable, Error {
     case invitationEnded = "invitation-ended"
     case remoteLoginOff = "remote-login-off"
     case tooMany = "too-many"
+    /// Of a terminal only: its session is not in Workdeck's tmux.
+    case noSession = "no-session"
     case failed
 }
 

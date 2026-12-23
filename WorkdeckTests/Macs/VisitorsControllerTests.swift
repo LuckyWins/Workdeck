@@ -344,6 +344,143 @@ struct VisitorsControllerTests {
         #expect(mayLink(book) == .notPaired)
     }
 
+    // MARK: Terminals
+
+    private func mayAttach(_ id: MacID, key: SSHPublicKey? = nil, _ session: String = "chat") async -> LinkRefusal? {
+        await controller.mayAttach(id, key: (key ?? self.key(id)).fingerprint, session: session)
+    }
+
+    /// The command's end of a terminal, and whether this Mac has closed it.
+    private func terminal(_ id: MacID, key: SSHPublicKey? = nil) -> (channel: MemoryChannel, isOver: LockedValue<Bool>) {
+        let (there, here) = MemoryChannel.pair()
+        let isOver = LockedValue(false)
+        Task {
+            for await _ in there.lines {}
+            isOver.value = true
+        }
+        controller.openTerminal(id, key: (key ?? self.key(id)).fingerprint, over: here)
+        return (there, isOver)
+    }
+
+    @Test func aKeyThatIsGoneIsRefused() async throws {
+        var asked = 0
+        controller.hasSession = { _ in
+            asked += 1
+            return true
+        }
+        await pair(book)
+        _ = try await link(book)
+        #expect(await mayAttach(book) == nil)
+        #expect(asked == 1)
+        // Replaced by hand while the link of the old one is still open: neither may, the new one having no link.
+        let new = SSHKeyPair(seed: Data(32..<64))!.publicKey
+        try keys.add(book, name: "MacBook Pro", key: new)
+        #expect(await mayAttach(book) == .notPaired)
+        #expect(await mayAttach(book, key: new) == .failed)
+        try Data().write(to: file)
+        #expect(await mayAttach(book) == .notPaired)
+        // tmux is asked nothing for them.
+        #expect(asked == 1)
+        let late = terminal(book).isOver
+        #expect(await waitFor { late.value })
+    }
+
+    /// The line goes while tmux lists its sessions.
+    @Test func aKeyRemovedMeanwhileIsRefused() async throws {
+        await pair(book)
+        _ = try await link(book)
+        controller.hasSession = { [controller, book] _ in
+            _ = controller.remove(book)
+            return true
+        }
+        #expect(await mayAttach(book) == .notPaired)
+    }
+
+    @Test func aMacWithoutALinkIsRefused() async throws {
+        controller.hasSession = { _ in true }
+        await pair(book)
+        await pair(studio, "Studio")
+        _ = try await link(studio)
+        #expect(await mayAttach(book) == .failed)
+        // One that has not said hello yet is no link either.
+        let (session, _) = session(book)
+        #expect(await mayAttach(book) == .failed)
+        let early = terminal(book).isOver
+        #expect(await waitFor { early.value })
+        session.end()
+    }
+
+    @Test func aSessionOutsideWorkdecksTmuxIsRefused() async throws {
+        await pair(book)
+        _ = try await link(book)
+        var asked: [String] = []
+        controller.hasSession = { name in
+            asked.append(name)
+            return name == "chat"
+        }
+        #expect(await mayAttach(book, "other") == .noSession)
+        #expect(await mayAttach(book, "chat") == nil)
+        #expect(asked == ["other", "chat"])
+        // tmux does not answer: nobody can say that the chat is gone.
+        controller.hasSession = { _ in nil }
+        #expect(await mayAttach(book, "chat") == .failed)
+    }
+
+    @Test func theEleventhTerminalIsRefused() async throws {
+        controller.hasSession = { _ in true }
+        await pair(book)
+        await pair(studio, "Studio")
+        _ = try await link(book)
+        _ = try await link(studio)
+        let terminals = (0..<10).map { _ in terminal(book) }
+        #expect(await mayAttach(book) == .tooMany)
+        // Two that were let in at once: the later one gets no place.
+        let late = terminal(book).isOver
+        #expect(await waitFor { late.value })
+        #expect(terminals.allSatisfy { !$0.isOver.value })
+        // Another Mac has its own ten.
+        #expect(await mayAttach(studio) == nil)
+
+        // One that ended makes room for one.
+        terminals[3].channel.close()
+        var refusal: LinkRefusal? = .tooMany
+        var time = OwnTime(.seconds(10))
+        while refusal != nil, time.isLeft() {
+            refusal = await mayAttach(book)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(refusal == nil)
+        _ = terminal(book)
+        #expect(await mayAttach(book) == .tooMany)
+    }
+
+    private enum LinkEnding: CaseIterable { case itself, newLink, newKey, byHand, forget, remove, silence, stop }
+
+    @Test(arguments: LinkEnding.allCases) private func aLinksTerminalsEndWithIt(ending: LinkEnding) async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (session, _) = try await link(book)
+        let (other, _) = try await link(studio)
+        let its = [terminal(book), terminal(book)], others = terminal(studio)
+        #expect(!its.contains { $0.isOver.value })
+        switch ending {
+        case .itself: session.end()
+        case .newLink: _ = try await link(book)
+        case .newKey: _ = await controller.pair(MacPairRequest(id: book, name: "MacBook Pro", key: SSHKeyPair(seed: Data(32..<64))!.publicKey), invitation: nil)
+        case .byHand:
+            try keys.remove(book)
+            await controller.refresh()
+        case .forget: _ = await session.ask(.forget)
+        case .remove: #expect(controller.remove(book))
+        case .silence: clock.advance(by: .seconds(30))
+        case .stop: controller.stop()
+        }
+        #expect(await waitFor { its.allSatisfy { $0.isOver.value } })
+        // Another Mac's are its own. Silence and a stop end every link.
+        if ![.silence, .stop].contains(ending) { #expect(!others.isOver.value) }
+        withExtendedLifetime(other) {}
+    }
+
     // MARK: Removing
 
     @Test func removeEndsTheLinkAtOnce() async throws {

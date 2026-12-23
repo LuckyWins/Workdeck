@@ -90,8 +90,11 @@ final class FakeVisitors: VisitorsControlling {
     /// The keys they came by.
     private(set) var linkKeys: [String] = []
     private(set) var channels: [any LineChannel] = []
+    /// The sessions terminals were asked for, and the terminals.
+    private(set) var sessions: [String] = []
+    private(set) var terminals: [any LineChannel] = []
 
-    var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty }
+    var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty || !sessions.isEmpty || !terminals.isEmpty }
 
     func hello() async -> MacHello {
         helloCount += 1
@@ -112,6 +115,17 @@ final class FakeVisitors: VisitorsControlling {
 
     func open(_ id: MacID, key: String, over channel: any LineChannel) {
         channels.append(channel)
+    }
+
+    func mayAttach(_ id: MacID, key: String, session: String) async -> LinkRefusal? {
+        links.append(id)
+        linkKeys.append(key)
+        sessions.append(session)
+        return refusal
+    }
+
+    func openTerminal(_ id: MacID, key: String, over channel: any LineChannel) {
+        terminals.append(channel)
     }
 }
 

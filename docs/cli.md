@@ -269,7 +269,7 @@ The Macs linked to this one, also over SSH: those that see it, and those seen fr
 
 `/macs` in the interactive view does the same and follows the states while it is open. ⏎ on **+ Invite another Mac…** shows the invitation with the time it has left (`x` cancels it, ⏎ puts it away and leaves it good), ⏎ on **+ Add a Mac…** lists the Macs on this network and the hosts of your SSH configuration, with a row for an invitation or `user@host`, and ⏎ on a Mac offers **Try Now** (one seen from here that is not connected) and **Remove…**. A Mac is renamed in the Settings window.
 
-`workdeck remote` is not for typing: `sshd` runs it on a Mac that others see. It takes a link or a new Mac's key and nothing else.
+`workdeck remote` is not for typing: `sshd` runs it on a Mac that others see. It takes a link, a new Mac's key or the terminal of a chat in Workdeck's tmux, and nothing else.
 
 ### workdeck update
 

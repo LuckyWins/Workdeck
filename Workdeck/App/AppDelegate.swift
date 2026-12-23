@@ -446,12 +446,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Macs that see this one: their keys, invitations and links (other Macs spec §4, §5).
     private(set) lazy var visitors: VisitorsController = {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        return VisitorsController(
+        let visitors = VisitorsController(
             store: macsStore,
             facts: SystemMacFacts(),
             keys: AuthorizedKeys(home: home, command: CommandLineToolLink.standard(home: home, bundle: .main).toolURL),
             hostKeys: LoopbackHostKeys()
         )
+        visitors.hasSession = { [unowned self] name in await workdeckTmux.refresh() ? workdeckTmux.isListed(name) : nil }
+        return visitors
     }()
 
     /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).

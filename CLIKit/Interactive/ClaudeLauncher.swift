@@ -117,14 +117,14 @@ struct HereLauncher: ClaudeLaunching {
 
     /// `posix_spawn` with the default actions for the signals `workdeck` ignores, or may have been started ignoring
     /// (`nohup workdeck` ignores SIGHUP), and an empty signal mask, since a child inherits both, and with every
-    /// descriptor but standard input, output and error closed.
-    private static func spawn(_ path: String, _ arguments: [String]) -> pid_t? {
+    /// descriptor but standard input, output and error closed: `workdeck`'s own, or `terminal`'s.
+    nonisolated static func spawn(_ path: String, _ arguments: [String], on terminal: (input: Int32, output: Int32)? = nil) -> pid_t? {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
         var defaults = sigset_t()
         sigemptyset(&defaults)
-        for number in [SIGINT, SIGQUIT, SIGPIPE, SIGTERM, SIGHUP] {
+        for number in [SIGINT, SIGQUIT, SIGPIPE, SIGTERM, SIGHUP, SIGTTOU] {
             sigaddset(&defaults, number)
         }
         var mask = sigset_t()
@@ -135,8 +135,14 @@ struct HereLauncher: ClaudeLaunching {
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
-        for descriptor in openDescriptors() {
-            posix_spawn_file_actions_addinherit_np(&actions, descriptor)
+        if let terminal {
+            for (from, to) in [(terminal.input, STDIN_FILENO), (terminal.output, STDOUT_FILENO), (terminal.output, STDERR_FILENO)] {
+                posix_spawn_file_actions_adddup2(&actions, from, to)
+            }
+        } else {
+            for descriptor in openDescriptors() {
+                posix_spawn_file_actions_addinherit_np(&actions, descriptor)
+            }
         }
 
         let argv = arguments.map { strdup($0) } + [nil]
@@ -196,7 +202,7 @@ struct HereLauncher: ClaudeLaunching {
     }
 
     /// The exit code, or 128 plus the signal that ended it, as shells report it.
-    private static func exitStatus(_ status: Int32) -> Int32 {
+    nonisolated static func exitStatus(_ status: Int32) -> Int32 {
         let signal = status & 0x7F
         return signal == 0 ? (status >> 8) & 0xFF : 128 + signal
     }

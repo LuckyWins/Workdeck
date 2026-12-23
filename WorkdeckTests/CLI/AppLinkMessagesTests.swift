@@ -6,7 +6,7 @@ struct AppLinkMessagesTests {
     @Test func requestRawValues() {
         #expect(AppLinkRequest.allCases.map(\.rawValue) == [
             "lid-status", "lid-on", "lid-off", "start-tmux", "settings", "set", "review", "apply", "account-add",
-            "account-remove", "default-account", "account-power", "mac-hello", "mac-pair", "mac-link",
+            "account-remove", "default-account", "account-power", "mac-hello", "mac-pair", "mac-link", "mac-attach",
             "macs", "mac-invite", "mac-invite-cancel", "mac-look", "mac-add", "mac-try", "mac-remove",
         ])
         #expect(LinkSetting.allCases.map(\.rawValue) == ["launch-at-login", "battery-floor", "fetch-usage", "tmux-chats"])
