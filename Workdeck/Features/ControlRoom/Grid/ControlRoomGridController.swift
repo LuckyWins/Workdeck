@@ -174,7 +174,8 @@ final class ControlRoomGridController {
                 let wasAddingMac = dialogs.isAddingMac
                 change()
                 showWaitingQuestion()
-                if wasAddingMac, dialogs.open != nil { keysCountFrom = clock() + Self.keyGrace }
+                // Another that opens meanwhile takes its keys at once.
+                if dialogs.open != nil { keysCountFrom = wasAddingMac ? clock() + Self.keyGrace : nil }
             }
         }
         dialogs.openAddMac = { [weak self] in
@@ -320,8 +321,8 @@ final class ControlRoomGridController {
                     put(name, in: slot)
                 }
             case let .past(id):
-                // The picker gives the pane its keyboard back, and it stays there.
-                if let chat = pastChats?.chat(ofRow: id) {
+                // The picker gives the pane its keyboard back, and it stays there. One whose account is read goes on already.
+                if let chat = pastChats?.chat(ofRow: id), !awaitingAccount.contains(chat.sessionID) {
                     continueChat(chat, in: .picked(slot), takesKeyboard: false)
                 }
             case .newChat:
@@ -1252,8 +1253,8 @@ final class ControlRoomGridController {
             let found = await pastChats.readAccount(ofEnded: chat)
             step {
                 awaitingAccount.remove(id)
-                // `continueChat` keeps it again, at once.
-                let kept = target == .open ? nil : reservations.removeValue(forKey: id)
+                // `continueChat` keeps it again, at once. One under way has its own.
+                let kept = target == .open || isContinuing(id) ? nil : reservations.removeValue(forKey: id)
                 switch found {
                 case let .success(account):
                     continueChat(

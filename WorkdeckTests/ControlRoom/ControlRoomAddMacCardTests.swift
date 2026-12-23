@@ -215,6 +215,28 @@ struct ControlRoomAddMacCardTests {
         }
     }
 
+    /// The box with the fields comes by itself, picked or typed.
+    @Test func thatAPasswordIsWantedIsReadAloud() async throws {
+        try await showCard { window, model, heard in
+            macs.adder.refusals = [.needsPassword, .needsPassword]
+            model.picked = ControlRoomMacsFixture.mini
+            await Views.expectSoon("\(heard.said)") { heard.said == ["Sign in to Mac mini"] }
+            Views.click(try #require(Cards.stop("Studio", in: window)), in: window)
+            await Views.expectSoon("\(heard.said)") { heard.said == ["Sign in to Mac mini", "Sign in to Studio"] }
+        }
+    }
+
+    /// "This Mac" would be the one the card is on.
+    @Test func noOneLoggedInNamesTheOtherMac() async throws {
+        try await showCard { _, model, heard in
+            macs.adder.refusals = [.nobodyLoggedIn]
+            model.picked = ControlRoomMacsFixture.mini
+            await Views.expectSoon("\(heard.said)") {
+                heard.said == ["Workdeck's chats need someone logged in at Mac mini's screen (or automatic login)."]
+            }
+        }
+    }
+
     @Test func aShortWindowKeepsTheButtons() async throws {
         let area = CGSize(width: 700, height: 560)
         try await showCard(area) { window, model, _ in

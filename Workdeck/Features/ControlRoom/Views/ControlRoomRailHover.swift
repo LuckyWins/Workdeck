@@ -2,7 +2,8 @@ import AppKit
 import Observation
 
 /// When the collapsed list shows the row of the item under the pointer (the user, 2026-12-23): after a short rest on it, at
-/// once when another item's row shows, and until the pointer has left both the item and the row.
+/// once when another item's row shows, and until the pointer has left both the item and the row. The list moves all the time
+/// while chats work: only the pointer's own way (`moved`) changes which row shows.
 nonisolated struct ControlRoomRailHover: Equatable, Sendable {
     static let rest: Duration = .milliseconds(150)
     /// For the way from the item to the row's far end, or back.
@@ -14,65 +15,83 @@ nonisolated struct ControlRoomRailHover: Equatable, Sendable {
     private(set) var dragged: ControlRoomPick?
     /// How long after the last change `timeCame` is due; `nil`: nothing is waited for.
     private(set) var due: Duration?
+    /// The one under the pointer, the row aside.
     private(set) var item: ControlRoomPick?
+    /// The item went from under a still pointer, and nothing is there now: `timeCame` is due only once the pointer moved.
+    private(set) var isSlidAway = false
     private var isOverRow = false
     /// The row's menu is open: the pointer is in that.
     private var isHeld = false
 
-    mutating func entered(_ item: ControlRoomPick) {
+    /// `moved`: the pointer came to the item, not the item to the pointer.
+    mutating func entered(_ item: ControlRoomPick, moved: Bool = true) {
         self.item = item
-        dragged = nil
+        isSlidAway = false
+        if moved { dragged = nil }
+        guard dragged == nil else { return }
         if shown == nil {
             due = Self.rest
+        } else if moved {
+            settle()
         } else {
-            shown = item
             due = nil
         }
     }
 
-    mutating func left(_ item: ControlRoomPick) {
-        guard self.item == item else { return }
-        self.item = nil
-        leftOne()
+    /// The pointer moves on an item that may have come under it by itself.
+    mutating func moved(over item: ControlRoomPick) {
+        if self.item != item || dragged != nil || shown != nil && shown != item { entered(item) }
     }
 
-    mutating func enteredRow() {
-        guard shown != nil else { return }
-        isOverRow = true
+    mutating func left(_ item: ControlRoomPick, moved: Bool = true) {
+        guard self.item == item else { return }
+        self.item = nil
+        guard shown != nil else { return due = nil }
+        settle()
+        isSlidAway = !moved && due != nil
+    }
+
+    /// `row`: another one may still fade.
+    mutating func enteredRow(_ row: ControlRoomPick) {
+        guard shown == row else { return }
+        (isOverRow, isSlidAway) = (true, false)
         due = nil
     }
 
-    mutating func leftRow() {
+    mutating func leftRow(_ row: ControlRoomPick) {
+        guard shown == row else { return }
         isOverRow = false
-        leftOne()
+        settle()
     }
 
-    private mutating func leftOne() {
-        guard item == nil, !isOverRow, !isHeld else { return }
-        due = shown == nil ? nil : Self.grace
+    /// On the row whatever slides under it changes nothing; off it the item there has its row, and with none there it goes.
+    private mutating func settle() {
+        guard shown != nil, !isOverRow, !isHeld else { return }
+        if let item { shown = item }
+        due = item == nil ? Self.grace : nil
     }
 
     mutating func menuChanged(isOpen: Bool) {
         guard shown != nil else { return }
         isHeld = isOpen
-        if isOpen { due = nil } else { leftOne() }
+        if isOpen { due = nil } else { settle() }
     }
 
     mutating func timeCame() {
-        due = nil
+        (due, isSlidAway) = (nil, false)
         shown = item
     }
 
-    /// An item came, went or moved: the row may not lie on its avatar any more.
+    /// The row goes with its chat, not when the order changes.
     mutating func listChanged(to items: [ControlRoomPick]) {
-        if let item, items.contains(item) { scrolled() } else { hide() }
+        if let pick = shown ?? item, !items.contains(pick) { hide() }
     }
 
     /// The list moves under the pointer: what is there when it is still has its row after a rest.
     mutating func scrolled() {
         let item = item
-        self = Self()
-        if let item { entered(item) }
+        hide()
+        if let item { entered(item, moved: false) }
     }
 
     mutating func dragBegan() {
@@ -82,7 +101,9 @@ nonisolated struct ControlRoomRailHover: Equatable, Sendable {
     }
 
     mutating func hide() {
+        let dragged = dragged
         self = Self()
+        self.dragged = dragged
     }
 }
 
@@ -119,7 +140,13 @@ final class ControlRoomRailRowModel {
             if isBlocked { hide() }
         }
     }
+    /// The item under the pointer.
     @ObservationIgnored private weak var view: NSView?
+    @ObservationIgnored private weak var card: ControlRoomRailCardView?
+    /// Where the pointer was as it was last told of, in its window: an item told of there once more came or went by itself.
+    @ObservationIgnored private var place: CGPoint?
+    /// Where it is now.
+    @ObservationIgnored var pointer: (NSWindow) -> CGPoint = { $0.mouseLocationOutsideOfEventStream }
     @ObservationIgnored private var scrolling: NSObjectProtocol?
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private let sleep: (Duration) async -> Void
@@ -130,16 +157,54 @@ final class ControlRoomRailRowModel {
 
     var scrollView: NSScrollView? { view?.enclosingScrollView }
 
-    func entered(_ item: ControlRoomPick, _ view: NSView) {
+    func entered(_ item: ControlRoomPick, _ view: NSView, at place: CGPoint) {
         guard !isBlocked else { return }
-        self.view = view
-        observeScrolling()
-        change { $0.entered(item) }
+        let moved = place != self.place
+        cameOver(view, at: place)
+        change { $0.entered(item, moved: moved) }
+        if moved { follow(item) }
     }
 
-    func left(_ item: ControlRoomPick) { change { $0.left(item) } }
-    func enteredRow() { change { $0.enteredRow() } }
-    func leftRow() { change { $0.leftRow() } }
+    func moved(over item: ControlRoomPick, _ view: NSView, at place: CGPoint) {
+        guard !isBlocked else { return }
+        cameOver(view, at: place)
+        change { $0.moved(over: item) }
+        follow(item)
+    }
+
+    /// `place`: `nil` when the item went, not the pointer.
+    func left(_ item: ControlRoomPick, at place: CGPoint?) {
+        let moved = place != nil && place != self.place
+        if let place { self.place = place }
+        change { $0.left(item, moved: moved) }
+    }
+
+    func enteredRow(_ row: ControlRoomPick, at place: CGPoint) {
+        self.place = place
+        change { $0.enteredRow(row) }
+    }
+
+    func leftRow(_ row: ControlRoomPick) { change { $0.leftRow(row) } }
+
+    func shows(_ card: ControlRoomRailCardView) { self.card = card }
+
+    private func cameOver(_ view: NSView, at place: CGPoint) {
+        self.view = view
+        observeScrolling()
+        // The row came under a still pointer, which no view was told.
+        if place != self.place, let card, hover.shown == card.pick, card.holds(place) {
+            change { $0.enteredRow(card.pick) }
+        }
+        self.place = place
+    }
+
+    /// The pointer is off the row and on the row's own item, which may be elsewhere by now.
+    private func follow(_ item: ControlRoomPick) {
+        guard hover.shown == item, let card, card.pick == item, let place, !card.holds(place),
+              let frame = view.flatMap(Self.frame(of:)), frame != itemFrame else { return }
+        itemFrame = frame
+    }
+
     func menuChanged(isOpen: Bool) { change { $0.menuChanged(isOpen: isOpen) } }
     func dragBegan() { change { $0.dragBegan() } }
     func listChanged(to items: [ControlRoomPick]) { change { $0.listChanged(to: items) } }
@@ -147,7 +212,8 @@ final class ControlRoomRailRowModel {
 
     /// The window is no longer the one in use, or is not seen.
     func windowLeft(_ window: Any?) {
-        if let own = view?.window, own === window as? NSWindow { hide() }
+        // The item may have gone from the window, and the row not.
+        if let own = card?.window ?? view?.window, own === window as? NSWindow { hide() }
     }
 
     private func change(_ change: (inout ControlRoomRailHover) -> Void) {
@@ -161,11 +227,27 @@ final class ControlRoomRailRowModel {
         timer?.cancel()
         timer = next.due.map { due in
             Task { [weak self, sleep] in
-                await sleep(due)
-                guard !Task.isCancelled else { return }
-                self?.change { $0.timeCame() }
+                repeat {
+                    await sleep(due)
+                    guard !Task.isCancelled else { return }
+                } while self?.isWaitingForThePointer == true
+                self?.timeCame()
             }
         }
+    }
+
+    /// The pointer may have gone on along the row since its item went, and no view was told of it yet.
+    private func timeCame() {
+        if hover.isSlidAway, let card, card.pick == hover.shown, let window = card.window {
+            let place = pointer(window)
+            if card.holds(place) { return enteredRow(card.pick, at: place) }
+        }
+        change { $0.timeCame() }
+    }
+
+    private var isWaitingForThePointer: Bool {
+        guard hover.isSlidAway, let window = card?.window else { return false }
+        return pointer(window) == place
     }
 
     private static func frame(of view: NSView) -> CGRect? {
@@ -184,7 +266,10 @@ final class ControlRoomRailRowModel {
         scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self, weak clip] _ in
             MainActor.assumeIsolated {
                 guard let clip, clip.bounds.origin != origin else { return }
+                // A list that got shorter than it was scrolled goes back to its end by itself.
+                let kept = clip.constrainBoundsRect(CGRect(origin: origin, size: clip.bounds.size)).origin
                 origin = clip.bounds.origin
+                guard kept != origin else { return }
                 self?.change { $0.scrolled() }
             }
         }

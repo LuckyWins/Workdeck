@@ -22,6 +22,9 @@ struct MacsSettingsSection: View {
     @State private var isInviting = false
     @State private var inviteFailed = false
 
+    /// A Mac sees this one, or is invited to.
+    private var isUsed: Bool { !visitors.visitors.isEmpty || visitors.invitation != nil }
+
     /// Each box is one row of the form, as a form draws a line under every row and 0B′ has none under a box's title.
     var body: some View {
         Section {
@@ -35,12 +38,13 @@ struct MacsSettingsSection: View {
                 Button("Add a Mac…", action: openAddMac)
             }
             .padding(.vertical, 4)
-            .task {
-                while !Task.isCancelled {
-                    await visitors.refresh()
-                    try? await clock.sleep(for: Self.refreshInterval)
-                }
+            // Each look at Remote Login runs a program: again and again only with something to keep up to date.
+            .task(id: isUsed) {
+                await visitors.refresh()
+                while isUsed, (try? await clock.sleep(for: Self.refreshInterval)) != nil { await visitors.refresh() }
             }
+            // Back from System Settings.
+            .background { WindowKeyWatch { Task { await visitors.refresh() } } }
         } header: {
             SettingsHeader("Macs", symbol: "macmini.fill", color: .indigo)
         }
@@ -143,6 +147,28 @@ struct MacsSettingsSection: View {
         guard visitors.invitation == invitation else { return }
         CopiedInvitation(invitation, of: visitors, to: pasteboard)
         visitors.isInvitationCopied = true
+    }
+}
+
+/// Tells when the window it is in becomes the one in use.
+private struct WindowKeyWatch: NSViewRepresentable {
+    let onKey: () -> Void
+
+    func makeNSView(context: Context) -> Watch { Watch() }
+
+    func updateNSView(_ view: Watch, context: Context) { view.onKey = onKey }
+
+    final class Watch: NSView {
+        var onKey: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            guard let window else { return }
+            NotificationCenter.default.addObserver(self, selector: #selector(becameKey), name: NSWindow.didBecomeKeyNotification, object: window)
+        }
+
+        @objc private func becameKey() { onKey?() }
     }
 }
 
@@ -265,7 +291,7 @@ private struct InvitationBox: View {
                 .overlay { RoundedRectangle(cornerRadius: 7).strokeBorder(Color(nsColor: .separatorColor)) }
                 // A secret is not read aloud; the button has it.
                 .accessibilityHidden(true)
-            Text("On the other Mac, open Control Room, click + beside Macs and paste it. It works once. Until then whoever has this line can connect, so send it only to yourself.")
+            Text("On the other Mac, open Control Room, choose Add a Mac and paste it. It works once. Until then whoever has this line can connect, so send it only to yourself.")
                 .font(.system(size: 12))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

@@ -11,7 +11,7 @@ struct ControlRoomRailItem: NSViewRepresentable {
 
     func updateNSView(_ view: ItemView, context: Context) {
         // The list uses a view again for another item.
-        if let old = view.pick, old != pick { model.left(old) }
+        if let old = view.pick, old != pick { model.left(old, at: nil) }
         view.pick = pick
         view.model = model
     }
@@ -25,21 +25,27 @@ struct ControlRoomRailItem: NSViewRepresentable {
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
             guard trackingAreas.isEmpty else { return }
-            addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+            addTrackingArea(NSTrackingArea(
+                rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self
+            ))
         }
 
         /// An item that goes tells of no pointer that left it.
         override func viewWillMove(toWindow window: NSWindow?) {
             super.viewWillMove(toWindow: window)
-            if window == nil, let pick { model?.left(pick) }
+            if window == nil, let pick { model?.left(pick, at: nil) }
         }
 
         override func mouseEntered(with event: NSEvent) {
-            if let pick { model?.entered(pick, self) }
+            if let pick { model?.entered(pick, self, at: event.locationInWindow) }
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            if let pick { model?.moved(over: pick, self, at: event.locationInWindow) }
         }
 
         override func mouseExited(with event: NSEvent) {
-            if let pick { model?.left(pick) }
+            if let pick { model?.left(pick, at: event.locationInWindow) }
         }
     }
 }
@@ -59,7 +65,8 @@ struct ControlRoomRailRowLayer: View {
         let picks = ControlRoomSidebar.picks(live: list.controller.live, ended: list.controller.ended, showsEnded: list.state.showsEnded)
         let shown = model.hover.shown
         GeometryReader { proxy in
-            if let pick = shown ?? model.hover.dragged, picks.contains(pick), let item = model.itemFrame {
+            // The view a drag comes from stays even without its chat.
+            if let pick = shown ?? model.hover.dragged, shown == nil || picks.contains(pick), let item = model.itemFrame {
                 let window = proxy.frame(in: .global)
                 let place = ControlRoomRailRowPlace.card(of: pick, over: item, listWidth: model.listWidth, windowWidth: window.maxX)
                 ControlRoomRailCard(content: ControlRoomRailCardContent(list: list, pick: pick, width: place.width), pick: pick, model: model)
@@ -114,6 +121,8 @@ private struct ControlRoomRailCard: NSViewRepresentable {
 
     func updateNSView(_ view: ControlRoomRailCardView, context: Context) {
         view.host.rootView = content
+        // For the pane under a row that no longer shows.
+        view.window?.invalidateCursorRects(for: view)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: ControlRoomRailCardView, context: Context) -> CGSize? {
@@ -131,7 +140,7 @@ final class ControlRoomRailCardView: NSView {
     }
 
     let host: Host
-    private let pick: ControlRoomPick
+    let pick: ControlRoomPick
     private let model: ControlRoomRailRowModel
     private var menus: [NSObjectProtocol] = []
 
@@ -143,7 +152,7 @@ final class ControlRoomRailCardView: NSView {
         host.autoresizingMask = [.width, .height]
         addSubview(host)
         addTrackingArea(NSTrackingArea(
-            rect: .zero, options: [.mouseEnteredAndExited, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self
+            rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInKeyWindow, .inVisibleRect], owner: self
         ))
     }
 
@@ -155,22 +164,31 @@ final class ControlRoomRailCardView: NSView {
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { false }
 
-    /// Only while it shows: not as it fades, nor under a drag.
+    /// Not as it fades, nor under a drag.
+    private var isShown: Bool { model.hover.shown == pick }
+
+    /// Whether a point of the window is on the row.
+    func holds(_ place: CGPoint) -> Bool { bounds.contains(convert(place, from: nil)) }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard model.hover.shown == pick, frame.contains(point) else { return nil }
+        guard isShown, frame.contains(point) else { return nil }
         return super.hitTest(point) ?? self
     }
 
+    /// Where the pointer is the arrow: nowhere on a row that does not show, over whose pane it is the pane's.
+    var pointerArea: CGRect? { isShown ? bounds : nil }
+
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .arrow)
+        if let pointerArea { addCursorRect(pointerArea, cursor: .arrow) }
     }
 
     override func cursorUpdate(with event: NSEvent) {
-        NSCursor.arrow.set()
+        if isShown { NSCursor.arrow.set() } else { super.cursorUpdate(with: event) }
     }
 
-    override func mouseEntered(with event: NSEvent) { model.enteredRow() }
-    override func mouseExited(with event: NSEvent) { model.leftRow() }
+    override func mouseEntered(with event: NSEvent) { model.enteredRow(pick, at: event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { model.enteredRow(pick, at: event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { model.leftRow(pick) }
 
     /// Over the rail the wheel is the rail's, whose scroll takes the row away; past it nothing scrolls.
     override func scrollWheel(with event: NSEvent) {
@@ -184,6 +202,7 @@ final class ControlRoomRailCardView: NSView {
         menus.forEach(NotificationCenter.default.removeObserver)
         menus = []
         guard window != nil else { return }
+        model.shows(self)
         menus = [(NSMenu.didBeginTrackingNotification, true), (NSMenu.didEndTrackingNotification, false)].map { name, isOpen in
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { [weak self] _ in
                 MainActor.assumeIsolated { self?.menuChanged(isOpen: isOpen) }
@@ -192,11 +211,11 @@ final class ControlRoomRailCardView: NSView {
     }
 
     private func menuChanged(isOpen: Bool) {
-        guard model.hover.shown == pick else { return }
+        guard isShown else { return }
         if !isOpen, let window {
             // Where the pointer went meanwhile, no view was told.
-            let isOver = bounds.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
-            if isOver { model.enteredRow() } else { model.leftRow() }
+            let place = model.pointer(window)
+            if holds(place) { model.enteredRow(pick, at: place) } else { model.leftRow(pick) }
         }
         model.menuChanged(isOpen: isOpen)
     }

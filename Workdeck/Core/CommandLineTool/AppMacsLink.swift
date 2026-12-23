@@ -137,15 +137,20 @@ final class AppMacsLink: MacsControlling {
         }
         switch login {
         case .failure(.needsPassword): return .failure(MacsRefusal(text: AppLink.needsPassword))
-        case .failure(let error): return .failure(MacsRefusal(text: error.message(name)))
+        case .failure(let error): return .failure(MacsRefusal(text: text(error, of: name)))
         case .success(let login):
             // The command went away: nothing was changed there yet.
             guard !Task.isCancelled else {
                 login.close()
-                return .failure(MacsRefusal(text: MacAddError.failed.message(name)))
+                return .failure(MacsRefusal(text: text(.failed, of: name)))
             }
-            return await adder.add(login).map { "Added \(shownName($0))." }.mapError { MacsRefusal(text: $0.message(name)) }
+            return await adder.add(login).map { "Added \(shownName($0))." }.mapError { MacsRefusal(text: text($0, of: name)) }
         }
+    }
+
+    /// As Control Room's card says it.
+    private func text(_ error: MacAddError, of mac: String) -> String {
+        error.message(mac)
     }
 
     private func signIn(_ target: MacTarget, user: String?, password: String?) async -> Result<MacLogin, MacAddError> {

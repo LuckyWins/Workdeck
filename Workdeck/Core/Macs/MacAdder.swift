@@ -82,7 +82,8 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
             "Your SSH configuration takes no new keys. Connect to \(mac) once with ssh -o StrictHostKeyChecking=ask, or add its key to known_hosts, then try again."
         case .differentKey: "\(mac) is already here with a different key. If this is right, remove it here first, then add it again."
         case .noHostKey: "Workdeck on \(mac) could not read that Mac's own key. Check Remote Login there, then try again."
-        case .nobodyLoggedIn: AppLinkError.nobodyLoggedIn.message
+        // The command's own text says "this Mac", the one it runs on there.
+        case .nobodyLoggedIn: MacsText.nobodyLoggedIn(at: mac)
         case .localNetwork: "macOS keeps Workdeck from this network. Allow it in System Settings → Privacy & Security → Local Network."
         case .thisMac: "This is this Mac."
         case .alreadyHere: "\(mac) is already here."

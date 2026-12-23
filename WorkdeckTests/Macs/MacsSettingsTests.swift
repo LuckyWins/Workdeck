@@ -77,6 +77,17 @@ final class MacsSettingsTests {
         }
     }
 
+    /// The other Mac may have none yet, and then no Macs to have a + beside.
+    @Test func theInvitationSaysWhereItGoes() async throws {
+        let fake = FakeMacs()
+        _ = await fake.visitors.invite()
+        try await show(section(fake)) { host in
+            await expectSoon("\(words(host))") {
+                words(host).contains { $0.hasPrefix("On the other Mac, open Control Room, choose Add a Mac and paste it. It works once.") }
+            }
+        }
+    }
+
     /// The command prints the one it makes.
     @Test func onlyWhatWasCopiedSaysSo() async throws {
         let fake = FakeMacs()
@@ -122,6 +133,34 @@ final class MacsSettingsTests {
         #expect(MacsSettingsSection.sharing.absoluteString == "x-apple.systempreferences:com.apple.Sharing-Settings.extension")
         try await show(section(FakeMacs())) { host in
             #expect(words(host).contains("Invite Another Mac…") && !words(host).contains("Open Sharing…"))
+        }
+    }
+
+    /// Each look runs a program: with nobody to show one is enough, until the window is the one in use again.
+    @Test func nobodyToShowIsNotLookedForAgainAndAgain() async throws {
+        let looks = LookedFor()
+        let fake = FakeMacs(hostKeys: looks), clock = ManualClock()
+        try await show(section(fake, clock: clock)) { host in
+            await expectSoon("it did not look") { looks.count == 1 && fake.visitors.isRemoteLoginOn == false }
+            clock.advance(by: .seconds(60))
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(looks.count == 1)
+            // Another window of the app does not count.
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: NSWindow())
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            #expect(looks.count == 1)
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: host.window)
+            await expectSoon("back from System Settings it looks once more") { looks.count == 2 }
+            clock.advance(by: .seconds(60))
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(looks.count == 2)
+            // One that sees this Mac may go at any time.
+            try fake.keys.add(book, name: "MacBook Pro", key: SSHKeyPair().publicKey)
+            await fake.visitors.refresh()
+            let before = looks.count
+            #expect(await clock.holds([.seconds(10)]))
+            clock.advance(by: .seconds(10))
+            await expectSoon("it does not look again") { looks.count > before }
         }
     }
 

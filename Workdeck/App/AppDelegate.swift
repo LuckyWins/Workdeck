@@ -588,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowOpener.shared.open(ReleaseNotesWindow.id)
         }
         visitors.onNewVisitor = { [unowned self] in notch.refresh(alerts: [.macConnected(name: $0)]) }
+        notch.isMacListed = { [unowned self] name in visitors.visitors.contains { $0.name == name } }
         notch.onOpenMacsSettings = { [unowned self] in openMacsSettings() }
         updates.start()
         MacAdder.removeLeftBehind()

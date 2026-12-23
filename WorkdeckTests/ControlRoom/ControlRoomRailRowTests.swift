@@ -41,14 +41,14 @@ struct ControlRoomRailHoverTests {
 
     @Test func aRowGoesOnceThePointerLeftItAndItsItem() {
         var hover = shown(a)
-        hover.enteredRow()
+        hover.enteredRow(a)
         hover.left(a)
         #expect(hover.due == nil, "it is on the row")
-        hover.leftRow()
+        hover.leftRow(a)
         #expect(hover.shown == a && hover.due == .milliseconds(100))
-        hover.enteredRow()
+        hover.enteredRow(a)
         #expect(hover.due == nil, "back in time")
-        hover.leftRow()
+        hover.leftRow(a)
         hover.timeCame()
         #expect(hover == ControlRoomRailHover())
     }
@@ -64,22 +64,105 @@ struct ControlRoomRailHoverTests {
         #expect(hover == ControlRoomRailHover())
     }
 
-    @Test func aChangeOfTheListTakesTheRow() {
+    /// A chat at work moves up the list each time it does something: the row the pointer is on stays through that.
+    @Test func aRowStaysWhileTheListMovesUnderIt() {
+        let moved = [ControlRoomPick.everyone, b, a]
+        // On the row, whatever slides under it.
         var hover = shown(a)
-        hover.listChanged(to: [.everyone, b, a])
-        #expect(hover.shown == nil && hover.due == .milliseconds(150), "it moved")
+        hover.enteredRow(a)
+        hover.left(a)
+        hover.listChanged(to: moved)
+        hover.entered(b, moved: false)
+        #expect(hover.shown == a && hover.due == nil)
+        // The item that is there by now has its row once the pointer is off this one.
+        hover.leftRow(a)
+        #expect(hover.shown == b && hover.due == nil)
+
+        // On the avatar: the pointer did not move, in either order.
+        for leavesFirst in [true, false] {
+            hover = shown(a)
+            if leavesFirst { hover.left(a, moved: false) }
+            hover.listChanged(to: moved)
+            hover.entered(b, moved: false)
+            if !leavesFirst { hover.left(a, moved: false) }
+            #expect(hover.shown == a && hover.due == nil)
+            hover.moved(over: b)
+            #expect(hover.shown == b, "it moved")
+        }
+        // With nothing where it was, until the pointer moves.
         hover = shown(a)
+        hover.listChanged(to: moved)
+        hover.left(a, moved: false)
+        #expect(hover.shown == a && hover.isSlidAway && hover.due == .milliseconds(100))
+        hover.timeCame()
+        #expect(hover == ControlRoomRailHover())
+
+        // In its menu.
+        hover = shown(a)
+        hover.enteredRow(a)
+        hover.menuChanged(isOpen: true)
+        hover.leftRow(a)
+        hover.listChanged(to: moved)
+        #expect(hover.shown == a && hover.due == nil)
+        // A rest is not begun anew, and the time to come back goes on.
+        hover = ControlRoomRailHover()
+        hover.entered(a)
+        hover.listChanged(to: moved)
+        #expect(hover.item == a && hover.due == .milliseconds(150))
+        hover.timeCame()
+        hover.left(a)
+        hover.listChanged(to: moved)
+        #expect(hover.shown == a && hover.due == .milliseconds(100))
+    }
+
+    @Test func aRowGoesWithItsChat() {
+        var hover = shown(a)
+        hover.enteredRow(a)
         hover.listChanged(to: [.everyone, b])
-        #expect(hover == ControlRoomRailHover(), "it went")
+        #expect(hover == ControlRoomRailHover())
+        hover.entered(a)
+        hover.listChanged(to: [.everyone, b])
+        #expect(hover == ControlRoomRailHover())
+    }
+
+    /// What was told of one row does not hold for the next.
+    @Test func beingOnARowEndsWithIt() {
+        var hover = shown(a)
+        hover.enteredRow(a)
+        hover.leftRow(a)
+        hover.entered(b)
+        // The last row, as it fades.
+        hover.enteredRow(a)
+        hover.left(b)
+        #expect(hover.shown == b && hover.due == .milliseconds(100))
+        hover.enteredRow(b)
+        hover.leftRow(a)
+        #expect(hover.shown == b && hover.due == nil)
+    }
+
+    /// The drag comes from that view whatever the list does.
+    @Test func aDragKeepsItsViewWhateverTheListDoes() {
+        var hover = shown(a)
+        hover.dragBegan()
+        let dragged = hover
+        hover.listChanged(to: [.everyone, b, a])
+        hover.listChanged(to: [.everyone, b])
+        #expect(hover == dragged)
+        hover.scrolled()
+        hover.hide()
+        hover.entered(b, moved: false)
+        #expect(hover.dragged == a && hover.shown == nil)
+        hover.entered(b)
+        #expect(hover.dragged == nil)
     }
 
     /// The view the drag comes from must outlive it.
     @Test func aDragTakesTheRowAndKeepsItsView() {
         var hover = shown(a)
-        hover.enteredRow()
+        hover.enteredRow(a)
         hover.dragBegan()
         #expect(hover.shown == nil && hover.dragged == a && hover.due == nil)
-        hover.leftRow()
+        hover.leftRow(a)
         #expect(hover.due == nil)
         hover.entered(b)
         #expect(hover.dragged == nil && hover.shown == nil && hover.due == .milliseconds(150))
@@ -90,10 +173,10 @@ struct ControlRoomRailHoverTests {
 
     @Test func aRowStaysWhileItsMenuIsOpen() {
         var hover = shown(a)
-        hover.enteredRow()
+        hover.enteredRow(a)
         hover.left(a)
         hover.menuChanged(isOpen: true)
-        hover.leftRow()
+        hover.leftRow(a)
         #expect(hover.shown == a && hover.due == nil)
         hover.menuChanged(isOpen: false)
         #expect(hover.shown == a && hover.due == .milliseconds(100))
@@ -141,9 +224,10 @@ struct ControlRoomRailRowTests {
             return frame.hitTest(content.convert(point, to: frame))
         }
 
-        static func pointer(_ type: NSEvent.EventType, _ window: NSWindow) -> NSEvent {
+        /// Somewhere else each time, as the pointer moves, but nowhere near a row; or at `place`, where it was.
+        static func pointer(_ type: NSEvent.EventType, _ window: NSWindow, at place: CGPoint? = nil) -> NSEvent {
             NSEvent.enterExitEvent(
-                with: type, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                with: type, location: place ?? CGPoint(x: -Double.random(in: 1...10_000), y: 0), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: 0, userData: nil
             )!
         }
@@ -159,16 +243,21 @@ struct ControlRoomRailRowTests {
     }
 
     private func show(
-        showsEnded: Bool = true, activate: @escaping (String) -> Void = { _ in }, _ body: (Rail, ControlRoomFixture) async throws -> Void
+        showsEnded: Bool = true, more: Int = 0, height: CGFloat = 900, activate: @escaping (String) -> Void = { _ in },
+        _ body: (Rail, ControlRoomFixture) async throws -> Void
     ) async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
+        for number in 0..<more {
+            let time = fixture.now.addingTimeInterval(-9_000 - Double(number))
+            fixture.lists.claude.append(ClaudeSession(id: "more-\(number)", cwd: "/p/tools", status: .idle, since: time, lastEventAt: time))
+        }
         let room = fixture.makeController(activate: activate)
         let grid = fixture.makeGrid(for: room)
         grid.place("review", in: 0)
         let view = ControlRoomWindow(controller: room, grid: grid, initialState: ControlRoomWindowState(isRail: true, showsEnded: showsEnded))
             .environment(\.controlRoomPaneTmux, Views.sleepingClient)
-        try await Views.show(view, size: CGSize(width: 1400, height: 900)) { window in
+        try await Views.show(view, size: CGSize(width: 1400, height: height)) { window in
             await Views.expectSoon { room.isOpen && Views.terminals(in: window).count == 1 }
             await room.settle()
             ControlRoomHosting.spin(0.2)
@@ -249,6 +338,84 @@ struct ControlRoomRailRowTests {
         }
     }
 
+    enum Held: CaseIterable { case onTheRow, onTheAvatar, onTheAvatarWithNothingUnder, inItsMenu, dragged }
+
+    /// Another chat does something and comes to the top.
+    @Test(arguments: Held.allCases) func theRowStaysAsTheListMoves(held: Held) async throws {
+        try await show(showsEnded: false) { rail, fixture in
+            let pick = ControlRoomPick.chat("review")
+            let card = try await rail.rest(on: pick)
+            let (item, frame) = (try rail.item(pick), rail.frame(card))
+            let model = try #require(item.model)
+            let place = CGPoint(x: -5, y: 0)
+            model.pointer = { _ in place }
+            item.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window, at: place))
+            let catcher = DragCatcher()
+            defer { catcher.stop() }
+            switch held {
+            case .onTheRow, .inItsMenu:
+                card.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
+                item.mouseExited(with: Rail.pointer(.mouseExited, rail.window))
+                if held == .inItsMenu { NotificationCenter.default.post(name: NSMenu.didBeginTrackingNotification, object: nil) }
+            case .onTheAvatar, .onTheAvatarWithNothingUnder: break
+            case .dragged:
+                let start = try #require(rail.window.contentView).convert(CGPoint(x: frame.midX, y: frame.midY), to: nil)
+                ControlRoomRowDragTests.drag(from: start, by: CGSize(width: 60, height: 0), in: rail.window)
+                await Views.expectSoon("no drag") { model.hover.dragged == pick }
+            }
+            for (step, id) in ["migrate", "review"].enumerated() {
+                let before = rail.room.live.map(\.id)
+                let time = fixture.now.addingTimeInterval(Double(step) - 5)
+                let index = try #require(fixture.lists.claude.firstIndex { $0.id == id })
+                fixture.lists.claude[index].lastEventAt = time
+                rail.room.receive([HookEvent(time: time, name: .preToolUse, sessionID: id)], from: .claudeCode)
+                await rail.room.settle()
+                #expect(rail.room.live.map(\.id) != before, "nothing moved")
+                ControlRoomHosting.spin(0.05)
+                guard step == 0 else { continue }
+                // What AppKit tells of as items slide under a pointer that is still.
+                if [.onTheAvatar, .onTheAvatarWithNothingUnder].contains(held) {
+                    item.mouseExited(with: Rail.pointer(.mouseExited, rail.window, at: place))
+                }
+                if held == .onTheAvatar {
+                    try rail.item(.chat("migrate")).mouseEntered(with: Rail.pointer(.mouseEntered, rail.window, at: place))
+                }
+            }
+            await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
+            #expect(card.window != nil && rail.card === card && rail.frame(card) == frame)
+            #expect(held == .dragged ? model.hover.dragged == pick : model.hover.shown == pick)
+            if held == .onTheAvatarWithNothingUnder {
+                model.pointer = { _ in CGPoint(x: -50, y: 0) }
+                await Views.expectSoon("it stayed once the pointer moved") { rail.card == nil }
+            }
+            if held == .inItsMenu { NotificationCenter.default.post(name: NSMenu.didEndTrackingNotification, object: nil) }
+        }
+    }
+
+    /// Nobody else tells of the pointer.
+    @Test func theItemAndTheRowWatchThePointer() async throws {
+        try await show { rail, _ in
+            let card = try await rail.rest(on: .chat("migrate"))
+            let watched: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect]
+            let views: [(NSView, NSTrackingArea.Options)] = [(try rail.item(.chat("migrate")), watched), (card, watched.union(.cursorUpdate))]
+            for (view, wanted) in views {
+                #expect(view.trackingAreas.contains { $0.options.isSuperset(of: wanted) && $0.owner === view }, "\(type(of: view))")
+            }
+        }
+    }
+
+    /// The row a drag began on lies unseen over a terminal.
+    @Test func anUnseenRowHasNoPointerOfItsOwn() async throws {
+        try await show { rail, _ in
+            let card = try await rail.rest(on: .chat("migrate"))
+            #expect(card.pointerArea == card.bounds)
+            let model = try #require(try rail.item(.chat("migrate")).model)
+            model.dragBegan()
+            await Views.expectSoon("the drag took no row") { model.hover.dragged != nil }
+            #expect(card.window != nil && card.pointerArea == nil)
+        }
+    }
+
     enum End: CaseIterable { case picker, card, openList, otherWindow, scroll, chatGone }
 
     @Test(arguments: End.allCases) func theRowGoes(end: End) async throws {
@@ -282,6 +449,78 @@ struct ControlRoomRailRowTests {
                 item.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
                 #expect(model.hover == ControlRoomRailHover(), "none comes under it")
             }
+        }
+    }
+
+    /// The item goes, the pointer goes on along the row, and the time comes before AppKit tells of it.
+    @Test func aRowStaysUnderAPointerNobodyToldOfYet() async throws {
+        try await show { rail, _ in
+            let card = try await rail.rest(on: .chat("migrate"))
+            let item = try rail.item(.chat("migrate"))
+            let model = try #require(item.model)
+            let place = CGPoint(x: -5, y: 0)
+            model.pointer = { _ in place }
+            item.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window, at: place))
+            item.mouseExited(with: Rail.pointer(.mouseExited, rail.window, at: place))
+            #expect(model.hover.isSlidAway)
+            let onRow = card.convert(CGPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
+            model.pointer = { _ in onRow }
+            await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
+            #expect(model.hover.shown == .chat("migrate") && model.hover.due == nil && rail.card === card)
+            card.mouseExited(with: Rail.pointer(.mouseExited, rail.window))
+            await Views.expectSoon("the row stayed") { rail.card == nil }
+        }
+    }
+
+    /// The item's view goes with its line in the list, the row stays under the pointer.
+    @Test func aRowWithoutItsItemGoesWithTheWindowsFocus() async throws {
+        try await show { rail, _ in
+            let card = try await rail.rest(on: .chat("migrate"))
+            let item = try rail.item(.chat("migrate"))
+            let model = try #require(item.model)
+            card.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
+            item.removeFromSuperview()
+            #expect(item.window == nil && model.hover.shown == .chat("migrate"))
+            model.windowLeft(NSWindow())
+            #expect(model.hover.shown != nil, "another window")
+            model.windowLeft(rail.window)
+            #expect(model.hover.shown == nil)
+        }
+    }
+
+    /// With the rail at its end a chat that goes makes the list shorter, which moves what is seen of it: nobody scrolled.
+    @Test func aShorterListIsNoScroll() async throws {
+        try await show(showsEnded: false, more: 30, height: 500) { rail, fixture in
+            let clip = try #require(try rail.item(.everyone).enclosingScrollView?.contentView)
+            // The list knows its height only once its rows were seen.
+            var end = 0.0
+            while let last = clip.documentView.map({ $0.frame.maxY - clip.bounds.height }), last > end + 1 {
+                end = last
+                clip.scroll(to: CGPoint(x: 0, y: end))
+                clip.enclosingScrollView?.reflectScrolledClipView(clip)
+                ControlRoomHosting.spin(0.2)
+            }
+            #expect(end > 300 && abs(clip.bounds.minY - end) < 1, "\(end)")
+            // The topmost chat that is seen whole.
+            let items = Views.views(ControlRoomRailItem.ItemView.self, in: clip).map { ($0.pick, $0.convert($0.bounds, to: clip)) }
+            let pick = try #require(items.filter { clip.bounds.contains($0.1) && $0.0 != .everyone }.min { $0.1.minY < $1.1.minY }?.0)
+            let card = try await rail.rest(on: pick)
+            let model = try #require(try rail.item(pick).model)
+            card.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
+            let before = clip.bounds.minY
+            var seen: [String] = []
+            let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { _ in
+                MainActor.assumeIsolated { seen.append("\(clip.bounds.minY) of \(clip.documentView?.frame.height ?? 0)") }
+            }
+            defer { NotificationCenter.default.removeObserver(watch) }
+            fixture.lists.claude.removeAll { ["more-3", "more-4", "more-5"].contains($0.id) }
+            rail.room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "more-3")], from: .claudeCode)
+            await rail.room.settle()
+            await ControlRoomHosting.poll(timeout: .milliseconds(600)) { false }
+            #expect(clip.bounds.minY < before, "\(seen)")
+            #expect(model.hover.shown == pick && rail.card === card, "\(seen)")
+            clip.setBoundsOrigin(CGPoint(x: 0, y: clip.bounds.minY - 6))
+            #expect(model.hover.shown == nil, "that is a scroll")
         }
     }
 

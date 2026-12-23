@@ -123,26 +123,40 @@ struct ControlRoomMacRows: View {
 
 /// Tells where its top is in the list it lies in, and how high the list's window is: SwiftUI's own scroll geometry counts the
 /// rows by a guess until they are drawn.
-private struct ControlRoomListPlace: NSViewRepresentable {
+struct ControlRoomListPlace: NSViewRepresentable {
     let onChange: (_ top: CGFloat, _ list: CGFloat) -> Void
 
     func makeNSView(context: Context) -> Probe { Probe() }
 
-    func updateNSView(_ probe: Probe, context: Context) { probe.onChange = onChange }
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.onChange = onChange
+        probe.look()
+    }
 
     final class Probe: NSView {
         var onChange: ((CGFloat, CGFloat) -> Void)?
         private var told: (CGFloat, CGFloat) = (0, 0)
         private weak var table: NSTableView?
+        /// The list's row it is in, which moves as the rows over it come and go, with the table as high as it was.
+        private weak var row: NSTableRowView?
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            NotificationCenter.default.removeObserver(self)
-            table = sequence(first: self as NSView, next: \.superview).lazy.compactMap { $0 as? NSTableView }.first
-            guard window != nil, let table, let scroll = table.enclosingScrollView else { return }
-            for view in [table, scroll] {
-                view.postsFrameChangedNotifications = true
-                NotificationCenter.default.addObserver(self, selector: #selector(tell), name: NSView.frameDidChangeNotification, object: view)
+            look()
+        }
+
+        /// The list may have it in another row by now.
+        func look() {
+            let views = sequence(first: self as NSView, next: \.superview)
+            let table = window == nil ? nil : views.lazy.compactMap { $0 as? NSTableView }.first
+            let row = window == nil ? nil : views.lazy.compactMap { $0 as? NSTableRowView }.first
+            if table !== self.table || row !== self.row {
+                NotificationCenter.default.removeObserver(self)
+                (self.table, self.row) = (table, row)
+                for view in [table, row, table?.enclosingScrollView].compactMap({ $0 as NSView? }) {
+                    view.postsFrameChangedNotifications = true
+                    NotificationCenter.default.addObserver(self, selector: #selector(tell), name: NSView.frameDidChangeNotification, object: view)
+                }
             }
             tell()
         }

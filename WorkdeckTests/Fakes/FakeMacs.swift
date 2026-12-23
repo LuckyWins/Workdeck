@@ -19,6 +19,16 @@ nonisolated struct SetHostKeys: HostKeyReading {
     func read() async -> [SSHPublicKey]? { keys }
 }
 
+/// Remote Login is off, and how often that was looked for.
+@MainActor final class LookedFor: HostKeyReading {
+    private(set) var count = 0
+
+    nonisolated func read() async -> [SSHPublicKey]? {
+        await MainActor.run { count += 1 }
+        return nil
+    }
+}
+
 private final class NoNetworkChanges: NetworkChanges {
     var onChange: (() -> Void)?
     func start() {}
@@ -34,7 +44,7 @@ final class FakeMacs {
     let keys: AuthorizedKeys
     let store: MacsStore
 
-    init(_ added: [AddedMac] = [], isRemoteLoginOn: Bool = true) {
+    init(_ added: [AddedMac] = [], isRemoteLoginOn: Bool = true, hostKeys: (any HostKeyReading)? = nil) {
         let folder = MacsFolder.made(), facts = FakeMacFacts()
         store = MacsStore(folder: folder, facts: facts)
         for mac in added { try? store.save(mac) }
@@ -43,7 +53,7 @@ final class FakeMacs {
             store: store, folder: folder, facts: facts, ssh: ssh, resolver: SSHResolver(ssh: ssh, configuration: nil),
             network: NoNetworkChanges(), clock: ManualClock())
         visitors = VisitorsController(
-            store: store, facts: facts, keys: keys, hostKeys: SetHostKeys(keys: isRemoteLoginOn ? [SSHKeyPair().publicKey] : nil),
+            store: store, facts: facts, keys: keys, hostKeys: hostKeys ?? SetHostKeys(keys: isRemoteLoginOn ? [SSHKeyPair().publicKey] : nil),
             clock: ManualClock(), beginActivity: { {} })
         visitors.start()
     }

@@ -101,7 +101,9 @@ struct ControlRoomAddMacCard: View {
             if let error { announce(error.message(model.name)) }
         }
         .onChange(of: model.way) { _, way in
-            if case .password = way, model.picked != nil { takesKeyboard = .password }
+            guard case .password = way else { return }
+            if let box = Words.addMacBox(way, name: model.name) { announce(box.title) }
+            if model.picked != nil { takesKeyboard = .password }
         }
     }
 

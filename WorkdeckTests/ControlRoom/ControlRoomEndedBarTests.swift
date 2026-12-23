@@ -675,6 +675,43 @@ final class ControlRoomEndedBarTests {
         room.isOpen = false
     }
 
+    /// It goes on already, in the pane it was dropped on.
+    @Test func aPickOfAChatThatWasJustDroppedDoesNothing() async throws {
+        await open(["a": "a"], slots: ["a"], layout: .twoByTwo)
+        await past.past.refresh()?.value
+        let row = try #require(past.past.rows(query: "").rows.first { past.past.chat(ofRow: $0.id)?.sessionID == "old" })
+        let read = TestGate()
+        past.gate = read
+        // The picker offers what was read before, while it is read again.
+        _ = past.past.refresh()
+        #expect(grid.drop(["ended-chat:old"], in: 1))
+        grid.openPicker(for: 2)
+        grid.choose(.past(row.id))
+        #expect(grid.pickerSlot == nil && continuer.asked.isEmpty && grid.isContinuing(in: 1) && !grid.isContinuing(in: 2))
+        read.open()
+        #expect(await yields { !continuer.asked.isEmpty })
+        #expect(continuer.asked.map(\.target) == [.picked(1)])
+        room.isOpen = false
+    }
+
+    /// Should another start of it be under way all the same, the pane kept for that one is not the drop's to give back.
+    @Test func theReadOfADropTakesNoOthersPane() async throws {
+        await open(["a": "a"], slots: ["a"], layout: .twoByTwo)
+        let (read, start) = (TestGate(), TestGate())
+        past.gate = read
+        continuer.gate = { await start.wait() }
+        #expect(grid.drop(["ended-chat:old"], in: 1))
+        grid.continueChat(ChatToContinue(sessionID: "old", account: "work"), in: .picked(2), takesKeyboard: false)
+        grid.reserve(.picked(2), for: "old", takesKeyboard: false)
+        read.open()
+        #expect(!(await yields { continuer.asked.count > 1 }))
+        grid.reserve(.free, for: "n", takesKeyboard: false)
+        #expect(grid.pane(for: .free) == 3, "pane 3 is kept no longer")
+        start.open()
+        #expect(await yields { !grid.isContinuing("old") })
+        room.isOpen = false
+    }
+
     /// The card says why, and the pane is free again.
     @Test func aDropThatCannotGoOnSaysWhy() async throws {
         await open()

@@ -42,6 +42,8 @@ final class NotchComposer {
     @ObservationIgnored var onOpenReleaseNotes: ((String) -> Void)?
     /// A click on a new Mac's alert: Settings at the Macs (other Macs spec §5).
     @ObservationIgnored var onOpenMacsSettings: (() -> Void)?
+    /// Whether a Mac of this name still sees this one: it may have been removed while its alert waited.
+    @ObservationIgnored var isMacListed: (String) -> Bool = { _ in true }
     /// Every alert as it comes, with its time: Control Room keeps the limit alerts for its feed (control room spec §5).
     @ObservationIgnored var onAlert: ((LimitsAlert, Date) -> Void)?
     /// A recap card waits for Got it: the notch stays up whatever the mode.
@@ -49,6 +51,8 @@ final class NotchComposer {
     /// The quick notes panel is open where the notch is: the notch hides and alerts wait (quick notes spec §3).
     @ObservationIgnored private(set) var isSuspended = false
     @ObservationIgnored private var suspendedAlerts: [LimitsAlert] = []
+    /// A new Mac is told of once: it waits for the demo's end.
+    @ObservationIgnored private var alertsAfterDemo: [LimitsAlert] = []
     /// The limits' level while the menu bar text would show them but the mode hides it; `.noData` otherwise.
     private(set) var iconLevel = LimitsLevel.noData
 
@@ -199,7 +203,10 @@ final class NotchComposer {
         guard !parts.isEmpty else { return }
         // The demo shows only itself: other agents and their real alerts wait (demo mode spec §2.3).
         let demoParts = parts.filter(\.isDemo)
-        let alerts = demoParts.isEmpty ? alerts : []
+        let isNewMac = { (alert: LimitsAlert) in if case .macConnected = alert { true } else { false } }
+        let waited = alertsAfterDemo.filter { if case let .macConnected(name) = $0 { isMacListed(name) } else { true } }
+        alertsAfterDemo = demoParts.isEmpty ? [] : waited + alerts.filter(isNewMac)
+        let alerts = demoParts.isEmpty ? waited + alerts : []
         if !alerts.isEmpty {
             noteAlerts()
         }
