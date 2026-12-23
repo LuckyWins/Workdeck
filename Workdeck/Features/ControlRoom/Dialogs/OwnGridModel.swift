@@ -17,6 +17,8 @@ final class OwnGridModel {
     @ObservationIgnored private let onSave: (ControlRoomGridShape) -> Void
     @ObservationIgnored private let onDelete: () -> Void
     @ObservationIgnored private let first: ControlRoomGridShape
+    /// Someone set the columns' widths, or the rows' heights, here: they are kept.
+    @ObservationIgnored private var hasDraggedLines = false
 
     init(
         shape: ControlRoomGridShape, editing: String?, leaving: @escaping (ControlRoomGridShape) -> Int,
@@ -39,6 +41,7 @@ final class OwnGridModel {
         guard axis != shape.axis else { return }
         let counts = shape.counts.prefix(Shape.lineLimit(axis)).map { min($0, Shape.paneLimit(axis)) }
         change(to: .equal(axis, counts))
+        hasDraggedLines = false
     }
 
     func canAddPane(to line: Int) -> Bool { shape(adding: 1, to: line) != nil }
@@ -48,11 +51,22 @@ final class OwnGridModel {
     func takePane(from line: Int) { change(to: shape(adding: -1, to: line)) }
 
     var canAddLine: Bool { withNewLine != nil }
-    func addLine() { change(to: withNewLine) }
+    /// One more, as wide or high as an equal share. Without the room for so many `drawsEqual` says they are drawn equal, and
+    /// a new grid takes that over: saved in proportion, it would show other sizes in a larger window than the card did. Sizes
+    /// set here, or saved with the grid that is edited, stay.
+    func addLine(drawsEqual: (ControlRoomGridShape) -> Bool = { _ in false }) {
+        guard var next = withNewLine else { return }
+        if !isEditing, !hasDraggedLines, drawsEqual(next) {
+            let lines = next.lines.map { Shape.Line(share: 1 / Double(next.lines.count), panes: $0.panes) }
+            next = Shape(axis: next.axis, lines: lines) ?? next
+        }
+        change(to: next)
+    }
 
     /// A border was dragged. One of another form is a drag the grid changed under.
     func resize(to shape: ControlRoomGridShape) {
         guard shape.hasForm(of: self.shape) else { return }
+        if shape.lines.map(\.share) != self.shape.lines.map(\.share) { hasDraggedLines = true }
         self.shape = shape
     }
 

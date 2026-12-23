@@ -129,6 +129,36 @@ struct ControlRoomOwnGridCardTests {
         }
     }
 
+    /// ⌘N does nothing over it, and a question about a chat waits until it is done: it shows then, or goes with a pane the
+    /// new grid has not.
+    @Test func newChatAndAQuestionWaitForTheCard() async throws {
+        try await showWindow(chats: ["a", "b", "c", "d"]) { window, _, grid in
+            let chat = NewChatFixture()
+            grid.newChatSources = { chat.sources }
+            for saves in [false, true] {
+                let model = try await open(grid, in: window)
+                Cards.commandN(in: window)
+                guard case let .ownGrid(shown) = grid.dialogs.open, shown === model else {
+                    Issue.record("⌘N took its place")
+                    return
+                }
+                await grid.close(3, session: "d")
+                #expect(grid.closeConfirmation?.slot == 3 && !grid.showsCloseCard)
+                if saves {
+                    try Cards.press("Column 2, one pane less", in: window)
+                    Cards.return(in: window)
+                    #expect(!grid.showsCard && grid.closeConfirmation == nil && grid.grid.onScreen == ["a", "b", "c"])
+                } else {
+                    Cards.escape(in: window)
+                    #expect(grid.dialogs.open == nil && grid.showsCloseCard)
+                    grid.answerCloseCard(.cancel)
+                    #expect(!grid.showsCard)
+                }
+                await Views.expectSoon { Views.shownCard(in: window) == nil }
+            }
+        }
+    }
+
     // MARK: Building
 
     /// Clicks go where the buttons are drawn: under the columns, beside the rows. A dim one takes none.
@@ -181,6 +211,92 @@ struct ControlRoomOwnGridCardTests {
             Cards.type(" ", in: window)
             await Views.expectSoon("Space did not turn it") { Cards.stop("Row 2, one pane more", in: window) != nil }
             #expect(Cards.stop("Column 1", in: window) == nil)
+        }
+    }
+
+    /// 2×2 at 0.7 and 0.3 with no room for a third column: the card draws three equal ones, and Save keeps those. Shares
+    /// someone set in the card, and those of a grid that is edited, stay.
+    @Test func aNewGridSavesTheEqualColumnsItShows() async throws {
+        let dragged = try #require(ControlRoomGridShape(axis: .columns, lines: [
+            .init(share: 0.7, panes: [0.6, 0.4]), .init(share: 0.3, panes: [0.5, 0.5]),
+        ]))
+        @MainActor func shares(_ model: OwnGridModel) -> [Int] { model.shape.lines.map { Int(($0.share * 100).rounded()) } }
+        @MainActor func add(in window: NSWindow) async throws {
+            try Cards.press("One column more", in: window)
+            await Views.expectSoon { Cards.stop("Column 3, one pane less", in: window) != nil }
+        }
+        try await showWindow { window, _, grid in
+            grid.resize(to: dragged, of: "2x2")
+            let new = try await open(grid, in: window)
+            try requireThird(grid, false)
+            try await add(in: window)
+            #expect(shares(new) == [33, 33, 33])
+            #expect(new.shape.lines.map(\.panes) == [[0.6, 0.4], [0.5, 0.5], [1]])
+            grid.dialogs.close()
+
+            // Dragged in the card first.
+            let here = try await open(grid, in: window)
+            here.resize(to: try #require(ControlRoomGridShape(axis: .columns, lines: [
+                .init(share: 0.6, panes: [0.6, 0.4]), .init(share: 0.4, panes: [0.5, 0.5]),
+            ])))
+            try await add(in: window)
+            #expect(shares(here) == [40, 27, 33])
+            grid.dialogs.close()
+
+            // A border inside a column says nothing of the columns' widths.
+            let inside = try await open(grid, in: window)
+            inside.resize(to: try #require(ControlRoomGridShape(axis: .columns, lines: [
+                .init(share: 0.7, panes: [0.5, 0.5]), .init(share: 0.3, panes: [0.5, 0.5]),
+            ])))
+            try await add(in: window)
+            #expect(shares(inside) == [33, 33, 33])
+            grid.dialogs.close()
+
+            try #require(grid.saveOwnGrid(dragged, replacing: nil))
+            let edited = try await open(grid, editing: grid.grid.layout.id, in: window)
+            try await add(in: window)
+            #expect(shares(edited) == [47, 20, 33])
+        }
+        // With the room for a third it is drawn in proportion, and saved so.
+        try await showWindow(size: CGSize(width: 1900, height: 900)) { window, _, grid in
+            grid.resize(to: dragged, of: "2x2")
+            let model = try await open(grid, in: window)
+            try requireThird(grid, true)
+            try await add(in: window)
+            #expect(shares(model) == [47, 20, 33])
+        }
+    }
+
+    private func requireThird(_ grid: ControlRoomGridController, _ fits: Bool) throws {
+        let three = try #require(ControlRoomGridShape.equal(.columns, [2, 2, 1]))
+        let bounds = CGRect(origin: .zero, size: grid.panesSize)
+        try #require(three.canResize(lineBordersIn: bounds, smallest: ControlRoomPaneMetrics.smallestPane) == fits, "the grid is \(bounds.size)")
+    }
+
+    /// A column that goes takes its buttons along: the keyboard goes on to the last column's, so Tab goes on from there.
+    @Test func theKeyboardStaysAtTheStepsWhenAColumnGoes() async throws {
+        try await showWindow { window, _, grid in
+            grid.saveOwnGrid(try #require(.equal(.columns, [2, 1, 1])), replacing: nil)
+            let model = try await open(grid, in: window)
+            @MainActor func focused() -> String? { (window.firstResponder as? ControlRoomCardStop.Stop)?.accessibilityLabel() }
+            window.makeFirstResponder(Cards.stop("Column 3, one pane less", in: window))
+            Cards.type(" ", in: window)
+            #expect(model.shape.counts == [2, 1])
+            await Views.expectSoon("the keyboard is at \(String(describing: window.firstResponder))") { focused() == "Column 2, one pane less" }
+            Cards.tab(in: window)
+            #expect(focused() == "Column 2, one pane more")
+            // Down to two panes: no − is left to press, and + has it.
+            window.makeFirstResponder(Cards.stop("Column 2, one pane less", in: window))
+            Cards.type(" ", in: window)
+            await Views.expectSoon("the keyboard is at \(String(describing: window.firstResponder))") { focused() == "Column 1, one pane more" }
+            // A click takes no keyboard to them.
+            model.addLine()
+            await Views.expectSoon { Cards.stop("Column 2, one pane less", in: window) != nil }
+            window.makeFirstResponder(Cards.stop("Columns", in: window))
+            Views.click(at: Self.frame(try #require(Cards.stop("Column 2, one pane less", in: window)), in: window).center, in: window)
+            await Views.expectSoon { model.shape.counts == [2] }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(focused() == "Columns")
         }
     }
 

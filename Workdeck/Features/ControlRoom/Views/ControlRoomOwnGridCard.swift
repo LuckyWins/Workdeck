@@ -60,10 +60,18 @@ struct ControlRoomOwnGridCard: View {
     /// What the card has across, less in a narrow window.
     @State private var room = Metrics.width - 2 * ControlRoomDialogCardMetrics.horizontalPadding
     @State private var deleteHasKeyboard = false
+    /// The − or + with the keyboard, and the one that is to take it.
+    @State private var focusedStep: Step?
+    @State private var nextStep: Step?
     @Environment(\.controlRoomAnnounce) private var announce
 
     private typealias Metrics = ControlRoomOwnGridMetrics
     private typealias Words = ControlRoomText
+
+    private struct Step: Equatable {
+        let line: Int
+        let adds: Bool
+    }
 
     var body: some View {
         let title = model.isEditing ? Words.editGridTitle : Words.newGrid
@@ -159,7 +167,7 @@ struct ControlRoomOwnGridCard: View {
             ForEach(model.shape.lines.indices, id: \.self) { line in
                 steps(line, frames: frames, beside: area)
             }
-            addLine.placed(in: model.shape.axis == .columns
+            addLine(in: CGRect(origin: .zero, size: size), smallest: smallest).placed(in: model.shape.axis == .columns
                 ? CGRect(x: area.maxX + Metrics.gap, y: area.minY, width: Metrics.addWidth, height: area.height)
                 : CGRect(x: area.minX, y: area.maxY + Metrics.gap, width: area.width, height: Metrics.under))
         }
@@ -189,7 +197,7 @@ struct ControlRoomOwnGridCard: View {
         let isStacked = !isColumns && frame.height >= both
         let layout = isStacked ? AnyLayout(VStackLayout(spacing: Metrics.stepSpacing)) : AnyLayout(HStackLayout(spacing: Metrics.stepSpacing))
         return layout {
-            step("−", line: line, adds: false, isEnabled: model.canTakePane(from: line)) { model.takePane(from: line) }
+            step("−", line: line, adds: false, isEnabled: model.canTakePane(from: line)) { takePane(from: line) }
             step("+", line: line, adds: true, isEnabled: model.canAddPane(to: line)) { model.addPane(to: line) }
         }
         .placed(in: isColumns
@@ -197,9 +205,25 @@ struct ControlRoomOwnGridCard: View {
             : CGRect(x: area.maxX + Metrics.gap, y: frame.midY - both / 2, width: isStacked ? Metrics.under : both, height: both))
     }
 
+    /// With the last pane the column goes, and the last column's buttons with it: the keyboard goes on to those of the
+    /// column that is the last one now, or Tab would begin at the card's top again.
+    private func takePane(from line: Int) {
+        let focused = focusedStep
+        model.takePane(from: line)
+        let last = model.shape.lines.count - 1
+        guard let focused, focused.line > last else { return }
+        nextStep = Step(line: last, adds: focused.adds || !model.canTakePane(from: last))
+    }
+
     private func step(_ sign: String, line: Int, adds: Bool, isEnabled: Bool, action: @escaping () -> Void) -> some View {
         let label = Words.ownGridStep(model.shape.axis, line: line + 1, adds: adds)
-        return ControlRoomOwnGridButton(label: label, isEnabled: isEnabled, action: action) { isHovered in
+        let step = Step(line: line, adds: adds)
+        return ControlRoomOwnGridButton(
+            label: label, isEnabled: isEnabled, takesKeyboard: nextStep == step, onTookKeyboard: { nextStep = nil },
+            onFocusChange: { hasKeyboard in
+                if hasKeyboard { focusedStep = step } else if focusedStep == step { focusedStep = nil }
+            }, action: action
+        ) { isHovered in
             let shape = RoundedRectangle(cornerRadius: Metrics.stepRadius, style: .continuous)
             Text(verbatim: sign)
                 .font(.system(size: 14))
@@ -210,10 +234,11 @@ struct ControlRoomOwnGridCard: View {
         }
     }
 
-    private var addLine: some View {
+    private func addLine(in area: CGRect, smallest: CGSize) -> some View {
         let axis = model.shape.axis
         return ControlRoomOwnGridButton(
-            label: Words.ownGridAddLine(axis), isEnabled: model.canAddLine, radius: Metrics.radius, action: model.addLine
+            label: Words.ownGridAddLine(axis), isEnabled: model.canAddLine, radius: Metrics.radius,
+            action: { model.addLine(drawsEqual: { !$0.canResize(lineBordersIn: area, smallest: smallest) }) }
         ) { isHovered in
             let shape = RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
             Text(verbatim: axis == .columns ? "+" : Words.ownGridAddRow)
@@ -233,6 +258,9 @@ private struct ControlRoomOwnGridButton<Look: View>: View {
     var isPicked: Bool?
     var isEnabled = true
     var radius = ControlRoomOwnGridMetrics.stepRadius
+    var takesKeyboard = false
+    var onTookKeyboard: () -> Void = {}
+    var onFocusChange: (Bool) -> Void = { _ in }
     let action: () -> Void
     @ViewBuilder let look: (_ isHovered: Bool) -> Look
 
@@ -248,7 +276,13 @@ private struct ControlRoomOwnGridButton<Look: View>: View {
             .accessibilityHidden(true)
             .modifier(ControlRoomChoiceFocus(isOn: hasKeyboard, radius: radius))
             .overlay {
-                ControlRoomCardStop(label: label, isPicked: isPicked, isEnabled: isEnabled, onFocusChange: { hasKeyboard = $0 }, action: action)
+                ControlRoomCardStop(
+                    label: label, isPicked: isPicked, isEnabled: isEnabled, takesKeyboard: takesKeyboard, onTookKeyboard: onTookKeyboard,
+                    onFocusChange: {
+                        hasKeyboard = $0
+                        onFocusChange($0)
+                    }, action: action
+                )
             }
             .onHover { isHovered = $0 }
             .help(isPicked == nil ? label : "")
