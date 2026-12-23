@@ -10,6 +10,8 @@ final class ControlRoomDialogs {
         case welcome(WelcomeModel)
         case newChat(NewChatModel)
         case limit(LimitSwitchModel)
+        case addMac(AddMacModel)
+        case removeMac(RemoveMacModel)
     }
 
     private(set) var open: Kind?
@@ -22,6 +24,8 @@ final class ControlRoomDialogs {
     @ObservationIgnored var isBlocked: () -> Bool = { false }
     /// Runs a change of `open` with what it does to the keyboard and the other cards; set by the grid controller.
     @ObservationIgnored var changing: (_ change: () -> Void) -> Void = { $0() }
+    /// "Add a Mac…" on the New chat card: its card takes the open one's place; set by the grid controller.
+    @ObservationIgnored var openAddMac: () -> Void = {}
 
     /// Opens a card; `false`, and nothing changes, while any card shows, the close card included.
     @discardableResult
@@ -47,8 +51,9 @@ final class ControlRoomDialogs {
         close()
     }
 
-    /// The window closed: its card goes with it, and gives no keyboard back.
+    /// The window closed, or Workdeck quits: its card goes with it, and gives no keyboard back.
     func discard() {
+        if case let .addMac(model) = open { model.close() }
         open = nil
         actions = nil
     }

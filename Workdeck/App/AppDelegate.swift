@@ -397,6 +397,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store: macsStore, folder: MacsFolder(supportDirectory: WorkdeckPaths.standard().supportDirectory), facts: SystemMacFacts(),
         ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil), network: SystemNetworkChanges())
 
+    /// What Control Room shows of them, and adds and removes them with (other Macs spec §5, §6).
+    private var controlRoomMacs: ControlRoomMacs {
+        let (store, facts, home) = (macsStore, SystemMacFacts(), FileManager.default.homeDirectoryForCurrentUser)
+        let resolver = SSHResolver(ssh: SystemSSH(), configuration: nil)
+        let finder = MacFinder(browser: BonjourBrowser(), resolver: resolver, facts: facts, home: home)
+        let adder = MacAdder(store: store, facts: facts, macs: macs, ssh: SystemSSH(), resolver: resolver, home: home, isNetworkRefused: { finder.isRefused })
+        return ControlRoomMacs(
+            controller: macs, adding: AddMacSources(finder: finder, adder: adder, added: { store.macs }, userName: facts.userName),
+            openMacsSettings: { WindowOpener.shared.open(WindowOpener.settings) }
+        )
+    }
+
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
     /// A separate instance of Workdeck bootstraps the server's job (`TmuxJobInstance`): one Workdeck bootstrapped itself
@@ -455,6 +467,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // What a quit from the menu would also do, except restoring sleep.
             demo.stop()
             recap.save()
+            controlRoomGrid.dialogs.discard()
             macs.stop()
             appLink?.stop()
             visitors.stop()
@@ -514,6 +527,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard !demo.isActive else { return nil }
             return WelcomeSources(controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, tmux: workdeckTmux)
         }
+        controlRoomGrid.macs = controlRoomMacs
         claudeCode.sessions.store.onEvents = { [chats] in
             controlRoom.receive($0, from: .claudeCode)
             chats.noteReports($0)
@@ -610,6 +624,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         recap.save()
         // Not in the tests' host, which has not started them: making them writes this Mac's key.
         if restartSignal != nil {
+            controlRoomGrid.dialogs.discard()
             macs.stop()
             visitors.stop()
         }

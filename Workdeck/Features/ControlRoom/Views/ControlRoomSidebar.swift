@@ -42,13 +42,17 @@ nonisolated enum ControlRoomListMetrics {
     static let stripeWidth: CGFloat = 2
     /// Between the stripe and the avatar.
     static let chatPadding: CGFloat = 7
+    /// Over the Macs, at least, and under them at the window's bottom: with less there the list would scroll by its own
+    /// padding.
+    static let macsSpacing: CGFloat = 14
+    static let macsBottom: CGFloat = 14
     static let everyoneRadius: CGFloat = 11
     static let chatRadius: CGFloat = 9
 }
 
 /// The list (spec §4, §12.7): Everyone, the live chats under their repositories, and the chats that ended in the kept
-/// days; rows move to their new places with animation and the rings move with their chats' status (spec §12.8). As a
-/// rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
+/// days, last the Macs (`ControlRoomMacRows`); rows move to their new places with animation and the rings move with their
+/// chats' status (spec §12.8). As a rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
 /// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
 /// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux drags onto a pane (terminals
 /// spec §7).
@@ -99,6 +103,10 @@ struct ControlRoomSidebar: View {
                             }
                         }
                     }
+                }
+                if let grid, let macs = grid.macs, !state.isRail {
+                    ControlRoomMacRows(macs: macs, grid: grid, chats: controller.live.count)
+                        .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                 }
             }
             .listStyle(.sidebar)

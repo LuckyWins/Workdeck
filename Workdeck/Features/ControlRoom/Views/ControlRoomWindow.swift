@@ -269,6 +269,10 @@ private struct ControlRoomOpenDialog: View {
             ControlRoomNewChatCard(model: model, dialogs: dialogs)
         case let .limit(model):
             ControlRoomLimitCard(model: model, dialogs: dialogs)
+        case let .addMac(model):
+            ControlRoomAddMacCard(model: model, dialogs: dialogs)
+        case let .removeMac(model):
+            ControlRoomRemoveMacCard(model: model, dialogs: dialogs)
         }
     }
 }

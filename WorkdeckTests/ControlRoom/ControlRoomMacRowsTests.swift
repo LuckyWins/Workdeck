@@ -1,0 +1,288 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Workdeck
+
+/// The list's Macs, and the card that removes one (other Macs spec §5, §6, artboards 0P, 0Q and 0H). One test at a time, as
+/// every card's.
+@MainActor
+@Suite(.serialized)
+struct ControlRoomMacRowsTests {
+    private typealias Views = ControlRoomGridViewsTests
+    private typealias Cards = ControlRoomNewChatCardTests
+    private let cards = ControlRoomNewChatCardTests()
+
+    /// Mac mini and Studio, added; the one answers, the other as told.
+    private func added(_ studio: FakeSSH.Answer) throws -> ControlRoomMacsFixture {
+        let macs = try ControlRoomMacsFixture(added: [.made(addresses: ["mac-mini.local"]), .made("Studio", id: .studio, addresses: ["studio.local"])])
+        macs.ssh.answers = ["mac-mini.local": .mac(.made()), "studio.local": studio]
+        return macs
+    }
+
+    private static func isOnline(_ macs: ControlRoomMacsFixture, _ id: MacID = .mini) -> Bool {
+        if case .connected = macs.controller.macs.first(where: { $0.id == id })?.status { true } else { false }
+    }
+
+    /// The lines of the list's column.
+    private static func list(in window: NSWindow) throws -> [Cards.Line] {
+        // The glass is left blank in a picture of the window, and its rows' labels are black over it.
+        let table = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first })
+        let drawn = try #require(table.bitmapImageRepForCachingDisplay(in: table.bounds))
+        table.cacheDisplay(in: table.bounds, to: drawn)
+        return try Cards.lines(in: try #require(drawn.cgImage), of: table, area: table.bounds, over: .white).map { line in
+            Cards.Line(text: line.text, frame: table.convert(line.frame, to: window.contentView))
+        }
+    }
+
+    /// Whether the card, on a dark window, has its orange line: the text recognizer passes over it.
+    static func showsWarning(in window: NSWindow) throws -> Bool {
+        let card = try #require(Views.shownCardFrame(in: window))
+        let pixels = try Cards.Pixels(window, dark: true)
+        return stride(from: card.minY, to: card.maxY, by: 1).contains { y in
+            stride(from: card.minX, to: card.midX, by: 0.5).contains { pixels.isNear((0xFF, 0xB3, 0x40), at: CGPoint(x: $0, y: y)) }
+        }
+    }
+
+    /// The Remove card's lines, whole and its texts alone: the recognizer passes over some in the one and reads them in the other.
+    private static func cardLines(in window: NSWindow) throws -> [Cards.Line] {
+        let card = try #require(Views.shownCardFrame(in: window))
+        return try [card, card.divided(atDistance: card.height * 0.4, from: .minYEdge).slice, card.divided(atDistance: card.height * 0.65, from: .minYEdge).slice]
+            .flatMap { try Cards.lines(in: window, area: $0) }
+    }
+
+    // MARK: The list
+
+    @Test func withoutMacsOnlyAddShows() async throws {
+        let macs = try ControlRoomMacsFixture()
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            var add: Cards.Line?
+            await Views.expectSoon("no Add a Mac") {
+                add = (try? Self.list(in: window))?.first { $0.shows("Add a Mac") }
+                return add != nil
+            }
+            let lines = try Self.list(in: window)
+            #expect(!lines.contains { $0.text.uppercased() == "MACS" || $0.shows("Mac mini M2 Pro") }, "\(lines.map(\.text))")
+            Views.click(at: try #require(add).frame.center, in: window)
+            guard case .addMac = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
+            #expect(macs.isLooking)
+            grid.dialogs.close()
+            #expect(!macs.isLooking)
+        }
+    }
+
+    @Test func statesAndDots() async throws {
+        let macs = try added(.nothing)
+        macs.controller.start()
+        #expect(await ControlRoomHosting.poll { Self.isOnline(macs) })
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            var lines: [Cards.Line] = []
+            await Views.expectSoon("no section: \(lines.map(\.text))") {
+                lines = (try? Self.list(in: window)) ?? []
+                return lines.contains { $0.shows("connecting") }
+            }
+            // Under the chats, this Mac first with how many it has, then the others as they are.
+            let section = lines.drop { $0.text.uppercased() != "MACS" }
+            for text in ["Mac mini M2 Pro", "3 chats", "Mac mini", "connected", "Studio", "connecting"] {
+                let isShown = section.contains { $0.shows(text) }
+                #expect(isShown, "no \(text): \(section.map(\.text))")
+            }
+            #expect(!section.contains { $0.shows("landing") })
+            // A short list leaves them at the window's bottom.
+            let bottom = try #require(window.contentView).bounds.height
+            await Views.expectSoon { ((try? Self.list(in: window))?.last?.frame.maxY).map { (10..<30).contains(bottom - $0) } == true }
+            let table = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first })
+            let scroll = try #require(table.enclosingScrollView)
+            #expect(table.frame.height <= scroll.frame.height - scroll.contentInsets.top, "It scrolls with nothing to show")
+        }
+        #expect(ControlRoomMacRow(name: "Mac mini", note: "offline · 18:04", status: .offline(.noAnswer, since: fixedNow)).spoken == "Mac mini, offline · 18:04")
+        #expect(ControlRoomMacRow(name: "MacBook Pro", note: "1 chat", status: nil).spoken == "MacBook Pro, this Mac, 1 chat")
+        // A disk while it is there, else a ring.
+        let blue = try dot(.connecting)
+        #expect(try dot(nil).isDisk && dot(.connected(since: fixedNow)).isDisk && !blue.isDisk && !dot(.offline(.noAnswer, since: nil)).isDisk)
+        #expect(blue.color.blue > blue.color.red + 0.3)
+        macs.controller.stop()
+    }
+
+    /// The middle and the edge of a Mac's dot, 8 pt wide at the row's start.
+    private func dot(_ status: MacStatus?) throws -> (isDisk: Bool, color: (red: Double, green: Double, blue: Double, alpha: Double)) {
+        let row = ControlRoomMacRow(name: "Studio", note: "note", status: status).frame(width: 200).padding(4).background(.black)
+        let host = NSHostingView(rootView: row.environment(\.colorScheme, .dark))
+        host.frame = CGRect(origin: .zero, size: host.fittingSize)
+        let pixels = try ControlRoomMarkdownViewTests.pixels(of: host, dark: true)
+        func light(_ x: CGFloat, _ y: CGFloat) -> Double {
+            let color = pixels.color(at: CGPoint(x: x, y: y))
+            return color.red + color.green + color.blue
+        }
+        // Its lines are the ones with ink over its width.
+        let inked = stride(from: 0.5, to: host.bounds.height, by: 0.5).filter { y in light(8, y) > 0.4 }
+        let (top, bottom) = (try #require(inked.first), try #require(inked.last))
+        return (light(8, (top + bottom) / 2) > 0.4, pixels.color(at: CGPoint(x: 8, y: top + 0.5)))
+    }
+
+    /// Beside the name while there is room, else whole under it.
+    @Test func aLongStateWraps() {
+        func height(_ note: String, _ width: CGFloat) -> CGFloat {
+            ControlRoomHosting.size(of: ControlRoomMacRow(name: "Mac mini", note: note, status: .offline(.otherMac, since: nil)).frame(width: width)).height
+        }
+        let one = height("offline · 18:04", 200)
+        #expect(one < 18)
+        #expect(height("Workdeck isn't running there", 200) > one + 10)
+        #expect(height("Another Mac answers at its address. Nothing was sent.", 200) > one + 24)
+    }
+
+    @Test func theMenuFitsTheState() async throws {
+        typealias Rows = ControlRoomMacRows
+        #expect(Rows.actions(for: nil) == [.settings])
+        #expect(Rows.actions(for: .connected(since: fixedNow)) == [.settings, .remove])
+        #expect(Rows.actions(for: .connecting) == [.tryNow, .settings, .remove])
+        #expect(Rows.actions(for: .offline(.removedThere, since: nil)).map(\.title) == ["Try Now", "Settings…", "Remove…"])
+
+        let macs = try added(.ends(255, errors: "ssh: connect to host studio.local port 22: Operation timed out\r\n"))
+        let (room, defaults) = (ControlRoomFixture(), makeTestDefaults())
+        let grid = room.makeGrid(for: room.makeController(), defaults: defaults)
+        grid.macs = macs.macs
+        let rows = Rows(macs: macs.macs, grid: grid, chats: 1)
+        rows.perform(.settings, on: nil)
+        #expect(macs.settingsOpened == 1)
+        macs.controller.start()
+        #expect(await ControlRoomHosting.poll { Self.isOnline(macs) && !macs.ssh.tried.filter { $0.hasPrefix("studio") }.isEmpty })
+        let tried = macs.ssh.tried.count
+        rows.perform(.tryNow, on: .studio)
+        #expect(await ControlRoomHosting.poll { macs.ssh.tried.count == tried + 1 })
+        macs.controller.stop()
+    }
+
+    // MARK: Ways to the cards
+
+    @Test func addAMacFromTheNewChatCard() async throws {
+        let macs = try ControlRoomMacsFixture()
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            try await cards.open(grid, in: window)
+            let link = try #require(Cards.stop("Other Macs", in: window))
+            #expect(link.accessibilityLabel() == "Other Macs, Add a Mac…" && link.accessibilityRole() == .button)
+            Views.click(link, in: window)
+            guard case .addMac = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
+            await Views.expectSoon("the line did not take the keyboard") {
+                (window.firstResponder as? NSView)?.superview?.superview?.accessibilityLabel() == ControlRoomText.addMacPlaceholder
+                    || Cards.field(ControlRoomText.addMacPlaceholder, in: window)?.currentEditor() === window.firstResponder
+            }
+        }
+    }
+
+    /// From Settings: the window opens first and shows the card then, first run's after it.
+    @Test func aClosedWindowOpensWithTheCard() async throws {
+        let macs = try added(.nothing)
+        macs.controller.start()
+        let (room, defaults) = (ControlRoomFixture(), makeTestDefaults())
+        let controller = room.makeController()
+        var broughtForward = 0
+        let grid = ControlRoomGridController(controlRoom: controller, store: ControlRoomGridStore(defaults: defaults), bringForward: { broughtForward += 1 })
+        controller.onOpenChange = { grid.windowOpenChanged($0) }
+        #expect(!grid.openAddMac() && broughtForward == 0)
+        grid.macs = macs.macs
+        #expect(grid.openAddMac() && broughtForward == 1 && grid.dialogs.open == nil && !macs.isLooking)
+        controller.isOpen = true
+        guard case .addMac = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
+        #expect(macs.isLooking)
+        // One card at a time: the window comes forward with the one it has.
+        #expect(!grid.openRemoveMac(.mini) && broughtForward == 2)
+        controller.isOpen = false
+        #expect(!macs.isLooking)
+        controller.isOpen = true
+        #expect(grid.dialogs.open == nil)
+        #expect(!grid.openRemoveMac(MacID("11111111-52d4-4c1a-9f6e-2a8d7b1c4e50")!) && grid.openRemoveMac(.mini))
+        guard case let .removeMac(model) = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
+        #expect(model.name == "Mac mini")
+        controller.isOpen = false
+        macs.controller.stop()
+    }
+
+    // MARK: Remove
+
+    @Test func offlineRemoveSaysTheKeyStays() async throws {
+        let macs = try added(.nothing)
+        macs.controller.start()
+        #expect(await ControlRoomHosting.poll { Self.isOnline(macs) })
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            #expect(grid.openRemoveMac(.studio))
+            await Views.expectSoon { Views.shownCard(in: window) != nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            let lines = try Self.cardLines(in: window)
+            for text in ["Remove Studio?", "Its chats and limits leave this Mac. Chats there keep running.", "Cancel", "Remove"] {
+                let isShown = lines.contains { $0.shows(text) }
+                #expect(isShown, "no \(text): \(lines.map(\.text))")
+            }
+            #expect(try Self.showsWarning(in: window))
+            #expect(ControlRoomText.removeMacKeyStays("Studio")
+                == "Studio is offline, so this Mac's key stays there. Take it out there too, in Workdeck's Settings → Macs.")
+            Cards.return(in: window)
+            await Views.expectSoon { grid.dialogs.open == nil }
+            #expect(macs.controller.macs.map(\.id) == [.mini])
+            // Esc removes nothing.
+            #expect(grid.openRemoveMac(.mini))
+            await Views.expectSoon { Views.shownCard(in: window) != nil }
+            Cards.escape(in: window)
+            #expect(grid.dialogs.open == nil && macs.controller.macs.count == 1)
+        }
+        macs.controller.stop()
+    }
+
+    /// One that does not say it did is gone from here all the same: the card says so then, and can only be closed.
+    @Test func anOnlineMacIsAskedToTakeTheKeyOut() async throws {
+        let macs = try added(.mac(.made("Studio", id: .studio)))
+        let gate = TestGate()
+        var answers: [LinkAnswer] = [.done, .failed("Not now")]
+        macs.ssh.onAsk = { _ in
+            await gate.wait()
+            return answers.removeFirst()
+        }
+        macs.controller.start()
+        #expect(await ControlRoomHosting.poll { Self.isOnline(macs) && Self.isOnline(macs, .studio) })
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            @MainActor func open(_ id: MacID) async throws -> RemoveMacModel {
+                #expect(grid.openRemoveMac(id))
+                guard case let .removeMac(model) = grid.dialogs.open else { throw CocoaError(.fileNoSuchFile) }
+                await Views.expectSoon { Views.shownCard(in: window) != nil }
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                return model
+            }
+            let studio = try await open(.studio)
+            let lines = try Self.cardLines(in: window)
+            #expect(lines.contains { $0.shows("Remove Studio?") })
+            #expect(ControlRoomText.removeMacMessage(keyStays: studio.keyStays)
+                == "Its chats and limits leave this Mac, and this Mac's key is taken out there. Chats there keep running.")
+            #expect(try !Self.showsWarning(in: window))
+            Cards.return(in: window)
+            await Views.expectSoon { studio.isRemoving }
+            // Under way, nothing answers it.
+            Cards.return(in: window)
+            Cards.escape(in: window)
+            grid.dialogs.dimClicked()
+            #expect(grid.dialogs.open != nil && !studio.keyStays)
+            gate.open()
+            await Views.expectSoon { grid.dialogs.open == nil }
+            #expect(macs.controller.macs.map(\.id) == [.mini])
+
+            let mini = try await open(.mini)
+            Cards.return(in: window)
+            await Views.expectSoon { mini.isUnconfirmed }
+            #expect(macs.controller.macs.isEmpty)
+            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+            let after = try Self.cardLines(in: window)
+            #expect(try Self.showsWarning(in: window))
+            #expect(after.contains { $0.text == "Close" })
+            #expect(!after.contains { $0.text == "Cancel" || $0.text == "Remove" }, "\(after.map(\.text))")
+            grid.dialogs.dimClicked()
+            #expect(grid.dialogs.open != nil, "A slip took the only word of it away")
+            Cards.return(in: window)
+            #expect(await ControlRoomHosting.poll { grid.dialogs.open == nil })
+        }
+        #expect(answers.isEmpty)
+        macs.controller.stop()
+    }
+}

@@ -130,6 +130,10 @@ final class ControlRoomGridController {
     @ObservationIgnored var welcomeSources: (() -> WelcomeSources?)?
     /// The window opened for someone first run's card has not greeted, and another card was in its way.
     @ObservationIgnored private var greetingIsDue = false
+    /// The other Macs, for the list's section and the cards that add and remove one; set by the app.
+    var macs: ControlRoomMacs?
+    /// The card the window opens for (`showMacCard`).
+    @ObservationIgnored private var dueCard: (() -> ControlRoomDialogs.Kind?)?
     /// Counts the window's openings and closings: a close that waited across one does nothing more.
     @ObservationIgnored private var openings = 0
 
@@ -169,6 +173,11 @@ final class ControlRoomGridController {
                 change()
                 showWaitingQuestion()
             }
+        }
+        dialogs.openAddMac = { [weak self] in
+            guard let self, macs != nil else { return }
+            dialogs.close()
+            openAddMac()
         }
     }
 
@@ -218,6 +227,9 @@ final class ControlRoomGridController {
                 pastChats?.forget()
             }
         }
+        let card = isOpen ? dueCard?() : nil
+        dueCard = nil
+        if let card { dialogs.show(card) }
         if isOpen { greet() }
     }
 
@@ -983,7 +995,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .welcome, nil: false
+        case .welcome, .addMac, .removeMac, nil: false
         }
     }
 
@@ -1224,6 +1236,36 @@ final class ControlRoomGridController {
         case nil, .failure(.chatMissing): return content(slot: slot, account: nil, isStarting: isAwaited)
         case let .failure(error): return ControlRoomEndedBar.Content(note: error.message, isStarting: false, isEnabled: false)
         }
+    }
+
+    // MARK: Other Macs (other Macs spec §5)
+
+    /// Opens the Add a Mac card, from the list, the New chat card or Settings; `false` while any card shows.
+    @discardableResult
+    func openAddMac() -> Bool {
+        guard let macs else { return false }
+        return showMacCard { .addMac(AddMacModel(sources: macs.adding)) }
+    }
+
+    /// Opens the card a Mac's Remove… asks with, from the list or Settings; `false` while any card shows, and for a Mac that is
+    /// not in the list.
+    @discardableResult
+    func openRemoveMac(_ id: MacID) -> Bool {
+        guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
+        return showMacCard { RemoveMacModel(id, macs: macs.controller).map { .removeMac($0) } }
+    }
+
+    /// Also from outside the window: it comes forward, or opens first and shows the card then. `card` is made only for one that
+    /// can show: Add a Mac looks around the network from the start.
+    private func showMacCard(_ card: @escaping () -> ControlRoomDialogs.Kind?) -> Bool {
+        guard controlRoom.isOpen else {
+            dueCard = card
+            bringForward()
+            return true
+        }
+        bringForward()
+        guard !showsCard, let card = card() else { return false }
+        return dialogs.show(card)
     }
 
     // MARK: Continuing a chat on another account (dialogs spec §5)
