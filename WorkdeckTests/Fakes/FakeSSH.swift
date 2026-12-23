@@ -177,7 +177,7 @@ final class FakeSSH: SSHRunning {
             for question in questions { given.append(try? await Self.answer(question, environment, until: process)) }
             self.given = given
             if let first = given.first, first != password {
-                return process.end(255, errors: "\(host): Permission denied (publickey,password,keyboard-interactive).\r\n")
+                return process.end(255, errors: "sam@\(host): Permission denied (publickey,password,keyboard-interactive).\r\n")
             }
             switch doors[address] ?? .ends(255, errors: "ssh: connect to host \(host) port 22: Operation timed out\r\n") {
             case .mac(let hello):
@@ -269,10 +269,11 @@ final class FakeSSH: SSHRunning {
 // MARK: Two Macs to connect to
 
 extension MacsFolder {
-    /// With a short name: from a longer path the socket of a shared connection would go to a folder all tests have. The suite
-    /// removes it.
+    /// With a short name: from a longer path the socket of a shared connection would go to a folder all tests have. Gone
+    /// when the test run ends.
     static func made() -> MacsFolder {
         let url = FileManager.default.temporaryDirectory.appending(path: "wd-\(UUID().uuidString.prefix(8))")
+        removeAtExit(url)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let folder = MacsFolder(url: url)
         #expect(folder.controlURL(.mini).path.hasPrefix(url.path))
@@ -294,9 +295,11 @@ extension MacHello {
 }
 
 extension AddedMac {
+    static let madeKey = SSHKeyPair(seed: Data(0..<32))!.publicKey
+
     static func made(_ name: String = "Mac mini", id: MacID = .mini, addresses: [String] = ["mac-mini.local", "10.0.0.2"],
-                     configHost: String? = nil, lastContact: Date? = nil) -> AddedMac {
+                     configHost: String? = nil, addedAddress: String? = nil, lastContact: Date? = nil) -> AddedMac {
         AddedMac(id: id, name: name, chip: "M5 Pro", user: "sam", version: "1.5.0", addresses: addresses.map { SSHAddress($0)! },
-                 configHost: configHost, hostKeys: [SSHKeyPair(seed: Data(0..<32))!.publicKey], lastContact: lastContact)
+                 configHost: configHost, addedAddress: addedAddress.flatMap { SSHAddress($0) }, hostKeys: [madeKey], lastContact: lastContact)
     }
 }

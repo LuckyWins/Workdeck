@@ -7,6 +7,8 @@ nonisolated struct MacSignIn: Equatable, Sendable, CustomStringConvertible, Cust
     var name: String
     var user: String
     var password = ""
+    /// The Mac did not take this password. It shows as dots, so what is typed next replaces it.
+    var isRefused = false
     var isOnPassword: Bool
 
     init(target: String, name: String, user: String) {
@@ -97,8 +99,14 @@ extension InteractiveModel {
             state.macs.signIn = nil
             return []
         case .up, .down, .tab, .shiftTab: signIn.isOnPassword.toggle()
-        case .backspace: if signIn.isOnPassword { _ = signIn.password.popLast() } else { _ = signIn.user.popLast() }
-        case .character(let character): if signIn.isOnPassword { signIn.password.append(character) } else { signIn.user.append(character) }
+        case .backspace where signIn.isOnPassword:
+            signIn.password = signIn.isRefused ? "" : String(signIn.password.dropLast())
+            signIn.isRefused = false
+        case .backspace: _ = signIn.user.popLast()
+        case .character(let character) where signIn.isOnPassword:
+            signIn.password = (signIn.isRefused ? "" : signIn.password) + String(character)
+            signIn.isRefused = false
+        case .character(let character): signIn.user.append(character)
         case .enter:
             let user = signIn.user.trimmingCharacters(in: .whitespaces)
             guard !user.isEmpty else { signIn.isOnPassword = false; break }
@@ -153,15 +161,15 @@ extension EffectRunner {
         if case .success = answer {
             state.macs = MacsEntry(hidesInvitation: state.macs.hidesInvitation)
             if state.screen == .addMac { InteractiveModel.pop(&state) }
-        } else if let password = mac.password {
+        } else if case .failure(let error) = answer, let password = mac.password {
             state.macs.signIn?.password = password
+            state.macs.signIn?.isRefused = error.message.hasSuffix(AppLink.wrongPassword)
         }
         await finishMacs(answer, state: &state)
     }
 
-    /// The question before said what stays there, unless the Mac was connected and did not confirm.
-    func removeMac(_ id: String, state: inout InteractiveState) async {
-        let wasConnected = MacsScreen.rows(state).first { $0.id == id }?.isConnected == true
+    /// The question before said what stays there, unless the Mac was connected as it was asked and did not confirm.
+    func removeMac(_ id: String, wasConnected: Bool, state: inout InteractiveState) async {
         let answer = await appLink.macs(.macRemove, MacCall(id: id))
         await finishMacs(answer.map { MacsAnswer(report: $0.report, note: wasConnected ? $0.note : nil) }, state: &state)
     }

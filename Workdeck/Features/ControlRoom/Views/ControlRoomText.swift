@@ -1058,11 +1058,6 @@ nonisolated extension ControlRoomText {
         }
     }
 
-    /// The adder's words, but "this Mac" in the terminal's is the one it runs on, not the one the card is on.
-    static func addMacError(_ error: MacAddError, name: String) -> String {
-        error == .nobodyLoggedIn ? MacsText.nobodyLoggedIn(at: name) : error.message(name)
-    }
-
     static func removeMacTitle(_ mac: String) -> String { "Remove \(mac)?" }
     static let removeMac = "Remove"
     /// The main button for VoiceOver while the Mac there is asked.

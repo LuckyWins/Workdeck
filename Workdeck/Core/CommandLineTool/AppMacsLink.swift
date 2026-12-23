@@ -150,7 +150,7 @@ final class AppMacsLink: MacsControlling {
 
     /// As Control Room's card says it.
     private func text(_ error: MacAddError, of mac: String) -> String {
-        ControlRoomText.addMacError(error, name: mac)
+        error.message(mac)
     }
 
     private func signIn(_ target: MacTarget, user: String?, password: String?) async -> Result<MacLogin, MacAddError> {

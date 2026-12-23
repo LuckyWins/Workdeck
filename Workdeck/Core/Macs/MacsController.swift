@@ -33,12 +33,17 @@ final class MacsController {
     @ObservationIgnored private var connections: [MacConnection] = []
     /// Those of Macs that are about to be added.
     @ObservationIgnored private var checks: [MacID: MacConnection] = [:]
+    @ObservationIgnored private var removing: Set<MacID> = []
+    /// Those added while a check or a removal still had an `ssh` for them, which connect after it: both use the same files.
+    @ObservationIgnored private var added: Set<MacID> = []
     /// Held while a Mac is connected.
     @ObservationIgnored private var endActivity: (() -> Void)?
 
     init(store: MacsStore, folder: MacsFolder, facts: any MacFacts, ssh: any SSHRunning, resolver: SSHResolver, network: any NetworkChanges,
          clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() },
          beginActivity: @escaping () -> () -> Void = MacsController.holdOffAppNap) {
+        var folder = folder
+        folder.salt = store.salt
         self.store = store
         self.folder = folder
         self.facts = facts
@@ -81,6 +86,24 @@ final class MacsController {
         connection(id)?.tryNow()
     }
 
+    /// Someone signed in to a Mac that is in the list: when it does not answer, it is tried again, that way first. `true` when it
+    /// had not been known.
+    func tryNow(at login: AddedMac) -> Bool {
+        guard let connection = connection(login.id), case .offline = connection.status else { return false }
+        var mac = connection.mac
+        if let address = login.addedAddress {
+            mac.addedAddress = address
+            mac.addresses = [address] + mac.addresses.filter { $0 != address }
+        } else {
+            mac.configHost = login.configHost ?? mac.configHost
+        }
+        let isNew = mac.configHost != connection.mac.configHost || mac.addresses.count > connection.mac.addresses.count
+        connection.mac = mac
+        save(mac)
+        tryNow(mac.id)
+        return isNew
+    }
+
     /// Those that do not answer, at once.
     func tryAll() {
         connections.forEach { $0.tryAgain() }
@@ -99,15 +122,14 @@ final class MacsController {
 
     /// Adds a Mac that has let this one's key in, once a link with that key worked; `false` when none did. From the hello on the
     /// Mac there keeps the key, so it is saved here in that moment, whatever becomes of the caller. When it cannot be, the Mac
-    /// there is asked to forget this one while the link holds.
+    /// there is asked to forget this one while the link holds; `MacAddError.keyStays` when it does not say that it did.
     func addOnceLinked(_ mac: AddedMac) async throws -> Bool {
         var failure: (any Error)?
         let hello = await check(mac) { [self] link in
             do {
                 _ = try keep(mac)
             } catch {
-                failure = error
-                if await !forget(over: link) { WorkdeckLog.macs.error("a Mac that could not be saved here may keep this one's key") }
+                failure = await forget(over: link) ? error : MacAddError.keyStays
             }
         }
         if let failure { throw failure }
@@ -123,12 +145,14 @@ final class MacsController {
         checks[mac.id] = check
         // The Mac is added again: both have the same files. One that waits for Try Now goes on waiting.
         let old = connection(mac.id).flatMap { $0.isRunning ? $0 : nil }
-        await old?.stop()
+        await old?.suspend()
         let hello = await check.check { await onHello(check) }
         // Workdeck quits.
         guard checks.removeValue(forKey: mac.id) != nil else { return hello }
+        // Its end does the rest.
+        if removing.contains(mac.id) { return hello }
         if let current = connection(mac.id) {
-            if current === old { current.start() }
+            if added.remove(mac.id) != nil || current === old { current.start() }
         } else {
             removeFiles(of: mac.id)
         }
@@ -138,35 +162,44 @@ final class MacsController {
     /// Takes the place of the one with its ID, whose given name stays.
     func add(_ mac: AddedMac) throws {
         let mac = try keep(mac)
+        let isBusy = checks[mac.id] != nil || removing.contains(mac.id)
+        if isBusy { added.insert(mac.id) }
         guard let old = connection(mac.id) else { return connect(mac) }
-        old.mac = mac
-        old.start()
+        if !isBusy { old.start() }
         show()
     }
 
     /// `true` when that Mac took this one's key out. It is gone from here either way.
     func remove(_ id: MacID) async -> Bool {
-        guard let connection = connection(id) else { return false }
-        let isForgotten = await forget(over: connection)
-        await connection.stop()
-        connections.removeAll { $0 === connection }
+        guard let connection = connection(id), removing.insert(id).inserted else { return false }
+        // First, so that one added meanwhile stays.
         do {
             try store.remove(id)
         } catch {
             WorkdeckLog.macs.error("a removed Mac could not be taken out of the list's file")
         }
-        removeFiles(of: id)
+        let isForgotten = await forget(over: connection)
+        await connection.stop()
+        connections.removeAll { $0 === connection }
+        removing.remove(id)
+        if added.contains(id) {
+            connect(connection.mac)
+        } else if checks[id] == nil {
+            removeFiles(of: id)
+        }
         show()
         return isForgotten
     }
 
     // MARK: Parts
 
-    /// In the list's file, as it will be shown.
+    /// In the list's file, as it will be shown. The row it takes the place of has it from now on, and would write its own back.
     private func keep(_ mac: AddedMac) throws -> AddedMac {
         var mac = mac
-        mac.givenName = mac.givenName ?? connection(mac.id)?.mac.givenName
+        let old = connection(mac.id)
+        mac.givenName = mac.givenName ?? old?.mac.givenName
         try store.save(mac)
+        old?.mac = mac
         return mac
     }
 
@@ -191,7 +224,10 @@ final class MacsController {
         let connection = connection(for: mac)
         connection.onChange = { [weak self, unowned connection] status, _ in self?.changed(connection, status) }
         connections.append(connection)
-        connection.start()
+        if checks[mac.id] == nil {
+            added.remove(mac.id)
+            connection.start()
+        }
         show()
     }
 

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 @testable import Workdeck
 
 /// A fixed point in time for deterministic tests: 2026-10-05 12:00:00 UTC.
@@ -8,8 +9,21 @@ func window(_ kind: UsageWindowKind, _ percent: Double, resetsIn seconds: TimeIn
     UsageWindow(kind: kind, usedPercent: percent, resetsAt: fixedNow.addingTimeInterval(seconds))
 }
 
+/// Those of this process, by their whole names: never a pattern over the folder they are in.
+private nonisolated let madeDirectories = Mutex<[URL]>([])
+
+/// Has the folder removed when the test run ends, unless it crashes.
+nonisolated func removeAtExit(_ url: URL) {
+    madeDirectories.withLock { made in
+        if made.isEmpty { atexit { madeDirectories.withLock { $0 }.forEach { try? FileManager.default.removeItem(at: $0) } } }
+        made.append(url)
+    }
+}
+
+/// Gone when the test run ends.
 func makeTemporaryDirectory() -> URL {
     let url = FileManager.default.temporaryDirectory.appending(path: "WorkdeckTests-\(UUID().uuidString)")
+    removeAtExit(url)
     try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
 }

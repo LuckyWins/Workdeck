@@ -10,7 +10,7 @@ nonisolated enum LinkEnd: Equatable, Sendable {
     case updateHere, updateThere
     /// Not the Mac that was expected.
     case wrongMac
-    /// What came is no message.
+    /// What came is no message, or more than a Workdeck ever sends.
     case garbled
 }
 
@@ -21,6 +21,8 @@ final class LinkSession {
     static let helloLimit: Duration = .seconds(20)
     static let aliveInterval: Duration = .seconds(10)
     static let silenceLimit: Duration = .seconds(30)
+    /// Far more than a Workdeck sends, and little enough for this Mac to take.
+    static let maxLinesPerSecond = 1000
 
     private enum State {
         case opening
@@ -38,11 +40,16 @@ final class LinkSession {
     /// A line came from the other Mac, after its hello.
     var onSignOfLife: (() -> Void)?
 
+    /// As the other Mac said it, also when no version is in common.
+    private(set) var theirs: MacHello?
+
     private let channel: any LineChannel
     private let hello: MacHello
     private let speaksFirst: Bool
     private let expects: MacID?
     private let clock: any Clock<Duration>
+    /// How long there has been this session.
+    private let passed: () -> Duration
     private var state = State.opening
     private var reading: Task<Void, Never>?
     private var signsOfLife: Task<Void, Never>?
@@ -56,6 +63,7 @@ final class LinkSession {
         self.speaksFirst = speaksFirst
         self.expects = expects
         self.clock = clock
+        passed = Self.stopwatch(clock)
     }
 
     /// An ask holds the session until its answer, so none waits here.
@@ -70,10 +78,25 @@ final class LinkSession {
         guard state == .opening, reading == nil else { return }
         if speaksFirst { send(.hello(hello)) }
         endIfSilent(for: Self.helloLimit)
-        reading = Task { [weak self, lines = channel.lines] in
-            for await line in lines { self?.receive(line) }
+        reading = Task { [weak self, lines = channel.lines, passed] in
+            var second = passed(), count = 0
+            for await line in lines {
+                if passed() - second >= .seconds(1) { (second, count) = (passed(), 0) }
+                count += 1
+                guard count <= Self.maxLinesPerSecond else { return self?.finish(.garbled) ?? () }
+                let message = await Self.read(line)
+                self?.receive(message)
+            }
             self?.finish(.closed)
         }
+    }
+
+    /// Off the main actor: a long line takes its time. The next one waits for it, so they stay in their order.
+    @concurrent private nonisolated static func read(_ line: Data) async -> LinkMessage? { LinkMessage(line: line) }
+
+    private static func stopwatch<C: Clock>(_ clock: C) -> () -> Duration where C.Duration == Duration {
+        let start = clock.now
+        return { start.duration(to: clock.now) }
     }
 
     /// `nil` when the link is not ready, or ended before the answer: it may have been done there all the same.
@@ -108,10 +131,11 @@ final class LinkSession {
         channel.send(message.line)
     }
 
-    private func receive(_ line: Data) {
+    /// `nil`: the line was no message.
+    private func receive(_ message: LinkMessage?) {
         // Lines that had come before the end are still handed over after it.
         guard state != .over else { return }
-        guard let message = LinkMessage(line: line) else { return finish(.garbled) }
+        guard let message else { return finish(.garbled) }
         if state == .ready {
             endIfSilent(for: Self.silenceLimit)
             onSignOfLife?()
@@ -131,6 +155,7 @@ final class LinkSession {
     private func greet(_ theirs: MacHello) {
         // Before this Mac's hello, which is not for another one.
         if let expects, theirs.id != expects { return finish(.wrongMac) }
+        self.theirs = theirs
         // Before the versions are compared, so that the other side can tell as well who needs the update.
         if !speaksFirst { send(.hello(hello)) }
         guard MacHello.common(hello, theirs) != nil else {

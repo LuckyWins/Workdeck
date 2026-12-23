@@ -11,6 +11,8 @@ struct AuthorizedKeysTests {
     private let studio = MacID("3d2c1b0a-52d4-4c1a-9f6e-2a8d7b1c4e50")!
     private let key = SSHKeyPair(seed: Data(0..<32))!.publicKey
     private let otherKey = SSHKeyPair(seed: Data(32..<64))!.publicKey
+    private let studioKey = SSHKeyPair(seed: Data(64..<96))!.publicKey
+    private let invitedKey = SSHKeyPair(seed: Data(96..<128))!.publicKey
 
     private var folder: URL { home.appending(path: ".ssh") }
     private var file: URL { folder.appending(path: "authorized_keys") }
@@ -20,7 +22,7 @@ struct AuthorizedKeysTests {
 
     /// The line for a Mac, as the spec has it.
     private func line(_ id: MacID, _ name: String, _ key: SSHPublicKey) -> String {
-        #"restrict,pty,command="'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac \#(id.text)" "#
+        #"restrict,pty,command="'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac \#(id.text) --key \#(key.fingerprint)" "#
             + "\(key.line) workdeck-mac:\(id.text) \(name)"
     }
 
@@ -111,23 +113,59 @@ struct AuthorizedKeysTests {
     @Test func addingAgainReplacesTheLine() throws {
         try write("# mine\n")
         try keys.add(mini, name: "Mac mini", key: key)
-        try keys.add(studio, name: "Studio", key: key)
+        try keys.add(studio, name: "Studio", key: studioKey)
         // A copy made by hand would keep the old key good.
         try write(text() + line(mini, "Copy", key))
         #expect(try keys.entries() == [.init(id: mini, name: "Mac mini"), .init(id: studio, name: "Studio")])
         try keys.add(mini, name: "Mini", key: otherKey)
-        #expect(try text() == "# mine\n\(line(mini, "Mini", otherKey))\n\(line(studio, "Studio", key))\n")
+        #expect(try text() == "# mine\n\(line(mini, "Mini", otherKey))\n\(line(studio, "Studio", studioKey))\n")
 
         let number = try fileNumber()
         try keys.add(mini, name: "Mini", key: otherKey)
         #expect(try fileNumber() == number)
     }
 
+    /// What a link is let in by.
+    @Test func theKeyThatLetsItInIsTheOneOnItsLineNow() throws {
+        #expect(try keys.fingerprints(of: mini).isEmpty)
+        try keys.add(mini, name: "Mac mini", key: key)
+        #expect(try keys.fingerprints(of: mini) == [key.fingerprint])
+        #expect(try keys.fingerprints(of: studio).isEmpty)
+        // The key itself counts, not what the line's command says of it.
+        try write(text().replacing(key.line, with: otherKey.line))
+        #expect(try keys.fingerprints(of: mini) == [otherKey.fingerprint])
+        try write(text().replacing(otherKey.line, with: "ssh-ed25519 AAAAx"))
+        #expect(try keys.fingerprints(of: mini).isEmpty)
+        #expect(try keys.entries().map(\.id) == [mini])
+    }
+
+    @Test func aNewNameChangesNothingElse() throws {
+        try write("\(otherKey.line) sam\r\n")
+        try keys.add(mini, name: "Mac mini", key: key)
+        try keys.add(studio, name: "Studio", key: studioKey)
+        let number = try fileNumber()
+        try keys.rename(mini, to: "Mac mini")
+        #expect(try fileNumber() == number)
+        try keys.rename(mini, to: "Büro\n\(line(studio, "x", key))")
+        #expect(try text() == "\(otherKey.line) sam\r\n\(line(mini, MacName.clean("Büro\(line(studio, "x", key))"), key))\n\(line(studio, "Studio", studioKey))\n")
+        #expect(try keysFound() == 3)
+
+        // One the user gave other options, and one without a name.
+        let own = "from=\"10.0.0.0/8\"  \(key.line)\tworkdeck-mac:\(mini.text)"
+        for (before, after) in [("\(own) Old\r\n", "\(own) Büro\r\n"), ("\(own)\n", "\(own) Büro\n")] {
+            try write(before)
+            try keys.rename(mini, to: "Büro")
+            #expect(try text() == after)
+        }
+        try keys.rename(studio, to: "Studio")
+        #expect(try text() == "\(own) Büro\n")
+    }
+
     @Test func onlyThatMacsLineGoes() throws {
         try write("\(otherKey.line) sam\n")
         try keys.add(mini, name: "Mac mini", key: key)
-        try keys.addInvitation("0123456789abcdef", key: key, until: .now)
-        try keys.add(studio, name: "Studio", key: otherKey)
+        try keys.addInvitation("0123456789abcdef", key: invitedKey, until: .now)
+        try keys.add(studio, name: "Studio", key: studioKey)
         let before = try text()
         try keys.remove(mini)
         #expect(try text() == before.replacing(line(mini, "Mac mini", key) + "\n", with: ""))
@@ -165,6 +203,26 @@ struct AuthorizedKeysTests {
         #expect(!FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// `sshd` takes a key's first line: ours would end the user's own login by it.
+    @Test func aKeyThatIsOnAnotherLineIsRefused() throws {
+        try keys.addInvitation("0123456789abcdef", key: key, until: .now)
+        let invitation = try text()
+        for other in ["\(key.line)\n", "\(key.line) sam@laptop", "  from=\"10.0.0.0/8\",command=\"echo \\\"x y\\\"\"\t\(key.line) sam\r\n",
+                      "cert-authority \(key.line)\n", "ssh-ed25519\t\(key.line.dropFirst(12))\tsam\n", line(studio, "Studio", key) + "\n", invitation] {
+            // One of its own does not make it ours either.
+            for before in ["", line(mini, "Mac mini", otherKey) + "\n"] {
+                try write(before + other)
+                #expect(throws: AuthorizedKeysError.keyInUse) { try keys.add(mini, name: "Mac mini", key: key) }
+                #expect(try text() == before + other)
+            }
+        }
+        // Turned off, it lets no one in.
+        try write(" # \(key.line) sam\n")
+        try keys.add(mini, name: "Mac mini", key: key)
+        try keys.add(mini, name: "Mini", key: key)
+        #expect(try text() == " # \(key.line) sam\n\(line(mini, "Mini", key))\n")
+    }
+
     @Test func aLinkIsFollowedInsideTheHomeOnly() throws {
         let files = FileManager.default
         let target = home.appending(path: "dotfiles/keys")
@@ -173,8 +231,8 @@ struct AuthorizedKeysTests {
         try files.createSymbolicLink(atPath: file.path, withDestinationPath: "../dotfiles/keys")
         // The first adds the file the link names, the second replaces it.
         try keys.add(mini, name: "Mac mini", key: key)
-        try keys.add(studio, name: "Studio", key: key)
-        #expect(try String(contentsOf: target, encoding: .utf8) == "\(line(mini, "Mac mini", key))\n\(line(studio, "Studio", key))\n")
+        try keys.add(studio, name: "Studio", key: studioKey)
+        #expect(try String(contentsOf: target, encoding: .utf8) == "\(line(mini, "Mac mini", key))\n\(line(studio, "Studio", studioKey))\n")
         #expect(try files.destinationOfSymbolicLink(atPath: file.path) == "../dotfiles/keys")
 
         let outside = makeTemporaryDirectory().appending(path: "keys")
@@ -202,10 +260,10 @@ struct AuthorizedKeysTests {
 
             // Widened since, with the line there already: `sshd` would refuse a Mac that was just added.
             let until = Date(timeIntervalSince1970: 1_798_067_109)
-            try keys.addInvitation("0123456789abcdef", key: key, until: until)
+            try keys.addInvitation("0123456789abcdef", key: invitedKey, until: until)
             let number = try fileNumber()
             for add in [{ try keys.add(mini, name: "Mac mini", key: key) },
-                        { try keys.addInvitation("0123456789abcdef", key: key, until: until) }] {
+                        { try keys.addInvitation("0123456789abcdef", key: invitedKey, until: until) }] {
                 try setMode(before, file)
                 try setMode(0o775, folder)
                 try add()
@@ -233,9 +291,9 @@ struct AuthorizedKeysTests {
         try write("\(otherKey.line) sam\r\n")
         for path in ["/Users/sam/Downloads/Workdeck.app/Contents/Helpers/workdeck", #"/Volumes/Sam's "Mac" a\b\/'/workdeck"#] {
             try keys(at: path).add(mini, name: "Mac mini", key: key)
-            try keys(at: path).add(studio, name: "Studio", key: otherKey)
+            try keys(at: path).add(studio, name: "Studio", key: studioKey)
             try keys.correctPaths()
-            #expect(try text() == "\(otherKey.line) sam\r\n\(line(mini, "Mac mini", key))\n\(line(studio, "Studio", otherKey))\n")
+            #expect(try text() == "\(otherKey.line) sam\r\n\(line(mini, "Mac mini", key))\n\(line(studio, "Studio", studioKey))\n")
         }
         let number = try fileNumber()
         try keys.correctPaths()
@@ -247,7 +305,8 @@ struct AuthorizedKeysTests {
         let ours = try text()
         let options = String(ours[..<ours.firstRange(of: "ssh-")!.lowerBound])
         for (part, other) in [
-            ("restrict,", "from=\"10.0.0.0/8\",restrict,"), ("restrict,pty", "pty,restrict"), ("--mac \(mini.text)", "--mac \(studio.text)"),
+            ("restrict,", "from=\"10.0.0.0/8\",restrict,"), ("restrict,pty", "pty,restrict"), ("--mac \(mini.text)", "--mac \(studio.text)"), (key.fingerprint, otherKey.fingerprint),
+            (" --key \(key.fingerprint)", ""),
             ("'/old/workdeck'", "/old/workdeck"), ("'/old/workdeck'", "'/bin/echo' 'a' && '/old/workdeck'"), ("\" ssh", "\",no-pty\tssh"),
             (options, "restrict "), (options, ""),
         ] {
@@ -269,7 +328,7 @@ struct AuthorizedKeysTests {
             let option = try #require(try text().firstMatch(of: /command="((?:\\"|[^"])*)" ssh-/.matchingSemantics(.unicodeScalar)))
             let command = option.1.replacing("\\\"", with: "\"")
             let read = try #require(TmuxSessions.runProcess(["/bin/sh", "-c", "printf '%s\\n' \(command)"]))
-            #expect(read.output == "\(path)\nremote\n--mac\n\(mini.text)\n")
+            #expect(read.output == "\(path)\nremote\n--mac\n\(mini.text)\n--key\n\(key.fingerprint)\n")
             #expect(try keysFound() == 1)
         }
         #expect(throws: AuthorizedKeysError.writeFailed) { try keys(at: "/a\r\nb/workdeck").add(studio, name: "Studio", key: key) }
@@ -296,17 +355,17 @@ struct AuthorizedKeysTests {
         #expect(try keys.entries().isEmpty)
 
         try keys.addInvitation("fedcba9876543210", key: otherKey, until: .now)
-        try keys.add(mini, name: "Mac mini", key: key)
+        try keys.add(mini, name: "Mac mini", key: studioKey)
         #expect(try keys.invitations() == ["0123456789abcdef", "fedcba9876543210"])
         try keys.removeInvitations { $0.hasPrefix("0") }
         #expect(try keys.invitations() == ["fedcba9876543210"])
         try keys.removeInvitations { _ in true }
-        #expect(try text() == line(mini, "Mac mini", key) + "\n")
+        #expect(try text() == line(mini, "Mac mini", studioKey) + "\n")
 
         for id in ["", "0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0", "0123456789abcde\n", "0123456789abcde\""] {
             #expect(throws: AuthorizedKeysError.writeFailed) { try keys.addInvitation(id, key: key, until: .now) }
         }
-        #expect(try text() == line(mini, "Mac mini", key) + "\n")
+        #expect(try text() == line(mini, "Mac mini", studioKey) + "\n")
     }
 
     /// Someone else writes the file between the read and the rename: here while Workdeck asks which lines go.

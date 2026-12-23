@@ -84,16 +84,18 @@ only use the open connection, never make one. When the link ends for any reason,
 
 **Signs of life** go both ways every 10 seconds; after 30 without one either side ends the link *(my call)*. There, the
 end of a Mac's link ends its terminals too, and a new link of the same Mac replaces the old one, so a MacBook that went
-to sleep leaves nothing behind.
+to sleep leaves nothing behind. More than 1000 lines in a second end the link as well *(my call)*.
 
-**What may be asked of `sshd`.** The key's line there runs `workdeck remote --mac <ID>` by its full path in the app.
+**What may be asked of `sshd`.** The key's line there runs `workdeck remote --mac <ID> --key <the key's SHA-256>` by its
+full path in the app. The app compares that with the Mac's line as it is now: a connection outlives its key's line, so one
+opened with an older key of the same Mac may still ask, and is refused.
 Asked for `link`, it opens the app's socket and passes lines both ways. Asked for `attach <session>`, it checks the name
 as `workdeck attach` does and becomes the tmux client. Anything else ends with an error. `attach` keeps a connection to
 the app open too, so Remove… there ends it.
 
 **The messages.** One JSON object a line, at most 1 MB. The first line there begins with a fixed marker, and everything
 before it is dropped. Then both say hello: the Mac's ID, its name, model and chip, Workdeck's version, the range of link
-versions it speaks, its addresses and host keys.
+versions it speaks, its addresses and host keys, eight of each at most.
 - **There → here, by itself:** the *state*, whole: live chats as that Mac's own notch has them (status and since when,
   title, project, account, tmux session, the running step with its line counts, subagents, what a "finished" alert goes
   by), the accounts with their limits, whether tmux and the session hooks are there. A changed status goes at once,
@@ -126,12 +128,14 @@ Mac's row says "update Workdeck there" or "update Workdeck here", and it counts 
 **Addresses.** Each hello brings the other's current ones: its `.local` name and the addresses of its interfaces, VPN
 included. The last that worked is tried first, then the others, 5 seconds each. An address that answers with another
 Mac's key is passed over quietly (`192.168.1.5` is someone else in the office); only when nothing else answers does the
-row say "Another Mac answers at its address. Nothing was sent."
+row say "Another Mac answers at its address. Nothing was sent." The address it was added at stays in the list, last,
+also when that Mac does not name it (a dynamic DNS name with a forwarded port, a VPN's own address).
 
 **When it breaks.** Tried again after 1, 2, 5, 10 and 30 seconds, then every minute; at once when this Mac wakes, its
 network changes or Try Now is clicked *(my call)*. A refused key means it was removed there: "removed there", and it is
 tried again only by Try Now, as `sshd` holds repeated refusals against an address. The line there tells which key came
-in, so a login by any other key counts as "removed there" as well.
+in, so a login by any other key counts as "removed there" as well. Only `ssh`'s own line of a refusal counts: a server
+that has not proved itself yet can hang up with any words, and that is no answer.
 
 **Workdeck not running there.** An update or a restart of the app drops the link; it is back by itself once the app is.
 The link never starts it: whoever quit Workdeck there meant it, and an install must not be raced. The row says "Workdeck
@@ -140,7 +144,9 @@ in at that Mac's screen *(my call)*. Settings there says, while another Mac sees
 will be offline after a restart until Workdeck is opened *(my call)*.
 
 **Who is who.** Each installation has an ID of its own, made once per user and Mac: two users of one Mac are two, and a
-Mac set up from another's backup makes a new one (it is kept with the hardware's ID) *(my call)*. The name is the
+Mac set up from another's backup makes a new one (it is kept with the hardware's ID; when macOS does not tell that, the
+ID stays) *(my call)*. When the right key answers with another ID, Workdeck was set up anew there: the row says "Workdeck
+was set up anew there. Remove this Mac, then add it again.", and it is tried again only by Try Now. The name is the
 computer's; it can be changed for this Mac in Settings, and two of one name get their chip: "Mac mini (M5 Pro)" *(my
 call)*.
 
@@ -156,15 +162,25 @@ One card, opened by **+** beside MACS, "Add a Mac…" in the New chat card, Sett
 name and password; the password goes to `ssh` when it asks, never into an argument, an environment variable or a file,
 and is dropped when the card closes. Over that login `workdeck remote pair` is run by its full path in `/Applications`,
 or by `~/.local/bin/workdeck`; it gets this Mac's ID, name and public key on standard input, and the app there adds the
-key's line to `~/.ssh/authorized_keys`. Pairing starts the app there when it does not run. The Mac is added only once a
-connection with the new key has worked; if that fails the line is taken out again and the card says "Mac mini does not
-take keys for this user." *(my call)*
+key's line to `~/.ssh/authorized_keys`. `remote pair` waits for them for ten minutes at most. Pairing starts the app there
+when it does not run. The Mac is added only once a connection with the new key has worked; if that fails, or
+Workdeck there quits meanwhile, the line is taken out again, and the card says "Mac mini does not take keys for this
+user." *(my call)*
 
 Workdeck there asks its own `sshd` for the host's keys over the loopback (`ssh-keyscan`). That also tells whether Remote
-Login is on, and has macOS make the keys on a Mac that no one has connected to yet.
+Login is on, and has macOS make the keys on a Mac that no one has connected to yet. Only a key that is in
+`/etc/ssh` too counts, as any user of a Mac may listen on that port while Remote Login is off; with none it reads as off.
 
 **The Mac's own key** is taken on trust at a first sign-in by password or `user@host`, unless `~/.ssh/known_hosts` knows
-it, in which case it must match. The card says to do this only on a network you trust.
+it, in which case it must match. The card says to do this only on a network you trust. What the user's SSH configuration
+says of host keys holds, for the password too: their `UserKnownHostsFile`, `GlobalKnownHostsFile`, `KnownHostsCommand` and
+`StrictHostKeyChecking yes`. With the last a new key is refused, and the card says how to make it known. When Workdeck
+there cannot name its keys, the one this sign-in took counts; with none it is not added.
+
+**One that is in the list** is known by a key kept here, never by its ID alone: without one in common it is refused ("Mac
+mini is already here with a different key. …"), and the link that adds it anew has to prove such a key. When it only was
+not reached, the address of this sign-in is saved and tried at once: "Mac mini is already here. Its new address is saved,
+and it is tried again."
 
 **An invitation** is made there (Settings → Macs → Invite Another Mac…, `/macs`, `workdeck macs invite`). It holds the
 Mac's addresses, user name and host key, and a key of its own made for it, good for 10 minutes and for one use. There it
@@ -174,7 +190,8 @@ Copied, it is marked as a secret for clipboard managers *(my call)*.
 
 **The errors** are 0B′'s lines, word for word, plus: no one logged in there (the command's text), "macOS keeps Workdeck
 from this network. Allow it in System Settings → Privacy & Security → Local Network." with a button, "This is this
-Mac.", and "Mac mini is already here." *(my call)*. What was typed stays, the password too.
+Mac.", and "Mac mini is already here." *(my call)*. What was typed stays, the password too. When a Mac that let the key in
+could not be saved here and did not say that it took the key out again, the card and the command say that it stays there.
 
 **There**, the notch says "MacBook Pro connected / it sees this Mac's chats · Settings" when a new Mac was added, not at
 every reconnect *(my call)*.
@@ -272,7 +289,8 @@ button.
 Below Notch *(my call)*: **Macs you see** (name, state, Workdeck's version, Rename, Remove…) and Add a Mac…; **Macs that
 see this one** ("connected now" or since when not, Remove…) and Invite Another Mac…, with 0B′'s texts. While Remote
 Login is off, its line and Open Sharing…. The list of Macs that see this one *is* the lines Workdeck wrote to
-`authorized_keys`, so a line deleted by hand is gone here too *(my call)*.
+`authorized_keys`, so a line deleted by hand is gone here too *(my call)*. A Mac that says another
+name as it links gets that one, once a minute at most.
 
 ## 11. Security and privacy
 
@@ -282,11 +300,12 @@ Login is off, its line and Open Sharing…. The list of Macs that see this one *
 - **Keys and files here:** `~/Library/Application Support/Workdeck/Macs/` (0700): this Mac's private key without a
   passphrase (0600, as `ssh` needs it; left out of backups), and `macs.json` with names, IDs, users, addresses and host
   keys. Nothing of a chat.
-- **There:** Workdeck writes only its own marked lines in `~/.ssh/authorized_keys`, keeps every other byte, the file's
+- **There:** Workdeck writes only its own marked lines in `~/.ssh/authorized_keys`, refuses a key that is on any other
+  line there (the user's own login would run Workdeck and nothing else), keeps every other byte, the file's
   and folder's permissions as `sshd` wants them, and corrects its lines at launch when the app has moved.
 - **The app's socket** gets requests for pairing, the link, `attach` and `/macs`. The peer is still the signed command
-  and nothing else. `link` and `attach` need an ID that has a line in `authorized_keys`; messages are a closed list, a
-  name or path in one is checked as if typed by a stranger, and nothing in one is ever a command to run. Any program of
+  and nothing else. `link` and `attach` need an ID and a key that have a line in `authorized_keys`; messages are a closed list,
+  a name or path in one is checked as if typed by a stranger, and nothing in one is ever a command to run. Any program of
   the same user could start the command itself; it gains nothing it could not do with tmux and the transcripts already.
   At most 8 Macs' links, one each, and 10 terminals on each. This gets a security review of its own before the first
   install.

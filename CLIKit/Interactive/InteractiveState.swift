@@ -244,5 +244,5 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case addMac(MacToAdd)
     /// By the row's ID, as the next.
     case tryMac(String)
-    case removeMac(String)
+    case removeMac(String, wasConnected: Bool)
 }
