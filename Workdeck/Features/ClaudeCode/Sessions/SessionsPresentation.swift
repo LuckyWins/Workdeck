@@ -82,8 +82,10 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable, CustomStringCo
     var agent: AgentKind = .claudeCode
     /// The chat's title, once read.
     var title: String?
+    /// The name of the other Mac it runs on.
+    var mac: String?
 
-    /// Titles are display-only: the description and the mirror leave the title out.
+    /// The title and the Mac's name are display-only: the description and the mirror leave them out.
     var description: String { "SessionRow(\(id), \(agent.rawValue), \(status))" }
 
     var customMirror: Mirror {
@@ -106,11 +108,18 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable, CustomStringCo
 }
 
 /// The shown chats of one project, under one project line in the expanded notch.
-/// Titles are display-only: the description and the mirror leave them out.
+/// Titles and the Mac's name are display-only: the description and the mirror leave them out.
 nonisolated struct SessionGroup: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomReflectable {
-    /// The project's name.
+    /// The project's name, on another Mac after that Mac's ID: one name on two Macs is two projects.
     var id: String
+    var project: String
+    /// The name of the other Mac it is on.
+    var mac: String?
     var rows: [SessionRow]
+
+    static func id(project: String, chat: String) -> String {
+        MacChatID.split(chat).map { "\($0.mac.text)/\(project)" } ?? project
+    }
 
     var description: String { "SessionGroup(\(id), \(rows.count) chats)" }
 
@@ -140,10 +149,11 @@ nonisolated struct SessionsViewState: Equatable, Sendable {
     var groups: [SessionGroup] {
         var result: [SessionGroup] = []
         for row in rows {
-            if let index = result.firstIndex(where: { $0.id == row.projectName }) {
+            let id = SessionGroup.id(project: row.projectName, chat: row.id)
+            if let index = result.firstIndex(where: { $0.id == id }) {
                 result[index].rows.append(row)
             } else {
-                result.append(SessionGroup(id: row.projectName, rows: [row]))
+                result.append(SessionGroup(id: id, project: row.projectName, mac: row.mac, rows: [row]))
             }
         }
         return result
@@ -165,16 +175,27 @@ nonisolated enum SessionsPresentation {
         return first.uppercased() + spaced.dropFirst()
     }
 
-    /// `sessions` arrive in display order from `ClaudeSessionStore`.
-    static func viewState(sessions: [ClaudeSession], now: Date, showsAccounts: Bool = false, titles: [String: String] = [:]) -> SessionsViewState {
-        let shown = sessions.prefix(maxSessions)
+    /// The other Macs' chats in their order: who needs you, then the latest.
+    static func ordered(_ others: [ClaudeSession]) -> [ClaudeSession] {
+        others.sorted { one, two in
+            let waits = (one.status == .waiting, two.status == .waiting)
+            if waits.0 != waits.1 { return waits.0 }
+            return (one.lastEventAt, one.id) > (two.lastEventAt, two.id)
+        }
+    }
+
+    /// `sessions` arrive in display order from `ClaudeSessionStore`. The other Macs' chats follow them, up to as many again.
+    static func viewState(sessions: [ClaudeSession], now: Date, showsAccounts: Bool = false, titles: [String: String] = [:], others: OtherMacsPart = .none) -> SessionsViewState {
+        let shown = sessions.prefix(maxSessions) + ordered(others.sessions).prefix(maxSessions)
+        let titles = others.titles.isEmpty ? titles : titles.merging(others.titles) { here, _ in here }
         let focusedID = shown.first { $0.status == .working || $0.status == .compacting }?.id
         let rows = shown.map { session in
+            let mac = others.macName(ofChat: session.id)
             let agents = session.agents.sorted { $0.startedAt < $1.startedAt }
             return SessionRow(
                 id: session.id,
                 projectName: session.projectName,
-                account: showsAccounts ? session.instance : nil,
+                account: showsAccounts || mac != nil ? session.instance : nil,
                 status: session.status,
                 since: session.since,
                 action: session.action,
@@ -197,12 +218,14 @@ nonisolated enum SessionsPresentation {
                 steps: session.id == focusedID ? stepRows(session.steps) : [],
                 turn: turnRow(session),
                 agent: session.agent,
-                title: titles[session.id]
+                title: titles[session.id],
+                mac: mac
             )
         }
+        let sessions = sessions + others.sessions
         return SessionsViewState(
             rows: Array(rows),
-            hiddenSessionCount: max(0, sessions.count - maxSessions),
+            hiddenSessionCount: sessions.count - shown.count,
             totalCount: sessions.count,
             activeCount: sessions.filter { $0.status != .idle }.count,
             waitingCount: sessions.filter { $0.status == .waiting }.count,

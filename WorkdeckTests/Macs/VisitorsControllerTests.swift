@@ -110,7 +110,7 @@ struct VisitorsControllerTests {
         let (there, here) = MemoryChannel.pair()
         let told = Told()
         let hello = MacHello(id: id, name: name ?? "", user: "sam", model: "Mac16,7", chip: "M5 Pro", version: "1.5.0",
-                             oldest: 1, newest: 1, addresses: [], hostKeys: [])
+                             oldest: 2, newest: 2, addresses: [], hostKeys: [])
         let session = LinkSession(channel: there, hello: hello, speaksFirst: false, expects: store.id, clock: clock)
         session.onReady = { told.hellos.append($0) }
         session.onEnd = { told.ends.append($0) }
@@ -153,7 +153,7 @@ struct VisitorsControllerTests {
         await pair(book)
         let (_, told) = try await link(book)
         let hello = MacHello(id: store.id, name: "Mac mini", user: "sam", model: "Mac16,10", chip: "M5 Pro", version: "1.5.0",
-                             oldest: 1, newest: 1, addresses: ["mac-mini.local", "192.168.1.5"], hostKeys: [FakeHostKeys.ed25519])
+                             oldest: 2, newest: 2, addresses: ["mac-mini.local", "192.168.1.5"], hostKeys: [FakeHostKeys.ed25519])
         #expect(told.hellos == [hello])
         #expect(await controller.hello() == hello)
         hostKeys.set(nil)
@@ -206,6 +206,80 @@ struct VisitorsControllerTests {
         #expect(controller.visitors.filter { $0.connectedSince != nil }.map(\.id) == Array(macs[..<8]))
         #expect(controller.remove(macs[1]))
         #expect(mayLink(macs[8]) == nil)
+    }
+
+    // MARK: This Mac's chats
+
+    /// What the Macs there see, and a way to change it.
+    private final class Chats {
+        var state = MacState.made([.made()])
+        var workedOut = 0
+    }
+
+    private func share(_ chats: Chats) -> MacStateSource {
+        let source = MacStateSource(state: { chats.workedOut += 1; return chats.state }, clock: clock)
+        controller.states = source
+        return source
+    }
+
+    @Test func everyReadyLinkGetsTheState() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let chats = Chats(), source = share(chats)
+        source.changed()
+        #expect(chats.workedOut == 0)
+        var seen: [MacID: [MacState]] = [:]
+        let (one, _) = session(book), (two, _) = session(studio)
+        one.onState = { seen[book, default: []].append($0) }
+        two.onState = { seen[studio, default: []].append($0) }
+        one.start()
+        #expect(await waitFor { seen[book] == [chats.state] })
+        #expect(chats.workedOut == 1)
+        two.start()
+        #expect(await waitFor { seen[studio] == [chats.state] })
+        let first = chats.state
+        chats.state = .made([])
+        source.changed()
+        #expect(await waitFor { seen[book]?.count == 2 && seen[studio]?.count == 2 })
+        #expect(seen == [book: [first, chats.state], studio: [first, chats.state]])
+        // With the last link the work is over too.
+        one.end()
+        #expect(await waitFor { controller.visitors.contains { $0.connectedSince == nil } })
+        #expect(source.isWatched)
+        two.end()
+        #expect(await waitFor { !source.isWatched })
+    }
+
+    @Test func aLinkThatIsNotReadyGetsNone() async throws {
+        await pair(book)
+        let chats = Chats(), source = share(chats)
+        let (there, here) = MemoryChannel.pair()
+        controller.open(book, key: key.fingerprint, over: here)
+        var lines = there.lines.makeAsyncIterator()
+        let first = await lines.next(isolation: #isolation).flatMap(LinkMessage.init(line:))
+        #expect(first?.type == "hello")
+        source.changed()
+        #expect(!source.isWatched && chats.workedOut == 0)
+        controller.stop()
+        // Its hello was all.
+        #expect(await lines.next(isolation: #isolation) == nil)
+    }
+
+    /// Its line may go by hand, or a new key may take its place: what is told goes by the file as it is now.
+    @Test func aRemovedMacGetsNoMore() async throws {
+        await pair(book)
+        let chats = Chats(), source = share(chats)
+        var seen: [MacState] = []
+        let (session, told) = session(book)
+        session.onState = { seen.append($0) }
+        session.start()
+        #expect(await waitFor { seen.count == 1 })
+        try Data().write(to: file)
+        chats.state = .made([])
+        source.changed()
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(seen.count == 1 && told.ends == [.closed])
+        #expect(!source.isWatched)
     }
 
     // MARK: Adding

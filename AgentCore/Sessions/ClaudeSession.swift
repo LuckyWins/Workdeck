@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated enum SessionStatus: Equatable, Sendable {
+nonisolated enum SessionStatus: String, Codable, Sendable {
     case working
     case waiting
     case idle

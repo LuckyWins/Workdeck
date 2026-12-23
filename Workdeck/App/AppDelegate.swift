@@ -456,9 +456,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return visitors
     }()
 
+    /// This Mac's chats as the Macs that see it are told of them (other Macs spec §4).
+    private lazy var macStates: MacStateSource = {
+        let (claude, codex) = (claudeCode.sessions, codex.sessions)
+        let reader = MacStateReader(
+            sessions: { claude.openSessions + codex.openSessions },
+            titles: { claude.titles.titles.merging(codex.titles.titles) { first, _ in first } },
+            hooks: { (claude.isHooksConnected, codex.isHooksConnected) },
+            tmux: workdeckTmux)
+        let source = MacStateSource(state: { reader.state() })
+        reader.onListed = { [weak source] in source?.changed() }
+        return source
+    }()
+
+    /// The alerts of the chats this Mac sees on others (other Macs spec §9).
+    private lazy var otherMacsAlerts = OtherMacsAlerts(
+        others: macs.others, settings: notch.settings,
+        isOn: { [unowned self] in notch.isAnyAgentEnabled },
+        deliver: { [unowned self] in notch.refresh(alerts: $0) })
+
     /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).
     func openAddMac() { controlRoomGrid.openAddMac() }
     func openRemoveMac(_ id: MacID) { controlRoomGrid.openRemoveMac(id) }
+
+    /// A chat of another Mac, by its `MacChatID`: nothing on this Mac is looked up with it. No pane takes one yet, so Control
+    /// Room opens as it is.
+    private func openOtherMacsChat(_ id: String) {
+        WindowOpener.shared.open(ControlRoomWindow.id)
+        NSApp.activate()
+    }
 
     /// Settings, scrolled to its Macs.
     private func openMacsSettings() {
@@ -496,6 +522,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             visitors.stop()
         }
         Task { await lidSleep.refresh() }
+        visitors.states = macStates
+        notch.onSessionsMayHaveChanged = { [macStates] in macStates.changed() }
         // Before the socket: an old invitation is gone by the first request.
         visitors.start()
         startAppLink()
@@ -593,6 +621,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.isMacListed = { [unowned self] name in visitors.visitors.contains { $0.name == name } }
         notch.onOpenMacsSettings = { [unowned self] in openMacsSettings() }
         updates.start()
+        notch.otherMacs = { [unowned self] in macs.others.notchPart }
+        notch.onOpenOtherMacsChat = { [unowned self] in openOtherMacsChat($0) }
+        macs.others.onChange = { [unowned self] in otherMacsAlerts.changed($0) }
         MacAdder.removeLeftBehind()
         macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.

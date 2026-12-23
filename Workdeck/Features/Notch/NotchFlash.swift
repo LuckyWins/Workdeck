@@ -23,7 +23,7 @@ nonisolated struct NotchFlashEvent: Equatable, Sendable {
     var dot: NotchFlashColor?
     /// "Needs you" blinks the dot three times: the one alert that waits for you.
     var dotBlinks: Bool
-    /// The sessions' projects whose status dots glow in the expanded notch.
+    /// The sessions' projects, as `SessionGroup.id` has them, whose status dots glow in the expanded notch.
     var projects: Set<String> = []
     /// The account labels ("main", "personal") whose limit blocks glow in the expanded notch.
     var accounts: Set<String> = []
@@ -38,7 +38,7 @@ nonisolated enum NotchFlash {
     static func color(of alert: LimitsAlert, thresholds: [Int]) -> NotchFlashColor {
         switch alert {
         case .sessionFinished, .reset: .green
-        case .sessionNeedsYou: .orange
+        case .sessionNeedsYou, .macIsBack: .orange
         case .updateAvailable: .blue
         case .macConnected: .teal
         case let .threshold(_, threshold, _, _):
@@ -57,13 +57,15 @@ nonisolated enum NotchFlash {
         guard !alerts.isEmpty else { return nil }
         let ring = alerts.filter { !isSessionAlert($0) }.map { color(of: $0, thresholds: thresholds) }.max()
         let dot = alerts.filter(isSessionAlert).map { color(of: $0, thresholds: thresholds) }.max()
-        let needsYou = alerts.contains { if case .sessionNeedsYou = $0 { true } else { false } }
+        let needsYou = alerts.contains(where: \.needsYou)
         return NotchFlashEvent(
             id: id,
             ring: ring,
             dot: dot,
             dotBlinks: needsYou,
-            projects: Set(alerts.compactMap(LimitsText.alertProject)),
+            projects: Set(alerts.compactMap { alert in
+                LimitsText.alertProject(alert).map { SessionGroup.id(project: $0, chat: alert.sessionID ?? "") }
+            }),
             accounts: Set(alerts.filter { !isSessionAlert($0) }.compactMap(LimitsText.alertAccount))
         )
     }
@@ -88,7 +90,7 @@ nonisolated enum NotchFlash {
 
     private static func isSessionAlert(_ alert: LimitsAlert) -> Bool {
         switch alert {
-        case .sessionFinished, .sessionNeedsYou: true
+        case .sessionFinished, .sessionNeedsYou, .macIsBack: true
         case .threshold, .reset, .updateAvailable, .macConnected: false
         }
     }

@@ -1,0 +1,213 @@
+import AppKit
+import SwiftUI
+import Testing
+@testable import Workdeck
+
+/// The alerts of other Macs' chats (other Macs spec §9).
+@MainActor
+struct OtherMacsAlertsTests {
+    private final class Told {
+        var isOn = true
+        var all: [LimitsAlert] = []
+        var redraws = 0
+    }
+
+    private let others = OtherMacs()
+    private let settings = NotchSettings(defaults: makeTestDefaults())
+    private let told = Told()
+    private let alerts: OtherMacsAlerts
+
+    init() {
+        (settings.notifyWhenFinished, settings.notifyWhenNeedsYou) = (true, true)
+        let (others, told) = (others, told)
+        alerts = OtherMacsAlerts(others: others, settings: settings, isOn: { told.isOn }) {
+            told.all += $0
+            told.redraws += 1
+        }
+        others.onChange = { [alerts] in alerts.changed($0) }
+        connect()
+    }
+
+    private func see(_ status: MacStatus?) {
+        others.update(status.map { [SeenMac(id: .mini, name: "Mac mini", version: "1.5.0", status: $0)] } ?? [])
+    }
+
+    private func connect(_ offset: TimeInterval = 0) { see(.connected(since: fixedNow + offset)) }
+    private func loseTheLink() { see(.offline(.noAnswer, since: fixedNow)) }
+    private func get(_ chats: MacChat...) { others.receive(.made(chats), from: .mini) }
+
+    private func chat(_ id: String = "chat-1", _ status: SessionStatus = .working, worked: TimeInterval? = nil, title: String? = "Add last_seen") -> MacChat {
+        var session = ClaudeSession(id: id, cwd: "/Users/sam/work/api-server", status: status, since: fixedNow, lastEventAt: fixedNow)
+        if let worked { (session.workStartedAt, session.lastStopAt) = (fixedNow - worked, fixedNow) }
+        return MacChat(session, title: title, tmuxSession: nil)
+    }
+
+    private func id(_ chat: String = "chat-1") -> String { "\(MacID.mini.text)/\(chat)" }
+    private func waits(_ chat: String = "chat-1") -> LimitsAlert {
+        .sessionNeedsYou(project: "api-server", sessionID: id(chat), title: "Add last_seen", mac: "Mac mini")
+    }
+
+    @Test func aFinishedChatThereAlerts() {
+        settings.finishedAfterMinutes = 5
+        get(chat(), chat("chat-2"))
+        get(chat("chat-1", .idle, worked: 720), chat("chat-2", .idle, worked: 60))
+        #expect(told.all == [.sessionFinished(project: "api-server", worked: 720, sessionID: id(), title: "Add last_seen", mac: "Mac mini")])
+        #expect(told.redraws == 3)
+    }
+
+    @Test func thisMacsSettingsDecide() {
+        settings.notifyWhenNeedsYou = false
+        get(chat())
+        get(chat("chat-1", .waiting))
+        #expect(told.all.isEmpty)
+        settings.notifyWhenNeedsYou = true
+        get(chat())
+        get(chat("chat-1", .waiting))
+        #expect(told.all == [waits()])
+        // Every agent is off here: the notch shows nothing, and what came meanwhile is not told later.
+        told.isOn = false
+        get(chat())
+        get(chat("chat-1", .waiting))
+        told.isOn = true
+        get(chat("chat-1", .waiting), chat("chat-2"))
+        #expect(told.all.count == 1)
+    }
+
+    /// Nor does the first of a Mac that was removed and added again.
+    @Test func theFirstStateAlertsNothing() {
+        get(chat("chat-1", .waiting), chat("chat-2", .waiting))
+        #expect(told.all.isEmpty && told.redraws == 2)
+        see(nil)
+        connect(9)
+        get(chat("chat-1", .waiting), chat("chat-3", .waiting))
+        #expect(told.all.isEmpty)
+        get(chat("chat-1", .waiting), chat("chat-3"))
+        get(chat("chat-1", .waiting), chat("chat-3", .waiting))
+        #expect(told.all == [waits("chat-3")])
+    }
+
+    @Test func aBreakAlertsOnce() {
+        get(chat(), chat("chat-2"), chat("chat-3", .waiting), chat("chat-4"))
+        loseTheLink()
+        see(.connecting)
+        connect(60)
+        #expect(told.all.isEmpty)
+        // One that began meanwhile counts, one that waited before and one that finished do not.
+        let back = [chat("chat-2", .waiting), chat("chat-3", .waiting), chat("chat-4", .idle, worked: 7200), chat("chat-9", .waiting)]
+        others.receive(.made(back), from: .mini)
+        #expect(told.all == [.macIsBack(name: "Mac mini", waiting: 2, sessionID: id("chat-2"))])
+        others.receive(.made(back + [chat("chat-5")]), from: .mini)
+        #expect(told.all.count == 1)
+    }
+
+    /// A link that ended and is there again before anyone looked is a break too.
+    @Test func oneChatHasItsOwnAlert() {
+        get(chat())
+        connect(5)
+        get(chat("chat-1", .waiting))
+        #expect(told.all == [waits()])
+        settings.notifyWhenNeedsYou = false
+        get(chat())
+        connect(10)
+        get(chat("chat-1", .waiting))
+        #expect(told.all.count == 1)
+    }
+
+    @Test func aWaitThatEndedMeanwhileIsNotTold() {
+        get(chat("chat-1", .waiting), chat("chat-2"))
+        loseTheLink()
+        connect(60)
+        get(chat(), chat("chat-2", .idle, worked: 7200))
+        #expect(told.all.isEmpty)
+        get(chat("chat-1", .waiting), chat("chat-2", .idle, worked: 7200))
+        #expect(told.all == [waits()])
+    }
+
+    /// Not even once it has: as on this Mac, a chat is one with its first prompt.
+    @Test func aBlankChatHasNoAlert() {
+        var blank = ClaudeSession(id: "chat-1", cwd: "/w/api-server", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        blank.isBlank = true
+        get(MacChat(blank, title: nil, tmuxSession: nil))
+        get(chat("chat-1", .waiting))
+        #expect(told.all.isEmpty)
+    }
+
+    // MARK: How they look
+
+    private let back = LimitsAlert.macIsBack(name: "Mac mini", waiting: 2, sessionID: "\(MacID.mini.text)/chat-1")
+
+    @Test func theyNameTheirMac() throws {
+        #expect(LimitsText.alertTitle(waits()) == "api-server needs you")
+        let wait = try #require(LimitsText.alertDetail(waits(), now: fixedNow))
+        #expect(wait == ("Mac mini", "Add last_seen", ""))
+        let untitled = LimitsAlert.sessionFinished(project: "landing", worked: 720, sessionID: id(), mac: "Mac mini")
+        let finished = try #require(LimitsText.alertDetail(untitled, now: fixedNow))
+        #expect(finished == ("Mac mini", nil, "worked 12m"))
+        #expect(LimitsText.batchLine(waits(), now: fixedNow) == "api-server · Mac mini  Add last_seen")
+
+        #expect(LimitsText.alertTitle(back) == "2 chats need you" && LimitsText.alertSymbol(back) == "!")
+        let news = try #require(LimitsText.alertDetail(back, now: fixedNow))
+        #expect(news == ("Mac mini", nil, "is back online"))
+        #expect(LimitsText.batchLine(back, now: fixedNow) == "2 chats need you · Mac mini")
+        #expect(!LimitsText.opensChats(back) && LimitsText.alertAccount(back) == nil && !back.isAboutApp && back.tapsHaptic)
+    }
+
+    /// One project on two Macs: only its own rows glow.
+    @Test func theirFlashIsASessions() throws {
+        let one = try #require(NotchFlash.event(for: [waits()], thresholds: [80, 95], id: 1))
+        #expect(one.dot == .orange && one.ring == nil && one.dotBlinks && one.projects == ["\(MacID.mini.text)/api-server"])
+        let several = try #require(NotchFlash.event(for: [back], thresholds: [80, 95], id: 2))
+        #expect(several.dot == .orange && several.ring == nil && several.dotBlinks && several.projects.isEmpty && several.accounts.isEmpty)
+    }
+
+    /// Copy Diagnostics hands the log on.
+    @Test func anAlertsLogNamesNoMac() async {
+        let finished = LimitsAlert.sessionFinished(project: "api-server", worked: 720, sessionID: id(), title: "Add last_seen", mac: "Mac mini")
+        var dumped = ""
+        dump([waits(), back, finished], to: &dumped)
+        for text in ["\(waits())", String(reflecting: back), "\([finished])", dumped] {
+            #expect(!text.contains("Mac mini") && !text.contains("last_seen"), "\(text)")
+        }
+        let started = Date()
+        NotchComposer(settings: settings, presenter: FakePresenter()).flash([waits(), back, finished])
+        let lines = await Task.detached { DiagnosticsReport.recentLogLines(since: started) }.value
+        for line in ["A chat on another Mac needs you, alert", "Another Mac is back, 2 chats need you, alert", "A chat on another Mac finished, alert"] {
+            #expect(lines.contains { $0.hasSuffix(line) }, "\(line)")
+        }
+        #expect(!lines.contains { $0.contains("Mac mini") || $0.contains("last_seen") || $0.contains("api-server needs") })
+    }
+
+    @Test func aClickOpensItsPane() async {
+        let presenter = FakePresenter()
+        let source = FakeAgentSource(AgentNotchPart(
+            agent: .claudeCode, isEnabled: true, hasSource: true, showsLimits: false, accounts: [], compactIndex: 0, compactLabel: nil,
+            now: fixedNow, sessions: [], sessionsNow: fixedNow, showsAccounts: false, sessionsConnected: true, activeCount: 0))
+        let composer = NotchComposer(settings: settings, presenter: presenter, cameraHousings: { [true] }, clock: { fixedNow })
+        composer.register(source)
+        composer.start()
+        var opened: [String] = []
+        composer.onOpenOtherMacsChat = { opened.append($0) }
+        presenter.sessionAction?(id())
+        presenter.projectAction?("api-server", id("chat-2"), .claudeCode)
+        #expect(opened == [id(), id("chat-2")])
+        // Nothing here is looked for by a stranger's names.
+        #expect(source.activated.isEmpty && source.projects.isEmpty)
+        presenter.sessionAction?("chat-1")
+        presenter.projectAction?("api-server", "chat-1", .claudeCode)
+        #expect(source.activated == ["chat-1"] && source.projects == ["api-server"] && opened.count == 2)
+
+        // The alert of a Mac that is back is a button for the first that waits.
+        let model = LimitsNotchModel()
+        model.alerts = [back]
+        model.onActivateSession = { opened.append($0) }
+        let host = NSHostingView(rootView: LimitsExpandedView(model: model))
+        let window = OffscreenWindow(contentRect: CGRect(x: -20_000, y: -20_000, width: 300, height: 80), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFrontRegardless()
+        defer { window.close() }
+        await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+        ControlRoomGridViewsTests.click(at: CGPoint(x: 120, y: 30), in: window)
+        await ControlRoomGridViewsTests.expectSoon("the alert's click opens the chat") { opened.last == id() && opened.count == 3 }
+    }
+}

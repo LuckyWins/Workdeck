@@ -17,6 +17,8 @@ final class MacConnection {
     private(set) var status = MacStatus.connecting
     /// With the hello when it connected.
     var onChange: ((MacStatus, MacHello?) -> Void)?
+    /// Its chats, while it is connected.
+    var onState: ((MacState) -> Void)?
 
     /// Where someone signed in to it again while it did not answer. Nothing has shown yet that this is the Mac: it is tried first,
     /// and is a part of `mac` only once a link came over it.
@@ -256,6 +258,7 @@ final class MacConnection {
                 set(.connected(since: now()), hello)
             }
             session.onSignOfLife = { [unowned self] in mac.lastContact = now() }
+            session.onState = { [unowned self] in onState?($0) }
             session.onEnd = { ended.resume(returning: $0) }
             session.start()
         }

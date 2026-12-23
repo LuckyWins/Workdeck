@@ -14,6 +14,7 @@ struct LinkMessageTests {
 
     private var messages: [LinkMessage] {
         [.hello(hello), .alive, .unknown,
+         .state(MacState(chats: [.made()], hasTmux: true, hasClaudeHooks: true, hasCodexHooks: false)),
          .ask(id: "1", .pair(MacPairRequest(id: id, name: "MacBook Pro", key: key))), .ask(id: "2", .forget), .ask(id: "3", .unknown),
          .answer(id: "1", .done), .answer(id: "2", .failed("No room")), .answer(id: "3", .unknownRequest)]
             + [.notInstalled, .notRunning, .nobodyLoggedIn, .notPaired, .invitationEnded, .remoteLoginOff, .tooMany, .failed]
@@ -32,7 +33,7 @@ struct LinkMessageTests {
     }
 
     @Test func aNewerTypeIsUnknownNotAnError() {
-        #expect(read(#"{"type":"state","chats":[]}"#) == .unknown)
+        #expect(read(#"{"type":"weather","chats":[]}"#) == .unknown)
         #expect(read(#"{"type":"ask","id":"7","request":{"type":"words","chat":"c1"}}"#) == .ask(id: "7", .unknown))
         #expect(read(#"{"type":"refused","reason":"on-fire"}"#) == .refused(.failed))
         for line in ["", "zsh: command not found", "[]", "{}", #"{"type":7}"#, #"{"type":"hello"}"#,
