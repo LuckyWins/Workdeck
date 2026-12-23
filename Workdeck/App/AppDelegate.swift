@@ -564,6 +564,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowOpener.shared.open(WindowOpener.settings)
         }
         updates.start()
+        MacAdder.removeLeftBehind()
         macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.
         let kind = LaunchKind.detect(arguments: CommandLine.arguments, event: NSAppleEventManager.shared().currentAppleEvent)

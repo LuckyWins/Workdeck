@@ -8,7 +8,8 @@ final class MacConnection {
     static let pauses: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10), .seconds(30), .seconds(60)]
     /// A link that lasted this long starts over with them.
     static let steady: TimeInterval = 60
-    /// How long an `ssh` that is over gets for its last words, its shared connection to exit, and `ssh` then to end by itself.
+    /// How long an `ssh` that is over gets for each step: its last words, its shared connection's exit, its own end after that,
+    /// and one on SIGTERM.
     static let patience: Duration = .seconds(2)
 
     /// As its last hello has it.
@@ -64,6 +65,8 @@ final class MacConnection {
     private var isConnected: Bool {
         if case .connected = status { true } else { false }
     }
+    /// Tries by itself, or has a link.
+    var isRunning: Bool { running != nil }
 
     func start() {
         guard running == nil else { return }
@@ -77,7 +80,8 @@ final class MacConnection {
 
     /// The user asks: the app there is started too, and a Mac that removed this one is tried again.
     func tryNow() {
-        guard !isConnected else { return }
+        // One that is being removed would start over, without a row.
+        guard !isConnected, !isStopping else { return }
         call(.tryNow)
         set(.connecting)
         start()
@@ -116,12 +120,21 @@ final class MacConnection {
         process?.terminate()
     }
 
-    /// One round, for a Mac that is about to be added: its hello, once the link that brought it has ended.
-    func check() async -> MacHello? {
-        onChange = { [unowned self] _, _ in session?.end() }
+    /// One round, for a Mac that is about to be added: its hello, once the link that brought it has ended. That waits for
+    /// `onHello`; a caller cancelled from the hello on changes nothing any more.
+    func check(onHello: @escaping () async -> Void) async -> MacHello? {
+        onChange = { [unowned self] status, _ in
+            guard case .connected = status else { return }
+            Task {
+                await onHello()
+                session?.end()
+            }
+        }
         // Of its own, so that a cancelled caller ends it in order.
         let round = Task { await self.round(startsApp: false).hello }
-        return await withTaskCancellationHandler { await round.value } onCancel: { Task { await self.stop() } }
+        return await withTaskCancellationHandler { await round.value } onCancel: {
+            Task { if await !self.isConnected { await self.stop() } }
+        }
     }
 
     // MARK: Rounds
@@ -132,8 +145,10 @@ final class MacConnection {
             let startsApp = called == .tryNow
             if called != nil { failures = 0 }
             called = nil
-            let attempt = await round(startsApp: startsApp)
+            var attempt = await round(startsApp: startsApp)
             if isStopping { return }
+            // Only a Mac that is to start the app says that nobody is logged in there.
+            if attempt.reason == .notRunning, !startsApp, case .offline(.nobodyLoggedIn, _) = status { attempt.reason = .nobodyLoggedIn }
             if attempt.lasted >= Self.steady { failures = 0 }
             if called != .tryNow {
                 set(.offline(attempt.reason, since: mac.lastContact))
@@ -199,6 +214,8 @@ final class MacConnection {
         defer { (self.process, self.session) = (nil, nil) }
         let end = await withCheckedContinuation { ended in
             session.onReady = { [unowned self] hello in
+                // What was asked for is here. Kept until the link ends, it would start the app that the user has just quit there.
+                called = nil
                 attempt.hello = hello
                 learn(hello, over: route)
                 set(.connected(since: now()), hello)
@@ -229,14 +246,18 @@ final class MacConnection {
         case .updateThere: return .updateThere
         case .updateHere: return .updateHere
         case .wrongMac: return .otherMac
-        case .refused, .garbled: return .noAnswer
-        case .closed, .silent: break
+        // `ssh` that is ended for its silence ends as the command there does, which says nothing.
+        case .refused, .garbled, .silent: return .noAnswer
+        case .closed: break
         }
         guard let outcome else { return .noAnswer }
         return switch SSHFailure.read(outcome) {
-        case .refusedKey, .noCommand: .removedThere
+        case .refusedKey: .removedThere
         case .otherKey: .otherMac
-        case .noAnswer: .noAnswer
+        // Workdeck is away there, as in the moment of an update.
+        case .noCommand: .notRunning
+        // Once the disk of a Mac is open that was still locked, the key counts there.
+        case .noAnswer, .refusedWithoutKeys: .noAnswer
         // It got in, and what ran there was not Workdeck: another key opened a shell.
         case .other: outcome.status == 255 ? .noAnswer : .removedThere
         }
@@ -245,9 +266,12 @@ final class MacConnection {
     private func learn(_ hello: MacHello, over route: SSHRoute) {
         (mac.name, mac.chip, mac.version) = (hello.name, hello.chip, hello.version)
         if !hello.hostKeys.isEmpty { mac.hostKeys = hello.hostKeys }
-        // The last one that worked stays first, also one that the Mac there does not know of.
-        let worked = mac.addresses.first { route.way == .direct && $0.host == route.host && $0.port == route.port } ?? mac.addresses.first
-        mac.addresses = (worked.map { [$0] } ?? []) + hello.addresses.compactMap { SSHAddress($0) }.filter { $0 != worked }
+        let told = hello.addresses.compactMap { SSHAddress($0) }
+        // The last one that worked stays first, also one that the Mac there does not know of. By a host of the user's configuration
+        // none has: the old one is only better than nothing.
+        let worked = mac.addresses.first { route.way == .direct && $0.host == route.host && $0.port == route.port }
+        let first = worked ?? (told.isEmpty ? mac.addresses.first : nil)
+        mac.addresses = (first.map { [$0] } ?? []) + told.filter { $0 != first }
         mac.lastContact = now()
     }
 
@@ -260,7 +284,10 @@ final class MacConnection {
         await exitSharedConnection()
         if outcome == nil, await self.outcome(of: process) == nil {
             process.terminate()
-            _ = await process.ended()
+            if await self.outcome(of: process) == nil {
+                process.kill()
+                _ = await process.ended()
+            }
         }
         return outcome
     }
