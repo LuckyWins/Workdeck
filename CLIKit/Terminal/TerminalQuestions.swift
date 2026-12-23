@@ -57,11 +57,13 @@ nonisolated final class TerminalQuestions: TerminalAsking {
     }
 
     func secret(isUnfinished: (String) -> Bool) -> String? {
-        guard original != nil else {
+        guard let original else {
             hide()
             defer { show() }
-            return original == nil ? nil : secret(isUnfinished: isUnfinished)
+            return self.original == nil ? nil : secret(isUnfinished: isUnfinished)
         }
+        // Once more: a shell may have reset the terminal of a command that was stopped and goes on.
+        setHidden(original)
         var (text, decoder) = ("", KeyDecoder())
         while let byte = next() {
             for key in decoder.feed([byte]) {

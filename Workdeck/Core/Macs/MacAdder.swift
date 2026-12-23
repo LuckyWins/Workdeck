@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 
 /// Adds other Macs (other Macs spec §5): signs in there once, has Workdeck there let this Mac's key in, and adds the Mac when a
-/// connection with that key worked. A cancelled call ends its `ssh` at once.
+/// connection with that key worked. A cancelled call ends its `ssh` at once, but for `add` once that connection stands.
 protocol MacAdding: AnyObject {
     /// With the user's own SSH keys.
     func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError>
@@ -61,7 +61,7 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
         switch self {
         // Not told: a name and password are asked for.
         case .needsPassword: ""
-        case .wrongPassword: "\(mac) did not accept this name and password."
+        case .wrongPassword: "\(mac) \(AppLink.wrongPassword)"
         case .noAnswer: "\(mac) doesn't answer. Is it awake, and on this network or VPN?"
         case .notInstalled: "Workdeck isn't on \(mac). Install it there, then add the Mac again."
         case .tooOld: "Workdeck on \(mac) is too old for this. Update it there first."

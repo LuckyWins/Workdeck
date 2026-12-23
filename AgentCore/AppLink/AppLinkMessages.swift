@@ -188,6 +188,8 @@ nonisolated enum AppLink {
 
     /// The error of a `mac-add` that no key of the user's opens: the command's cue to ask for a name and a password.
     static let needsPassword = "This Mac needs a name and a password."
+    /// How the error of one ends whose password was refused, after the Mac's name.
+    static let wrongPassword = "did not accept this name and password."
 
     /// Workdeck started with it opens no window and does not come forward: another Mac asked for it (other Macs spec §4).
     static let backgroundArgument = "--background"

@@ -291,6 +291,24 @@ struct CLIMacsTests {
         #expect(Self.flags(screen) == all)
     }
 
+    /// As a shell may leave a command that was stopped and goes on.
+    @Test func aSecretIsHiddenWhateverWasDoneToTheTerminal() async throws {
+        let (keyboard, screen) = try terminal()
+        defer { [keyboard, screen].forEach { _ = close($0) } }
+        nonisolated(unsafe) let questions = TerminalQuestions(input: screen, arm: { _ in })
+        var attributes = termios()
+        #expect(tcgetattr(screen, &attributes) == 0)
+        questions.hide()
+        #expect(tcsetattr(screen, TCSANOW, &attributes) == 0)
+        let reading = Task.detached { questions.secret { _ in false } }
+        var time = OwnTime(.seconds(3))
+        while Self.flags(screen) != tcflag_t(ISIG), time.isLeft() { try await Task.sleep(for: .milliseconds(2)) }
+        #expect(Self.flags(screen) == tcflag_t(ISIG))
+        "s3cret\n".withCString { _ = write(keyboard, $0, strlen($0)) }
+        #expect(await reading.value == "s3cret")
+        questions.show()
+    }
+
     /// The shell would run it.
     @Test func theRestOfASlowPasteIsDropped() throws {
         let (keyboard, screen) = try terminal()
@@ -409,14 +427,15 @@ struct CLIMacsTests {
 }
 
 extension CLIMacsTests {
-    /// The question before said that the key stays; only one that was connected and did not confirm is news.
+    /// The question before said that the key stays; only one that was connected and did not confirm is news. It may have gone
+    /// offline, or come back, while the question was open.
     @Test func whatStaysThereIsSaidOnce() async {
         let (runner, id) = (viewRunner(), MacsReport.Row.id(ofSeen: .mini))
-        for (isConnected, message) in [(false, nil), (true, "Mac mini is offline.")] as [(Bool, String?)] {
+        for (wasConnected, message) in [(false, nil), (true, "Mac mini is offline.")] as [(Bool, String?)] {
             var renderer = FrameRenderer()
-            var state = MacsScreenTests.state(.report(MacsReport(visitors: [], macs: [MacsReport.Row(id: id, name: "Mac mini", state: "", isConnected: isConnected)], candidates: [])))
+            var state = MacsScreenTests.state(.report(MacsReport(visitors: [], macs: [MacsReport.Row(id: id, name: "Mac mini", state: "", isConnected: !wasConnected)], candidates: [])))
             link.answer = .success(AppLinkResponse(note: "Mac mini is offline.", macs: MacsScreenTests.report()))
-            await runner.perform(.removeMac(id), state: &state, renderer: &renderer)
+            await runner.perform(.removeMac(id, wasConnected: wasConnected), state: &state, renderer: &renderer)
             #expect(state.message?.plainText == message)
         }
     }
