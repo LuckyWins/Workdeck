@@ -243,16 +243,21 @@ struct ControlRoomRailRowTests {
     }
 
     private func show(
-        showsEnded: Bool = true, activate: @escaping (String) -> Void = { _ in }, _ body: (Rail, ControlRoomFixture) async throws -> Void
+        showsEnded: Bool = true, more: Int = 0, height: CGFloat = 900, activate: @escaping (String) -> Void = { _ in },
+        _ body: (Rail, ControlRoomFixture) async throws -> Void
     ) async throws {
         let fixture = ControlRoomFixture()
         await fixture.fill()
+        for number in 0..<more {
+            let time = fixture.now.addingTimeInterval(-9_000 - Double(number))
+            fixture.lists.claude.append(ClaudeSession(id: "more-\(number)", cwd: "/p/tools", status: .idle, since: time, lastEventAt: time))
+        }
         let room = fixture.makeController(activate: activate)
         let grid = fixture.makeGrid(for: room)
         grid.place("review", in: 0)
         let view = ControlRoomWindow(controller: room, grid: grid, initialState: ControlRoomWindowState(isRail: true, showsEnded: showsEnded))
             .environment(\.controlRoomPaneTmux, Views.sleepingClient)
-        try await Views.show(view, size: CGSize(width: 1400, height: 900)) { window in
+        try await Views.show(view, size: CGSize(width: 1400, height: height)) { window in
             await Views.expectSoon { room.isOpen && Views.terminals(in: window).count == 1 }
             await room.settle()
             ControlRoomHosting.spin(0.2)
@@ -444,6 +449,78 @@ struct ControlRoomRailRowTests {
                 item.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
                 #expect(model.hover == ControlRoomRailHover(), "none comes under it")
             }
+        }
+    }
+
+    /// The item goes, the pointer goes on along the row, and the time comes before AppKit tells of it.
+    @Test func aRowStaysUnderAPointerNobodyToldOfYet() async throws {
+        try await show { rail, _ in
+            let card = try await rail.rest(on: .chat("migrate"))
+            let item = try rail.item(.chat("migrate"))
+            let model = try #require(item.model)
+            let place = CGPoint(x: -5, y: 0)
+            model.pointer = { _ in place }
+            item.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window, at: place))
+            item.mouseExited(with: Rail.pointer(.mouseExited, rail.window, at: place))
+            #expect(model.hover.isSlidAway)
+            let onRow = card.convert(CGPoint(x: card.bounds.midX, y: card.bounds.midY), to: nil)
+            model.pointer = { _ in onRow }
+            await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
+            #expect(model.hover.shown == .chat("migrate") && model.hover.due == nil && rail.card === card)
+            card.mouseExited(with: Rail.pointer(.mouseExited, rail.window))
+            await Views.expectSoon("the row stayed") { rail.card == nil }
+        }
+    }
+
+    /// The item's view goes with its line in the list, the row stays under the pointer.
+    @Test func aRowWithoutItsItemGoesWithTheWindowsFocus() async throws {
+        try await show { rail, _ in
+            let card = try await rail.rest(on: .chat("migrate"))
+            let item = try rail.item(.chat("migrate"))
+            let model = try #require(item.model)
+            card.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
+            item.removeFromSuperview()
+            #expect(item.window == nil && model.hover.shown == .chat("migrate"))
+            model.windowLeft(NSWindow())
+            #expect(model.hover.shown != nil, "another window")
+            model.windowLeft(rail.window)
+            #expect(model.hover.shown == nil)
+        }
+    }
+
+    /// With the rail at its end a chat that goes makes the list shorter, which moves what is seen of it: nobody scrolled.
+    @Test func aShorterListIsNoScroll() async throws {
+        try await show(showsEnded: false, more: 30, height: 500) { rail, fixture in
+            let clip = try #require(try rail.item(.everyone).enclosingScrollView?.contentView)
+            // The list knows its height only once its rows were seen.
+            var end = 0.0
+            while let last = clip.documentView.map({ $0.frame.maxY - clip.bounds.height }), last > end + 1 {
+                end = last
+                clip.scroll(to: CGPoint(x: 0, y: end))
+                clip.enclosingScrollView?.reflectScrolledClipView(clip)
+                ControlRoomHosting.spin(0.2)
+            }
+            #expect(end > 300 && abs(clip.bounds.minY - end) < 1, "\(end)")
+            // The topmost chat that is seen whole.
+            let items = Views.views(ControlRoomRailItem.ItemView.self, in: clip).map { ($0.pick, $0.convert($0.bounds, to: clip)) }
+            let pick = try #require(items.filter { clip.bounds.contains($0.1) && $0.0 != .everyone }.min { $0.1.minY < $1.1.minY }?.0)
+            let card = try await rail.rest(on: pick)
+            let model = try #require(try rail.item(pick).model)
+            card.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
+            let before = clip.bounds.minY
+            var seen: [String] = []
+            let watch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { _ in
+                MainActor.assumeIsolated { seen.append("\(clip.bounds.minY) of \(clip.documentView?.frame.height ?? 0)") }
+            }
+            defer { NotificationCenter.default.removeObserver(watch) }
+            fixture.lists.claude.removeAll { ["more-3", "more-4", "more-5"].contains($0.id) }
+            rail.room.receive([HookEvent(time: fixture.now, name: .sessionEnd, sessionID: "more-3")], from: .claudeCode)
+            await rail.room.settle()
+            await ControlRoomHosting.poll(timeout: .milliseconds(600)) { false }
+            #expect(clip.bounds.minY < before, "\(seen)")
+            #expect(model.hover.shown == pick && rail.card === card, "\(seen)")
+            clip.setBoundsOrigin(CGPoint(x: 0, y: clip.bounds.minY - 6))
+            #expect(model.hover.shown == nil, "that is a scroll")
         }
     }
 

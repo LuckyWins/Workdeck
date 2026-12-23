@@ -212,7 +212,8 @@ final class ControlRoomRailRowModel {
 
     /// The window is no longer the one in use, or is not seen.
     func windowLeft(_ window: Any?) {
-        if let own = view?.window, own === window as? NSWindow { hide() }
+        // The item may have gone from the window, and the row not.
+        if let own = card?.window ?? view?.window, own === window as? NSWindow { hide() }
     }
 
     private func change(_ change: (inout ControlRoomRailHover) -> Void) {
@@ -230,9 +231,18 @@ final class ControlRoomRailRowModel {
                     await sleep(due)
                     guard !Task.isCancelled else { return }
                 } while self?.isWaitingForThePointer == true
-                self?.change { $0.timeCame() }
+                self?.timeCame()
             }
         }
+    }
+
+    /// The pointer may have gone on along the row since its item went, and no view was told of it yet.
+    private func timeCame() {
+        if hover.isSlidAway, let card, card.pick == hover.shown, let window = card.window {
+            let place = pointer(window)
+            if card.holds(place) { return enteredRow(card.pick, at: place) }
+        }
+        change { $0.timeCame() }
     }
 
     private var isWaitingForThePointer: Bool {
@@ -256,7 +266,10 @@ final class ControlRoomRailRowModel {
         scrolling = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: clip, queue: nil) { [weak self, weak clip] _ in
             MainActor.assumeIsolated {
                 guard let clip, clip.bounds.origin != origin else { return }
+                // A list that got shorter than it was scrolled goes back to its end by itself.
+                let kept = clip.constrainBoundsRect(CGRect(origin: origin, size: clip.bounds.size)).origin
                 origin = clip.bounds.origin
+                guard kept != origin else { return }
                 self?.change { $0.scrolled() }
             }
         }

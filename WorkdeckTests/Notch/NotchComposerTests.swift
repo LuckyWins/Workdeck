@@ -319,6 +319,21 @@ struct NotchComposerTests {
         #expect(heard == [.macConnected(name: "Studio"), .sessionNeedsYou(project: "b")] && presenter.flashes == [heard])
     }
 
+    /// One that was removed meanwhile is not told of.
+    @Test func aMacRemovedDuringTheDemoHasNoAlert() {
+        let composer = makeComposer()
+        var demo = part(.claudeCode)
+        demo.isDemo = true
+        let source = add(demo, to: composer)
+        var listed: Set = ["Studio", "Mini"]
+        composer.isMacListed = { listed.contains($0) }
+        composer.refresh(alerts: [.macConnected(name: "Studio"), .macConnected(name: "Mini")])
+        listed.remove("Studio")
+        source.notchPart = part(.claudeCode)
+        composer.refresh()
+        #expect(presenter.flashes == [[.macConnected(name: "Mini")]])
+    }
+
     @Test func suspendingHidesTheNotchAndHoldsAlerts() throws {
         let composer = makeComposer()
         add(part(.claudeCode, sessions: [session("a", at: 0)]), to: composer)
