@@ -65,6 +65,7 @@ struct ControlRoomWindow: View {
 
     @Bindable var controller: ControlRoomController
     let grid: ControlRoomGridController
+    let load: LoadModel
     @State private var state: ControlRoomWindowState
     /// The widest the chat panel may be in the window's width; its narrowest until the window is measured. Only this
     /// is kept, so a live resize of the window redraws it only between 1130 and 1402 pt.
@@ -73,14 +74,85 @@ struct ControlRoomWindow: View {
     @State private var railRow = ControlRoomRailRowModel()
     @Environment(\.controlRoomPaneTmux) private var paneTmux
 
-    /// `initialState` is for tests; the window starts from it once.
-    init(controller: ControlRoomController, grid: ControlRoomGridController, initialState: ControlRoomWindowState = ControlRoomWindowState()) {
+    /// `initialState` is for tests, as is a window that reads no load; the window starts from it once.
+    init(
+        controller: ControlRoomController, grid: ControlRoomGridController, load: LoadModel = LoadModel(read: { nil }, chats: { [:] }),
+        initialState: ControlRoomWindowState = ControlRoomWindowState()
+    ) {
         self.controller = controller
         self.grid = grid
+        self.load = load
         _state = State(initialValue: initialState)
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+            split
+            ControlRoomLoadBar(load: load, controller: controller, grid: grid)
+        }
+        .overlay { ControlRoomRailRowLayer(list: list, model: railRow) }
+        .overlay { ControlRoomLoadListLayer(load: load, controller: controller, grid: grid) }
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    state.toggleRail()
+                } label: {
+                    Label(state.isRail ? ControlRoomText.expandSidebar : ControlRoomText.collapseSidebar, systemImage: "sidebar.left")
+                }
+                .help(state.isRail ? ControlRoomText.expandSidebar : ControlRoomText.collapseSidebar)
+            }
+            // The feed's filter is the chat panel's: it goes with the panel, as Xcode's inspector buttons do.
+            if !grid.isChatPanelHidden {
+                ToolbarItem(placement: .primaryAction) {
+                    ControlRoomNeedsYouToggle(isOn: $controller.filter.needsYouOnly)
+                }
+            }
+            ToolbarItem(placement: .primaryAction) {
+                Button {
+                    grid.toggleChatPanel()
+                } label: {
+                    Label(ControlRoomText.chatPanelButton(hidden: grid.isChatPanelHidden), systemImage: "sidebar.right")
+                }
+                .help(ControlRoomText.chatPanelHelp(hidden: grid.isChatPanelHidden))
+            }
+        }
+        .background {
+            ControlRoomWindowKeys(
+                onKey: take, card: { shownCard }, onEscape: { [load] in load.closeList() },
+                onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
+                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 },
+                onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }, onPress: { [grid] in grid.keyWasPressed() }
+            )
+            ControlRoomSeen { [load] in load.isShown = $0 }
+            ControlRoomRailKey { state.toggleRail() }
+            ControlRoomPanelKey { grid.toggleChatPanel() }
+            ControlRoomNewChatKey { grid.newChatByKey() }
+        }
+        // The transform is made again with the body, which reads the panel's state: a change of the width or of the
+        // panel re-evaluates it.
+        .onGeometryChange(for: Bool.self) { [railBelow = Self.railBelow(chatPanelHidden: grid.isChatPanelHidden)] in
+            $0.size.width < railBelow
+        } action: { isNarrow in
+            state.widthChanged(isNarrow: isNarrow)
+        }
+        .onGeometryChange(for: CGFloat.self) {
+            ControlRoomChatPanelWidth.room(windowWidth: $0.size.width)
+        } action: { room in
+            chatPanelRoom = room
+        }
+        .frame(minWidth: Self.minWidth, minHeight: 420)
+        .onAppear {
+            controller.isOpen = true
+        }
+        .onDisappear {
+            controller.isOpen = false
+            load.isShown = false
+            // The next showing starts on Everyone.
+            controller.filter.chat = nil
+        }
+    }
+
+    private var split: some View {
         NavigationSplitView(columnVisibility: $state.visibility) {
             list
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [railRow, isRail = state.isRail] width in
@@ -135,62 +207,6 @@ struct ControlRoomWindow: View {
             .overlay(alignment: .top) {
                 ControlRoomCardLayer(grid: grid, controlRoom: controller)
             }
-        }
-        .overlay { ControlRoomRailRowLayer(list: list, model: railRow) }
-        .toolbar {
-            ToolbarItem(placement: .navigation) {
-                Button {
-                    state.toggleRail()
-                } label: {
-                    Label(state.isRail ? ControlRoomText.expandSidebar : ControlRoomText.collapseSidebar, systemImage: "sidebar.left")
-                }
-                .help(state.isRail ? ControlRoomText.expandSidebar : ControlRoomText.collapseSidebar)
-            }
-            // The feed's filter is the chat panel's: it goes with the panel, as Xcode's inspector buttons do.
-            if !grid.isChatPanelHidden {
-                ToolbarItem(placement: .primaryAction) {
-                    ControlRoomNeedsYouToggle(isOn: $controller.filter.needsYouOnly)
-                }
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    grid.toggleChatPanel()
-                } label: {
-                    Label(ControlRoomText.chatPanelButton(hidden: grid.isChatPanelHidden), systemImage: "sidebar.right")
-                }
-                .help(ControlRoomText.chatPanelHelp(hidden: grid.isChatPanelHidden))
-            }
-        }
-        .background {
-            ControlRoomWindowKeys(
-                onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
-                onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 },
-                onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }, onPress: { [grid] in grid.keyWasPressed() }
-            )
-            ControlRoomRailKey { state.toggleRail() }
-            ControlRoomPanelKey { grid.toggleChatPanel() }
-            ControlRoomNewChatKey { grid.newChatByKey() }
-        }
-        // The transform is made again with the body, which reads the panel's state: a change of the width or of the
-        // panel re-evaluates it.
-        .onGeometryChange(for: Bool.self) { [railBelow = Self.railBelow(chatPanelHidden: grid.isChatPanelHidden)] in
-            $0.size.width < railBelow
-        } action: { isNarrow in
-            state.widthChanged(isNarrow: isNarrow)
-        }
-        .onGeometryChange(for: CGFloat.self) {
-            ControlRoomChatPanelWidth.room(windowWidth: $0.size.width)
-        } action: { room in
-            chatPanelRoom = room
-        }
-        .frame(minWidth: Self.minWidth, minHeight: 420)
-        .onAppear {
-            controller.isOpen = true
-        }
-        .onDisappear {
-            controller.isOpen = false
-            // The next showing starts on Everyone.
-            controller.filter.chat = nil
         }
     }
 

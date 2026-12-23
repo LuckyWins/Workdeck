@@ -534,8 +534,9 @@ final class ControlRoomEndedBarTests {
                 room.filter.chat = "old"
                 await Views.expectSoon { ControlRoomComposerViewTests.field(in: window) == nil }
                 await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
-                // The bar's button, at its trailing edge.
-                let y = content.isFlipped ? size.height - 32 : 32
+                // The bar's button, at its trailing edge, over the Mac's load.
+                let up = ControlRoomLoadMetrics.height + 32
+                let y = content.isFlipped ? size.height - up : up
                 Views.click(at: CGPoint(x: size.width - 45, y: y), in: window)
                 await Views.expectSoon("the button did nothing") { grid.isContinuing("old") }
             case .inTheField, .nothing:

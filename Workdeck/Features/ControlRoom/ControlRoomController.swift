@@ -1292,6 +1292,12 @@ final class ControlRoomController {
         }
     }
 
+    /// What a live chat of `loadChats` is called; `nil` once it ended. One without a prompt yet has no title.
+    func loadName(of sessionID: String) -> (project: String, title: String?)? {
+        if let row = live.first(where: { $0.id == sessionID }) { return (row.chat.project, row.title) }
+        return (claudeSessions() + codexSessions()).first { $0.id == sessionID }.map { (ControlRoomHistory.chat($0).project, reader.titles[$0.id]) }
+    }
+
     /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.
     func isRunning(chat sessionID: String) -> Bool {
         guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }

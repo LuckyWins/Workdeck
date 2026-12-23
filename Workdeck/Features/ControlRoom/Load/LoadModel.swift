@@ -29,7 +29,14 @@ final class LoadModel {
     }
     private(set) var listRows: [LoadRow] = []
 
-    @ObservationIgnored private let read: LoadReading.Source
+    /// The demo's while it plays: the count starts anew with another.
+    @ObservationIgnored var read: LoadReading.Source {
+        didSet {
+            guard isShown else { return }
+            isShown = false
+            isShown = true
+        }
+    }
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let chats: () -> [Int32: [String]]
     @ObservationIgnored private var reading: Task<Void, Never>?
@@ -44,12 +51,17 @@ final class LoadModel {
     }
 
     func toggleList() {
-        if isListOpen { closeList() } else { isListOpen = true }
+        if !closeList() { isListOpen = true }
     }
 
-    func closeList() {
-        isListOpen = false
-        holdsRows = false
+    /// `true` when it was open.
+    @discardableResult
+    func closeList() -> Bool {
+        defer {
+            isListOpen = false
+            holdsRows = false
+        }
+        return isListOpen
     }
 
     // MARK: Reading

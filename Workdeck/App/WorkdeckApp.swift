@@ -19,7 +19,7 @@ struct WorkdeckApp: App {
         }
 
         Window(ControlRoomText.title, id: ControlRoomWindow.id) {
-            ControlRoomWindow(controller: appDelegate.controlRoom, grid: appDelegate.controlRoomGrid)
+            ControlRoomWindow(controller: appDelegate.controlRoom, grid: appDelegate.controlRoomGrid, load: appDelegate.controlRoomLoad)
                 .background(WindowFrameKeeper(key: WindowFrameKeeper.key(forWindow: ControlRoomWindow.id)))
         }
         .defaultSize(width: 1400, height: 900)

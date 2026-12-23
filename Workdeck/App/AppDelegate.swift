@@ -258,6 +258,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }()
 
+    /// The Mac's load at the bottom of Control Room (load bar spec); nothing is read while tests run.
+    private(set) lazy var controlRoomLoad: LoadModel = {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return LoadModel(read: { nil }, chats: { [:] }) }
+        let (reader, controlRoom) = (KernelLoadReader(), self.controlRoom)
+        return LoadModel(read: { reader.read() }, chats: { controlRoom.loadChats })
+    }()
+
     /// The weekly recap and Statistics across agents (Codex recap spec §5).
     private(set) lazy var recap = RecapController(
         composer: notch,
@@ -582,6 +589,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         demo.register(claudeCode)
         demo.register(recap)
         demo.register(notesDemo)
+        demo.register(LoadDemo(load: controlRoomLoad))
         demo.register(UpdatesDemoParticipant(updates: updates))
         notch.onOpenReleaseNotes = { [unowned self] version in
             updates.showReleaseNotes(version: version)

@@ -62,6 +62,9 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
     let onKey: (ControlRoomWindowKey) -> Bool
     /// The card the window shows now, asked before every key; `nil` while none does.
     var card: () -> ControlRoomShownCard? = { nil }
+    /// Esc, asked for when no card shows; `true` when something that needs no keyboard was open and closed by it
+    /// (`LoadModel.closeList`).
+    var onEscape: () -> Bool = { false }
     /// Hands over the window's take of the keyboard for a card (`ControlRoomGridController.takeKeyboardForCard`).
     var onCardKeyboard: (@escaping () -> ControlRoomPickerKeyboard?) -> Void = { _ in }
     /// Hands over the list's take of a keyboard a card has no one to give back to
@@ -83,6 +86,7 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         view.onKey = onKey
         view.onPress = onPress
         view.card = card
+        view.onEscape = onEscape
         onCardKeyboard { [weak view] in view?.takeCardKeyboard() }
         onListKeyboard { [weak view] in view?.giveListKeyboard() }
         onIsKeyWindow { [weak view] in view?.window?.isKeyWindow ?? false }
@@ -93,8 +97,9 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
         var onKey: ((ControlRoomWindowKey) -> Bool)?
         var onPress: (() -> Void)?
         var card: (() -> ControlRoomShownCard?)?
-        /// The key that answered a card last, until the next press of any key: held on, it types nothing under the card it
-        /// closed.
+        var onEscape: (() -> Bool)?
+        /// The key that answered a card or closed a list last, until the next press of any key: held on, it types nothing under
+        /// what it closed.
         private var answeredKey: UInt16?
         /// The local key monitor, while the window is in use.
         private var monitor: Any?
@@ -140,6 +145,10 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             }
             if let shown = card?() {
                 return take(event, for: shown, in: window)
+            }
+            if Int(event.keyCode) == kVK_Escape, !event.isARepeat, !event.modifierFlags.contains(.command), onEscape?() == true {
+                answeredKey = event.keyCode
+                return nil
             }
             guard let key = ControlRoomWindowKey.matching(
                       keyCode: event.keyCode, charactersIgnoringModifiers: event.charactersIgnoringModifiers,
