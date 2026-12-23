@@ -25,7 +25,8 @@ because of a drag; a click or drag meant for a terminal taken by a border; a cha
 
 ## Approaches
 
-1. **Columns of panes, or rows of panes, with shares (picked by the user, 2026-12-23).** A layout keeps the columns'
+1. **Columns of panes, or rows of panes, with shares.** The user picked shares inside
+   the layouts on 2026-12-23; rows, and one's own grids in this form, are this spec's proposal. A layout keeps the columns'
    widths and, in each column, the panes' heights; or the rows' heights and, in each row, the panes' widths. The four
    layouts are four such grids, one's own are more of them. Slots, pins and the zoom do not change. Columns alone were
    weighed too: they cannot give a wide pane over smaller ones.
@@ -45,7 +46,7 @@ because of a drag; a click or drag meant for a terminal taken by a border; a cha
   inside a row changes two panes' widths, one between rows the rows' heights.
 - Sizes belong to the place, not to the chat: a chat that moves takes its new pane's size.
 - Each layout keeps its own, one's own grids too; changing the layout changes no other's.
-- Kept in `UserDefaults` under `controlRoom.grid.sizes`: for each layout, by its raw value, the columns, each with its
+- Kept in `UserDefaults` under `controlRoom.grid.sizes`: for each layout, by its raw value or a grid's identifier, the columns, each with its
   width and its panes' heights. Numbers only. A missing, unreadable or impossible value (another count, a share not above
   zero, a sum that is not 1 within rounding) gives that layout equal shares. Written once, as a drag ends.
 
@@ -132,11 +133,11 @@ because of a drag; a click or drag meant for a terminal taken by a border; a cha
 ## Testing
 
 - Pure, without a window: frames for every layout from shares, equal ones the same as today to the point; drags, limits,
-  lining up, crosses and Ts, reset; a small window; reading what is stored, damaged values included; the same for rows; numbers for every shape; the card's
-  adding, taking, turning and limits.
+  lining up, crosses and Ts, reset; a small window; reading what is stored, damaged values included; the same
+  for rows; numbers for every shape; the card's adding, taking, turning and limits.
 - In an offscreen window, with events sent to the grab areas: a border, a crossing and a double-click; that a press beside
-  the gap reaches the terminal; that a drag keeps the client and the keyboard; how often a size is sent; the switch and its menu; the card's keys, Save,
-  Edit and Delete; that no session ends when a grid with fewer panes is saved.
+  the gap reaches the terminal; that a drag keeps the client and the keyboard; how often a size is sent; the
+  switch and its menu; the card's keys, Save, Edit and Delete; that no session ends when a grid with fewer panes is saved.
 - By hand: two or more working chats while dragging, in Claude Code and Codex; the four-way pointer; a restart.
 
 ## Left to the builder
