@@ -560,7 +560,7 @@ struct AppSettingsLinkTests {
     func accountAddRefusesABadNameWithoutTouchingDisk(name: String) async throws {
         let parts = makeLink()
         let before = try FileManager.default.contentsOfDirectory(atPath: home.path)
-        #expect(await parts.link.addAccount(named: name) == .failure(LinkRefusal(text: InstanceNameError.invalidCharacters.message)))
+        #expect(await parts.link.addAccount(named: name) == .failure(SettingsRefusal(text: InstanceNameError.invalidCharacters.message)))
         #expect(try FileManager.default.contentsOfDirectory(atPath: home.path) == before)
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(terminal.commands.isEmpty)
@@ -569,10 +569,10 @@ struct AppSettingsLinkTests {
     @Test func accountAddRefusesTheWindowsOtherNames() async {
         defaults.set(["work"], forKey: ClaudeInstanceStore.key)
         let parts = makeLink()
-        #expect(await parts.link.addAccount(named: "") == .failure(LinkRefusal(text: InstanceNameError.empty.message)))
-        #expect(await parts.link.addAccount(named: "main") == .failure(LinkRefusal(text: InstanceNameError.reserved.message)))
-        #expect(await parts.link.addAccount(named: "work") == .failure(LinkRefusal(text: InstanceNameError.taken.message)))
-        #expect(await parts.link.addAccount(named: String(repeating: "a", count: 21)) == .failure(LinkRefusal(text: InstanceNameError.tooLong.message)))
+        #expect(await parts.link.addAccount(named: "") == .failure(SettingsRefusal(text: InstanceNameError.empty.message)))
+        #expect(await parts.link.addAccount(named: "main") == .failure(SettingsRefusal(text: InstanceNameError.reserved.message)))
+        #expect(await parts.link.addAccount(named: "work") == .failure(SettingsRefusal(text: InstanceNameError.taken.message)))
+        #expect(await parts.link.addAccount(named: String(repeating: "a", count: 21)) == .failure(SettingsRefusal(text: InstanceNameError.tooLong.message)))
     }
 
     @Test func accountAddNeverOpensTerminal() async throws {
@@ -598,7 +598,7 @@ struct AppSettingsLinkTests {
         try link(".claude-work", to: "dotfiles/claude-work")
         let parts = makeLink()
         #expect(await parts.link.addAccount(named: "work")
-            == .failure(LinkRefusal(text: "~/.claude-work is a link; add this account in Settings on this Mac.")))
+            == .failure(SettingsRefusal(text: "~/.claude-work is a link; add this account in Settings on this Mac.")))
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(zshrc == nil)
     }
@@ -625,7 +625,7 @@ struct AppSettingsLinkTests {
         try write("x", to: ".claude-work")
         let parts = makeLink()
         #expect(await parts.link.addAccount(named: "work")
-            == .failure(LinkRefusal(text: "~/.claude-work is a file, not a folder. Remove it or choose another name.")))
+            == .failure(SettingsRefusal(text: "~/.claude-work is a file, not a folder. Remove it or choose another name.")))
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(zshrc == nil)
     }
@@ -650,7 +650,7 @@ struct AppSettingsLinkTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: home.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: home.path) }
         #expect(await parts.link.addAccount(named: "work")
-            == .failure(LinkRefusal(text: "Could not create ~/.claude-work: Permission denied.")))
+            == .failure(SettingsRefusal(text: "Could not create ~/.claude-work: Permission denied.")))
         #expect(parts.instances.instances.map(\.name) == ["main"])
     }
 
@@ -659,7 +659,7 @@ struct AppSettingsLinkTests {
         try link(".claude-work/settings.json", to: home.appending(path: "Documents/settings.json").path)
         let parts = makeLink()
         #expect(await parts.link.addAccount(named: "work")
-            == .failure(LinkRefusal(text: protected("~/.claude-work/settings.json", "~/Documents"))))
+            == .failure(SettingsRefusal(text: protected("~/.claude-work/settings.json", "~/Documents"))))
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(zshrc == nil)
     }
@@ -670,7 +670,7 @@ struct AppSettingsLinkTests {
         try link(".claude-work/.claude.json", to: home.appending(path: "Documents/claude.json").path)
         let parts = makeLink()
         #expect(await parts.link.addAccount(named: "work")
-            == .failure(LinkRefusal(text: protected("~/.claude-work/.claude.json", "~/Documents"))))
+            == .failure(SettingsRefusal(text: protected("~/.claude-work/.claude.json", "~/Documents"))))
         #expect(parts.instances.instances.map(\.name) == ["main"])
         #expect(parts.instances.accounts.isEmpty)
     }
@@ -679,7 +679,7 @@ struct AppSettingsLinkTests {
     @Test func accountAddLeavesTheWindowsErrorAlone() async {
         let parts = makeLink()
         parts.instances.error = "The window's message."
-        #expect(await parts.link.addAccount(named: "Work") == .failure(LinkRefusal(text: InstanceNameError.invalidCharacters.message)))
+        #expect(await parts.link.addAccount(named: "Work") == .failure(SettingsRefusal(text: InstanceNameError.invalidCharacters.message)))
         #expect(await parts.link.addAccount(named: "work") == .success(nil))
         #expect(parts.instances.error == "The window's message.")
     }
@@ -689,15 +689,15 @@ struct AppSettingsLinkTests {
         try write("# mine\n", to: "Documents/zshrc")
         try link(".zshrc", to: home.appending(path: "Documents/zshrc").path)
         let parts = makeLink()
-        #expect(await parts.link.addAccount(named: "work") == .failure(LinkRefusal(text: protected("~/.zshrc", "~/Documents"))))
+        #expect(await parts.link.addAccount(named: "work") == .failure(SettingsRefusal(text: protected("~/.zshrc", "~/Documents"))))
         #expect(!FileManager.default.fileExists(atPath: home.appending(path: ".claude-work").path))
         #expect(!FileManager.default.fileExists(atPath: home.appending(path: ".zshrc.workdeck-backup").path))
     }
 
     @Test func removingMainIsRefused() async {
         let parts = makeLink()
-        #expect(parts.link.removeAccount(named: "main") == .failure(LinkRefusal(text: AppSettingsLink.mainIsKept)))
-        #expect(parts.link.removeAccount(named: "nobody") == .failure(LinkRefusal(text: AppSettingsLink.unknownAccount)))
+        #expect(parts.link.removeAccount(named: "main") == .failure(SettingsRefusal(text: AppSettingsLink.mainIsKept)))
+        #expect(parts.link.removeAccount(named: "nobody") == .failure(SettingsRefusal(text: AppSettingsLink.unknownAccount)))
         #expect(parts.instances.instances.map(\.name) == ["main"])
     }
 
@@ -729,7 +729,7 @@ struct AppSettingsLinkTests {
         #expect(await parts.link.addAccount(named: "work") == .success(nil))
         try write("{}", to: "Documents/settings.json")
         try link(".claude-work/settings.json", to: home.appending(path: "Documents/settings.json").path)
-        #expect(parts.link.removeAccount(named: "work") == .failure(LinkRefusal(text: protected("~/.claude-work/settings.json", "~/Documents"))))
+        #expect(parts.link.removeAccount(named: "work") == .failure(SettingsRefusal(text: protected("~/.claude-work/settings.json", "~/Documents"))))
         #expect(parts.instances.instances.map(\.name) == ["main", "work"])
     }
 
@@ -751,7 +751,7 @@ struct AppSettingsLinkTests {
 
     @Test func theAppRefusesTheLastAccountOn() async {
         let parts = makeLink()
-        #expect(parts.link.setAccountPower(name: "main", on: false) == LinkRefusal(text: "At least one account stays on."))
+        #expect(parts.link.setAccountPower(name: "main", on: false) == SettingsRefusal(text: "At least one account stays on."))
         #expect(await parts.link.report().accounts.map(\.isOn) == [true])
     }
 
@@ -769,7 +769,7 @@ struct AppSettingsLinkTests {
 
     @Test func theAppRefusesAnUnknownAccount() {
         let parts = makeLink()
-        #expect(parts.link.setAccountPower(name: "nobody", on: false) == LinkRefusal(text: "No account named nobody."))
+        #expect(parts.link.setAccountPower(name: "nobody", on: false) == SettingsRefusal(text: "No account named nobody."))
     }
 
     // MARK: default account
@@ -781,7 +781,7 @@ struct AppSettingsLinkTests {
     @Test func defaultAccountForAnUnknownProjectIsRefused() async throws {
         try makeChat(in: "-Users-me-api")
         let parts = makeLink()
-        #expect(await parts.link.setDefaultAccount("main", forProject: "-Users-me-other") == LinkRefusal(text: AppSettingsLink.unknownProject))
+        #expect(await parts.link.setDefaultAccount("main", forProject: "-Users-me-other") == SettingsRefusal(text: AppSettingsLink.unknownProject))
         #expect(parts.chats.defaultAccounts.isEmpty)
         #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
     }
@@ -792,7 +792,7 @@ struct AppSettingsLinkTests {
         try write(#"{"type":"user","cwd":"/Users/me/api"}"# + "\n", to: "Documents/projects/-Users-me-api/c1.jsonl")
         try link(".claude-work/projects", to: home.appending(path: "Documents/projects").path)
         let parts = makeLink()
-        #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == LinkRefusal(text: AppSettingsLink.unknownProject))
+        #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == SettingsRefusal(text: AppSettingsLink.unknownProject))
         #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
     }
 
@@ -804,7 +804,7 @@ struct AppSettingsLinkTests {
         #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == nil)
         #expect(ChatDefaultAccounts.all(in: defaults) == ["-Users-me-api": "work"])
         #expect(parts.chats.defaultAccount(forProject: "-Users-me-api")?.name == "work")
-        #expect(await parts.link.setDefaultAccount("nobody", forProject: "-Users-me-api") == LinkRefusal(text: AppSettingsLink.unknownAccount))
+        #expect(await parts.link.setDefaultAccount("nobody", forProject: "-Users-me-api") == SettingsRefusal(text: AppSettingsLink.unknownAccount))
         #expect(await parts.link.setDefaultAccount(nil, forProject: "-Users-me-api") == nil)
         #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
     }
@@ -815,7 +815,7 @@ struct AppSettingsLinkTests {
         try makeChat(in: "-Users-me-api", configFolder: ".claude-work")
         let parts = makeLink()
         #expect(parts.link.setAccountPower(name: "work", on: false) == nil)
-        #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == LinkRefusal(text: InstanceText.turnedOff("work")))
+        #expect(await parts.link.setDefaultAccount("work", forProject: "-Users-me-api") == SettingsRefusal(text: InstanceText.turnedOff("work")))
         #expect(ChatDefaultAccounts.all(in: defaults).isEmpty)
         #expect(await parts.link.setDefaultAccount("main", forProject: "-Users-me-api") == nil)
         #expect(ChatDefaultAccounts.all(in: defaults) == ["-Users-me-api": "main"])

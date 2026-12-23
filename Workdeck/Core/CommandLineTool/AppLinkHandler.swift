@@ -105,7 +105,7 @@ final class AppLinkHandler {
         }
     }
 
-    private func accountAnswer(_ result: Result<String?, LinkRefusal>) async -> AppLinkResponse {
+    private func accountAnswer(_ result: Result<String?, SettingsRefusal>) async -> AppLinkResponse {
         switch result {
         case .success(let note): return AppLinkResponse(settings: await settings.report(), note: note)
         case .failure(let refusal): return AppLinkResponse(error: refusal.text, settings: await settings.report())

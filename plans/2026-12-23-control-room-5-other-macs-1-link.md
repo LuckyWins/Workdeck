@@ -128,8 +128,8 @@ link-local, 8 at most. The chip is `machdep.cpu.brand_string` without "Apple ".
   `invitations() throws -> [String]`, `removeInvitations(where: (String) -> Bool) throws`, `correctPaths() throws`.
 - `enum AuthorizedKeysError: Error, Equatable { case unreadable, linkOutside, changed, writeFailed }`
 
-**Settled:** the lines, `<command>` being the bundled `workdeck`'s path in single quotes for the shell, then with `"` and `\`
-escaped for the option:
+**Settled:** the lines, `<command>` being the bundled `workdeck`'s path in single quotes for the shell, then with `"` written
+`\"` for the option (`sshd` undoes nothing else, seen on a private one):
 
 ```
 restrict,pty,command="<command> remote --mac <ID>" ssh-ed25519 <key> workdeck-mac:<ID> <name>

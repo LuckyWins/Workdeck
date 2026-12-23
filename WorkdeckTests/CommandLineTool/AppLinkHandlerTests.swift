@@ -189,7 +189,7 @@ struct AppLinkHandlerTests {
         let added = await handler.answer(#"{"request":"account-add","name":"work"}"#)
         #expect(added.note == "alias added")
         #expect(added.settings == FakeSettingsControl.sample)
-        fake.removeResult = .failure(LinkRefusal(text: "Not found."))
+        fake.removeResult = .failure(SettingsRefusal(text: "Not found."))
         #expect(await handler.answer(#"{"request":"account-remove","name":"x"}"#).error == "Not found.")
         _ = await handler.answer(#"{"request":"default-account","project":"-p","account":"work"}"#)
         _ = await handler.answer(#"{"request":"default-account","project":"-p"}"#)
@@ -208,7 +208,7 @@ struct AppLinkHandlerTests {
         #expect(fake.calls.filter { if case .accountPower = $0 { true } else { false } } == [
             .accountPower("personal", false), .accountPower("main", true),
         ])
-        fake.powerResult = LinkRefusal(text: "At least one account stays on.")
+        fake.powerResult = SettingsRefusal(text: "At least one account stays on.")
         let refused = await handler.answer(#"{"request":"account-power","name":"work","value":false}"#)
         #expect(refused.error == "At least one account stays on.")
         #expect(refused.settings == FakeSettingsControl.sample)
