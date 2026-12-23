@@ -190,6 +190,22 @@ struct FeedBuilderTests {
         #expect(calls(nextTurn) == [nil, "c"])
     }
 
+    /// Its `SubagentStop` never came: the turn's end names the background agents that still run.
+    @Test func aSubagentTheTurnsEndDoesNotNameRunsNoMore() {
+        func calls(alive: [String]?) -> [String?] {
+            self.calls(withoutDays(build([
+                event(.userPromptSubmit, 0), event(.subagentStart, 1) { $0.agentID = "x"; $0.agentType = "Explore" },
+                event(.stop, 2) { $0.backgroundAgentIDs = alive },
+                // A background agent that finished sets the main one to work again, without a prompt.
+                pre(3, "Bash", "b"), event(.notification, 4) { $0.notificationType = "permission_prompt" },
+            ])))
+        }
+        #expect(calls(alive: []) == ["b"])
+        #expect(calls(alive: ["x"]) == [nil])
+        // Not said.
+        #expect(calls(alive: nil) == [nil])
+    }
+
     @Test func stepsCarryTheirKind() {
         let items = withoutDays(build([
             event(.userPromptSubmit, 0), pre(1, "Bash", "a"), pre(2, "Edit", "b"), pre(3, "Grep", "c"), pre(4, "WebFetch", "d"), pre(5, "TodoWrite", "e"),

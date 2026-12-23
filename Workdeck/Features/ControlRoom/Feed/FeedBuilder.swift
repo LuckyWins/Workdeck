@@ -195,6 +195,8 @@ nonisolated enum FeedBuilder {
                 lastAction = nil
                 agentActions = [:]
                 openCall = [:]
+                // One whose `SubagentStop` never came, as the notch's reducer drops it.
+                if let alive = event.backgroundAgentIDs { runningSubagents.formIntersection(alive) }
                 turnStart = nil
             case .stopFailure:
                 flush()
