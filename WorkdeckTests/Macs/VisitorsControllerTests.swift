@@ -279,6 +279,19 @@ struct VisitorsControllerTests {
         #expect(controller.visitors.map(\.name) == ["Büro"])
     }
 
+    /// Each new name is written to the file that `sshd` reads.
+    @Test func aNameIsTakenOnceAMinute() async throws {
+        await pair(book)
+        for (wait, name, shown) in [(0, "One", "One"), (59, "Two", "One"), (1, "Two", "Two"), (30, "Two", "Two"), (30, "Three", "Three")] {
+            clock.advance(by: .seconds(wait))
+            let (session, _) = try await link(book, name: name)
+            #expect(try keys.entries().map(\.name) == [shown])
+            #expect(controller.visitors.map(\.name) == [shown])
+            session.end()
+            #expect(await waitFor { controller.visitors.first?.connectedSince == nil })
+        }
+    }
+
     @Test func aMacWithoutANameIsCalledSomething() async throws {
         var told: [String] = []
         controller.onNewVisitor = { told.append($0) }
@@ -390,6 +403,23 @@ struct VisitorsControllerTests {
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
         #expect(await session.ask(.forget) == .failed("Workdeck could not change authorized_keys."))
         #expect(told.ends.isEmpty)
+    }
+
+    /// One that came by an older key, also in the moment before its link is ended, has no say over the new key.
+    @Test func aLinkUnderAReplacedKeyMayAskNothing() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (session, told) = try await link(book)
+        let (_, other) = try await link(studio)
+        let new = SSHKeyPair(seed: Data(32..<64))!.publicKey
+        try keys.add(book, name: "MacBook Pro", key: new)
+        let lines = try String(contentsOf: file, encoding: .utf8)
+        #expect(await session.ask(.forget) == .failed("This Mac's key was replaced or removed."))
+        #expect(try String(contentsOf: file, encoding: .utf8) == lines)
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(controller.visitors.first { $0.id == book }?.connectedSince == nil)
+        #expect(controller.mayLink(book, key: new.fingerprint) == nil)
+        #expect(other.ends.isEmpty)
     }
 
     // MARK: Invitations
@@ -648,6 +678,19 @@ struct VisitorsControllerTests {
         await controller.refresh()
         #expect(controller.isRemoteLoginOn == true)
         #expect(hostKeys.count == 3)
+    }
+
+    /// The first look has macOS make the keys, and may come before they all are there. An invitation needs the ed25519 one.
+    @Test func aScanWithoutTheEd25519KeyIsNotKept() async throws {
+        let blob = Data([0, 0, 0, 7]) + Data("ssh-rsa".utf8) + Data([0, 0, 0, 1, 3])
+        let rsa = try #require(SSHPublicKey(line: "ssh-rsa \(blob.base64EncodedString())"))
+        hostKeys.set([rsa])
+        #expect(await controller.hello().hostKeys == [rsa])
+        #expect(controller.isRemoteLoginOn == true)
+        hostKeys.set([rsa, FakeHostKeys.ed25519])
+        #expect(await controller.hello().hostKeys == [rsa, FakeHostKeys.ed25519])
+        _ = try await controller.invite().get()
+        #expect(hostKeys.count == 2)
     }
 
     @Test func aScansLinesAreReadWithoutTheirHost() {

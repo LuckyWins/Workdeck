@@ -33,6 +33,8 @@ final class VisitorsController: VisitorsControlling {
         var session: LinkSession?
         /// Both have said hello.
         var since: Date?
+        /// It is over once the answer that is on its way is out.
+        var endsWithAnswer = false
 
         init(id: MacID, key: String, channel: any LineChannel) {
             (self.id, self.key, self.channel) = (id, key, channel)
@@ -52,6 +54,9 @@ final class VisitorsController: VisitorsControlling {
     /// When a Mac was last here is written at a link's end, and as one begins only when what is written is older than this: a Mac
     /// that comes and goes would keep the disk busy.
     nonisolated static let lastSeenLimit: TimeInterval = 60
+    /// A Mac's new name is taken this long after its last one at the earliest: each is written to `authorized_keys`.
+    nonisolated static let renameLimit: TimeInterval = 60
+    private nonisolated static let notChanged = "Workdeck could not change authorized_keys."
 
     private(set) var visitors: [Visitor] = []
     private(set) var invitation: OpenInvitation?
@@ -87,6 +92,7 @@ final class VisitorsController: VisitorsControlling {
     @ObservationIgnored private var unproven: [MacID: Task<Void, Never>] = [:]
     /// The open invitation's name in `authorized_keys`, and what ends it.
     @ObservationIgnored private var invited: (id: String, end: Task<Void, Never>)?
+    @ObservationIgnored private var renamedAt: [MacID: Date] = [:]
     @ObservationIgnored private var keptHostKeys: (keys: [SSHPublicKey], at: Date)?
     @ObservationIgnored private var readingHostKeys: Task<[SSHPublicKey]?, Never>?
 
@@ -177,9 +183,12 @@ final class VisitorsController: VisitorsControlling {
         session.onReady = { [weak self, weak link] hello in
             if let link { self?.linkIsReady(link, name: hello.name) }
         }
-        session.onAsk = { [weak self] in self?.answer($0, of: id) ?? .unknownRequest }
-        session.onAnswered = { [weak session] request, answer in
-            if request == .forget, answer == .done { session?.end() }
+        session.onAsk = { [weak self, weak link] request in
+            guard let self, let link else { return .unknownRequest }
+            return refusal(of: link) ?? answer(request, of: link)
+        }
+        session.onAnswered = { [weak link] _, _ in
+            if let link, link.endsWithAnswer { link.end() }
         }
         session.onEnd = { [weak self, weak link] end in
             if let link { self?.linkEnded(link, end) }
@@ -190,8 +199,7 @@ final class VisitorsController: VisitorsControlling {
 
     private func linkIsReady(_ link: Link, name: String) {
         guard links[link.id] === link else { return }
-        // It may have been renamed there since. One without a name keeps the one it had.
-        if !name.allSatisfy(\.isWhitespace) { change("a Mac's name") { try keys.rename(link.id, to: name) } }
+        rename(link.id, to: name)
         WorkdeckLog.macs.notice("a Mac that sees this one connected")
         let since = now(), seen = store.visitorsSeen[link.id]
         link.since = since
@@ -201,6 +209,16 @@ final class VisitorsController: VisitorsControlling {
         if seen.map({ abs(since.timeIntervalSince($0)) >= Self.lastSeenLimit }) ?? true { note(link.id, at: since) }
         updateList()
         if isNew, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
+    }
+
+    /// It may have been renamed there since. One without a name keeps the one it had.
+    private func rename(_ id: MacID, to name: String) {
+        guard !name.allSatisfy(\.isWhitespace), renamedAt[id].map({ abs(now().timeIntervalSince($0)) >= Self.renameLimit }) ?? true else { return }
+        change("a Mac's name") {
+            guard let entry = try keys.entries().first(where: { $0.id == id }), entry.name != name else { return }
+            try keys.rename(id, to: name)
+            renamedAt[id] = now()
+        }
     }
 
     private func endLink(_ id: MacID) {
@@ -217,11 +235,28 @@ final class VisitorsController: VisitorsControlling {
         updateList()
     }
 
-    private func answer(_ request: LinkRequest, of id: MacID) -> LinkAnswer {
+    /// Everything a link asks for goes through here: `nil` while it is its Mac's link, by the key that Mac has now. The line may
+    /// have been replaced since it began.
+    private func refusal(of link: Link) -> LinkAnswer? {
+        let refusal = links[link.id] === link ? mayLink(link.id, key: link.key) : .notPaired
+        switch refusal {
+        case nil: return nil
+        case .notPaired:
+            link.endsWithAnswer = true
+            return .failed("This Mac's key was replaced or removed.")
+        // The file cannot be read at the moment: nothing is done, and the link stays.
+        default: return .failed(Self.notChanged)
+        }
+    }
+
+    private func answer(_ request: LinkRequest, of link: Link) -> LinkAnswer {
         switch request {
-        case .forget: takeOut(id) ? .done : .failed("Workdeck could not change authorized_keys.")
+        case .forget:
+            guard takeOut(link.id) else { return .failed(Self.notChanged) }
+            link.endsWithAnswer = true
+            return .done
         // A key is let in for someone signed in to this Mac, or invited, and never over a link.
-        case .pair, .unknown: .unknownRequest
+        case .pair, .unknown: return .unknownRequest
         }
     }
 
@@ -320,14 +355,15 @@ final class VisitorsController: VisitorsControlling {
     }
 
     /// Kept for a minute, as macOS runs its key maker at each look. That nothing answered is not kept: Remote Login may be
-    /// turned on any moment.
+    /// turned on any moment. Nor is a list without an ed25519 key: the first look may come before macOS has made them all.
     private func currentHostKeys() async -> [SSHPublicKey]? {
         if let keptHostKeys, abs(now().timeIntervalSince(keptHostKeys.at)) < Self.hostKeysLimit { return keptHostKeys.keys }
         let reading = readingHostKeys ?? Task { [hostKeys] in await hostKeys.read() }
         readingHostKeys = reading
         let keys = await reading.value
         readingHostKeys = nil
-        keptHostKeys = keys.map { ($0, now()) }
+        let isWhole = keys?.contains { $0.type == SSHPublicKey.ed25519 } ?? false
+        keptHostKeys = isWhole ? keys.map { ($0, now()) } : nil
         isRemoteLoginOn = keys != nil
         return keys
     }
