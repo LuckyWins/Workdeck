@@ -64,4 +64,16 @@ struct OtherMacsTests {
         #expect(others.sessions.count == 1 && others.name(of: .mini) == "Office")
         #expect(changes.all == [.mini])
     }
+
+    /// Blank chats stay out, as this Mac's do.
+    @Test func theNotchGetsTheChatsWithAPrompt() {
+        #expect(others.notchPart == .none)
+        var blank = ClaudeSession(id: "chat-2", cwd: "/w/landing", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        blank.isBlank = true
+        others.update([seen(.mini, connected), seen(.studio, connected, name: "Studio")])
+        others.receive(.made([.made("chat-1", title: "Fix the flash"), MacChat(blank, title: nil, tmuxSession: nil)]), from: .mini)
+        let (part, id) = (others.notchPart, "\(MacID.mini.text)/chat-1")
+        #expect(part.sessions.map(\.id) == [id] && part.titles[id] == "Fix the flash")
+        #expect(part.macName(ofChat: id) == "Mac mini" && part.macName(ofChat: "chat-1") == nil)
+    }
 }

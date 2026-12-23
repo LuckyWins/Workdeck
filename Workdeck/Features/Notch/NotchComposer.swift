@@ -44,6 +44,10 @@ final class NotchComposer {
     @ObservationIgnored var onOpenReleaseNotes: ((String) -> Void)?
     /// A click on a new Mac's alert: Settings at the Macs (other Macs spec §5).
     @ObservationIgnored var onOpenMacsSettings: (() -> Void)?
+    /// The chats of the added Macs, for the rows and the counts alone (other Macs spec §9).
+    @ObservationIgnored var otherMacs: () -> OtherMacsPart = { .none }
+    /// A click on a chat of another Mac, by its `MacChatID`: nothing on this Mac is looked up with it.
+    @ObservationIgnored var onOpenOtherMacsChat: ((String) -> Void)?
     /// Whether a Mac of this name still sees this one: it may have been removed while its alert waited.
     @ObservationIgnored var isMacListed: (String) -> Bool = { _ in true }
     /// Every alert as it comes, with its time: Control Room keeps the limit alerts for its feed (control room spec §5).
@@ -118,11 +122,13 @@ final class NotchComposer {
         guard !isStarted else { return }
         isStarted = true
         presenter.setSessionAction { [weak self] id in
-            self?.sources.forEach { $0.activateSession(id: id) }
+            guard let self, !openedOnOtherMac(id) else { return }
+            sources.forEach { $0.activateSession(id: id) }
         }
         presenter.setProjectAction { [weak self] name, sessionID, agent in
             // A session alert opens a window of its own agent only (Codex spec §3.1).
-            self?.sources.filter { $0.agent == agent }.forEach { $0.activateProject(named: name, sessionID: sessionID) }
+            guard let self, !openedOnOtherMac(sessionID) else { return }
+            sources.filter { $0.agent == agent }.forEach { $0.activateProject(named: name, sessionID: sessionID) }
         }
         presenter.setRefreshAction { [weak self] in
             self?.sources.forEach { $0.refreshNow() }
@@ -170,6 +176,13 @@ final class NotchComposer {
         }
     }
 
+    /// One of another Mac's never reaches the sources, which look for a window, a folder or a tmux session here.
+    private func openedOnOtherMac(_ id: String?) -> Bool {
+        guard let id, MacChatID.split(id) != nil else { return false }
+        onOpenOtherMacsChat?(id)
+        return true
+    }
+
     /// An alert restarts the linger, as if work had just ended (flash spec §2.3).
     func noteAlerts() {
         workEndedAt = clock()
@@ -179,8 +192,8 @@ final class NotchComposer {
 
     func flash(_ alerts: [LimitsAlert]) {
         guard !alerts.isEmpty else { return }
-        // Session alerts are logged by their policy; the presenter decides whether anything shows.
-        for alert in alerts where LimitsText.alertProject(alert) == nil {
+        // This Mac's session alerts are logged by their policy; the presenter decides whether anything shows.
+        for alert in alerts where LimitsText.alertProject(alert) == nil || alert.mac != nil {
             WorkdeckLog.alerts.notice("\(LimitsText.alertLogText(alert), privacy: .public), alert")
         }
         if let onAlert {
@@ -228,12 +241,13 @@ final class NotchComposer {
         let hasData = block?.age != nil
         let thresholds = settings.thresholds
         let isDemo = shown.contains(where: \.isDemo)
+        let isEnabled = parts.contains(where: \.isEnabled)
+        let others = isEnabled && demoParts.isEmpty ? otherMacs() : .none
         // "With sessions" keeps the notch while any session is open, idle ones too (polish batch spec §3).
         let keepsShowing = settings.mode == .withSessions
-            ? shown.contains { $0.openCount > 0 }
-            : shown.contains { $0.activeCount > 0 }
+            ? shown.contains { $0.openCount > 0 } || !others.sessions.isEmpty
+            : shown.contains { $0.activeCount > 0 } || others.sessions.contains { $0.status != .idle }
         let isLingering = lingers(isActive: keepsShowing)
-        let isEnabled = parts.contains(where: \.isEnabled)
         let showsLimits = shown.contains(where: \.showsLimits)
         let hasNotchScreen = hasNotchScreen
         // A disabled agent adds nothing, not even a reason to show or to peek (Codex spec §3.4).
@@ -274,13 +288,14 @@ final class NotchComposer {
             isPeekable = canPeek && display == .hidden
         }
         let sessionParts = shown.filter(\.sessionsConnected)
-        var sessions = sessionParts.isEmpty
+        var sessions = sessionParts.isEmpty && others.sessions.isEmpty
             ? SessionsViewState.none
             : SessionsPresentation.viewState(
                 sessions: Self.merged(sessionParts.map(\.sessions)),
                 now: sessionParts.map(\.sessionsNow).max() ?? clock(),
                 showsAccounts: sessionParts.contains(where: \.showsAccounts),
-                titles: sessionParts.reduce(into: [:]) { $0.merge($1.sessionTitles) { first, _ in first } }
+                titles: sessionParts.reduce(into: [:]) { $0.merge($1.sessionTitles) { first, _ in first } },
+                others: others
             )
         // With no session anywhere, only the compact notch's block is full (accounts spec §4.2, across agents).
         let anySession = shown.contains { !$0.sessions.isEmpty }
@@ -293,7 +308,10 @@ final class NotchComposer {
                 return block
             }
         }
+        // Another agent's chats on another Mac need marks to tell the rows apart; the limits are this Mac's.
+        let hereAgents = shown.filter { $0.isEnabled && $0.hasSource }.map(\.agent)
         sessions.showsAgentMarks = showsMarks
+            || (!others.sessions.isEmpty && Set(hereAgents + others.sessions.map(\.agent)).count > 1)
         state = LimitsViewState(
             display: display,
             windows: block?.windows ?? [],

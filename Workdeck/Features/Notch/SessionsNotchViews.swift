@@ -92,7 +92,7 @@ struct SessionsList: View {
                 ForEach(state.groups) { group in
                     let header = Self.groupHeader(group)
                     // A long project name is cut in its middle; the count and the rules keep their size.
-                    TerminalHeader(title: header.title, trailing: header.count, cutsTitle: true)
+                    TerminalHeader(title: header.title, trailing: header.count, mac: header.mac, cutsTitle: true)
                         .transition(.opacity.combined(with: .move(edge: .top)))
                     ForEach(group.rows) { row in
                         Button {
@@ -128,9 +128,9 @@ struct SessionsList: View {
         }
     }
 
-    /// A project's line: its name and how many of the shown chats are in it.
-    static func groupHeader(_ group: SessionGroup) -> (title: String, count: String) {
-        (group.id, "\(group.rows.count)")
+    /// A project's line: its name, the other Mac it is on and how many of the shown chats are in it.
+    static func groupHeader(_ group: SessionGroup) -> (title: String, mac: String?, count: String) {
+        (group.project, group.mac, "\(group.rows.count)")
     }
 
     /// The characters of an action that always show.
@@ -162,6 +162,7 @@ struct SessionsList: View {
 
     private func rowView(_ row: SessionRow, at date: Date) -> some View {
         let isHovered = hoveredID == row.id
+        let flashes = flash?.projects.contains(SessionGroup.id(project: row.projectName, chat: row.id)) == true
         return VStack(alignment: .leading, spacing: 1) {
             // The state word, the line counts and the time stay whole at the row's right edge, the account whole, and a
             // title keeps `titleMinimumWidth`; a working row's action, at `actionMinimumWidth` with its counts, shows
@@ -175,10 +176,10 @@ struct SessionsList: View {
                             .foregroundStyle(row.status.notchColor)
                     }
                 }
-                .opacity(Self.leadingOpacity(row.status, at: date, isAgentMark: state.showsAgentMarks, isFlashing: flash?.projects.contains(row.projectName) == true))
+                .opacity(Self.leadingOpacity(row.status, at: date, isAgentMark: state.showsAgentMarks, isFlashing: flashes))
                 .flashGlow(
                     flash,
-                    color: flash?.projects.contains(row.projectName) == true ? flash?.dot : nil,
+                    color: flashes ? flash?.dot : nil,
                     blinks: flash?.dotBlinks == true,
                     radius: 4
                 )

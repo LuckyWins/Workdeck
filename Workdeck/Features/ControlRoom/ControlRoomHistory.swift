@@ -107,7 +107,7 @@ nonisolated enum ControlRoomHistory {
         case .threshold, .reset:
             let title = LimitsText.alertTitle(alert, showsAccount: true)
             return alert.agent == .codex ? "\(title) · \(AgentKind.codex.name)" : title
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected:
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected, .macIsBack:
             return nil
         }
     }

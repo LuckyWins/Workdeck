@@ -64,3 +64,25 @@ final class OtherMacs {
         return values
     }
 }
+
+/// What the notch shows of other Macs (other Macs spec §9). Titles and the Macs' names are for the screen only.
+nonisolated struct OtherMacsPart: Equatable, Sendable, DescribedByType {
+    /// Under `MacChatID`s, without the blank ones.
+    var sessions: [ClaudeSession] = []
+    var titles: [String: String] = [:]
+    var names: [MacID: String] = [:]
+
+    var type: String { "OtherMacsPart" }
+
+    static let none = OtherMacsPart()
+
+    func macName(ofChat id: String) -> String? { MacChatID.split(id).flatMap { names[$0.mac] } }
+}
+
+extension OtherMacs {
+    var notchPart: OtherMacsPart {
+        let shown = sessions.filter { !$0.isBlank }
+        guard !shown.isEmpty else { return .none }
+        return OtherMacsPart(sessions: shown, titles: titles, names: Dictionary(macs.map { ($0.id, $0.name) }) { first, _ in first })
+    }
+}

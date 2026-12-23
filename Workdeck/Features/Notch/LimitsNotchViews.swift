@@ -264,36 +264,44 @@ struct LimitsExpandedView: View {
         return model.recap != nil ? .indigo : nil
     }
 
+    /// One about the app or about several chats has no agent: never marked.
+    private func showsMark(_ alert: LimitsAlert) -> Bool {
+        if case .macIsBack = alert { return false }
+        return !alert.isAboutApp && (model.state.showsAgentMarks || (alert.sessionID != nil && model.state.sessions.showsAgentMarks))
+    }
+
     /// An alert's title, after its agent's icon while more than one agent shows.
     private func headline(_ alert: LimitsAlert) -> Text {
         let title = LimitsText.alertTitle(alert, showsAccount: model.state.showsClaudeAccounts)
-        // One about the app has no agent: never marked.
-        return model.state.showsAgentMarks && !alert.isAboutApp ? alert.agent.marked(title, size: 12) : Text(title)
+        return showsMark(alert) ? alert.agent.marked(title, size: 12) : Text(title)
     }
 
     /// A line of an alert batch, after its agent's icon while more than one agent shows.
     private func batchLine(_ alert: LimitsAlert) -> Text {
         let line = LimitsText.batchLine(alert, now: model.state.now, showsAccount: model.state.showsClaudeAccounts)
-        return model.state.showsAgentMarks && !alert.isAboutApp ? alert.agent.marked(line, size: 12) : Text(line)
+        return showsMark(alert) ? alert.agent.marked(line, size: 12) : Text(line)
     }
 
-    /// The title cut at its end, then ` · rest` which is never cut.
-    @ViewBuilder
-    private func detailLine(_ detail: (title: String?, rest: String)) -> some View {
-        if let title = detail.title {
-            HStack(spacing: 0) {
-                Text(title).lineLimit(1).truncationMode(.tail)
-                if !detail.rest.isEmpty {
-                    Text(" · \(detail.rest)").lineLimit(1).fixedSize()
-                }
+    /// The other Mac's name, the title cut at its end, then ` · rest` which is never cut.
+    private func detailLine(_ detail: (mac: String?, title: String?, rest: String), joinsMac: Bool) -> some View {
+        HStack(spacing: 0) {
+            if let mac = detail.mac {
+                Text(mac).foregroundStyle(Terminal.otherMac).lineLimit(1).truncationMode(.middle)
+                Text(joinsMac ? " " : " · ").fixedSize()
             }
-        } else {
-            Text(detail.rest)
+            if let title = detail.title {
+                Text(title).lineLimit(1).truncationMode(.tail)
+            }
+            if !detail.rest.isEmpty {
+                Text(detail.title == nil ? detail.rest : " · \(detail.rest)").lineLimit(1).fixedSize()
+            }
         }
     }
 
     private func alertView(_ alert: LimitsAlert) -> some View {
         let isNewMac = if case .macConnected = alert { true } else { false }
+        // "Mac mini is back online" is a sentence.
+        let isBack = if case .macIsBack = alert { true } else { false }
         return openable(alert, id: "single") {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
@@ -309,7 +317,7 @@ struct LimitsExpandedView: View {
                     }
                 }
                 if let detail = LimitsText.alertDetail(alert, now: model.state.now) {
-                    detailLine(detail)
+                    detailLine(detail, joinsMac: isBack)
                         .padding(.leading, 24)
                         .foregroundStyle(Terminal.dim)
                 } else if let subtitle = LimitsText.alertSubtitle(alert, now: model.state.now) {
@@ -364,6 +372,9 @@ struct LimitsExpandedView: View {
         }
         if case .macConnected = alert, let open = model.onOpenMacsSettings {
             return (open, "Open Settings", "↗ settings")
+        }
+        if case let .macIsBack(_, _, id?) = alert, let open = model.onActivateSession {
+            return ({ open(id) }, "Open Control Room", "↗ open")
         }
         return nil
     }
