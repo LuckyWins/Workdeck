@@ -97,6 +97,35 @@ struct LineChannelTests {
         #expect(await all(channel).isEmpty)
     }
 
+    /// As before the hello, when nobody reads yet.
+    @Test func aFloodNobodyReadsEndsTheChannel() async throws {
+        let (a, b) = try sockets()
+        let isEnded = LockedValue(false)
+        let there = DescriptorChannel(read: a, write: a, waitsForMarker: false)
+        let here = DescriptorChannel(read: b, write: b, waitsForMarker: false) { isEnded.value = true }
+        // Far fewer bytes than may wait.
+        there.send(Data(String(repeating: "x\n", count: 500_000).utf8))
+        #expect(await waitFor { isEnded.value })
+        let kept = await all(here).count
+        #expect(kept > 1000 && kept < 200_000)
+        #expect(await all(there).isEmpty)
+    }
+
+    @Test func aReaderThatKeepsUpGetsAllOfIt() async throws {
+        let (there, here) = try channels()
+        var lines = here.lines.makeAsyncIterator()
+        var count = 0
+        for _ in 0..<20 {
+            there.send(Data(String(repeating: "x\n", count: 9_999).utf8) + Data("x".utf8))
+            for _ in 0..<10_000 where await lines.next() == Data("x".utf8) { count += 1 }
+        }
+        for _ in 0..<6 {
+            there.send(Data(repeating: UInt8(ascii: "y"), count: 1_000_000))
+            if await lines.next()?.count == 1_000_000 { count += 1 }
+        }
+        #expect(count == 200_006)
+    }
+
     /// Without a word to the kernel the write would end this whole process.
     @Test func aPipeWhoseReaderIsGoneEndsTheChannel() async throws {
         let coming = try pipes(), going = try pipes()

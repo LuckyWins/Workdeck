@@ -129,8 +129,9 @@ nonisolated enum AppLinkSocket {
 nonisolated final class AppLinkListener: @unchecked Sendable {
     /// Connections being read or answered at once; more are closed at once.
     static let maxConnections = 16
-    /// Links of other Macs open at once, beside those; one more is refused.
-    static let maxStreams = 8
+    /// Links of other Macs open at once, beside those; one more is refused. How many Macs may be linked is
+    /// `VisitorsController`'s to say: here is room for each to come back while its old link is still open.
+    static let maxStreams = 2 * VisitorsController.maxLinks
 
     private let queue = DispatchQueue(label: "com.appcreators.workdeck.app-link")
     private let descriptor: Int32

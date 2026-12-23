@@ -594,7 +594,8 @@ struct AppLinkServerTests {
         #expect(await lines.next(isolation: #isolation) == nil)
     }
 
-    @Test func aNinthStreamIsRefused() async throws {
+    /// Twice the Macs that may be linked: one that comes back has its old stream still.
+    @Test func aStreamTooManyIsRefused() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let socketURL = AppLink.socketURL(supportDirectory: folder)
@@ -603,14 +604,14 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        var held = try await openStreams(8, at: socketURL)
-        let ninth = await TestClient.exchange(socketURL, linkLine)
-        #expect(ninth.closed)
-        #expect(try answer(ninth) == AppLinkResponse(refusal: .tooMany))
+        var held = try await openStreams(16, at: socketURL)
+        let next = await TestClient.exchange(socketURL, linkLine)
+        #expect(next.closed)
+        #expect(try answer(next) == AppLinkResponse(refusal: .tooMany))
         // One that ended makes room, whichever side ended it.
-        try #require(await waitFor { visitors.channels.count == 8 })
+        try #require(await waitFor { visitors.channels.count == 16 })
         held.removeFirst()
-        visitors.channels[7].close()
+        visitors.channels[15].close()
         var opened = 0
         for _ in 0..<200 where opened < 2 {
             let client = try #require(await TestClient.Held.open(socketURL, linkLine))
@@ -634,7 +635,7 @@ struct AppLinkServerTests {
         try server.start()
         defer { server.stop() }
 
-        let streams = try await openStreams(8, at: socketURL)
+        let streams = try await openStreams(16, at: socketURL)
         // All but one of the places for requests are taken, by clients that say nothing.
         var silent: [TestClient.Held] = []
         for _ in 0..<15 { silent.append(try #require(await TestClient.Held.open(socketURL, nil))) }

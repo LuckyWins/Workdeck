@@ -13,8 +13,10 @@ nonisolated protocol LineChannel: AnyObject, Sendable {
 
 /// A channel over descriptors: `ssh`'s two pipes, or a socket as both. Its state lives on its queue.
 nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
-    /// More than this waiting for a peer that does not read ends the channel.
+    /// More than this waiting ends the channel: for a peer that does not read, or here for a reader that does not.
     static let maxWaiting = 4 * LinkLine.maxBytes
+    /// About what an unread line takes beside its bytes, or a flood of tiny ones would hardly count.
+    private static let lineCost = 128
     private static let marker = Data(LinkLine.marker.utf8)
 
     let lines: AsyncStream<Data>
@@ -28,6 +30,10 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
     private var writer: DispatchSourceWrite?
     /// The line that is coming in.
     private var line = Data()
+    /// What the lines in `lines` take, the oldest first; those read since the last one came are still in it.
+    private var unread: [Int] = []
+    /// How many of them nobody had read as the last one came.
+    private var unreadCount = 0
     private var waitsForMarker: Bool
     /// How much went by before the marker.
     private var dropped = 0
@@ -39,7 +45,8 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
     init(read: Int32, write: Int32, waitsForMarker: Bool, onClose: (@Sendable () -> Void)? = nil) {
         self.waitsForMarker = waitsForMarker
         self.onClose = onClose
-        (lines, received) = AsyncStream.makeStream()
+        // No limit, but with one the stream says how many lines it holds.
+        (lines, received) = AsyncStream.makeStream(bufferingPolicy: .bufferingOldest(.max))
         input = SourcedDescriptor(read)
         output = write == read ? input : SourcedDescriptor(write)
         reader = DispatchSource.makeReadSource(fileDescriptor: read, queue: queue)
@@ -97,6 +104,8 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
         let count = read(input.descriptor, &chunk, chunk.count)
         if count > 0 {
             take(Data(chunk[..<count]))
+            unread.removeFirst(unread.count - unreadCount)
+            if unread.reduce(0, +) > Self.maxWaiting { shut() }
         } else if count == 0 || errno != EAGAIN && errno != EINTR {
             shut()
         }
@@ -121,7 +130,8 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
             if waitsForMarker {
                 dropped += line.count + 1
             } else {
-                received.yield(line)
+                unread.append(line.count + Self.lineCost)
+                if case .enqueued(let room) = received.yield(line) { unreadCount = .max - room }
             }
             line = Data()
         }

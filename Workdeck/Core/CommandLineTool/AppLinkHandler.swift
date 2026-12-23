@@ -65,29 +65,29 @@ final class AppLinkHandler {
         guard let call = Self.call(from: line) else { return .answer(bad(request)) }
         switch request {
         case .lidStatus:
-            logRequest(request)
+            logRequest(call)
             return .answer(AppLinkResponse(lid: lid.report))
         case .lidOn, .lidOff:
-            logRequest(request)
+            logRequest(call)
             let error = await lid.set(request == .lidOn)
             return .answer(AppLinkResponse(error: error, lid: lid.report))
         case .startTmux:
-            logRequest(request)
+            logRequest(call)
             return .answer(AppLinkResponse(error: await tmux()))
         case .settings, .set, .review, .apply, .accountAdd, .accountRemove, .defaultAccount, .accountPower:
             return .answer(await answerSettings(call))
         case .macHello:
-            logRequest(request)
+            logRequest(call)
             return .answer(AppLinkResponse(hello: await visitors.hello()))
         case .macPair:
             guard let mac = call.mac, let id = mac.id.flatMap(MacID.init(rawValue:)), let name = mac.name,
                   let key = mac.key.flatMap(SSHPublicKey.init(line:)) else { return .answer(bad(request)) }
-            logRequest(request)
+            logRequest(call)
             let refusal = await visitors.pair(MacPairRequest(id: id, name: name, key: key), invitation: mac.invitation)
             return .answer(AppLinkResponse(refusal: refusal))
         case .macLink:
             guard let id = call.mac?.id.flatMap(MacID.init(rawValue:)) else { return .answer(bad(request)) }
-            logRequest(request)
+            logRequest(call)
             if let refusal = visitors.mayLink(id) { return .answer(AppLinkResponse(refusal: refusal)) }
             return .stream { [visitors] in visitors.open(id, over: $0) }
         }
@@ -183,10 +183,6 @@ final class AppLinkHandler {
     private func bad(_ request: AppLinkRequest) -> AppLinkResponse {
         WorkdeckLog.cli.notice("bad request \(request.rawValue, privacy: .public)")
         return AppLinkResponse(error: Self.badRequest)
-    }
-
-    private func logRequest(_ request: AppLinkRequest) {
-        WorkdeckLog.cli.notice("request \(request.rawValue, privacy: .public)")
     }
 
     private func unknown() -> AppLinkResponse {
