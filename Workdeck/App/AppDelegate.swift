@@ -258,6 +258,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }()
 
+    /// The Mac's load at the bottom of Control Room (load bar spec); nothing is read while tests run.
+    private(set) lazy var controlRoomLoad: LoadModel = {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return LoadModel(read: { nil }, chats: { [:] }) }
+        let (reader, controlRoom) = (KernelLoadReader(), self.controlRoom)
+        return LoadModel(read: { reader.read() }, chats: { controlRoom.loadChats })
+    }()
+
     /// The weekly recap and Statistics across agents (Codex recap spec §5).
     private(set) lazy var recap = RecapController(
         composer: notch,
@@ -282,6 +289,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         liveSessions: { [unowned self] in
             // A chat resumed and not written to since is not listed, and is open all the same.
             let store = self.claudeCode.sessions.store
+            return store.sessions + store.blankSessions
+        },
+        codexSessions: { [unowned self] in
+            let store = self.codex.sessions.store
             return store.sessions + store.blankSessions
         },
         vscode: SystemVSCodeLauncher.standard(),
@@ -597,6 +608,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         demo.register(claudeCode)
         demo.register(recap)
         demo.register(notesDemo)
+        demo.register(LoadDemo(load: controlRoomLoad))
         demo.register(UpdatesDemoParticipant(updates: updates))
         notch.onOpenReleaseNotes = { [unowned self] version in
             updates.showReleaseNotes(version: version)

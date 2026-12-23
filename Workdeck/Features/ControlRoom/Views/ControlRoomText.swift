@@ -592,6 +592,58 @@ nonisolated enum ControlRoomText {
         "\(project) › \(title)"
     }
 
+    // MARK: The Mac's load (load bar spec)
+
+    static let loadProcessor = "Processor"
+    static let loadMemory = "Memory"
+    static let loadMostly = "Mostly"
+    static let loadWhatRuns = "What runs"
+    static let loadListTitle = "What loads this Mac"
+    static let loadOthers = "macOS and others"
+    static let loadActivityMonitor = "Open Activity Monitor"
+    static let loadUnknown = "–"
+
+    static func loadPercent(_ share: Double?) -> String {
+        share.map { "\(Int(($0 * 100).rounded()))%" } ?? loadUnknown
+    }
+
+    /// As Activity Monitor counts them, 1024 at a time.
+    static func loadGigabytes(_ bytes: UInt64?) -> String {
+        bytes.map { String(format: "%.1f GB", Double($0) / 1_073_741_824) } ?? loadUnknown
+    }
+
+    static func loadSwap(_ bytes: UInt64?) -> String { "Swap \(loadGigabytes(bytes))" }
+
+    static func loadPressure(_ pressure: LoadReading.Pressure?) -> String {
+        switch pressure {
+        case .enough: "enough"
+        case .short: "short"
+        case .veryShort: "very short"
+        case nil: loadUnknown
+        }
+    }
+
+    /// A row's second line: "swift-frontend, 14 processes"; one process is its name alone, and nothing when the row has that
+    /// name already.
+    static func loadDetail(_ row: LoadRow, by reason: LoadState.Reason?) -> String {
+        guard row.owner != .others else { return "" }
+        let program = reason == .memory ? row.largest : row.heaviest
+        let isNamed = row.processes == 1 && row.owner == .program(program)
+        let count = row.processes > 1 ? ", \(row.processes) processes" : ""
+        return [row.isFromBuild ? "from a build" : nil, isNamed ? nil : program + count].compactMap(\.self).joined(separator: " · ")
+    }
+
+    /// The bar as VoiceOver reads it, in one sentence; `most` is "Workdeck › Review screen, 71%".
+    static func loadSentence(_ state: LoadState, most: String?) -> String {
+        let load = switch state.level {
+        case .calm: "This Mac's load"
+        case .high: "This Mac is overloaded"
+        case .critical: "This Mac is out of memory"
+        }
+        return "\(load): processor \(loadPercent(state.processor)), memory \(loadPressure(state.pressure)), "
+            + "swap \(loadGigabytes(state.swap))" + (most.map { ", mostly \($0)" } ?? "")
+    }
+
     /// The picker's last line: "Leave pane 3 empty".
     static func pickerLeaveEmpty(number: Int) -> String {
         "Leave pane \(number) empty"

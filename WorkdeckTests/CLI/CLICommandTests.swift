@@ -93,6 +93,7 @@ struct CLICommandTests {
               workdeck resume ID [--as NAME] [--here] [--force]
               workdeck new FOLDER [--as NAME] [--here]
               workdeck attach [--session] ID
+              workdeck end ID [--yes]        End a chat that runs in Workdeck's tmux
               workdeck lid [on|off|status] [--yes]
               workdeck macs [invite|add|remove NAME]
               workdeck update                Install the newest Workdeck
@@ -101,6 +102,18 @@ struct CLICommandTests {
               --session  ID is the name of a session in Workdeck's tmux, not a chat's ID
 
             """))
+    }
+
+    @Test func endIsRead() {
+        #expect(CLICommand.parse(["end", "a"]) == .success(.end(id: "a", yes: false)))
+        #expect(CLICommand.parse(["end", "a", "--yes"]) == .success(.end(id: "a", yes: true)))
+        #expect(CLICommand.parse(["end", "--yes", "a"]) == .success(.end(id: "a", yes: true)))
+        #expect(CLICommand.parse(["end", "--help"]) == .success(.help))
+        for arguments in [["end"], ["end", "--yes"]] {
+            #expect(CLICommand.parse(arguments) == .failure(CLIUsageError(message: "end needs a chat ID.")))
+        }
+        #expect(CLICommand.parse(["end", "a", "b"]) == .failure(CLIUsageError(message: "Unexpected argument \"b\" for end. See workdeck --help.")))
+        #expect(CLICommand.parse(["end", "a", "--force"]) == .failure(CLIUsageError(message: "Unknown option \"--force\" for end. See workdeck --help.")))
     }
 
     @Test func lidParses() {

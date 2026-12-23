@@ -70,6 +70,7 @@ struct ChatsWindow: View {
             } message: { message in
                 Text(message)
             }
+            .modifier(ChatEndAlerts(controller: controller))
             .terminalFailureAlert($controller.failedCommand)
     }
 
@@ -143,7 +144,7 @@ private struct ChatRow: View {
         let inTmux = controller.tmuxName(of: chat) != nil
         HStack(alignment: .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(chat.title ?? "Untitled chat")
+                Text(ChatsText.title(of: chat))
                     .lineLimit(1)
                 HStack(spacing: 6) {
                     ChatTag(text: chat.owner)
@@ -196,7 +197,7 @@ private struct ChatRow: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    .help("Links")
+                    .help("More")
                 }
             }
         }
@@ -248,7 +249,7 @@ private struct ChatRow: View {
     }
 
     /// The `…` and context menus: continuing a chat in Workdeck's tmux with an account (its Attach button takes the
-    /// place of Terminal), and links.
+    /// place of Terminal), links, and ending a chat there.
     @ViewBuilder
     private var menuActions: some View {
         if controller.canContinueWithAnotherAccount(chat) {
@@ -259,6 +260,12 @@ private struct ChatRow: View {
             }
         }
         linkActions
+        if controller.canEnd(chat) {
+            if hasLinkActions || controller.canContinueWithAnotherAccount(chat) {
+                Divider()
+            }
+            Button("End Chat…") { Task { await controller.askToEnd(chat) } }
+        }
     }
 
     /// Opening is on the Terminal, Attach and VS Code buttons.
@@ -287,9 +294,82 @@ private struct ChatRow: View {
     }
 
     private var hasMenuActions: Bool {
-        hasLinkActions || controller.canContinueWithAnotherAccount(chat)
+        hasLinkActions || controller.canContinueWithAnotherAccount(chat) || controller.canEnd(chat)
     }
 
+}
+
+/// The question before a chat is ended, and why one was not.
+private struct ChatEndAlerts: ViewModifier {
+    @Bindable var controller: ChatsController
+
+    func body(content: Content) -> some View {
+        content
+            .alert(
+                ChatEnd.title,
+                isPresented: Binding(get: { controller.pendingEnd != nil }, set: { if !$0 { controller.pendingEnd = nil } }),
+                presenting: controller.pendingEnd
+            ) { question in
+                Button(ChatEnd.confirm, role: .destructive) { Task { await controller.confirmEnd(question) } }
+                // Return pressed by habit ends nothing.
+                Button(ChatEnd.cancel, role: .cancel) {}
+                    .keyboardShortcut(.defaultAction)
+            } message: { question in
+                Text(verbatim: ChatsText.endMessage(question))
+            }
+            .alert(
+                controller.endError ?? "",
+                isPresented: Binding(get: { controller.endError != nil }, set: { if !$0 { controller.endError = nil } })
+            ) {
+                Button("OK", role: .cancel) {}
+            }
+            .background(ChatEndSheets(controller: controller))
+            .onDisappear { controller.windowClosed() }
+    }
+}
+
+/// The window's side of the question: Escape, and what is raised next waits until the sheet before is gone.
+struct ChatEndSheets: NSViewRepresentable {
+    let controller: ChatsController
+
+    func makeNSView(context: Context) -> SheetsView {
+        let view = SheetsView()
+        view.controller = controller
+        controller.untilAlertsClose = { [weak view] in await view?.untilSheetsClose() }
+        return view
+    }
+
+    func updateNSView(_ view: SheetsView, context: Context) {}
+
+    final class SheetsView: NSView {
+        weak var controller: ChatsController?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            monitor.map(NSEvent.removeMonitor)
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                guard let self else { return event }
+                return take(event)
+            }
+        }
+
+        /// A button of an alert has one key: with Return on Cancel, Escape would do nothing. Only this window's and its
+        /// sheet's counts, and is taken (`nil`): elsewhere it stops an agent or closes something else.
+        func take(_ event: NSEvent) -> NSEvent? {
+            guard event.keyCode == 53, let controller, controller.pendingEnd != nil, let window,
+                  event.window === window || event.window?.sheetParent === window else { return event }
+            controller.pendingEnd = nil
+            return nil
+        }
+
+        /// At least one turn, in which the view sees that the alert was answered.
+        func untilSheetsClose() async {
+            repeat {
+                try? await Task.sleep(for: .milliseconds(50))
+            } while window?.attachedSheet != nil && !Task.isCancelled
+        }
+    }
 }
 
 /// Lists Workdeck's tmux panes again when the window appears and when a live session starts or ends, so the

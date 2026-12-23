@@ -15,6 +15,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
     /// Attach to the session of Workdeck's tmux with exactly this name, looking for no chat (`attach --session NAME`):
     /// the app's Terminal window attaches to the session it just started, while the chat may still be live elsewhere.
     case attachSession(name: String)
+    /// End the chat with this ID that runs in Workdeck's tmux; without `yes` only what would end is told.
+    case end(id: String, yes: Bool)
     /// Closed-Lid Mode through the running app; `yes` confirms turning it off.
     case lid(LidAction?, yes: Bool)
     /// Other Macs, through the running app (other Macs spec §5).
@@ -43,6 +45,8 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return parseLaunch(options, command: name, operand: "a folder", allowsForce: false)
         case "attach":
             return parseAttach(options)
+        case "end":
+            return parseEnd(options)
         case "lid":
             return parseLid(options)
         case "macs":
@@ -144,6 +148,24 @@ nonisolated enum CLICommand: Equatable, Sendable {
             return .failure(CLIUsageError(message: exactSession ? "--session needs a session name." : "attach needs a chat ID."))
         }
         return .success(exactSession ? .attachSession(name: operand) : .attach(id: operand))
+    }
+
+    /// `end ID [--yes]`, in either order.
+    private static func parseEnd(_ options: [String]) -> Result<CLICommand, CLIUsageError> {
+        var id: String?
+        var yes = false
+        for option in options {
+            if isHelp(option) { return .success(.help) }
+            if option == "--yes" {
+                yes = true
+                continue
+            }
+            if option.hasPrefix("-") { return .failure(unknownOption(option, command: "end")) }
+            guard id == nil else { return .failure(unknownArgument(option, command: "end")) }
+            id = option
+        }
+        guard let id else { return .failure(CLIUsageError(message: "end needs a chat ID.")) }
+        return .success(.end(id: id, yes: yes))
     }
 
     /// `lid [on|off|status] [--yes]`.

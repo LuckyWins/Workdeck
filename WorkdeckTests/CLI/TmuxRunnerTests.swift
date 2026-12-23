@@ -343,4 +343,33 @@ final class TmuxRunnerTests {
         #expect(rig.tmux.calls.allSatisfy { $0 == ["-N", "-u", "-L", "workdeck", "list-panes", "-a", "-F", "#{session_name}\t#{pane_pid}"] })
         #expect(TmuxSessions.panes(tmux: rig.tmux.binary.deletingLastPathComponent().appending(path: "missing")) == nil)
     }
+
+    /// The session is found by the chat's process on a listing made then, and ended by its exact name.
+    @Test func endingLooksAgainFirst() async throws {
+        let rig = try Rig()
+        let end = ChatEnd(chat: "chat", session: "chat", process: 501, state: .idle, isShared: false)
+        var session = ClaudeSession(id: "chat", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        session.pid = 501
+        var live = [session]
+        func result() async -> TmuxRunner.EndResult {
+            await rig.runner().end(end, live: { live }, parentPID: { [501: 500, 500: 1][$0] })
+        }
+        rig.tmux.sessions = ["renamed", "chat"]
+        rig.tmux.panePIDs = ["renamed": 500, "chat": 600]
+        #expect(await result() == .ended(session: "renamed"))
+        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "kill-session", "-t", "=renamed"])
+        let ends = rig.tmux.commands.count { $0 == "kill-session" }
+        // tmux would read this name as a window of another session.
+        rig.tmux.sessions = ["chat:1"]
+        rig.tmux.panePIDs = ["chat:1": 500]
+        #expect(await result() == .notEnded("tmux could not end the chat."))
+        rig.tmux.listingTimesOut = true
+        #expect(await result() == .notEnded("tmux could not end the chat."))
+        rig.tmux.listingTimesOut = false
+        rig.tmux.sessions = ["chat"]
+        #expect(await result() == .notEnded("The chat is no longer in that terminal."))
+        live = []
+        #expect(await result() == .hadEnded)
+        #expect(rig.tmux.commands.count { $0 == "kill-session" } == ends && rig.timeline.events.allSatisfy { $0.hasPrefix("tmux") })
+    }
 }
