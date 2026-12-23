@@ -1,0 +1,311 @@
+import Foundation
+import Testing
+@testable import Workdeck
+
+/// The Macs seen from here: what is kept of them, their names, adding and removing (other Macs spec §4, §5).
+@MainActor
+@Suite(.timeLimit(.minutes(1)))
+struct MacsControllerTests {
+    private struct Facts: MacFacts {
+        var computerName = "MacBook Pro"
+        var userName = "sam"
+        var model = "Mac16,7"
+        var chip = "M5 Pro"
+        var hardwareID = "HARDWARE-ONE"
+        var appVersion = "1.5.0"
+        var addresses = ["macbook-pro.local"]
+    }
+
+    private final class Network: NetworkChanges {
+        var onChange: (() -> Void)?
+        var isStarted = false
+        func start() { isStarted = true }
+    }
+
+    private final class Dates {
+        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+    }
+
+    private let clock = ManualClock()
+    private let ssh = FakeSSH()
+    private let folder = MacsFolder.made()
+    private let network = Network()
+    private let dates = Dates()
+
+    private func store() -> MacsStore { MacsStore(folder: folder, facts: Facts()) }
+
+    /// Over the Macs in the folder.
+    private func controller(_ macs: AddedMac...) throws -> MacsController {
+        let store = store()
+        try macs.forEach(store.save)
+        return MacsController(store: store, folder: folder, facts: Facts(), ssh: ssh, resolver: SSHResolver(ssh: ssh, configuration: nil),
+                              network: network, clock: clock, now: { [dates] in dates.now })
+    }
+
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        var time = OwnTime(.seconds(10))
+        while !condition() {
+            guard time.isLeft() else { return false }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return true
+    }
+
+    private func isConnected(_ macs: MacsController, _ id: MacID = .mini) -> Bool {
+        macs.macs.contains { if $0.id == id, case .connected = $0.status { true } else { false } }
+    }
+
+    private var files: [String] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: folder.url.path)) ?? []).filter { !["id_ed25519", "identity.json", "macs.json"].contains($0) }
+    }
+
+    // MARK: While Workdeck runs
+
+    @Test func nothingConnectsWithoutAMac() async throws {
+        let macs = try controller()
+        macs.start()
+        #expect(network.isStarted)
+        network.onChange?()
+        macs.tryAll()
+        macs.tryNow(.mini)
+        #expect(await !macs.remove(.mini))
+        #expect(ssh.runs.isEmpty)
+        #expect(macs.macs.isEmpty)
+        #expect(files.isEmpty)
+        #expect(await clock.holds([]))
+        macs.stop()
+    }
+
+    @Test func helloUpdatesWhatIsKept() async throws {
+        let key = SSHKeyPair().publicKey
+        var hello = MacHello.made("Büro", chip: "M6", addresses: ["buero.local", "10.0.0.3"], hostKeys: [key])
+        hello.version = "1.6.0"
+        ssh.answers = ["mac-mini.local": .mac(hello)]
+        var mac = AddedMac.made()
+        mac.givenName = "Office"
+        let macs = try controller(mac)
+        macs.start()
+        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", version: "1.5.0", status: .connecting)])
+        #expect(await waitFor { isConnected(macs) })
+        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", version: "1.6.0", status: .connected(since: dates.now))])
+        let kept = try #require(store().macs.first)
+        #expect(kept.name == "Büro" && kept.chip == "M6" && kept.version == "1.6.0" && kept.givenName == "Office")
+        #expect(kept.addresses.map(\.text) == ["mac-mini.local", "buero.local", "10.0.0.3"])
+        #expect(kept.hostKeys == [key])
+        #expect(kept.lastContact == dates.now)
+
+        // The next connect goes by the new key. A Mac that gives none keeps those that are known.
+        ssh.answers = ["mac-mini.local": .mac(.made("Büro"))]
+        ssh.there?.end()
+        #expect(await waitFor { !isConnected(macs) && !ssh.isRunning })
+        macs.tryNow(.mini)
+        #expect(await waitFor { isConnected(macs) })
+        #expect(ssh.knownHosts == "\(MacID.mini.text) \(key.line)\n")
+        #expect(store().macs.first?.hostKeys == [key])
+        for url in [folder.knownHostsURL, folder.configURL(.mini)] {
+            #expect(try FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? Int == 0o600)
+        }
+        macs.stop()
+    }
+
+    @Test func offlineKeepsTheTimeOfTheLastContact() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made())]
+        let macs = try controller(.made())
+        macs.start()
+        #expect(await waitFor { isConnected(macs) })
+        dates.now += 600
+        let last = dates.now
+        await ssh.speak()
+        ssh.there?.end()
+        ssh.answers = [:]
+        #expect(await waitFor { macs.macs.first?.status == .offline(.noAnswer, since: last) })
+        macs.stop()
+
+        dates.now += 24 * 3600
+        let later = try controller()
+        later.start()
+        #expect(await waitFor { later.macs.first?.status == .offline(.noAnswer, since: last) })
+        later.stop()
+    }
+
+    /// A quit that waited would hold up a log out.
+    @Test func quittingEndsEverySSHAndWaitsForNothing() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made()), "10.0.0.9": .nothing]
+        let macs = try controller(.made(), .made("Studio", id: .studio, addresses: ["10.0.0.9"]))
+        macs.start()
+        #expect(await waitFor { isConnected(macs) && ssh.tried.count == 2 })
+        dates.now += 600
+        await ssh.speak()
+        macs.stop()
+        #expect(!ssh.isRunning)
+        #expect(store().macs.map(\.lastContact) == [dates.now, nil])
+        #expect(await clock.holds([]))
+        #expect(ssh.tried.count == 2)
+    }
+
+    @Test func aNetworkChangeWaitsForASecondOfQuiet() async {
+        let changes = SystemNetworkChanges(workspace: NotificationCenter(), clock: clock)
+        var told = 0
+        changes.onChange = { told += 1 }
+        changes.networkChanged()
+        #expect(await clock.holds([.seconds(1)]))
+        clock.advance(by: .milliseconds(900))
+        changes.networkChanged()
+        #expect(await clock.holds([.seconds(1)]))
+        clock.advance(by: .milliseconds(900))
+        #expect(await clock.holds([.milliseconds(100)]))
+        #expect(told == 0)
+        clock.advance(by: .milliseconds(100))
+        #expect(await waitFor { told == 1 })
+    }
+
+    @Test func aNetworkChangeTriesThoseThatDoNotAnswer() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made()), "10.0.0.9": .refusedKey]
+        let macs = try controller(.made(), .made("Studio", id: .studio, addresses: ["10.0.0.9"]), .made("Lab", id: MacID("11111111-2222-4333-8444-555555555555")!, addresses: ["10.0.0.5"]))
+        macs.start()
+        #expect(await waitFor { isConnected(macs) && macs.macs[1].status == .offline(.removedThere, since: nil) && macs.macs[2].status == .offline(.noAnswer, since: nil) })
+        #expect(await clock.holds([.seconds(1), .seconds(10), .seconds(30)]))
+        network.onChange?()
+        #expect(await waitFor { ssh.tried.count == 4 })
+        #expect(ssh.tried.last == "10.0.0.5 link")
+        macs.stop()
+    }
+
+    // MARK: Names
+
+    @Test func twoOfOneNameGetTheirChip() throws {
+        var other = AddedMac.made(id: .studio)
+        other.chip = "M4"
+        let macs = try controller(.made(), other)
+        macs.start()
+        #expect(macs.macs.map(\.name) == ["Mac mini (M5 Pro)", "Mac mini (M4)"])
+        macs.rename(.studio, to: "  Office \n")
+        #expect(macs.macs.map(\.name) == ["Mac mini", "Office"])
+        #expect(store().macs.map(\.givenName) == [nil, "Office"])
+        macs.rename(.mini, to: "Office")
+        #expect(macs.macs.map(\.name) == ["Office (M5 Pro)", "Office (M4)"])
+        macs.rename(.mini, to: " ")
+        macs.rename(.studio, to: String(repeating: "a", count: 70))
+        #expect(macs.macs.map(\.name) == ["Mac mini", String(repeating: "a", count: 63)])
+        #expect(store().macs.first?.givenName == nil)
+        macs.stop()
+    }
+
+    // MARK: Adding and removing
+
+    @Test func aCheckIsOneRoundWithoutARow() async throws {
+        ssh.answers = ["10.0.0.2": .mac(.made())]
+        let macs = try controller()
+        macs.start()
+        #expect(await macs.check(.made()) == .made())
+        #expect(ssh.runs == ["exit", "mac-mini.local link", "exit", "exit", "10.0.0.2 link", "exit"])
+        #expect(ssh.knownHosts.hasPrefix(MacID.mini.text))
+        ssh.answers = ["10.0.0.2": .refusedKey]
+        #expect(await macs.check(.made()) == nil)
+        #expect(ssh.tried.count == 4)
+        #expect(await clock.holds([]))
+        #expect(macs.macs.isEmpty)
+        #expect(files.isEmpty)
+        #expect(store().macs.isEmpty)
+    }
+
+    /// The card was closed.
+    @Test func aCancelledCheckEndsItsSSH() async throws {
+        ssh.answers = ["mac-mini.local": .nothing, "10.0.0.2": .mac(.made())]
+        let macs = try controller()
+        let check = Task { await macs.check(.made()) }
+        #expect(await waitFor { ssh.isRunning })
+        check.cancel()
+        #expect(await check.value == nil)
+        #expect(!ssh.isRunning)
+        #expect(ssh.tried == ["mac-mini.local link"])
+        #expect(files.isEmpty)
+    }
+
+    @Test func aMacAddedAgainTakesItsOldPlace() async throws {
+        ssh.answers = ["mac-mini.local": .refusedKey]
+        var old = AddedMac.made()
+        old.givenName = "Office"
+        let macs = try controller(old, .made("Studio", id: .studio, addresses: ["10.0.0.9"]))
+        macs.start()
+        #expect(await waitFor { macs.macs.first?.status == .offline(.removedThere, since: nil) })
+
+        ssh.answers = ["10.0.0.7": .mac(.made(addresses: ["10.0.0.7"]))]
+        let new = AddedMac.made(addresses: ["10.0.0.7"])
+        #expect(await macs.check(new) != nil)
+        // The other one's keys stay known meanwhile.
+        #expect(ssh.knownHosts.contains(MacID.studio.text))
+        #expect(macs.macs.map(\.name) == ["Office", "Studio"])
+        try macs.add(new)
+        #expect(await waitFor { isConnected(macs) })
+        #expect(macs.macs.map(\.name) == ["Office", "Studio"])
+        #expect(store().macs.map(\.addresses.first?.text) == ["10.0.0.7", "10.0.0.9"])
+        macs.stop()
+    }
+
+    @Test func anAddedMacConnects() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made())]
+        let macs = try controller()
+        macs.start()
+        try macs.add(.made())
+        #expect(macs.macs == [SeenMac(id: .mini, name: "Mac mini", version: "1.5.0", status: .connecting)])
+        #expect(await waitFor { isConnected(macs) })
+        #expect(store().macs.count == 1)
+        macs.stop()
+    }
+
+    @Test(arguments: ["done", "failed", "silent", "offline"]) func removeAsksForForgetAndGoesEitherWay(there: String) async throws {
+        let (held, release) = AsyncStream.makeStream(of: Void.self)
+        defer { release.finish() }
+        var asked: [LinkRequest] = []
+        ssh.onAsk = { request in
+            asked.append(request)
+            if there == "silent" { for await _ in held {} }
+            return there == "failed" ? .failed("Not now") : .done
+        }
+        if there != "offline" { ssh.answers = ["mac-mini.local": .mac(.made())] }
+        let macs = try controller(.made(), .made("Studio", id: .studio, addresses: ["10.0.0.9"]))
+        macs.start()
+        #expect(await waitFor { macs.macs.allSatisfy { $0.status != .connecting } })
+        async let isForgotten = macs.remove(.mini)
+        if there == "silent" {
+            #expect(await waitFor { clock.left.contains(.seconds(5)) })
+            #expect(macs.macs.count == 2)
+            // The other Mac's pause is over too, by the way.
+            clock.advance(by: .seconds(5))
+        }
+        #expect(await isForgotten == (there == "done"))
+        #expect(asked == (there == "offline" ? [] : [.forget]))
+        #expect(macs.macs.map(\.id) == [.studio])
+        #expect(store().macs.map(\.id) == [.studio])
+        #expect(!files.contains { $0.hasPrefix(MacID.mini.text.prefix(8)) })
+        #expect(try !String(contentsOf: folder.knownHostsURL, encoding: .utf8).contains(MacID.mini.text))
+        #expect(await !macs.remove(.mini))
+        #expect(await macs.remove(.studio) == false)
+        #expect(files.isEmpty)
+        #expect(await clock.holds([]))
+    }
+
+    // MARK: Texts
+
+    @Test func statesReadAsWritten() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(identifier: "Europe/Berlin"))
+        let now = try #require(calendar.date(from: DateComponents(year: 2026, month: 12, day: 23, hour: 21)))
+        for (status, text) in [
+            (MacStatus.connecting, "connecting…"),
+            (.connected(since: now), "connected"),
+            (.offline(.noAnswer, since: now - 3 * 3600 + 240), "offline · 18:04"),
+            (.offline(.noAnswer, since: now - 24 * 3600), "offline · Dec 22"),
+            (.offline(.noAnswer, since: nil), "offline"),
+            (.offline(.removedThere, since: now), "removed there"),
+            (.offline(.notRunning, since: now), "Workdeck isn't running there"),
+            (.offline(.nobodyLoggedIn, since: now), "no one is logged in there"),
+            (.offline(.otherMac, since: now), "Another Mac answers at its address. Nothing was sent."),
+            (.offline(.updateThere, since: now), "update Workdeck there"),
+            (.offline(.updateHere, since: now), "update Workdeck here"),
+        ] {
+            #expect(MacsText.state(status, now: now, calendar: calendar) == text)
+        }
+    }
+}

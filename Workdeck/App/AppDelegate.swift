@@ -389,6 +389,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         link: .standard(home: FileManager.default.homeDirectoryForCurrentUser, bundle: .main)
     )
 
+    /// This Mac's ID and key among other Macs, and what is kept of them (other Macs spec §4, §11).
+    private lazy var macsStore = MacsStore(folder: MacsFolder(supportDirectory: WorkdeckPaths.standard().supportDirectory), facts: SystemMacFacts())
+
+    /// The Macs seen from here, each linked while Workdeck runs (other Macs spec §4).
+    private(set) lazy var macs = MacsController(
+        store: macsStore, folder: MacsFolder(supportDirectory: WorkdeckPaths.standard().supportDirectory), facts: SystemMacFacts(),
+        ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil), network: SystemNetworkChanges())
+
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
     /// A separate instance of Workdeck bootstraps the server's job (`TmuxJobInstance`): one Workdeck bootstrapped itself
@@ -436,6 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // What a quit from the menu would also do, except restoring sleep.
             demo.stop()
             recap.save()
+            macs.stop()
             appLink?.stop()
         }
         Task { await lidSleep.refresh() }
@@ -530,6 +539,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             WindowOpener.shared.open(ReleaseNotesWindow.id)
         }
         updates.start()
+        macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.
         let kind = LaunchKind.detect(event: NSAppleEventManager.shared().currentAppleEvent)
         WorkdeckLog.app.notice("launch kind: \(kind.rawValue, privacy: .public)")
@@ -583,6 +593,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         demo.stop()
         recap.save()
+        // Not in the tests' host, which has not started them: making them writes this Mac's key.
+        if restartSignal != nil { macs.stop() }
         appLink?.stop()
         lidSleep.prepareForTermination()
     }
