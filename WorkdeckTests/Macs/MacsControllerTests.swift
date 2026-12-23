@@ -5,7 +5,7 @@ import Testing
 /// The Macs seen from here: what is kept of them, their names, adding and removing (other Macs spec §4, §5).
 @MainActor
 @Suite(.timeLimit(.minutes(1)))
-struct MacsControllerTests {
+final class MacsControllerTests {
     private struct Facts: MacFacts {
         var computerName = "MacBook Pro"
         var userName = "sam"
@@ -22,6 +22,11 @@ struct MacsControllerTests {
         func start() { isStarted = true }
     }
 
+    private final class Activities {
+        var begun = 0
+        var ended = 0
+    }
+
     private final class Dates {
         var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
     }
@@ -31,6 +36,9 @@ struct MacsControllerTests {
     private let folder = MacsFolder.made()
     private let network = Network()
     private let dates = Dates()
+    private let activities = Activities()
+
+    deinit { try? FileManager.default.removeItem(at: folder.url) }
 
     private func store() -> MacsStore { MacsStore(folder: folder, facts: Facts()) }
 
@@ -39,7 +47,11 @@ struct MacsControllerTests {
         let store = store()
         try macs.forEach(store.save)
         return MacsController(store: store, folder: folder, facts: Facts(), ssh: ssh, resolver: SSHResolver(ssh: ssh, configuration: nil),
-                              network: network, clock: clock, now: { [dates] in dates.now })
+                              network: network, clock: clock, now: { [dates] in dates.now },
+                              beginActivity: { [activities] in
+                                  activities.begun += 1
+                                  return { activities.ended += 1 }
+                              })
     }
 
     private func waitFor(_ condition: () -> Bool) async -> Bool {
@@ -50,6 +62,9 @@ struct MacsControllerTests {
         }
         return true
     }
+
+    /// Lets what should not happen happen.
+    private func aMoment() async { try? await Task.sleep(for: .milliseconds(30)) }
 
     private func isConnected(_ macs: MacsController, _ id: MacID = .mini) -> Bool {
         macs.macs.contains { if $0.id == id, case .connected = $0.status { true } else { false } }
@@ -73,6 +88,17 @@ struct MacsControllerTests {
         #expect(macs.macs.isEmpty)
         #expect(files.isEmpty)
         #expect(await clock.holds([]))
+        macs.stop()
+    }
+
+    /// Workdeck ended during a check, or before a removal was done.
+    @Test func filesOfOtherMacsGoAtTheStart() throws {
+        let macs = try controller(.made())
+        for id in [MacID.mini, .studio] {
+            for url in [folder.configURL(id), folder.controlURL(id)] { try Data().write(to: url) }
+        }
+        macs.start()
+        #expect(files.sorted() == [folder.controlURL(.mini), folder.configURL(.mini)].map(\.lastPathComponent))
         macs.stop()
     }
 
@@ -126,6 +152,33 @@ struct MacsControllerTests {
         later.start()
         #expect(await waitFor { later.macs.first?.status == .offline(.noAnswer, since: last) })
         later.stop()
+    }
+
+    @Test func appNapIsHeldOffWhileAMacIsConnected() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made()), "10.0.0.9": .mac(.made("Studio", id: .studio, addresses: ["10.0.0.9"]))]
+        let macs = try controller(.made(), .made("Studio", id: .studio, addresses: ["10.0.0.9"]))
+        macs.start()
+        #expect(activities.begun == 0)
+        #expect(await waitFor { isConnected(macs) && isConnected(macs, .studio) })
+        #expect(activities.begun == 1)
+        #expect(await macs.remove(.studio))
+        #expect(activities.ended == 0)
+        #expect(await macs.remove(.mini))
+        #expect(activities.ended == 1)
+
+        try macs.add(.made())
+        #expect(await waitFor { isConnected(macs) })
+        #expect(activities.begun == 2)
+        // It ends by itself.
+        ssh.answers = [:]
+        ssh.end(255)
+        #expect(await waitFor { !isConnected(macs) })
+        #expect(activities.ended == 2)
+        ssh.answers = ["mac-mini.local": .mac(.made())]
+        macs.tryNow(.mini)
+        #expect(await waitFor { isConnected(macs) })
+        macs.stop()
+        #expect(activities.begun == 3 && activities.ended == 3)
     }
 
     /// A quit that waited would hold up a log out.
@@ -222,6 +275,42 @@ struct MacsControllerTests {
         #expect(files.isEmpty)
     }
 
+    @Test func aCheckedMacGoesOnAsBefore() async throws {
+        let macs = try controller(.made(addresses: ["10.0.0.2"]))
+        macs.start()
+        #expect(await clock.holds([.seconds(1)]))
+        #expect(await macs.check(.made(addresses: ["10.0.0.7"])) == nil)
+        #expect(await waitFor { ssh.tried == ["10.0.0.2 link", "10.0.0.7 link", "10.0.0.2 link"] })
+        #expect(await clock.holds([.seconds(1)]))
+
+        // One that waited for Try Now still does.
+        ssh.answers = ["10.0.0.2": .refusedKey]
+        clock.advance(by: .seconds(1))
+        #expect(await waitFor { macs.macs.first?.status == .offline(.removedThere, since: nil) })
+        #expect(await macs.check(.made(addresses: ["10.0.0.7"])) == nil)
+        await aMoment()
+        #expect(await clock.holds([]))
+        #expect(ssh.tried.count == 5)
+        macs.tryNow(.mini)
+        #expect(await waitFor { ssh.tried.count == 6 })
+        macs.stop()
+    }
+
+    @Test func quittingDuringACheckStartsNothing() async throws {
+        ssh.answers = ["10.0.0.7": .nothing]
+        let macs = try controller(.made(addresses: ["10.0.0.2"]))
+        macs.start()
+        #expect(await clock.holds([.seconds(1)]))
+        let check = Task { await macs.check(.made(addresses: ["10.0.0.7"])) }
+        #expect(await clock.holds([.seconds(20)]))
+        macs.stop()
+        #expect(await check.value == nil)
+        await aMoment()
+        #expect(await clock.holds([]))
+        #expect(ssh.tried.count == 2)
+        #expect(!ssh.isRunning)
+    }
+
     @Test func aMacAddedAgainTakesItsOldPlace() async throws {
         ssh.answers = ["mac-mini.local": .refusedKey]
         var old = AddedMac.made()
@@ -284,6 +373,26 @@ struct MacsControllerTests {
         #expect(await macs.remove(.studio) == false)
         #expect(files.isEmpty)
         #expect(await clock.holds([]))
+    }
+
+    /// Pressed between any two steps of it: one press is always the next on the main queue.
+    @Test func tryNowDuringARemovalStartsNothing() async throws {
+        let macs = try controller(.made())
+        macs.start()
+        #expect(await clock.holds([.seconds(1)]))
+        func press() {
+            guard !macs.macs.isEmpty else { return }
+            macs.tryNow(.mini)
+            DispatchQueue.main.async { MainActor.assumeIsolated { press() } }
+        }
+        // It comes once the removal waits.
+        Task { press() }
+        #expect(await !macs.remove(.mini))
+        await aMoment()
+        #expect(await clock.holds([]))
+        #expect(ssh.tried == ["mac-mini.local link", "10.0.0.2 link"])
+        #expect(files.isEmpty)
+        macs.stop()
     }
 
     // MARK: Texts

@@ -50,14 +50,44 @@ enum DiagnosticsReport {
 
 extension DiagnosticsReport {
     /// The report Copy Diagnostics copies and Send Feedback attaches: the last hour of log, read off the main thread
-    /// (it takes seconds), with Claude Code's and Codex's state and whether Workdeck's tmux server runs as its launchd
-    /// job (asked of tmux and launchd off the main thread too).
+    /// (it takes seconds), with Claude Code's and Codex's state, whether Workdeck's tmux server runs as its launchd job
+    /// (asked of tmux and launchd off the main thread too), and how many other Macs are linked.
     @MainActor
-    static func recent(claudeCode: ClaudeCodeController, codex: CodexController, tmuxServer: TmuxServerStarter) async -> String {
+    static func recent(
+        claudeCode: ClaudeCodeController, codex: CodexController, tmuxServer: TmuxServerStarter, macs: MacsController, visitors: VisitorsController
+    ) async -> String {
         let since = Date().addingTimeInterval(-3600)
         async let lines = Task.detached { recentLogLines(since: since) }.value
         async let server = Task.detached { TmuxServerStarter.diagnosticsLine(tmuxServer.serverState()) }.value
         let extra = codex.diagnosticsLines + [await server]
+            + MacsDiagnostics.lines(macs: macs.macs, visitors: visitors.visitors, remoteLogin: visitors.isRemoteLoginOn)
         return claudeCode.diagnosticsText(logLines: await lines, extraLines: extra)
+    }
+}
+
+/// Other Macs in the report: how many and how their links are, no Mac's name, user or address (other Macs spec §11).
+nonisolated enum MacsDiagnostics {
+    static func lines(macs: [SeenMac], visitors: [VisitorsController.Visitor], remoteLogin: Bool?) -> [String] {
+        let states = Dictionary(grouping: macs.map { state($0.status) }) { $0 }.sorted { $0.key < $1.key }.map { "\($0.value.count) \($0.key)" }
+        let linked = visitors.count { $0.connectedSince != nil }
+        return [
+            "Macs seen from here: \(macs.count)" + (macs.isEmpty ? "" : " (\(states.joined(separator: ", ")))"),
+            "Macs that see this one: \(visitors.count)" + (visitors.isEmpty ? "" : " (\(linked) connected)")
+                + "; Remote Login: \(remoteLogin.map { $0 ? "on" : "off" } ?? "unknown")",
+        ]
+    }
+
+    private static func state(_ status: MacStatus) -> String {
+        switch status {
+        case .connected: "connected"
+        case .connecting: "connecting"
+        case .offline(.noAnswer, _): "no answer"
+        case .offline(.otherMac, _): "another Mac at its address"
+        case .offline(.removedThere, _): "removed there"
+        case .offline(.notRunning, _): "Workdeck not running"
+        case .offline(.nobodyLoggedIn, _): "no one logged in"
+        case .offline(.updateThere, _): "older Workdeck there"
+        case .offline(.updateHere, _): "newer Workdeck there"
+        }
     }
 }

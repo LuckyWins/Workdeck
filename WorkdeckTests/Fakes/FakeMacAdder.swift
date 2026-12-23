@@ -43,7 +43,7 @@ final class FakeMacAdder: MacAdding {
         guard refusals.isEmpty else { return .failure(refusals.removeFirst()) }
         let process = FakeSSH.Process(read: -1, write: -1) {}
         connections.append(process)
-        let ssh = PairingSSH(process: process, channel: MemoryChannel.pair().0, clock: ManualClock(), refused: .failed)
+        let ssh = PairingSSH(process: process, channel: MemoryChannel.pair().0, clock: ManualClock(), means: .keys)
         return .success(MacLogin(hello: .made(), through: through, mac: .made(), ssh: ssh))
     }
 }
@@ -86,6 +86,8 @@ final class ControlRoomMacsFixture {
     private let store: MacsStore
     /// How often Settings → Macs was opened.
     private(set) var settingsOpened = 0
+    /// The `workdeck` command looks for Macs.
+    var isCommandLooking = false
 
     /// `added` is in the list already; `start()` connects it as `ssh.answers` say.
     init(added: [AddedMac] = []) throws {
@@ -111,7 +113,8 @@ final class ControlRoomMacsFixture {
     }
 
     var sources: AddMacSources {
-        AddMacSources(finder: finder, adder: adder, added: { [store] in store.macs }, userName: "sam", now: { fixedNow }, clock: clock)
+        AddMacSources(finder: finder, adder: adder, added: { [store] in store.macs }, isCommandLooking: { [unowned self] in isCommandLooking },
+                      userName: "sam", now: { fixedNow }, clock: clock)
     }
 
     var macs: ControlRoomMacs {

@@ -41,6 +41,8 @@ final class VisitorsController: VisitorsControlling {
         }
     }
 
+    /// Macs linked at once.
+    nonisolated static let maxLinks = 8
     /// A key that was let in has this long for its first link.
     nonisolated static let firstLinkLimit: TimeInterval = 60
     nonisolated static let invitationLimit: TimeInterval = 600
@@ -50,6 +52,8 @@ final class VisitorsController: VisitorsControlling {
     private(set) var invitation: OpenInvitation?
     /// `nil` until it was looked for.
     private(set) var isRemoteLoginOn: Bool?
+    /// Settings is still to scroll to the Macs (`SettingsReveal`); a click on the notch's alert asks for it.
+    var asksForSettings = false
     /// A new Mac has its first link; told with its name.
     @ObservationIgnored var onNewVisitor: ((String) -> Void)?
 
@@ -84,7 +88,7 @@ final class VisitorsController: VisitorsControlling {
     init(
         store: MacsStore, facts: any MacFacts, keys: AuthorizedKeys, hostKeys: any HostKeyReading,
         clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() },
-        beginActivity: @escaping () -> () -> Void = VisitorsController.holdOffAppNap
+        beginActivity: @escaping () -> () -> Void = MacsController.holdOffAppNap
     ) {
         self.store = store
         self.facts = facts
@@ -93,12 +97,6 @@ final class VisitorsController: VisitorsControlling {
         self.clock = clock
         self.now = now
         self.beginActivity = beginActivity
-    }
-
-    /// The Mac may still sleep.
-    nonisolated static func holdOffAppNap() -> () -> Void {
-        let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Another Mac is linked")
-        return { ProcessInfo.processInfo.endActivity(activity) }
     }
 
     /// An invitation a crash left behind goes, and the keys' lines follow the app if it has moved.
@@ -136,7 +134,9 @@ final class VisitorsController: VisitorsControlling {
 
     func mayLink(_ id: MacID) -> LinkRefusal? {
         do {
-            return try keys.entries().contains { $0.id == id } ? nil : .notPaired
+            guard try keys.entries().contains(where: { $0.id == id }) else { return .notPaired }
+            // Its own link does not count: this one takes its place, and that one may be dead without a word.
+            return links.keys.count(where: { $0 != id }) < Self.maxLinks ? nil : .tooMany
         } catch {
             // Not "not paired": the Mac there would take this one for gone and not come back by itself.
             log("a link", error)
@@ -178,11 +178,12 @@ final class VisitorsController: VisitorsControlling {
         guard links[link.id] === link else { return }
         WorkdeckLog.macs.notice("a Mac that sees this one connected")
         link.since = now()
+        // One added before a restart is no longer in `unproven`, and was never here.
+        let isNew = unproven[link.id] != nil || store.visitorsSeen[link.id] == nil
+        unproven.removeValue(forKey: link.id)?.cancel()
         note(link.id, at: link.since)
-        let isNew = unproven.removeValue(forKey: link.id)
-        isNew?.cancel()
         updateList()
-        if isNew != nil, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
+        if isNew, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
     }
 
     private func endLink(_ id: MacID) {
@@ -289,7 +290,8 @@ final class VisitorsController: VisitorsControlling {
         let listed = Set(entries.map(\.id))
         for id in store.visitorsSeen.keys where !listed.contains(id) { note(id, at: nil) }
         visitors = entries.filter { unproven[$0.id] == nil }.map {
-            Visitor(id: $0.id, name: $0.name, connectedSince: links[$0.id]?.since, lastSeen: store.visitorsSeen[$0.id])
+            Visitor(id: $0.id, name: $0.name.allSatisfy(\.isWhitespace) ? MacName.none : $0.name,
+                    connectedSince: links[$0.id]?.since, lastSeen: store.visitorsSeen[$0.id])
         }
         return listed
     }

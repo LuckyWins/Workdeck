@@ -276,6 +276,17 @@ struct AuthorizedKeysTests {
         #expect(try keys.entries() == [.init(id: mini, name: "Mac mini")])
     }
 
+    /// The app's path there is gone once it quits.
+    @Test func aTranslocatedPathIsNeverWritten() throws {
+        let translocated = keys(at: "/private/var/folders/x/AppTranslocation/ABC/d/Workdeck.app/Contents/Helpers/workdeck")
+        #expect(throws: AuthorizedKeysError.translocated) { try translocated.add(mini, name: "Mac mini", key: key) }
+        #expect(!FileManager.default.fileExists(atPath: folder.path))
+        try keys.add(mini, name: "Mac mini", key: key)
+        #expect(throws: AuthorizedKeysError.translocated) { try translocated.correctPaths() }
+        #expect(throws: AuthorizedKeysError.translocated) { try translocated.addInvitation("0123456789abcdef", key: otherKey, until: .now) }
+        #expect(try text() == line(mini, "Mac mini", key) + "\n")
+    }
+
     @Test func anInvitationHasItsTimeInUTC() throws {
         // 2026-12-23 23:05:09 UTC.
         try keys.addInvitation("0123456789abcdef", key: key, until: Date(timeIntervalSince1970: 1_798_067_109.7))

@@ -26,7 +26,7 @@ struct ClaudeSessionsSettingsSection: View {
                         .disabled(!controller.canConnectHooks)
                 }
             }
-            .id(SettingsHooksReveal.row)
+            .id(SettingsReveal.hooks)
             if let review = controller.hooksReview {
                 SettingsChangeReview(review: review, onCancel: controller.cancelHooksReview, onConfirm: controller.confirmHooksReview)
             }
@@ -54,25 +54,5 @@ struct ClaudeSessionsSettingsSection: View {
             return "The session hook command is missing from the app bundle."
         }
         return "Adds hooks to ~/.claude/settings.json that tell Workdeck when sessions and agents start, stop and which tool they run. Prompts and answers are never stored; for tool calls only the tool name, a short target (file name, start of a command with secret-looking values masked, domain, search text) and, for file edits, how many lines were added and removed are kept."
-    }
-}
-
-/// Scrolls Settings, one long form, to the session hooks once they are asked for from outside it: to their row, with the
-/// review under it, or in the section's footer the reason there is none. Settings may be open already or open with it. What
-/// Settings' own buttons open is in view.
-struct SettingsHooksReveal: ViewModifier {
-    static let row = "session hooks"
-
-    let sessions: ClaudeSessionsController
-
-    func body(content: Content) -> some View {
-        ScrollViewReader { form in
-            content.onChange(of: sessions.asksForHooksInSettings, initial: true) { _, isAsked in
-                guard isAsked else { return }
-                // A little under the top, so the section's header shows too.
-                form.scrollTo(Self.row, anchor: UnitPoint(x: 0.5, y: 0.1))
-                sessions.hooksShownInSettings()
-            }
-        }
     }
 }

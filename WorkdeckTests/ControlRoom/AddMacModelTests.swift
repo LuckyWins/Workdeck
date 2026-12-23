@@ -243,6 +243,17 @@ struct AddMacModelTests {
         #expect(invited.line.isEmpty && !invited.canAdd)
     }
 
+    /// `workdeck /macs` has the finder too: it is not ended under it.
+    @Test func theCommandGoesOnLooking() async throws {
+        let model = await opened()
+        macs.isCommandLooking = true
+        model.close()
+        #expect(macs.isLooking)
+        macs.isCommandLooking = false
+        await opened().close()
+        #expect(!macs.isLooking)
+    }
+
     @Test func aClosedCardAddsNothing() async throws {
         let model = await askedForPassword()
         model.password = "hunter2"

@@ -377,7 +377,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return FeedbackSender(
             system: SystemFeedbackSystem(),
             folder: FileManager.default.temporaryDirectory.appending(path: "Workdeck-Feedback"),
-            report: { @MainActor in await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer) },
+            report: { @MainActor [unowned self] in
+                await DiagnosticsReport.recent(claudeCode: claudeCode, codex: codex, tmuxServer: tmuxServer, macs: macs, visitors: visitors)
+            },
             appVersion: HelperConstants.version(of: .main),
             macOS: FeedbackMail.macOSVersion(),
             model: FeedbackMail.modelIdentifier()
@@ -397,17 +399,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         store: macsStore, folder: MacsFolder(supportDirectory: WorkdeckPaths.standard().supportDirectory), facts: SystemMacFacts(),
         ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil), network: SystemNetworkChanges())
 
+    /// What a Mac is added with, one of each for the command and Control Room (other Macs spec §5).
+    private lazy var macFinder = MacFinder(
+        browser: BonjourBrowser(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil), facts: SystemMacFacts(),
+        home: FileManager.default.homeDirectoryForCurrentUser)
+    private lazy var macAdder = MacAdder(
+        store: macsStore, facts: SystemMacFacts(), macs: macs, ssh: SystemSSH(), resolver: SSHResolver(ssh: SystemSSH(), configuration: nil),
+        home: FileManager.default.homeDirectoryForCurrentUser, isNetworkRefused: { [unowned self] in macFinder.isRefused })
+
     /// What Control Room shows of them, and adds and removes them with (other Macs spec §5, §6).
     private var controlRoomMacs: ControlRoomMacs {
-        let (store, facts, home) = (macsStore, SystemMacFacts(), FileManager.default.homeDirectoryForCurrentUser)
-        let resolver = SSHResolver(ssh: SystemSSH(), configuration: nil)
-        let finder = MacFinder(browser: BonjourBrowser(), resolver: resolver, facts: facts, home: home)
-        let adder = MacAdder(store: store, facts: facts, macs: macs, ssh: SystemSSH(), resolver: resolver, home: home, isNetworkRefused: { finder.isRefused })
-        return ControlRoomMacs(
-            controller: macs, adding: AddMacSources(finder: finder, adder: adder, added: { store.macs }, userName: facts.userName),
-            openMacsSettings: { WindowOpener.shared.open(WindowOpener.settings) }
-        )
+        let adding = AddMacSources(
+            finder: macFinder, adder: macAdder, added: { [macsStore] in macsStore.macs }, isCommandLooking: { [macsLink] in macsLink.isLooking },
+            userName: SystemMacFacts().userName)
+        return ControlRoomMacs(controller: macs, adding: adding, openMacsSettings: { [unowned self] in openMacsSettings() })
     }
+
+    /// The same for the command (other Macs spec §5).
+    private lazy var macsLink = AppMacsLink(
+        visitors: visitors, macs: macs, adder: macAdder, finder: macFinder, added: { [macsStore] in macsStore.macs },
+        isCardLooking: { [unowned self] in controlRoomGrid.dialogs.isAddingMac })
 
     /// Starts Workdeck's tmux server, for the command's socket and for the chats the app runs there (CLI spec §3.3):
     /// one starter, so starts asked for together run one after another.
@@ -442,6 +453,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hostKeys: LoopbackHostKeys()
         )
     }()
+
+    /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).
+    func openAddMac() { controlRoomGrid.openAddMac() }
+    func openRemoveMac(_ id: MacID) { controlRoomGrid.openRemoveMac(id) }
+
+    /// Settings, scrolled to its Macs.
+    private func openMacsSettings() {
+        visitors.asksForSettings = true
+        WindowOpener.shared.open(WindowOpener.settings)
+    }
 
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
@@ -566,7 +587,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             updates.showReleaseNotes(version: version)
             WindowOpener.shared.open(ReleaseNotesWindow.id)
         }
+        visitors.onNewVisitor = { [unowned self] in notch.refresh(alerts: [.macConnected(name: $0)]) }
+        notch.onOpenMacsSettings = { [unowned self] in openMacsSettings() }
         updates.start()
+        MacAdder.removeLeftBehind()
         macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.
         let kind = LaunchKind.detect(arguments: CommandLine.arguments, event: NSAppleEventManager.shared().currentAppleEvent)
@@ -605,7 +629,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 version: info["CFBundleShortVersionString"] as? String ?? "",
                 build: Int(info["CFBundleVersion"] as? String ?? "") ?? 0
             ),
-            visitors: visitors
+            visitors: visitors,
+            macs: macsLink
         )
         let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
         do {

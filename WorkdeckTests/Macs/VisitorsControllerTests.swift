@@ -182,6 +182,27 @@ struct VisitorsControllerTests {
         #expect(controller.visitors.isEmpty)
     }
 
+    /// A Mac whose link broke is back before this side sees the old one end.
+    @Test func theLimitCountsMacsNotLinks() async throws {
+        let macs = (0..<9).map { MacID("0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e5\($0)")! }
+        for id in macs { await pair(id) }
+        let (_, old) = try await link(macs[0])
+        for id in macs[1..<8] { _ = try await link(id) }
+        #expect(controller.mayLink(macs[0]) == nil)
+        let (_, new) = try await link(macs[0])
+        #expect(await waitFor { !old.ends.isEmpty })
+        #expect(new.ends.isEmpty)
+
+        #expect(controller.mayLink(macs[8]) == .tooMany)
+        let (ninth, told) = session(macs[8])
+        ninth.start()
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(told.hellos.isEmpty)
+        #expect(controller.visitors.filter { $0.connectedSince != nil }.map(\.id) == Array(macs[..<8]))
+        #expect(controller.remove(macs[1]))
+        #expect(controller.mayLink(macs[8]) == nil)
+    }
+
     // MARK: Adding
 
     @Test func aKeyThatNeverLinkedIsTakenOut() async throws {
@@ -218,6 +239,31 @@ struct VisitorsControllerTests {
         #expect(told == ["MacBook"])
         // Proven: its minute does not run any more, only the link's own times do.
         #expect(await clock.holds([.seconds(10), .seconds(10), .seconds(30), .seconds(30)]))
+    }
+
+    /// The alert is how the user learns that a key was let in, so a restart before the first link does not lose it.
+    @Test func aMacNeverSeenIsToldAfterARestartToo() async throws {
+        var told: [String] = []
+        controller.onNewVisitor = { told.append($0) }
+        await pair(book)
+        controller.stop()
+        controller.start()
+        #expect(told.isEmpty)
+        for _ in 0..<2 {
+            _ = try await link(book)
+            #expect(told == ["MacBook Pro"])
+            controller.stop()
+            controller.start()
+        }
+    }
+
+    @Test func aMacWithoutANameIsCalledSomething() async throws {
+        var told: [String] = []
+        controller.onNewVisitor = { told.append($0) }
+        await pair(book, " \u{202E}\n ")
+        _ = try await link(book)
+        #expect(controller.visitors.map(\.name) == ["Another Mac"])
+        #expect(told == ["Another Mac"])
     }
 
     @Test func aMacAddedAgainStartsOver() async throws {
@@ -331,6 +377,32 @@ struct VisitorsControllerTests {
         #expect(await clock.holds([.seconds(60)]))
     }
 
+    @Test func twoAtOnceWithOneInvitation() async throws {
+        _ = await controller.invite()
+        let id = try invitationID()
+        async let first = pair(book, invitation: id)
+        async let second = pair(studio, invitation: id)
+        let answers = await [first, second]
+        #expect(answers.filter { $0 == nil }.count == 1 && answers.contains(.invitationEnded))
+        #expect(try keys.entries().map(\.id) == [answers[0] == nil ? book : studio])
+        #expect(try keys.invitations().isEmpty)
+    }
+
+    /// The ID is only the other Mac's word, so its old key and link go.
+    @Test func anInvitationUsedUnderAListedMacsID() async throws {
+        await pair(book)
+        let (_, old) = try await link(book)
+        _ = await controller.invite()
+        let other = SSHKeyPair(seed: Data(32..<64))!.publicKey
+        let request = MacPairRequest(id: book, name: "MacBook Air", key: other)
+        #expect(await controller.pair(request, invitation: try invitationID()) == nil)
+        #expect(await waitFor { !old.ends.isEmpty })
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text.contains(other.line) && !text.contains(key.line))
+        #expect(try keys.entries() == [.init(id: book, name: "MacBook Air")])
+        #expect(controller.visitors.isEmpty && controller.invitation == nil)
+    }
+
     @Test func anInvitationEndsAfterTenMinutes() async throws {
         _ = await controller.invite()
         let id = try invitationID()
@@ -387,6 +459,28 @@ struct VisitorsControllerTests {
         #expect(try keys.invitations().isEmpty)
         #expect(controller.visitors == [.init(id: book, name: "MacBook Pro", connectedSince: nil, lastSeen: nil)])
         #expect(try String(contentsOf: file, encoding: .utf8).contains("'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac"))
+    }
+
+    /// macOS runs an app that was not moved to Applications from a path that is gone once it quits.
+    @Test func aTranslocatedAppWritesNoPath() async throws {
+        await pair(book)
+        try keys.addInvitation("0123456789abcdef", key: key, until: .now)
+        let command = URL(filePath: "/private/var/folders/x/AppTranslocation/ABC/d/Workdeck.app/Contents/Helpers/workdeck")
+        let translocated = VisitorsController(
+            store: store, facts: Facts(), keys: AuthorizedKeys(home: home, command: command), hostKeys: hostKeys, clock: clock)
+        translocated.start()
+        #expect(translocated.visitors.map(\.id) == [book])
+        #expect(try keys.invitations().isEmpty)
+        let text = try String(contentsOf: file, encoding: .utf8)
+        #expect(text.contains("'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac"))
+        #expect(await translocated.pair(MacPairRequest(id: studio, name: "Studio", key: key), invitation: nil) == .failed)
+        #expect(await translocated.invite() == .failure(.failed))
+        #expect(translocated.invitation == nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == text)
+        // Taking one out needs no path.
+        #expect(translocated.remove(book))
+        #expect(try keys.entries().isEmpty)
+        translocated.stop()
     }
 
     @Test func aLineDeletedByHandIsGoneFromTheList() async throws {

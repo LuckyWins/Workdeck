@@ -35,6 +35,8 @@ struct CLIEnvironment {
     var openApp: @Sendable (URL) -> Bool
     /// The same without Control Room, for another Mac (`AppLink.backgroundArgument`).
     var openAppInBackground: @Sendable (URL) -> Bool
+    /// Whether the app runs, its socket or not.
+    var appIsRunning: @Sendable (URL) -> Bool
     /// A process's parent (`sysctl`), so a live session whose `claude` is a child of a tmux pane's shell is found in
     /// Workdeck's tmux; `nil` when the process is gone. Tests answer in memory.
     var parentPID: @Sendable (Int32) -> Int32?
@@ -46,6 +48,8 @@ struct CLIEnvironment {
     var isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     /// Between two looks for something that is about to happen (`ChatStartTurn`). Tests do not wait.
     var sleep: (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+    /// This Mac's user, most often the one on another Mac too.
+    var userName = NSUserName()
     /// `appBundle`'s version (`CFBundleShortVersionString`), what `workdeck update` names; empty outside an app.
     var appVersion = ""
     /// `appBundle`'s build (`CFBundleVersion`), what `workdeck update` compares with the feed's; 0 outside an app.
@@ -86,6 +90,7 @@ struct CLIEnvironment {
             consoleUserIsMe: consoleUserIsMe,
             openApp: { openApp($0) },
             openAppInBackground: { openApp($0, arguments: [AppLink.backgroundArgument]) },
+            appIsRunning: isRunning,
             parentPID: CodexProcess.parentPID,
             tmux: WorkdeckTmux.binary(path: variables["PATH"], isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }),
             tmuxCall: TmuxSessions.runProcess,
@@ -153,6 +158,13 @@ struct CLIEnvironment {
         var gid: gid_t = 0
         guard SCDynamicStoreCopyConsoleUser(nil, &uid, &gid) != nil else { return false }
         return uid == getuid()
+    }
+
+    /// Whether a process of this user runs the app's own program, which this command is not.
+    nonisolated static func isRunning(_ bundle: URL) -> Bool {
+        let program = bundle.appending(path: "Contents/MacOS/Workdeck")
+        guard let path = try? program.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath else { return false }
+        return UserProcesses.all().contains { UserProcesses.file(of: $0) == path }
     }
 
     /// `open -g` for the app, with a clean environment as the installer's `clean_env`: HOME, USER, LOGNAME and the system

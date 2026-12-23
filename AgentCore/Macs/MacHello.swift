@@ -53,6 +53,9 @@ nonisolated extension MacHello {
 
 /// A Mac's name as another Mac gives it.
 nonisolated enum MacName {
+    /// Shown for one of which nothing is left.
+    static let none = "Another Mac"
+
     /// Without control characters and line separators, nor the format characters that reorder or hide text (all but the joiner
     /// inside an emoji), and 63 characters at most (Unicode scalars, so its length in bytes has an end too).
     static func clean(_ name: String) -> String {

@@ -43,6 +43,12 @@ nonisolated enum Screen: Equatable, Sendable {
     case confirmRemove(String)
     /// `Update Workdeck A → B?` after `/update` found a newer version (settings spec §5.6).
     case confirmUpdate(from: String, to: String)
+    /// `/macs`: the Macs that see this one and those seen from here (other Macs spec §5).
+    case macs
+    /// Its Add a Mac, with the sign-in box while `MacsEntry.signIn` has one.
+    case addMac
+    case macActions(MacsReport.Row)
+    case confirmRemoveMac(MacsReport.Row)
 }
 
 /// A row of `/settings`, in the order drawn (settings spec §5.1). `helper` and `version` only show: ↑↓ skip them.
@@ -178,7 +184,9 @@ nonisolated struct InteractiveState: Equatable, Sendable {
     var now = Date()
     /// What the app answered about a row of `/settings` (a refusal), under that row; cleared by the next change.
     var settingsNote: SettingsNote?
-    /// Set while `/settings` waits for the app to start (`AppLinkClient.ensureApp`): the screen says so instead of
+    /// What is typed on `/macs`.
+    var macs = MacsEntry()
+    /// Set while `/settings` or `/macs` waits for the app to start (`AppLinkClient.ensureApp`): the screen says so instead of
     /// asking, until the answer.
     var isStartingApp = false
 
@@ -228,4 +236,13 @@ nonisolated enum InteractiveEffect: Equatable, Sendable {
     case checkUpdate
     /// Leaves the view, so `CLIRunner` installs the update in the terminal it gives back (settings spec §5.6).
     case installUpdate
+    /// Reads other Macs from the app, starting it when it is not running.
+    case loadMacs
+    case inviteMac
+    case cancelMacInvitation
+    /// Has the app sign in to a Mac and add it.
+    case addMac(MacToAdd)
+    /// By the row's ID, as the next.
+    case tryMac(String)
+    case removeMac(String)
 }

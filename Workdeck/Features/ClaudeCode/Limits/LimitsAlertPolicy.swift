@@ -1,6 +1,6 @@
 import Foundation
 
-/// A session alert's `title` is display-only: the descriptions and the mirror leave it out.
+/// A session alert's `title` and another Mac's name are display-only: the descriptions and the mirror leave them out.
 nonisolated enum LimitsAlert: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// `account` is the block's label ("main", "personal", "codex"); `nil` means Claude's main account.
     case threshold(UsageWindow, threshold: Int, account: String? = nil, agent: AgentKind = .claudeCode)
@@ -12,6 +12,8 @@ nonisolated enum LimitsAlert: Equatable, Sendable, CustomStringConvertible, Cust
     case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, account: String? = nil)
     /// A newer Workdeck was found; about the app, not an agent (in-app updates spec §2.3).
     case updateAvailable(version: String)
+    /// A Mac that was let in just now has its first link (other Macs spec §5).
+    case macConnected(name: String)
 }
 
 nonisolated extension LimitsAlert {
@@ -20,7 +22,7 @@ nonisolated extension LimitsAlert {
         switch self {
         case let .threshold(window, threshold, _, agent): .threshold(window, threshold: threshold, account: label, agent: agent)
         case let .reset(kinds, _, agent): .reset(kinds, account: label, agent: agent)
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable: self
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected: self
         }
     }
 
@@ -29,28 +31,32 @@ nonisolated extension LimitsAlert {
         switch self {
         case let .threshold(window, threshold, account, _): .threshold(window, threshold: threshold, account: account, agent: agent)
         case let .reset(kinds, account, _): .reset(kinds, account: account, agent: agent)
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable: self
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected: self
         }
     }
 
-    /// The agent an alert is about; an update alert is about the app and reports Claude Code, but nothing marks or
-    /// routes it by agent (`isUpdate`).
+    /// The agent an alert is about; one about the app reports Claude Code, but nothing marks or routes it by agent
+    /// (`isAboutApp`).
     var agent: AgentKind {
         switch self {
         case let .threshold(_, _, _, agent), let .reset(_, _, agent), let .sessionFinished(_, _, agent, _, _), let .sessionNeedsYou(_, agent, _, _, _): agent
-        case .updateAvailable: .claudeCode
+        case .updateAvailable, .macConnected: .claudeCode
         }
     }
 
-    var isUpdate: Bool {
-        if case .updateAvailable = self { true } else { false }
+    /// About Workdeck itself: a new version, a Mac that sees this one.
+    var isAboutApp: Bool {
+        switch self {
+        case .updateAvailable, .macConnected: true
+        case .threshold, .reset, .sessionFinished, .sessionNeedsYou: false
+        }
     }
 
     /// The session ID a session alert opens.
     var sessionID: String? {
         switch self {
         case let .sessionFinished(_, _, _, id, _), let .sessionNeedsYou(_, _, id, _, _): id
-        case .threshold, .reset, .updateAvailable: nil
+        case .threshold, .reset, .updateAvailable, .macConnected: nil
         }
     }
 
@@ -59,11 +65,11 @@ nonisolated extension LimitsAlert {
         switch self {
         case let .sessionFinished(project, worked, agent, id, _): .sessionFinished(project: project, worked: worked, agent: agent, sessionID: id, title: title)
         case let .sessionNeedsYou(project, agent, id, _, _): .sessionNeedsYou(project: project, agent: agent, sessionID: id, title: title, account: account)
-        case .threshold, .reset, .updateAvailable: self
+        case .threshold, .reset, .updateAvailable, .macConnected: self
         }
     }
 
-    /// Without the title.
+    /// Without the title and the Mac's name.
     var description: String {
         switch self {
         case let .sessionFinished(project, worked, agent, id, _): "sessionFinished(\(project), \(worked), \(agent.rawValue), \(id ?? "-"))"
@@ -71,6 +77,7 @@ nonisolated extension LimitsAlert {
         case let .threshold(window, threshold, account, agent): "threshold(\(window), \(threshold), \(account ?? "-"), \(agent.rawValue))"
         case let .reset(kinds, account, agent): "reset(\(kinds), \(account ?? "-"), \(agent.rawValue))"
         case let .updateAvailable(version): "updateAvailable(\(version))"
+        case .macConnected: "macConnected"
         }
     }
 

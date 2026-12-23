@@ -209,6 +209,9 @@ struct ControlRoomAddMacCardTests {
             try Cards.press(ControlRoomText.addMacOpenSettings, in: window)
             #expect(heard.opened == [ControlRoomAddMacCard.localNetworkSettings])
             #expect(macs.adder.calls.count == 3)
+            macs.adder.refusals = [.updateHere]
+            Views.click(try #require(Cards.stop("Studio", in: window)), in: window)
+            await Views.expectSoon { heard.said.last == "Workdeck on this Mac is too old for this. Update it first." }
         }
     }
 

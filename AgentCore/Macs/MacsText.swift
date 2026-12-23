@@ -9,7 +9,7 @@ nonisolated enum MacsText {
         case .connected: "connected"
         case .offline(.noAnswer, nil): "offline"
         case .offline(.noAnswer, let since?):
-            "offline · " + LimitsText.formatted(since, calendar.isDate(since, inSameDayAs: now) ? "HH:mm" : "MMM d", calendar: calendar)
+            "offline · " + time(since, now: now, calendar: calendar)
         case .offline(.otherMac, _): "Another Mac answers at its address. Nothing was sent."
         case .offline(.removedThere, _): "removed there"
         case .offline(.notRunning, _): "Workdeck isn't running there"
@@ -17,5 +17,24 @@ nonisolated enum MacsText {
         case .offline(.updateThere, _): "update Workdeck there"
         case .offline(.updateHere, _): "update Workdeck here"
         }
+    }
+
+    /// A Mac that sees this one, beside its name.
+    static func visitor(isConnected: Bool, lastSeen: Date?, now: Date, calendar: Calendar = .current) -> String {
+        guard !isConnected else { return "connected now" }
+        return lastSeen.map { "last seen " + time($0, now: now, calendar: calendar) } ?? "not connected"
+    }
+
+    static func removeVisitorTitle(_ name: String) -> String { "Remove \(name)?" }
+    static func removeVisitorMessage(_ name: String) -> String { "\(name) will no longer see this Mac's chats." }
+
+    /// An invitation's: "9:41".
+    static func timeLeft(until: Date, now: Date) -> String {
+        let seconds = max(0, Int(until.timeIntervalSince(now).rounded()))
+        return "\(seconds / 60):" + String(format: "%02d", seconds % 60)
+    }
+
+    private static func time(_ date: Date, now: Date, calendar: Calendar) -> String {
+        LimitsText.formatted(date, calendar.isDate(date, inSameDayAs: now) ? "HH:mm" : "MMM d", calendar: calendar)
     }
 }

@@ -119,8 +119,9 @@ final class FakeVisitors: VisitorsControlling {
 
 extension AppLinkHandler {
     /// For what is not about other Macs.
-    convenience init(lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: any SettingsControlling) {
-        self.init(lid: lid, tmux: tmux, settings: settings, visitors: FakeVisitors())
+    convenience init(lid: LidControlling, tmux: @escaping @Sendable () async -> String?, settings: any SettingsControlling,
+                     visitors: any VisitorsControlling = FakeVisitors()) {
+        self.init(lid: lid, tmux: tmux, settings: settings, visitors: visitors, macs: FakeMacsControl())
     }
 
     /// What is answered; a stream reads as an error no request has.

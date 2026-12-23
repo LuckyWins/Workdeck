@@ -7,6 +7,8 @@ struct AddMacSources {
     let adder: any MacAdding
     /// The Macs added already, which are not offered.
     let added: () -> [AddedMac]
+    /// The command looks for Macs with the same finder, and ends it.
+    let isCommandLooking: () -> Bool
     /// This Mac's user, most often the one there too.
     let userName: String
     var now: () -> Date = { Date() }
@@ -123,7 +125,7 @@ final class AddMacModel: CustomStringConvertible, CustomReflectable {
         picked = nil
         line = ""
         forget()
-        finder.stop()
+        if !sources.isCommandLooking() { finder.stop() }
     }
 
     // MARK: Parts

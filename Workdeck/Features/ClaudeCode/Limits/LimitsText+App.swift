@@ -39,7 +39,14 @@ nonisolated extension LimitsText {
             return "\(project) needs you"
         case let .updateAvailable(version):
             return "Workdeck \(version) available"
+        case let .macConnected(name):
+            return "\(name) connected"
         }
+    }
+
+    /// An alert in the log, which Copy Diagnostics hands on: as its title, without another Mac's name.
+    static func alertLogText(_ alert: LimitsAlert) -> String {
+        if case .macConnected = alert { "A new Mac connected" } else { alertTitle(alert, showsAccount: true) }
     }
 
     static func alertSubtitle(_ alert: LimitsAlert, now: Date, calendar: Calendar = .current) -> String? {
@@ -55,6 +62,8 @@ nonisolated extension LimitsText {
             return "permission prompt"
         case .updateAvailable:
             return nil
+        case .macConnected:
+            return "it sees this Mac's chats · Settings"
         }
     }
 
@@ -67,7 +76,7 @@ nonisolated extension LimitsText {
             return title.map { ($0, duration) } ?? (nil, "worked \(duration)")
         case let .sessionNeedsYou(_, _, _, title, account):
             return title.map { ($0, account ?? "") } ?? (nil, "permission prompt")
-        case .threshold, .reset, .updateAvailable:
+        case .threshold, .reset, .updateAvailable, .macConnected:
             return nil
         }
     }
@@ -91,21 +100,21 @@ nonisolated extension LimitsText {
             "\(project)  \(title ?? "worked \(SessionsText.duration(from: now.addingTimeInterval(-worked), to: now))")"
         case let .sessionNeedsYou(project, _, _, title, _):
             "\(project)  \(title ?? "needs you")"
-        case .threshold, .reset, .updateAvailable:
+        case .threshold, .reset, .updateAvailable, .macConnected:
             alertTitle(alert, showsAccount: showsAccount)
         }
     }
 
     /// Only a Claude limit alert opens the Chats window; a Codex one opens nothing (Codex spec §3.2).
     static func opensChats(_ alert: LimitsAlert) -> Bool {
-        alertProject(alert) == nil && !alert.isUpdate && alert.agent == .claudeCode
+        alertProject(alert) == nil && !alert.isAboutApp && alert.agent == .claudeCode
     }
 
     /// The account a limit alert is about; clicking it opens the Chats window (spec §4.4).
     static func alertAccount(_ alert: LimitsAlert) -> String? {
         switch alert {
         case let .threshold(_, _, account, _), let .reset(_, account, _): account ?? ClaudeInstance.mainName
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable: nil
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected: nil
         }
     }
 
@@ -113,16 +122,17 @@ nonisolated extension LimitsText {
     static func alertProject(_ alert: LimitsAlert) -> String? {
         switch alert {
         case let .sessionFinished(project, _, _, _, _), let .sessionNeedsYou(project, _, _, _, _): project
-        case .threshold, .reset, .updateAvailable: nil
+        case .threshold, .reset, .updateAvailable, .macConnected: nil
         }
     }
 
-    /// "!" for something to act on, "✓" for good news, "↑" for a new Workdeck.
+    /// "!" for something to act on, "✓" for good news, "↑" for a new Workdeck, "+" for a new Mac.
     static func alertSymbol(_ alert: LimitsAlert) -> String {
         switch alert {
         case .threshold, .sessionNeedsYou: "!"
         case .reset, .sessionFinished: "✓"
         case .updateAvailable: "↑"
+        case .macConnected: "+"
         }
     }
 

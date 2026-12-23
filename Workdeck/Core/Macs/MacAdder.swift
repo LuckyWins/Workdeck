@@ -20,6 +20,7 @@ final class MacLogin {
     /// As it will be added.
     let mac: AddedMac
     fileprivate let ssh: PairingSSH
+    fileprivate private(set) var isClosed = false
 
     init(hello: MacHello, through: String?, mac: AddedMac, ssh: PairingSSH) {
         self.hello = hello
@@ -28,7 +29,12 @@ final class MacLogin {
         self.ssh = ssh
     }
 
-    func close() { ssh.close() }
+    /// Ends its `ssh`, and an adding that has not come to its check yet. The check has an `ssh` of its own: only a cancelled task
+    /// ends that, and nothing does from its hello on.
+    func close() {
+        isClosed = true
+        ssh.close()
+    }
 }
 
 nonisolated enum MacAddError: Error, Equatable, Sendable {
@@ -38,6 +44,8 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
     case noAnswer
     case notInstalled
     case tooOld
+    /// The older Workdeck is the one here.
+    case updateHere
     case invitationEnded
     case otherKey
     case nobodyLoggedIn
@@ -57,6 +65,7 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
         case .noAnswer: "\(mac) doesn't answer. Is it awake, and on this network or VPN?"
         case .notInstalled: "Workdeck isn't on \(mac). Install it there, then add the Mac again."
         case .tooOld: "Workdeck on \(mac) is too old for this. Update it there first."
+        case .updateHere: "Workdeck on this Mac is too old for this. Update it first."
         case .invitationEnded: "This invitation has ended. Make a new one on \(mac)."
         case .otherKey: "This is not the Mac you added: its key is different. Nothing was sent."
         case .nobodyLoggedIn: AppLinkError.nobodyLoggedIn.message
@@ -80,14 +89,16 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
 
 /// An `ssh` with `workdeck remote` at its other end, which says hello, may be asked to pair, answers and leaves.
 struct PairingSSH {
+    /// What an `ssh` signs in with, by which its end is read.
+    enum Means { case keys, password, invitation }
+
     /// For each of the two things it says: Workdeck there may have to start first.
     static let limit: Duration = .seconds(60)
 
     let process: any SSHProcess
     let channel: any LineChannel
     let clock: any Clock<Duration>
-    /// What it means that nobody was let in.
-    let refused: MacAddError
+    let means: Means
 
     /// What it says next, or why nothing comes.
     func next() async -> Result<LinkMessage, MacAddError> {
@@ -116,16 +127,24 @@ struct PairingSSH {
             case let message?: return .success(message)
             }
         }
-        let outcome = await process.ended()
-        let error: MacAddError = switch SSHFailure.read(outcome) {
-        case .refusedKey: refused
-        case .otherKey: .otherKey
-        case .noAnswer: .noAnswer
-        case .noCommand: .notInstalled
+        return .failure(error(await process.ended()))
+    }
+
+    private func error(_ outcome: SSHOutcome) -> MacAddError {
+        switch (SSHFailure.read(outcome), means) {
+        case (.refusedKey, .keys), (.refusedWithoutKeys, .keys): .needsPassword
+        case (.refusedKey, .password), (.refusedWithoutKeys, .password): .wrongPassword
+        case (.refusedKey, .invitation): .invitationEnded
+        case (.refusedWithoutKeys, .invitation): .keysRefused
+        case (.otherKey, _): .otherKey
+        case (.noAnswer, _): .noAnswer
+        case (.noCommand, _): .notInstalled
         // The words of a `workdeck` from before other Macs.
-        case .other: outcome.errors.contains("Unknown command \"remote\"") ? .tooOld : .failed
+        case (.other, _) where outcome.errors.contains("Unknown command \"remote\""): .tooOld
+        // A device that is no Mac has one of its addresses now.
+        case (.other, .invitation) where outcome.status == 255: .noAnswer
+        case (.other, _): .failed
         }
-        return .failure(error)
     }
 }
 
@@ -134,6 +153,8 @@ final class MacAdder: MacAdding {
     static let command = #"""
         exec /bin/sh -c 'for w in /Applications/Workdeck.app/Contents/Helpers/workdeck "$HOME/.local/bin/workdeck"; do [ -x "$w" ] && exec "$w" remote pair; done; printf "\nWORKDECK-LINK %s\n" "{\"type\":\"refused\",\"reason\":\"not-installed\"}"'
         """#
+
+    private static let folderPrefix = "workdeck-login-"
 
     private let store: MacsStore
     private let facts: any MacFacts
@@ -161,13 +182,25 @@ final class MacAdder: MacAdding {
         self.isNetworkRefused = isNetworkRefused
     }
 
+    /// The folders of logins that a crash or a quit cut short: an invitation's key may be in one. For the launch, when no login runs.
+    static func removeLeftBehind(in temporary: URL = FileManager.default.temporaryDirectory) {
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: temporary.path)) ?? [] {
+            guard name.hasPrefix(folderPrefix), UUID(uuidString: String(name.dropFirst(folderPrefix.count))) != nil else { continue }
+            let url = temporary.appending(path: name)
+            var info = stat()
+            // Not a link, nor another user's.
+            guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR, info.st_uid == getuid() else { continue }
+            try? FileManager.default.removeItem(at: url)
+        }
+    }
+
     func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError> {
         await told(withFolder { folder in
             guard let way = await self.way(to: target), let options = options(way.route, folder: folder) else { return .failure(.failed) }
             // The user's configuration goes by the name they gave, and has the keys.
             let arguments = (resolver.configuration.map { ["-F", $0.path] } ?? []) + ["-oBatchMode=yes"] + options
                 + (way.user.map { ["-l", $0] } ?? []) + (way.port.map { ["-p", String($0)] } ?? []) + ["-T", "--", way.host, Self.command]
-            return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true), refused: .needsPassword)
+            return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true), means: .keys)
                 .map { hello, ssh in login(hello, ssh, over: way.route, configHost: way.configHost) }
         })
     }
@@ -187,7 +220,7 @@ final class MacAdder: MacAdding {
             let handing = Task { [clock] in await SSHPassword.handOver(password, through: pipe, clock: clock) }
             defer { handing.cancel() }
             return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true).merging(answering) { $1 },
-                               refused: .wrongPassword)
+                               means: .password)
                 .map { hello, ssh in login(hello, ssh, over: route, configHost: way.configHost) }
         })
     }
@@ -205,7 +238,7 @@ final class MacAdder: MacAdding {
                 guard let configuration = SSHConfiguration.text(route, id: id, folder: files),
                       (try? PrivateFile.write(Data(configuration.utf8), to: files.configURL(id))) != nil else { return .failure(.failed) }
                 let arguments = ["-F", files.configURL(id).path, "-oControlPath=none", "-oLogLevel=INFO", "-T", id.text, "pair"]
-                switch await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: false), refused: .invitationEnded) {
+                switch await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: false), means: .invitation) {
                 case .success((let hello, let ssh)): return .success(login(hello, ssh, over: route, configHost: nil))
                 case .failure(.noAnswer): continue
                 // Another Mac has this address where this one is now.
@@ -224,6 +257,7 @@ final class MacAdder: MacAdding {
         if let listed = macs.macs.first(where: { $0.id == mac.id }) {
             guard case .offline(.removedThere, _) = listed.status else { return told(.failure(.alreadyHere)) }
         }
+        guard !Task.isCancelled else { return told(.failure(.failed)) }
         let request = MacPairRequest(id: store.id, name: MacName.clean(facts.computerName), key: store.publicKey)
         login.ssh.channel.send(LinkMessage.ask(id: UUID().uuidString, .pair(request)).line)
         switch await login.ssh.next() {
@@ -232,8 +266,12 @@ final class MacAdder: MacAdding {
         case .failure(let error): return told(.failure(error))
         }
         // Without a link the Mac there takes the key out by itself.
-        guard await macs.check(mac) != nil, !Task.isCancelled else { return told(.failure(.keysRefused)) }
-        return told(Result { try macs.add(mac) }.map { mac }.mapError { _ in .failed })
+        guard !login.isClosed, !Task.isCancelled else { return told(.failure(.failed)) }
+        do {
+            return told(try await macs.addOnceLinked(mac) ? .success(mac) : .failure(.keysRefused))
+        } catch {
+            return told(.failure(.failed))
+        }
     }
 
     // MARK: Parts
@@ -263,8 +301,10 @@ final class MacAdder: MacAdding {
         let destination = user.map { $0 == route.user ? host : "\($0)@\(host)" } ?? host
         route.user = user ?? route.user
         route.port = port ?? route.port
+        // The port as well, but `ssh` takes no IPv6 address in that form.
+        let named = port.map { host.contains(":") ? destination : "ssh://\(destination):\($0)" } ?? destination
         let isNamed = if case .configHost = target { true } else { route.way != .direct }
-        return Way(host: host, user: user, port: port, route: route, configHost: isNamed ? destination : nil)
+        return Way(host: host, user: user, port: port, route: route, configHost: isNamed ? named : nil)
     }
 
     /// For every login but an invitation's: nothing of the user's configuration that would do more than sign in, and what is new
@@ -294,10 +334,10 @@ final class MacAdder: MacAdding {
 
     /// Runs `ssh` until Workdeck there has said hello. When it does not, `ssh` has ended.
     private func login(_ arguments: [String], environment: [String: String],
-                       refused: MacAddError) async -> Result<(MacHello, PairingSSH), MacAddError> {
+                       means: PairingSSH.Means) async -> Result<(MacHello, PairingSSH), MacAddError> {
         guard let process = try? ssh.start(arguments, environment: environment) else { return .failure(.failed) }
         let channel = DescriptorChannel(read: process.read, write: process.write, waitsForMarker: true)
-        let ssh = PairingSSH(process: process, channel: channel, clock: clock, refused: refused)
+        let ssh = PairingSSH(process: process, channel: channel, clock: clock, means: means)
         let said = await ssh.next()
         var error = MacAddError.failed
         switch said {
@@ -307,6 +347,8 @@ final class MacAdder: MacAdding {
                 error = .tooOld
             } else if hello.oldest <= ours.upperBound {
                 return .success((hello, ssh))
+            } else {
+                error = .updateHere
             }
         case .success: break
         case .failure(let reason): error = reason
@@ -327,7 +369,7 @@ final class MacAdder: MacAdding {
 
     /// A folder of one login's own, gone when `body` returns: a connected `ssh` needs its files no more.
     private func withFolder(_ body: (URL) async -> Result<MacLogin, MacAddError>) async -> Result<MacLogin, MacAddError> {
-        let folder = temporary.appending(path: "workdeck-login-\(UUID().uuidString)")
+        let folder = temporary.appending(path: "\(Self.folderPrefix)\(UUID().uuidString)")
         guard mkdir(folder.path, 0o700) == 0 else { return .failure(.failed) }
         defer { try? FileManager.default.removeItem(at: folder) }
         return await body(folder)

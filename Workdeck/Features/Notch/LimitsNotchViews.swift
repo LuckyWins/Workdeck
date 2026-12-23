@@ -44,6 +44,8 @@ final class LimitsNotchModel {
     @ObservationIgnored var onOpenChats: ((String) -> Void)?
     /// Opens the Release Notes window on a version (in-app updates spec §2.3).
     @ObservationIgnored var onOpenReleaseNotes: ((String) -> Void)?
+    /// Opens Settings at the Macs (other Macs spec §5).
+    @ObservationIgnored var onOpenMacsSettings: (() -> Void)?
     @ObservationIgnored var onToggleAccounts: (() -> Void)?
     @ObservationIgnored var onDismissRecap: (() -> Void)?
     @ObservationIgnored var onRecapDetails: (() -> Void)?
@@ -265,14 +267,14 @@ struct LimitsExpandedView: View {
     /// An alert's title, after its agent's icon while more than one agent shows.
     private func headline(_ alert: LimitsAlert) -> Text {
         let title = LimitsText.alertTitle(alert, showsAccount: model.state.showsClaudeAccounts)
-        // An update is about the app, not an agent: never marked.
-        return model.state.showsAgentMarks && !alert.isUpdate ? alert.agent.marked(title, size: 12) : Text(title)
+        // One about the app has no agent: never marked.
+        return model.state.showsAgentMarks && !alert.isAboutApp ? alert.agent.marked(title, size: 12) : Text(title)
     }
 
     /// A line of an alert batch, after its agent's icon while more than one agent shows.
     private func batchLine(_ alert: LimitsAlert) -> Text {
         let line = LimitsText.batchLine(alert, now: model.state.now, showsAccount: model.state.showsClaudeAccounts)
-        return model.state.showsAgentMarks && !alert.isUpdate ? alert.agent.marked(line, size: 12) : Text(line)
+        return model.state.showsAgentMarks && !alert.isAboutApp ? alert.agent.marked(line, size: 12) : Text(line)
     }
 
     /// The title cut at its end, then ` · rest` which is never cut.
@@ -291,12 +293,16 @@ struct LimitsExpandedView: View {
     }
 
     private func alertView(_ alert: LimitsAlert) -> some View {
-        openable(alert, id: "single") {
+        let isNewMac = if case .macConnected = alert { true } else { false }
+        return openable(alert, id: "single") {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     AlertBadge(symbol: LimitsText.alertSymbol(alert), color: flashColor(alert))
                     headline(alert)
                         .fontWeight(.semibold)
+                        // A long name is cut, not that it connected.
+                        .lineLimit(isNewMac ? 1 : nil)
+                        .truncationMode(isNewMac ? .middle : .tail)
                     Spacer(minLength: 6)
                     if hoveredAlert == "single", let hint = clickTarget(alert)?.hint {
                         Text(hint)
@@ -355,6 +361,9 @@ struct LimitsExpandedView: View {
         }
         if case let .updateAvailable(version) = alert, let open = model.onOpenReleaseNotes {
             return ({ open(version) }, "Show release notes", "↗ notes")
+        }
+        if case .macConnected = alert, let open = model.onOpenMacsSettings {
+            return (open, "Open Settings", "↗ settings")
         }
         return nil
     }

@@ -27,6 +27,8 @@ final class ControlRoomDialogs {
     /// "Add a Mac…" on the New chat card: its card takes the open one's place; set by the grid controller.
     @ObservationIgnored var openAddMac: () -> Void = {}
 
+    var isAddingMac: Bool { if case .addMac = open { true } else { false } }
+
     /// Opens a card; `false`, and nothing changes, while any card shows, the close card included.
     @discardableResult
     func show(_ kind: Kind) -> Bool {

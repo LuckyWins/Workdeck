@@ -47,6 +47,7 @@ nonisolated struct AppLinkClient: Sendable {
     let appBundle: URL?
     let consoleUserIsMe: @Sendable () -> Bool
     let openApp: @Sendable (URL) -> Bool
+    let appIsRunning: @Sendable (URL) -> Bool
 
     init(
         socketURL: URL,
@@ -54,7 +55,8 @@ nonisolated struct AppLinkClient: Sendable {
         verifier: PeerVerifying = SignedPeerVerifier(requirement: .app),
         appBundle: URL?,
         consoleUserIsMe: @escaping @Sendable () -> Bool,
-        openApp: @escaping @Sendable (URL) -> Bool
+        openApp: @escaping @Sendable (URL) -> Bool,
+        appIsRunning: @escaping @Sendable (URL) -> Bool = { _ in false }
     ) {
         self.socketURL = socketURL
         self.wait = wait
@@ -62,6 +64,7 @@ nonisolated struct AppLinkClient: Sendable {
         self.appBundle = appBundle
         self.consoleUserIsMe = consoleUserIsMe
         self.openApp = openApp
+        self.appIsRunning = appIsRunning
     }
 
     /// The same client from the command's environment, whose closures are `@Sendable`: the client calls them on
@@ -148,14 +151,16 @@ nonisolated struct AppLinkClient: Sendable {
     }
 
     /// Whether the app answers: its socket accepts a connection. Starts it when it does not (`open -g`) and waits for
-    /// the socket; starts nothing when nobody is logged in at the Mac's screen. `starting` runs just before `open`, so
-    /// the command can say why it waits.
+    /// the socket; starts nothing when nobody is logged in at the Mac's screen, nor when `appIsRunning`: `open` could bring
+    /// that app forward. `starting` runs just before `open`, so the command can say why it waits.
     func ensureApp(starting: () -> Void = {}) -> Result<Void, AppLinkError> {
         if answersConnect() { return .success(()) }
-        guard consoleUserIsMe() else { return .failure(.nobodyLoggedIn) }
-        guard let bundle = appBundle else { return .failure(.appNotFound) }
-        starting()
-        guard openApp(bundle) else { return .failure(.appDidNotStart) }
+        if appBundle.map(appIsRunning) != true {
+            guard consoleUserIsMe() else { return .failure(.nobodyLoggedIn) }
+            guard let bundle = appBundle else { return .failure(.appNotFound) }
+            starting()
+            guard openApp(bundle) else { return .failure(.appDidNotStart) }
+        }
         let deadline = ContinuousClock.now.advanced(by: wait)
         while ContinuousClock.now < deadline {
             Thread.sleep(forTimeInterval: 0.2)

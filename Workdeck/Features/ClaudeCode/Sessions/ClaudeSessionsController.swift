@@ -16,7 +16,7 @@ final class ClaudeSessionsController {
     private(set) var hooksError: String?
     /// A Connect or Disconnect of the hooks waiting in Settings for the user to confirm its diff.
     var hooksReview: SettingsReview?
-    /// Settings is still to scroll to the hooks (`SettingsHooksReveal`).
+    /// Settings is still to scroll to the hooks (`SettingsReveal`).
     private(set) var asksForHooksInSettings = false
 
     struct InstanceHooks: Equatable {
