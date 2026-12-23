@@ -226,8 +226,8 @@ nonisolated struct LinkRelay {
 /// The tmux client on the terminal `sshd` made for this command, for as long as the app holds the connection. Only the client
 /// ends with it: its session goes on.
 nonisolated struct RemoteTerminal {
-    /// What a client that is told to end has for it, before it is killed.
-    var endLimit: Duration = .seconds(2)
+    /// What a client that is told to end has for it, before it is killed: a removed Mac's are over within a second (spec §5).
+    var endLimit: Duration = .seconds(1)
     /// How this command is told that nobody is there any more: `sshd` hangs up as its connection breaks.
     var hangUps = [SIGHUP, SIGTERM]
 

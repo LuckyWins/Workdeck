@@ -189,7 +189,7 @@ struct RemoteTerminalTests {
     /// `sshd` tells this command that the connection broke. Here by a signal that ends no process: all tests share this one.
     @Test func aHangUpEndsTheClient() async throws {
         #expect(RemoteTerminal(input: 0, output: 1, socket: 2).hangUps == [SIGHUP, SIGTERM])
-        #expect(RemoteTerminal(input: 0, output: 1, socket: 2).endLimit == .seconds(2))
+        #expect(RemoteTerminal(input: 0, output: 1, socket: 2).endLimit == .seconds(1))
         let (pane, app) = try client("echo up; exec sleep 60") { $0.hangUps = [SIGINFO] }
         defer { close(app) }
         #expect(await Self.waitFor { pane.text.contains("up") })
@@ -347,8 +347,8 @@ struct RemoteTerminalTests {
         let began = ContinuousClock.now
         #expect(there.visitors.remove(Self.id))
         _ = await pane.code.value
-        // Well before a client that has to be killed. It takes a tenth of that alone.
-        #expect(ContinuousClock.now - began < .seconds(2))
+        // Before a client that has to be killed. It takes a fifth of that alone.
+        #expect(ContinuousClock.now - began < .seconds(1))
         #expect(await Self.waitFor { there.clients("#{client_pid}").isEmpty })
         #expect(there.chatRuns)
     }
