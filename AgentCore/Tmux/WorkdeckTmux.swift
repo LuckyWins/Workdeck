@@ -1,9 +1,11 @@
 import Foundation
 
-/// Workdeck's own tmux server (socket name `workdeck`): its settings, the binary lookup and every argument list.
+/// Workdeck's own tmux server (`socketName`): its settings, the binary lookup and every argument list.
 /// Only the app starts the server; the command's calls pass `-N` so they never do.
 nonisolated enum WorkdeckTmux {
-    static let socketName = "workdeck"
+    /// `workdeck`; another only for a build under test that has a home folder of its own.
+    static let socketName = CLIEnvironment.tmuxSocketName(
+        variables: ProcessInfo.processInfo.environment, bundle: CLIEnvironment.appBundle(ofExecutable: Bundle.main.executableURL))
 
     /// Written to `tmux.conf` by the app each time it starts the server.
     static let configuration: String = [

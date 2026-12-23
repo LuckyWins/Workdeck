@@ -166,6 +166,21 @@ struct CLICommandTests {
         #expect(folder([:], nil) == real)
     }
 
+    /// A test's command must not attach on the user's own server, and nobody else may name one for the installed command.
+    @Test func theOverrideMovesTmuxToo() {
+        func name(_ home: String?, _ bundle: String? = "/tmp/build/Release/Workdeck.app") -> String {
+            CLIEnvironment.tmuxSocketName(variables: home.map { ["WORKDECK_CLI_HOME": $0] } ?? [:], bundle: bundle.map { URL(filePath: $0) })
+        }
+        let one = name("/tmp/one/there")
+        #expect(one.wholeMatch(of: /workdeck-test-[0-9a-f]{12}/) != nil)
+        // The app and the command each work it out.
+        #expect(one == name("/tmp/one/there") && one == name("/tmp/one/there/", nil))
+        #expect(one != name("/tmp/two/there"))
+        #expect(name("/tmp/one/there", "/Applications/Workdeck.app") == "workdeck")
+        #expect(name("relative") == "workdeck" && name("") == "workdeck" && name(nil) == "workdeck")
+        #expect(WorkdeckTmux.socketName == "workdeck")
+    }
+
     /// Only `sshd` runs it.
     @Test func theHelpDoesNotNameIt() {
         #expect(!CLIHelp.text.contains("remote"))
