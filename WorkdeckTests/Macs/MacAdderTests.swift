@@ -579,6 +579,17 @@ final class MacAdderTests {
         }
     }
 
+    @Test func aRevokedKeyIsNotTheMacs() async throws {
+        let known = home.appending(path: ".ssh/known_hosts"), old = SSHKeyPair().publicKey
+        try FileManager.default.createDirectory(at: known.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "mac-mini.local \(old.line)\nmac-mini.local \(key.line)\n@revoked  mac-mini.local\t\(old.line) old\n"
+            .write(to: known, atomically: true, encoding: .utf8)
+        ssh.doors = ["mac-mini.local": .mac(.made())]
+        let login = try await adder().look(mini).get()
+        #expect(login.mac.hostKeys == [key])
+        login.close()
+    }
+
     /// Without one the link would be refused each time, as if the Mac there took no keys.
     @Test func aMacThatNamesNoKeyIsKnownByTheOneSeen() async throws {
         ssh.answers = ["mac-mini.local": .mac(.made())]

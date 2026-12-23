@@ -1,7 +1,8 @@
 import Foundation
 
 /// Where a Mac may answer: `host`, `host:port` or `[v6]:port`, port 22 without one. Typed by the user or told by another Mac,
-/// so nothing gets through that `ssh`, its configuration or a shell could read as more than a name.
+/// so nothing gets through that `ssh`, its configuration or a shell could read as more than a name. Capitals stay, as a `Host` of
+/// the user's configuration is found only with them, but they make no other address.
 nonisolated struct SSHAddress: RawRepresentable, Hashable, Codable, Sendable {
     let host: String
     let port: Int
@@ -19,6 +20,13 @@ nonisolated struct SSHAddress: RawRepresentable, Hashable, Codable, Sendable {
               port.allSatisfy({ ("0"..."9").contains($0) }), let number = UInt16(port), number > 0 else { return nil }
         self.host = String(host)
         self.port = Int(number)
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.port == b.port && a.host.lowercased() == b.host.lowercased() }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(host.lowercased())
+        hasher.combine(port)
     }
 
     /// `host` alone with port 22, else the form that `init` reads.

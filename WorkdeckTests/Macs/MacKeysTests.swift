@@ -69,6 +69,11 @@ struct MacKeysTests {
             #expect(SSHAddress(text) == nil, "\(text)")
         }
 
+        // A name is the same in capitals, but `ssh` finds a host of the user's configuration only as it was typed.
+        #expect(SSHAddress("Mac.local") == SSHAddress("mac.local") && SSHAddress("Mac.local:23") != SSHAddress("mac.local"))
+        #expect(Set(["Mac.local", "mac.local"].map { SSHAddress($0) }).count == 1)
+        #expect(parts("Mac.local:23") == ["Mac.local", "23", "Mac.local:23"])
+
         let login = try #require(SSHAddress.login("sam@mac.local"))
         #expect(login.user == "sam")
         #expect(login.address == SSHAddress("mac.local"))

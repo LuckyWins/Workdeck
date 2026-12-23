@@ -398,7 +398,8 @@ final class MacAdder: MacAdding {
             let keygen = SystemSSH(program: URL(filePath: "/usr/bin/ssh-keygen"))
             found += await keygen.run(["-F", name, "-f", file], limit: .seconds(2))?.output ?? ""
         }
-        return Self.keys(in: found)
+        let revoked = Self.keys(in: found, marked: "@revoked")
+        return Self.keys(in: found).filter { !revoked.contains($0) }
     }
 
     /// Those that `ssh` noted there: one that the user's files have is not among them.
@@ -406,10 +407,13 @@ final class MacAdder: MacAdding {
         keys(in: (try? String(contentsOf: folder.appending(path: "known_hosts"), encoding: .utf8)) ?? "")
     }
 
-    /// Of lines as in `known_hosts`. A comment, or a marker before the name, makes a line none.
-    private static func keys(in lines: String) -> [SSHPublicKey] {
+    /// Of lines as in `known_hosts`, with this marker before the name, or with none.
+    private static func keys(in lines: String, marked marker: String? = nil) -> [SSHPublicKey] {
         lines.split(separator: "\n").compactMap { line in
-            line.firstIndex(of: " ").flatMap { SSHPublicKey(line: String(line[$0...])) }
+            var fields = line.split { $0 == " " || $0 == "\t" }
+            if let marker, fields.first.map(String.init) != marker { return nil }
+            fields = Array(fields.dropFirst(marker == nil ? 1 : 2))
+            return SSHPublicKey(line: fields.joined(separator: " "))
         }
     }
 
