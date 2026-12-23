@@ -2424,6 +2424,11 @@ struct ControlRoomGridViewsTests {
         String(data: terminal.getBufferAsData(), encoding: .utf8) ?? ""
     }
 
+    /// The color a terminal draws its plain text in, for pictures.
+    static func textColor(of terminal: ControlRoomTerminal) -> NSColor {
+        terminal.nativeForegroundColor
+    }
+
     /// The fixture's controller and a grid over test defaults, wired as the app wires them. `chats`: sessions of those
     /// names and statuses in tmux under the same names, replacing the fixture's lists; `nil` keeps the fixture's.
     /// `grid`: a setup grid, stored first (the store keeps its pinned panes only); the opening fills the others.
