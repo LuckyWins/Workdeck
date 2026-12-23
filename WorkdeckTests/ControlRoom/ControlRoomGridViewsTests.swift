@@ -294,6 +294,43 @@ struct ControlRoomGridViewsTests {
         #expect(rail.fit.project == rail.project)
     }
 
+    /// In a pane a small window squeezes nothing is drawn over anything: with no room left for the project the account goes,
+    /// then the project, and only then is the state cut.
+    @Test func aSqueezedHeaderDrawsNothingOverTheState() throws {
+        func pixels(_ project: String, account: String = "work", state: String = "needs you", isPinned: Bool = false, width: CGFloat) throws -> ControlRoomPixels {
+            let look = ControlRoomPaneLook(
+                slot: 0, project: project, title: "Checkout copy", account: account, state: state, stateTint: .orange, border: .plain, isEnded: false
+            )
+            let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: isPinned, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
+            return try #require(ControlRoomPixels(header, width: width, dark: true))
+        }
+        func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels, before end: CGFloat = .infinity) -> Bool {
+            stride(from: CGFloat(0), to: min(end, a.size.width), by: 0.5).contains { x in
+                stride(from: CGFloat(2), to: a.size.height - 2, by: 0.5).contains { y in
+                    abs(a.color(at: CGPoint(x: x, y: y)).red - b.color(at: CGPoint(x: x, y: y)).red) > 0.02
+                }
+            }
+        }
+        // Another name on the same color of square.
+        let project = "website"
+        let other = try #require((1...50).map { "mobile\($0)" }.first { RepositoryColor.color(for: $0) == RepositoryColor.color(for: project) })
+        #expect(try differ(pixels(project, width: 300), pixels(other, width: 300)))
+        #expect(try differ(pixels(project, width: 220), pixels(project, account: "home", width: 220)))
+        for width in stride(from: CGFloat(170), through: 146, by: -4) {
+            #expect(try !differ(pixels(project, width: width), pixels(project, account: "home", width: width)), "the account at \(width)")
+        }
+        for width in stride(from: CGFloat(154), through: 146, by: -4) {
+            #expect(try !differ(pixels(project, width: width), pixels(other, width: width)), "the project at \(width)")
+        }
+        // Four columns in a small window: the number stays clear.
+        for isPinned in [false, true] {
+            for width in stride(from: CGFloat(170), through: 102, by: -4) {
+                let (with, without) = try (pixels(project, isPinned: isPinned, width: width), pixels(project, account: "", state: "", isPinned: isPinned, width: width))
+                #expect(!differ(with, without, before: 26), "the state over the number at \(width)")
+            }
+        }
+    }
+
     @Test func emptyPanesPointAtTheSettingOnlyWhenNoChatRunsInTmux() {
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 0) == .startInTmux)
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 2) == .empty)
@@ -944,15 +981,15 @@ struct ControlRoomGridViewsTests {
                 title: chat.title, status: chat.status, since: chat.since, lastActivity: chat.lastActivity, isBlank: false
             )
         }
-        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid, tmuxChats: running) == 0)
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid.paneNumbers, tmuxChats: running) == 0)
         // In tmux but off screen, not in tmux, remembered in a slot the layout hides, ended.
-        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c2", tmux: "s2"), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c3", tmux: nil), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c4", tmux: "s4"), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c5", tmux: "s1", status: nil), in: grid.paneNumbers, tmuxChats: running) == nil)
         // Two chats in one session (Codex's app-server): only the one the session runs now carries the number.
-        #expect(ControlRoomSidebar.slot(of: chat("c9", tmux: "s1"), in: grid, tmuxChats: running) == nil)
-        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid, tmuxChats: [:]) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c9", tmux: "s1"), in: grid.paneNumbers, tmuxChats: running) == nil)
+        #expect(ControlRoomSidebar.slot(of: chat("c1", tmux: "s1"), in: grid.paneNumbers, tmuxChats: [:]) == nil)
 
         // Drawn: the number on the repository's color at the row's end; off screen the row keeps its colors.
         let width: CGFloat = 280
@@ -1115,6 +1152,205 @@ struct ControlRoomGridViewsTests {
             let end = inkEnd(width: width)
             #expect(end > 0 && end < width - 2, "ink runs to \(end) in \(width) pt")
         }
+    }
+
+    // MARK: The layout switch (pane sizes spec §5)
+
+    /// A button of the grid's header as VoiceOver finds it, with its frame in the window's content.
+    private struct HeaderButton {
+        let label: String
+        let help: String?
+        let frame: CGRect
+        let isSelected: Bool
+        let isEnabled: Bool
+
+        var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+    }
+
+    /// The layouts' drawings and the `+`, left to right.
+    private static func headerButtons(in window: NSWindow) throws -> [HeaderButton] {
+        let content = try #require(window.contentView)
+        let names = [ControlRoomText.newGrid] + ControlRoomGridLayout.fixed.map(\.label)
+        return ControlRoomMarkdownViewTests.elements(in: content) { element in
+            guard element.value(forKey: "accessibilityRole") as? String == NSAccessibility.Role.button.rawValue,
+                  let label = element.value(forKey: "accessibilityLabel") as? String,
+                  names.contains(label) || label.hasPrefix("Columns of") || label.hasPrefix("Rows of"),
+                  let frame = element.value(forKey: "accessibilityFrame") as? CGRect
+            else { return nil }
+            return HeaderButton(
+                label: label, help: element.value(forKey: "accessibilityHelp") as? String,
+                frame: content.convert(window.convertFromScreen(frame), from: nil),
+                isSelected: element.value(forKey: "accessibilitySelected") as? Bool ?? false,
+                isEnabled: element.value(forKey: "accessibilityEnabled") as? Bool ?? true
+            )
+        }.sorted { $0.frame.minX < $1.frame.minX }
+    }
+
+    /// The grid alone in a window `width` wide, over chats `a`…`c`, with own grids of these shapes, the last one shown.
+    private func showGrid(
+        width: CGFloat = 900, own: [ControlRoomGridShape?] = [], _ body: (NSWindow, ControlRoomGridController) async throws -> Void
+    ) async throws {
+        let (room, grid) = await make(ControlRoomFixture(), chats: ["a": .idle, "b": .working, "c": .waiting])
+        for shape in own { #expect(grid.saveOwnGrid(try #require(shape), replacing: nil)) }
+        try await Self.show(ControlRoomGridView(grid: grid, controlRoom: room), size: CGSize(width: width, height: 500)) { window in
+            await Self.expectSoon("the header has no buttons") { (try? Self.headerButtons(in: window).isEmpty) == false }
+            try await body(window, grid)
+        }
+        room.isOpen = false
+    }
+
+    private static let threeOwn: [ControlRoomGridShape?] = [.equal(.columns, [1, 2, 1]), .equal(.rows, [1, 3]), .equal(.columns, [1, 1, 1])]
+
+    /// What the content shows in `rect`, as a picture's bytes.
+    private static func picture(of rect: CGRect, in window: NSWindow) throws -> Data {
+        let content = try #require(window.contentView)
+        content.layoutSubtreeIfNeeded()
+        let rep = try #require(content.bitmapImageRepForCachingDisplay(in: rect))
+        content.cacheDisplay(in: rect, to: rep)
+        return try #require(rep.tiffRepresentation)
+    }
+
+    @Test func theDrawingsAreTheLayoutsPanes() {
+        func rects(_ layout: ControlRoomGridLayout) -> [CGRect] {
+            ControlRoomGridDrawing.rects(layout.shape, in: CGSize(width: 22, height: 14))
+        }
+        // 0V′'s numbers.
+        #expect(rects(.twoByOne) == [CGRect(x: 0, y: 0, width: 10.5, height: 14), CGRect(x: 11.5, y: 0, width: 10.5, height: 14)])
+        #expect(rects(.oneAndTwo) == [
+            CGRect(x: 0, y: 0, width: 10.5, height: 14), CGRect(x: 11.5, y: 0, width: 10.5, height: 6.5),
+            CGRect(x: 11.5, y: 7.5, width: 10.5, height: 6.5),
+        ])
+        #expect(rects(.threeByTwo).count == 6)
+        // A very small pane can still be seen.
+        let narrow = ControlRoomGridShape(axis: .columns, lines: [.init(share: 0.02, panes: [1]), .init(share: 0.98, panes: [1])])
+        #expect(narrow.map { ControlRoomGridDrawing.rects($0, in: CGSize(width: 22, height: 14))[0].width } == 3)
+    }
+
+    @Test func theSwitchHasDrawingsOnly() async throws {
+        try await showGrid { window, grid in
+            let buttons = try Self.headerButtons(in: window)
+            let names = ["2×1", "1 + 2", "2×2", "3×2"]
+            #expect(buttons.map(\.label) == names + ["New grid"] && buttons.map(\.help) == names + ["New grid"])
+            #expect(buttons.filter(\.isSelected).map(\.label) == ["2×2"])
+            // Each as large as a drawing with its room: a name would make its button as wide as itself.
+            #expect(buttons.prefix(4).allSatisfy { $0.frame.size == CGSize(width: 38, height: 22) })
+            Self.click(at: buttons[3].center, in: window)
+            await Self.expectSoon("a click picks no layout") { grid.grid.layout == .threeByTwo }
+            await Self.expectSoon { (try? Self.headerButtons(in: window).filter(\.isSelected).map(\.label)) == ["3×2"] }
+        }
+    }
+
+    @Test func ownGridsComeAfterALine() async throws {
+        try await showGrid(own: [.equal(.columns, [1, 2, 1]), .equal(.rows, [1, 3])]) { window, grid in
+            let buttons = try Self.headerButtons(in: window)
+            let own = ["Columns of 1, 2 and 1 panes", "Rows of 1 and 3 panes"]
+            #expect(buttons.map(\.label) == ["2×1", "1 + 2", "2×2", "3×2"] + own + ["New grid"])
+            #expect(buttons.filter(\.isSelected).map(\.label) == [own[1]])
+            // The line's 9 pt and a gap more than between two drawings.
+            #expect(buttons[3].frame.minX - buttons[2].frame.maxX == 2)
+            #expect(buttons[4].frame.minX - buttons[3].frame.maxX == 13)
+            #expect(buttons[5].frame.minX - buttons[4].frame.maxX == 2)
+            Self.click(at: buttons[4].center, in: window)
+            await Self.expectSoon("a click picks no own grid") { grid.grid.layout == grid.ownGrids[0] }
+        }
+    }
+
+    @Test func threeGridsDimThePlus() async throws {
+        for count in [2, 3] {
+            var opened = 0
+            let grids = try Self.threeOwn.prefix(count).map { ControlRoomGridLayout.own(try #require($0)) }
+            let view = ControlRoomLayoutSwitch(
+                shown: "2x2", ownGrids: grids, onPick: { _ in }, onNew: { opened += 1 }, onEdit: { _ in }, onDelete: { _ in }
+            )
+            try await Self.show(view, size: CGSize(width: 480, height: 60)) { window in
+                await Self.expectSoon { (try? Self.headerButtons(in: window).count) == count + 5 }
+                let plus = try #require(try Self.headerButtons(in: window).last)
+                #expect(plus.label == "New grid" && plus.help == (count == 3 ? "Delete a grid first" : "New grid"))
+                #expect(plus.isEnabled == (count < 3))
+                Self.click(at: plus.center, in: window)
+                try await Task.sleep(for: .milliseconds(100))
+                #expect(opened == (count == 3 ? 0 : 1))
+            }
+        }
+    }
+
+    @Test func theMenuOfAnOwnGrid() async throws {
+        var edited: [String] = [], deleted: [String] = []
+        let own = ControlRoomGridLayout.own(try #require(.equal(.rows, [1, 3])))
+        let view = ControlRoomLayoutSwitch(
+            shown: "2x2", ownGrids: [own], onPick: { _ in }, onNew: {}, onEdit: { edited.append($0) }, onDelete: { deleted.append($0) }
+        )
+        try await Self.show(view, size: CGSize(width: 480, height: 60)) { window in
+            await Self.expectSoon { (try? Self.headerButtons(in: window).count) == 6 }
+            let content = try #require(window.contentView)
+            @MainActor func menu(at point: CGPoint) throws -> NSMenu? {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: .rightMouseDown, location: content.convert(point, to: nil), modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0,
+                    clickCount: 1, pressure: 1
+                ))
+                return content.menu(for: event)
+            }
+            let buttons = try Self.headerButtons(in: window)
+            guard let shown = try menu(at: buttons[4].center) else {
+                Issue.record("no menu")
+                return
+            }
+            shown.update()
+            #expect(shown.items.map(\.title) == ["Edit…", "Delete"])
+            shown.performActionForItem(at: 0)
+            shown.performActionForItem(at: 1)
+            await Self.expectSoon("the menu does nothing") { edited == [own.id] && deleted == [own.id] }
+            for fixed in buttons.prefix(4) {
+                let items = try menu(at: fixed.center)?.items.map(\.title) ?? []
+                #expect(items.isEmpty, "\(fixed.label) has a menu")
+            }
+        }
+    }
+
+    /// A drag moves the panes, not the picture it was saved with.
+    @Test func aDragLeavesTheDrawing() async throws {
+        try await showGrid(own: [.equal(.columns, [1, 1])]) { window, grid in
+            let button = try #require(try Self.headerButtons(in: window).first(where: \.isSelected))
+            let before = try Self.picture(of: button.frame, in: window)
+            let dragged = try #require(ControlRoomGridShape(axis: .columns, lines: [.init(share: 0.8, panes: [1]), .init(share: 0.2, panes: [1])]))
+            grid.resize(to: dragged, of: grid.grid.layout.id)
+            grid.resizeEnded()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(try Self.picture(of: button.frame, in: window) == before)
+            // Saved with those sizes, it is drawn anew.
+            #expect(grid.saveOwnGrid(dragged, replacing: grid.grid.layout.id))
+            await Self.expectSoon("the drawing stays old") { (try? Self.picture(of: button.frame, in: window)) != before }
+        }
+    }
+
+    @Test func theCountsAreCutFirst() async throws {
+        try await showGrid(width: 480, own: Self.threeOwn) { window, _ in
+            let buttons = try Self.headerButtons(in: window)
+            #expect(buttons.count == 8)
+            #expect(buttons.prefix(7).allSatisfy { $0.frame.size == CGSize(width: 38, height: 22) })
+            let plus = try #require(buttons.last)
+            #expect(plus.frame.size == CGSize(width: 26, height: 26) && plus.frame.maxX <= 480 - 8)
+            // "Terminals" is whole before them.
+            #expect(buttons[0].frame.minX >= 8 + 70)
+        }
+    }
+
+    /// The header in both looks, for a person to look at (`ControlRoomHosting.renderFolder`).
+    @Test(.enabled(if: ControlRoomHosting.renderFolder != nil)) func renderTheLayoutSwitchForALook() async throws {
+        let folder = try #require(ControlRoomHosting.renderFolder)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let (room, grid) = await make(ControlRoomFixture(), chats: ["a": .idle, "b": .working, "c": .waiting])
+        for count in 0...3 {
+            if count > 0 { grid.saveOwnGrid(try #require(Self.threeOwn[count - 1]), replacing: nil) }
+            for dark in [false, true] {
+                try await ControlRoomHosting.render(
+                    ControlRoomGridView(grid: grid, controlRoom: room), size: CGSize(width: count == 3 ? 480 : 640, height: 260), dark: dark,
+                    to: folder.appending(path: "switch-\(count)-\(dark ? "dark" : "light").png")
+                )
+            }
+        }
+        room.isOpen = false
     }
 
     @Test func theShortcutsLineNamesTheChatPanel() {

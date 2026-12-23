@@ -1,14 +1,17 @@
 import Foundation
 
 /// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text), the
-/// pinned slots, and among them the ones the user left empty; the chat panel's state and width; and whether first run's
-/// card has been seen.
+/// pinned slots, and among them the ones the user left empty; each layout's sizes and the user's own grids, in numbers;
+/// the chat panel's state and width; and whether first run's card has been seen.
 @MainActor final class ControlRoomGridStore {
     private enum Keys {
         static let layout = "controlRoom.grid.layout"
         static let slots = "controlRoom.grid.slots"
         static let pinned = "controlRoom.grid.pinned"
         static let keptEmpty = "controlRoom.grid.keptEmpty"
+        static let sizes = "controlRoom.grid.sizes"
+        static let own = "controlRoom.grid.own"
+        static let ownID = "id"
         static let chatPanelHidden = "controlRoom.chatPanelHidden"
         static let chatPanelWidth = "controlRoom.chatPanelWidth"
         static let welcomeShown = "controlRoom.welcomeShown"
@@ -20,14 +23,13 @@ import Foundation
         self.defaults = defaults
     }
 
-    /// A missing or unreadable value (unknown layout, a slots array of the wrong length) gives the default grid.
+    /// Each missing or unreadable value costs only itself: a layout that is not there (any more) loads as 2×2 with the
+    /// chats in their slots, slots that cannot be read (or are not six) as empty ones.
     func load() -> ControlRoomGrid {
-        guard let raw = defaults.string(forKey: Keys.layout),
-              let layout = ControlRoomGridLayout(rawValue: raw),
-              let stored = defaults.stringArray(forKey: Keys.slots),
-              stored.count == ControlRoomGrid.slotLimit
-        else { return ControlRoomGrid() }
-        let slots = stored.map { $0.isEmpty ? nil : $0 }
+        let id = defaults.string(forKey: Keys.layout)
+        let layout = sized((ControlRoomGridLayout.fixed + loadOwnGrids()).first { $0.id == id } ?? .twoByTwo)
+        let stored = defaults.stringArray(forKey: Keys.slots).flatMap { $0.count == ControlRoomGrid.slotLimit ? $0 : nil }
+        let slots = (stored ?? Array(repeating: "", count: ControlRoomGrid.slotLimit)).map { $0.isEmpty ? nil : $0 }
         // A grid saved before pins existed has every stored chat pinned (after the grid dropped repeated names).
         guard defaults.object(forKey: Keys.pinned) != nil else {
             let grid = ControlRoomGrid(layout: layout, slots: slots)
@@ -41,6 +43,53 @@ import Foundation
             slots.indices.contains(slot) && (slots[slot] != nil || keptEmpty.contains(slot))
         }
         return ControlRoomGrid(layout: layout, slots: slots, pinned: pinned)
+    }
+
+    /// `layout` with the sizes kept for it; those of another form (its axis or its counts), or damaged, are none.
+    func sized(_ layout: ControlRoomGridLayout) -> ControlRoomGridLayout {
+        guard let shape = ControlRoomGridShape(stored: defaults.dictionary(forKey: Keys.sizes)?[layout.id]),
+              shape.hasForm(of: layout.shape)
+        else { return layout }
+        var sized = layout
+        sized.shape = shape
+        return sized
+    }
+
+    func saveSizes(of layout: ControlRoomGridLayout) {
+        setSizes(layout.shape.stored, of: layout.id)
+    }
+
+    func forgetSizes(of id: String) {
+        setSizes(nil, of: id)
+    }
+
+    /// The other layouts' entries stay as they are stored.
+    private func setSizes(_ sizes: [String: Any]?, of id: String) {
+        var all = defaults.dictionary(forKey: Keys.sizes) ?? [:]
+        all[id] = sizes
+        defaults.set(all, forKey: Keys.sizes)
+    }
+
+    /// The user's own grids as they were saved, in the order they were made; a damaged one, one without an identifier of
+    /// its own and those past the limit are left out.
+    func loadOwnGrids() -> [ControlRoomGridLayout] {
+        var grids: [ControlRoomGridLayout] = []
+        for case let entry as [String: Any] in defaults.array(forKey: Keys.own) ?? [] {
+            guard grids.count < ControlRoomGridController.ownGridLimit, let id = entry[Keys.ownID] as? String,
+                  let shape = ControlRoomGridShape(stored: entry)
+            else { continue }
+            let grid = ControlRoomGridLayout(id: id, shape: shape)
+            if grid.isOwn, !grids.contains(where: { $0.id == id }) { grids.append(grid) }
+        }
+        return grids
+    }
+
+    func saveOwnGrids(_ grids: [ControlRoomGridLayout]) {
+        defaults.set(grids.map { grid in
+            var entry = grid.shape.stored
+            entry[Keys.ownID] = grid.id
+            return entry
+        }, forKey: Keys.own)
     }
 
     func loadChatPanelHidden() -> Bool {
@@ -72,8 +121,9 @@ import Foundation
         defaults.set(true, forKey: Keys.welcomeShown)
     }
 
+    /// The layout's identifier, not its sizes: a drag under way is not over yet (`saveSizes`).
     func save(_ grid: ControlRoomGrid) {
-        defaults.set(grid.layout.rawValue, forKey: Keys.layout)
+        defaults.set(grid.layout.id, forKey: Keys.layout)
         // Automatic panes too: a chat that still runs is back in its place, under the number it had.
         defaults.set(grid.slots.map { $0 ?? "" }, forKey: Keys.slots)
         defaults.set(grid.pinned.sorted(), forKey: Keys.pinned)

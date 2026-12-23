@@ -12,6 +12,7 @@ final class ControlRoomDialogs {
         case limit(LimitSwitchModel)
         case addMac(AddMacModel)
         case removeMac(RemoveMacModel)
+        case ownGrid(OwnGridModel)
     }
 
     private(set) var open: Kind?

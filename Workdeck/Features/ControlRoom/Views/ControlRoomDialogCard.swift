@@ -210,6 +210,8 @@ struct ControlRoomCardButton: View {
     /// Its key after the title, for the eye only: "⌘↩".
     var key = ""
     var kind = Kind.plain
+    /// The title's color on a plain one, when not the card's text's.
+    var textColor: NSColor?
     /// In one of the card's rows.
     var isSmall = false
     /// Off, it is dimmed and takes no click.
@@ -225,7 +227,7 @@ struct ControlRoomCardButton: View {
         Button(action: action) {
             Text(verbatim: key.isEmpty ? title : "\(title) \(key)")
                 .font(.system(size: isSmall ? 12 : 13))
-                .foregroundStyle(Color(nsColor: kind == .plain ? Metrics.text : Metrics.filledText))
+                .foregroundStyle(Color(nsColor: kind == .plain ? textColor ?? Metrics.text : Metrics.filledText))
                 .lineLimit(1)
                 .fixedSize()
                 // The title keeps its room, so the button keeps its width.

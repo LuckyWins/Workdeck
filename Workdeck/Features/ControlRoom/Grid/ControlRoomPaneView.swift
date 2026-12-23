@@ -133,6 +133,25 @@ nonisolated enum ControlRoomPaneMetrics {
         headerContent + 2 * headerVertical
     }
 
+    /// The least text a pane shows: Claude Code's question with four answers can still be read and answered at this size
+    /// (tried on 2.1.357; pane sizes spec §4).
+    static let smallestColumns = 40
+    static let smallestRows = 8
+    /// The smallest pane a border can be dragged to: that text, the space around it and the header. The panes' layout
+    /// asks for it off the main actor, where `ControlRoomTerminal`'s font cannot be read, so its size is here again; a
+    /// test holds the two together.
+    static let smallestPane: CGSize = {
+        let fontSize: CGFloat = 11.5
+        let font = NSFont.monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        let advance = ("W" as NSString).size(withAttributes: [.font: font]).width
+        // SwiftTerm's cell: a letter's advance to the nearest pixel, the line (1.5 times the font) up to a whole point.
+        let cell = CGSize(width: (advance * 2).rounded() / 2, height: (fontSize * 1.5).rounded(.up))
+        return CGSize(
+            width: CGFloat(smallestColumns) * cell.width + 2 * terminalHorizontal,
+            height: CGFloat(smallestRows) * cell.height + 2 * terminalVertical + headerHeight
+        )
+    }()
+
     /// The pane's body: the terminal's own background, so the space around it is part of the screen.
     static let body = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x12, 0x12, 0x14) : .white
@@ -413,7 +432,8 @@ struct ControlRoomLimitMark {
 /// the account, then on the trailing side the state in its color, "limit" while the chat is at its plan limit, ⤢, ×, and
 /// 0G's ⌄, which opens the picker as the names do. The space between yields first, then the title, which hides with its
 /// "›" below its least width, then "limit", unless it stands for the state; the account and the state stay whole, and the
-/// project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`).
+/// project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`). Only where a small window leaves the
+/// project no room at all does the account go, and then is the state cut.
 struct ControlRoomPaneHeader: View {
     let look: ControlRoomPaneLook
     let isZoomed: Bool
@@ -462,14 +482,20 @@ struct ControlRoomPaneHeader: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
+                // Offered no room, it draws nothing.
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .clipped()
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .account)
             // The mark says it, and once: it is the state of a chat that stopped at its limit, and stays as that does.
             let isState = look.isAtLimit && limit != nil
             Text(verbatim: isState ? "" : look.state)
                 .font(.system(size: 10.5))
                 .foregroundStyle(look.stateTint.textStyle)
                 .lineLimit(1)
-                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
+                // Offered no room, it draws nothing.
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .clipped()
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .state)
             if let limit {
                 limitMark(limit)
                     // Offered no room, it draws nothing and takes no click.
@@ -617,12 +643,16 @@ private struct ControlRoomPinAction: ViewModifier {
 nonisolated enum ControlRoomHeaderPart: Sendable {
     /// From the leading edge, never cut.
     case leading
+    /// After them: whole, or gone once there is no room left for the project.
+    case account
     /// The repository: cut last.
     case project
     /// "› title": cut first, hidden below `ControlRoomPaneHeaderLayout.minimumTitle`.
     case title
     /// On the trailing edge, never cut.
     case trailing
+    /// The same, but cut where the other parts alone leave it too little room.
+    case state
     /// The same, with room for the pin that comes (`ControlRoomPaneHeaderLayout.hiddenPin`).
     case mark
     /// A mark hidden once the project would get less than a title may
@@ -649,6 +679,8 @@ struct ControlRoomPaneHeaderLayout: Layout {
     var hiddenPin: CGFloat = 0
     /// A title narrower than this is not shown: "› W…" says nothing.
     static let minimumTitle: CGFloat = 40
+    /// A state cut to less than this is not shown.
+    static let minimumState: CGFloat = 24
 
     /// `fixed`: every part but the project and the title, with the spacing between them and the project. The space
     /// between the sides goes first, then the title, then, only when it alone does not fit, the project.
@@ -679,7 +711,7 @@ struct ControlRoomPaneHeaderLayout: Layout {
         func ideal(_ part: ControlRoomHeaderPart) -> CGFloat {
             parts.firstIndex(of: part).map { sizes[$0].width } ?? 0
         }
-        let others = subviews.indices.filter { [.leading, .trailing].contains(parts[$0]) && sizes[$0].width > 0.5 }
+        let others = subviews.indices.filter { [.leading, .account, .trailing, .state].contains(parts[$0]) && sizes[$0].width > 0.5 }
         let count = others.count + (ideal(.project) > 0.5 ? 1 : 0)
         var fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
         let marks: Set<ControlRoomHeaderPart> = [.mark, .yielding]
@@ -694,18 +726,29 @@ struct ControlRoomPaneHeaderLayout: Layout {
                 mark = 0
             }
         }
+        var account = ideal(.account)
+        if account > 0.5, fixed >= bounds.width {
+            fixed -= account + spacing
+            account = 0
+        }
+        // Without the project, which has gone by then, there is one gap less.
+        let state = ideal(.state)
+        let stateRoom = state - max(0, fixed - spacing - bounds.width)
         let fit = Self.widths(available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
         var widths = sizes.map(\.width)
         for index in subviews.indices {
             switch parts[index] {
             case .project: widths[index] = fit.project
             case .title: widths[index] = fit.title
+            case .account: widths[index] = account
+            case .state: widths[index] = stateRoom < min(state, Self.minimumState) ? 0 : stateRoom
             case .mark, .yielding: widths[index] = mark
             case .leading, .trailing: break
             }
         }
         var leading = bounds.minX
-        for index in subviews.indices where parts[index] != .trailing && !marks.contains(parts[index]) {
+        let trailingParts = marks.union([.trailing, .state])
+        for index in subviews.indices where !trailingParts.contains(parts[index]) {
             guard widths[index] > 0.5 else {
                 subviews[index].place(at: CGPoint(x: bounds.minX, y: bounds.midY), anchor: .leading, proposal: .zero)
                 continue
@@ -715,11 +758,9 @@ struct ControlRoomPaneHeaderLayout: Layout {
             leading += widths[index] + spacing
         }
         var trailing = bounds.maxX
-        for index in subviews.indices.reversed() where parts[index] == .trailing || marks.contains(parts[index]) {
+        for index in subviews.indices.reversed() where trailingParts.contains(parts[index]) {
             guard widths[index] > 0.5 else {
-                if marks.contains(parts[index]) {
-                    subviews[index].place(at: CGPoint(x: trailing, y: bounds.midY), anchor: .trailing, proposal: .zero)
-                }
+                subviews[index].place(at: CGPoint(x: trailing, y: bounds.midY), anchor: .trailing, proposal: .zero)
                 continue
             }
             if marks.contains(parts[index]) { trailing -= pinRoom }

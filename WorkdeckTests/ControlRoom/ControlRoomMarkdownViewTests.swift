@@ -136,6 +136,17 @@ import Testing
         return true
     }
 
+    /// What `read` makes of each element VoiceOver would get in a view a window shows.
+    static func elements<T>(in host: NSView, _ read: (NSObject) -> T?) -> [T] {
+        func walk(_ element: NSObject) -> [T] {
+            let children = (value("accessibilityChildren", of: element) as? [NSObject]) ?? []
+            return (read(element).map { [$0] } ?? []) + children.flatMap(walk)
+        }
+        tellApp(true)
+        defer { tellApp(false) }
+        return ((value("accessibilityChildren", of: host) as? [NSObject]) ?? []).flatMap(walk)
+    }
+
     private static func tellApp(_ isAssisted: Bool) {
         NSApp.perform(NSSelectorFromString("accessibilitySetValue:forAttribute:"), with: NSNumber(value: isAssisted), with: "AXEnhancedUserInterface")
     }

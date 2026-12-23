@@ -62,6 +62,32 @@ nonisolated enum ControlRoomText {
     static let paste = "Paste"
     /// The terminal grid (part 2 spec §4, §5, §11).
     static let terminals = "Terminals"
+    /// The layout switch (pane sizes spec §5): what VoiceOver calls it, its `+`, also when there are three own grids, and
+    /// the menu of an own grid.
+    static let layout = "Layout"
+    static let newGrid = "New grid"
+    static let newGridLimit = "Delete a grid first"
+    static let editGrid = "Edit…"
+    static let deleteGrid = "Delete"
+    /// The card that builds a grid (pane sizes spec §6), and what VoiceOver calls its buttons.
+    static let editGridTitle = "Edit grid"
+    static let ownGridMadeOf = "Made of"
+    static let ownGridColumns = "Columns"
+    static let ownGridRows = "Rows"
+    static let ownGridSave = "Save"
+    static let ownGridAddRow = "+ Row"
+    static func ownGridPane(_ number: Int) -> String { "Pane \(number)" }
+    static func ownGridLine(_ axis: ControlRoomGridShape.Axis, _ number: Int) -> String { axis == .columns ? "Column \(number)" : "Row \(number)" }
+    static func ownGridStep(_ axis: ControlRoomGridShape.Axis, line: Int, adds: Bool) -> String {
+        "\(ownGridLine(axis, line)), one pane \(adds ? "more" : "less")"
+    }
+    static func ownGridAddLine(_ axis: ControlRoomGridShape.Axis) -> String { axis == .columns ? "One column more" : "One row more" }
+    /// Under the grid being built: "3 of 6 panes · 1 chat leaves the screen and keeps running".
+    static func ownGridNote(panes: Int, leaving: Int) -> String {
+        let count = "\(panes) of \(ControlRoomGridShape.paneLimits.upperBound) panes"
+        guard leaving > 0 else { return count }
+        return count + (leaving == 1 ? " · 1 chat leaves the screen and keeps running" : " · \(leaving) chats leave the screen and keep running")
+    }
     static let paneEmpty = "Empty"
     static let paneKeptEmpty = "Kept empty"
     /// An empty pane kept for a chat that is being continued.
