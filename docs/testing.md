@@ -384,6 +384,28 @@ It starts one real chat, `claude --model haiku` in a new temporary folder on a t
 
 It is the one test that runs a real `claude`, and only with `make verify-screens` (`TEST_RUNNER_WORKDECK_VERIFY_SCREENS=1`; `make test` skips it). It uses the account a login shell's `claude` uses, about fifteen short haiku turns and two background agents, and takes about five minutes; while it runs the chat shows in Workdeck's notch and Control Room like any other. The full log is in `build/verify-screens.log`.
 
+### The link to another Mac
+
+The tests of other Macs run on fakes. After a change to the link, the pairing, the lines in `authorized_keys` or `workdeck remote`, and after a macOS update (it brings its own `ssh`), run:
+
+```bash
+make verify-macs
+```
+
+It needs no second Mac and leaves this one alone: the test app plays both, each in a folder of its own under `/tmp/workdeck-macs-<random>`, and between them run the system's `ssh`, the built `workdeck` and a private `/usr/sbin/sshd` as your user on 127.0.0.1 and a free high port, with a host key and an `authorized_keys` of its own. Remote Login, port 22, `~/.ssh`, the support folder and the running Workdeck are not touched. The checks take a few seconds after the build, with a line `LiveMacs: … ran` for each:
+
+- adding with the user's own key, and by an invitation: the link comes up over the line that Workdeck wrote, whose command has a path with quotes, spaces, `\`, `$` and `%` in it; removing the Mac takes the line out there;
+- an invitation used twice, and one past its time, which `sshd` itself refuses;
+- a host key that is not the expected one: nothing is sent, not even the user's name;
+- a host of the SSH configuration with a key of its own: without Workdeck's line it is "removed there", though that key opens a shell;
+- a connection that is cut comes back; a Mac removed there is out within a second;
+- with Workdeck's key or an invitation's, no shell, no other command and no forwarding; the same words work with an unrestricted key;
+- a login shell that prints before the link.
+
+At the end of each check its `ssh` and `sshd` are ended and the folder is removed, also when it fails; then `sshd`'s log is printed. Only a run that is killed can leave them: `pgrep -fl workdeck-macs-` finds the `sshd`. `make test` skips the suite. The full log is in `build/verify-macs.log`.
+
+What it cannot show, and is checked with a real second Mac: a password that is accepted (an `sshd` without PAM and root cannot check one), the command that a login runs to find Workdeck there (it would find the installed one, so the user's key has a line that runs the built one), jump hosts, the local network's permission, sleep, and a Mac whose disk is still locked.
+
 ## Results
 
 Mark each run with the date, build commit, and macOS version. Record only scenarios that were actually executed.
