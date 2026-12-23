@@ -148,8 +148,12 @@ struct LineChannelTests {
         var byte = UInt8(ascii: "\n"), said = ""
         // What was sent before the end still arrives.
         #expect(await waitFor {
-            while read(going.read, &byte, 1) == 1 { said.unicodeScalars.append(Unicode.Scalar(byte)) }
-            return read(going.read, &byte, 1) == 0
+            var count = read(going.read, &byte, 1)
+            while count == 1 {
+                said.unicodeScalars.append(Unicode.Scalar(byte))
+                count = read(going.read, &byte, 1)
+            }
+            return count == 0
         })
         #expect(said == "bye\n")
         #expect(await waitFor { write(coming.write, &byte, 1) == -1 && errno == EPIPE })
