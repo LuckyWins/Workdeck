@@ -113,7 +113,7 @@ struct HookEventFileTests {
         #expect(try HookEventFile.read(from: fileURL, offset: 0).events.map(\.name) == [.sessionStart, .stop])
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func appendWaitsWhileTheFileIsLocked() async throws {
         try HookEventFile.append(event(.sessionStart), to: directory)
         let descriptor = open(fileURL.path, O_RDONLY)

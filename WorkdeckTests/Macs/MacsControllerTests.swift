@@ -4,7 +4,7 @@ import Testing
 
 /// The Macs seen from here: what is kept of them, their names, adding and removing (other Macs spec §4, §5).
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 final class MacsControllerTests {
     private struct Facts: MacFacts {
         var computerName = "MacBook Pro"

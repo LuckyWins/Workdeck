@@ -4,7 +4,7 @@ import Testing
 
 /// Other Macs as the command asks the app for them (other Macs spec §5). No network, no `ssh`, no `authorized_keys` of the user.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct AppMacsLinkTests {
     private struct Facts: MacFacts {
         var computerName = "MacBook Pro"

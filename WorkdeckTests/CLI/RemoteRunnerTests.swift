@@ -3,7 +3,7 @@ import Testing
 @testable import Workdeck
 
 /// `workdeck remote` on the Mac that is looked at: what `sshd` runs there, between its connection and the app's socket.
-@MainActor @Suite(.timeLimit(.minutes(1)))
+@MainActor @Suite(.hangGuard)
 struct RemoteRunnerTests {
     private static let id = MacID("5f0c2a9e-7b1d-4e36-8a4f-c1d2e3f40516")!
     private static let invitation = "0123456789abcdef"
@@ -91,22 +91,29 @@ struct RemoteRunnerTests {
 
         /// The next line; `nil` once the command is over.
         func line() async -> String? {
-            while true {
-                if let end = unread.firstIndex(of: UInt8(ascii: "\n")) {
-                    defer { unread = Data(unread[(end + 1)...]) }
-                    return String(decoding: unread[..<end], as: UTF8.self)
-                }
+            let newline = UInt8(ascii: "\n")
+            if !unread.contains(newline) {
+                // The rest of the line in one go: a long one comes in many pieces, and each wait is a turn of the main actor.
                 let descriptor = fromThere
-                let bytes = await withCheckedContinuation { came in
+                unread += await withCheckedContinuation { came in
                     Thread {
+                        var bytes = Data()
                         var chunk = [UInt8](repeating: 0, count: 4096)
-                        let count = read(descriptor, &chunk, chunk.count)
-                        came.resume(returning: Data(chunk[..<max(0, count)]))
+                        while !bytes.contains(newline) {
+                            let count = read(descriptor, &chunk, chunk.count)
+                            guard count > 0 else { break }
+                            bytes += chunk[..<count]
+                        }
+                        came.resume(returning: bytes)
                     }.start()
                 }
-                guard !bytes.isEmpty else { return unread.isEmpty ? nil : "cut off: " + String(decoding: unread, as: UTF8.self) }
-                unread += bytes
             }
+            guard let end = unread.firstIndex(of: newline) else {
+                defer { unread = Data() }
+                return unread.isEmpty ? nil : "cut off: " + String(decoding: unread, as: UTF8.self)
+            }
+            defer { unread = Data(unread[(end + 1)...]) }
+            return String(decoding: unread[..<end], as: UTF8.self)
         }
 
         func message() async -> LinkMessage? {

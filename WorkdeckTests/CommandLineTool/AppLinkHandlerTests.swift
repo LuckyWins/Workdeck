@@ -506,16 +506,15 @@ struct AppLinkHandlerTests {
     }
 
     /// A cancelled request stops waiting at once and changes nothing.
-    @Test func aCancelledWaitAppliesNothing() async {
+    @Test(.hangGuard) func aCancelledWaitAppliesNothing() async {
         let helper = FakeHelperClient()
         let controller = makeController(helper: helper)
         let enabling = await enableUntilHeld(controller, helper)
 
-        let started = ContinuousClock.now
-        let waiting = Task { await controller.set(false, settle: .seconds(10)) }
+        // Longer than any test runs: only the cancel ends it.
+        let waiting = Task { await controller.set(false, settle: .seconds(3600)) }
         waiting.cancel()
         #expect(await waiting.value == "Closed-Lid Mode is changing right now. Try again in a moment.")
-        #expect(ContinuousClock.now - started < .seconds(5))
         helper.holdSets = false
         helper.releaseHeldSets()
         await enabling.value

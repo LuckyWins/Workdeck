@@ -43,7 +43,7 @@ struct ClaudeUsageStoreTests {
         #expect(store.age == nil)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func picksUpAtomicallyReplacedFile() async throws {
         let store = ClaudeUsageStore(fileURL: fileURL) { fixedNow }
         store.startWatching()

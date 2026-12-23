@@ -1941,7 +1941,7 @@ struct ControlRoomControllerTests {
         #expect(controller.composerFeed == .chat("a"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aSentMessageShowsAtOnceAndFillsInAsEachChatIsDone() async {
+    @Test(.hangGuard) func aSentMessageShowsAtOnceAndFillsInAsEachChatIsDone() async {
         let held = HeldSleep()
         held.isHolding = false
         let terminal = FakeChatTerminal()
@@ -2191,7 +2191,7 @@ struct ControlRoomControllerTests {
         #expect(!controller.sentFold(in: controller.items).prompts.contains(promptKey("a", 3610)))
     }
 
-    @Test(.timeLimit(.minutes(1))) func closingTheWindowDropsSentMessages() async {
+    @Test(.hangGuard) func closingTheWindowDropsSentMessages() async {
         let held = HeldSleep()
         held.isHolding = false
         let terminal = FakeChatTerminal()
@@ -2319,7 +2319,7 @@ struct ControlRoomControllerTests {
         terminal.calls.count { if case .capture = $0 { true } else { false } }
     }
 
-    @Test(.timeLimit(.minutes(1))) func aClickMarksAndSubmitSends() async throws {
+    @Test(.hangGuard) func aClickMarksAndSubmitSends() async throws {
         let terminal = FakeChatTerminal()
         let wait = HeldSleep()
         let (controller, item) = try await waiting(
@@ -2565,7 +2565,7 @@ struct ControlRoomControllerTests {
         #expect(!left.quickAnswer(for: key("l", 5)).failed)
     }
 
-    @Test(.timeLimit(.minutes(1))) func afterNoTheFieldTakesTheWordsOnlyInTheFeedItWasAnsweredFrom() async throws {
+    @Test(.hangGuard) func afterNoTheFieldTakesTheWordsOnlyInTheFeedItWasAnsweredFrom() async throws {
         // Answered from Everyone, then another chat's feed is shown before the answer is done: the field stays as it is.
         let held = HeldSleep()
         held.isHolding = false
@@ -2696,7 +2696,7 @@ struct ControlRoomControllerTests {
         #expect(permission.composer.insteadChat == nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func answeredInTheTerminalDropsTheMarks() async throws {
+    @Test(.hangGuard) func answeredInTheTerminalDropsTheMarks() async throws {
         let terminal = FakeChatTerminal()
         let (controller, item) = try await waiting(
             on: "Bash", call: .command("npm run build"), screens: [Screens.bash], terminal: terminal
@@ -3158,7 +3158,7 @@ struct ControlRoomControllerTests {
         #expect(controller.limit(of: "failed") != nil)
     }
 
-    @Test(.timeLimit(.minutes(1))) func limitsAreLookedAtAfterEachPauseWhileOpen() async {
+    @Test(.hangGuard) func limitsAreLookedAtAfterEachPauseWhileOpen() async {
         let terminal = FakeChatTerminal()
         let liveness = FakeLiveness()
         lists.claude = showingTheLimit([session("a", status: .working), session("b", status: .working)], terminal: terminal, liveness: liveness)
@@ -3192,7 +3192,7 @@ struct ControlRoomControllerTests {
         third?.resume()
     }
 
-    @Test(.timeLimit(.minutes(1))) func closingDropsAScreenBeingRead() async {
+    @Test(.hangGuard) func closingDropsAScreenBeingRead() async {
         let terminal = FakeChatTerminal()
         let liveness = FakeLiveness()
         lists.claude = showingTheLimit([session("a", status: .working), session("b", status: .working)], terminal: terminal, liveness: liveness)

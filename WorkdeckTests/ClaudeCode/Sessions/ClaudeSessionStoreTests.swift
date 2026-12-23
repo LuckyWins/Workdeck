@@ -129,7 +129,7 @@ struct ClaudeSessionStoreTests {
         #expect(calls == 1)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func appendsAreSeenWithoutWaitingForTheTimer() async throws {
         start("s1")
         let store = makeStore()

@@ -3,7 +3,7 @@ import Testing
 @testable import Workdeck
 
 /// Lines over the descriptors of `ssh`'s pipes or of a socket.
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct LineChannelTests {
     /// Two connected sockets.
     private func sockets() throws -> (Int32, Int32) {

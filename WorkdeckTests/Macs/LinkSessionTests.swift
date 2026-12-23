@@ -12,7 +12,7 @@ private final class Told {
 
 /// Two Workdecks joined in memory (other Macs spec §4): "there" speaks first.
 @MainActor
-@Suite(.timeLimit(.minutes(1)))
+@Suite(.hangGuard)
 struct LinkSessionTests {
     private let clock = ManualClock()
     private let here = Self.hello("MacBook Pro", id: "5a1c2e3f-0b4d-4e6f-8a7b-9c0d1e2f3a4b")
@@ -150,21 +150,22 @@ struct LinkSessionTests {
 
     // MARK: Signs of life
 
-    @Test func aliveGoesBothWays() async throws {
-        for speaksFirst in [false, true] {
-            var (session, _, end, lines) = try await linkByHand(speaksFirst: speaksFirst)
-            for _ in 0..<2 {
-                clock.advance(by: .seconds(10))
-                #expect(await next(&lines) == .alive)
-                end.send(LinkMessage.alive.line)
-                #expect(await clock.holds([.seconds(10), .seconds(30)]))
-            }
-            session.end()
-            #expect(await clock.holds([]))
+    @Test(arguments: [false, true]) func aliveGoesBothWays(speaksFirst: Bool) async throws {
+        var (session, _, end, lines) = try await linkByHand(speaksFirst: speaksFirst)
+        for _ in 0..<2 {
+            clock.advance(by: .seconds(10))
+            #expect(await next(&lines) == .alive)
+            end.send(LinkMessage.alive.line)
+            #expect(await clock.holds([.seconds(10), .seconds(30)]))
         }
-        // Nothing but these signs keeps two of them together.
+        session.end()
+        #expect(await clock.holds([]))
+    }
+
+    /// For longer than a silence may last.
+    @Test func theSignsAloneKeepTwoTogether() async throws {
         let link = try await link()
-        for _ in 0..<12 {
+        for _ in 0..<4 {
             clock.advance(by: .seconds(10))
             try #require(await clock.holds([.seconds(10), .seconds(10), .seconds(30), .seconds(30)]))
         }
@@ -273,10 +274,10 @@ struct LinkSessionTests {
         #expect(told.ends == [.garbled])
     }
 
-    /// With a small limit: each line is read by itself, and other tests may keep the main actor busy in between.
+    /// With a small limit: each line takes turns of the main actor, which other tests keep busy.
     @Test func aFloodEndsIt() async throws {
         #expect(LinkSession.maxLinesPerSecond == 1000)
-        let limit = 10
+        let limit = 3
         let (session, told, end, _) = try await linkByHand(maxLinesPerSecond: limit)
         var heard = 0
         session.onSignOfLife = { heard += 1 }

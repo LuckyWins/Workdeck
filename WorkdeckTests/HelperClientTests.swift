@@ -127,7 +127,7 @@ struct HelperClientTests {
         #expect(stub.state.withLock { $0.sleepDisabled } == false)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func synchronousRestoreGivesUpWhenHelperHangs() async throws {
         let stub = StubHelper()
         let client = stub.makeClient(terminationTimeout: 0.2)

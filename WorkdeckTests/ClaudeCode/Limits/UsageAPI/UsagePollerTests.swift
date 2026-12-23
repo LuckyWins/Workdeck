@@ -259,7 +259,7 @@ struct UsagePollerTests {
         #expect(poller.status == .failed("Couldn't read Claude Code login"))
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func credentialFailureAfterStopLeavesIdle() async throws {
         let credentials = ScriptedCredentials(failingWith: .accessDenied, held: true)
         let poller = makePoller(credentials: credentials)
@@ -318,7 +318,7 @@ struct UsagePollerTests {
         #expect(transport.requests.isEmpty)
     }
 
-    @Test(.timeLimit(.minutes(1)))
+    @Test(.hangGuard)
     func isFetchingWhileAPollRuns() async throws {
         let credentials = ScriptedCredentials(failingWith: .notFound, held: true)
         let poller = makePoller(credentials: credentials)

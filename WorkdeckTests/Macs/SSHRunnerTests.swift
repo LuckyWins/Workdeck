@@ -148,7 +148,7 @@ struct SSHRunnerTests {
         return String(decoding: text, as: UTF8.self)
     }
 
-    @Test(.timeLimit(.minutes(1))) func aProcessGivesItsLinesAndItsEnd() async throws {
+    @Test(.hangGuard) func aProcessGivesItsLinesAndItsEnd() async throws {
         let ssh = SystemSSH(program: URL(filePath: "/bin/cat"))
         let process = try ssh.start([], environment: [:])
         // One that started later holds none of its pipes.
@@ -183,20 +183,20 @@ struct SSHRunnerTests {
         #expect(outcome.errors.hasSuffix("xxlast\n"))
     }
 
-    @Test(.timeLimit(.minutes(1))) func aRunEndsInTime() async {
+    @Test(.hangGuard) func aRunEndsInTime() async {
         let ssh = SystemSSH(program: URL(filePath: "/bin/sh"))
         let outcome = await ssh.run(["-c", "/bin/cat; echo out; echo err >&2; exit 4"], limit: .seconds(50))
         #expect(outcome?.status == 4)
         #expect(outcome?.output == "out\n")
         #expect(outcome?.errors == "err\n")
         // Also one that would not go when asked.
-        #expect(await ssh.run(["-c", "trap '' TERM; /bin/sleep 60"], limit: .milliseconds(100)) == nil)
+        #expect(await ssh.run(["-c", "trap '' TERM; /bin/sleep 600"], limit: .milliseconds(100)) == nil)
     }
 
     /// As the `ssh` to a jump, which has the connection there.
-    @Test(.timeLimit(.minutes(1))) func whatItStartedEndsWithIt() async throws {
+    @Test(.hangGuard) func whatItStartedEndsWithIt() async throws {
         let ssh = SystemSSH(program: URL(filePath: "/bin/sh"))
-        let process = try ssh.start(["-c", "/bin/sleep 60 & echo on; wait"], environment: [:])
+        let process = try ssh.start(["-c", "/bin/sleep 600 & echo on; wait"], environment: [:])
         #expect(read(process.read, 3) == "on\n")
         process.terminate()
         // Its end comes only once all that could write are gone.
