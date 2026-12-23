@@ -125,7 +125,7 @@ struct ChatTerminalPasteTests {
 struct ChatTerminalRealTmuxTests {
     struct RealTmux {
         let tmux = WorkdeckTmuxController.installedTmux() ?? URL(filePath: "/opt/homebrew/bin/tmux")
-        let socket = "workdeck-test-" + String(format: "%08x", UInt32.random(in: .min ... .max))
+        var socket = "workdeck-test-" + String(format: "%08x", UInt32.random(in: .min ... .max))
         let folder = makeTemporaryDirectory()
         var terminal: TmuxChatTerminal { TmuxChatTerminal(tmux: tmux, socketName: socket) }
 

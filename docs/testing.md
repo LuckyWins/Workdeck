@@ -445,7 +445,7 @@ The tests of other Macs run on fakes. After a change to the link, the pairing, t
 make verify-macs
 ```
 
-It needs no second Mac and leaves this one alone: the test app plays both, each in a folder of its own under `/tmp/workdeck-macs-<random>`, and between them run the system's `ssh`, the built `workdeck` and a private `/usr/sbin/sshd` as your user on 127.0.0.1 and a free high port, with a host key and an `authorized_keys` of its own. Remote Login, port 22, `~/.ssh`, the support folder and the running Workdeck are not touched. The checks take a few seconds after the build, with a line `LiveMacs: … ran` for each:
+It needs no second Mac and leaves this one alone: the test app plays both, each in a folder of its own under `/tmp/workdeck-macs-<random>`, and between them run the system's `ssh`, the built `workdeck` and a private `/usr/sbin/sshd` as your user on 127.0.0.1 and a free high port, with a host key and an `authorized_keys` of its own. The chats are in a tmux server of the check's own: a build that is not the installed one takes its tmux socket's name from `WORKDECK_CLI_HOME` (`workdeck-test-<hash>`). Remote Login, port 22, `~/.ssh`, the support folder, the running Workdeck and its tmux are not touched. The checks take a few seconds after the build, with a line `LiveMacs: … ran` for each:
 
 - adding with the user's own key, and by an invitation: the link comes up over the line that Workdeck wrote, whose command has a path with quotes, spaces, `\`, `$` and `%` in it; removing the Mac takes the line out there;
 - an invitation used twice, and one past its time, which `sshd` itself refuses;
@@ -456,9 +456,13 @@ It needs no second Mac and leaves this one alone: the test app plays both, each 
 - a connection that is cut comes back; a Mac removed there is out within a second;
 - a connection that an older key of the same Mac opened gets no link, though `sshd` still serves it;
 - with Workdeck's key or an invitation's, no shell, no other command and no forwarding; the same words work with an unrestricted key;
-- a login shell that prints before the link.
+- a login shell that prints before the link;
+- the chats of the Mac there arrive over the link and follow a change;
+- a chat's terminal: it shows the chat, takes typing and a new size, and leaves the tmux session's environment as it was, also under a login shell with a trap of its own, which stays between `sshd` and the command;
+- a terminal whose connection is cut, whose command is killed, whose Mac's link ends or whose Mac is removed is over within a second or two, with nothing left of it but the chat;
+- an eleventh terminal, one over a connection of an older key, and every other wording of the wish, are refused.
 
-At the end of each check its `ssh` and `sshd` are ended and the folder is removed, also when it fails; then `sshd`'s log is printed. Only a run that is killed can leave them: `pgrep -fl workdeck-macs-` finds the `sshd`. `make test` skips the suite. The full log is in `build/verify-macs.log`.
+At the end of each check its `ssh`, `sshd` and tmux server are ended and the folder is removed, also when it fails; then `sshd`'s log is printed. Only a run that is killed can leave them: `pgrep -fl workdeck-macs-` finds the `sshd`, `pgrep -fl workdeck-test-` the tmux server. `make test` skips the suite. The full log is in `build/verify-macs.log`.
 
 What it cannot show, and is checked by hand (CR70–CR88): a password that is accepted (an `sshd` without PAM and root cannot check one), the command that a login runs to find Workdeck there (it would find the installed one, so the user's key has a line that runs the built one), jump hosts, the local network's permission, sleep, and a Mac whose disk is still locked.
 
