@@ -9,6 +9,8 @@ nonisolated enum AuthorizedKeysError: Error, Equatable {
     case changed
     /// Every Workdeck's key is an ed25519 one.
     case wrongKeyType
+    /// The key is on another line already, one of the user's logins perhaps. `sshd` goes by the first, so ours could take its place.
+    case keyInUse
     /// The app runs from an App Translocation path, which is gone once it quits.
     case translocated
     case writeFailed
@@ -110,7 +112,12 @@ struct AuthorizedKeys {
     private func put(_ options: String, _ key: SSHPublicKey, _ comment: String, of owner: OwnLine.Owner) throws(AuthorizedKeysError) {
         // `OwnLine` would not find one with a very long type again.
         guard key.type == SSHPublicKey.ed25519 else { throw .wrongKeyType }
-        try change(narrowsAlways: true) { lines in
+        try change(narrowsAlways: true) { lines throws(AuthorizedKeysError) in
+            // In base64 an ed25519 key has one form only.
+            let text = Data(key.blob.base64EncodedString().utf8)
+            guard !lines.contains(where: { line in
+                OwnLine(line)?.owner != owner && !Self.isTurnedOff(line) && line.firstRange(of: text) != nil
+            }) else { throw .keyInUse }
             // An empty last one is what follows the file's last line break.
             let end = lines.last?.isEmpty == true ? lines.count - 1 : lines.count
             let place = lines.firstIndex { OwnLine($0)?.owner == owner } ?? end
@@ -125,6 +132,10 @@ struct AuthorizedKeys {
     private static func dropping(_ lines: [Data], where isOver: (OwnLine) -> Bool) -> [Data] {
         let isDropped = lines.map { OwnLine($0).map(isOver) ?? false }
         return zip(lines, isDropped).filter { !$0.1 }.map(\.0) + (isDropped.last == true ? [Data()] : [])
+    }
+
+    private static func isTurnedOff(_ line: Data) -> Bool {
+        line.first { $0 != UInt8(ascii: " ") && $0 != UInt8(ascii: "\t") } == UInt8(ascii: "#")
     }
 
     // MARK: - The file
@@ -150,7 +161,7 @@ struct AuthorizedKeys {
 
     /// Tried once more when the file changed meanwhile, from what it holds then. With `narrowsAlways`, `sshd` has to take the
     /// file afterwards even when no byte changes.
-    private func change(narrowsAlways: Bool = false, _ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
+    private func change(narrowsAlways: Bool = false, _ edit: ([Data]) throws(AuthorizedKeysError) -> [Data]) throws(AuthorizedKeysError) {
         do throws(AuthorizedKeysError) {
             try changeOnce(narrowsAlways, edit)
         } catch {
@@ -159,9 +170,9 @@ struct AuthorizedKeys {
         }
     }
 
-    private func changeOnce(_ narrowsAlways: Bool, _ edit: ([Data]) -> [Data]) throws(AuthorizedKeysError) {
+    private func changeOnce(_ narrowsAlways: Bool, _ edit: ([Data]) throws(AuthorizedKeysError) -> [Data]) throws(AuthorizedKeysError) {
         let file = try read()
-        let bytes = Data(edit(file.lines).joined(separator: [UInt8(ascii: "\n")]))
+        let bytes = Data(try edit(file.lines).joined(separator: [UInt8(ascii: "\n")]))
         let isChanged = bytes != file.bytes ?? Data()
         guard isChanged || narrowsAlways else { return }
 

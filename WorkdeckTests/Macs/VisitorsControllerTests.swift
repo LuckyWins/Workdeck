@@ -302,6 +302,18 @@ struct VisitorsControllerTests {
         #expect(await clock.holds([]))
     }
 
+    /// Someone invited could have the user's own login run nothing but Workdeck.
+    @Test func aLoginOfTheUsersIsNeverReplaced() async throws {
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("\(key.line) sam@laptop\n".utf8).write(to: file)
+        _ = await controller.invite()
+        let before = try String(contentsOf: file, encoding: .utf8)
+        #expect(await pair(book, invitation: try invitationID()) == .failed)
+        #expect(await pair(book) == .failed)
+        #expect(try String(contentsOf: file, encoding: .utf8) == before)
+        #expect(mayLink(book) == .notPaired)
+    }
+
     // MARK: Removing
 
     @Test func removeEndsTheLinkAtOnce() async throws {
@@ -467,7 +479,7 @@ struct VisitorsControllerTests {
     @Test func anOldInvitationsLineIsGoneAtLaunch() throws {
         let moved = AuthorizedKeys(home: home, command: URL(filePath: "/Users/sam/Downloads/Workdeck.app/Contents/Helpers/workdeck"))
         try moved.add(book, name: "MacBook Pro", key: key)
-        try moved.addInvitation("0123456789abcdef", key: key, until: .now)
+        try moved.addInvitation("0123456789abcdef", key: key(studio), until: .now)
         controller.start()
         #expect(try keys.invitations().isEmpty)
         #expect(controller.visitors == [.init(id: book, name: "MacBook Pro", connectedSince: nil, lastSeen: nil)])
@@ -477,7 +489,7 @@ struct VisitorsControllerTests {
     /// macOS runs an app that was not moved to Applications from a path that is gone once it quits.
     @Test func aTranslocatedAppWritesNoPath() async throws {
         await pair(book)
-        try keys.addInvitation("0123456789abcdef", key: key, until: .now)
+        try keys.addInvitation("0123456789abcdef", key: SSHKeyPair().publicKey, until: .now)
         let command = URL(filePath: "/private/var/folders/x/AppTranslocation/ABC/d/Workdeck.app/Contents/Helpers/workdeck")
         let translocated = VisitorsController(
             store: store, facts: Facts(), keys: AuthorizedKeys(home: home, command: command), hostKeys: hostKeys, clock: clock)
@@ -486,7 +498,7 @@ struct VisitorsControllerTests {
         #expect(try keys.invitations().isEmpty)
         let text = try String(contentsOf: file, encoding: .utf8)
         #expect(text.contains("'/Applications/Workdeck.app/Contents/Helpers/workdeck' remote --mac"))
-        #expect(await translocated.pair(MacPairRequest(id: studio, name: "Studio", key: key), invitation: nil) == .failed)
+        #expect(await translocated.pair(MacPairRequest(id: studio, name: "Studio", key: key(studio)), invitation: nil) == .failed)
         #expect(await translocated.invite() == .failure(.failed))
         #expect(translocated.invitation == nil)
         #expect(try String(contentsOf: file, encoding: .utf8) == text)

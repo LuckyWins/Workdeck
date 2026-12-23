@@ -284,7 +284,8 @@ Login is off, its line and Open Sharing…. The list of Macs that see this one *
 - **Keys and files here:** `~/Library/Application Support/Workdeck/Macs/` (0700): this Mac's private key without a
   passphrase (0600, as `ssh` needs it; left out of backups), and `macs.json` with names, IDs, users, addresses and host
   keys. Nothing of a chat.
-- **There:** Workdeck writes only its own marked lines in `~/.ssh/authorized_keys`, keeps every other byte, the file's
+- **There:** Workdeck writes only its own marked lines in `~/.ssh/authorized_keys`, refuses a key that is on any other
+  line there (the user's own login would run Workdeck and nothing else), keeps every other byte, the file's
   and folder's permissions as `sshd` wants them, and corrects its lines at launch when the app has moved.
 - **The app's socket** gets requests for pairing, the link, `attach` and `/macs`. The peer is still the signed command
   and nothing else. `link` and `attach` need an ID and a key that have a line in `authorized_keys`; messages are a closed list,
