@@ -81,7 +81,7 @@ final class ControlRoomGridBordersView: NSView {
         super.init(frame: .zero)
         wantsLayer = true
         for shown in [line, dot] {
-            shown.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull()]
+            shown.actions = ["path": NSNull(), "fillColor": NSNull(), "strokeColor": NSNull(), "contentsScale": NSNull()]
             layer?.addSublayer(shown)
         }
         dot.lineWidth = 0.5
@@ -110,7 +110,10 @@ final class ControlRoomGridBordersView: NSView {
     override func setFrameSize(_ newSize: NSSize) {
         let isNew = newSize != frame.size
         super.setFrameSize(newSize)
-        if isNew { refresh() }
+        guard isNew else { return }
+        // A drag is counted in the size it began in: hiding the list or the panel would take the border off the pointer.
+        endDrag()
+        refresh()
     }
 
     private func refresh() {
@@ -197,11 +200,14 @@ final class ControlRoomGridBordersView: NSView {
             return
         }
         if event.clickCount == 2 {
-            // The border leaves the pointer.
-            hovered = nil
-            drawMarks()
             let evened = handles.evened(handle)
-            if evened != shape { onResize(evened, true) }
+            if evened != shape {
+                // The border leaves the pointer.
+                hovered = nil
+                NSCursor.arrow.set()
+                drawMarks()
+                onResize(evened, true)
+            }
             onEnd()
             return
         }
@@ -230,11 +236,13 @@ final class ControlRoomGridBordersView: NSView {
         hover(event)
     }
 
-    /// The release, or whatever comes first: the borders turned off, another grid, the view or its window gone. Only a
-    /// new press begins another.
+    /// The release, or whatever comes first: the borders turned off, another grid or size, the view or its window gone.
+    /// Only a new press begins another.
     private func endDrag() {
         guard drag != nil else { return }
         drag = nil
+        // The pointer may be anywhere by now.
+        hovered = nil
         NSCursor.pop()
         // What the pop gives back is the border's own pointer, set as it was pointed at.
         NSCursor.arrow.set()
@@ -257,6 +265,23 @@ final class ControlRoomGridBordersView: NSView {
     }
 
     // MARK: What shows
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        scaleMarks()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        scaleMarks()
+    }
+
+    /// Layers of our own do not follow the screen by themselves.
+    private func scaleMarks() {
+        guard let scale = window?.backingScaleFactor else { return }
+        line.contentsScale = scale
+        dot.contentsScale = scale
+    }
 
     private func drawMarks() {
         let lines = CGMutablePath()

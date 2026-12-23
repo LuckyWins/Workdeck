@@ -132,10 +132,20 @@ struct ControlRoomGridBordersTests {
         #expect(board.resizes.map(\.isEvened) == [true])
         #expect(Self.isClose(board.shape.lines.map(\.share), [0.5, 0.5]))
         #expect(board.shape.lines.allSatisfy { Self.isClose($0.panes, [0.5, 0.5]) })
+        // The border left the pointer.
+        #expect(NSCursor.current == NSCursor.arrow && board.borders.line.path == nil)
         // One for each press; the second is no drag.
         #expect(board.ends == 2)
         Self.send(.leftMouseDragged, 700, 500, to: board.borders)
         #expect(board.resizes.count == 1)
+
+        // Equal already: the pointer is still on the border.
+        for clicks in [1, 2] {
+            Self.send(.leftMouseDown, 504, 100, clicks: clicks, to: board.borders)
+            Self.send(.leftMouseUp, 504, 100, clicks: clicks, to: board.borders)
+        }
+        #expect(board.resizes.count == 1)
+        #expect(NSCursor.current == NSCursor.columnResize && board.borders.line.path != nil)
         #expect(ControlRoomGridBorders.evening(reduceMotion: true) == nil && ControlRoomGridBorders.evening(reduceMotion: false) != nil)
     }
 
@@ -168,12 +178,14 @@ struct ControlRoomGridBordersTests {
         func dragging(_ cut: (Board) -> Void) {
             let board = Board(ControlRoomGridLayout.twoByTwo.shape)
             defer { board.home.close() }
+            Self.send(.mouseMoved, 800, 354, to: board.borders)
             Self.send(.leftMouseDown, 800, 354, to: board.borders)
             Self.send(.leftMouseDragged, 800, 424, to: board.borders)
             let before = board.resizes.count
             cut(board)
             #expect(board.ends == 1)
             #expect(NSCursor.current != NSCursor.rowResize)
+            #expect(board.borders.line.path == nil, "a line with no pointer on it")
             // As it is after a cut: the button is still down, and the window sends the drag to the view it was pressed in.
             guard let event = NSEvent.mouseEvent(
                 with: .leftMouseDragged, location: CGPoint(x: 800, y: 200), modifierFlags: [], timestamp: 0,
@@ -191,8 +203,28 @@ struct ControlRoomGridBordersTests {
             $0.show(ControlRoomGridLayout.twoByOne.shape)
             $0.show(shape)
         }
+        // The list or the chat panel hidden by its key.
+        dragging { $0.borders.setFrameSize(CGSize(width: 1308, height: 708)) }
         dragging { $0.borders.removeFromSuperview() }
         dragging { $0.home.close() }
+    }
+
+    @Test func theMarksAreAsSharpAsTheScreen() {
+        final class ScaledWindow: NSWindow {
+            var scale: CGFloat = 2
+            override var backingScaleFactor: CGFloat { scale }
+        }
+        let window = ScaledWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.borderless],
+                                  backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let borders = ControlRoomGridBordersView()
+        window.contentView?.addSubview(borders)
+        #expect(borders.line.contentsScale == 2 && borders.dot.contentsScale == 2)
+        // Moved to another screen.
+        window.scale = 1
+        borders.viewDidChangeBackingProperties()
+        #expect(borders.line.contentsScale == 1 && borders.dot.contentsScale == 1)
     }
 
     @Test func theWheelGoesOnToWhatHoldsTheGrid() throws {
@@ -201,6 +233,32 @@ struct ControlRoomGridBordersTests {
         let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0))
         board.borders.scrollWheel(with: try #require(NSEvent(cgEvent: wheel)))
         #expect(board.wheels == 1)
+    }
+
+    /// Over a gap of the real grid it ends where it does without the borders, past everything in the window.
+    @Test func theWheelOverAGapIsNoOnes() async throws {
+        final class Catcher: NSResponder {
+            var wheels = 0
+            override func scrollWheel(with event: NSEvent) { wheels += 1 }
+        }
+        try await showWindow { window, grid, _ in
+            let borders = try Self.borders(in: window)
+            let x = Self.frames(grid, in: borders)[0].maxX + 4
+            let (catcher, next) = (Catcher(), window.nextResponder)
+            window.nextResponder = catcher
+            defer { window.nextResponder = next }
+            let wheel = try #require(CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: 3, wheel2: 0, wheel3: 0))
+            let event = try #require(NSEvent(cgEvent: wheel))
+            let hit = try #require(Self.hit(x, 200, over: borders))
+            #expect(hit === borders)
+            hit.scrollWheel(with: event)
+            #expect(catcher.wheels == 1)
+            borders.show(grid.grid.layout.shape, smallest: Self.smallest, isEnabled: false)
+            let under = try #require(Self.hit(x, 200, over: borders))
+            #expect(under !== borders)
+            under.scrollWheel(with: event)
+            #expect(catcher.wheels == 2)
+        }
     }
 
     @Test func voiceOverMovesABorder() throws {
