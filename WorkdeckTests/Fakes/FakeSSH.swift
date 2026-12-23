@@ -265,10 +265,11 @@ final class FakeSSH: SSHRunning {
 // MARK: Two Macs to connect to
 
 extension MacsFolder {
-    /// With a short name: from a longer path the socket of a shared connection would go to a folder all tests have. The suite
-    /// removes it.
+    /// With a short name: from a longer path the socket of a shared connection would go to a folder all tests have. Gone
+    /// when the test run ends.
     static func made() -> MacsFolder {
         let url = FileManager.default.temporaryDirectory.appending(path: "wd-\(UUID().uuidString.prefix(8))")
+        removeAtExit(url)
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         let folder = MacsFolder(url: url)
         #expect(folder.controlURL(.mini).path.hasPrefix(url.path))
