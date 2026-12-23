@@ -13,6 +13,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - The workdeck command shows your Claude Code chats, live sessions and plan limits in a terminal, also over SSH; chats it starts keep running in tmux after the connection drops, and it turns Closed-Lid Mode on and off, changes Workdeck's settings, adds and removes accounts, sets a project's default account and installs updates. The installer links it into ~/.local/bin; Settings → General installs it for other setups.
 - Link your Macs: Control Room and Settings → Macs show which of your other Macs are connected, and since when one is offline. Add a Mac with your SSH key, its password or an invitation that works once; remove it from either side at any time. It needs Workdeck and Remote Login on the other Mac. `workdeck macs`, or `/macs` in the command's view, does the same in a terminal, also over SSH.
 - With Run Terminal chats in tmux on (Settings), chats and quick-note hand-offs Workdeck opens in Terminal keep running when the window closes; the notch and the Chats window attach to them. Without tmux they open a plain Terminal window as before.
+- End a chat that runs in Workdeck's tmux: End Chat… in its … menu in the Chats window, End chat… in its actions in `workdeck`, or `workdeck end`. It asks first and says what would be lost; the chat stays in the list and you can continue it.
 - Turn a Claude Code account off for a while: it leaves limits, alerts, Statistics, Chats and the account choices until you turn it on again.
 
 ### Improved

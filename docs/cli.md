@@ -51,7 +51,7 @@ Press ⏎ on a chat to continue it with the project's Default Account, or the ch
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…, or a project's: Default account…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/macs` ([other Macs](#workdeck-macs)), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…, End chat… for one in Workdeck's tmux, or a project's: Default account…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/macs` ([other Macs](#workdeck-macs)), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -239,6 +239,32 @@ workdeck attach [--session] ID
 
 Attaches this terminal to a chat running in Workdeck's tmux. ID is the chat's ID, which finds the tmux session it runs in whatever that session's name, or the name of a session in Workdeck's tmux. While the chat is live only outside Workdeck's tmux (in Terminal, say), the name is not used: the command says where the chat runs, as Live does, and exits 1. With `--session`, ID is only the exact name of a session in Workdeck's tmux and no chat is looked for; the app's Terminal windows attach this way. Ctrl-\ detaches. Exit 1 when no such chat or session runs there.
 
+### workdeck end
+
+```bash
+workdeck end ID [--yes]
+```
+
+Ends a chat that runs in Workdeck's tmux, by its ID (`workdeck chats | cat` lists them). Detaching leaves a chat running; this closes its tmux session, with everything in it. The chat stays in the list and `workdeck resume ID` continues it. Without `--yes` it ends nothing: it prints what would be lost and exits 1.
+
+```
+End this chat?
+It is working. What it is doing stops. Text typed in it and not sent is lost. The chat stays in Chats, and you can continue it.
+Run workdeck end ID --yes to end it.
+```
+
+On a terminal the chat's title is the second line. In the view the same is **End chat…** in a chat's actions (`→` in `/chats`), with Cancel picked first; if the chat has started to work or to wait since the question, or something else runs in its terminal now, the view asks again.
+
+A chat that has ended already gives exit code 0 and no words. Otherwise it exits 1 and ends nothing:
+
+- `This chat is open in Terminal on this Mac. End it there.`: it runs outside Workdeck's tmux (`another tmux` is one of your own).
+- `It is just starting. Try again in a moment.`: Workdeck or another command is opening it, or it started in the last half minute and has not told of itself.
+- `Something still runs in the chat's terminal, and Workdeck cannot tell whether it is the chat.`: a pane you split beside it outlived it, or its account has no session hooks. Look there with the `workdeck attach --session` line it prints.
+- `The chat is no longer in that terminal.`: it went on elsewhere, or another chat took its place.
+- `tmux could not end the chat.` or `tmux did not answer, so it is not known whether the chat runs.`
+
+The command ends the chat itself, without the app.
+
 ### workdeck lid
 
 ```bash
@@ -284,7 +310,7 @@ Installs the newest Workdeck with the installer bundled in the app, also over SS
 | Data | Where | The command |
 |---|---|---|
 | Accounts | the app's settings (its defaults domain `com.appcreators.workdeck`) and `~/.claude-<name>` | reads |
-| Chats | each account's `projects/` transcripts | reads; never changes or deletes a transcript |
+| Chats | each account's `projects/` transcripts | reads; never changes or deletes a transcript, also when it ends a chat |
 | Live sessions | `~/Library/Application Support/Workdeck/sessions` and `sessions-codex` (written by the session hooks) | reads; never deletes or trims files, that stays the app's job |
 | Claude Code limits | `claude-usage.json` and `claude-usage-<name>.json` (written by the status line) | reads |
 | Codex limits | the tails of `~/.codex/sessions` files | reads; never `~/.codex/auth.json` |
