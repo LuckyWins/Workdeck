@@ -40,6 +40,9 @@ final class LinkSession {
     /// A line came from the other Mac, after its hello.
     var onSignOfLife: (() -> Void)?
 
+    /// As the other Mac said it, also when no version is in common.
+    private(set) var theirs: MacHello?
+
     private let channel: any LineChannel
     private let hello: MacHello
     private let speaksFirst: Bool
@@ -152,6 +155,7 @@ final class LinkSession {
     private func greet(_ theirs: MacHello) {
         // Before this Mac's hello, which is not for another one.
         if let expects, theirs.id != expects { return finish(.wrongMac) }
+        self.theirs = theirs
         // Before the versions are compared, so that the other side can tell as well who needs the update.
         if !speaksFirst { send(.hello(hello)) }
         guard MacHello.common(hello, theirs) != nil else {

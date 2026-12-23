@@ -226,8 +226,8 @@ final class EffectRunner {
         case .tryMac(let id):
             await performMacs(.macTry, MacCall(id: id), state: &state)
             return flushedAfterWaiting()
-        case .removeMac(let id):
-            await removeMac(id, state: &state)
+        case .removeMac(let id, let wasConnected):
+            await removeMac(id, wasConnected: wasConnected, state: &state)
             return flushedAfterWaiting()
         case .link(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }

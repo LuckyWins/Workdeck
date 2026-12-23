@@ -143,9 +143,36 @@ struct MacsStoreTests {
     /// `ssh` adds to the path, and a socket's has little room.
     @Test func aLongFolderMovesTheControlPath() {
         let short = MacsFolder(url: URL(filePath: "/Users/sam/Library/Application Support/Workdeck/Macs"))
-        #expect(short.controlURL(studio).path == "/Users/sam/Library/Application Support/Workdeck/Macs/3d2c1b0a")
+        #expect(short.controlURL(studio).path == "/Users/sam/Library/Application Support/Workdeck/Macs/" + short.controlURL(studio).lastPathComponent)
+        #expect(short.controlURL(studio).lastPathComponent.count == 8)
         let long = MacsFolder(url: URL(filePath: "/Users/\(String(repeating: "s", count: 40))/Library/Application Support/Workdeck/Macs"))
         #expect(long.controlURL(studio).path.utf8.count <= 86)
-        #expect(long.controlURL(studio).lastPathComponent.hasSuffix("3d2c1b0a"))
+        #expect(long.controlURL(studio).lastPathComponent.hasSuffix(short.controlURL(studio).lastPathComponent))
+        #expect(long.controlURL(studio).path.hasPrefix(FileManager.default.temporaryDirectory.path))
+    }
+
+    /// The other Mac chooses its ID: it could take one that begins as another's does.
+    @Test func noMacChoosesTheNameOfItsSocket() {
+        var ours = folder, others = folder
+        (ours.salt, others.salt) = (store().salt, "other")
+        let twin = MacID("3d2c1b0a-0000-4c1a-9f6e-2a8d7b1c4e50")!
+        #expect(ours.controlURL(studio) != ours.controlURL(twin))
+        #expect(ours.controlURL(studio) != others.controlURL(studio))
+        // It finds its own again.
+        #expect(!ours.salt.isEmpty && store().salt == ours.salt)
+    }
+
+    /// The system does not always say which hardware this is.
+    @Test func withoutTheHardwaresIDItIsNoCopy() throws {
+        let first = store()
+        try first.save(mac())
+        let unsure = store(hardwareID: "")
+        #expect(unsure.id == first.id && unsure.publicKey == first.publicKey)
+        #expect(unsure.macs == [mac()])
+        #expect(store().id == first.id)
+
+        try FileManager.default.removeItem(at: folder.identityURL)
+        _ = store(hardwareID: "")
+        #expect(!FileManager.default.fileExists(atPath: folder.identityURL.path))
     }
 }

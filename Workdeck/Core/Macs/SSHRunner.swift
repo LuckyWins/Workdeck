@@ -34,8 +34,12 @@ nonisolated enum SSHFailure: Equatable, Sendable {
     /// Of a Mac that takes no keys at all, or not yet: one whose disk is locked takes a password only
     /// (`man apple_ssh_and_filevault`).
     case refusedWithoutKeys
-    /// Another Mac's key, or none that is known.
+    /// Of so many keys that none was looked at any more, as with a full agent.
+    case tooManyTries
+    /// Another Mac's key.
     case otherKey
+    /// No key of it is known, and `ssh` takes no new one.
+    case unknownKey
     case noAnswer
     /// The shell there did not find what it was to run, or may not run it.
     case noCommand
@@ -45,18 +49,25 @@ nonisolated enum SSHFailure: Equatable, Sendable {
         if [126, 127].contains(outcome.status) { return .noCommand }
         // Any other status than 255 is the command's there, and so may be the words.
         guard outcome.status == 255 else { return .other }
+        let lines = outcome.errors.split(whereSeparator: \.isNewline)
+        // After these come words that the server chose, line breaks among them, and it need not have shown yet whose it is: none of
+        // them may read as an answer of the Mac's.
+        if lines.contains(where: { $0.hasPrefix("Received disconnect from ") || $0.hasPrefix("Disconnected from ") }) {
+            return lines.contains { $0.contains("Too many authentication failures") } ? .tooManyTries : .noAnswer
+        }
+        if lines.contains(where: { $0.contains("Their offer:") }) { return .other }
         // The last that says something: a jump and the shell there speak before `ssh` ends.
-        return outcome.errors.split(whereSeparator: \.isNewline).reversed().lazy.compactMap(reason).first ?? .other
+        let reason = lines.reversed().lazy.compactMap(reason).first ?? .other
+        let isNew = lines.contains { $0.hasPrefix("No ") && $0.contains(" host key is known for ") }
+        return reason == .otherKey && isNew ? .unknownKey : reason
     }
 
     private static func reason(_ line: Substring) -> SSHFailure? {
-        // With what it had tried in brackets; without them it is a file's, in a message of the shell there.
-        if let bracket = line.firstRange(of: "Permission denied (") {
-            let methods = line[bracket.upperBound...].prefix { $0 != ")" }.split(separator: ",")
-            return methods.contains("publickey") ? .refusedKey : .refusedWithoutKeys
+        // The whole line, with what `sshd` takes in brackets; without them it is a file's, in a message of the shell there.
+        if let refusal = line.wholeMatch(of: /\S+@\S+: Permission denied \(([^()\s]*)\)\./) {
+            return refusal.1.split(separator: ",").contains("publickey") ? .refusedKey : .refusedWithoutKeys
         }
-        if line.contains("Too many authentication failures") { return .refusedKey }
-        if line.contains("Host key verification failed") || line.hasPrefix("No ") && line.contains(" host key is known") { return .otherKey }
+        if line.contains("Host key verification failed") { return .otherKey }
         let noAnswer = ["connect to host", "Connection refused", "timed out", "No route to host", "Could not resolve", "Connection closed",
                         "Connection reset", "Broken pipe"]
         return noAnswer.contains { line.contains($0) } ? .noAnswer : nil

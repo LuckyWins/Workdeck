@@ -34,7 +34,7 @@ struct SSHConfigurationTests {
             "identityfile": "\(macs)/id_ed25519", "identitiesonly": "yes", "identityagent": "none", "preferredauthentications": "publickey",
             "hostkeyalias": id.text, "userknownhostsfile": "\(macs)/known_hosts", "globalknownhostsfile": "/dev/null",
             "stricthostkeychecking": "true", "updatehostkeys": "false", "batchmode": "yes", "connecttimeout": "5",
-            "controlpath": "\(macs)/0b7c3f1e", "controlpersist": "no", "forwardagent": "no", "forwardx11": "no",
+            "controlpath": folder.controlURL(id).path, "controlpersist": "no", "forwardagent": "no", "forwardx11": "no",
             "clearallforwardings": "yes", "permitlocalcommand": "no", "escapechar": "none", "compression": "yes", "loglevel": "ERROR",
         ] {
             #expect(read[key] == value, "\(key)")
@@ -45,7 +45,7 @@ struct SSHConfigurationTests {
         #expect(try await values(route("fe80::1%en0"))["hostname"] == "fe80::1%en0")
         let odd = try await values(route(), folder: MacsFolder(url: URL(filePath: "/Volumes/sam's 100%h \\ disk")))
         #expect(odd["userknownhostsfile"] == "/Volumes/sam's 100%h \\ disk/known_hosts")
-        #expect(odd["controlpath"] == "/Volumes/sam's 100%h \\ disk/0b7c3f1e")
+        #expect(odd["controlpath"] == "/Volumes/sam's 100%h \\ disk/" + folder.controlURL(id).lastPathComponent)
     }
 
     @Test func aStrangeValueMakesNoFile() {
@@ -97,7 +97,7 @@ struct SSHConfigurationTests {
     @Test func aLongFolderMovesTheControlPath() async throws {
         let long = MacsFolder(url: URL(filePath: "/Users/\(String(repeating: "s", count: 40))/Library/Application Support/Workdeck/Macs"))
         let read = try await values(route(), folder: long)
-        #expect(read["controlpath"] == FileManager.default.temporaryDirectory.appending(path: "workdeck-0b7c3f1e").path)
+        #expect(read["controlpath"] == long.controlURL(id).path)
         #expect(read["identityfile"] == long.keyURL.path)
     }
 

@@ -116,7 +116,7 @@ nonisolated enum InteractiveModel {
         case .addMac: return handleAddMac(key, &state)
         case .macActions(let row): return handleMacActions(key, row, &state)
         case .confirmRemoveMac(let row): return handleChoice(key, count: MacsScreen.removeChoices.count, &state) { index, _ in
-            index == 0 ? [.removeMac(row.id)] : []
+            index == 0 ? [.removeMac(row.id, wasConnected: row.isConnected)] : []
         }
         default: return handleOther(key, &state)
         }

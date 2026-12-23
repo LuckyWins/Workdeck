@@ -77,6 +77,23 @@ final class MacsSettingsTests {
         }
     }
 
+    /// The command prints the one it makes.
+    @Test func onlyWhatWasCopiedSaysSo() async throws {
+        let fake = FakeMacs()
+        _ = try await fake.visitors.invite().get()
+        try await show(section(fake)) { host in
+            #expect(words(host).contains("Open invitation") && !words(host).contains("Invitation copied"))
+            #expect(Views.press("Copy", in: host))
+            await expectSoon("it is copied now") { words(host).contains("Invitation copied") }
+        }
+        // Settings was closed meanwhile.
+        try await show(section(fake)) { host in
+            #expect(words(host).contains("Invitation copied"))
+            _ = try await fake.visitors.invite().get()
+            await expectSoon("this one is not") { words(host).contains("Open invitation") }
+        }
+    }
+
     @Test func whatWasCopiedSinceStays() async throws {
         let fake = FakeMacs()
         CopiedInvitation(try await fake.visitors.invite().get(), of: fake.visitors, to: pasteboard)

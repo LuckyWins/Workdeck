@@ -30,13 +30,39 @@ struct SSHRunnerTests {
         let id = MacID("0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50")!
         let text = SSHConfiguration.text(studio, id: id, folder: MacsFolder(url: folder))
         #expect(text?.contains("ProxyCommand /usr/bin/ssh -oBatchMode=yes -J gate -l sam -W [%h]:%p 10.0.0.9\n") == true)
-        #expect(await resolver.route("mini") == SSHRoute(host: "10.0.0.2", port: 22, user: "sam", way: .command(#"sh -c "nc %h %p""#)))
-        #expect(await resolver.route("direct") == SSHRoute(host: "direct", port: 22, user: "sam", way: .direct))
+        for (host, route) in [("mini", SSHRoute(host: "10.0.0.2", port: 22, user: "sam", way: .command(#"sh -c "nc %h %p""#))),
+                              ("direct", SSHRoute(host: "direct", port: 22, user: "sam", way: .direct))] {
+            var read = await resolver.route(host)
+            read?.keyCheck = nil
+            #expect(read == route)
+        }
 
         for host in ["-V", "-oProxyCommand=id", "", "a;b"] {
             #expect(await resolver.route(host) == nil, "\(host)")
         }
         #expect(await SSHResolver(ssh: SystemSSH(), configuration: folder.appending(path: "none")).route("mini") == nil)
+    }
+
+    /// `ssh` prints paths without the quotes they need.
+    @Test func howAKeyIsCheckedIsReadToo() async throws {
+        let config = makeTemporaryDirectory().appending(path: "config")
+        try Data("""
+        Host strict
+          UserKnownHostsFile "/Users/sam/my keys/100%%" /dev/null
+          GlobalKnownHostsFile /etc/known "/etc/more keys"
+          StrictHostKeyChecking yes
+          KnownHostsCommand /usr/bin/printf "a b" %H
+        Host none
+          UserKnownHostsFile none
+          GlobalKnownHostsFile none
+          StrictHostKeyChecking no
+          KnownHostsCommand none
+        """.utf8).write(to: config)
+        let resolver = SSHResolver(ssh: SystemSSH(), configuration: config)
+        #expect(await resolver.route("strict")?.keyCheck == SSHRoute.KeyCheck(
+            files: ["/Users/sam/my keys/100%", "/dev/null"], systemFiles: ["/etc/known", "/etc/more keys"], isStrict: true,
+            command: #"/usr/bin/printf "a b" %H"#))
+        #expect(await resolver.route("none")?.keyCheck == SSHRoute.KeyCheck(files: [], systemFiles: []))
     }
 
     /// In the app `ssh` reads the user's own configuration, and a name is never an option.
@@ -60,12 +86,19 @@ struct SSHRunnerTests {
         }
         for (words, failure) in [
             ("sam@10.0.0.2: Permission denied (publickey).", SSHFailure.refusedKey),
-            ("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\nDisconnected from 10.0.0.2 port 22", .refusedKey),
+            ("Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\nDisconnected from 10.0.0.2 port 22", .tooManyTries),
+            // These words are the server's, before it has shown whose it is.
+            ("Received disconnect from 10.0.0.2 port 22:2: sam@10.0.0.2: Permission denied (publickey).", .noAnswer),
+            ("Received disconnect from 10.0.0.2 port 22:2: Bye\nsam@10.0.0.2: Permission denied (publickey).\r\nDisconnected from 10.0.0.2 port 22", .noAnswer),
+            ("Disconnected from 10.0.0.2 port 22\nsam@10.0.0.2: Permission denied (publickey).", .noAnswer),
+            ("Unable to negotiate with 10.0.0.2 port 22: no matching host key type found. Their offer: x\nsam@10.0.0.2: Permission denied (publickey).", .other),
+            ("Bad packet: sam@10.0.0.2: Permission denied (publickey).", .other),
+            ("sam@10.0.0.2: Permission denied (publickey). Bye", .other),
             ("sam@10.0.0.2: Permission denied (publickey,password,keyboard-interactive).", .refusedKey),
             // A Mac whose disk is still locked (`man apple_ssh_and_filevault`).
             ("sam@10.0.0.2: Permission denied (password,keyboard-interactive).", .refusedWithoutKeys),
             ("Host key verification failed.", .otherKey),
-            ("No ED25519 host key is known for mac and you have requested strict checking.", .otherKey),
+            ("No ED25519 host key is known for mac and you have requested strict checking.\r\nHost key verification failed.", .unknownKey),
             ("ssh: connect to host 10.0.0.2 port 22: Connection refused", .noAnswer),
             ("ssh: connect to host 10.0.0.2 port 22: Operation timed out", .noAnswer),
             ("Connection timed out during banner exchange", .noAnswer),

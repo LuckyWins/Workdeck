@@ -162,14 +162,14 @@ struct MacsScreenTests {
                      linkStore: ChatLinkStore(defaults: environment.appDefaults), appLink: link)
     }
 
-    /// Studio's box after a password it did not take: every step is the view's own.
-    @MainActor static func refused() async throws -> InteractiveState {
+    /// Studio's box after a password did not add it: every step is the view's own.
+    @MainActor static func refused(by error: MacAddError = .wrongPassword) async throws -> InteractiveState {
         let link = FakeAppLinking(timeline: TmuxTimeline(tmux: try FakeTmux()))
         let (runner, listed) = (runner(link, .test()), report(candidates: candidates))
         var (state, renderer) = (state(.report(listed)), FrameRenderer())
         state.data.userName = "sam"
         InteractiveModel.push(.addMac, &state)
-        for (keys, error) in [([], AppLink.needsPassword), (Array("password").map(TerminalKey.character), MacAddError.wrongPassword.message("Studio"))] {
+        for (keys, error) in [([], AppLink.needsPassword), (Array("password").map(TerminalKey.character), error.message("Studio"))] {
             link.respond = { $0 == .macAdd ? .failure(.failed(error)) : .success(AppLinkResponse(macs: listed)) }
             for effect in (keys + [.enter]).flatMap({ InteractiveModel.handle($0, &state, now: evening) }) {
                 _ = await runner.perform(effect, state: &state, renderer: &renderer)
@@ -182,6 +182,23 @@ struct MacsScreenTests {
         let lines = Self.text(try await Self.refused())
         #expect(lines.contains(" │ Password   ••••••••▍                             │"))
         #expect(lines.last == " Studio did not accept this name and password.")
+    }
+
+    /// It is shown as dots: nobody would see that the old one is still before what they type.
+    @MainActor @Test func whatIsTypedNextReplacesARefusedPassword() async throws {
+        let refused = try await Self.refused()
+        for (keys, password) in [(typed("new"), "new"), ([.backspace], ""), ([.backspace] + typed("n"), "n"), ([.tab, .backspace, .tab] + typed("n"), "n")] {
+            var state = refused
+            #expect(press(keys, &state).isEmpty)
+            #expect(state.macs.signIn?.password == password)
+        }
+        // Sent again it is the same.
+        var state = refused
+        #expect(press([.enter], &state) == [.addMac(MacToAdd(target: "network/studio.local", name: "Studio", user: "sam", password: "password"))])
+        // Another error says nothing against it.
+        state = try await Self.refused(by: .noAnswer)
+        press([.backspace] + typed("x"), &state)
+        #expect(state.macs.signIn?.password == "passworx")
     }
 
     @MainActor @Test func theInvitationsKeys() {
@@ -210,7 +227,7 @@ struct MacsScreenTests {
         #expect(press([.character("2")], &state).isEmpty)
         let question = Self.text(state).joined(separator: "\n")
         #expect(question.contains("Remove Office mini?") && question.contains("Office mini is offline, so this Mac's key"))
-        #expect(press([.character("1")], &state) == [.removeMac(id)])
+        #expect(press([.character("1")], &state) == [.removeMac(id, wasConnected: false)])
         #expect(state.screen == .macs)
     }
 

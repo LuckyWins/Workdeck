@@ -43,7 +43,10 @@ final class MacConnection {
 
     private var running: Task<Void, Never>?
     private var isStopping = false
-    private var pause: Task<Void, Never>?
+    /// Stopped to go on soon: it reads as connecting meanwhile.
+    private var isSuspended = false
+    /// Between two rounds.
+    private(set) var pause: Task<Void, Never>?
     /// One that came during a round: the next follows at once.
     private var called: Call?
     private var process: (any SSHProcess)?
@@ -70,7 +73,7 @@ final class MacConnection {
 
     func start() {
         guard running == nil else { return }
-        isStopping = false
+        (isStopping, isSuspended) = (false, false)
         set(.connecting)
         running = Task {
             await run()
@@ -113,6 +116,13 @@ final class MacConnection {
         await running?.value
     }
 
+    /// Stops until the next `start`, for another connection to the same Mac.
+    func suspend() async {
+        isSuspended = true
+        if !isConnected { set(.connecting) }
+        await stop()
+    }
+
     /// As Workdeck quits, which waits for nothing.
     func quit() {
         isStopping = true
@@ -152,8 +162,8 @@ final class MacConnection {
             if attempt.lasted >= Self.steady { failures = 0 }
             if called != .tryNow {
                 set(.offline(attempt.reason, since: mac.lastContact))
-                // `sshd` there holds repeated refusals against this Mac.
-                if attempt.reason == .removedThere { return }
+                // `sshd` there holds repeated refusals against this Mac, and an ID that is gone does not come back.
+                if [.removedThere, .newInstallation].contains(attempt.reason) { return }
                 if called == nil { await rest(Self.pauses[min(failures, Self.pauses.count - 1)]) }
             }
             failures += 1
@@ -170,7 +180,11 @@ final class MacConnection {
     /// Every way there in turn. Returns when none led to a link, or once that has ended.
     private func round(startsApp: Bool) async -> Attempt {
         var ways: [SSHRoute] = []
-        if let host = mac.configHost, let route = await resolver.route(host) { ways.append(route) }
+        if let host = mac.configHost, var route = await resolver.route(host) {
+            // The link checks the Mac's key by a file of its own.
+            (route.keyAlias, route.keyCheck) = (nil, nil)
+            ways.append(route)
+        }
         for address in mac.addresses {
             let route = SSHRoute(host: address.host, port: address.port, user: mac.user, way: .direct)
             if !ways.contains(route) { ways.append(route) }
@@ -227,9 +241,13 @@ final class MacConnection {
         if case .connected(let since) = status {
             attempt.lasted = now().timeIntervalSince(since)
             attempt.reason = Self.reason(end, saidBySSH: nil)
-            if !isStopping { set(.offline(attempt.reason, since: mac.lastContact)) }
+            if isSuspended { set(.connecting) } else if !isStopping { set(.offline(attempt.reason, since: mac.lastContact)) }
             await close(process)
             return attempt
+        }
+        if let version = session.theirs?.version, version != mac.version {
+            mac.version = version
+            onChange?(status, nil)
         }
         let outcome = await close(process)
         // With the marker it was Workdeck there that ended, as it quit in that moment.
@@ -245,7 +263,8 @@ final class MacConnection {
         case .refused(.nobodyLoggedIn): return .nobodyLoggedIn
         case .updateThere: return .updateThere
         case .updateHere: return .updateHere
-        case .wrongMac: return .otherMac
+        // `ssh` found the right key.
+        case .wrongMac: return .newInstallation
         // `ssh` that is ended for its silence ends as the command there does, which says nothing.
         case .refused, .garbled, .silent: return .noAnswer
         case .closed: break
@@ -253,11 +272,11 @@ final class MacConnection {
         guard let outcome else { return .noAnswer }
         return switch SSHFailure.read(outcome) {
         case .refusedKey: .removedThere
-        case .otherKey: .otherMac
+        case .otherKey, .unknownKey: .otherMac
         // Workdeck is away there, as in the moment of an update.
         case .noCommand: .notRunning
         // Once the disk of a Mac is open that was still locked, the key counts there.
-        case .noAnswer, .refusedWithoutKeys: .noAnswer
+        case .noAnswer, .refusedWithoutKeys, .tooManyTries: .noAnswer
         // It got in, and what ran there was not Workdeck: another key opened a shell.
         case .other: outcome.status == 255 ? .noAnswer : .removedThere
         }
@@ -272,6 +291,8 @@ final class MacConnection {
         let worked = mac.addresses.first { route.way == .direct && $0.host == route.host && $0.port == route.port }
         let first = worked ?? (told.isEmpty ? mac.addresses.first : nil)
         mac.addresses = (first.map { [$0] } ?? []) + told.filter { $0 != first }
+        // One, so the list does not grow with the places this Mac has been.
+        if let added = mac.addedAddress, !mac.addresses.contains(added) { mac.addresses.append(added) }
         mac.lastContact = now()
     }
 
@@ -307,6 +328,7 @@ final class MacConnection {
 
     /// Ends one that Workdeck left behind as it crashed, or that a terminal still uses, and every terminal on it.
     private func exitSharedConnection() async {
+        guard FileManager.default.fileExists(atPath: folder.controlURL(mac.id).path) else { return }
         _ = await ssh.run(["-F", folder.configURL(mac.id).path, "-O", "exit", mac.id.text], limit: Self.patience)
         try? FileManager.default.removeItem(at: folder.controlURL(mac.id))
     }
@@ -324,8 +346,9 @@ private extension MacOffline {
         switch self {
         case .removedThere: 0
         case .notRunning, .nobodyLoggedIn, .updateThere, .updateHere: 1
-        case .otherMac: 2
-        case .noAnswer: 3
+        case .newInstallation: 2
+        case .otherMac: 3
+        case .noAnswer: 4
         }
     }
 
