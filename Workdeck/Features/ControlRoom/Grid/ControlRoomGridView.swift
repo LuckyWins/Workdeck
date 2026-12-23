@@ -82,6 +82,16 @@ struct ControlRoomGridView: View {
                     .accessibilityHidden(isHidden)
             }
         }
+        .overlay {
+            let id = shown.layout.id
+            ControlRoomGridBorders(
+                shape: shown.layout.shape, smallest: ControlRoomPaneMetrics.smallestPane,
+                isEnabled: zoomed == nil && grid.pickerSlot == nil && !grid.showsCard,
+                onResize: { grid.resize(to: $0, of: id) }, onEnd: { grid.resizeEnded() }
+            )
+            // A view for each layout: a drag goes with the one it began in, also when that layout comes back.
+            .id(id)
+        }
         .anchorPreference(key: ControlRoomPanesFrame.self, value: .bounds) { $0 }
     }
 

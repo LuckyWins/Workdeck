@@ -21,7 +21,8 @@ nonisolated struct ControlRoomGridHandles {
     /// Borders less than a pixel apart look like one, and move as one.
     private static let sameHeight: CGFloat = 0.5
 
-    /// Crossings first: they win over the borders under them. None for borders that cannot move.
+    /// Crossings first: they win over the borders under them. None for borders that cannot move. What a crossing's area
+    /// covers of the panes' corners is still the panes' (`handle(at:)`).
     let all: [(handle: ControlRoomGridHandle, area: CGRect)]
 
     private let shape: ControlRoomGridShape
@@ -72,12 +73,37 @@ nonisolated struct ControlRoomGridHandles {
         all = crossings + borders
     }
 
-    /// Of two crossings that lie over each other, the one whose middle is nearer.
+    /// Only in a gap, at no point of a pane. Of two crossings that lie over each other, the one whose middle is nearer.
     func handle(at point: CGPoint) -> ControlRoomGridHandle? {
         let hits = all.filter { $0.area.contains(point) }
+        guard hits.contains(where: { $0.handle.borders.count == 1 }) else { return nil }
         func distance(_ area: CGRect) -> CGFloat { hypot(area.midX - point.x, area.midY - point.y) }
         return hits.filter { $0.handle.borders.count > 1 }.min { distance($0.area) < distance($1.area) }?.handle
             ?? hits.first?.handle
+    }
+
+    /// The gaps cut up by what is taken there, for the pointer: the crossings, and the borders without them.
+    var pointerAreas: [(area: CGRect, handle: ControlRoomGridHandle)] {
+        let crossings = all.filter { $0.handle.borders.count > 1 }
+        return all.filter { $0.handle.borders.count == 1 }.flatMap { border, area in
+            let isWide = area.width > area.height
+            let cuts = crossings.map { (area: $0.area.intersection(area), handle: $0.handle) }.filter { !$0.area.isEmpty }
+                .sorted { isWide ? $0.area.minX < $1.area.minX : $0.area.minY < $1.area.minY }
+            var pieces = cuts
+            var rest = area
+            for cut in cuts {
+                let edge: CGRectEdge = isWide ? .minXEdge : .minYEdge
+                func distance(to end: CGFloat) -> CGFloat { max(0, end - (isWide ? rest.minX : rest.minY)) }
+                pieces.append((rest.divided(atDistance: distance(to: isWide ? cut.area.minX : cut.area.minY), from: edge).slice, border))
+                rest = rest.divided(atDistance: distance(to: isWide ? cut.area.maxX : cut.area.maxY), from: edge).remainder
+            }
+            return (pieces + [(rest, border)]).filter { !$0.area.isEmpty }
+        }
+    }
+
+    /// How far along the grid, or its line, a border is, from 0 to 1.
+    func position(of border: ControlRoomGridBorder) -> Double {
+        track(of: border).shares[...index(of: border)].reduce(0, +)
     }
 
     /// The lines to draw for it, 2 pt wide, and where the dot is (`nil` for a border alone). At a crossing the lines
@@ -210,6 +236,19 @@ nonisolated struct ControlRoomGridHandles {
         axis == .columns
             ? CGRect(x: along.start, y: across.start, width: along.length, height: across.length)
             : CGRect(x: across.start, y: along.start, width: across.length, height: along.length)
+    }
+}
+
+nonisolated extension ControlRoomGridShape {
+    /// A border's name, by the numbers the panes show: "Between panes 2 and 4", "Between columns 1 and 2".
+    func label(of border: ControlRoomGridBorder) -> String {
+        switch border {
+        case .between(let line):
+            return "Between \(axis == .columns ? "columns" : "rows") \(line + 1) and \(line + 2)"
+        case .inside(let line, let pane):
+            let numbers = (0..<paneCount).filter { place(of: $0).line == line }.map { $0 + 1 }
+            return "Between panes \(numbers[pane]) and \(numbers[pane + 1])"
+        }
     }
 }
 
