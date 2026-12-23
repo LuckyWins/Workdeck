@@ -1060,7 +1060,8 @@ final class ControlRoomController {
         guard !refreshIsScheduled else { return }
         refreshIsScheduled = true
         let showing = showing
-        let wait = lastRefreshAt.map { Self.refreshInterval - clock().timeIntervalSince($0) } ?? 0
+        // No longer than the interval, also when the clock was set back since.
+        let wait = lastRefreshAt.map { min(Self.refreshInterval, Self.refreshInterval - clock().timeIntervalSince($0)) } ?? 0
         let sleep = sleep
         track { [weak self] in
             if wait > 0 {

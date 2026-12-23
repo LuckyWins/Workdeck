@@ -1171,6 +1171,21 @@ struct ControlRoomControllerTests {
         #expect(controller.itemRebuilds == rebuilds + 2)
     }
 
+    /// Set back by an hour, it held every refresh for that hour, a "needs you" among them.
+    @Test func aClockSetBackHoldsNoRefreshLonger() async {
+        let held = HeldSleep()
+        lists.claude = [session("live", last: 2)]
+        let controller = makeController { await held.sleep($0) }
+        controller.isOpen = true
+        await controller.settle()
+        held.isHolding = false
+
+        clock.now = clock.now.addingTimeInterval(-3600)
+        controller.receive([event(.userPromptSubmit, 0, session: "live")], from: .claudeCode)
+        await controller.settle()
+        #expect(held.asked.first == .seconds(ControlRoomController.refreshInterval))
+    }
+
     @Test func pruningTouchesNothingUntilTheOldestEventAges() {
         var held = HeldEvents()
         _ = held.take(turn("a", at: 0) + turn("b", at: 100), from: .claudeCode, cutoff: .distantPast)
