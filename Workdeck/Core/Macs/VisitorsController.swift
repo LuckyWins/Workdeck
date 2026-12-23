@@ -69,6 +69,11 @@ final class VisitorsController: VisitorsControlling {
     /// A new Mac has its first link; told with its name.
     @ObservationIgnored var onNewVisitor: ((String) -> Void)?
 
+    /// This Mac's chats, for every Mac with a link.
+    @ObservationIgnored var states: MacStateSource? {
+        didSet { states?.onState = { [weak self] in self?.tell($0) } }
+    }
+
     @ObservationIgnored private let store: MacsStore
     @ObservationIgnored private let facts: any MacFacts
     @ObservationIgnored private let keys: AuthorizedKeys
@@ -87,6 +92,7 @@ final class VisitorsController: VisitorsControlling {
             } else if endActivity == nil {
                 endActivity = beginActivity()
             }
+            watchStates()
         }
     }
     @ObservationIgnored private var endActivity: (() -> Void)?
@@ -205,6 +211,24 @@ final class VisitorsController: VisitorsControlling {
         if seen.map({ abs(since.timeIntervalSince($0)) >= Self.lastSeenLimit }) ?? true { note(link.id, at: since) }
         updateList()
         if isNew, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
+        if let sent = states?.sent { tell(sent, to: link) }
+        watchStates()
+    }
+
+    /// The chats are worked out only while a Mac is there to see them. From the first one on they go out by themselves.
+    private func watchStates() {
+        states?.isWatched = links.values.contains { $0.since != nil }
+    }
+
+    private func tell(_ state: MacState) {
+        for link in links.values where link.since != nil { tell(state, to: link) }
+    }
+
+    /// A link that may not have it ends: one that stayed would show chats as they were. When only the file could not be read, the
+    /// Mac there comes back by itself.
+    private func tell(_ state: MacState, to link: Link) {
+        guard refusal(of: link) == nil else { return endLink(link.id) }
+        link.session?.tell(state)
     }
 
     /// It may have been renamed there since. One without a name keeps the one it had.
@@ -231,7 +255,7 @@ final class VisitorsController: VisitorsControlling {
         updateList()
     }
 
-    /// Everything a link asks for goes through here: `nil` while it is its Mac's link, by the key that Mac has now. The line may
+    /// Everything a link asks for or is told goes through here: `nil` while it is its Mac's link, by the key that Mac has now. The line may
     /// have been replaced since it began.
     private func refusal(of link: Link) -> LinkAnswer? {
         let refusal = links[link.id] === link ? mayLink(link.id, key: link.key) : .notPaired

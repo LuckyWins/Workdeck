@@ -203,8 +203,8 @@ final class CodexSessionsController {
     }
 
     /// Sessions open, listed or still blank: "With sessions" keeps the notch while there is one.
-    var openSessionCount: Int {
-        isHooksConnected ? store.sessions.count + store.blankSessions.count : 0
+    var openSessions: [ClaudeSession] {
+        isHooksConnected ? store.sessions + store.blankSessions : []
     }
 
     private func updateListedSessions() {

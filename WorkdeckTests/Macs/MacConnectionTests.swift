@@ -164,7 +164,7 @@ final class MacConnectionTests {
     }
 
     @Test func withoutACommonVersionTheRowHasTheNewOne() async {
-        var hello = MacHello.made(versions: 2...3)
+        var hello = MacHello.made(versions: 3...4)
         hello.version = "3.0.0"
         ssh.answers = ["10.0.0.2": .mac(hello)]
         let connection = connection(.made(addresses: ["10.0.0.2"]))
@@ -220,7 +220,7 @@ final class MacConnectionTests {
     @Test(arguments: [
         (FakeSSH.Answer.refusal(.notRunning), MacOffline.notRunning), (.refusal(.nobodyLoggedIn), .nobodyLoggedIn),
         (.refusal(.tooMany), .noAnswer), (.refusal(.failed), .noAnswer), (.refusal(.notInstalled), .noAnswer),
-        (.mac(.made(versions: 2...3)), .updateHere), (.mac(.made(versions: 0...0)), .updateThere),
+        (.mac(.made(versions: 3...4)), .updateHere), (.mac(.made(versions: 0...0)), .updateThere),
         (.ends(255), .noAnswer),
         // Its disk is still locked, so it takes no key yet.
         (.ends(255, errors: "sam@10.0.0.2: Permission denied (password,keyboard-interactive).\r\n"), .noAnswer),

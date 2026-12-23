@@ -454,6 +454,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }()
 
+    /// This Mac's chats as the Macs that see it are told of them (other Macs spec §4).
+    private lazy var macStates: MacStateSource = {
+        let (claude, codex) = (claudeCode.sessions, codex.sessions)
+        let reader = MacStateReader(
+            sessions: { claude.openSessions + codex.openSessions },
+            titles: { claude.titles.titles.merging(codex.titles.titles) { first, _ in first } },
+            hooks: { (claude.isHooksConnected, codex.isHooksConnected) },
+            tmux: workdeckTmux)
+        let source = MacStateSource(state: { reader.state() })
+        reader.onListed = { [weak source] in source?.changed() }
+        return source
+    }()
+
     /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).
     func openAddMac() { controlRoomGrid.openAddMac() }
     func openRemoveMac(_ id: MacID) { controlRoomGrid.openRemoveMac(id) }
@@ -494,6 +507,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             visitors.stop()
         }
         Task { await lidSleep.refresh() }
+        visitors.states = macStates
+        notch.onSessionsMayHaveChanged = { [macStates] in macStates.changed() }
         // Before the socket: an old invitation is gone by the first request.
         visitors.start()
         startAppLink()

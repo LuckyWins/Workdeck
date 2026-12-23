@@ -26,6 +26,8 @@ final class NotchComposer {
     @ObservationIgnored private var isStarted = false
     /// The recap records on every refresh and handles its card's buttons (Codex recap spec §5).
     @ObservationIgnored var onRefresh: (() -> Void)?
+    /// The sessions, their titles or their hooks may have changed: the Macs that see this one are told.
+    @ObservationIgnored var onSessionsMayHaveChanged: (() -> Void)?
     @ObservationIgnored var onRecapDismiss: (() -> Void)?
     @ObservationIgnored var onRecapDetails: (() -> Void)?
     /// `Details…` on the Stats tab (notch tabs spec §5).
@@ -199,6 +201,7 @@ final class NotchComposer {
     /// first: in "With sessions" an alert counts as activity, so a hidden notch shows (flash spec §2.3).
     func refresh(alerts: [LimitsAlert] = []) {
         onRefresh?()
+        onSessionsMayHaveChanged?()
         let parts = sources.map(\.notchPart)
         guard !parts.isEmpty else { return }
         // The demo shows only itself: other agents and their real alerts wait (demo mode spec §2.3).

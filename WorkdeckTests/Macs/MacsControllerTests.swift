@@ -136,6 +136,49 @@ final class MacsControllerTests {
         macs.stop()
     }
 
+    // MARK: Their chats
+
+    @Test func itsChatsGoWithTheLink() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made())]
+        let macs = try controller(.made())
+        var changes: [MacID] = []
+        macs.others.onChange = { changes.append($0) }
+        macs.start()
+        #expect(await waitFor { isConnected(macs) })
+        #expect(macs.others.macs.first?.state == nil && macs.others.sessions.isEmpty)
+        await ssh.speak()
+        ssh.there?.tell(.made([.made("chat-1", title: "Fix the flash", tmuxSession: "chat-1"), .made("chat-2")]))
+        #expect(await waitFor { macs.others.sessions.count == 2 })
+        let id = "\(MacID.mini.text)/chat-1"
+        #expect(macs.others.sessions.map(\.id) == [id, "\(MacID.mini.text)/chat-2"])
+        #expect(macs.others.titles == [id: "Fix the flash"])
+        #expect(macs.others.paneNames == [id: id])
+
+        // Its new name changes nothing of them.
+        changes = []
+        macs.rename(.mini, to: "Office")
+        #expect(macs.others.name(of: .mini) == "Office" && macs.others.sessions.count == 2)
+        #expect(changes == [.mini])
+
+        ssh.answers = [:]
+        ssh.there?.end()
+        #expect(await waitFor { !isConnected(macs) })
+        #expect(macs.others.sessions.isEmpty && macs.others.titles.isEmpty && macs.others.paneNames.isEmpty)
+        #expect(macs.others.macs.map(\.id) == [.mini])
+        _ = await macs.remove(.mini)
+        #expect(macs.others.macs.isEmpty)
+        macs.stop()
+    }
+
+    @Test func anOlderWorkdeckReadsUpdateThere() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made(versions: 1...1))]
+        let macs = try controller(.made())
+        macs.start()
+        #expect(await waitFor { if case .offline(.updateThere, _) = macs.macs.first?.status { true } else { false } })
+        #expect(try MacsText.state(#require(macs.macs.first).status, now: dates.now) == "update Workdeck there")
+        macs.stop()
+    }
+
     @Test func offlineKeepsTheTimeOfTheLastContact() async throws {
         ssh.answers = ["mac-mini.local": .mac(.made())]
         let macs = try controller(.made())

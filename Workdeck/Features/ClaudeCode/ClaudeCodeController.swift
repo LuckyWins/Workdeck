@@ -216,7 +216,7 @@ final class ClaudeCodeController {
             sessionsConnected: true,
             // The notch's mode keeps timing real sessions, so its linger is right after the real ones.
             activeCount: sessions.viewState.activeCount,
-            openCount: sessions.openSessionCount,
+            openCount: sessions.openSessions.count,
             isDemo: true,
             sessionTitles: ClaudeCodeDemoScript.titles
         )
@@ -361,7 +361,7 @@ extension ClaudeCodeController: AgentSource {
             showsAccounts: sessions.showsAccounts,
             sessionsConnected: sessions.isHooksConnected,
             activeCount: sessions.viewState.activeCount,
-            openCount: sessions.openSessionCount,
+            openCount: sessions.openSessions.count,
             limitsChangedAt: compact.flatMap { account in account.store.age.map { account.store.now.addingTimeInterval(-$0) } },
             sessionTitles: sessions.titles.titles
         )

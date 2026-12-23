@@ -36,6 +36,8 @@ final class LinkSession {
     var onAsk: ((LinkRequest) async -> LinkAnswer)?
     /// An answer is out: from here on the link may be ended without losing it.
     var onAnswered: ((LinkRequest, LinkAnswer) -> Void)?
+    /// The other Mac's chats, each time it tells them.
+    var onState: ((MacState) -> Void)?
     var onEnd: ((LinkEnd) -> Void)?
     /// A line came from the other Mac, after its hello.
     var onSignOfLife: (() -> Void)?
@@ -112,6 +114,19 @@ final class LinkSession {
         }
     }
 
+    /// This Mac's chats, once the link is ready. A line over `LinkLine.maxBytes` would end it, so a state that long goes without
+    /// its steps, and without its subagents when that is not enough.
+    func tell(_ chats: MacState) {
+        guard state == .ready else { return }
+        var chats = chats
+        var line = LinkMessage.state(chats).line
+        for shorter in [\MacState.withoutSteps, \.withoutAgents] where line.count > LinkLine.maxBytes {
+            chats = chats[keyPath: shorter]
+            line = LinkMessage.state(chats).line
+        }
+        channel.send(line)
+    }
+
     func end() {
         finish(.closed)
     }
@@ -150,6 +165,7 @@ final class LinkSession {
         case .alive where state == .ready: break
         case .ask(let id, let request) where state == .ready: answer(request, id: id)
         case .answer(let id, let answer) where state == .ready: asks.removeValue(forKey: id)?.resume(returning: answer)
+        case .state(let chats) where state == .ready: onState?(chats)
         // Out of its place: nothing is done for a Mac that has not said who it is.
         default: finish(.garbled)
         }

@@ -19,6 +19,8 @@ final class MacsController {
     static let forgetLimit: Duration = .seconds(5)
 
     private(set) var macs: [SeenMac] = []
+    /// Their chats.
+    let others = OtherMacs()
 
     @ObservationIgnored private let store: MacsStore
     @ObservationIgnored private let folder: MacsFolder
@@ -228,6 +230,7 @@ final class MacsController {
     private func connect(_ mac: AddedMac) {
         let connection = connection(for: mac)
         connection.onChange = { [weak self, unowned connection] status, _ in self?.changed(connection, status) }
+        connection.onState = { [weak self, id = mac.id] in self?.others.receive($0, from: id) }
         connections.append(connection)
         if checks[mac.id] == nil {
             added.remove(mac.id)
@@ -267,6 +270,7 @@ final class MacsController {
             return SeenMac(id: mac.id, name: isShared ? "\(name) (\(mac.chip))" : name, version: mac.version, status: connection.status)
         }
         if shown != macs { macs = shown }
+        others.update(shown)
         hold(connected > 0)
     }
 
