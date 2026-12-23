@@ -302,6 +302,23 @@ struct NotchComposerTests {
         #expect(heard == 0)
     }
 
+    /// It is told once: the demo would swallow it.
+    @Test func aNewMacsAlertWaitsForTheDemosEnd() {
+        let composer = makeComposer()
+        var demo = part(.claudeCode)
+        demo.isDemo = true
+        let source = add(demo, to: composer)
+        var heard: [LimitsAlert] = []
+        composer.onAlert = { alert, _ in heard.append(alert) }
+        composer.refresh(alerts: [.macConnected(name: "Studio"), .sessionNeedsYou(project: "a")])
+        composer.refresh()
+        #expect(heard.isEmpty && presenter.flashes.isEmpty)
+        source.notchPart = part(.claudeCode)
+        composer.refresh(alerts: [.sessionNeedsYou(project: "b")])
+        composer.refresh()
+        #expect(heard == [.macConnected(name: "Studio"), .sessionNeedsYou(project: "b")] && presenter.flashes == [heard])
+    }
+
     @Test func suspendingHidesTheNotchAndHoldsAlerts() throws {
         let composer = makeComposer()
         add(part(.claudeCode, sessions: [session("a", at: 0)]), to: composer)

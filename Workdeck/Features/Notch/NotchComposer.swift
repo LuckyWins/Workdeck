@@ -49,6 +49,8 @@ final class NotchComposer {
     /// The quick notes panel is open where the notch is: the notch hides and alerts wait (quick notes spec §3).
     @ObservationIgnored private(set) var isSuspended = false
     @ObservationIgnored private var suspendedAlerts: [LimitsAlert] = []
+    /// A new Mac is told of once: it waits for the demo's end.
+    @ObservationIgnored private var alertsAfterDemo: [LimitsAlert] = []
     /// The limits' level while the menu bar text would show them but the mode hides it; `.noData` otherwise.
     private(set) var iconLevel = LimitsLevel.noData
 
@@ -199,7 +201,10 @@ final class NotchComposer {
         guard !parts.isEmpty else { return }
         // The demo shows only itself: other agents and their real alerts wait (demo mode spec §2.3).
         let demoParts = parts.filter(\.isDemo)
-        let alerts = demoParts.isEmpty ? alerts : []
+        let isNewMac = { (alert: LimitsAlert) in if case .macConnected = alert { true } else { false } }
+        let waited = alertsAfterDemo
+        alertsAfterDemo = demoParts.isEmpty ? [] : waited + alerts.filter(isNewMac)
+        let alerts = demoParts.isEmpty ? waited + alerts : []
         if !alerts.isEmpty {
             noteAlerts()
         }
