@@ -8,8 +8,8 @@ final class RemoveMacModel {
     private(set) var isRemoving = false
     /// It is gone from here, but the Mac there, online, did not say that the key is.
     private(set) var isUnconfirmed = false
-    /// Whether it was as Remove was pressed: its link ends with it.
-    private var wasOnline: Bool?
+    /// As it was when Remove was pressed: its link ends with it.
+    private var before: MacStatus?
     @ObservationIgnored private let id: MacID
     @ObservationIgnored private let macs: MacsController
 
@@ -20,25 +20,31 @@ final class RemoveMacModel {
     }
 
     /// The key stays there, or did.
-    var keyStays: Bool { isUnconfirmed || !(wasOnline ?? isOnline) }
+    var keyStays: Bool { isUnconfirmed || !isOnline && !isKeyGone }
+
+    /// The Mac there took it out before.
+    var isKeyGone: Bool {
+        if case .offline(.removedThere, _) = status { true } else { false }
+    }
+
+    private var status: MacStatus? { before ?? macs.macs.first { $0.id == id }?.status }
 
     private var isOnline: Bool {
-        if case .connected = macs.macs.first(where: { $0.id == id })?.status { true } else { false }
+        if case .connected = status { true } else { false }
     }
 
     /// `true` when there is nothing more to say.
     func remove() async -> Bool {
         guard !isRemoving, !isUnconfirmed else { return isUnconfirmed }
-        let wasOnline = isOnline
-        (self.wasOnline, isRemoving) = (wasOnline, true)
+        (before, isRemoving) = (status, true)
         let isConfirmed = await macs.remove(id)
-        (isRemoving, isUnconfirmed) = (false, wasOnline && !isConfirmed)
+        (isRemoving, isUnconfirmed) = (false, isOnline && !isConfirmed)
         return !isUnconfirmed
     }
 }
 
 /// The card a Mac's Remove… asks with (other Macs spec §5, artboard 0H): what leaves this Mac and, in orange, that the key
-/// stays there while that Mac cannot take it out. One that did not say it did is told of too, with Close alone.
+/// stays there while that Mac cannot take it out, unless it did before. One that did not say it did is told of too, with Close alone.
 struct ControlRoomRemoveMacCard: View {
     static let width: CGFloat = 560
     static let top: CGFloat = 60
@@ -62,7 +68,7 @@ struct ControlRoomRemoveMacCard: View {
                         .font(.system(size: 18, weight: .bold))
                         .foregroundStyle(Color(nsColor: Metrics.text))
                         .accessibilityAddTraits(.isHeader)
-                    Text(verbatim: Words.removeMacMessage(keyStays: model.keyStays))
+                    Text(verbatim: Words.removeMacMessage(keyStays: model.keyStays, isGone: model.isKeyGone))
                         .font(.system(size: 13))
                         .lineSpacing(ControlRoomCloseCardMetrics.lineSpacing(size: 13))
                         .foregroundStyle(Color(nsColor: ControlRoomCloseCardMetrics.message))

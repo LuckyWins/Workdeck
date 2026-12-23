@@ -223,6 +223,10 @@ struct AppMacsLinkTests {
         #expect(await link.add("network/studio.local", user: nil, password: nil) != .success("Added Studio."))
         #expect(stayed)
         #expect(await link.report().candidates.map(\.name) == ["Studio"])
+        // "This Mac" would be the one the command runs on.
+        adder.refusals = [.nobodyLoggedIn]
+        #expect(await link.add("network/studio.local", user: nil, password: nil)
+            == .failure(MacsRefusal(text: "Workdeck's chats need someone logged in at Studio's screen (or automatic login).")))
         adder.signingIn = {}
         #expect(await link.add("network/studio.local", user: nil, password: nil) == .success("Added Studio."))
     }

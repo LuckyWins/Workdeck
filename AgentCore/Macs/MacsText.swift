@@ -25,6 +25,11 @@ nonisolated enum MacsText {
         return lastSeen.map { "last seen " + time($0, now: now, calendar: calendar) } ?? "not connected"
     }
 
+    /// Why nothing can start on another Mac, said on this one.
+    static func nobodyLoggedIn(at mac: String) -> String {
+        "Workdeck's chats need someone logged in at \(mac)'s screen (or automatic login)."
+    }
+
     static func removeVisitorTitle(_ name: String) -> String { "Remove \(name)?" }
     static func removeVisitorMessage(_ name: String) -> String { "\(name) will no longer see this Mac's chats." }
 

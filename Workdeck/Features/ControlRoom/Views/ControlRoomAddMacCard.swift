@@ -98,10 +98,12 @@ struct ControlRoomAddMacCard: View {
             }
         }
         .onChange(of: model.error) { _, error in
-            if let error { announce(error.message(model.name)) }
+            if let error { announce(Words.addMacError(error, name: model.name)) }
         }
         .onChange(of: model.way) { _, way in
-            if case .password = way, model.picked != nil { takesKeyboard = .password }
+            guard case .password = way else { return }
+            if let box = Words.addMacBox(way, name: model.name) { announce(box.title) }
+            if model.picked != nil { takesKeyboard = .password }
         }
     }
 
@@ -231,7 +233,7 @@ struct ControlRoomAddMacCard: View {
     /// Why it did not work, and what helps.
     private func line(_ error: MacAddError) -> some View {
         HStack(spacing: 10) {
-            Text(verbatim: error.message(model.name))
+            Text(verbatim: Words.addMacError(error, name: model.name))
                 .font(.system(size: 12.5))
                 .lineSpacing(ControlRoomWelcomeCardMetrics.lineSpacing(size: 12.5, height: 1.4))
                 .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.warning))

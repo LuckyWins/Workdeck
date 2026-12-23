@@ -174,7 +174,8 @@ final class ControlRoomGridController {
                 let wasAddingMac = dialogs.isAddingMac
                 change()
                 showWaitingQuestion()
-                if wasAddingMac, dialogs.open != nil { keysCountFrom = clock() + Self.keyGrace }
+                // Another that opens meanwhile takes its keys at once.
+                if dialogs.open != nil { keysCountFrom = wasAddingMac ? clock() + Self.keyGrace : nil }
             }
         }
         dialogs.openAddMac = { [weak self] in

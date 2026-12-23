@@ -368,6 +368,21 @@ struct ControlRoomMacRowsTests {
         macs.controller.stop()
     }
 
+    /// A Mac that took this one's key out has nothing left to take out: as the command says it.
+    @Test func aMacThatRemovedThisOneKeepsNoKey() async throws {
+        let macs = try added(.refusal(.notPaired))
+        macs.controller.start()
+        #expect(await ControlRoomHosting.poll {
+            if case .offline(.removedThere, _) = macs.controller.macs.first(where: { $0.id == .studio })?.status { true } else { false }
+        })
+        let model = try #require(RemoveMacModel(.studio, macs: macs.controller))
+        #expect(!model.keyStays && ControlRoomText.removeMacMessage(keyStays: model.keyStays, isGone: model.isKeyGone)
+            == "Its chats and limits leave this Mac. Chats there keep running.")
+        let isDone = await model.remove()
+        #expect(isDone && !model.keyStays && model.isKeyGone && macs.controller.macs.map(\.id) == [.mini])
+        macs.controller.stop()
+    }
+
     /// One that does not say it did is gone from here all the same: the card says so then, and can only be closed.
     @Test func anOnlineMacIsAskedToTakeTheKeyOut() async throws {
         let macs = try added(.mac(.made("Studio", id: .studio)))
@@ -391,7 +406,7 @@ struct ControlRoomMacRowsTests {
             let studio = try await open(.studio)
             let lines = try Self.cardLines(in: window)
             #expect(lines.contains { $0.shows("Remove Studio?") })
-            #expect(ControlRoomText.removeMacMessage(keyStays: studio.keyStays)
+            #expect(ControlRoomText.removeMacMessage(keyStays: studio.keyStays, isGone: studio.isKeyGone)
                 == "Its chats and limits leave this Mac, and this Mac's key is taken out there. Chats there keep running.")
             #expect(try !Self.showsWarning(in: window))
             Cards.return(in: window)

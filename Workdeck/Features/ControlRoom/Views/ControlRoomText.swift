@@ -1058,14 +1058,20 @@ nonisolated extension ControlRoomText {
         }
     }
 
+    /// The adder's words, but "this Mac" in the terminal's is the one it runs on, not the one the card is on.
+    static func addMacError(_ error: MacAddError, name: String) -> String {
+        error == .nobodyLoggedIn ? MacsText.nobodyLoggedIn(at: name) : error.message(name)
+    }
+
     static func removeMacTitle(_ mac: String) -> String { "Remove \(mac)?" }
     static let removeMac = "Remove"
     /// The main button for VoiceOver while the Mac there is asked.
     static let removeMacRemoving = "Removing the Mac"
 
-    /// `keyStays`: the Mac there cannot be asked to take this one's key out, or did not say that it did.
-    static func removeMacMessage(keyStays: Bool) -> String {
-        "Its chats and limits leave this Mac\(keyStays ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
+    /// `keyStays`: the Mac there cannot be asked to take this one's key out, or did not say that it did. `isGone`: it took
+    /// the key out before.
+    static func removeMacMessage(keyStays: Bool, isGone: Bool) -> String {
+        "Its chats and limits leave this Mac\(keyStays || isGone ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
     }
 
     static func removeMacKeyStays(_ mac: String) -> String {
