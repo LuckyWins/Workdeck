@@ -1285,6 +1285,13 @@ final class ControlRoomController {
     /// The processes of those chats; one that took such a PID since is none.
     var claudeProcesses: Set<Int32> { Set(claudeSessions().compactMap { ownProcess(of: $0)?.pid }) }
 
+    /// The live chats of both agents by their process, one without a prompt yet too: whose the load is (load bar spec §3).
+    var loadChats: [Int32: [String]] {
+        (claudeSessions() + codexSessions()).reduce(into: [:]) { chats, session in
+            if let process = ownProcess(of: session) { chats[process.pid, default: []].append(session.id) }
+        }
+    }
+
     /// Whether any process runs the chat, as far as the store knows; one it knows no process of counts as running.
     func isRunning(chat sessionID: String) -> Bool {
         guard let session = claudeSessions().first(where: { $0.id == sessionID }) else { return false }
