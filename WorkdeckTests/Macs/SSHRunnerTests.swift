@@ -172,7 +172,10 @@ struct SSHRunnerTests {
         let app = own.merging(["PATH": "/opt/x", "SSH_AUTH_SOCK": "/tmp/agent", "SSH_ASKPASS": "/opt/x/ask", "GIT_DIR": "/y"]) { $1 }
         let system = own.merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]) { $1 }
         #expect(SSHEnvironment.variables(usersConfiguration: false, from: app) == system)
-        #expect(SSHEnvironment.variables(usersConfiguration: true, from: app) == system.merging(["SSH_AUTH_SOCK": "/tmp/agent"]) { $1 })
+        // The user's `ProxyCommand` may name a program from Homebrew.
+        #expect(SSHEnvironment.variables(usersConfiguration: true, from: app) == own.merging([
+            "SSH_AUTH_SOCK": "/tmp/agent", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+        ]) { $1 })
 
         let env = SystemSSH(program: URL(filePath: "/usr/bin/env"))
         let ran = try #require(await env.run([], limit: .seconds(50)))

@@ -54,10 +54,12 @@ nonisolated enum SSHFailure: Equatable, Sendable {
 }
 
 nonisolated enum SSHEnvironment {
-    /// What `ssh` gets of Workdeck's variables; with the user's own configuration, that of a jump too, also where their agent is.
+    /// What `ssh` gets of Workdeck's variables; with the user's own configuration, that of a jump too, also where their agent is,
+    /// and Homebrew's folders, where the program of a `ProxyCommand` often is.
     static func variables(usersConfiguration: Bool, from app: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         let passedOn = ["HOME", "USER", "LOGNAME"] + (usersConfiguration ? ["SSH_AUTH_SOCK"] : [])
-        return app.filter { passedOn.contains($0.key) }.merging(["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]) { $1 }
+        let path = "/usr/bin:/bin:/usr/sbin:/sbin" + (usersConfiguration ? ":/opt/homebrew/bin:/usr/local/bin" : "")
+        return app.filter { passedOn.contains($0.key) }.merging(["PATH": path]) { $1 }
     }
 }
 
