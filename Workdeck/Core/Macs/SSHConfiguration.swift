@@ -19,6 +19,8 @@ nonisolated struct SSHRoute: Equatable, Sendable {
         var isStrict = false
         /// Their `KnownHostsCommand`, as `ssh` printed it.
         var command: String?
+        /// Their `RevokedHostKeys`.
+        var revoked: String?
     }
 
     nonisolated enum Way: Equatable, Sendable {

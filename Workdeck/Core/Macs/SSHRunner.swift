@@ -52,8 +52,10 @@ nonisolated enum SSHFailure: Equatable, Sendable {
         let lines = outcome.errors.split(whereSeparator: \.isNewline)
         // After these come words that the server chose, line breaks among them, and it need not have shown yet whose it is: none of
         // them may read as an answer of the Mac's.
-        if lines.contains(where: { $0.hasPrefix("Received disconnect from ") || $0.hasPrefix("Disconnected from ") }) {
-            return lines.contains { $0.contains("Too many authentication failures") } ? .tooManyTries : .noAnswer
+        if let end = lines.firstIndex(where: { $0.hasPrefix("Received disconnect from ") || $0.hasPrefix("Disconnected from ") }) {
+            // When `ssh` then loses its own connection too, it was a jump host that hung up.
+            let isJumps = lines[end...].contains { $0.hasPrefix("Connection closed") }
+            return !isJumps && lines.contains { $0.contains("Too many authentication failures") } ? .tooManyTries : .noAnswer
         }
         if lines.contains(where: { $0.contains("Their offer:") }) { return .other }
         // The last that says something: a jump and the shell there speak before `ssh` ends.

@@ -18,6 +18,14 @@ final class MacConnection {
     /// With the hello when it connected.
     var onChange: ((MacStatus, MacHello?) -> Void)?
 
+    /// Where someone signed in to it again while it did not answer. Nothing has shown yet that this is the Mac: it is tried first,
+    /// and is a part of `mac` only once a link came over it.
+    enum NewWay: Equatable {
+        case address(SSHAddress)
+        case configHost(String)
+    }
+    var newWay: NewWay?
+
     /// What may end a pause.
     private enum Call {
         /// This Mac woke, or is on another network.
@@ -132,11 +140,11 @@ final class MacConnection {
 
     /// One round, for a Mac that is about to be added: its hello, once the link that brought it has ended. That waits for
     /// `onHello`; a caller cancelled from the hello on changes nothing any more.
-    func check(onHello: @escaping () async -> Void) async -> MacHello? {
-        onChange = { [unowned self] status, _ in
-            guard case .connected = status else { return }
+    func check(onHello: @escaping (MacHello) async -> Void) async -> MacHello? {
+        onChange = { [unowned self] _, hello in
+            guard let hello else { return }
             Task {
-                await onHello()
+                await onHello(hello)
                 session?.end()
             }
         }
@@ -179,21 +187,22 @@ final class MacConnection {
 
     /// Every way there in turn. Returns when none led to a link, or once that has ended.
     private func round(startsApp: Bool) async -> Attempt {
-        var ways: [SSHRoute] = []
-        if let host = mac.configHost, var route = await resolver.route(host) {
-            // The link checks the Mac's key by a file of its own.
-            (route.keyAlias, route.keyCheck) = (nil, nil)
-            ways.append(route)
+        let newWay = newWay
+        let new: SSHRoute? = switch newWay {
+        case .address(let address): route(to: address)
+        case .configHost(let host): await route(to: host)
+        case nil: nil
         }
-        for address in mac.addresses {
-            let route = SSHRoute(host: address.host, port: address.port, user: mac.user, way: .direct)
-            if !ways.contains(route) { ways.append(route) }
-        }
+        var ways = new.map { [$0] } ?? []
+        if let host = mac.configHost, let route = await route(to: host), !ways.contains(route) { ways.append(route) }
+        for route in mac.addresses.map(route) where !ways.contains(route) { ways.append(route) }
         var found = Attempt()
         for way in ways where !isStopping {
-            let attempt = await self.attempt(way, startsApp: startsApp)
+            let attempt = await self.attempt(way, by: way == new ? newWay : nil, startsApp: startsApp)
             if attempt.hello != nil { return attempt }
             if attempt.reason.rank < found.reason.rank { found = attempt }
+            // It led to another Mac, which is not to be spoken of each time.
+            if way == new, attempt.reason == .otherMac, self.newWay == newWay { self.newWay = nil }
             // The Mac itself has answered for this user: at its other addresses it would say the same, and hold each refusal
             // against this Mac.
             if attempt.reason.isTheMacs, way.user == mac.user { break }
@@ -201,8 +210,19 @@ final class MacConnection {
         return found
     }
 
+    private func route(to address: SSHAddress) -> SSHRoute {
+        SSHRoute(host: address.host, port: address.port, user: mac.user, way: .direct)
+    }
+
+    private func route(to host: String) async -> SSHRoute? {
+        guard var route = await resolver.route(host) else { return nil }
+        // The link checks the Mac's key by a file of its own.
+        (route.keyAlias, route.keyCheck) = (nil, nil)
+        return route
+    }
+
     /// One `ssh`, from its start to its end.
-    private func attempt(_ route: SSHRoute, startsApp: Bool) async -> Attempt {
+    private func attempt(_ route: SSHRoute, by newWay: NewWay?, startsApp: Bool) async -> Attempt {
         var attempt = Attempt()
         guard let configuration = SSHConfiguration.text(route, id: mac.id, folder: folder) else {
             WorkdeckLog.macs.error("a way to a Mac does not fit in a configuration for ssh")
@@ -231,7 +251,7 @@ final class MacConnection {
                 // What was asked for is here. Kept until the link ends, it would start the app that the user has just quit there.
                 called = nil
                 attempt.hello = hello
-                learn(hello, over: route)
+                learn(hello, over: route, by: newWay)
                 set(.connected(since: now()), hello)
             }
             session.onSignOfLife = { [unowned self] in mac.lastContact = now() }
@@ -282,10 +302,19 @@ final class MacConnection {
         }
     }
 
-    private func learn(_ hello: MacHello, over route: SSHRoute) {
+    private func learn(_ hello: MacHello, over route: SSHRoute, by newWay: NewWay?) {
         (mac.name, mac.chip, mac.version) = (hello.name, hello.chip, hello.version)
         if !hello.hostKeys.isEmpty { mac.hostKeys = hello.hostKeys }
         let told = hello.addresses.compactMap { SSHAddress($0) }
+        switch newWay {
+        case .address(let address):
+            mac.addresses.append(address)
+            // One that the Mac names itself needs no keeping, so the one before is not given up for it.
+            if !told.contains(address) { mac.addedAddress = address }
+        case .configHost(let host): mac.configHost = host
+        case nil: break
+        }
+        self.newWay = nil
         // The last one that worked stays first, also one that the Mac there does not know of. By a host of the user's configuration
         // none has: the old one is only better than nothing.
         let worked = mac.addresses.first { route.way == .direct && $0.host == route.host && $0.port == route.port }

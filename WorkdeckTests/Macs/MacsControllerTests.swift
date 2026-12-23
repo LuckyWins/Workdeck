@@ -480,6 +480,74 @@ final class MacsControllerTests {
         macs.stop()
     }
 
+    // MARK: A new way to a Mac in the list
+
+    private let outside = "mini.example.com:2222"
+
+    /// Offline, and known by a name that only the user has.
+    private func away() async throws -> MacsController {
+        let macs = try controller(.made(addresses: ["10.0.0.2", outside], configHost: "mini", addedAddress: outside))
+        macs.start()
+        #expect(await waitFor { macs.macs.first?.status == .offline(.noAnswer, since: nil) })
+        return macs
+    }
+
+    @Test(arguments: [true, false]) func aNewAddressLeavesTheOneFromOutside(isNamed: Bool) async throws {
+        let macs = try await away()
+        ssh.answers = ["10.0.0.7": .mac(.made(addresses: isNamed ? ["10.0.0.7"] : ["mac-mini.local"]))]
+        #expect(macs.tryNow(at: .made(addresses: ["10.0.0.7"], addedAddress: "10.0.0.7")))
+        #expect(await waitFor { isConnected(macs) })
+        let kept = try #require(store().macs.first)
+        #expect(kept.addresses.map(\.text) == (isNamed ? ["10.0.0.7", outside] : ["10.0.0.7", "mac-mini.local"]))
+        #expect(kept.addedAddress?.text == (isNamed ? outside : "10.0.0.7"))
+        #expect(kept.configHost == "mini")
+        macs.stop()
+    }
+
+    @Test func aNewHostIsKeptOnceItWorked() async throws {
+        let macs = try await away()
+        ssh.routes["studio"] = "hostname 10.0.0.8\nport 22\nuser sam\nproxyjump gate\n"
+        ssh.answers = ["10.0.0.8": .mac(.made(addresses: ["10.0.0.2"]))]
+        #expect(macs.tryNow(at: .made(configHost: "studio")))
+        #expect(await waitFor { isConnected(macs) })
+        #expect(store().macs.first?.configHost == "studio")
+        #expect(store().macs.first?.addresses.map(\.text) == ["10.0.0.2", outside])
+        macs.stop()
+    }
+
+    /// Any server can say that it is this Mac.
+    @Test(arguments: [("10.0.0.7", nil), (nil, "studio")] as [(String?, String?)])
+    func aNewWayThatDoesNotWorkChangesNothing(address: String?, host: String?) async throws {
+        let macs = try await away(), kept = store().macs, tried = ssh.tried.count
+        ssh.routes["studio"] = "hostname 10.0.0.7\nport 22\nuser sam\nproxyjump gate\n"
+        ssh.answers = ["10.0.0.7": .otherKey]
+        #expect(macs.tryNow(at: .made(addresses: ["10.0.0.7"], configHost: host, addedAddress: address)))
+        #expect(await waitFor { macs.macs.first?.status == .offline(.otherMac, since: nil) })
+        #expect(ssh.tried[tried] == "10.0.0.7 link start")
+        #expect(store().macs == kept)
+        // It is no way to this Mac, so the row does not go on speaking of it.
+        ssh.answers = ["10.0.0.2": .mac(.made(addresses: ["10.0.0.2"]))]
+        let count = ssh.tried.count
+        macs.tryNow(.mini)
+        #expect(await waitFor { isConnected(macs) })
+        #expect(ssh.tried.count == count + 1)
+        #expect(store().macs.first?.addedAddress?.text == outside && store().macs.first?.configHost == "mini")
+        macs.stop()
+    }
+
+    /// Removed there and added again at home.
+    @Test(arguments: [true, false]) func addedAnewItKeepsTheWayFromOutside(isNamed: Bool) async throws {
+        let macs = try await away()
+        ssh.answers = ["10.0.0.7": .mac(.made(addresses: isNamed ? ["10.0.0.7"] : ["mac-mini.local"]))]
+        #expect(try await macs.addOnceLinked(.made(addresses: ["10.0.0.7"], addedAddress: "10.0.0.7")))
+        #expect(await waitFor { isConnected(macs) })
+        let kept = try #require(store().macs.first)
+        #expect(kept.addedAddress?.text == (isNamed ? outside : "10.0.0.7"))
+        #expect(kept.addresses.map(\.text) == (isNamed ? ["10.0.0.7", outside] : ["10.0.0.7", "mac-mini.local"]))
+        #expect(kept.configHost == "mini")
+        macs.stop()
+    }
+
     /// Its row is there until the check's `ssh` has ended.
     @Test func whatIsDoneToTheOldRowDoesNotUndoTheAdding() async throws {
         ssh.answers = ["10.0.0.2": .refusedKey]

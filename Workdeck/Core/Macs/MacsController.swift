@@ -87,20 +87,18 @@ final class MacsController {
     }
 
     /// Someone signed in to a Mac that is in the list: when it does not answer, it is tried again, that way first. `true` when it
-    /// had not been known.
+    /// had not been known; it is kept once a link came over it.
     func tryNow(at login: AddedMac) -> Bool {
         guard let connection = connection(login.id), case .offline = connection.status else { return false }
-        var mac = connection.mac
+        var isNew = false
         if let address = login.addedAddress {
-            mac.addedAddress = address
-            mac.addresses = [address] + mac.addresses.filter { $0 != address }
-        } else {
-            mac.configHost = login.configHost ?? mac.configHost
+            isNew = !connection.mac.addresses.contains(address)
+            connection.newWay = .address(address)
+        } else if let host = login.configHost {
+            isNew = host != connection.mac.configHost
+            connection.newWay = .configHost(host)
         }
-        let isNew = mac.configHost != connection.mac.configHost || mac.addresses.count > connection.mac.addresses.count
-        connection.mac = mac
-        save(mac)
-        tryNow(mac.id)
+        tryNow(login.id)
         return isNew
     }
 
@@ -124,10 +122,10 @@ final class MacsController {
     /// Mac there keeps the key, so it is saved here in that moment, whatever becomes of the caller. When it cannot be, the Mac
     /// there is asked to forget this one while the link holds; `MacAddError.keyStays` when it does not say that it did.
     func addOnceLinked(_ mac: AddedMac) async throws -> Bool {
-        var failure: (any Error)?
-        let hello = await check(mac) { [self] link in
+        var (mac, failure) = (mac, (any Error)?.none)
+        let hello = await check(mac) { [self] link, hello in
             do {
-                _ = try keep(mac)
+                mac = try keep(mac, named: hello.addresses.compactMap { SSHAddress($0) })
             } catch {
                 failure = await forget(over: link) ? error : MacAddError.keyStays
             }
@@ -139,14 +137,14 @@ final class MacsController {
     }
 
     /// One round without a row; `nil` when no way there led to a hello. With the hello comes `onHello`, while the link holds.
-    func check(_ mac: AddedMac, onHello: @escaping (MacConnection) async -> Void = { _ in }) async -> MacHello? {
+    func check(_ mac: AddedMac, onHello: @escaping (MacConnection, MacHello) async -> Void = { _, _ in }) async -> MacHello? {
         guard checks[mac.id] == nil else { return nil }
         let check = connection(for: mac)
         checks[mac.id] = check
         // The Mac is added again: both have the same files. One that waits for Try Now goes on waiting.
         let old = connection(mac.id).flatMap { $0.isRunning ? $0 : nil }
         await old?.suspend()
-        let hello = await check.check { await onHello(check) }
+        let hello = await check.check { await onHello(check, $0) }
         // Workdeck quits.
         guard checks.removeValue(forKey: mac.id) != nil else { return hello }
         // Its end does the rest.
@@ -194,10 +192,17 @@ final class MacsController {
     // MARK: Parts
 
     /// In the list's file, as it will be shown. The row it takes the place of has it from now on, and would write its own back.
-    private func keep(_ mac: AddedMac) throws -> AddedMac {
+    /// What only the user knew of the way there stays, unless there is something new of that kind: `named` are the addresses that
+    /// the Mac there knows by itself.
+    private func keep(_ mac: AddedMac, named: [SSHAddress] = []) throws -> AddedMac {
         var mac = mac
         let old = connection(mac.id)
         mac.givenName = mac.givenName ?? old?.mac.givenName
+        mac.configHost = mac.configHost ?? old?.mac.configHost
+        if let added = old?.mac.addedAddress {
+            if mac.addedAddress.map(named.contains) ?? true { mac.addedAddress = added }
+            if mac.addedAddress == added, !mac.addresses.contains(added) { mac.addresses.append(added) }
+        }
         try store.save(mac)
         old?.mac = mac
         return mac

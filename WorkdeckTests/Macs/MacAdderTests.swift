@@ -288,6 +288,7 @@ final class MacAdderTests {
           GlobalKnownHostsFile "\(home.path)/the system's 100%/known"
           StrictHostKeyChecking yes
           KnownHostsCommand /usr/bin/printf "a b" %H
+          RevokedHostKeys "\(home.path)/my keys 100%%/revoked"
         Host lab
           HostName 10.0.0.8
           KnownHostsCommand /usr/bin/printf %n
@@ -301,6 +302,7 @@ final class MacAdderTests {
             #expect(values["userknownhostsfile"]?.hasPrefix(temporary.path) == true)
             #expect(values["userknownhostsfile"]?.hasSuffix("/known_hosts \(home.path)/my keys 100%/known /dev/null") == true)
             #expect(values["globalknownhostsfile"] == "\(home.path)/the system's 100%/known")
+            #expect(values["revokedhostkeys"] == "\(home.path)/my keys 100%/revoked")
             // `ssh` runs it with its own variables.
             #expect(values["knownhostscommand"] == (isPassword ? "/usr/bin/env -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE " : "") + #"/usr/bin/printf "a b" %H"#)
             login.close()
@@ -322,6 +324,7 @@ final class MacAdderTests {
     @Test func afterTooManyKeysAPasswordIsAsked() async {
         ssh.doors = ["mac-mini.local": .ends(255, errors: "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\n")]
         #expect(await error(adder().look(mini)) == .needsPassword)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .wrongPassword)
     }
 
     @Test func aTypedUserAndPortAreUsed() async throws {
@@ -554,10 +557,26 @@ final class MacAdderTests {
         ssh.doors = ["10.0.0.7": .mac(.made(hostKeys: [AddedMac.madeKey]))]
         let adder = adder()
         #expect(try await error(adder.add(adder.look(.address(user: nil, SSHAddress("10.0.0.7")!)).get())) == .foundAgain)
-        #expect(store.macs.first?.addresses.map(\.text) == ["10.0.0.7", "10.0.0.2"])
         #expect(await waitFor { if case .connected = macs.macs.first?.status { true } else { false } })
-        #expect(store.macs.first?.addedAddress?.text == "10.0.0.7")
+        #expect(store.macs.first?.addresses.map(\.text) == ["10.0.0.7", "10.0.0.2"])
+        #expect(store.macs.first?.addedAddress?.text == "10.0.0.2")
         macs.stop()
+    }
+
+    /// As with an `sshd` on another port, which Workdeck there does not ask: `ssh` notes no key that the user has already.
+    @Test(arguments: [22, 2222]) func aMacThatNamesNoKeyIsKnownByTheUsersFiles(port: Int) async throws {
+        let known = home.appending(path: ".ssh/known_hosts"), other = SSHKeyPair().publicKey
+        try FileManager.default.createDirectory(at: known.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "mac-mini.local \((port == 22 ? key : other).line)\n[mac-mini.local]:2222 \((port == 22 ? other : key).line) sam\n"
+            .write(to: known, atomically: true, encoding: .utf8)
+        let address = SSHAddress("mac-mini.local:\(port)")!
+        ssh.doors = [address.text: .mac(.made())]
+        for isPassword in [false, true] {
+            let adder = adder(), target = MacTarget.address(user: nil, address)
+            let login = try await (isPassword ? adder.signIn(target, user: "sam", password: "s3cret") : adder.look(target)).get()
+            #expect(login.mac.hostKeys == [key])
+            login.close()
+        }
     }
 
     /// Without one the link would be refused each time, as if the Mac there took no keys.
@@ -775,10 +794,12 @@ final class MacAdderTests {
             (.updateHere, "Workdeck on this Mac is too old for this. Update it first."),
             (.invitationEnded, "This invitation has ended. Make a new one on Mac mini."),
             (.otherKey, "This is not the Mac you added: its key is different. Nothing was sent."),
-            (.nobodyLoggedIn, "Workdeck's chats need someone logged in at this Mac's screen (or automatic login)."),
+            (.nobodyLoggedIn, "Workdeck's chats need someone logged in at Mac mini's screen (or automatic login)."),
             (.localNetwork, "macOS keeps Workdeck from this network. Allow it in System Settings → Privacy & Security → Local Network."),
             (.thisMac, "This is this Mac."),
             (.alreadyHere, "Mac mini is already here."),
+            (.foundAgain, "Mac mini is already here. It is tried again at this address, which is kept once it works."),
+            (.noHostKey, "Workdeck on Mac mini could not read that Mac's own key. Connect to it once with ssh, then try again."),
             (.keysRefused, "Mac mini does not take keys for this user."),
             (.failed, "Mac mini could not be added. Try again."),
         ] {
