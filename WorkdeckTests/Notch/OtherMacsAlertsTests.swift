@@ -12,14 +12,16 @@ struct OtherMacsAlertsTests {
         var redraws = 0
     }
 
-    private let others = OtherMacs()
+    private let clock = ManualClock()
+    private let others: OtherMacs
     private let settings = NotchSettings(defaults: makeTestDefaults())
     private let told = Told()
     private let alerts: OtherMacsAlerts
 
     init() {
         (settings.notifyWhenFinished, settings.notifyWhenNeedsYou) = (true, true)
-        let (others, told) = (others, told)
+        let told = told, others = OtherMacs(clock: clock)
+        self.others = others
         alerts = OtherMacsAlerts(others: others, settings: settings, isOn: { told.isOn }) {
             told.all += $0
             told.redraws += 1
@@ -34,7 +36,12 @@ struct OtherMacsAlertsTests {
 
     private func connect(_ offset: TimeInterval = 0) { see(.connected(since: fixedNow + offset)) }
     private func loseTheLink() { see(.offline(.noAnswer, since: fixedNow)) }
-    private func get(_ chats: MacChat...) { others.receive(.made(chats), from: .mini) }
+    private func get(_ chats: MacChat...) { get(chats) }
+    /// Each long enough after the last one to be taken at once.
+    private func get(_ chats: [MacChat]) {
+        clock.advance(by: .seconds(1))
+        others.receive(.made(chats), from: .mini)
+    }
 
     private func chat(_ id: String = "chat-1", _ status: SessionStatus = .working, worked: TimeInterval? = nil, title: String? = "Add last_seen") -> MacChat {
         var session = ClaudeSession(id: id, cwd: "/Users/sam/work/api-server", status: status, since: fixedNow, lastEventAt: fixedNow)
@@ -94,9 +101,9 @@ struct OtherMacsAlertsTests {
         #expect(told.all.isEmpty)
         // One that began meanwhile counts, one that waited before and one that finished do not.
         let back = [chat("chat-2", .waiting), chat("chat-3", .waiting), chat("chat-4", .idle, worked: 7200), chat("chat-9", .waiting)]
-        others.receive(.made(back), from: .mini)
+        get(back)
         #expect(told.all == [.macIsBack(name: "Mac mini", waiting: 2, sessionID: id("chat-2"))])
-        others.receive(.made(back + [chat("chat-5")]), from: .mini)
+        get(back + [chat("chat-5")])
         #expect(told.all.count == 1)
     }
 

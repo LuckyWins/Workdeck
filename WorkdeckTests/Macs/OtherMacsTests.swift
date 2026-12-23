@@ -9,11 +9,15 @@ struct OtherMacsTests {
         var all: [MacID] = []
     }
 
-    private let others = OtherMacs()
+    private let clock = ManualClock()
+    private let others: OtherMacs
     private let changes = Changes()
     private let connected = MacStatus.connected(since: fixedNow)
 
-    init() { others.onChange = { [changes] in changes.all.append($0) } }
+    init() {
+        others = OtherMacs(clock: clock)
+        others.onChange = { [changes] in changes.all.append($0) }
+    }
 
     private func seen(_ id: MacID, _ status: MacStatus, name: String = "Mac mini") -> SeenMac {
         SeenMac(id: id, name: name, version: "1.5.0", status: status)
@@ -59,10 +63,82 @@ struct OtherMacsTests {
         changes.all = []
         others.receive(.made([.made()]), from: .mini)
         others.update([seen(.mini, connected)])
+        clock.advance(by: .milliseconds(250))
+        others.receive(.made([.made()]), from: .mini)
         #expect(changes.all.isEmpty)
         others.update([seen(.mini, connected, name: "Office")])
         #expect(others.sessions.count == 1 && others.name(of: .mini) == "Office")
         #expect(changes.all == [.mini])
+    }
+
+    // MARK: How often
+
+    private func titled(_ title: String) -> MacState { .made([.made("chat-1", title: title)]) }
+    private var title: String? { others.titles["\(MacID.mini.text)/chat-1"] }
+
+    private func waitFor(_ condition: () -> Bool) async -> Bool {
+        var time = OwnTime(.seconds(10))
+        while !condition() {
+            guard time.isLeft() else { return false }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        return true
+    }
+
+    /// The Mac there decides how many it sends, not how many are taken here.
+    @Test func aFloodIsTakenFourTimesASecond() async {
+        others.update([seen(.mini, connected), seen(.studio, connected)])
+        changes.all = []
+        for number in 0..<1000 { others.receive(titled("\(number)"), from: .mini) }
+        #expect(title == "0" && changes.all == [.mini])
+        // Another Mac's do not wait for it.
+        others.receive(titled("Studio's"), from: .studio)
+        #expect(changes.all == [.mini, .studio])
+        // The newest wins, and the last is not lost.
+        #expect(await clock.holds([.milliseconds(250)]))
+        clock.advance(by: .milliseconds(250))
+        #expect(await waitFor { title == "999" })
+        #expect(changes.all == [.mini, .studio, .mini])
+        for number in 1000..<2000 { others.receive(titled("\(number)"), from: .mini) }
+        #expect(await clock.holds([.milliseconds(250)]))
+        #expect(title == "999" && changes.all.count == 3)
+        clock.advance(by: .milliseconds(250))
+        #expect(await waitFor { title == "1999" })
+        // After a pause one is taken at once.
+        clock.advance(by: .milliseconds(250))
+        others.receive(titled("later"), from: .mini)
+        #expect(title == "later")
+    }
+
+    @Test func oneThatWaitsGoesWithTheLink() async {
+        others.update([seen(.mini, connected)])
+        for title in ["one", "two"] { others.receive(titled(title), from: .mini) }
+        others.update([seen(.mini, .connected(since: fixedNow + 5))])
+        #expect(await clock.holds([]))
+        #expect(others.sessions.isEmpty)
+        // The new link's first is taken at once.
+        others.receive(titled("three"), from: .mini)
+        #expect(title == "three")
+        others.receive(titled("four"), from: .mini)
+        others.update([])
+        #expect(await clock.holds([]))
+        #expect(others.titles.isEmpty)
+    }
+
+    /// Two that were worked out apart would lie in two places.
+    @Test func aStateIsWorkedOutOnce() {
+        others.update([seen(.mini, connected)])
+        others.receive(titled("one"), from: .mini)
+        let (one, other) = (others.sessions, others.sessions)
+        #expect(one.withUnsafeBufferPointer { one in other.withUnsafeBufferPointer { one.baseAddress == $0.baseAddress } })
+    }
+
+    @Test func itsDescriptionNamesNothing() {
+        others.update([seen(.mini, connected, name: "Sam's Mac")])
+        others.receive(titled("Fix the login"), from: .mini)
+        var text = "\(others.macs) \(String(reflecting: others.macs))"
+        dump(others.macs, to: &text)
+        for word in ["Sam", "login", "api-server", "chat-1"] { #expect(!text.contains(word), "\(text)") }
     }
 
     /// Blank chats stay out, as this Mac's do.

@@ -446,27 +446,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The Macs that see this one: their keys, invitations and links (other Macs spec §4, §5).
     private(set) lazy var visitors: VisitorsController = {
         let home = FileManager.default.homeDirectoryForCurrentUser
-        let visitors = VisitorsController(
+        return VisitorsController(
             store: macsStore,
             facts: SystemMacFacts(),
             keys: AuthorizedKeys(home: home, command: CommandLineToolLink.standard(home: home, bundle: .main).toolURL),
             hostKeys: LoopbackHostKeys()
         )
-        visitors.hasSession = { [unowned self] name in await workdeckTmux.refresh() ? workdeckTmux.isListed(name) : nil }
-        return visitors
-    }()
-
-    /// This Mac's chats as the Macs that see it are told of them (other Macs spec §4).
-    private lazy var macStates: MacStateSource = {
-        let (claude, codex) = (claudeCode.sessions, codex.sessions)
-        let reader = MacStateReader(
-            sessions: { claude.openSessions + codex.openSessions },
-            titles: { claude.titles.titles.merging(codex.titles.titles) { first, _ in first } },
-            hooks: { (claude.isHooksConnected, codex.isHooksConnected) },
-            tmux: workdeckTmux)
-        let source = MacStateSource(state: { reader.state() })
-        reader.onListed = { [weak source] in source?.changed() }
-        return source
     }()
 
     /// The alerts of the chats this Mac sees on others (other Macs spec §9).
@@ -522,8 +507,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             visitors.stop()
         }
         Task { await lidSleep.refresh() }
-        visitors.states = macStates
-        notch.onSessionsMayHaveChanged = { [macStates] in macStates.changed() }
+        visitors.share(claude: claudeCode, codex: codex, notch: notch, tmux: workdeckTmux)
         // Before the socket: an old invitation is gone by the first request.
         visitors.start()
         startAppLink()

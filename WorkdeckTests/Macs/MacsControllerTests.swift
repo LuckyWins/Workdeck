@@ -147,7 +147,7 @@ final class MacsControllerTests {
         #expect(await waitFor { isConnected(macs) })
         #expect(macs.others.macs.first?.state == nil && macs.others.sessions.isEmpty)
         await ssh.speak()
-        ssh.there?.tell(.made([.made("chat-1", title: "Fix the flash", tmuxSession: "chat-1"), .made("chat-2")]))
+        ssh.there?.tell(MacStateLine(.made([.made("chat-1", title: "Fix the flash", tmuxSession: "chat-1"), .made("chat-2")])))
         #expect(await waitFor { macs.others.sessions.count == 2 })
         let id = "\(MacID.mini.text)/chat-1"
         #expect(macs.others.sessions.map(\.id) == [id, "\(MacID.mini.text)/chat-2"])

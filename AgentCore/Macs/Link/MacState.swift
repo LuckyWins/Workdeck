@@ -46,6 +46,23 @@ nonisolated struct MacState: Codable, Equatable, Sendable {
     }
 }
 
+/// A state as it goes out, made once for all links. A line over `LinkLine.maxBytes` would end them, so a state that long goes
+/// without its steps, and without its subagents when that is not enough.
+nonisolated struct MacStateLine: Sendable, DescribedByType {
+    let line: Data
+    var type: String { "state" }
+
+    init(_ state: MacState) {
+        var state = state
+        var line = LinkMessage.state(state).line
+        for shorter in [\MacState.withoutSteps, \.withoutAgents] where line.count > LinkLine.maxBytes {
+            state = state[keyPath: shorter]
+            line = LinkMessage.state(state).line
+        }
+        self.line = line
+    }
+}
+
 /// One of them. It has what a list, the notch and its alerts show, and no path, process or app of that Mac.
 nonisolated struct MacChat: Codable, Equatable, Sendable {
     static let maxTitle = 200
@@ -76,8 +93,9 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
 
     struct Agent: Codable, Equatable, Sendable {
         var id: String
-        var type: String
-        var description: String?
+        var kind: String
+        /// What it was started for.
+        var task: String?
         var action: String?
         var lines: Lines?
         var startedAt: Date
@@ -89,7 +107,7 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
     var session: String
     var agent: AgentKind
     var title: String?
-    /// In Workdeck's tmux there; `nil` when it runs elsewhere.
+    /// In Workdeck's tmux there; `nil` when it runs elsewhere, or in a session with a name of the user's that is no safe one.
     var tmuxSession: String?
     /// Its name, as that Mac calls it.
     var project: String
@@ -112,7 +130,7 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
         self.session = session.id
         agent = session.agent
         self.title = title.map { MacName.clean($0, limit: Self.maxTitle) }
-        self.tmuxSession = tmuxSession
+        self.tmuxSession = tmuxSession.flatMap(WorkdeckTmux.sessionName(forChat:))
         project = session.projectName
         status = session.status
         since = session.since
@@ -132,13 +150,14 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
         lastStopAt = session.lastStopAt
         statusBeforeCompact = session.statusBeforeCompact
         agents = session.agents.prefix(Self.maxAgents).map {
-            Agent(id: $0.id, type: $0.type, description: $0.description, action: $0.action, lines: $0.actionLines.map(Lines.init),
+            Agent(id: $0.id, kind: $0.type, task: $0.description, action: $0.action, lines: $0.actionLines.map(Lines.init),
                   startedAt: $0.startedAt, model: $0.modelID ?? $0.model, isBackground: $0.isBackground, steps: $0.steps)
         }
     }
 
-    /// As a session of this Mac's lists. Its ID is `MacChatID.make`'s, and its `cwd` only names the project: there is no such
-    /// folder. `nil` for an ID that is no safe name.
+    /// As a session of this Mac's lists. Its ID is `MacChatID.make`'s. Its `cwd` only names the project, and its `instance` an
+    /// account there: a project called "tmp" gives a folder that exists here too, so nothing may be looked up by either. `nil` for
+    /// an ID that is no safe name.
     func chat(on mac: MacID) -> ClaudeSession? {
         guard let id = MacChatID.make(mac, session) else { return nil }
         var chat = ClaudeSession(id: id, cwd: "/" + project, status: status, since: since, lastEventAt: lastEventAt)
@@ -158,7 +177,7 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
         chat.lastStopAt = lastStopAt
         chat.statusBeforeCompact = statusBeforeCompact
         chat.agents = agents.map {
-            RunningAgent(id: $0.id, type: $0.type, description: $0.description, startedAt: $0.startedAt, action: $0.action, model: $0.model,
+            RunningAgent(id: $0.id, type: $0.kind, description: $0.task, startedAt: $0.startedAt, action: $0.action, model: $0.model,
                          isBackground: $0.isBackground, steps: $0.steps, actionLines: $0.lines.map(LineCounts.init))
         }
         return chat
@@ -169,8 +188,8 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
 
 nonisolated extension MacChat {
     private static let maxText = HookPayloadFilter.maxFieldLength
-    /// Each is a name in a set here.
-    private static let maxFiles = 1000
+    /// Each is a name in a set here, for each of `maxChats`.
+    private static let maxFiles = 100
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -220,7 +239,7 @@ nonisolated extension MacChat {
     }
 
     private static func checked(_ agent: Agent) throws -> Agent {
-        Agent(id: try checked(id: agent.id), type: clean(agent.type) ?? "", description: clean(agent.description), action: clean(agent.action),
+        Agent(id: try checked(id: agent.id), kind: clean(agent.kind) ?? "", task: clean(agent.task), action: clean(agent.action),
               lines: agent.lines.map(checked), startedAt: try checked(agent.startedAt), model: clean(agent.model),
               isBackground: agent.isBackground, steps: count(agent.steps))
     }
@@ -250,4 +269,16 @@ nonisolated extension MacState: DescribedByType {
 
 nonisolated extension MacChat: DescribedByType {
     var type: String { "chat" }
+}
+
+nonisolated extension MacChat.Step: DescribedByType {
+    var type: String { "step" }
+}
+
+nonisolated extension MacChat.Turn: DescribedByType {
+    var type: String { "turn" }
+}
+
+nonisolated extension MacChat.Agent: DescribedByType {
+    var type: String { "agent" }
 }

@@ -99,7 +99,8 @@ final class LinkSession {
     /// Off the main actor: a long line takes its time. The next one waits for it, so they stay in their order.
     @concurrent private nonisolated static func read(_ line: Data) async -> LinkMessage? { LinkMessage(line: line) }
 
-    private static func stopwatch<C: Clock>(_ clock: C) -> () -> Duration where C.Duration == Duration {
+    /// How long it is since this was called.
+    static func stopwatch<C: Clock>(_ clock: C) -> () -> Duration where C.Duration == Duration {
         let start = clock.now
         return { start.duration(to: clock.now) }
     }
@@ -114,17 +115,10 @@ final class LinkSession {
         }
     }
 
-    /// This Mac's chats, once the link is ready. A line over `LinkLine.maxBytes` would end it, so a state that long goes without
-    /// its steps, and without its subagents when that is not enough.
-    func tell(_ chats: MacState) {
+    /// This Mac's chats, once the link is ready.
+    func tell(_ chats: MacStateLine) {
         guard state == .ready else { return }
-        var chats = chats
-        var line = LinkMessage.state(chats).line
-        for shorter in [\MacState.withoutSteps, \.withoutAgents] where line.count > LinkLine.maxBytes {
-            chats = chats[keyPath: shorter]
-            line = LinkMessage.state(chats).line
-        }
-        channel.send(line)
+        channel.send(chats.line)
     }
 
     func end() {

@@ -254,15 +254,15 @@ struct LinkSessionTests {
         var seen: [MacState] = []
         mine.onState = { seen.append($0) }
         let state = MacState.made([.made()])
-        theirs.tell(.made([.made("early")]))
+        theirs.tell(MacStateLine(.made([.made("early")])))
         mine.start()
         theirs.start()
         #expect(await waitFor { !toldThere.hellos.isEmpty })
-        theirs.tell(state)
+        theirs.tell(MacStateLine(state))
         #expect(await waitFor { !seen.isEmpty })
         #expect(seen == [state])
         // One that is still on its way when this side ends the link is nothing.
-        theirs.tell(.made([]))
+        theirs.tell(MacStateLine(.made([])))
         mine.end()
         try? await Task.sleep(for: .milliseconds(30))
         #expect(seen == [state])
@@ -281,15 +281,15 @@ struct LinkSessionTests {
         }
         let long = String(repeating: "a", count: 2000)
         let step = MacChat.Step(action: long, at: fixedNow)
-        let agent = MacChat.Agent(id: "a1", type: "Explore", description: long, startedAt: fixedNow, isBackground: false, steps: 1)
+        let agent = MacChat.Agent(id: "a1", kind: "Explore", task: long, startedAt: fixedNow, isBackground: false, steps: 1)
         let withSteps = chats { $0.steps = [step, step, step] }
-        session.tell(withSteps)
+        session.tell(MacStateLine(withSteps))
         #expect(LinkMessage.state(withSteps).line.count > LinkLine.maxBytes)
         // Read as the other side reads it, which takes no longer line.
         #expect(await next(&end) == .state(withSteps.withoutSteps))
         #expect(withSteps.withoutSteps.chats.count == 200)
         // Not even then.
-        session.tell(chats { ($0.steps, $0.agents) = ([step], [agent, agent, agent]) })
+        session.tell(MacStateLine(chats { ($0.steps, $0.agents) = ([step], [agent, agent, agent]) }))
         #expect(await next(&end) == .state(chats { _ in }))
     }
 

@@ -5,29 +5,52 @@ import Observation
 /// come back whole with the next one.
 @Observable
 final class OtherMacs {
-    struct Seen: Identifiable, Equatable {
+    struct Seen: Identifiable, Equatable, DescribedByType {
         let id: MacID
         /// As `SeenMac` has it.
         var name: String
         var status: MacStatus
         /// `nil` without a link, and until its first one has come.
         var state: MacState?
+
+        var type: String { "mac" }
     }
 
-    private(set) var macs: [Seen] = []
+    /// Of each Mac one state in this time at most is taken: how many it sends is that Mac's to say, and each has the lists drawn anew.
+    static let pause: Duration = .milliseconds(250)
+
+    private(set) var macs: [Seen] = [] {
+        didSet { workOut() }
+    }
     /// What is shown of a Mac changed, or it is gone.
     @ObservationIgnored var onChange: ((MacID) -> Void)?
 
+    // Worked out once for each state, as they are read far more often.
+
     /// Of connected Macs, under `MacChatID`s.
-    var sessions: [ClaudeSession] {
-        macs.flatMap { mac in mac.state?.chats.compactMap { $0.chat(on: mac.id) } ?? [] }
+    private(set) var sessions: [ClaudeSession] = []
+    /// By chat ID. For the screen only, as every title.
+    private(set) var titles: [String: String] = [:]
+    /// The pane name of each chat in Workdeck's tmux there, by chat ID.
+    private(set) var paneNames: [String: String] = [:]
+
+    /// Since a Mac's last state was taken.
+    private struct Rest {
+        let since: Duration
+        /// The newest that came meanwhile.
+        var late: MacState?
+        /// Takes it.
+        var end: Task<Void, Never>?
     }
 
-    /// By chat ID. For the screen only, as every title.
-    var titles: [String: String] { byChat { $1.title } }
+    @ObservationIgnored private var rests: [MacID: Rest] = [:]
+    @ObservationIgnored private let clock: any Clock<Duration>
+    @ObservationIgnored private let passed: () -> Duration
 
-    /// The pane name of each chat in Workdeck's tmux there, by chat ID.
-    var paneNames: [String: String] { byChat { mac, chat in chat.tmuxSession.flatMap { MacChatID.make(mac, $0) } } }
+    init(clock: any Clock<Duration> = ContinuousClock()) {
+        self.clock = clock
+        passed = LinkSession.stopwatch(clock)
+    }
 
     func name(of mac: MacID) -> String? { macs.first { $0.id == mac }?.name }
 
@@ -42,6 +65,9 @@ final class OtherMacs {
             return Seen(id: mac.id, name: mac.name, status: mac.status, state: state)
         }
         guard new != macs else { return }
+        // What waits goes with its link, and the next one's first is taken at once.
+        let kept = Set(new.filter { old[$0.id]?.status == $0.status }.map(\.id))
+        for id in rests.keys where !kept.contains(id) { rests.removeValue(forKey: id)?.end?.cancel() }
         macs = new
         let gone = Set(old.keys).subtracting(new.map(\.id))
         for id in new.filter({ old[$0.id] != $0 }).map(\.id) + gone { onChange?(id) }
@@ -49,19 +75,35 @@ final class OtherMacs {
 
     /// One that comes when the link is over is nothing.
     func receive(_ state: MacState, from id: MacID) {
-        guard let index = macs.firstIndex(where: { $0.id == id }), case .connected = macs[index].status, macs[index].state != state else { return }
+        guard let mac = macs.first(where: { $0.id == id }), case .connected = mac.status else { return }
+        guard let since = rests[id]?.since, passed() - since < Self.pause else { return take(state, from: id) }
+        rests[id]?.late = state
+        guard rests[id]?.end == nil else { return }
+        rests[id]?.end = Task { [weak self, clock, left = Self.pause - (passed() - since)] in
+            guard (try? await clock.sleep(for: left)) != nil, !Task.isCancelled, let self, let late = rests[id]?.late else { return }
+            take(late, from: id)
+        }
+    }
+
+    private func take(_ state: MacState, from id: MacID) {
+        rests[id]?.end?.cancel()
+        rests[id] = Rest(since: passed())
+        guard let index = macs.firstIndex(where: { $0.id == id }), macs[index].state != state else { return }
         macs[index].state = state
         onChange?(id)
     }
 
-    private func byChat(_ value: (MacID, MacChat) -> String?) -> [String: String] {
-        var values: [String: String] = [:]
+    private func workOut() {
+        var sessions: [ClaudeSession] = [], titles: [String: String] = [:], paneNames: [String: String] = [:]
         for mac in macs {
             for chat in mac.state?.chats ?? [] {
-                if let id = MacChatID.make(mac.id, chat.session) { values[id] = value(mac.id, chat) }
+                guard let session = chat.chat(on: mac.id) else { continue }
+                sessions.append(session)
+                titles[session.id] = chat.title
+                paneNames[session.id] = chat.tmuxSession.flatMap { MacChatID.make(mac.id, $0) }
             }
         }
-        return values
+        (self.sessions, self.titles, self.paneNames) = (sessions, titles, paneNames)
     }
 }
 

@@ -250,6 +250,65 @@ struct VisitorsControllerTests {
         #expect(await waitFor { !source.isWatched })
     }
 
+    /// All that `AppDelegate` hands over: what a Mac sees of this one is what its own notch has.
+    @Test func whatIsSharedIsWhatTheNotchHas() async throws {
+        let defaults = makeTestDefaults(), tmux = FakeWorkdeckTmux()
+        let (claudeEvents, codexEvents) = (makeTemporaryDirectory(), makeTemporaryDirectory())
+        let (claudeHooks, codexHooks) = (FakeHooksConnector(), FakeHooksConnector())
+        (claudeHooks.status, codexHooks.status) = (.connected, .connected)
+        for (chat, folder) in [("chat-1", claudeEvents), ("blank", claudeEvents), ("chat-2", codexEvents)] {
+            writeSessionEvent(hookEvent(.sessionStart, at: 0, session: chat) { ($0.cwd, $0.source) = ("/p/api-server", "startup") }, to: folder)
+            if chat != "blank" { writeSessionEvent(hookEvent(.userPromptSubmit, at: 1, session: chat), to: folder) }
+        }
+        let settings = ClaudeCodeSettings(defaults: defaults), codexSettings = CodexSettings(defaults: defaults)
+        (settings.isEnabled, codexSettings.isEnabled) = (true, true)
+        let notch = NotchComposer(settings: settings.notch, presenter: FakePresenter(), cameraHousings: { [true] }, clock: { fixedNow })
+        let claude = ClaudeCodeController(
+            settings: settings,
+            limits: ClaudeLimitsController(
+                settings: settings, store: ClaudeUsageStore(fileURL: claudeEvents.appending(path: "usage.json")) { fixedNow },
+                connector: FakeConnector(), poller: FakePoller(), activity: FakeActivity()),
+            sessions: ClaudeSessionsController(
+                settings: settings, store: ClaudeSessionStore(directory: claudeEvents, liveness: FakeLiveness()) { fixedNow },
+                hooksConnector: claudeHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(), frontmostBundleID: { nil },
+                home: testTitleHome),
+            composer: notch, clock: { fixedNow })
+        let codex = CodexController(
+            settings: codexSettings,
+            limits: CodexLimitsSource(root: codexEvents.appending(path: "none"), watcher: FakeSessionsWatcher(), fetcher: FakeFetcher(.failed), clock: { fixedNow }),
+            sessions: CodexSessionsController(
+                store: ClaudeSessionStore(directory: codexEvents, liveness: FakeLiveness(), agent: .codex, oneSessionPerProcess: false) { fixedNow },
+                hooksConnector: codexHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(), notch: settings.notch,
+                frontmostBundleID: { nil }, home: testTitleHome),
+            composer: notch, clock: { fixedNow })
+        claude.start()
+        codex.start()
+        #expect(claude.sessions.openSessions.count == 2 && codex.sessions.openSessions.count == 1)
+
+        controller.share(claude: claude, codex: codex, notch: notch, tmux: tmux)
+        await pair(book)
+        var seen: [MacState] = []
+        let (session, _) = session(book)
+        session.onState = { seen.append($0) }
+        session.start()
+        #expect(await waitFor { !seen.isEmpty })
+        #expect(seen.last?.chats.map(\.session) == ["chat-1", "chat-2"])
+        #expect(seen.last?.hasTmux == true && seen.last?.hasClaudeHooks == true && seen.last?.hasCodexHooks == true)
+        // Turned off in the popover there, and on again: nobody has to ask.
+        codex.setEnabled(false)
+        #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-1"] })
+        codex.setEnabled(true)
+        claude.setEnabled(false)
+        #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-2"] })
+
+        // Its terminals are those of the tmux it was given.
+        tmux.names = ["chat-1": "chat-1-2"]
+        #expect(await mayAttach(book, "chat-1-2") == nil)
+        #expect(await mayAttach(book, "other") == .noSession)
+        tmux.refreshSucceeds = false
+        #expect(await mayAttach(book, "chat-1-2") == .failed)
+    }
+
     @Test func aLinkThatIsNotReadyGetsNone() async throws {
         await pair(book)
         let chats = Chats(), source = share(chats)

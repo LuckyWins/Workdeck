@@ -76,6 +76,9 @@ final class MacStateSource {
 /// Puts this Mac's state together. Which tmux session a chat runs in is known from the last listing, which may be older than the
 /// chat: for a chat that is in none tmux is listed once more.
 final class MacStateReader {
+    /// A server that is gone may fail every listing, and each asks tmux twice.
+    static let failurePause: Duration = .seconds(10)
+
     /// tmux was listed again.
     var onListed: (() -> Void)?
 
@@ -83,6 +86,7 @@ final class MacStateReader {
     private let titles: () -> [String: String]
     private let hooks: () -> (claude: Bool, codex: Bool)
     private let tmux: any WorkdeckTmuxing
+    private let clock: any Clock<Duration>
     /// A chat that goes on in another process may be in another session.
     private struct Run: Hashable {
         var session: String
@@ -93,8 +97,8 @@ final class MacStateReader {
     private var isListing = false
 
     init(sessions: @escaping () -> [ClaudeSession], titles: @escaping () -> [String: String],
-         hooks: @escaping () -> (claude: Bool, codex: Bool), tmux: any WorkdeckTmuxing) {
-        (self.sessions, self.titles, self.hooks, self.tmux) = (sessions, titles, hooks, tmux)
+         hooks: @escaping () -> (claude: Bool, codex: Bool), tmux: any WorkdeckTmuxing, clock: any Clock<Duration> = ContinuousClock()) {
+        (self.sessions, self.titles, self.hooks, self.tmux, self.clock) = (sessions, titles, hooks, tmux, clock)
     }
 
     func state() -> MacState {
@@ -114,12 +118,31 @@ final class MacStateReader {
         guard !isListing else { return }
         isListing = true
         Task {
-            // One that failed tells nothing: the next change asks again.
+            // One that failed tells nothing: the next change asks again, after a while.
             let isKnown = await tmux.refresh()
+            if !isKnown { try? await clock.sleep(for: Self.failurePause) }
             isListing = false
             guard isKnown else { return }
             outside.formUnion(unnamed)
             onListed?()
         }
+    }
+}
+
+extension VisitorsController {
+    /// What the Macs that see this one get of it (other Macs spec §4): the chats its own notch has, so no blank ones and none of an
+    /// agent that is off, told again as the notch's change, and a terminal for each in Workdeck's tmux.
+    func share(claude: ClaudeCodeController, codex: CodexController, notch: NotchComposer, tmux: any WorkdeckTmuxing) {
+        hasSession = { name in await tmux.refresh() ? tmux.isListed(name) : nil }
+        let (claudeChats, codexChats) = (claude.sessions, codex.sessions)
+        let reader = MacStateReader(
+            sessions: { (claude.settings.isEnabled ? claudeChats.listedSessions : []) + (codex.settings.isEnabled ? codexChats.listedSessions : []) },
+            titles: { claudeChats.titles.titles.merging(codexChats.titles.titles) { first, _ in first } },
+            hooks: { (claudeChats.isHooksConnected, codexChats.isHooksConnected) },
+            tmux: tmux)
+        let source = MacStateSource(state: { reader.state() })
+        reader.onListed = { [weak source] in source?.changed() }
+        states = source
+        notch.onSessionsMayHaveChanged = { source.changed() }
     }
 }

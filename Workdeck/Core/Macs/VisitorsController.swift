@@ -223,7 +223,7 @@ final class VisitorsController: VisitorsControlling {
         if seen.map({ abs(since.timeIntervalSince($0)) >= Self.lastSeenLimit }) ?? true { note(link.id, at: since) }
         updateList()
         if isNew, let visitor = visitors.first(where: { $0.id == link.id }) { onNewVisitor?(visitor.name) }
-        if let sent = states?.sent { tell(sent, to: link) }
+        if let sent = states?.sent { tell(MacStateLine(sent), to: link) }
         watchStates()
     }
 
@@ -233,12 +233,13 @@ final class VisitorsController: VisitorsControlling {
     }
 
     private func tell(_ state: MacState) {
+        let state = MacStateLine(state)
         for link in links.values where link.since != nil { tell(state, to: link) }
     }
 
     /// A link that may not have it ends: one that stayed would show chats as they were. When only the file could not be read, the
     /// Mac there comes back by itself.
-    private func tell(_ state: MacState, to link: Link) {
+    private func tell(_ state: MacStateLine, to link: Link) {
         guard refusal(of: link) == nil else { return endLink(link.id) }
         link.session?.tell(state)
     }

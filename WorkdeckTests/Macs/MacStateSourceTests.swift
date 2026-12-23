@@ -111,7 +111,7 @@ struct MacStateSourceTests {
         let tmux = FakeWorkdeckTmux()
         var sessions = [ClaudeSession(id: "chat-1", cwd: "/p/api-server", status: .idle, since: fixedNow, pid: 11, lastEventAt: fixedNow)]
         var listings = 0
-        let reader = MacStateReader(sessions: { sessions }, titles: { ["chat-1": "Fix the flash"] }, hooks: { (true, false) }, tmux: tmux)
+        let reader = MacStateReader(sessions: { sessions }, titles: { ["chat-1": "Fix the flash"] }, hooks: { (true, false) }, tmux: tmux, clock: clock)
         reader.onListed = { listings += 1 }
         #expect(reader.state() == MacState(chats: [MacChat(sessions[0], title: "Fix the flash", tmuxSession: nil)],
                                            hasTmux: true, hasClaudeHooks: true, hasCodexHooks: false))
@@ -122,11 +122,18 @@ struct MacStateSourceTests {
         await aMoment()
         #expect(tmux.refreshes == 1)
 
-        // The first listing fails, the next change has it done again.
+        // A listing that failed is not done again at each change, but at one ten seconds later.
         tmux.refreshSucceeds = false
         sessions.append(ClaudeSession(id: "chat-2", cwd: "/p/api-server", status: .idle, since: fixedNow, pid: 12, lastEventAt: fixedNow))
         _ = reader.state()
         #expect(await waitFor { tmux.refreshes == 2 })
+        #expect(await clock.holds([.seconds(10)]))
+        clock.advance(by: .seconds(9))
+        _ = reader.state()
+        await aMoment()
+        #expect(tmux.refreshes == 2)
+        clock.advance(by: .seconds(1))
+        #expect(await clock.holds([]))
         await aMoment()
         tmux.refreshSucceeds = true
         _ = reader.state()

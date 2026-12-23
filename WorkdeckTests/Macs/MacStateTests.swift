@@ -144,14 +144,14 @@ struct MacStateTests {
         let huge = 1e300, lines = ["added": -5, "removed": Int.max]
         #expect(try read(["turn": ["startedAt": huge, "edits": 1, "lines": lines, "files": 1]]).isEmpty)
         #expect(try read(["steps": [["action": "Read", "at": huge]]]).isEmpty)
-        let agent: [String: Any] = ["id": "a1", "type": "Explore", "startedAt": 0, "isBackground": false, "steps": -1]
+        let agent: [String: Any] = ["id": "a1", "kind": "Explore", "startedAt": 0, "isBackground": false, "steps": -1]
         #expect(try read(["agents": [agent.merging(["startedAt": huge]) { $1 }]]).isEmpty)
         #expect(try read(["agents": [agent.merging(["id": "a/b"]) { $1 }]]).isEmpty)
 
         let counted = try #require(read(["turn": ["startedAt": 0, "edits": Int.max, "lines": lines, "files": Int.max],
                                          "agents": Array(repeating: agent, count: 500)]).first)
         #expect(counted.turn == .init(startedAt: Date(timeIntervalSinceReferenceDate: 0), edits: LineCounts.maxCount,
-                                      lines: .init(added: 0, removed: LineCounts.maxCount), files: 1000))
+                                      lines: .init(added: 0, removed: LineCounts.maxCount), files: 100))
         #expect(counted.agents.count == 100 && counted.agents[0].steps == 0)
     }
 
@@ -167,6 +167,13 @@ struct MacStateTests {
         #expect(read.chats.count == 1)
     }
 
+    /// The chat stays, as one outside tmux: the other Mac takes no such name, and nothing could attach by it.
+    @Test func aSessionTheUserRenamedIsNoName() throws {
+        for name in ["my chat", "-t", "a:0", "a.b"] { #expect(MacChat.made("chat-1", tmuxSession: name).tmuxSession == nil, "\(name)") }
+        #expect(try overTheLine(.made([.made("chat-1", tmuxSession: "my chat")])).chats.map(\.session) == ["chat-1"])
+        #expect(MacChat.made("chat-1", tmuxSession: "chat-1-2").tmuxSession == "chat-1-2")
+    }
+
     @Test func oneIDOnTwoMacsIsTwoChats() throws {
         let chat = MacChat.made("chat-1", tmuxSession: "chat-1")
         let ids = [MacID.mini, .studio].compactMap { chat.chat(on: $0)?.id }
@@ -180,6 +187,11 @@ struct MacStateTests {
             var dumped = ""
             dump(value, to: &dumped)
             for text in ["login", "api-server", "chat-1", "Login.swift"] { #expect(!dumped.contains(text), "\(dumped)") }
+        }
+        for part in [chat.steps[0], chat.turn, chat.agents[0]] as [Any] {
+            var text = "\(part) \(String(reflecting: part))"
+            dump(part, to: &text)
+            for word in ["Run", "Bash", "t1", "40", "Explore", "callers", "a1", "opus"] { #expect(!text.contains(word), "\(text)") }
         }
     }
 }

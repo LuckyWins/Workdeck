@@ -20,7 +20,7 @@ final class MacsController {
 
     private(set) var macs: [SeenMac] = []
     /// Their chats.
-    let others = OtherMacs()
+    let others: OtherMacs
 
     @ObservationIgnored private let store: MacsStore
     @ObservationIgnored private let folder: MacsFolder
@@ -55,6 +55,7 @@ final class MacsController {
         self.clock = clock
         self.now = now
         self.beginActivity = beginActivity
+        others = OtherMacs(clock: clock)
     }
 
     /// The Mac may still sleep.
