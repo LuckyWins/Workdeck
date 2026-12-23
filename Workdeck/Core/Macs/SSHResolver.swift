@@ -24,6 +24,15 @@ nonisolated struct SSHResolver: Sendable {
         } else {
             .direct
         }
-        return SSHRoute(host: name, port: port, user: user, way: way, keyAlias: values["hostkeyalias"])
+        let check = SSHRoute.KeyCheck(
+            files: Self.files(values["userknownhostsfile"]), systemFiles: Self.files(values["globalknownhostsfile"]),
+            isStrict: values["stricthostkeychecking"] == "true", command: values["knownhostscommand"])
+        return SSHRoute(host: name, port: port, user: user, way: way, keyAlias: values["hostkeyalias"], keyCheck: check)
+    }
+
+    /// `ssh` prints them side by side without quotes. A space before a slash is taken for the end of one.
+    private static func files(_ value: String?) -> [String] {
+        guard let value, value != "none" else { return [] }
+        return value.replacing(" /", with: "\n/").split(separator: "\n").map(String.init)
     }
 }

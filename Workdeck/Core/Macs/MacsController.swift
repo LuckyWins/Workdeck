@@ -42,6 +42,8 @@ final class MacsController {
     init(store: MacsStore, folder: MacsFolder, facts: any MacFacts, ssh: any SSHRunning, resolver: SSHResolver, network: any NetworkChanges,
          clock: any Clock<Duration> = ContinuousClock(), now: @escaping () -> Date = { Date() },
          beginActivity: @escaping () -> () -> Void = MacsController.holdOffAppNap) {
+        var folder = folder
+        folder.salt = store.salt
         self.store = store
         self.folder = folder
         self.facts = facts
@@ -84,6 +86,24 @@ final class MacsController {
         connection(id)?.tryNow()
     }
 
+    /// Someone signed in to a Mac that is in the list: when it does not answer, it is tried again, that way first. `true` when it
+    /// had not been known.
+    func tryNow(at login: AddedMac) -> Bool {
+        guard let connection = connection(login.id), case .offline = connection.status else { return false }
+        var mac = connection.mac
+        if let address = login.addedAddress {
+            mac.addedAddress = address
+            mac.addresses = [address] + mac.addresses.filter { $0 != address }
+        } else {
+            mac.configHost = login.configHost ?? mac.configHost
+        }
+        let isNew = mac.configHost != connection.mac.configHost || mac.addresses.count > connection.mac.addresses.count
+        connection.mac = mac
+        save(mac)
+        tryNow(mac.id)
+        return isNew
+    }
+
     /// Those that do not answer, at once.
     func tryAll() {
         connections.forEach { $0.tryAgain() }
@@ -102,15 +122,14 @@ final class MacsController {
 
     /// Adds a Mac that has let this one's key in, once a link with that key worked; `false` when none did. From the hello on the
     /// Mac there keeps the key, so it is saved here in that moment, whatever becomes of the caller. When it cannot be, the Mac
-    /// there is asked to forget this one while the link holds.
+    /// there is asked to forget this one while the link holds; `MacAddError.keyStays` when it does not say that it did.
     func addOnceLinked(_ mac: AddedMac) async throws -> Bool {
         var failure: (any Error)?
         let hello = await check(mac) { [self] link in
             do {
                 _ = try keep(mac)
             } catch {
-                failure = error
-                if await !forget(over: link) { WorkdeckLog.macs.error("a Mac that could not be saved here may keep this one's key") }
+                failure = await forget(over: link) ? error : MacAddError.keyStays
             }
         }
         if let failure { throw failure }

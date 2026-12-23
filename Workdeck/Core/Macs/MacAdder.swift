@@ -48,12 +48,22 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
     case updateHere
     case invitationEnded
     case otherKey
+    /// The user's SSH configuration takes no key that is not known.
+    case unknownKey
+    /// One with the ID of a Mac in the list, and none of its keys.
+    case differentKey
+    /// Neither Workdeck there nor `ssh` told a key by which it would be known again.
+    case noHostKey
     case nobodyLoggedIn
     /// macOS keeps Workdeck from the network.
     case localNetwork
     case thisMac
     case alreadyHere
+    /// The same, but it had not been reached: it is tried again where it was found now.
+    case foundAgain
     case keysRefused
+    /// It could not be added, and did not say that it took this Mac's key out again.
+    case keyStays
     case failed
 
     /// `mac` is the Mac's name.
@@ -68,11 +78,17 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
         case .updateHere: "Workdeck on this Mac is too old for this. Update it first."
         case .invitationEnded: "This invitation has ended. Make a new one on \(mac)."
         case .otherKey: "This is not the Mac you added: its key is different. Nothing was sent."
+        case .unknownKey:
+            "Your SSH configuration takes no new keys. Connect to \(mac) once with ssh -o StrictHostKeyChecking=ask, or add its key to known_hosts, then try again."
+        case .differentKey: "\(mac) is already here with a different key. If this is right, remove it here first, then add it again."
+        case .noHostKey: "Workdeck on \(mac) could not read that Mac's own key. Check Remote Login there, then try again."
         case .nobodyLoggedIn: AppLinkError.nobodyLoggedIn.message
         case .localNetwork: "macOS keeps Workdeck from this network. Allow it in System Settings → Privacy & Security → Local Network."
         case .thisMac: "This is this Mac."
         case .alreadyHere: "\(mac) is already here."
+        case .foundAgain: "\(mac) is already here. Its new address is saved, and it is tried again."
         case .keysRefused: "\(mac) does not take keys for this user."
+        case .keyStays: "\(mac) could not be added, and this Mac's key stays there. Take it out there, in Workdeck's Settings → Macs."
         case .failed: "\(mac) could not be added. Try again."
         }
     }
@@ -137,7 +153,9 @@ struct PairingSSH {
         case (.refusedKey, .invitation): .invitationEnded
         case (.refusedWithoutKeys, .invitation): .keysRefused
         case (.otherKey, _): .otherKey
-        case (.noAnswer, _): .noAnswer
+        case (.unknownKey, _): .unknownKey
+        case (.tooManyTries, .keys): .needsPassword
+        case (.noAnswer, _), (.tooManyTries, _): .noAnswer
         case (.noCommand, _): .notInstalled
         // The words of a `workdeck` from before other Macs.
         case (.other, _) where outcome.errors.contains("Unknown command \"remote\""): .tooOld
@@ -196,12 +214,12 @@ final class MacAdder: MacAdding {
 
     func look(_ target: MacTarget) async -> Result<MacLogin, MacAddError> {
         await told(withFolder { folder in
-            guard let way = await self.way(to: target), let options = options(way.route, folder: folder) else { return .failure(.failed) }
+            guard let way = await self.way(to: target), let options = options(way.route, folder: folder, withPassword: false) else { return .failure(.failed) }
             // The user's configuration goes by the name they gave, and has the keys.
             let arguments = (resolver.configuration.map { ["-F", $0.path] } ?? []) + ["-oBatchMode=yes"] + options
                 + (way.user.map { ["-l", $0] } ?? []) + (way.port.map { ["-p", String($0)] } ?? []) + ["-T", "--", way.host, Self.command]
             return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true), means: .keys)
-                .map { hello, ssh in login(hello, ssh, over: way.route, configHost: way.configHost) }
+                .map { hello, ssh in login(hello, ssh, over: way.route, configHost: way.configHost, seen: Self.newKeys(in: folder)) }
         })
     }
 
@@ -210,7 +228,7 @@ final class MacAdder: MacAdding {
     func signIn(_ target: MacTarget, user: String, password: String) async -> Result<MacLogin, MacAddError> {
         guard SSHAddress.isUser(user) else { return .failure(.wrongPassword) }
         return await told(withFolder { folder in
-            guard let way = await self.way(to: target, as: user), let options = options(way.route, folder: folder),
+            guard let way = await self.way(to: target, as: user), let options = options(way.route, folder: folder, withPassword: true),
                   let pipe = try? SSHPassword.makePipe(in: folder) else { return .failure(.failed) }
             let route = way.route
             let arguments = ["-F", "none", "-oPubkeyAuthentication=no", "-oPreferredAuthentications=keyboard-interactive,password",
@@ -221,7 +239,7 @@ final class MacAdder: MacAdding {
             defer { handing.cancel() }
             return await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: true).merging(answering) { $1 },
                                means: .password)
-                .map { hello, ssh in login(hello, ssh, over: route, configHost: way.configHost) }
+                .map { hello, ssh in login(hello, ssh, over: route, configHost: way.configHost, seen: Self.newKeys(in: folder)) }
         })
     }
 
@@ -239,7 +257,7 @@ final class MacAdder: MacAdding {
                       (try? PrivateFile.write(Data(configuration.utf8), to: files.configURL(id))) != nil else { return .failure(.failed) }
                 let arguments = ["-F", files.configURL(id).path, "-oControlPath=none", "-oLogLevel=INFO", "-T", id.text, "pair"]
                 switch await login(arguments, environment: SSHEnvironment.variables(usersConfiguration: false), means: .invitation) {
-                case .success((let hello, let ssh)): return .success(login(hello, ssh, over: route, configHost: nil))
+                case .success((let hello, let ssh)): return .success(login(hello, ssh, over: route, configHost: nil, seen: [invitation.hostKey]))
                 case .failure(.noAnswer): continue
                 // Another Mac has this address where this one is now.
                 case .failure(.otherKey): found = .otherKey
@@ -252,11 +270,17 @@ final class MacAdder: MacAdding {
 
     func add(_ login: MacLogin) async -> Result<AddedMac, MacAddError> {
         defer { login.close() }
-        let mac = login.mac
+        var mac = login.mac
         guard mac.id != store.id else { return told(.failure(.thisMac)) }
-        if let listed = macs.macs.first(where: { $0.id == mac.id }) {
-            guard case .offline(.removedThere, _) = listed.status else { return told(.failure(.alreadyHere)) }
+        if let kept = store.macs.first(where: { $0.id == mac.id }) {
+            // Any Mac can say this ID, and these keys too: only those kept count, and the link that follows has to prove one.
+            mac.hostKeys = mac.hostKeys.filter(kept.hostKeys.contains)
+            guard !mac.hostKeys.isEmpty else { return told(.failure(.differentKey)) }
+            guard case .offline(.removedThere, _)? = macs.macs.first(where: { $0.id == mac.id })?.status else {
+                return told(.failure(macs.tryNow(at: mac) ? .foundAgain : .alreadyHere))
+            }
         }
+        guard !mac.hostKeys.isEmpty else { return told(.failure(.noHostKey)) }
         guard !Task.isCancelled else { return told(.failure(.failed)) }
         let request = MacPairRequest(id: store.id, name: MacName.clean(facts.computerName), key: store.publicKey)
         login.ssh.channel.send(LinkMessage.ask(id: UUID().uuidString, .pair(request)).line)
@@ -270,7 +294,7 @@ final class MacAdder: MacAdding {
         do {
             return told(try await macs.addOnceLinked(mac) ? .success(mac) : .failure(.keysRefused))
         } catch {
-            return told(.failure(.failed))
+            return told(.failure(error as? MacAddError ?? .failed))
         }
     }
 
@@ -308,10 +332,24 @@ final class MacAdder: MacAdding {
     }
 
     /// For every login but an invitation's: nothing of the user's configuration that would do more than sign in, and what is new
-    /// of the Macs' keys noted in the folder, while what is known must match. `nil` for a value that cannot be written.
-    private func options(_ route: SSHRoute, folder: URL) -> [String]? {
-        guard let new = SSHConfiguration.quoted(folder.appending(path: "known_hosts")),
-              let known = SSHConfiguration.quoted(home.appending(path: ".ssh/known_hosts")) else { return nil }
+    /// of the Macs' keys noted in the folder, while what is known must match, by the user's own files and rules. `nil` for a value
+    /// that cannot be written.
+    private func options(_ route: SSHRoute, folder: URL, withPassword: Bool) -> [String]? {
+        let check = route.keyCheck ?? SSHRoute.KeyCheck(files: [home.appending(path: ".ssh/known_hosts").path], systemFiles: [])
+        let files = ([folder.appending(path: "known_hosts").path] + check.files).compactMap { SSHConfiguration.quoted($0, hasTokens: true) }
+        guard files.count == check.files.count + 1 else { return nil }
+        var (isStrict, rest) = (check.isStrict, [String]())
+        // That `ssh` reads no configuration to find these in.
+        if withPassword, route.keyCheck != nil {
+            let system = check.systemFiles.compactMap { SSHConfiguration.quoted($0, hasTokens: false) }
+            guard system.count == check.systemFiles.count else { return nil }
+            rest = ["-oGlobalKnownHostsFile=\(system.isEmpty ? "none" : system.joined(separator: " "))"]
+            if let command = check.command {
+                rest.append("-oKnownHostsCommand=\(SSHPassword.withoutAsking)\(command)")
+                // What it is told by these is not the same here, so its silence does not make a key a new one.
+                isStrict = isStrict || ["%n", "%k", "%C", "%j"].contains { command.contains($0) }
+            }
+        }
         let proxy: String?
         switch route.way {
         case .direct: proxy = nil
@@ -323,13 +361,21 @@ final class MacAdder: MacAdding {
         // The command before the jump: an older `ssh` takes only the first of the two.
         return (proxy.map { ["-oProxyCommand=\(SSHPassword.withoutAsking)\($0)"] } ?? []) + [
             "-oProxyJump=none", "-oRemoteCommand=none", "-oRequestTTY=no", "-oControlPath=none", "-oForwardAgent=no",
-            "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oStrictHostKeyChecking=accept-new",
+            "-oClearAllForwardings=yes", "-oPermitLocalCommand=no", "-oStrictHostKeyChecking=\(isStrict ? "yes" : "accept-new")",
             // With it `ssh` would also take keys out of the user's file.
-            "-oUserKnownHostsFile=\(new) \(known)", "-oUpdateHostKeys=no",
+            "-oUserKnownHostsFile=\(files.joined(separator: " "))", "-oUpdateHostKeys=no",
             // A host made for a tunnel has these.
             "-oSessionType=default", "-oStdinNull=no", "-oForkAfterAuthentication=no",
             "-oConnectTimeout=5", "-oLogLevel=INFO",
-        ]
+        ] + rest
+    }
+
+    /// Those that `ssh` noted there: one that the user's files have is not among them.
+    private static func newKeys(in folder: URL) -> [SSHPublicKey] {
+        let lines = (try? String(contentsOf: folder.appending(path: "known_hosts"), encoding: .utf8)) ?? ""
+        return lines.split(separator: "\n").compactMap { line in
+            line.firstIndex(of: " ").flatMap { SSHPublicKey(line: String(line[$0...])) }
+        }
     }
 
     /// Runs `ssh` until Workdeck there has said hello. When it does not, `ssh` has ended.
@@ -358,13 +404,14 @@ final class MacAdder: MacAdding {
         return .failure(error)
     }
 
-    private func login(_ hello: MacHello, _ ssh: PairingSSH, over route: SSHRoute, configHost: String?) -> MacLogin {
+    /// `seen` are keys this `ssh` checked, for a Mac that names none.
+    private func login(_ hello: MacHello, _ ssh: PairingSSH, over route: SSHRoute, configHost: String?, seen: [SSHPublicKey]) -> MacLogin {
         // The address that worked is tried first from now on, also when the Mac there does not know of it.
         let worked = route.way == .direct ? SSHAddress("[\(route.host)]:\(route.port)") : nil
         let addresses = (worked.map { [$0] } ?? []) + hello.addresses.compactMap { SSHAddress($0) }.filter { $0 != worked }
         return MacLogin(hello: hello, through: route.through, mac: AddedMac(
             id: hello.id, name: hello.name, chip: hello.chip, user: route.user, version: hello.version, addresses: addresses,
-            configHost: configHost, hostKeys: hello.hostKeys), ssh: ssh)
+            configHost: configHost, addedAddress: worked, hostKeys: hello.hostKeys.isEmpty ? seen : hello.hostKeys), ssh: ssh)
     }
 
     /// A folder of one login's own, gone when `body` returns: a connected `ssh` needs its files no more.

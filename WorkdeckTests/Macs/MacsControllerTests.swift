@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Testing
 @testable import Workdeck
 
@@ -94,11 +94,13 @@ final class MacsControllerTests {
     /// Workdeck ended during a check, or before a removal was done.
     @Test func filesOfOtherMacsGoAtTheStart() throws {
         let macs = try controller(.made())
+        var folder = folder
+        folder.salt = store().salt
         for id in [MacID.mini, .studio] {
             for url in [folder.configURL(id), folder.controlURL(id)] { try Data().write(to: url) }
         }
         macs.start()
-        #expect(files.sorted() == [folder.controlURL(.mini), folder.configURL(.mini)].map(\.lastPathComponent))
+        #expect(files.sorted() == [folder.controlURL(.mini), folder.configURL(.mini)].map(\.lastPathComponent).sorted())
         macs.stop()
     }
 
@@ -196,6 +198,16 @@ final class MacsControllerTests {
         #expect(ssh.tried.count == 2)
     }
 
+    @Test func wakingIsToldAtOnce() {
+        let workspace = NotificationCenter()
+        let changes = SystemNetworkChanges(workspace: workspace, clock: clock)
+        var told = 0
+        changes.onChange = { told += 1 }
+        changes.start()
+        workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
+        #expect(told == 1)
+    }
+
     @Test func aNetworkChangeWaitsForASecondOfQuiet() async {
         let changes = SystemNetworkChanges(workspace: NotificationCenter(), clock: clock)
         var told = 0
@@ -251,7 +263,7 @@ final class MacsControllerTests {
         let macs = try controller()
         macs.start()
         #expect(await macs.check(.made()) == .made())
-        #expect(ssh.runs == ["exit", "mac-mini.local link", "exit", "exit", "10.0.0.2 link", "exit"])
+        #expect(ssh.runs == ["mac-mini.local link", "10.0.0.2 link", "exit"])
         #expect(ssh.knownHosts.hasPrefix(MacID.mini.text))
         ssh.answers = ["10.0.0.2": .refusedKey]
         #expect(await macs.check(.made()) == nil)
@@ -367,7 +379,7 @@ final class MacsControllerTests {
         #expect(asked == (there == "offline" ? [] : [.forget]))
         #expect(macs.macs.map(\.id) == [.studio])
         #expect(store().macs.map(\.id) == [.studio])
-        #expect(!files.contains { $0.hasPrefix(MacID.mini.text.prefix(8)) })
+        #expect(!files.contains(folder.configURL(.mini).lastPathComponent))
         #expect(try !String(contentsOf: folder.knownHostsURL, encoding: .utf8).contains(MacID.mini.text))
         #expect(await !macs.remove(.mini))
         #expect(await macs.remove(.studio) == false)
@@ -502,6 +514,7 @@ final class MacsControllerTests {
             (.offline(.notRunning, since: now), "Workdeck isn't running there"),
             (.offline(.nobodyLoggedIn, since: now), "no one is logged in there"),
             (.offline(.otherMac, since: now), "Another Mac answers at its address. Nothing was sent."),
+            (.offline(.newInstallation, since: now), "Workdeck was set up anew there. Remove this Mac, then add it again."),
             (.offline(.updateThere, since: now), "update Workdeck there"),
             (.offline(.updateHere, since: now), "update Workdeck here"),
         ] {

@@ -173,17 +173,17 @@ final class MacAdderTests {
     }
 
     /// A key the user knows must match. One that is new goes to a file of the login's own; the user's is only read.
-    private func checksTheMacsKey(_ values: [String: String]) throws {
+    private func checksTheMacsKey(_ values: [String: String], known user: String? = nil) throws {
         #expect(values["stricthostkeychecking"] == "accept-new")
         let known = try #require(values["userknownhostsfile"]).split(separator: " ")
         #expect(known.count == 2)
         #expect(known.first?.hasPrefix(temporary.path) == true && known.first?.hasSuffix("/known_hosts") == true)
-        #expect(known.last ?? "" == home.appending(path: ".ssh/known_hosts").path)
+        #expect(known.last ?? "" == user ?? home.appending(path: ".ssh/known_hosts").path)
     }
 
     private func configured(_ text: String) throws -> SSHResolver {
         let file = home.appending(path: "config")
-        try Data(text.utf8).write(to: file)
+        try Data("\(text)\nHost *\n  UserKnownHostsFile \(home.path)/.ssh/known_hosts\n".utf8).write(to: file)
         return SSHResolver(ssh: SystemSSH(), configuration: file)
     }
 
@@ -275,8 +275,53 @@ final class MacAdderTests {
             #expect(values[key] == value, "\(key)")
         }
         for key in ["remotecommand", "controlpath", "localforward", "proxyjump"] { #expect(values[key] == nil, "\(key)") }
-        try checksTheMacsKey(values)
+        try checksTheMacsKey(values, known: "/dev/null")
         login.close()
+    }
+
+    /// A key that a plain `ssh` refuses is no better here, and the password would go there.
+    @Test func whatTheUserSaysOfKeysCounts() async throws {
+        let resolver = try configured("""
+        Host studio
+          HostName 10.0.0.9
+          UserKnownHostsFile "\(home.path)/my keys 100%%/known" /dev/null
+          GlobalKnownHostsFile "\(home.path)/the system's 100%/known"
+          StrictHostKeyChecking yes
+          KnownHostsCommand /usr/bin/printf "a b" %H
+        Host lab
+          HostName 10.0.0.8
+          KnownHostsCommand /usr/bin/printf %n
+        """)
+        ssh.doors = ["studio": .mac(hello()), "10.0.0.9": .mac(hello()), "10.0.0.8": .mac(hello())]
+        for isPassword in [false, true] {
+            let adder = adder(resolver: resolver), target = MacTarget.configHost("studio")
+            let login = try await (isPassword ? adder.signIn(target, user: "sam", password: "s3cret") : adder.look(target)).get()
+            let values = try await read(#require(ssh.logins.last).arguments)
+            #expect(values["stricthostkeychecking"] == "true")
+            #expect(values["userknownhostsfile"]?.hasPrefix(temporary.path) == true)
+            #expect(values["userknownhostsfile"]?.hasSuffix("/known_hosts \(home.path)/my keys 100%/known /dev/null") == true)
+            #expect(values["globalknownhostsfile"] == "\(home.path)/the system's 100%/known")
+            // `ssh` runs it with its own variables.
+            #expect(values["knownhostscommand"] == (isPassword ? "/usr/bin/env -u SSH_ASKPASS -u SSH_ASKPASS_REQUIRE " : "") + #"/usr/bin/printf "a b" %H"#)
+            login.close()
+        }
+        // It would not be asked for the same Mac: a key that is new to the files alone may be one it refuses.
+        try await adder(resolver: resolver).signIn(.configHost("lab"), user: "sam", password: "s3cret").get().close()
+        #expect(try await read(#require(ssh.logins.last).arguments)["stricthostkeychecking"] == "true")
+    }
+
+    @Test func aNewKeyThatTheUserDoesNotTakeIsSaid() async {
+        ssh.doors = ["mac-mini.local": .ends(255, errors: """
+        No ED25519 host key is known for mac-mini.local and you have requested strict checking.\r\nHost key verification failed.\r\n
+        """)]
+        #expect(await error(adder().look(mini)) == .unknownKey)
+        #expect(await error(adder().signIn(mini, user: "sam", password: "s3cret")) == .unknownKey)
+    }
+
+    /// With many keys in an agent, `sshd` hangs up before the last.
+    @Test func afterTooManyKeysAPasswordIsAsked() async {
+        ssh.doors = ["mac-mini.local": .ends(255, errors: "Received disconnect from 10.0.0.2 port 22:2: Too many authentication failures\r\n")]
+        #expect(await error(adder().look(mini)) == .needsPassword)
     }
 
     @Test func aTypedUserAndPortAreUsed() async throws {
@@ -307,7 +352,7 @@ final class MacAdderTests {
         #expect(login.through == "gate")
         let host = try #require(login.mac.configHost)
         let again = await resolver.route(host)
-        #expect(again == SSHRoute(host: "mini.example.com", port: 2222, user: user ?? "lee", way: .jumps(["gate"])))
+        #expect(again?.host == "mini.example.com" && again?.port == 2222 && again?.user == user ?? "lee" && again?.way == .jumps(["gate"]))
         login.close()
     }
 
@@ -332,6 +377,7 @@ final class MacAdderTests {
         }
         let login = try await adder().redeem(invitation).get()
         #expect(ssh.logins.count == 5)
+        #expect(login.mac.addedAddress?.text == "10.0.0.2:2222")
         #expect(ssh.logins.allSatisfy { $0.arguments.last == "pair" && $0.environment["SSH_AUTH_SOCK"] == nil })
         #expect(login.mac.addresses.map(\.text) == ["10.0.0.2:2222", "mac-mini.local", "10.0.0.2"])
         #expect(login.mac.user == "sam")
@@ -427,7 +473,8 @@ final class MacAdderTests {
         let mac = try await adder.add(login).get()
         #expect(asked == [.pair(MacPairRequest(id: store.id, name: "MacBook Pro", key: store.publicKey))])
         #expect(mac == AddedMac(id: .mini, name: "Mac mini", chip: "M5 Pro", user: "sam", version: "1.5.0",
-                                addresses: ["mac-mini.local", "10.0.0.2"].map { SSHAddress($0)! }, hostKeys: [key]))
+                                addresses: ["mac-mini.local", "10.0.0.2"].map { SSHAddress($0)! },
+                                addedAddress: SSHAddress("mac-mini.local"), hostKeys: [key]))
         #expect(ssh.tried.first == "mac-mini.local link")
         #expect(ssh.knownHosts == "\(MacID.mini.text) \(key.line)\n")
         #expect(macs.macs.map(\.id) == [.mini])
@@ -458,7 +505,7 @@ final class MacAdderTests {
         #expect(try await error(adder().add(adder().look(mini).get())) == .thisMac)
         // Offline it is here all the same.
         try macs.add(.made())
-        ssh.doors = ["mac-mini.local": .mac(hello())]
+        ssh.doors = ["mac-mini.local": .mac(.made(hostKeys: [AddedMac.madeKey]))]
         #expect(try await error(adder().add(adder().look(mini).get())) == .alreadyHere)
         #expect(ssh.logins.allSatisfy { $0.process.hasEnded })
         #expect(macs.macs.count == 1)
@@ -469,7 +516,8 @@ final class MacAdderTests {
         ssh.answers = ["mac-mini.local": .refusedKey]
         try macs.add(.made())
         #expect(await waitFor { macs.macs.first?.status == .offline(.removedThere, since: nil) })
-        ssh.doors = ["mac-mini.local": .mac(hello())]
+        // Which other keys it says it has is no proof.
+        ssh.doors = ["mac-mini.local": .mac(.made(hostKeys: [key, AddedMac.madeKey]))]
         ssh.onAsk = { [ssh] _ in
             ssh.answers = ["mac-mini.local": .mac(.made())]
             return .done
@@ -477,6 +525,59 @@ final class MacAdderTests {
         _ = try await adder().add(adder().look(mini).get()).get()
         #expect(await waitFor { if case .connected = macs.macs.first?.status { true } else { false } })
         #expect(macs.macs.count == 1)
+        #expect(ssh.knownHosts == "\(MacID.mini.text) \(AddedMac.madeKey.line)\n")
+        macs.stop()
+    }
+
+    /// An ID is anyone's to claim.
+    @Test(arguments: [FakeSSH.Answer.refusedKey, .otherKey]) func anotherMacDoesNotTakeAMacsPlace(answer: FakeSSH.Answer) async throws {
+        ssh.answers = ["mac-mini.local": answer]
+        try macs.add(.made(addresses: ["mac-mini.local"]))
+        #expect(await waitFor { if case .offline = macs.macs.first?.status { true } else { false } })
+        ssh.onAsk = { _ in
+            Issue.record("Nothing is asked of it")
+            return .done
+        }
+        ssh.doors = ["mac-mini.local": .mac(.made("Studio", hostKeys: [key]))]
+        let kept = store.macs
+        #expect(try await error(adder().add(adder().look(mini).get())) == .differentKey)
+        #expect(store.macs == kept)
+        #expect(macs.macs.map(\.name) == ["Mac mini"])
+        macs.stop()
+    }
+
+    @Test func aMacWithANewAddressIsFoundAgain() async throws {
+        ssh.answers = ["10.0.0.7": .mac(.made(addresses: ["10.0.0.7"]))]
+        try macs.add(.made(addresses: ["10.0.0.2"], addedAddress: "10.0.0.2"))
+        #expect(await waitFor { macs.macs.first?.status == .offline(.noAnswer, since: nil) })
+        ssh.routes["10.0.0.7"] = "hostname 10.0.0.7\nport 22\nuser sam\n"
+        ssh.doors = ["10.0.0.7": .mac(.made(hostKeys: [AddedMac.madeKey]))]
+        let adder = adder()
+        #expect(try await error(adder.add(adder.look(.address(user: nil, SSHAddress("10.0.0.7")!)).get())) == .foundAgain)
+        #expect(store.macs.first?.addresses.map(\.text) == ["10.0.0.7", "10.0.0.2"])
+        #expect(await waitFor { if case .connected = macs.macs.first?.status { true } else { false } })
+        #expect(store.macs.first?.addedAddress?.text == "10.0.0.7")
+        macs.stop()
+    }
+
+    /// Without one the link would be refused each time, as if the Mac there took no keys.
+    @Test func aMacThatNamesNoKeyIsKnownByTheOneSeen() async throws {
+        ssh.answers = ["mac-mini.local": .mac(.made())]
+        ssh.doors = ["mac-mini.local": .mac(.made())]
+        #expect(try await adder().redeem(invitation("mac-mini.local")).get().mac.hostKeys == [key])
+        var asked = 0
+        ssh.onAsk = { _ in
+            asked += 1
+            return .done
+        }
+        #expect(try await error(adder().add(adder().look(mini).get())) == .noHostKey)
+        #expect(asked == 0)
+        // As `ssh` notes one that is new.
+        ssh.onLogin = { [unowned self] _ in
+            let folder = files.first { !$0.contains("/") }!
+            try! Data("mac-mini.local \(key.line)\n".utf8).write(to: temporary.appending(path: "\(folder)/known_hosts"))
+        }
+        #expect(try await adder().add(adder().look(mini).get()).get().hostKeys == [key])
         macs.stop()
     }
 
@@ -582,7 +683,7 @@ final class MacAdderTests {
             #expect(clock.left.contains(MacsController.forgetLimit))
             clock.advance(by: MacsController.forgetLimit)
         }
-        #expect(await error(adding.value) == .failed)
+        #expect(await error(adding.value) == (answers ? .failed : .keyStays))
         #expect(asked == [.pair(MacPairRequest(id: store.id, name: "MacBook Pro", key: store.publicKey)), .forget])
         #expect(ssh.tried == ["mac-mini.local link"], "Over the link that is there")
         #expect(macs.macs.isEmpty && store.macs.isEmpty)

@@ -17,6 +17,8 @@ nonisolated struct AddedMac: Codable, Equatable, Sendable {
     var addresses: [SSHAddress]
     /// Its name in `~/.ssh/config`, when it was added by that.
     var configHost: String?
+    /// The one it was added at, which the Mac there may not know of: a name of the user's for it, or a VPN's address.
+    var addedAddress: SSHAddress?
     var hostKeys: [SSHPublicKey]
     var lastContact: Date?
 }
@@ -24,6 +26,8 @@ nonisolated struct AddedMac: Codable, Equatable, Sendable {
 /// `Macs/` in the support folder: this Mac's key, the Macs added to it, and `ssh`'s files for them.
 nonisolated struct MacsFolder: Sendable {
     let url: URL
+    /// Of this Mac only, for the sockets' names.
+    var salt = ""
 
     init(url: URL) {
         self.url = url
@@ -42,7 +46,8 @@ nonisolated struct MacsFolder: Sendable {
     /// The socket of the connection its terminals share. A socket's path has room for 103 bytes and `ssh` first makes one 17
     /// longer, so in a home folder with a long name it goes to the user's temporary folder.
     func controlURL(_ id: MacID) -> URL {
-        let name = String(id.text.prefix(8))
+        // Of the ID's own characters another Mac could choose the same ones.
+        let name = String((salt + id.text).sha256.prefix(8))
         let control = url.appending(path: name)
         return control.path.utf8.count <= 86 ? control : FileManager.default.temporaryDirectory.appending(path: "workdeck-\(name)")
     }
@@ -53,6 +58,8 @@ nonisolated struct MacsFolder: Sendable {
 final class MacsStore {
     let id: MacID
     let publicKey: SSHPublicKey
+    /// Random, and told to nobody.
+    let salt: String
     var macs: [AddedMac] { list.macs }
     /// When the Macs that see this one were last here.
     var visitorsSeen: [MacID: Date] { list.visitorsSeen }
@@ -64,6 +71,7 @@ final class MacsStore {
         var id: MacID
         /// The SHA-256 of the hardware's ID.
         var hardware: String
+        var salt: String
     }
 
     private nonisolated struct Saved: Codable {
@@ -77,7 +85,8 @@ final class MacsStore {
             try FileManager.default.createDirectory(at: folder.url, withIntermediateDirectories: true)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.url.path)
         }
-        id = Self.identity(in: folder, hardwareID: facts.hardwareID)
+        let identity = Self.identity(in: folder, hardwareID: facts.hardwareID)
+        (id, salt) = (identity.id, identity.salt)
         publicKey = Self.key(in: folder).publicKey
         list = Self.list(in: folder)
     }
@@ -112,16 +121,16 @@ final class MacsStore {
     }
 
     /// The ID kept for this hardware, else a new one, which needs a new key: the Macs there know the old key by the old ID.
-    private static func identity(in folder: MacsFolder, hardwareID: String) -> MacID {
-        let hardware = SHA256.hash(data: Data(hardwareID.utf8)).map { String(format: "%02x", $0) }.joined()
+    private static func identity(in folder: MacsFolder, hardwareID: String) -> Identity {
         let kept = try? JSONDecoder().decode(Identity.self, from: Data(contentsOf: folder.identityURL))
-        if let kept, kept.hardware == hardware { return kept.id }
-        let id = MacID(UUID().uuidString.lowercased())!
+        // The system may not have said which hardware this is: no sign of a copy, and nothing to know one by later.
+        if let kept, hardwareID.isEmpty || kept.hardware == hardwareID.sha256 { return kept }
+        let new = Identity(id: MacID(UUID().uuidString.lowercased())!, hardware: hardwareID.sha256, salt: UUID().uuidString)
         // The identity is last: an end in between only has this done again. A copy's list belongs to the Mac it came from.
         if kept != nil { try? FileManager.default.removeItem(at: folder.listURL) }
         try? FileManager.default.removeItem(at: folder.keyURL)
-        logged("identity") { try PrivateFile.write(try JSONEncoder().encode(Identity(id: id, hardware: hardware)), to: folder.identityURL) }
-        return id
+        if !hardwareID.isEmpty { logged("identity") { try PrivateFile.write(try JSONEncoder().encode(new), to: folder.identityURL) } }
+        return new
     }
 
     /// The key in its file, else a new one. It stays out of backups, so one restored from a backup has none: the Macs there then
@@ -158,4 +167,8 @@ final class MacsStore {
             WorkdeckLog.macs.error("The \(what, privacy: .public) of the Macs could not be written")
         }
     }
+}
+
+private nonisolated extension String {
+    var sha256: String { SHA256.hash(data: Data(utf8)).map { String(format: "%02x", $0) }.joined() }
 }

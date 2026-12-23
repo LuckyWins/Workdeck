@@ -83,6 +83,7 @@ nonisolated enum MacsDiagnostics {
         case .connecting: "connecting"
         case .offline(.noAnswer, _): "no answer"
         case .offline(.otherMac, _): "another Mac at its address"
+        case .offline(.newInstallation, _): "Workdeck set up anew there"
         case .offline(.removedThere, _): "removed there"
         case .offline(.notRunning, _): "Workdeck not running"
         case .offline(.nobodyLoggedIn, _): "no one logged in"

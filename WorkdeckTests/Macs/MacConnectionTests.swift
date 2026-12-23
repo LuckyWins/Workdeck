@@ -16,6 +16,7 @@ final class MacConnectionTests {
     private let ssh = FakeSSH()
     private let folder = MacsFolder.made()
     private let told = Told()
+    private weak var made: MacConnection?
 
     deinit { try? FileManager.default.removeItem(at: folder.url) }
 
@@ -23,6 +24,7 @@ final class MacConnectionTests {
         let connection = MacConnection(
             mac: mac, folder: folder, ssh: ssh, resolver: SSHResolver(ssh: ssh, configuration: nil), clock: clock, now: { [told] in told.date },
             hello: { .made("MacBook Pro", id: .studio) }, writeKnownHosts: { [folder] in try Data().write(to: folder.knownHostsURL) })
+        made = connection
         connection.onChange = { [told] status, hello in
             told.statuses.append(status)
             if let hello { told.hellos.append(hello) }
@@ -42,7 +44,9 @@ final class MacConnectionTests {
     /// After this many tries nothing runs, and the next comes after `pause`; without one, never by itself.
     private func rests(_ pause: Duration?, tried: Int) async -> Bool {
         // Before the clock is asked: closing an `ssh` waits on it too.
-        let isOver = await waitFor { ssh.tried.count == tried && ssh.runs.last == "exit" && !ssh.isRunning }
+        let isOver = await waitFor {
+            ssh.tried.count == tried && !ssh.isRunning && (pause == nil ? made?.isRunning != true : made?.pause != nil)
+        }
         return await clock.holds(pause.map { [$0] } ?? []) && isOver
     }
 
@@ -74,6 +78,28 @@ final class MacConnectionTests {
         #expect(ssh.tried.suffix(3) == ["10.0.0.2 link", "mac-mini.local link", "10.8.0.2 link"])
         // It stays, though the Mac there does not name it.
         #expect(connection.mac.addresses.map(\.text) == ["10.8.0.2", "mac-mini.local"])
+        await connection.stop()
+    }
+
+    /// One that only the user knows, as a name for the way in from outside: after a link at home it is still tried elsewhere.
+    @Test func theAddressItWasAddedAtStays() async {
+        let hello = MacHello.made(addresses: ["mac-mini.local", "10.0.0.2"])
+        ssh.answers = ["mini.example.com:2222": .mac(hello)]
+        let connection = connection(.made(addresses: ["mini.example.com:2222"], addedAddress: "mini.example.com:2222"))
+        connection.start()
+        #expect(await links(connection))
+        for (pause, away, addresses) in [
+            (1, "mac-mini.local", ["mac-mini.local", "10.0.0.2", "mini.example.com:2222"]),
+            (2, "mini.example.com:2222", ["mini.example.com:2222", "mac-mini.local", "10.0.0.2"]),
+        ] {
+            let tried = ssh.tried.count
+            ssh.answers = [away: .mac(hello)]
+            ssh.there?.end()
+            #expect(await rests(.seconds(pause), tried: tried))
+            clock.advance(by: .seconds(pause))
+            #expect(await links(connection))
+            #expect(connection.mac.addresses.map(\.text) == addresses)
+        }
         await connection.stop()
     }
 
@@ -122,6 +148,37 @@ final class MacConnectionTests {
         #expect(ssh.tried == ["mac-mini.local link", "10.0.0.2 link"])
         #expect(told.statuses == [.connected(since: told.date)])
         #expect(told.hellos == [.made()])
+        await connection.stop()
+    }
+
+    /// Its key is right, so it is the Mac, but it will never have the old ID again.
+    @Test func anInstallationMadeAnewIsNotTriedForever() async {
+        ssh.answers = ["mac-mini.local": .otherKey, "10.0.0.2": .mac(.made(id: .studio))]
+        let connection = connection()
+        connection.start()
+        #expect(await rests(nil, tried: 2))
+        #expect(told.statuses == [.offline(.newInstallation, since: nil)])
+        connection.tryNow()
+        #expect(await rests(nil, tried: 4))
+        await connection.stop()
+    }
+
+    @Test func withoutACommonVersionTheRowHasTheNewOne() async {
+        var hello = MacHello.made(versions: 2...3)
+        hello.version = "3.0.0"
+        ssh.answers = ["10.0.0.2": .mac(hello)]
+        let connection = connection(.made(addresses: ["10.0.0.2"]))
+        var shown: [String] = []
+        connection.onChange = { [unowned connection] _, _ in shown.append(connection.mac.version) }
+        connection.start()
+        #expect(await rests(.seconds(1), tried: 1))
+        #expect(shown.last == "3.0.0")
+        // Updated again, it still is too new.
+        hello.version = "3.1.0"
+        ssh.answers = ["10.0.0.2": .mac(hello)]
+        clock.advance(by: .seconds(1))
+        #expect(await rests(.seconds(2), tried: 2))
+        #expect(shown.last == "3.1.0")
         await connection.stop()
     }
 
@@ -310,14 +367,13 @@ final class MacConnectionTests {
         connection.tryAgain()
         clock.advance(by: .seconds(20))
         #expect(await clock.holds([.seconds(2)]))
-        #expect(ssh.runs == ["exit", "10.0.0.2 link"])
+        #expect(ssh.runs == ["10.0.0.2 link"])
         clock.advance(by: .seconds(2))
-        #expect(await waitFor { ssh.runs.last == "exit" })
         #expect(await clock.holds([.seconds(2)]))
         ssh.answers = [:]
         clock.advance(by: .seconds(2))
         #expect(await rests(.seconds(1), tried: 2))
-        #expect(ssh.runs == ["exit", "10.0.0.2 link", "exit", "terminate", "exit", byUser ? "10.0.0.2 link start" : "10.0.0.2 link", "exit"])
+        #expect(ssh.runs == ["10.0.0.2 link", "terminate", byUser ? "10.0.0.2 link start" : "10.0.0.2 link"])
         #expect(told.statuses == [.offline(.noAnswer, since: nil)])
         await connection.stop()
     }
@@ -405,7 +461,7 @@ final class MacConnectionTests {
         #expect(ssh.isRunning)
         clock.advance(by: .seconds(2))
         #expect(await rests(.seconds(1), tried: 2))
-        #expect(ssh.runs == ["exit", "mac-mini.local link", "exit", "exit", "10.0.0.2 link", "exit"])
+        #expect(ssh.runs == ["mac-mini.local link", "10.0.0.2 link", "exit"], "Only where there is one")
         #expect(!FileManager.default.fileExists(atPath: folder.controlURL(.mini).path))
         await connection.stop()
     }

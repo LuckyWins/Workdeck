@@ -125,12 +125,14 @@ Mac's row says "update Workdeck there" or "update Workdeck here", and it counts 
 **Addresses.** Each hello brings the other's current ones: its `.local` name and the addresses of its interfaces, VPN
 included. The last that worked is tried first, then the others, 5 seconds each. An address that answers with another
 Mac's key is passed over quietly (`192.168.1.5` is someone else in the office); only when nothing else answers does the
-row say "Another Mac answers at its address. Nothing was sent."
+row say "Another Mac answers at its address. Nothing was sent." The address it was added at stays in the list, last,
+also when that Mac does not name it (a dynamic DNS name with a forwarded port, a VPN's own address).
 
 **When it breaks.** Tried again after 1, 2, 5, 10 and 30 seconds, then every minute; at once when this Mac wakes, its
 network changes or Try Now is clicked *(my call)*. A refused key means it was removed there: "removed there", and it is
 tried again only by Try Now, as `sshd` holds repeated refusals against an address. The line there tells which key came
-in, so a login by any other key counts as "removed there" as well.
+in, so a login by any other key counts as "removed there" as well. Only `ssh`'s own line of a refusal counts: a server
+that has not proved itself yet can hang up with any words, and that is no answer.
 
 **Workdeck not running there.** An update or a restart of the app drops the link; it is back by itself once the app is.
 The link never starts it: whoever quit Workdeck there meant it, and an install must not be raced. The row says "Workdeck
@@ -139,7 +141,9 @@ in at that Mac's screen *(my call)*. Settings there says, while another Mac sees
 will be offline after a restart until Workdeck is opened *(my call)*.
 
 **Who is who.** Each installation has an ID of its own, made once per user and Mac: two users of one Mac are two, and a
-Mac set up from another's backup makes a new one (it is kept with the hardware's ID) *(my call)*. The name is the
+Mac set up from another's backup makes a new one (it is kept with the hardware's ID; when macOS does not tell that, the
+ID stays) *(my call)*. When the right key answers with another ID, Workdeck was set up anew there: the row says "Workdeck
+was set up anew there. Remove this Mac, then add it again.", and it is tried again only by Try Now. The name is the
 computer's; it can be changed for this Mac in Settings, and two of one name get their chip: "Mac mini (M5 Pro)" *(my
 call)*.
 
@@ -163,7 +167,15 @@ Workdeck there asks its own `sshd` for the host's keys over the loopback (`ssh-k
 Login is on, and has macOS make the keys on a Mac that no one has connected to yet.
 
 **The Mac's own key** is taken on trust at a first sign-in by password or `user@host`, unless `~/.ssh/known_hosts` knows
-it, in which case it must match. The card says to do this only on a network you trust.
+it, in which case it must match. The card says to do this only on a network you trust. What the user's SSH configuration
+says of host keys holds, for the password too: their `UserKnownHostsFile`, `GlobalKnownHostsFile`, `KnownHostsCommand` and
+`StrictHostKeyChecking yes`. With the last a new key is refused, and the card says how to make it known. When Workdeck
+there cannot name its keys, the one this sign-in took counts; with none it is not added.
+
+**One that is in the list** is known by a key kept here, never by its ID alone: without one in common it is refused ("Mac
+mini is already here with a different key. …"), and the link that adds it anew has to prove such a key. When it only was
+not reached, the address of this sign-in is saved and tried at once: "Mac mini is already here. Its new address is saved,
+and it is tried again."
 
 **An invitation** is made there (Settings → Macs → Invite Another Mac…, `/macs`, `workdeck macs invite`). It holds the
 Mac's addresses, user name and host key, and a key of its own made for it, good for 10 minutes and for one use. There it
@@ -173,7 +185,8 @@ Copied, it is marked as a secret for clipboard managers *(my call)*.
 
 **The errors** are 0B′'s lines, word for word, plus: no one logged in there (the command's text), "macOS keeps Workdeck
 from this network. Allow it in System Settings → Privacy & Security → Local Network." with a button, "This is this
-Mac.", and "Mac mini is already here." *(my call)*. What was typed stays, the password too.
+Mac.", and "Mac mini is already here." *(my call)*. What was typed stays, the password too. When a Mac that let the key in
+could not be saved here and did not say that it took the key out again, the card and the command say that it stays there.
 
 **There**, the notch says "MacBook Pro connected / it sees this Mac's chats · Settings" when a new Mac was added, not at
 every reconnect *(my call)*.

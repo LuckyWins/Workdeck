@@ -11,6 +11,7 @@ nonisolated enum MacsText {
         case .offline(.noAnswer, let since?):
             "offline · " + time(since, now: now, calendar: calendar)
         case .offline(.otherMac, _): "Another Mac answers at its address. Nothing was sent."
+        case .offline(.newInstallation, _): "Workdeck was set up anew there. Remove this Mac, then add it again."
         case .offline(.removedThere, _): "removed there"
         case .offline(.notRunning, _): "Workdeck isn't running there"
         case .offline(.nobodyLoggedIn, _): "no one is logged in there"
