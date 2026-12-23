@@ -112,6 +112,32 @@ nonisolated struct ControlRoomGridShape: Equatable, Sendable {
         })
     }
 
+    /// Whether `other` has the same lines of as many panes: only the sizes may differ.
+    func hasForm(of other: ControlRoomGridShape) -> Bool {
+        axis == other.axis && counts == other.counts
+    }
+
+    // MARK: Stored
+
+    /// Its form in `UserDefaults`: `["axis": String, "lines": [["share": Double, "panes": [Double]]]]`.
+    var stored: [String: Any] {
+        ["axis": axis.rawValue, "lines": lines.map { ["share": $0.share, "panes": $0.panes] as [String: Any] }]
+    }
+
+    /// `nil` for what is not that form, and for what is no shape.
+    init?(stored: Any?) {
+        guard let form = stored as? [String: Any],
+              let axis = (form["axis"] as? String).flatMap(Axis.init(rawValue:)),
+              let entries = form["lines"] as? [[String: Any]]
+        else { return nil }
+        let lines = entries.compactMap { entry -> Line? in
+            guard let share = entry["share"] as? Double, let panes = entry["panes"] as? [Double] else { return nil }
+            return Line(share: share, panes: panes)
+        }
+        guard lines.count == entries.count else { return nil }
+        self.init(axis: axis, lines: lines)
+    }
+
     // MARK: One direction
 
     /// The direction the lines share: the width for columns, the height for rows.
