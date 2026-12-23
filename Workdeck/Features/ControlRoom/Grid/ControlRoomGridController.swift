@@ -410,7 +410,7 @@ final class ControlRoomGridController {
     /// automatic panes (part 2b spec §4).
     func setLayout(_ layout: ControlRoomGridLayout) {
         step {
-            guard layout != grid.layout else { return }
+            guard layout.id != grid.layout.id else { return }
             var next = grid
             next.layout = layout
             next.forgetHiddenAutomatic()

@@ -16,8 +16,8 @@ struct ControlRoomGridTests {
     @Test func twoByOneHasTwoSlotsAndComesFirst() {
         #expect(ControlRoomGridLayout.twoByOne.slotCount == 2)
         #expect(ControlRoomGridLayout.twoByOne.label == "2×1")
-        #expect(ControlRoomGridLayout.twoByOne.rawValue == "2x1")
-        #expect(ControlRoomGridLayout.allCases == [.twoByOne, .oneAndTwo, .twoByTwo, .threeByTwo])
+        #expect(ControlRoomGridLayout.twoByOne.id == "2x1")
+        #expect(ControlRoomGridLayout.fixed == [.twoByOne, .oneAndTwo, .twoByTwo, .threeByTwo])
         #expect(ControlRoomGrid().layout == .twoByTwo)
     }
 
