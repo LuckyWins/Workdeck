@@ -47,7 +47,7 @@ An empty pane says "Continuing…" until the chat is there. Close the window mea
 ⌘N opens the New chat card over the dimmed window. So does the `+` that shows when the pointer is over a repository's header in the list (with that repository picked), "New chat here…" in an empty pane, and "New chat here…" at the foot of a pane's picker (both for that pane). The chat always runs in Workdeck's tmux, whatever Run Terminal chats in tmux says; without tmux "Start chat" is off and the card says how to install it.
 
 - **Project:** the folders your agents ran in, newest first. Type to search by name or path (the first match is picked), ↑↓ move, or "Choose a folder…". Picked at first: the repository you opened the card from, else the project of the chat you were typing in, else the newest one.
-- **Mac:** this Mac. Other Macs come later.
+- **Mac:** this Mac; chats start here only. "Add a Mac…" beside it opens the card that [links another one](#other-macs).
 - **Agent:** Claude Code or Codex, each with its version. Codex is dimmed when it is not installed or its tool is off in Settings.
 - **Account:** the Claude Code accounts that are on, each with how much of its limits is used (the fuller of the 5-hour and weekly ones; orange from 80 %, red at 100 %) and when that resets; "most left" marks the one with the most room, "not signed in" one nobody is signed in to. Picked at first: the project's Default Account, else the one with the most left; one that is not signed in only when you pick it. Codex uses its own sign-in.
 - **Works in**, in a git repository only. **Project folder**, always picked at first: the chat works on the files as they are, on the branch that is open there; Workdeck never switches it. When another live chat works in the folder an orange line says so, since both would change the same files, and "Use a worktree" after it picks the other card. **Worktree**: the chat works on another branch, with files of its own (below).
@@ -107,6 +107,83 @@ The field at the foot of the chat panel sends a message to a chat's terminal, an
 - **The screen check:** before it sends, Workdeck reads the chat's screen twice, about 100 ms apart, and sends only when both reads agree and show the screen it expects (an empty prompt box for a message; the same question or menu for an answer). A screen it does not know gets nothing: a dialog, a search, a chat that works on a menu of its own. Each step of an answer is checked again, waiting up to 3 seconds for the screen to change. A pasted text gets its Return only once two reads within 2 seconds show it where it was meant to go (the prompt box with no menu over it, or for `Other…` the question with the words in its own field); otherwise no Return is pressed, the text stays where it was pasted, and the chat is listed `could not be reached` (for a quick answer, the `Couldn't answer from here — answer in the terminal` line shows). A chat whose terminal also runs another agent's chat (a `claude -p` or `codex exec` started from it) is never written to (`could not be reached`): the screen cannot tell which of them a write would reach. One write runs at a time. Verified on Claude Code 2.1.349 in the manual, accept-edits, plan and auto modes, and again on 2.1.352 (the box, questions, the review and permissions, in chats named and not, 42 to 120 columns wide); the hints Claude Code prints after the mode (a tip, background agents, a remote session) change between versions and are not read, except one that waits on a key (`to cancel`, `to confirm`, `again to`), which makes the screen unknown; a named chat carries its name in the box's top line and in a line under a menu, which are not read either; on a narrow pane a question's footer leaves out its first hints (`↑/↓ to navigate`, then `←/→ to switch`), and is still known as long as `enter to select` or `space to toggle` shows; a chat in vim or bypass mode cannot be written to, because those mode lines are not verified. The marks of a multi-choice answer go out one key at a time, about 90 ms apart: Claude Code takes digits that arrive together as typed text.
 - **Limit:** two waiting calls with identical menus within the hook's lag, or edits of files with the same base name in different folders, can be confused: `1` could approve the other one.
 
+## Other Macs
+
+Link another Mac of yours and Control Room tells whether it is there: connected, offline and since when, or what keeps it away. That is all a link shows. The other Mac's chats stay in its own window: they are not listed here, and nothing here reads them or writes to them.
+
+A link goes one way: the Mac you add is seen from this one. For the other way round, add this Mac there.
+
+**Before you link a work Mac, ask your company.** The link is a way into that Mac from another one, and it tells that other Mac its name, your user name there and its addresses.
+
+### What it needs
+
+- On the Mac you add: Workdeck in `/Applications` (or its command linked in `~/.local/bin`), someone logged in at the screen, so that Workdeck can run, and **Remote Login** on for your user (System Settings → General → Sharing). Workdeck never turns Remote Login on; Settings → Macs says when it is off and opens Sharing.
+- On this Mac: leave to use the local network. macOS asks for it once; if you refused, allow Workdeck in System Settings → Privacy & Security → Local Network.
+
+Until you add a Mac, Workdeck connects to none, and it looks around the network only while you add one: with the Add a Mac card or `/macs`' Add a Mac open, or while `workdeck macs add` runs.
+
+### Adding a Mac
+
+Click **Add a Mac…** at the end of the list (**+** beside **Macs** once there are some), **Add a Mac…** in the New chat card or in Settings → Macs, or use [`workdeck macs`](cli.md#workdeck-macs). There are four ways in:
+
+- **Your SSH key.** Pick a Mac under **On this network** or **From your SSH config**, or type `user@host`. Workdeck tries your own SSH keys first. When one opens the Mac, the card says so and asks for no password.
+- **A password.** When no key opens it, the card asks for the user name and password on that Mac. The password is used to sign in and is not saved. Do this only on a network you trust the first time: nothing tells this Mac yet that it is the right one that answers, unless your `~/.ssh/known_hosts` knows it.
+- **An invitation.** On the other Mac open Settings → Macs and click **Invite Another Mac…**. That copies a line; paste it into the card here. It works once and for 10 minutes, needs no password, and holds that Mac's own key, so another Mac cannot pass for it. Until it is used, whoever has the line can connect, so send it only to yourself. **Cancel Invitation** ends it, and so does a new one or quitting Workdeck there.
+- **The terminal,** also over SSH: `workdeck macs add`, or `/macs` in the `workdeck` view.
+
+Workdeck then makes a key of its own known there and adds the Mac once a connection with that key has worked. If it does not work, the key is taken out there again, after a minute at most. The other Mac's notch says once that a new Mac connected; a click opens Settings → Macs there.
+
+The name is the computer's. **Rename** in Settings → Macs changes it for this Mac only; an empty name gives its own back. Two Macs of one name get their chip: "Mac mini (M5 Pro)".
+
+### What the states mean
+
+A click on a Mac in the list opens a menu with **Try Now** (while it is not connected), **Settings…** and **Remove…**.
+
+| State | What it means |
+|---|---|
+| connecting… | Workdeck is looking for it. |
+| connected | The link is up. |
+| offline · 18:04 | Nothing answers; the time (or the day) is its last sign of life. It sleeps, is off or on another network, Remote Login is off there, its disk is still locked after a restart, or eight other Macs are linked to it already. |
+| Workdeck isn't running there | The Mac answers, Workdeck does not. The link comes back once Workdeck is opened there. **Try Now** starts it there, without a window. |
+| no one is logged in there | **Try Now** could not start Workdeck: it needs someone logged in at that Mac's screen. |
+| removed there | That Mac no longer takes this one's key. Only **Try Now** tries again. Remove it here, or add it again. |
+| update Workdeck there, update Workdeck here | The two versions have no common way to talk. Update the one named. |
+| Another Mac answers at its address. Nothing was sent. | At its addresses there is only a Mac with another key. |
+
+A Mac that does not answer is tried again after 1, 2, 5, 10 and 30 seconds and then every minute, and at once when this Mac wakes or its network changes. A link that goes silent counts as over after 30 seconds. Chats on either Mac do not depend on it. A link keeps neither Mac awake.
+
+After a restart a Mac is offline until someone logs in and Workdeck runs there. Turn on Launch at login on a Mac that others see; its Settings → Macs says so while it is off.
+
+### Macs on different networks
+
+Workdeck has no server between your Macs: they must reach each other.
+
+- **A VPN** both Macs are on. The two tell each other their addresses, those of a VPN included, whenever they connect, so a Mac added at home is found over the VPN too. To add it from afar, type `user@` and its VPN address, or use an invitation made while the VPN is on.
+- **A jump host.** Describe the way in `~/.ssh/config`, and the Mac shows under **From your SSH config**:
+
+  ```
+  Host studio
+    HostName studio.example.com
+    User sam
+    ProxyJump gate.example.com
+  ```
+
+  The jump host has to let you in with a key, without a question. Workdeck asks the configuration again each time it connects, so a change there counts. A `ProxyCommand` works too.
+
+### Removing a Mac
+
+- **From here:** **Remove…** in the list's menu, in Settings → Macs or in the terminal. The link ends, and the Mac there takes this one's key out.
+- **While it is offline** it can still be removed here, but the key stays there, and the card says so. Take it out there too: Settings → Macs → **Macs that see this one** → **Remove…**.
+- **From there:** the same **Remove…** takes the key out and ends the link within a second. Here the Mac then reads "removed there" until you remove it from the list.
+
+Chats go on running on both. If a Mac is lost or sold, remove it on every Mac that it sees.
+
+### What a key gives
+
+This Mac has one key of its own for all of its links, and each Mac you add gets a line for it in your `~/.ssh/authorized_keys` there. With that line `sshd` runs one program only, Workdeck's command. The key opens no shell, copies no files and forwards no ports, whatever is asked for.
+
+**Treat it as your login there all the same.** The key lies on this Mac without a passphrase, readable by your user only. What it opens is decided by the Workdeck installed there, not by the key, and stays so after an update; the card and Settings speak of seeing a Mac's chats and working in them, and whoever can write to an agent can have it run commands. So link only Macs you would give your login to. Remove closes the door completely.
+
 ## Motion
 
 New messages rise into the feed and a working agent shows a line with a dots bubble. In Everyone the line names the working chats by title alone (the project for an untitled chat), so it fits the narrow panel. A live step pulses and its counts roll; a ring's arc turns while a chat works and the ring breathes while the chat waits for you (an idle ring stays still); a message that needs you glows, its chat's row moves to its new place in the list, and the tag cross-fades to `answered` when you answer. Scrolled up, a blue `↓ N new` capsule counts the messages that arrived below and you have not seen yet (not the event rows): the number goes down as you scroll to them, and a click goes to the first of them. An earlier day loading meanwhile keeps the count. Show more and a turn's steps open smoothly; Show less closes the words at once and leaves Show more where you clicked. Nothing moves with Reduce Motion on, and earlier days loaded from history never animate.
@@ -137,4 +214,5 @@ Hooks write one event file per session. When a session ends, Workdeck keeps its 
 - What you send and answer (messages, a question's marks, Other's words, the words after `No…`) and the screens Workdeck reads before sending live in memory only: never stored, logged, copied into diagnostics, the feedback attachment or `recap.json`. Text reaches tmux through its standard input, never as a process argument, with control characters removed.
 - A new chat's first message is the agent's own prompt, given to it as if you had typed the command: it is in the `claude` or `codex` process's arguments, which programs on this Mac can read while it runs. It reaches tmux only as the path of a private script that deletes itself. The message, the branches and the folder are never logged (the log names the account), and what you type in the New chat card lives in memory only until the card closes.
 - To tell that a chat waits at its plan limit, Workdeck looks at the last lines on its screen for one message, Claude Code's own that the usage limit is reached, or for the row "Wait here, then continue automatically…" of its limit menu. It does so only while the window is open, only for a Claude Code chat in Workdeck's tmux that works but has been silent for 30 seconds while its account has used 90 % or more of the 5-hour or weekly limit, and at most every 30 seconds. Only whether one of them is there is remembered, in memory until the window closes; nothing of the lines is kept, stored or logged.
+- A link to [another Mac](#other-macs) is an SSH connection straight between the two. Over it each tells the other its name, user name, model, chip, addresses and Workdeck version, and the Mac that is seen its SSH host keys; nothing of a chat, a prompt or a limit. This Mac keeps its key and what it knows of the Macs you added in `~/Library/Application Support/Workdeck/Macs`, for your user only, the key left out of backups. Passwords and invitations are never logged or kept, and the log and Copy Diagnostics have states and counts, no Mac's name, user or address.
 - Continuing a chat with another account links its transcript and copies nothing. The command the card shows when that fails reaches the clipboard only when you click Copy.
