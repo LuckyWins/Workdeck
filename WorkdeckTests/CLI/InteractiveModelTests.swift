@@ -831,4 +831,54 @@ struct InteractiveModelTests {
         #expect(escaped.stack == [.home])
         #expect(InteractiveModel.selectedKey(escaped) == InteractiveModel.selectedKey(F.state()))
     }
+
+    // MARK: Ending a chat (end chat spec)
+
+    /// The actions of the Migrate chat, whose session runs in the pane of the process 500 when `inTmux`.
+    private func migrateActions(inTmux: Bool) -> InteractiveState {
+        var sessions = F.sessions
+        sessions[1].pid = 501
+        var data = F.data(sessions: sessions)
+        data.parentPIDs = [501: 500]
+        data.tmuxSessions = [TmuxSession(name: "migrate", panePID: inTmux ? 500 : 600)]
+        var state = F.state(data)
+        state.now = fixedNow
+        _ = InteractiveModel.runCommand("chats", &state)
+        press(.down, .down, .down, .right, in: &state)
+        return state
+    }
+
+    @Test func theActionIsThereOnlyInTmux() {
+        #expect(InteractiveModel.itemKeys(migrateActions(inTmux: false)) == ["action:continue", "action:unlink"])
+        var state = migrateActions(inTmux: true)
+        #expect(InteractiveModel.itemKeys(state) == ["action:continue", "action:unlink", "action:end"])
+        let lines = InteractiveModel.lines(state, width: 80, height: 20, now: fixedNow).map(\.plainText)
+        #expect(lines == [" Migrate auth tokens", " › Continue with…", "   Unlink from…            work", "   End chat…", " esc back"])
+        // Its session ends while the actions show.
+        press(.down, .down, in: &state)
+        var data = state.data
+        data.tmuxSessions = []
+        InteractiveModel.replaceData(data, &state)
+        #expect(InteractiveModel.selectedKey(state) == "action:unlink")
+    }
+
+    @Test func cancelIsPickedFirst() throws {
+        var state = migrateActions(inTmux: true)
+        press(.down, .down, in: &state)
+        #expect(press(.enter, in: &state) == [])
+        let end = ChatEnd(chat: "chat-migrate", session: "migrate", process: 501, state: .waiting, isShared: false)
+        let question = ChatEndQuestion(chat: F.chats[2], end: end)
+        #expect(state.screen == .confirmEnd(question))
+        let lines = InteractiveModel.lines(state, width: 80, height: 24, now: fixedNow)
+        #expect(lines.line(containing: "2. Cancel")?.plainText.contains("❯") == true)
+        #expect(lines.line(containing: "1. End Chat")?.role(of: "End Chat") == .error)
+        #expect(["End this chat?", "Migrate auth tokens", "It is waiting for your answer."].allSatisfy { lines.line(containing: $0) != nil })
+        // New data leaves it picked. Return pressed twice ends nothing.
+        InteractiveModel.replaceData(state.data, &state)
+        var cancelled = state
+        #expect(press(.enter, in: &cancelled) == [])
+        #expect(cancelled.screen == .actions(F.chats[2]))
+        #expect(press(.up, .enter, in: &state) == [.endChat(question)])
+        #expect(state.screen == .chats)
+    }
 }

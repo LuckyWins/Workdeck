@@ -239,6 +239,10 @@ final class EffectRunner {
         case .unlink(let chat, let account):
             guard let owner = instance(chat.owner, &state), let target = instance(account, &state) else { break }
             ChatLaunch.unlink(chat, from: owner, in: target, linkStore: linkStore)
+        case .endChat(let question):
+            state.message = nil
+            await endChat(question, state: &state)
+            waited = true
         }
         // Quitting: nothing to reload.
         if interrupted { return Outcome(keepsTerminal: keepsTerminal, quits: true) }
@@ -264,6 +268,24 @@ final class EffectRunner {
         let interruptedMeanwhile = dropsTypeAhead && terminal.flushInput()
         return Outcome(keepsTerminal: keepsTerminal, dropsTypeAhead: dropsTypeAhead, quits: interruptedMeanwhile,
                        reloadsSettings: signedIn, signsIn: interruptedMeanwhile ? nil : signsIn)
+    }
+
+    /// Ends the chat as `workdeck end --yes` does. The listing the view has loses the session at once.
+    private func endChat(_ question: ChatEndQuestion, state: inout InteractiveState) async {
+        let lock: ChatStartLock
+        switch ChatStartLocks(supportDirectory: environment.paths.supportDirectory).take(question.end.chat) {
+        case .taken(let taken): lock = taken
+        case .busy: return state.message = StyledLine(ChatEnd.isStarting, .error)
+        case .unavailable: return state.message = StyledLine(ChatEnd.failed, .error)
+        }
+        defer { lock.release() }
+        guard let runner = tmuxRunner(&state) else { return }
+        switch await runner.end(question.end, live: { CLISessions.open(in: environment) }, parentPID: environment.parentPID) {
+        case .ended(let session): state.data.tmuxSessions.removeAll { $0.name == session }
+        case .hadEnded: break
+        case .askAgain(let end): InteractiveModel.askToEnd(ChatEndQuestion(chat: question.chat, end: end), &state)
+        case .notEnded(let message): state.message = StyledLine(message, .error)
+        }
     }
 
     /// Runs `claude` for the extra account `name` so the user can log in (settings spec §5.4), as the window's sign-in
@@ -379,6 +401,8 @@ final class EffectRunner {
         // Up to 30 s: the app may scan every chat first.
         case .setDefaultAccount: StyledLine("Setting the default account…", .dim)
         case .signIn(let name): AccountScreens.signingInNotice(name)
+        // Up to `TmuxSessions.callTimeout`, twice.
+        case .endChat: StyledLine("Ending the chat…", .dim)
         // Up to `SystemUpdateScript.checkSeconds`.
         case .checkUpdate: StyledLine(CLIUpdate.checking, .dim)
         case .inviteMac: StyledLine("Making an invitation…", .dim)

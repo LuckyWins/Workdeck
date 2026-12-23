@@ -76,6 +76,22 @@ struct SystemProcessRunnerTests {
         #expect(!result.timedOut)
     }
 
+    /// More readers than the shared pool has threads, all waiting on a pipe that stays open: an output that ended is read.
+    @Test(.hangGuard)
+    func readersThatWaitHoldNoOtherBack() throws {
+        let held = Pipe()
+        let waiting = (0..<80).map { _ in
+            PipeReader(FileHandle(fileDescriptor: held.fileHandleForReading.fileDescriptor, closeOnDealloc: false))
+        }
+        let ended = Pipe()
+        try ended.fileHandleForWriting.write(contentsOf: Data("hello".utf8))
+        try ended.fileHandleForWriting.close()
+        // Without a thread for it, it would not be read however long this waits.
+        #expect(PipeReader(ended.fileHandleForReading).wait(until: .now() + 20) == Data("hello".utf8))
+        try held.fileHandleForWriting.close()
+        for reader in waiting { #expect(reader.wait(until: .now() + 20) == Data()) }
+    }
+
     @Test(.hangGuard)
     func timesOutAndKillsTheProcess() {
         let start = Date()

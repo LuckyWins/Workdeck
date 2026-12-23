@@ -291,6 +291,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let store = self.claudeCode.sessions.store
             return store.sessions + store.blankSessions
         },
+        codexSessions: { [unowned self] in
+            let store = self.codex.sessions.store
+            return store.sessions + store.blankSessions
+        },
         vscode: SystemVSCodeLauncher.standard(),
         tmux: workdeckTmux,
         runsInTmux: { [unowned self] in self.claudeCode.settings.runsTerminalChatsInTmux && self.workdeckTmux.isAvailable },

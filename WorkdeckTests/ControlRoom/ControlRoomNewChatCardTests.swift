@@ -156,16 +156,14 @@ struct ControlRoomNewChatCardTests {
             field.currentEditor()?.selectAll(nil)
             for key in "fix/x" { Self.type(key, in: window) }
             await Views.expectSoon { model.branchName == "fix/x" }
-            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
-            var lines = try Self.lines(inTheCardOf: window)
+            var lines = await Self.lines(inTheCardOf: window, untilOneShows: "Starts from review-screen's last commit.")
             let base = try #require(Self.stop("Where the new branch starts, review-screen", in: window)).frameInContent
             #expect(base.minX > field.frameInContent.maxX && abs(base.midY - field.frameInContent.midY) < 6)
             #expect(lines.contains { $0.shows("Starts from review-screen's last commit.") } && !lines.contains { $0.shows("Uncommitted") })
 
             // A name that is taken: said in orange, and nothing starts.
             model.branchName = "review-screen"
-            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
-            lines = try Self.lines(inTheCardOf: window)
+            lines = await Self.lines(inTheCardOf: window, untilOneShows: "review-screen exists already. Pick it in the list to work on it.")
             #expect(lines.contains { $0.shows("review-screen exists already. Pick it in the list to work on it.") }, "\(lines.map(\.text))")
             Self.return(in: window)
             #expect(!model.isStarting && chat.starter.requests.isEmpty)
@@ -177,8 +175,7 @@ struct ControlRoomNewChatCardTests {
             Self.return(in: window)
             await Views.expectSoon { model.error != nil && Self.branchField(in: window) == nil }
             await Views.expectSoon("the search did not get the keyboard") { Self.searchHasKeyboard(in: window) }
-            await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
-            lines = try Self.lines(inPiecesOfTheCardOf: window)
+            lines = await Self.lines(inTheCardOf: window, inPieces: true, untilOneShows: "This branch already has a worktree: the chat opens there.")
             #expect(lines.contains { $0.shows("This branch already has a worktree: the chat opens there.") }, "\(lines.map(\.text))")
             #expect(lines.contains { $0.shows("fix/x") } && !lines.contains { $0.shows("Starts from") })
         }
@@ -1332,6 +1329,16 @@ struct ControlRoomNewChatCardTests {
     static func lines(inTheCardOf window: NSWindow) throws -> [Line] {
         let card: CGRect = try #require(Views.shownCardFrame(in: window))
         return try lines(in: window, area: card)
+    }
+
+    /// The lines of the card (`inPieces`: `lines(inPiecesOfTheCardOf:)`) once one shows `text`, else those read last.
+    static func lines(inTheCardOf window: NSWindow, inPieces: Bool = false, untilOneShows text: String) async -> [Line] {
+        var lines: [Line] = []
+        _ = await ControlRoomHosting.poll {
+            lines = (try? inPieces ? Self.lines(inPiecesOfTheCardOf: window) : Self.lines(inTheCardOf: window)) ?? []
+            return lines.contains { $0.shows(text) }
+        }
+        return lines
     }
 
     /// The lines of the card whole and in pieces, some more than once: the recognizer passes over a line in one cut of a

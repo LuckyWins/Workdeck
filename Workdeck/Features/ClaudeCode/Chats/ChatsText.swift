@@ -7,6 +7,14 @@ nonisolated enum ChatsText {
     static let isMoving = "Control Room is opening this chat."
     static let justOpened = "This chat was opened a moment ago. If it did not start, try again in half a minute."
 
+    static func title(of chat: ChatSummary) -> String {
+        chat.title ?? "Untitled chat"
+    }
+
+    static func endMessage(_ question: ChatEndQuestion) -> String {
+        title(of: question.chat) + "\n\n" + question.end.text
+    }
+
     /// "just now", "5m ago", "3h ago" (today), "yesterday", "Sep 28", "Oct 5, 2025".
     static func age(_ date: Date, now: Date, calendar: Calendar = .current) -> String {
         let seconds = now.timeIntervalSince(date)

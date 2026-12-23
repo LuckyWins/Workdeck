@@ -23,8 +23,9 @@ final class InteractiveLoop {
     private var isLoadingSettings = false
     private var isLoadingMacs = false
     private var macsLoadedAt = ContinuousClock.now
-    /// A Mac is being added: Ctrl-C does not wait for it, and the app ends the sign-in with the command.
-    private var isAddingMac = false
+    /// A Mac is being added or a chat ended: Ctrl-C does not wait for it. The app ends the sign-in with the command, and the
+    /// chat's lock goes with it.
+    private var quitsAtOnce = false
     private let lidPeriod: Duration
     private let lidRead: @MainActor () async -> LidView
     /// Counts the effects run: an answer read before one changed the switch or a setting is stale and dropped.
@@ -179,7 +180,7 @@ final class InteractiveLoop {
 
     private func enqueue(_ new: [TerminalKey]) {
         keys += new
-        if isAddingMac, new.contains(.controlC) { return quit() }
+        if quitsAtOnce, new.contains(.controlC) { return quit() }
         guard !isHandlingKeys, !keys.isEmpty else { return }
         isHandlingKeys = true
         Task { await handleKeys() }
@@ -221,9 +222,12 @@ final class InteractiveLoop {
                     state.message = notice
                     redraw()
                 }
-                if case .addMac = effect { isAddingMac = true }
+                switch effect {
+                case .addMac, .endChat: quitsAtOnce = true
+                default: break
+                }
                 await run(effect)
-                isAddingMac = false
+                quitsAtOnce = false
                 if isFinished { return }
             }
         }
@@ -237,7 +241,7 @@ final class InteractiveLoop {
         var state = self.state
         var renderer = self.renderer
         let outcome = await effects.perform(effect, state: &state, renderer: &renderer)
-        // Ctrl-C while a Mac was added: the terminal is the shell's already.
+        // Ctrl-C while a Mac was added or a chat ended: the terminal is the shell's already.
         guard !isFinished else { return }
         self.state = state
         self.renderer = renderer
