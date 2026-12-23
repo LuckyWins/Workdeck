@@ -1,6 +1,6 @@
 # Workdeck — Control Room: Panes of Any Size, and a Grid of Your Own
 
-**Status:** For approval, 2026-12-23. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
+**Status:** Approved, 2026-12-23. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
 user's call). Changes part 2's grid (`specs/2026-12-16-control-room-2-terminals-design.md`, §4), whose panes in a layout
 are all of one size until now, and whose four layouts are fixed. Drawn on the design canvas: 0U (the window, its borders
 can be dragged) and 0U′ (step by step), approved by the user on 2026-12-23; 0V (the card that builds a grid) and 0V′ (step
