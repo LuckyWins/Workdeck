@@ -95,6 +95,17 @@ struct ChatEndTests {
         #expect(recheck(now, [session("c1", pid: 501, .waiting)], panes: panes) == .go(session: "c1"))
     }
 
+    /// The permission was given in a Terminal tab while the question was open.
+    @Test(arguments: [SessionStatus.working, .compacting]) func anAnsweredChatThatWorksAsksAgain(state: SessionStatus) throws {
+        let waiting = [session("c1", pid: 501, .waiting)], working = [session("c1", pid: 501, state)]
+        let idle = try #require(end([session("c1", pid: 501)])), asked = try #require(end(waiting)), now = try #require(end(working))
+        #expect(recheck(idle, waiting, panes: panes) == .askAgain(asked))
+        #expect(recheck(asked, working, panes: panes) == .askAgain(now))
+        #expect(recheck(asked, waiting, panes: panes) == .go(session: "c1"))
+        #expect(recheck(asked, [session("c1", pid: 501)], panes: panes) == .go(session: "c1"))
+        #expect(recheck(now, [session("c1", pid: 501, .compacting)], panes: panes) == .go(session: "c1"))
+    }
+
     @Test func anEndedChatIsNothing() throws {
         let asked = try #require(end([session("c1", pid: 501)]))
         // An idle server answers the listing with an error.

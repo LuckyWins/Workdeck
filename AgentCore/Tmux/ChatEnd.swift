@@ -29,7 +29,7 @@ nonisolated struct ChatEnd: Equatable, Sendable {
     enum Recheck: Equatable, Sendable {
         /// The chat still runs there, in the session of this name now.
         case go(session: String)
-        /// More would be lost than the question said: it is asked anew.
+        /// More would be lost than the question said, which a chat that became quieter does not: it is asked anew.
         case askAgain(ChatEnd)
         case hasEnded
         /// The chat goes on elsewhere, or its process runs another one (after `/clear`).
@@ -42,7 +42,7 @@ nonisolated struct ChatEnd: Equatable, Sendable {
     /// listing made now, `nil` when it failed.
     func recheck(live: [ClaudeSession], panes: [TmuxSession]?, parentPID: (Int32) -> Int32?) -> Recheck {
         if let panes, let now = Self.of(chat, live: live, panes: panes, parentPID: parentPID), now.process == process {
-            let losesMore = (now.isShared && !isShared) || (now.state != .idle && state == .idle)
+            let losesMore = (now.isShared && !isShared) || now.state.isBusier(than: state)
             return losesMore ? .askAgain(now) : .go(session: now.session)
         }
         // A process that has just gone can still be listed as live; it has no parent any more.
@@ -59,6 +59,8 @@ nonisolated struct ChatEnd: Equatable, Sendable {
     static let isStarting = "It is just starting. Try again in a moment."
     static let hasMovedOn = "The chat is no longer in that terminal."
     static let failed = "tmux could not end the chat."
+    /// Said by the command, which has no list to show whether the chat runs.
+    static let noAnswer = "tmux did not answer, so it is not known whether the chat runs."
 
     var text: String {
         var sentences: [String] = []
@@ -80,6 +82,19 @@ nonisolated struct ChatEndQuestion: Equatable, Sendable, CustomStringConvertible
 
     var description: String { "ChatEndQuestion(\(end.chat))" }
     var customMirror: Mirror { Mirror(self, children: ["end": end], displayStyle: .struct) }
+}
+
+private extension SessionStatus {
+    /// Idle, waiting, at work: the question says more of each than of the one before.
+    nonisolated func isBusier(than other: SessionStatus) -> Bool { load > other.load }
+
+    private nonisolated var load: Int {
+        switch self {
+        case .idle: 0
+        case .waiting: 1
+        case .working, .compacting: 2
+        }
+    }
 }
 
 private extension ClaudeSession {

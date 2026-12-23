@@ -197,7 +197,7 @@ private struct ChatRow: View {
                     }
                     .menuStyle(.borderlessButton)
                     .fixedSize()
-                    .help("Links")
+                    .help("More")
                 }
             }
         }
@@ -302,7 +302,6 @@ private struct ChatRow: View {
 /// The question before a chat is ended, and why one was not.
 private struct ChatEndAlerts: ViewModifier {
     @Bindable var controller: ChatsController
-    @State private var escapeMonitor: Any?
 
     func body(content: Content) -> some View {
         content
@@ -324,17 +323,50 @@ private struct ChatEndAlerts: ViewModifier {
             ) {
                 Button("OK", role: .cancel) {}
             }
-            .onChange(of: controller.pendingEnd != nil) { _, isAsked in watchEscape(isAsked) }
-            .onDisappear { watchEscape(false) }
+            .background(ChatEndSheets(controller: controller))
+            .onDisappear { controller.windowClosed() }
+    }
+}
+
+/// The window's side of the question: Escape, and what is raised next waits until the sheet before is gone.
+private struct ChatEndSheets: NSViewRepresentable {
+    let controller: ChatsController
+
+    func makeNSView(context: Context) -> SheetsView {
+        let view = SheetsView()
+        view.controller = controller
+        controller.untilAlertsClose = { [weak view] in await view?.untilSheetsClose() }
+        return view
     }
 
-    /// A button of an alert has one key: with Return on Cancel, Escape would do nothing.
-    private func watchEscape(_ isAsked: Bool) {
-        escapeMonitor.map(NSEvent.removeMonitor)
-        escapeMonitor = !isAsked ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [controller] event in
-            guard event.keyCode == 53 else { return event }
+    func updateNSView(_ view: SheetsView, context: Context) {}
+
+    final class SheetsView: NSView {
+        weak var controller: ChatsController?
+        private var monitor: Any?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            monitor.map(NSEvent.removeMonitor)
+            monitor = window == nil ? nil : NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+                self?.takesEscape(event) == true ? nil : event
+            }
+        }
+
+        /// A button of an alert has one key: with Return on Cancel, Escape would do nothing. Only this window's and its
+        /// sheet's counts: elsewhere it stops an agent or closes something else.
+        private func takesEscape(_ event: NSEvent) -> Bool {
+            guard event.keyCode == 53, let controller, controller.pendingEnd != nil, let window,
+                  event.window === window || event.window?.sheetParent === window else { return false }
             controller.pendingEnd = nil
-            return event.window?.isSheet == true ? nil : event
+            return true
+        }
+
+        /// At least one turn, in which the view sees that the alert was answered.
+        func untilSheetsClose() async {
+            repeat {
+                try? await Task.sleep(for: .milliseconds(50))
+            } while window?.attachedSheet != nil && !Task.isCancelled
         }
     }
 }

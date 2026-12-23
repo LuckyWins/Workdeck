@@ -184,6 +184,12 @@ struct TmuxRunner {
         TmuxSessions.panes(tmux: tmux, call: call)
     }
 
+    /// The same, but empty when tmux answered that nothing runs there, with a server or without; `nil` only without an answer.
+    func answeredSessions() -> [TmuxSession]? {
+        guard let result = call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listPanes)) else { return nil }
+        return result.status == 0 ? WorkdeckTmux.sessions(fromList: result.output) : []
+    }
+
     /// What came of ending a chat.
     nonisolated enum EndResult: Equatable, Sendable {
         case ended(session: String)

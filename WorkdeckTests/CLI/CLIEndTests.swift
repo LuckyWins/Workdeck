@@ -67,6 +67,13 @@ struct CLIEndTests {
         let elsewhere = CLIResult(out: "", err: "This chat is open in Terminal on this Mac. End it there.\n", code: 1)
         #expect(await end("c1", "--yes") == elsewhere)
         #expect(await end("c1") == elsewhere)
+        // In a tmux of the user's own, whether Workdeck's runs something, nothing or not at all.
+        open(pid: 31, in: "tmux")
+        for sessions in [["other"], [], nil] {
+            tmux.sessions = sessions
+            #expect(await end("c1", "--yes") == CLIResult(out: "", err: "This chat is open in another tmux on this Mac. End it there.\n", code: 1))
+        }
+        open(pid: 31, in: "Apple_Terminal")
         // No server runs, or tmux is not installed.
         tmux.sessions = nil
         #expect(await end("c1", "--yes") == elsewhere)
@@ -87,8 +94,18 @@ struct CLIEndTests {
 
     /// Its session runs, and its `claude` has not told of itself: not "ended already".
     @Test func aChatThatHasNotReportedIsJustStarting() async {
-        let starting = CLIResult(out: "", err: "It is just starting. Try again in a moment.\n", code: 1)
-        #expect(await end("c1", "--yes") == starting)
+        let liveness = environment.liveness as! FakeLiveness
+        liveness.startTimes[20] = fixedNow.addingTimeInterval(-29)
+        #expect(await end("c1", "--yes") == CLIResult(out: "", err: "It is just starting. Try again in a moment.\n", code: 1))
+        // A pane split beside it outlived the chat, or its account has no session hooks: neither is a start.
+        for age: Date? in [fixedNow.addingTimeInterval(-31), nil] {
+            liveness.startTimes[20] = age
+            #expect(await end("c1", "--yes") == CLIResult(out: "", err: """
+                Something still runs in the chat's terminal, and Workdeck cannot tell whether it is the chat. \
+                Look there: workdeck attach --session c1
+
+                """, code: 1))
+        }
         // After `/clear` its session runs another chat, and it has ended.
         open("c2")
         #expect(await end("c1", "--yes").code == 0)
@@ -106,10 +123,13 @@ struct CLIEndTests {
         #expect(killed.isEmpty)
     }
 
-    @Test func aTmuxThatHangsEndsNothing() async {
+    @Test func aTmuxThatHangsEndsNothing() async throws {
         open(in: "tmux")
         tmux.listingTimesOut = true
         #expect(await end("c1", "--yes") == CLIResult(out: "", err: "tmux could not end the chat.\n", code: 1))
+        // It ended, or started and has not told of itself.
+        try writeTranscript("c3")
+        #expect(await end("c3", "--yes") == CLIResult(out: "", err: "tmux did not answer, so it is not known whether the chat runs.\n", code: 1))
         #expect(killed.isEmpty)
     }
 }
@@ -118,7 +138,8 @@ struct CLIEndTests {
 @MainActor
 @Suite(.serialized, .enabled(if: RealTmuxAvailability.installed, "tmux is not installed"))
 struct CLIEndRealTmuxTests {
-    @Test(.hangGuard) func itEndsOnlyThatSession() async throws {
+    /// `goesFirst`: the session ends between the listing and the end. Without the exact name tmux would take "t-2" then.
+    @Test(.hangGuard, arguments: [false, true]) func itEndsOnlyThatSession(goesFirst: Bool) async throws {
         let tmux = ChatTerminalRealTmuxTests.RealTmux()
         defer { tmux.finish() }
         // Its session "t", and one whose name begins with it.
@@ -135,6 +156,9 @@ struct CLIEndRealTmuxTests {
             guard let index = arguments.firstIndex(of: WorkdeckTmux.socketName), arguments[index - 1] == "-L" else { return nil }
             var arguments = arguments
             arguments[index] = socket
+            if goesFirst, let kill = arguments.firstIndex(of: "kill-session") {
+                _ = TmuxSessions.runProcess(arguments[..<kill] + ["kill-session", "-t", "=t"])
+            }
             return TmuxSessions.runProcess(arguments)
         }
         writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "chat") { $0.pid = process }, to: environment.sessionsDirectory)
@@ -142,7 +166,8 @@ struct CLIEndRealTmuxTests {
 
         #expect(await CLIRunner.run(["end", "chat"], environment: environment).code == 1)
         #expect(tmux.call(WorkdeckTmux.listSessions)?.output == "t\nt-2\n")
-        #expect(await CLIRunner.run(["end", "chat", "--yes"], environment: environment) == CLIResult(out: "", err: "", code: 0))
+        let ended = await CLIRunner.run(["end", "chat", "--yes"], environment: environment)
+        #expect(ended == CLIResult(out: "", err: goesFirst ? "tmux could not end the chat.\n" : "", code: goesFirst ? 1 : 0))
         #expect(tmux.call(WorkdeckTmux.listSessions)?.output == "t-2\n")
     }
 }

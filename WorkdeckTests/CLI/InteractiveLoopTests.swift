@@ -215,6 +215,39 @@ final class InteractiveLoopTests {
         #expect(await running.value == 0)
     }
 
+    /// A chat is ended while tmux hangs: Ctrl-C does not wait for it.
+    @Test(.hangGuard) func controlCQuitsWhileAChatIsEnded() async throws {
+        var environment = environment
+        let tmux = try FakeTmux()
+        (tmux.sessions, tmux.panePIDs) = (["c1"], ["c1": 500])
+        (environment.tmux, environment.tmuxCall, environment.parentPID) = (tmux.binary, tmux.call, { $0 == 500 ? 1 : nil })
+        writeSessionEvent(hookEvent(.sessionStart, at: -60, session: "c1") { $0.pid = 500 }, to: environment.sessionsDirectory)
+        (environment.liveness as! FakeLiveness).startTimes[500] = fixedNow.addingTimeInterval(-3600)
+        let (isEnding, answer) = (LockedValue(false), DispatchSemaphore(value: 0))
+        tmux.onCall = { arguments in
+            guard arguments.contains("kill-session") else { return }
+            isEnding.value = true
+            answer.wait()
+        }
+        let loop = InteractiveLoop(environment: environment, terminal: terminal, launcher: launcher, input: readEnd)
+        let running = await start(loop)
+        await waitUntil { loop.state.data.end(ofChat: "c1") != nil }
+        send("/chats\r")
+        await waitUntil { loop.state.screen == .chats }
+        send("\u{1B}[C")
+        await waitUntil { loop.state.screen != .chats }
+        // The last action, then End Chat above Cancel.
+        send(String(repeating: "\u{1B}[B", count: 8) + "\r")
+        await waitUntil { if case .confirmEnd = loop.state.screen { true } else { false } }
+        send("\u{1B}[A\r")
+        await waitUntil { isEnding.value }
+        send("\u{03}")
+        await waitUntil { terminal.events.last == "restore" }
+        #expect(terminal.events.last == "restore", "tmux has not answered yet")
+        answer.signal()
+        #expect(await running.value == 0)
+    }
+
     /// `/update` checks the feed with its notice drawn, then asks; `1` leaves the view with the terminal given back and
     /// nothing installed yet: `CLIRunner` installs once the view is gone (settings spec §5.6).
     @Test func confirmingAnUpdateLeavesTheViewForTheInstall() async throws {

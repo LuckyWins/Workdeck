@@ -1255,6 +1255,74 @@ struct ChatsControllerTests {
         #expect(tmux.endRequests.isEmpty && controller.endError == nil && controller.pendingEnd == nil)
     }
 
+    /// A slow tmux: one question at a time, and each answer ends the chat it was asked about.
+    @Test func aSecondQuestionDoesNotReplaceTheFirst() async throws {
+        try makeChat("c1")
+        try makeChat("c2", modified: fixedNow.addingTimeInterval(-60))
+        let tmux = tmuxWithChat()
+        (tmux.names["c2"], tmux.panePIDs["c2"]) = ("c2", 4343)
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession("c1"), liveSession("c2", pid: 4343)], tmux: tmux)
+        let (first, second) = (controller.chats[0], controller.chats[1])
+        tmux.refreshGate = {
+            tmux.refreshGate = nil
+            await controller.askToEnd(second)
+            await controller.askToEnd(first)
+        }
+        await controller.askToEnd(first)
+        #expect(controller.pendingEnd?.end.chat == "c1" && tmux.refreshes == 1)
+        // Split since. While the answer is looked at, no other question comes up.
+        let question = try #require(controller.pendingEnd)
+        tmux.morePanes = ["c1": 1]
+        tmux.refreshGate = {
+            tmux.refreshGate = nil
+            await controller.askToEnd(second)
+        }
+        await controller.confirmEnd(question)
+        #expect(controller.pendingEnd?.end.chat == "c1" && controller.pendingEnd?.end.isShared == true)
+        await controller.confirmEnd(try #require(controller.pendingEnd))
+        #expect(tmux.endRequests == ["c1"])
+        // An answer leaves another chat's question alone.
+        await controller.askToEnd(second)
+        await controller.confirmEnd(question)
+        #expect(controller.pendingEnd?.end.chat == "c2" && tmux.endRequests == ["c1"])
+    }
+
+    /// Nothing is raised while an alert still closes, nor after the window went away.
+    @Test func whatIsAskedWaitsForTheAlertBefore() async throws {
+        try makeChat()
+        let tmux = tmuxWithChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
+        let chat = controller.chats[0]
+        var waits = 0
+        controller.untilAlertsClose = {
+            waits += 1
+            #expect(controller.pendingEnd == nil && controller.endError == nil)
+        }
+        await controller.askToEnd(chat)
+        let question = try #require(controller.pendingEnd)
+        tmux.morePanes = ["c1": 1]
+        await controller.confirmEnd(question)
+        #expect(controller.pendingEnd?.end.isShared == true && waits == 2)
+        controller.pendingEnd = nil
+        tmux.refreshSucceeds = false
+        await controller.confirmEnd(question)
+        #expect(controller.endError != nil && waits == 3)
+
+        controller.windowClosed()
+        #expect(controller.endError == nil)
+        tmux.refreshGate = { controller.windowClosed() }
+        await controller.askToEnd(chat)
+        #expect(controller.endError == nil, "the window closed while tmux was asked")
+        tmux.refreshSucceeds = true
+        await controller.askToEnd(chat)
+        #expect(controller.pendingEnd == nil)
+        tmux.refreshGate = nil
+        await controller.askToEnd(chat)
+        #expect(controller.pendingEnd != nil)
+        controller.windowClosed()
+        #expect(controller.pendingEnd == nil && tmux.endRequests.isEmpty)
+    }
+
     @Test func aCodexInItsTerminalIsSaid() async throws {
         try makeChat()
         var codex = liveSession("codex")
@@ -1283,6 +1351,39 @@ struct ChatsControllerTests {
         controller.endError = nil
         await controller.confirmEnd(question)
         #expect(tmux.endRequests == ["c1"] && controller.endError == nil)
+    }
+
+    /// Being attached, or opened in Terminal and not heard of yet.
+    @Test func aChatBeingOpenedIsLeftAlone() async throws {
+        try makeChat()
+        let tmux = tmuxWithChat()
+        var live = [liveSession()], clock = fixedNow
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), liveSessions: { live }, tmux: tmux, now: { clock })
+        let chat = controller.chats[0]
+        await controller.askToEnd(chat)
+        let question = try #require(controller.pendingEnd)
+        controller.pendingEnd = nil
+        let starting = "It is just starting. Try again in a moment."
+        tmux.attachGate = {
+            for ask in [{ await controller.askToEnd(chat) }, { await controller.confirmEnd(question) }] {
+                await ask()
+                #expect(controller.endError == starting && controller.pendingEnd == nil)
+                controller.endError = nil
+            }
+        }
+        #expect(await controller.attach(chat))
+        #expect(tmux.attached == ["c1"] && tmux.endRequests.isEmpty)
+
+        (live, tmux.names) = ([], [:])
+        clock += ChatsController.repeatOpenInterval
+        await controller.refreshTmux()
+        await controller.continueChat(chat, in: controller.instances.instances[1])
+        for ask in [{ await controller.askToEnd(chat) }, { await controller.confirmEnd(question) }] {
+            await ask()
+            #expect(controller.endError == starting && controller.pendingEnd == nil)
+            controller.endError = nil
+        }
+        #expect(tmux.endRequests.isEmpty)
     }
 
     @Test func aFailureIsSaid() async throws {
@@ -1330,9 +1431,23 @@ struct ChatsControllerTests {
         let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmux)
         let window = SheetCatchingWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // One monitor on each side of the window's own, whichever way AppKit goes: a key it takes reaches only one of them.
+        var seen = 0
+        func countKeys() -> Any? {
+            NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+                if event.keyCode == 53 { seen += 1 }
+                return event
+            }
+        }
+        let before = countKeys()
         window.contentView = NSHostingView(rootView: ChatsWindow(controller: controller))
         window.orderFrontRegardless()
-        defer { window.close() }
+        #expect(await yields { window.contentView?.subviews.isEmpty == false })
+        let after = countKeys()
+        defer {
+            [before, after].compactMap(\.self).forEach(NSEvent.removeMonitor)
+            window.close()
+        }
         await controller.askToEnd(controller.chats[0])
         #expect(await yields { window.caught != nil })
         let sheet = try #require(window.caught)
@@ -1346,21 +1461,70 @@ struct ChatsControllerTests {
         #expect(keys["Cancel"] == "\r")
         #expect(keys["End Chat"] == "")
         #expect(buttons.first { $0.title == "End Chat" }?.hasDestructiveAction == true)
-        // Escape cancels too, which no button of the alert has for its key.
-        let escape = try #require(NSEvent.keyEvent(
+        // Escape cancels too, which no button of the alert has for its key: on its sheet only, not in another window's.
+        let (own, other) = (SheetWindow(of: window), SheetWindow(of: nil))
+        defer { [own, other].forEach { $0.close() } }
+        try pressEscape(in: other)
+        #expect(controller.pendingEnd != nil && seen == 2, "it goes on to that window")
+        try pressEscape(in: own)
+        #expect(controller.pendingEnd == nil && seen == 3 && tmux.endRequests.isEmpty)
+        try pressEscape(in: own)
+        #expect(seen == 5, "with no question the key is the window's")
+    }
+
+    private func pressEscape(in window: NSWindow) throws {
+        NSApp.sendEvent(try #require(NSEvent.keyEvent(
             with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
             characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}", isARepeat: false, keyCode: 53
-        ))
-        NSApp.sendEvent(escape)
-        #expect(controller.pendingEnd == nil && tmux.endRequests.isEmpty)
+        )))
+    }
+
+    /// The window as it closes and shows again: what is raised waits for its sheet, and a question goes with it.
+    @Test(.hangGuard) func theWindowHoldsAndDropsTheQuestion() async throws {
+        try makeChat()
+        let controller = try await makeController(launcher: FakeTerminalLauncher(), live: [liveSession()], tmux: tmuxWithChat())
+        let window = SheetCatchingWindow(contentRect: NSRect(x: -20_000, y: -20_000, width: 640, height: 420), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ChatsWindow(controller: controller))
+        window.orderFrontRegardless()
+        defer { window.close() }
+        window.closing = SheetWindow(of: window)
+        let asking = Task { await controller.askToEnd(controller.chats[0]) }
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(controller.pendingEnd == nil && window.caught == nil)
+        window.closing = nil
+        await asking.value
+        #expect(controller.pendingEnd != nil)
+        #expect(await yields { window.caught != nil })
+        window.contentView = nil
+        #expect(await yields { controller.pendingEnd == nil })
     }
 }
 
 /// Takes the sheet a view asks for and shows none.
 private final class SheetCatchingWindow: OffscreenWindow {
     private(set) var caught: NSWindow?
+    /// A sheet that is still there.
+    var closing: NSWindow?
+
+    override var attachedSheet: NSWindow? { closing }
 
     override func beginSheet(_ sheetWindow: NSWindow, completionHandler handler: ((NSApplication.ModalResponse) -> Void)? = nil) {
         caught = sheetWindow
     }
+}
+
+/// Says it is the sheet of another window.
+private final class SheetWindow: OffscreenWindow {
+    private weak var ownerWindow: NSWindow?
+
+    convenience init(of parent: NSWindow?) {
+        self.init(contentRect: NSRect(x: -20_000, y: -20_000, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        isReleasedWhenClosed = false
+        ownerWindow = parent
+        orderFrontRegardless()
+    }
+
+    override var isSheet: Bool { true }
+    override var sheetParent: NSWindow? { ownerWindow }
 }

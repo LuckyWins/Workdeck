@@ -100,6 +100,12 @@ final class ChatsController {
     @ObservationIgnored private var moving: Set<String> = []
     /// Chats whose tmux session is being ended: nothing opens or moves them meanwhile.
     @ObservationIgnored private var ending: Set<String> = []
+    /// Returns once the window shows no alert, set by the window: SwiftUI can lose one raised while another closes.
+    @ObservationIgnored var untilAlertsClose: () async -> Void = {}
+    /// From End Chat… to its question, and from the answer to what came of it: one question at a time.
+    @ObservationIgnored private var isAskingToEnd = false
+    /// Counts the window's closings: what was asked for before one is not raised after it.
+    @ObservationIgnored private var closings = 0
     /// Project directory names found by `knowsProject`'s own scans, by the instances scanned.
     @ObservationIgnored private var scannedProjects: (instances: Set<String>, projects: Set<String>) = ([], [])
 
@@ -373,25 +379,60 @@ final class ChatsController {
         openTmuxName(of: chat) != nil
     }
 
-    /// Asks before the chat is ended, on a listing of tmux made now. Nothing is said of one that ended meanwhile.
+    /// Asks before the chat is ended, on a listing of tmux made now. Nothing is said of one that ended meanwhile, and nothing
+    /// is done while another question is under way.
     func askToEnd(_ chat: ChatSummary) async {
-        guard let tmux, pendingEnd == nil, !ending.contains(chat.id) else { return }
-        guard !isStarting(chat.id) else { return endError = ChatEnd.isStarting }
-        guard await tmux.refresh() else { return endError = ChatEnd.failed }
-        if let end = ChatEnd.of(chat.id, live: liveSessions() + codexSessions(), panes: tmux.panes, parentPID: parentPID) {
-            pendingEnd = ChatEndQuestion(chat: chat, end: end)
-        } else if openSession(of: chat) != nil {
-            endError = ChatEnd.hasMovedOn
+        guard let tmux, pendingEnd == nil, !isAskingToEnd, !ending.contains(chat.id) else { return }
+        await asking {
+            guard !isStarting(chat.id) else { return .error(ChatEnd.isStarting) }
+            guard await tmux.refresh() else { return .error(ChatEnd.failed) }
+            guard !isStarting(chat.id) else { return .error(ChatEnd.isStarting) }
+            if let end = ChatEnd.of(chat.id, live: liveSessions() + codexSessions(), panes: tmux.panes, parentPID: parentPID) {
+                return .question(ChatEndQuestion(chat: chat, end: end))
+            }
+            return openSession(of: chat) == nil ? nil : .error(ChatEnd.hasMovedOn)
         }
     }
 
     /// Ends the chat the user confirmed, if what the question said still holds on a listing made now; every doubt ends
-    /// nothing. It takes the alert's presented value, as `confirm(_:)` does.
+    /// nothing. It takes the question its alert showed, as `confirm(_:)` does, and leaves another one alone.
     func confirmEnd(_ question: ChatEndQuestion) async {
+        if pendingEnd == question { pendingEnd = nil }
+        guard let tmux, !isAskingToEnd, !ending.contains(question.end.chat) else { return }
+        await asking { await end(question, in: tmux) }
+    }
+
+    /// The window went away: its question goes with it. A chat whose end was confirmed is still ended.
+    func windowClosed() {
+        closings += 1
+        isAskingToEnd = false
         pendingEnd = nil
+        endError = nil
+    }
+
+    /// What asking or an answer comes to; `nil` when there is nothing to say.
+    private enum EndOutcome {
+        case question(ChatEndQuestion)
+        case error(String)
+    }
+
+    /// Runs one step of ending a chat, then raises what came of it once the alert before is gone.
+    private func asking(_ step: () async -> EndOutcome?) async {
+        let closings = closings
+        isAskingToEnd = true
+        defer { if closings == self.closings { isAskingToEnd = false } }
+        guard let outcome = await step() else { return }
+        await untilAlertsClose()
+        guard closings == self.closings else { return }
+        switch outcome {
+        case let .question(question): pendingEnd = question
+        case let .error(message): endError = message
+        }
+    }
+
+    private func end(_ question: ChatEndQuestion, in tmux: any WorkdeckTmuxing) async -> EndOutcome? {
         let id = question.end.chat
-        guard let tmux, !ending.contains(id) else { return }
-        guard !isStarting(id) else { return endError = ChatEnd.isStarting }
+        guard !isStarting(id) else { return .error(ChatEnd.isStarting) }
         ending.insert(id)
         defer { ending.remove(id) }
         let panes = await tmux.refresh() ? tmux.panes : nil
@@ -399,15 +440,16 @@ final class ChatsController {
         case let .go(session):
             guard await tmux.endSession(name: session) else {
                 WorkdeckLog.chats.error("Could not end chat \(id.prefix(8), privacy: .public) in Workdeck's tmux")
-                return endError = ChatEnd.failed
+                return .error(ChatEnd.failed)
             }
             // The next click is a new request, not the second half of a double click.
             lastOpen = nil
             WorkdeckLog.chats.notice("Ended chat \(id.prefix(8), privacy: .public) in Workdeck's tmux")
-        case let .askAgain(end): pendingEnd = ChatEndQuestion(chat: question.chat, end: end)
-        case .hasEnded: break
-        case .movedOn: endError = ChatEnd.hasMovedOn
-        case .unknown: endError = ChatEnd.failed
+            return nil
+        case let .askAgain(end): return .question(ChatEndQuestion(chat: question.chat, end: end))
+        case .hasEnded: return nil
+        case .movedOn: return .error(ChatEnd.hasMovedOn)
+        case .unknown: return .error(ChatEnd.failed)
         }
     }
 
