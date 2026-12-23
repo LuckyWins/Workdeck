@@ -298,6 +298,37 @@ struct AppLinkServerTests {
         #expect(AppLinkRequest.allCases.filter { AppLinkHandler.endsWithCommand(line($0.rawValue)) } == [.macAdd])
     }
 
+    /// Bytes after the request end nothing; the end of the client's sending does, as the command never closes only that.
+    @Test func whatFollowsTheRequestToAdd() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let macs = FakeMacsControl()
+        let server = AppLinkServer(
+            socketURL: socketURL, verifier: FakePeerVerifier(trusted: true),
+            handler: AppLinkHandler(lid: FakeLidControl(), tmux: FakeTmuxStart().closure, settings: FakeSettingsControl(),
+                                    visitors: FakeVisitors(), macs: macs))
+        try server.start()
+        defer { server.stop() }
+        let request = #"{"request":"mac-add","mac":{"target":"sam@studio.local"}}"# + "\n"
+
+        macs.addingTakes = .milliseconds(200)
+        let command = try #require(await TestClient.Held.open(socketURL, request))
+        var asked = OwnTime(.seconds(10))
+        while macs.calls.isEmpty, asked.isLeft() { try await Task.sleep(for: .milliseconds(2)) }
+        command.send("more\nand more")
+        let answered = try #require(await command.line())
+        #expect(try JSONDecoder().decode(AppLinkResponse.self, from: Data(answered.utf8)) == AppLinkResponse(note: "Added Studio.", macs: FakeMacsControl.sample))
+        #expect(!macs.wasCancelled)
+
+        macs.addsForever = true
+        let left = await TestClient.exchange(socketURL, request, endWriting: true)
+        #expect(left.closed && left.data.isEmpty)
+        var time = OwnTime(.seconds(10))
+        while !macs.wasCancelled, time.isLeft() { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(macs.wasCancelled)
+    }
+
     @Test func untrustedPeerIsClosedUnanswered() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }

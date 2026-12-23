@@ -171,7 +171,7 @@ nonisolated struct AppLinkClient: Sendable {
 
     // MARK: - Socket
 
-    private static let timedOut = AppLinkError.failed("Workdeck didn't answer in time.")
+    static let timedOut = AppLinkError.failed("Workdeck didn't answer in time.")
     private static let closedByApp = AppLinkError.failed("Workdeck closed the connection.")
     /// How long a refused connect is retried: a busy app's backlog is full, and a stale socket file answers the same.
     private static let busyPatience: Duration = .seconds(2)

@@ -28,7 +28,7 @@ nonisolated struct MacInvitation: Equatable, Sendable, CustomStringConvertible, 
 
     static let prefix = "workdeck-invite-"
     private static let version: UInt8 = 1
-    private static let maxAddresses = 4
+    static let maxAddresses = 4
 
     var text: String {
         let addresses = addresses.prefix(Self.maxAddresses)

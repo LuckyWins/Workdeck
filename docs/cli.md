@@ -263,8 +263,8 @@ workdeck macs [invite|add|remove NAME]
 Other Macs, also over SSH: which see this one's chats and limits, and which are seen from here. `/macs` in the interactive view does the same. Each command asks the app, and starts it when it is not running.
 
 - `workdeck macs` lists both; piped, one Mac a line: list, name, state and time, tab-separated.
-- `workdeck macs invite` prints an invitation, alone when piped. It works once, for 10 minutes, and whoever has it can connect until then. It needs Remote Login on this Mac.
-- `workdeck macs add` asks for an invitation or `user@host`, and for a name and password only when your SSH keys do not open that Mac. The invitation or address and the password are not shown as you type, and the password is used once and not saved. It needs a terminal, else it exits 2.
+- `workdeck macs invite` prints an invitation, alone when piped. It works once, for 10 minutes, and whoever has it can connect until then. A new one ends the one before, and the command says so. It needs Remote Login on this Mac.
+- `workdeck macs add` asks for an invitation or `user@host`, and for a name and password only when your SSH keys do not open that Mac. The invitation or address and the password are not shown as you type, and the password is used once and not saved. The first time, sign in by password only on a network you trust: nothing tells this Mac yet that it is the right one that answers. An invitation has the other Mac's key and is safe on any network. It needs a terminal, else it exits 2.
 - `workdeck macs remove NAME` says what removing means and asks first; a Mac in both lists is asked about twice.
 
 ### workdeck update

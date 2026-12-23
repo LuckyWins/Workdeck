@@ -148,7 +148,7 @@ final class AppLinkHandler {
         switch call.request {
         case .macInvite:
             logRequest(call)
-            return AppLinkResponse(error: await macs.invite(), macs: await macs.report())
+            return await macAnswer(await macs.invite())
         case .macInviteCancel:
             logRequest(call)
             macs.cancelInvitation()
