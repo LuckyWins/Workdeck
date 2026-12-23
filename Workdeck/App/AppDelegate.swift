@@ -412,6 +412,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }()
 
+    /// This Mac's ID and key among other Macs, and what is kept of them (other Macs spec §4, §11).
+    private lazy var macsStore = MacsStore(folder: MacsFolder(supportDirectory: WorkdeckPaths.standard().supportDirectory), facts: SystemMacFacts())
+
+    /// The Macs that see this one: their keys, invitations and links (other Macs spec §4, §5).
+    private(set) lazy var visitors: VisitorsController = {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        return VisitorsController(
+            store: macsStore,
+            facts: SystemMacFacts(),
+            keys: AuthorizedKeys(home: home, command: CommandLineToolLink.standard(home: home, bundle: .main).toolURL),
+            hostKeys: LoopbackHostKeys()
+        )
+    }()
+
     /// In-app updates through Sparkle (in-app updates spec §7); an inert updater while tests run.
     private(set) lazy var updates: UpdateController = {
         let isTesting = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
@@ -437,8 +451,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             demo.stop()
             recap.save()
             appLink?.stop()
+            visitors.stop()
         }
         Task { await lidSleep.refresh() }
+        // Before the socket: an old invitation is gone by the first request.
+        visitors.start()
         startAppLink()
         instances.onAdded = { [unowned self] in claudeCode.instanceAdded($0) }
         instances.onRemoving = { [unowned self] in claudeCode.instanceRemoving($0) }
@@ -545,8 +562,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// Keeps the SIGTERM handler alive (closed-lid persistence spec §3.4).
     private var restartSignal: (any DispatchSourceSignal)?
 
-    /// The `workdeck` command's socket into the app: Closed-Lid Mode, Workdeck's tmux server, and the settings and
-    /// accounts (CLI spec §7.3, CLI settings spec §6).
+    /// The `workdeck` command's socket into the app: Closed-Lid Mode, Workdeck's tmux server, the settings and accounts,
+    /// and other Macs' links (CLI spec §7.3, CLI settings spec §6, other Macs spec §4).
     private var appLink: AppLinkServer?
 
     private func startAppLink() {
@@ -566,7 +583,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 tmux: workdeckTmux,
                 version: info["CFBundleShortVersionString"] as? String ?? "",
                 build: Int(info["CFBundleVersion"] as? String ?? "") ?? 0
-            )
+            ),
+            visitors: visitors
         )
         let server = AppLinkServer(socketURL: AppLink.socketURL(supportDirectory: support), handler: handler)
         do {
@@ -584,6 +602,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         demo.stop()
         recap.save()
         appLink?.stop()
+        visitors.stop()
         lidSleep.prepareForTermination()
     }
 }

@@ -21,6 +21,8 @@ nonisolated struct MacHello: Codable, Equatable, Sendable {
     var hostKeys: [SSHPublicKey]
 
     static let maxAddresses = 8
+    /// The link versions this Workdeck speaks.
+    static let versions = 1...1
 
     /// The highest link version both speak.
     static func common(_ a: MacHello, _ b: MacHello) -> Int? {

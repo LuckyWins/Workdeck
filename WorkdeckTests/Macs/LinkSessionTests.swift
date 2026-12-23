@@ -230,6 +230,18 @@ struct LinkSessionTests {
         #expect(await waitFor { finished })
     }
 
+    /// Ended any earlier, the other Mac would never hear what came of it.
+    @Test func aLinkEndedOnceItsAnswerIsOutLosesNothing() async throws {
+        let link = try await link()
+        link.there.onAnswered = { request, answer in
+            #expect(request == .forget && answer == .done)
+            link.there.end()
+        }
+        #expect(await link.here.ask(.forget) == .done)
+        #expect(await waitFor { !link.toldHere.ends.isEmpty })
+        #expect(link.toldHere.ends == [.closed] && link.toldThere.ends == [.closed])
+    }
+
     // MARK: The end
 
     @Test func endIsToldOnce() async throws {
