@@ -143,6 +143,18 @@ struct ClaudeSessionStoreTests {
         #expect(store.sessions.first?.status == .working)
     }
 
+    @Test func aStoreThatIsGoneWatchesNothing() async throws {
+        start("s1")
+        let file = HookEventFile.url(for: "s1", in: directory)
+        var store: ClaudeSessionStore? = makeStore()
+        store?.startWatching()
+        #expect(openDescriptors(on: directory) == 1 && openDescriptors(on: file) == 1)
+        store = nil
+        var time = OwnTime(.seconds(10))
+        while openDescriptors(on: directory) + openDescriptors(on: file) > 0, time.isLeft() { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(openDescriptors(on: directory) == 0 && openDescriptors(on: file) == 0)
+    }
+
     @Test func recreatedLongerFileIsReadFromStart() throws {
         start("s1")
         let store = makeStore()

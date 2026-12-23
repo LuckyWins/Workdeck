@@ -33,6 +33,12 @@ final class ClaudeUsageStore {
         now = clock()
     }
 
+    /// A source that is only released never closes its descriptor, and the run loop keeps the timer.
+    isolated deinit {
+        source?.cancel()
+        timer?.invalidate()
+    }
+
     var currentWindows: [UsageWindow] {
         snapshot?.currentWindows(at: now) ?? []
     }
