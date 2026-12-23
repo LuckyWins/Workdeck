@@ -2851,21 +2851,32 @@ struct ControlRoomGridControllerTests {
         room.isOpen = false
     }
 
+    /// Pane 5 goes with it: its pinned chat is remembered, and the keyboard it had is no pane's.
     @Test func deletingTheShownGridGivesTwoByTwo() async throws {
-        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
-        controller.saveOwnGrid(try #require(.equal(.columns, [1, 2, 1])), replacing: nil)
-        let id = controller.grid.layout.id
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle, "e": .idle])
+        controller.saveOwnGrid(try #require(.equal(.columns, [1, 2, 2])), replacing: nil)
+        let own = controller.grid.layout
+        controller.place("e", in: 4)
+        controller.keyboardSlot = 4
+        #expect(controller.grid.onScreen == ["a", "b", "c", "d", "e"])
         controller.resize(to: try #require(ControlRoomGridShape(axis: .columns, lines: [
-            .init(share: 0.5, panes: [1]), .init(share: 0.3, panes: [0.5, 0.5]), .init(share: 0.2, panes: [1]),
-        ])), of: id)
-        controller.deleteOwnGrid(id)
-        #expect(controller.grid.layout == .twoByTwo && controller.grid.onScreen == ["a", "b"])
+            .init(share: 0.5, panes: [1]), .init(share: 0.3, panes: [0.5, 0.5]), .init(share: 0.2, panes: [0.5, 0.5]),
+        ])), of: own.id)
+        controller.deleteOwnGrid(own.id)
+        #expect(controller.grid.layout == .twoByTwo && controller.grid.onScreen == ["a", "b", "c", "d"])
+        #expect(controller.keyboardSlot == nil)
         #expect(controller.ownGrids.isEmpty && stored() == controller.grid)
         // The drag it was deleted in leaves no sizes behind either.
         controller.resizeEnded()
-        #expect(defaults.dictionary(forKey: "controlRoom.grid.sizes")?[id] == nil)
+        #expect(defaults.dictionary(forKey: "controlRoom.grid.sizes")?[own.id] == nil)
         #expect(ControlRoomGridStore(defaults: defaults).loadOwnGrids().isEmpty)
         #expect(fixture.tmux.endRequests.isEmpty)
+        // A switch drawn before it went asks for it once more.
+        let shown = controller.grid
+        controller.setLayout(own)
+        #expect(controller.grid == shown && stored() == shown)
+        controller.setLayout(.threeByTwo)
+        #expect(controller.grid.session(in: 4) == "e" && controller.isPinned(4) && controller.grid.onScreen.count == 5)
         room.isOpen = false
     }
 
@@ -2903,6 +2914,36 @@ struct ControlRoomGridControllerTests {
         endChat("c", in: room)
         await room.settle()
         #expect(controller.isEnded("c") && controller.chatsLeaving(for: shape) == 0)
+        room.isOpen = false
+    }
+
+    /// A free automatic pane that stays takes a chat whose own pane goes.
+    @Test func chatsLeavingLeavesOutThoseAFreePaneTakes() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle, "e": .idle], grid: ControlRoomGrid(layout: .threeByTwo))
+        let (three, four) = (try #require(ControlRoomGridShape.equal(.columns, [1, 2])), ControlRoomGridLayout.twoByTwo.shape)
+        #expect(controller.grid.slots.prefix(5) == ["a", "b", "c", "d", "e"])
+        #expect(controller.chatsLeaving(for: four) == 1 && controller.chatsLeaving(for: three) == 2)
+        // One whose chat ended is as free as an empty one.
+        controller.clientEnded("a")
+        endChat("a", in: room)
+        await room.settle()
+        #expect(controller.isEnded("a") && controller.chatsLeaving(for: four) == 0 && controller.chatsLeaving(for: three) == 1)
+        await controller.close(0, session: "a")
+        #expect(controller.grid.slots.prefix(5) == [nil, "b", "c", "d", "e"])
+        #expect(controller.chatsLeaving(for: four) == 0 && controller.chatsLeaving(for: three) == 1)
+        // Not while it is in use, and not one pinned empty; a pinned chat keeps its own pane.
+        controller.keyboardSlot = 0
+        #expect(controller.chatsLeaving(for: four) == 1)
+        controller.keyboardSlot = nil
+        controller.togglePin(0)
+        #expect(controller.isPinned(0) && controller.chatsLeaving(for: four) == 1)
+        controller.togglePin(0)
+        controller.togglePin(4)
+        #expect(controller.chatsLeaving(for: four) == 1)
+        controller.togglePin(4)
+        // As counted.
+        #expect(controller.saveOwnGrid(four, replacing: nil))
+        #expect(Set(controller.grid.onScreen) == ["b", "c", "d", "e"])
         room.isOpen = false
     }
 

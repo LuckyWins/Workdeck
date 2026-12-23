@@ -338,7 +338,7 @@ struct ControlRoomGridTests {
         #expect(ControlRoomGridStore(defaults: defaults).load() == ControlRoomGrid(layout: grids[1], slots: ["a", nil, "b"], pinned: [1, 2]))
     }
 
-    enum Damage: CaseIterable { case unknownLayout, noLayout, sizesAreText, sumOfTwo, anotherCount, anotherAxis, fourthOwnGrid, ownGridIsText }
+    enum Damage: CaseIterable { case unknownLayout, noLayout, sizesAreText, sumOfTwo, anotherCount, anotherAxis, fourthOwnGrid, ownGridIsText, shownOwnGridOfTwo }
 
     /// A bad entry costs only itself: the chats, the pins and the panes left empty load, and so do the sizes and the grids
     /// beside it.
@@ -378,6 +378,11 @@ struct ControlRoomGridTests {
         case .ownGridIsText:
             entries = ["grid"] + entries.dropFirst()
             defaults.set(entries, forKey: keys.own)
+            ownLeft.removeFirst()
+        case .shownOwnGridOfTwo:
+            entries[0] = form("rows", [1, 1], [[1], [0.2, 0.3, 0.5]]).merging(["id": own[0].id]) { $1 }
+            defaults.set(entries, forKey: keys.own)
+            defaults.set(own[0].id, forKey: keys.layout)
             ownLeft.removeFirst()
         }
         let next = ControlRoomGridStore(defaults: defaults)

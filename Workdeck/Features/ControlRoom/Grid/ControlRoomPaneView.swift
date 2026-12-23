@@ -432,7 +432,8 @@ struct ControlRoomLimitMark {
 /// the account, then on the trailing side the state in its color, "limit" while the chat is at its plan limit, ⤢, ×, and
 /// 0G's ⌄, which opens the picker as the names do. The space between yields first, then the title, which hides with its
 /// "›" below its least width, then "limit", unless it stands for the state; the account and the state stay whole, and the
-/// project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`).
+/// project is cut only when it alone does not fit (`ControlRoomPaneHeaderLayout`). Only where a small window leaves the
+/// project no room at all does the account go.
 struct ControlRoomPaneHeader: View {
     let look: ControlRoomPaneLook
     let isZoomed: Bool
@@ -481,7 +482,10 @@ struct ControlRoomPaneHeader: View {
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
+                // Offered no room, it draws nothing.
+                .frame(minWidth: 0, maxWidth: .infinity)
+                .clipped()
+                .layoutValue(key: ControlRoomHeaderPartKey.self, value: .account)
             // The mark says it, and once: it is the state of a chat that stopped at its limit, and stays as that does.
             let isState = look.isAtLimit && limit != nil
             Text(verbatim: isState ? "" : look.state)
@@ -636,6 +640,8 @@ private struct ControlRoomPinAction: ViewModifier {
 nonisolated enum ControlRoomHeaderPart: Sendable {
     /// From the leading edge, never cut.
     case leading
+    /// After them: whole, or gone once there is no room left for the project.
+    case account
     /// The repository: cut last.
     case project
     /// "› title": cut first, hidden below `ControlRoomPaneHeaderLayout.minimumTitle`.
@@ -698,7 +704,7 @@ struct ControlRoomPaneHeaderLayout: Layout {
         func ideal(_ part: ControlRoomHeaderPart) -> CGFloat {
             parts.firstIndex(of: part).map { sizes[$0].width } ?? 0
         }
-        let others = subviews.indices.filter { [.leading, .trailing].contains(parts[$0]) && sizes[$0].width > 0.5 }
+        let others = subviews.indices.filter { [.leading, .account, .trailing].contains(parts[$0]) && sizes[$0].width > 0.5 }
         let count = others.count + (ideal(.project) > 0.5 ? 1 : 0)
         var fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
         let marks: Set<ControlRoomHeaderPart> = [.mark, .yielding]
@@ -713,12 +719,18 @@ struct ControlRoomPaneHeaderLayout: Layout {
                 mark = 0
             }
         }
+        var account = ideal(.account)
+        if account > 0.5, fixed >= bounds.width {
+            fixed -= account + spacing
+            account = 0
+        }
         let fit = Self.widths(available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
         var widths = sizes.map(\.width)
         for index in subviews.indices {
             switch parts[index] {
             case .project: widths[index] = fit.project
             case .title: widths[index] = fit.title
+            case .account: widths[index] = account
             case .mark, .yielding: widths[index] = mark
             case .leading, .trailing: break
             }

@@ -459,7 +459,8 @@ final class ControlRoomGridController {
     // MARK: Own grids (pane sizes spec §6)
 
     /// Saves `shape` as a new grid, or in the place of the own grid `id`, and shows it with the sizes it has now. `false`,
-    /// and nothing changes, when there are three already or `id` is none of them.
+    /// and nothing changes, when there are three already or `id` is none of them. The card saves first and closes then:
+    /// closed first, it would give the keyboard to a pane the grid is about to lose, and then no one has it.
     @discardableResult
     func saveOwnGrid(_ shape: ControlRoomGridShape, replacing id: String?) -> Bool {
         let saved: ControlRoomGridLayout
@@ -496,12 +497,17 @@ final class ControlRoomGridController {
         store.forgetSizes(of: id)
     }
 
-    /// How many chats on screen are past the last pane of `shape`: they would leave the screen and keep running. An empty
-    /// pane has none, and one that ended does not run.
+    /// How many chats would leave the screen, and keep running, with `shape`: those past its last pane, less the automatic
+    /// ones that a free automatic pane before it takes. An empty pane has none, and a chat that ended does not run.
     func chatsLeaving(for shape: ControlRoomGridShape) -> Int {
-        grid.visibleSlots.filter { slot in
-            slot >= shape.paneCount && grid.session(in: slot).map { !isEnded($0) } ?? false
-        }.count
+        let leaving = grid.visibleSlots.filter { $0 >= shape.paneCount && !isFree($0) }
+        let free = grid.automaticSlots.filter { $0 < shape.paneCount && isFree($0) && !protectedSlots.contains($0) }.count
+        let pinned = leaving.filter(grid.isPinned).count
+        return pinned + max(0, leaving.count - pinned - free)
+    }
+
+    private func isFree(_ slot: Int) -> Bool {
+        grid.session(in: slot).map(isEnded) ?? true
     }
 
     /// A hand placement (a pick, a drop, Open): pins its pane. A swap of two chats leaves the other pane's pin as it was;

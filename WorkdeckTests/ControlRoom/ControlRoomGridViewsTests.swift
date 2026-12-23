@@ -294,6 +294,36 @@ struct ControlRoomGridViewsTests {
         #expect(rail.fit.project == rail.project)
     }
 
+    /// In a pane a small window squeezes nothing is drawn over anything: with no room left for the project the account goes,
+    /// then the project; the state stays whole.
+    @Test func aSqueezedHeaderDrawsNothingOverTheState() throws {
+        func pixels(_ project: String, account: String = "work", state: String = "needs you", width: CGFloat) throws -> ControlRoomPixels {
+            let look = ControlRoomPaneLook(
+                slot: 0, project: project, title: "Checkout copy", account: account, state: state, stateTint: .orange, border: .plain, isEnded: false
+            )
+            let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
+            return try #require(ControlRoomPixels(header, width: width, dark: true))
+        }
+        func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels) -> Bool {
+            stride(from: CGFloat(0), to: a.size.width, by: 0.5).contains { x in
+                stride(from: CGFloat(2), to: a.size.height - 2, by: 0.5).contains { y in
+                    abs(a.color(at: CGPoint(x: x, y: y)).red - b.color(at: CGPoint(x: x, y: y)).red) > 0.02
+                }
+            }
+        }
+        // Another name on the same color of square.
+        let project = "website"
+        let other = try #require((1...50).map { "mobile\($0)" }.first { RepositoryColor.color(for: $0) == RepositoryColor.color(for: project) })
+        #expect(try differ(pixels(project, width: 300), pixels(other, width: 300)))
+        #expect(try differ(pixels(project, width: 220), pixels(project, account: "home", width: 220)))
+        for width in stride(from: CGFloat(170), through: 146, by: -4) {
+            #expect(try !differ(pixels(project, width: width), pixels(project, account: "home", width: width)), "the account at \(width)")
+        }
+        for width in stride(from: CGFloat(154), through: 146, by: -4) {
+            #expect(try !differ(pixels(project, width: width), pixels(other, width: width)), "the project at \(width)")
+        }
+    }
+
     @Test func emptyPanesPointAtTheSettingOnlyWhenNoChatRunsInTmux() {
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 0) == .startInTmux)
         #expect(ControlRoomEmptyPane.content(hasReadTmux: true, tmuxChats: 2) == .empty)
