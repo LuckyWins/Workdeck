@@ -1,7 +1,7 @@
 import Foundation
 
 /// The agent tools that show in the notch (Codex spec §3.1).
-nonisolated enum AgentKind: String, CaseIterable, Sendable {
+nonisolated enum AgentKind: String, CaseIterable, Codable, Sendable {
     case claudeCode
     case codex
 

@@ -15,6 +15,8 @@ nonisolated enum LinkMessage: Equatable, Sendable {
     case alive
     case ask(id: String, LinkRequest)
     case answer(id: String, LinkAnswer)
+    /// The chats of the Mac there, which it tells by itself.
+    case state(MacState)
     /// In place of a hello, or later: the link ends with it.
     case refused(LinkRefusal)
     /// A newer Workdeck's, passed over.
@@ -68,7 +70,7 @@ nonisolated extension LinkMessage: Codable {
     /// Without its newline; JSON has none inside.
     var line: Data { (try? JSONEncoder().encode(self)) ?? Data() }
 
-    private enum Key: String, CodingKey { case type, id, hello, request, answer, reason }
+    private enum Key: String, CodingKey { case type, id, hello, request, answer, state, reason }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
@@ -77,6 +79,7 @@ nonisolated extension LinkMessage: Codable {
         case "alive": .alive
         case "ask": .ask(id: try values.decode(String.self, forKey: .id), try values.decode(LinkRequest.self, forKey: .request))
         case "answer": .answer(id: try values.decode(String.self, forKey: .id), try values.decode(LinkAnswer.self, forKey: .answer))
+        case "state": .state(try values.decode(MacState.self, forKey: .state))
         // A reason only a newer Workdeck knows is a refusal all the same.
         case "refused": .refused(LinkRefusal(rawValue: try values.decode(String.self, forKey: .reason)) ?? .failed)
         default: .unknown
@@ -94,6 +97,7 @@ nonisolated extension LinkMessage: Codable {
         case .answer(let id, let answer):
             try values.encode(id, forKey: .id)
             try values.encode(answer, forKey: .answer)
+        case .state(let state): try values.encode(state, forKey: .state)
         case .refused(let refusal): try values.encode(refusal, forKey: .reason)
         case .alive, .unknown: break
         }
@@ -151,7 +155,7 @@ nonisolated extension MacPairRequest {
 
 // MARK: Descriptions
 
-/// Described by its type only: the rest is a Mac's name, user and addresses, and later chats' words.
+/// Described by its type only: the rest is a Mac's name, user and addresses, and chats' titles.
 nonisolated protocol DescribedByType: CustomStringConvertible, CustomReflectable {
     var type: String { get }
 }
@@ -168,6 +172,7 @@ nonisolated extension LinkMessage: DescribedByType {
         case .alive: "alive"
         case .ask: "ask"
         case .answer: "answer"
+        case .state: "state"
         case .refused: "refused"
         case .unknown: "unknown"
         }
