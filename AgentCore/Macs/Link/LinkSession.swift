@@ -35,6 +35,8 @@ final class LinkSession {
     /// An answer is out: from here on the link may be ended without losing it.
     var onAnswered: ((LinkRequest, LinkAnswer) -> Void)?
     var onEnd: ((LinkEnd) -> Void)?
+    /// A line came from the other Mac, after its hello.
+    var onSignOfLife: (() -> Void)?
 
     private let channel: any LineChannel
     private let hello: MacHello
@@ -110,7 +112,10 @@ final class LinkSession {
         // Lines that had come before the end are still handed over after it.
         guard state != .over else { return }
         guard let message = LinkMessage(line: line) else { return finish(.garbled) }
-        if state == .ready { endIfSilent(for: Self.silenceLimit) }
+        if state == .ready {
+            endIfSilent(for: Self.silenceLimit)
+            onSignOfLife?()
+        }
         switch message {
         case .unknown: break
         case .refused(let refusal): finish(.refused(refusal))

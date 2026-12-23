@@ -61,6 +61,9 @@ nonisolated final class DescriptorChannel: LineChannel, @unchecked Sendable {
         shut()
     }
 
+    /// Whether the marker has come; so too where none is waited for.
+    var isMarked: Bool { queue.sync { !waitsForMarker } }
+
     func send(_ line: Data) {
         queue.async { [self] in
             guard !isClosed else { return }

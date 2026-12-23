@@ -11,5 +11,12 @@
 	<!-- Quick notes save to Reminders and clean up completed ones (quick notes spec §4.3). -->
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Workdeck saves your quick notes as reminders and removes completed ones you chose to clean up.</string>
+	<!-- Add a Mac lists the Macs with Remote Login on (other Macs spec §5); `ssh` connects to those added. -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_ssh._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Workdeck looks for your other Macs while you add one, and connects to those you added.</string>
 </dict>
 </plist>
