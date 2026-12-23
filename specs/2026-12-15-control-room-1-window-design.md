@@ -196,7 +196,7 @@ The private design canvas's artboard 0 (with 1F for the one-chat panel) is the r
 
 ### 12.8 Motion (the user, 2026-12-16: "the chat does not look alive", picked all four)
 
-Short and quiet, native SwiftUI animations; with Reduce Motion on, none of them move (changes appear at once, the pulses stay still).
+Short and quiet, native SwiftUI animations *(since 2026-12-23 the rings, the dots and the step's pulse run in Core Animation, with the same look: SwiftUI laid the whole window out on each of their frames)*; with Reduce Motion on, none of them move (changes appear at once, the pulses stay still).
 - **Arrival:** a new message or row rises into place from below with a fade (about 0.25 s, a soft spring) when it arrives live; items loaded from history do not animate.
 - **Working:** at the bottom of the feed a line with three animated dots names the chats working now (`••• Workdeck › Review screen is working`; in a chat, a small bubble of dots on the agent's side while it works).
 - **Live steps:** the running turn's latest step symbol pulses softly; the steps count and `+A −R` change with a numeric content transition.

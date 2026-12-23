@@ -768,10 +768,9 @@ struct ControlRoomEventRowView: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: Self.spacing) {
             ControlRoomEventTime(time: row.time)
-            ControlRoomClock(runs: pulses && motion.moves) { date in
+            ControlRoomFade(runs: pulses && motion.moves, period: ControlRoomMotion.pulsePeriod, opacity: ControlRoomMotion.pulse) {
                 Image(systemName: row.symbol)
                     .foregroundStyle(row.tint.style)
-                    .opacity(ControlRoomMotion.pulse(at: date))
             }
             // Lower than the text's line, so a tall symbol leaves the row as tall as its text.
             .frame(width: Self.symbolWidth, height: Self.symbolHeight)

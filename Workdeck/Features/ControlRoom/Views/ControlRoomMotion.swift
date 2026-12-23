@@ -14,7 +14,7 @@ nonisolated enum ControlRoomRingMotion: Equatable, Sendable {
 
 /// How Control Room moves (control room spec §12.8): short, quiet, native animations, and none with Reduce Motion on,
 /// where changes appear at once and the pulses, dots and rings stay still. The clocked parts (pulses, dots, the ring's
-/// arc and breath) are pure functions of the time, drawn by `ControlRoomClock` while the window shows them.
+/// arc and breath) are pure functions of the time, which Core Animation runs through (`ControlRoomLayerMotion`).
 nonisolated struct ControlRoomMotion: Equatable, Sendable {
     let reduceMotion: Bool
 
@@ -140,32 +140,6 @@ struct ControlRoomHold: Equatable {
     }
 }
 
-/// Draws `content` on each frame while `runs` (a `TimelineView`, which lives only in the window's views, so nothing
-/// ticks while the window is closed), else once, still (`nil`).
-struct ControlRoomClock<Content: View>: View {
-    let runs: Bool
-    @ViewBuilder let content: (Date?) -> Content
-
-    /// The clocked parts are small and slow: thirty frames a second are plenty.
-    static var frameInterval: TimeInterval {
-        1.0 / 30
-    }
-
-    @Environment(\.controlRoomFrame) private var frame
-
-    var body: some View {
-        if !runs {
-            content(nil)
-        } else if let frame {
-            content(frame)
-        } else {
-            TimelineView(.animation(minimumInterval: Self.frameInterval)) { context in
-                content(context.date)
-            }
-        }
-    }
-}
-
 /// A live arrival rises into place from below with a fade, once (spec §12.8): decided when the row is made, so a row
 /// made again later (scrolled back to) is simply there, as is everything with Reduce Motion on.
 struct ControlRoomArrival: ViewModifier {
@@ -206,39 +180,17 @@ struct ControlRoomRing: View {
 
     var body: some View {
         let motion = ControlRoomMotion(reduceMotion: reduceMotion).ring(for: status)
-        ControlRoomClock(runs: motion == .arc || motion == .breathing) { date in
-            ControlRoomRingFrame(color: status.ringColor, motion: motion, lineWidth: lineWidth, date: date)
-        }
-    }
-}
-
-/// The ring as it is at `date`.
-private struct ControlRoomRingFrame: View {
-    let color: Color
-    let motion: ControlRoomRingMotion
-    let lineWidth: CGFloat
-    let date: Date?
-
-    var body: some View {
+        let color = status.ringColor
         switch motion {
         case .arc:
-            ZStack {
+            Circle()
+                .strokeBorder(color.opacity(0.3), lineWidth: lineWidth)
+                .overlay { ControlRoomArc(color: color, lineWidth: lineWidth) }
+        case .breathing, .still, .none:
+            ControlRoomFade(runs: motion == .breathing, period: ControlRoomMotion.breathPeriod, opacity: ControlRoomMotion.breath) {
                 Circle()
-                    .strokeBorder(color.opacity(0.3), lineWidth: lineWidth)
-                Circle()
-                    .inset(by: lineWidth / 2)
-                    .trim(from: 0, to: ControlRoomMotion.arcLength)
-                    .stroke(color, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
-                    // `trim` starts at the trailing side; the angle counts from the top.
-                    .rotationEffect(.degrees((date.map(ControlRoomMotion.arcAngle) ?? 0) - 90))
+                    .strokeBorder(color, lineWidth: lineWidth)
             }
-        case .breathing:
-            Circle()
-                .strokeBorder(color, lineWidth: lineWidth)
-                .opacity(ControlRoomMotion.breath(at: date))
-        case .still, .none:
-            Circle()
-                .strokeBorder(color, lineWidth: lineWidth)
         }
     }
 }
@@ -250,12 +202,12 @@ struct ControlRoomWorkingDots: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ControlRoomClock(runs: ControlRoomMotion(reduceMotion: reduceMotion).moves) { date in
-            HStack(spacing: size * 0.7) {
-                ForEach(0..<3, id: \.self) { index in
+        let moves = ControlRoomMotion(reduceMotion: reduceMotion).moves
+        HStack(spacing: size * 0.7) {
+            ForEach(0..<3, id: \.self) { index in
+                ControlRoomFade(runs: moves, period: ControlRoomMotion.pulsePeriod, opacity: { ControlRoomMotion.dot(index, at: $0) }) {
                     Circle()
                         .frame(width: size, height: size)
-                        .opacity(ControlRoomMotion.dot(index, at: date))
                 }
             }
         }

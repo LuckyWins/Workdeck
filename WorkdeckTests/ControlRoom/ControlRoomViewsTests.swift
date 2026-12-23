@@ -2634,10 +2634,15 @@ final class ScrolledFeed {
 @MainActor
 final class SwitchedFeeds {
     private let fixture = ControlRoomFixture()
-    private let controller: ControlRoomController
+    let controller: ControlRoomController
     private var window = NSWindow()
 
-    init() async throws {
+    /// The grid its window shows, with every pane empty.
+    func makeGrid() -> ControlRoomGridController {
+        fixture.makeGrid(for: controller)
+    }
+
+    init(status: SessionStatus = .idle) async throws {
         let start = fixture.now.addingTimeInterval(-12 * 3_600)
         for (index, (id, turns)) in [("a", 60), ("b", 90), ("c", 130)].enumerated() {
             for turn in 0..<turns {
@@ -2657,7 +2662,7 @@ final class SwitchedFeeds {
         }
         let now = fixture.now
         fixture.lists.claude = ["a", "b", "c"].map {
-            ClaudeSession(id: $0, cwd: "/p/Workdeck", status: .idle, since: start, lastEventAt: now)
+            ClaudeSession(id: $0, cwd: "/p/Workdeck", status: status, since: start, lastEventAt: now)
         }
         controller = fixture.makeController()
         controller.isOpen = true
