@@ -245,21 +245,21 @@ final class AppSettingsLink: SettingsControlling {
     /// As the window's Add, without opening Terminal: the command signs in itself (spec §5.4). The files the new
     /// account brings are checked first: its folder, its settings, its account file (read by the answer's report) and
     /// `~/.zshrc`.
-    func addAccount(named name: String) async -> Result<String?, LinkRefusal> {
+    func addAccount(named name: String) async -> Result<String?, SettingsRefusal> {
         if let problem = instances.validate(name) {
-            return .failure(LinkRefusal(text: problem.message))
+            return .failure(SettingsRefusal(text: problem.message))
         }
         let instance = ClaudeInstance.extra(named: name, home: home)
         if let refusal = LinkedFileRule.accountFolderRefusal(instance, home: home)
             ?? firstRefusal([instance.directory.appending(path: "settings.json"), instance.accountFile, instances.aliasFileURL]) {
-            return .failure(LinkRefusal(text: refusal))
+            return .failure(SettingsRefusal(text: refusal))
         }
         if let problem = Self.realFolderProblem(instance, home: home) {
-            return .failure(LinkRefusal(text: problem))
+            return .failure(SettingsRefusal(text: problem))
         }
         // The Claude Code tool takes the account in meanwhile: a move it notices must not read a refused file.
         if let problem = claudeCode.limits.skippingAccounts(unreadAccounts(), { instances.addWithoutSignIn(named: name) }) {
-            return .failure(LinkRefusal(text: problem))
+            return .failure(SettingsRefusal(text: problem))
         }
         return .success(instances.aliasNotes[name])
     }
@@ -296,17 +296,17 @@ final class AppSettingsLink: SettingsControlling {
     }
 
     /// As the window's Remove; the success value is the alias line Workdeck could not delete, if any.
-    func removeAccount(named name: String) -> Result<String?, LinkRefusal> {
-        guard name != ClaudeInstance.mainName else { return .failure(LinkRefusal(text: Self.mainIsKept)) }
+    func removeAccount(named name: String) -> Result<String?, SettingsRefusal> {
+        guard name != ClaudeInstance.mainName else { return .failure(SettingsRefusal(text: Self.mainIsKept)) }
         guard let instance = instances.instances.first(where: { $0.name == name }) else {
-            return .failure(LinkRefusal(text: Self.unknownAccount))
+            return .failure(SettingsRefusal(text: Self.unknownAccount))
         }
         // Removing disconnects the account's files and edits `~/.zshrc`.
         let files = [instance.directory.appending(path: "settings.json")]
             + (claudeCode.limits.account(named: name)?.connector.reviewFiles ?? [])
             + [instances.aliasFileURL]
         if let refusal = firstRefusal(files) {
-            return .failure(LinkRefusal(text: refusal))
+            return .failure(SettingsRefusal(text: refusal))
         }
         // The window's alert is the window's: the command shows the line itself.
         let windowLine = instances.aliasLeftBehind
@@ -320,30 +320,30 @@ final class AppSettingsLink: SettingsControlling {
     /// As the Settings window's switch (accounts turned off spec §4): only the set of names that are off changes, and the
     /// app reacts as for the switch. No file is read or written, so no `LinkedFileRule` check is involved. An unknown
     /// name is refused with the name the command sent, which only a valid account name can be (`AppLinkCall.accountPower`).
-    func setAccountPower(name: String, on: Bool) -> LinkRefusal? {
+    func setAccountPower(name: String, on: Bool) -> SettingsRefusal? {
         guard let instance = instances.instances.first(where: { $0.name == name }) else {
-            return LinkRefusal(text: InstanceText.noAccountNamed(name))
+            return SettingsRefusal(text: InstanceText.noAccountNamed(name))
         }
         do {
             try instances.setOn(instance, on)
             return nil
         } catch {
-            return LinkRefusal(text: error == .unknown ? InstanceText.noAccountNamed(name) : error.message)
+            return SettingsRefusal(text: error == .unknown ? InstanceText.noAccountNamed(name) : error.message)
         }
     }
 
     /// As the Chats window's picker, for a project some account has chats in; an account whose `projects` folder the
     /// rule refuses is not looked in. An account that is off is refused, as the picker never offers one.
-    func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal? {
+    func setDefaultAccount(_ account: String?, forProject project: String) async -> SettingsRefusal? {
         if let account, !instances.instances.contains(where: { $0.name == account }) {
-            return LinkRefusal(text: Self.unknownAccount)
+            return SettingsRefusal(text: Self.unknownAccount)
         }
         if let account, !instances.isOn(named: account) {
-            return LinkRefusal(text: InstanceText.turnedOff(account))
+            return SettingsRefusal(text: InstanceText.turnedOff(account))
         }
         let readable = instances.instances.filter { LinkedFileRule.refusal(for: $0.projectsDirectory, home: home) == nil }
         guard await chats.knowsProject(project, in: Set(readable.map(\.name))) else {
-            return LinkRefusal(text: Self.unknownProject)
+            return SettingsRefusal(text: Self.unknownProject)
         }
         chats.setDefaultAccount(account, forProject: project)
         return nil

@@ -30,10 +30,10 @@ final class FakeSettingsControl: SettingsControlling {
     var setResult: String?
     var reviewOutcome: LinkReviewOutcome = .done
     var applyOutcome: LinkReviewOutcome = .done
-    var addResult: Result<String?, LinkRefusal> = .success(nil)
-    var removeResult: Result<String?, LinkRefusal> = .success(nil)
-    var defaultResult: LinkRefusal?
-    var powerResult: LinkRefusal?
+    var addResult: Result<String?, SettingsRefusal> = .success(nil)
+    var removeResult: Result<String?, SettingsRefusal> = .success(nil)
+    var defaultResult: SettingsRefusal?
+    var powerResult: SettingsRefusal?
 
     func report() async -> SettingsReport {
         calls.append(.report)
@@ -55,22 +55,22 @@ final class FakeSettingsControl: SettingsControlling {
         return applyOutcome
     }
 
-    func addAccount(named name: String) async -> Result<String?, LinkRefusal> {
+    func addAccount(named name: String) async -> Result<String?, SettingsRefusal> {
         calls.append(.addAccount(name))
         return addResult
     }
 
-    func removeAccount(named name: String) -> Result<String?, LinkRefusal> {
+    func removeAccount(named name: String) -> Result<String?, SettingsRefusal> {
         calls.append(.removeAccount(name))
         return removeResult
     }
 
-    func setDefaultAccount(_ account: String?, forProject project: String) async -> LinkRefusal? {
+    func setDefaultAccount(_ account: String?, forProject project: String) async -> SettingsRefusal? {
         calls.append(.defaultAccount(account, project))
         return defaultResult
     }
 
-    func setAccountPower(name: String, on: Bool) -> LinkRefusal? {
+    func setAccountPower(name: String, on: Bool) -> SettingsRefusal? {
         calls.append(.accountPower(name, on))
         return powerResult
     }

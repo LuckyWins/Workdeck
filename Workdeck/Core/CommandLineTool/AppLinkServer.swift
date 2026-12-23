@@ -467,25 +467,3 @@ nonisolated final class AppLinkConnection: @unchecked Sendable {
         return .nanoseconds(Int(parts.seconds) * 1_000_000_000 + Int(parts.attoseconds / 1_000_000_000))
     }
 }
-
-/// A connection's socket, watched by one dispatch source or two (reading, then writing). It is closed only once every
-/// source on it has been cancelled, so it is never reused under one. Used on the listener's queue only.
-nonisolated private final class SourcedDescriptor: @unchecked Sendable {
-    let descriptor: Int32
-    private var sources = 0
-
-    init(_ descriptor: Int32) {
-        self.descriptor = descriptor
-    }
-
-    func retain() {
-        sources += 1
-    }
-
-    func release() {
-        sources -= 1
-        if sources == 0 {
-            Darwin.close(descriptor)
-        }
-    }
-}
