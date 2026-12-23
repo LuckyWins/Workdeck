@@ -25,11 +25,13 @@ enum CLIEnd {
             return await chat(id, in: environment) == nil ? unknown(id) : CLIResult(out: "", err: "", code: 0)
         }
         guard let runner, let end = panes.flatMap({ ChatEnd.of(id, live: live, panes: $0, parentPID: environment.parentPID) }) else {
-            // It says itself that it runs in some tmux: ours when that did not answer, else the user's own.
-            let isInTmux = session.termProgram == "tmux"
-            if panes == nil, isInTmux { return refusal(ChatEnd.failed) }
-            let place = isInTmux ? "another tmux" : CLIText.sanitized(session.hostName)
-            return refusal("This chat is open in \(place) on this Mac. End it there.")
+            let host = CLIText.sanitized(session.hostName)
+            guard session.termProgram == "tmux" else { return refusal("This chat is open in \(host) on this Mac. End it there.") }
+            // It says itself that it runs in some tmux: the user's own only when ours answered without it.
+            guard panes != nil else { return refusal(ChatEnd.failed) }
+            return refusal(runner?.serverAnswers() == true
+                ? "This chat is open in another tmux on this Mac. End it there."
+                : "This chat is open in tmux on this Mac. Workdeck's own did not answer, so it cannot tell which one. End it there.")
         }
         guard yes else { return await question(end, environment: environment) }
         switch await runner.end(end, live: { CLISessions.open(in: environment) }, parentPID: environment.parentPID) {

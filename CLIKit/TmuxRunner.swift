@@ -190,6 +190,11 @@ struct TmuxRunner {
         return result.status == 0 ? WorkdeckTmux.sessions(fromList: result.output) : []
     }
 
+    /// Whether a server answers, with sessions or without. One that hangs can refuse the call as if none ran.
+    func serverAnswers() -> Bool {
+        call(WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.listSessions))?.status == 0
+    }
+
     /// What came of ending a chat.
     nonisolated enum EndResult: Equatable, Sendable {
         case ended(session: String)

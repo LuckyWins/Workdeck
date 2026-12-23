@@ -67,12 +67,17 @@ struct CLIEndTests {
         let elsewhere = CLIResult(out: "", err: "This chat is open in Terminal on this Mac. End it there.\n", code: 1)
         #expect(await end("c1", "--yes") == elsewhere)
         #expect(await end("c1") == elsewhere)
-        // In a tmux of the user's own, whether Workdeck's runs something, nothing or not at all.
+        // In a tmux of the user's own, whether Workdeck's runs something or nothing.
         open(pid: 31, in: "tmux")
-        for sessions in [["other"], [], nil] {
+        for sessions in [["other"], []] {
             tmux.sessions = sessions
             #expect(await end("c1", "--yes") == CLIResult(out: "", err: "This chat is open in another tmux on this Mac. End it there.\n", code: 1))
         }
+        // No server, or one that hangs and refuses the call: it could be there.
+        tmux.sessions = nil
+        #expect(await end("c1", "--yes") == CLIResult(
+            out: "", err: "This chat is open in tmux on this Mac. Workdeck's own did not answer, so it cannot tell which one. End it there.\n", code: 1
+        ))
         open(pid: 31, in: "Apple_Terminal")
         // No server runs, or tmux is not installed.
         tmux.sessions = nil

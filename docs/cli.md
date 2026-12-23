@@ -257,7 +257,7 @@ On a terminal the chat's title is the second line. In the view the same is **End
 
 A chat that has ended already gives exit code 0 and no words. Otherwise it exits 1 and ends nothing:
 
-- `This chat is open in Terminal on this Mac. End it there.`: it runs outside Workdeck's tmux (`another tmux` is one of your own).
+- `This chat is open in Terminal on this Mac. End it there.`: it runs outside Workdeck's tmux (`another tmux` is one of your own; when Workdeck's tmux does not answer, it says that it cannot tell which one).
 - `It is just starting. Try again in a moment.`: Workdeck or another command is opening it, or it started in the last half minute and has not told of itself.
 - `Something still runs in the chat's terminal, and Workdeck cannot tell whether it is the chat.`: a pane you split beside it outlived it, or its account has no session hooks. Look there with the `workdeck attach --session` line it prints.
 - `The chat is no longer in that terminal.`: it went on elsewhere, or another chat took its place.
