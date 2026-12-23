@@ -1,27 +1,37 @@
 import Foundation
 
-/// How Control Room's panes are arranged (control room part 2 spec §4).
-nonisolated enum ControlRoomGridLayout: String, CaseIterable, Sendable {
-    case twoByOne = "2x1"
-    case oneAndTwo = "1+2"
-    case twoByTwo = "2x2"
-    case threeByTwo = "3x2"
+/// How Control Room's panes are arranged: one of the four fixed layouts, or a grid of the user's own (control room
+/// pane sizes spec §1, §5). The identifier says which one, the shape how it is drawn, with its sizes.
+nonisolated struct ControlRoomGridLayout: Equatable, Sendable {
+    /// "2x1", "1+2", "2x2", "3x2", or "own-<UUID>".
+    let id: String
+    var shape: ControlRoomGridShape
 
-    var slotCount: Int {
-        switch self {
-        case .twoByOne: 2
-        case .oneAndTwo: 3
-        case .twoByTwo: 4
-        case .threeByTwo: 6
-        }
+    static let twoByOne = ControlRoomGridLayout(id: "2x1", shape: .equal(.columns, [1, 1])!)
+    static let oneAndTwo = ControlRoomGridLayout(id: "1+2", shape: .equal(.columns, [1, 2])!)
+    static let twoByTwo = ControlRoomGridLayout(id: "2x2", shape: .equal(.columns, [2, 2])!)
+    static let threeByTwo = ControlRoomGridLayout(id: "3x2", shape: .equal(.columns, [2, 2, 2])!)
+    static let fixed = [twoByOne, oneAndTwo, twoByTwo, threeByTwo]
+
+    private static let ownPrefix = "own-"
+
+    /// A new grid of the user's own, with an identifier of its own.
+    static func own(_ shape: ControlRoomGridShape) -> ControlRoomGridLayout {
+        ControlRoomGridLayout(id: ownPrefix + UUID().uuidString, shape: shape)
     }
 
+    var isOwn: Bool { id.hasPrefix(Self.ownPrefix) }
+
+    var slotCount: Int { shape.paneCount }
+
+    /// A fixed layout's name; one of the user's own is called what it is made of.
     var label: String {
-        switch self {
-        case .twoByOne: "2×1"
-        case .oneAndTwo: "1 + 2"
-        case .twoByTwo: "2×2"
-        case .threeByTwo: "3×2"
+        switch id {
+        case "2x1": "2×1"
+        case "1+2": "1 + 2"
+        case "2x2": "2×2"
+        case "3x2": "3×2"
+        default: shape.label
         }
     }
 }
@@ -63,6 +73,11 @@ nonisolated struct ControlRoomGrid: Equatable, Sendable {
 
     func slot(of session: String) -> Int? {
         visibleSlots.first { slots[$0] == session }
+    }
+
+    /// Each session on screen with its slot.
+    var paneNumbers: [String: Int] {
+        Dictionary(visibleSlots.compactMap { slot in slots[slot].map { ($0, slot) } }, uniquingKeysWith: { first, _ in first })
     }
 
     var onScreen: [String] {

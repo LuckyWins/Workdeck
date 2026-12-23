@@ -82,7 +82,18 @@ struct ControlRoomGridView: View {
                     .accessibilityHidden(isHidden)
             }
         }
+        .overlay {
+            let id = shown.layout.id
+            ControlRoomGridBorders(
+                shape: shown.layout.shape, smallest: ControlRoomPaneMetrics.smallestPane,
+                isEnabled: zoomed == nil && grid.pickerSlot == nil && !grid.showsCard,
+                onResize: { grid.resize(to: $0, of: id) }, onEnd: { grid.resizeEnded() }
+            )
+            // A view for each layout: a drag goes with the one it began in, also when that layout comes back.
+            .id(id)
+        }
         .anchorPreference(key: ControlRoomPanesFrame.self, value: .bounds) { $0 }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { grid.panesSize = $0 }
     }
 
     /// The pane picker (0G) over the grid: 0G's scrim over everything but its pane's header, which it outlines, and the
@@ -173,11 +184,17 @@ private struct ControlRoomGridHeader: View {
         HStack(spacing: 10) {
             Text(ControlRoomText.terminals)
                 .font(.system(size: 14, weight: .bold))
+                .fixedSize()
             if showsPanes {
+                // In a narrow window the counts are cut, never the switch (pane sizes spec §5).
                 counts
+                    .layoutPriority(-1)
                 Spacer(minLength: 8)
-                ControlRoomLayoutSwitch(layout: grid.grid.layout) { grid.setLayout($0) }
-                    .help("How the panes are arranged")
+                ControlRoomLayoutSwitch(
+                    shown: grid.grid.layout.id, ownGrids: grid.ownGrids, onPick: { grid.setLayout($0) },
+                    onNew: { grid.openOwnGrid(editing: nil) }, onEdit: { grid.openOwnGrid(editing: $0) },
+                    onDelete: { grid.deleteOwnGrid($0) }
+                )
             } else {
                 Spacer(minLength: 0)
             }
@@ -200,55 +217,6 @@ private struct ControlRoomGridHeader: View {
         .font(.system(size: 12))
         .foregroundStyle(.secondary)
         .lineLimit(1)
-    }
-}
-
-/// The layout switch as artboard 0 draws it: the labels on a capsule track, the picked one on a capsule of its own, no
-/// dividers. VoiceOver finds one control, a picker named "Layout" with the picked layout as its value.
-struct ControlRoomLayoutSwitch: View {
-    let layout: ControlRoomGridLayout
-    let onPick: (ControlRoomGridLayout) -> Void
-
-    @Environment(\.colorScheme) private var colorScheme
-
-    /// The track: white 7 % on a dark window, black 6 % on a light one.
-    static let track = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.06)
-    }
-    /// The picked layout's capsule: white 16 % on a dark window; white, with a faint shadow, on a light one.
-    static let pill = NSColor(name: nil) { appearance in
-        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? NSColor(white: 1, alpha: 0.16) : .white
-    }
-
-    var body: some View {
-        HStack(spacing: 2) {
-            ForEach(ControlRoomGridLayout.allCases, id: \.self) { option in
-                Text(verbatim: option.label)
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.primary)
-                    .padding(.vertical, 3)
-                    .padding(.horizontal, 10)
-                    .background {
-                        if option == layout {
-                            Capsule()
-                                .fill(Color(nsColor: Self.pill))
-                                .shadow(color: colorScheme == .dark ? .clear : .black.opacity(0.15), radius: 1, y: 0.5)
-                        }
-                    }
-                    .contentShape(Capsule())
-                    .onTapGesture { onPick(option) }
-            }
-        }
-        .padding(3)
-        .background(Capsule().fill(Color(nsColor: Self.track)))
-        .fixedSize()
-        .accessibilityRepresentation {
-            Picker("Layout", selection: Binding(get: { layout }, set: onPick)) {
-                ForEach(ControlRoomGridLayout.allCases, id: \.self) { option in
-                    Text(verbatim: option.label).tag(option)
-                }
-            }
-        }
     }
 }
 
@@ -282,10 +250,10 @@ struct ControlRoomShortcutsLine: View {
     }
 }
 
-/// Places the panes as the layout draws them, `spacing` apart (spec §4): `2×2`, `1 + 2` (pane 1 tall on the left, 2 and
-/// 3 stacked on the right), `3×2`. A zoomed pane takes the whole grid over the others, which keep their places.
+/// Places the panes as the layout's shape draws them, `spacing` apart (control room pane sizes spec §1). A zoomed pane
+/// takes the whole grid over the others, which keep their places.
 struct ControlRoomPaneArrangement: Layout {
-    static let spacing: CGFloat = 8
+    static let spacing = ControlRoomGridShape.spacing
 
     let layout: ControlRoomGridLayout
     let zoomed: Int?
@@ -302,23 +270,9 @@ struct ControlRoomPaneArrangement: Layout {
         }
     }
 
-    /// Where `slot` sits in `bounds`, slots numbered in reading order.
+    /// Where `slot` sits in `bounds`; a slot the layout does not show has no size.
     static func frame(of slot: Int, layout: ControlRoomGridLayout, in bounds: CGRect) -> CGRect {
-        let columns = layout == .threeByTwo ? 3 : 2
-        let rows = layout == .twoByOne ? 1 : 2
-        let width = (bounds.width - spacing * CGFloat(columns - 1)) / CGFloat(columns)
-        let height = (bounds.height - spacing * CGFloat(rows - 1)) / CGFloat(rows)
-        func cell(column: Int, row: Int, rowSpan: Int = 1) -> CGRect {
-            CGRect(
-                x: bounds.minX + CGFloat(column) * (width + spacing),
-                y: bounds.minY + CGFloat(row) * (height + spacing),
-                width: width,
-                height: height * CGFloat(rowSpan) + spacing * CGFloat(rowSpan - 1)
-            )
-        }
-        if layout == .oneAndTwo {
-            return slot == 0 ? cell(column: 0, row: 0, rowSpan: 2) : cell(column: 1, row: slot - 1)
-        }
-        return cell(column: slot % columns, row: slot / columns)
+        let frames = layout.shape.frames(in: bounds, smallest: ControlRoomPaneMetrics.smallestPane)
+        return frames.indices.contains(slot) ? frames[slot] : CGRect(origin: bounds.origin, size: .zero)
     }
 }

@@ -176,6 +176,120 @@ struct ControlRoomTerminalTests {
         #expect(resized, "the shell did not get the new size within 10 s (\(before) → \(reported()))")
     }
 
+    /// While a border is dragged the client hears of a size at most ten times a second: the first at once, the latest
+    /// once the pause is over, and nothing when the pane is back at the size the client has.
+    @Test func sizesGoOutTenTimesASecond() async throws {
+        let clock = ManualClock()
+        let terminal = ControlRoomTerminal(clock: clock)
+        let window = Self.window(holding: terminal)
+        defer {
+            terminal.terminate()
+            window.close()
+        }
+        try await Self.startSleeping(terminal)
+        /// Every change here is a new size, so a pause is always under way once the last one is dealt with.
+        func paused() async -> Bool { await Self.waitFor { !clock.left.isEmpty } }
+
+        var sizes = [try Self.clientSize(of: terminal)]
+        func look() throws {
+            let size = try Self.clientSize(of: terminal)
+            if size != sizes.last { sizes.append(size) }
+        }
+        for change in 1...30 {
+            terminal.setFrameSize(CGSize(width: 640 + 14 * CGFloat(change), height: 360))
+            try look()
+            if change == 1 {
+                #expect(sizes.last == terminal.terminalDimensions, "the first size did not go out at once")
+            }
+            try #require(await paused())
+            clock.advance(by: .milliseconds(33))
+            try #require(await paused())
+            try look()
+        }
+        #expect((2...10).contains(sizes.count - 1), "\(sizes.count - 1) sizes in a second")
+        clock.advance(by: .milliseconds(100))
+        let last = await Self.waitFor { (try? Self.clientSize(of: terminal)) == terminal.terminalDimensions }
+        #expect(last, "the last size did not go out")
+
+        try #require(await paused())
+        let kept = terminal.frame.size
+        terminal.setFrameSize(CGSize(width: 700, height: 300))
+        terminal.setFrameSize(kept)
+        clock.advance(by: .milliseconds(100))
+        // A size that goes out begins a pause.
+        await ControlRoomHosting.poll(timeout: .milliseconds(200)) { !clock.left.isEmpty }
+        #expect(clock.left.isEmpty, "the size the client has was sent again")
+    }
+
+    /// A size that waits is dropped with its client: one that was told to go (here it stays, deaf to `SIGTERM`), or that
+    /// ended by itself.
+    @Test(arguments: [true, false])
+    func aWaitingSizeEndsWithItsClient(isTold: Bool) async throws {
+        let clock = ManualClock()
+        let terminal = ControlRoomTerminal(clock: clock)
+        var ends = 0
+        terminal.onProcessEnd = { ends += 1 }
+        let window = Self.window(holding: terminal)
+        defer { window.close() }
+        try await Self.startSleeping(terminal, script: "trap '' TERM; echo ready; read line")
+        terminal.setFrameSize(CGSize(width: 700, height: 360))
+        let sent = try Self.clientSize(of: terminal)
+        terminal.setFrameSize(CGSize(width: 800, height: 360))
+        try #require(await Self.waitFor { !clock.left.isEmpty })
+
+        if isTold {
+            terminal.stop()
+        } else {
+            terminal.process.send(data: Array("\n".utf8)[...])
+            try #require(await Self.waitFor { ends == 1 })
+        }
+        #expect(await Self.waitFor { clock.left.isEmpty }, "a size still waits")
+        clock.advance(by: .milliseconds(100))
+        await ControlRoomHosting.poll(timeout: .milliseconds(200)) { !clock.left.isEmpty }
+        #expect(clock.left.isEmpty)
+        if isTold {
+            #expect(try Self.clientSize(of: terminal) == sent)
+            terminal.process.send(data: Array("\n".utf8)[...])
+            await Self.waitFor { ends == 1 }
+        }
+    }
+
+    /// A pane that goes while a size waits is not kept for it.
+    @Test func aWaitingSizeDoesNotKeepTheView() async throws {
+        let clock = ManualClock()
+        weak var gone: ControlRoomTerminal?
+        let window = Self.window(holding: NSView())
+        defer { window.close() }
+        do {
+            let terminal = ControlRoomTerminal(clock: clock)
+            gone = terminal
+            window.contentView = terminal
+            try await Self.startSleeping(terminal)
+            terminal.setFrameSize(CGSize(width: 700, height: 360))
+            terminal.setFrameSize(CGSize(width: 800, height: 360))
+            try #require(await Self.waitFor { !clock.left.isEmpty })
+            window.contentView = NSView()
+        }
+        #expect(await Self.waitFor { gone == nil }, "the view is still there")
+        #expect(clock.left == [.milliseconds(100)], "the pause was over before the view went")
+        clock.advance(by: .milliseconds(100))
+    }
+
+    /// Starts a client that does nothing in the pane's window, and waits until it runs.
+    private static func startSleeping(_ terminal: ControlRoomTerminal, script: String = "echo ready; read line") async throws {
+        terminal.attach((executable: "/bin/sh", arguments: ["-c", script]), environment: ["TERM=xterm-256color"])
+        try #require(await waitFor { String(decoding: terminal.getBufferAsData(), as: UTF8.self).contains("ready") })
+    }
+
+    /// The size the client's pseudo-terminal has now.
+    private static func clientSize(of terminal: ControlRoomTerminal) throws -> TerminalDimensions {
+        let descriptor = try #require(try terminal.process.duplicatePrimaryDescriptor().get())
+        defer { close(descriptor) }
+        var size = winsize()
+        try #require(ioctl(descriptor, TIOCGWINSZ, &size) == 0)
+        return TerminalDimensions(cols: Int(size.ws_col), rows: Int(size.ws_row))
+    }
+
     /// The pane's context menu: Copy, only with a selection, and Paste, both the terminal's own actions.
     @Test func aRightClickOffersCopyAndPaste() throws {
         let terminal = ControlRoomTerminal()
@@ -798,8 +912,8 @@ extension ControlRoomTerminalTests {
             await ControlRoomTerminalTests.waitFor { ended }
         }
 
-        /// The client is as large as the pane, before and after the pane is resized (tmux 3.8 also takes SwiftTerm's
-        /// in-band size report; `thePseudoTerminalFollowsThePanesSize` covers the pseudo-terminal's own size).
+        /// The client is as large as the pane, before and after the pane is resized (tmux 3.8 also asks the terminal,
+        /// `theClientLearnsNoSizeThatWaits`; `thePseudoTerminalFollowsThePanesSize` covers the pseudo-terminal's own size).
         @Test func theClientFollowsThePanesSize() async throws {
             defer { killServer() }
             try startSession()
@@ -822,6 +936,38 @@ extension ControlRoomTerminalTests {
             window.setContentSize(CGSize(width: 900, height: 540))
             let resized = await ControlRoomTerminalTests.waitFor { paneSize() != before && clientSize() == paneSize() }
             #expect(resized, "the client did not follow the resize within 10 s (\(before) → \(paneSize()))")
+        }
+
+        /// tmux asks the terminal for its size on each resize (`CSI 18 t`): the answer is the size it was sent, never one
+        /// that still waits, which it would keep if the pane went back.
+        @Test func theClientLearnsNoSizeThatWaits() async throws {
+            defer { killServer() }
+            try startSession()
+            let clock = ManualClock()
+            let terminal = ControlRoomTerminal(clock: clock)
+            let window = ControlRoomTerminalTests.window(holding: terminal)
+            defer { window.close() }
+            terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socket),
+                            environment: ControlRoomPaneClient.environment(ProcessInfo.processInfo.environment))
+            func clientSize() -> String? {
+                call(["list-clients", "-F", "#{client_width}x#{client_height}"])?.output
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            func paneSize() -> String {
+                "\(terminal.terminalDimensions.cols)x\(terminal.terminalDimensions.rows)"
+            }
+            try #require(await ControlRoomTerminalTests.waitFor { clientSize() == paneSize() })
+
+            terminal.setFrameSize(CGSize(width: 760, height: 420))
+            let sent = paneSize()
+            terminal.setFrameSize(CGSize(width: 900, height: 540))
+            let waiting = paneSize()
+            try #require(await ControlRoomTerminalTests.waitFor { [sent, waiting].contains(clientSize()) })
+            await ControlRoomHosting.poll(timeout: .milliseconds(500)) { clientSize() != sent }
+            #expect(clientSize() == sent, "the client has \(clientSize() ?? "no size"), not \(sent)")
+
+            clock.advance(by: .milliseconds(100))
+            #expect(await ControlRoomTerminalTests.waitFor { clientSize() == waiting })
         }
 
         /// What is typed in the pane reaches the session (here `cat`, whose terminal echoes it).

@@ -1,4 +1,6 @@
 import Foundation
+import Observation
+import SwiftUI
 import Testing
 @testable import Workdeck
 
@@ -2719,6 +2721,264 @@ struct ControlRoomGridControllerTests {
         #expect(controller.zoomedSlot == nil)
         #expect(controller.keyboardSlot == nil)
         #expect(controller.focusRequest == nil)
+        room.isOpen = false
+    }
+
+    // MARK: Sizes and own grids (pane sizes spec §1, §2, §6)
+
+    private func twoByTwo(left: Double) throws -> ControlRoomGridShape {
+        try #require(ControlRoomGridShape(axis: .columns, lines: [
+            .init(share: left, panes: [0.5, 0.5]), .init(share: 1 - left, panes: [0.5, 0.5]),
+        ]))
+    }
+
+    @Test func aDragWritesOnce() async throws {
+        let (controller, room) = await make(chats: ["a": .idle])
+        for step in 1...10 {
+            controller.resize(to: try twoByTwo(left: 0.5 + Double(step) / 100), of: "2x2")
+        }
+        #expect(controller.grid.layout.shape == (try twoByTwo(left: 0.6)))
+        // A chat placed meanwhile saves the grid, and no size with it.
+        controller.place("a", in: 1)
+        #expect(defaults.object(forKey: "controlRoom.grid.sizes") == nil)
+        controller.resizeEnded()
+        #expect(stored().layout.shape == (try twoByTwo(left: 0.6)))
+        #expect(controller.grid.session(in: 1) == "a")
+        room.isOpen = false
+        let next = ControlRoomGridController(controlRoom: fixture.makeController(), store: ControlRoomGridStore(defaults: defaults), bringForward: {})
+        #expect(next.grid.layout.shape == (try twoByTwo(left: 0.6)) && next.grid.session(in: 1) == "a")
+        // An end with no drag before it writes nothing.
+        defaults.removeObject(forKey: "controlRoom.grid.sizes")
+        controller.resizeEnded()
+        #expect(defaults.object(forKey: "controlRoom.grid.sizes") == nil)
+    }
+
+    /// A border's step changes nothing the list's rows read; a chat that changes its pane does.
+    @Test func aDragLeavesTheListAlone() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
+        let sidebar = ControlRoomSidebar(controller: room, state: .constant(ControlRoomWindowState()), grid: controller)
+        let chat = try #require(room.live.first { $0.tmuxSession == "a" })
+        let slot = try #require(controller.grid.slot(of: "a"))
+        let changes = Counter()
+        withObservationTracking {
+            _ = sidebar.row(chat, picked: .everyone)
+        } onChange: {
+            MainActor.assumeIsolated { changes.count += 1 }
+        }
+        controller.resize(to: try twoByTwo(left: 0.6), of: "2x2")
+        #expect(controller.grid.layout.shape == (try twoByTwo(left: 0.6)))
+        #expect(changes.count == 0, "a step made the row work itself out again")
+        controller.place("a", in: slot == 3 ? 2 : 3)
+        #expect(changes.count == 1, "the row keeps its old number")
+        room.isOpen = false
+    }
+
+    @Test func aSizeForAnotherLayoutOrFormIsIgnored() async throws {
+        let (controller, room) = await make()
+        controller.resize(to: try twoByTwo(left: 0.6), of: "3x2")
+        controller.resize(to: ControlRoomGridLayout.threeByTwo.shape, of: "2x2")
+        controller.resize(to: try #require(.equal(.rows, [2, 2])), of: "2x2")
+        controller.resizeEnded()
+        #expect(controller.grid.layout == .twoByTwo)
+        #expect(defaults.object(forKey: "controlRoom.grid.sizes") == nil)
+        room.isOpen = false
+    }
+
+    @Test func aLayoutHasItsOwnSizes() async throws {
+        let (controller, room) = await make(chats: ["a": .idle])
+        controller.resize(to: try twoByTwo(left: 0.7), of: "2x2")
+        // Switched in the middle of a drag: what was on screen is kept for its layout, and the drag's end adds nothing.
+        controller.setLayout(.threeByTwo)
+        #expect(controller.grid.layout == .threeByTwo)
+        controller.resize(to: try twoByTwo(left: 0.3), of: "2x2")
+        controller.resizeEnded()
+        controller.setLayout(.twoByTwo)
+        #expect(controller.grid.layout.shape == (try twoByTwo(left: 0.7)))
+        #expect(controller.grid.onScreen == ["a"])
+        // The window's closing ends a drag as well.
+        controller.resize(to: try twoByTwo(left: 0.4), of: "2x2")
+        room.isOpen = false
+        room.isOpen = true
+        #expect(controller.grid.layout.shape == (try twoByTwo(left: 0.4)))
+        room.isOpen = false
+    }
+
+    @Test func savingShowsTheGrid() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle])
+        let before = controller.grid.slots
+        #expect(before.prefix(4) == ["a", "b", "c", "d"])
+        let shape = try #require(ControlRoomGridShape(axis: .rows, lines: [
+            .init(share: 0.7, panes: [1]), .init(share: 0.3, panes: [0.2, 0.3, 0.5]),
+        ]))
+        #expect(controller.saveOwnGrid(shape, replacing: nil))
+        #expect(controller.grid.layout.isOwn && controller.grid.layout.shape == shape)
+        #expect(controller.grid.slots == before)
+        #expect(stored() == controller.grid && controller.ownGrids == [controller.grid.layout])
+        // A drag there is the layout's, not the saved grid's: the switch draws it as it was saved.
+        let id = controller.grid.layout.id
+        controller.resize(to: try #require(.equal(.rows, [1, 3])), of: id)
+        controller.resizeEnded()
+        #expect(controller.ownGrids.first?.shape == shape)
+        controller.setLayout(.twoByTwo)
+        controller.setLayout(controller.ownGrids[0])
+        #expect(controller.grid.layout.shape == .equal(.rows, [1, 3]))
+        // Saved again, it has the sizes it is saved with.
+        #expect(controller.saveOwnGrid(shape, replacing: id))
+        #expect(controller.grid.layout.shape == shape && controller.grid.layout.id == id && stored().layout.shape == shape)
+
+        #expect(controller.saveOwnGrid(shape, replacing: nil) && controller.saveOwnGrid(shape, replacing: nil))
+        let shown = controller.grid
+        #expect(!controller.saveOwnGrid(shape, replacing: nil))
+        #expect(!controller.saveOwnGrid(shape, replacing: "own-gone") && !controller.saveOwnGrid(shape, replacing: "2x2"))
+        #expect(controller.grid == shown && controller.ownGrids.count == 3)
+        #expect(ControlRoomGridStore(defaults: defaults).loadOwnGrids() == controller.ownGrids)
+        room.isOpen = false
+    }
+
+    enum InUse: CaseIterable { case keyboard, focus, zoom, picker, card }
+
+    /// The pane of the chat in use goes with the edit: what it had is given up as by a smaller layout, and no chat ends.
+    @Test(arguments: InUse.allCases) func editingTheShownGridToFewerPanes(use: InUse) async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle, "e": .idle])
+        var toList = 0
+        controller.giveListKeyboard = { toList += 1 }
+        #expect(controller.saveOwnGrid(try #require(.equal(.columns, [1, 2, 2])), replacing: nil))
+        let id = controller.grid.layout.id
+        controller.place("e", in: 4)
+        #expect(controller.grid.onScreen == ["a", "b", "c", "d", "e"])
+        switch use {
+        case .keyboard: controller.keyboardSlot = 4
+        case .focus: controller.focus(4)
+        case .zoom:
+            controller.toggleZoom(of: 4)
+            controller.focusHandled()
+        case .picker: controller.openPicker(for: 4)
+        case .card:
+            controller.keyboardSlot = 4
+            try #require(controller.dialogs.show(.welcome(WelcomeModel())))
+        }
+        #expect(controller.saveOwnGrid(try #require(.equal(.columns, [1, 2])), replacing: id))
+        if use == .card {
+            controller.dialogs.close()
+            #expect(toList == 1, "no one has the keyboard")
+        }
+        #expect(controller.grid.layout.id == id && controller.grid.onScreen == ["a", "b", "c"])
+        #expect(controller.keyboardSlot == nil && controller.focusRequest == nil)
+        #expect(controller.zoomedSlot == nil && controller.pickerSlot == nil)
+        // The pinned chat past the end is remembered, on screen again with a larger layout.
+        #expect(controller.grid.session(in: 4) == "e" && controller.isPinned(4) && stored() == controller.grid)
+        controller.setLayout(.threeByTwo)
+        #expect(controller.grid.session(in: 4) == "e" && controller.grid.onScreen.count == 5)
+        #expect(fixture.tmux.endRequests.isEmpty)
+        room.isOpen = false
+    }
+
+    /// Pane 5 goes with it: its pinned chat is remembered, and the keyboard it had is no pane's.
+    @Test func deletingTheShownGridGivesTwoByTwo() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle, "e": .idle])
+        controller.saveOwnGrid(try #require(.equal(.columns, [1, 2, 2])), replacing: nil)
+        let own = controller.grid.layout
+        controller.place("e", in: 4)
+        controller.keyboardSlot = 4
+        #expect(controller.grid.onScreen == ["a", "b", "c", "d", "e"])
+        controller.resize(to: try #require(ControlRoomGridShape(axis: .columns, lines: [
+            .init(share: 0.5, panes: [1]), .init(share: 0.3, panes: [0.5, 0.5]), .init(share: 0.2, panes: [0.5, 0.5]),
+        ])), of: own.id)
+        controller.deleteOwnGrid(own.id)
+        #expect(controller.grid.layout == .twoByTwo && controller.grid.onScreen == ["a", "b", "c", "d"])
+        #expect(controller.keyboardSlot == nil)
+        #expect(controller.ownGrids.isEmpty && stored() == controller.grid)
+        // The drag it was deleted in leaves no sizes behind either.
+        controller.resizeEnded()
+        #expect(defaults.dictionary(forKey: "controlRoom.grid.sizes")?[own.id] == nil)
+        #expect(ControlRoomGridStore(defaults: defaults).loadOwnGrids().isEmpty)
+        #expect(fixture.tmux.endRequests.isEmpty)
+        // A switch drawn before it went asks for it once more.
+        let shown = controller.grid
+        controller.setLayout(own)
+        #expect(controller.grid == shown && stored() == shown)
+        controller.setLayout(.threeByTwo)
+        #expect(controller.grid.session(in: 4) == "e" && controller.isPinned(4) && controller.grid.onScreen.count == 5)
+        room.isOpen = false
+    }
+
+    @Test func deletingAnotherChangesNothingOnScreen() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle])
+        controller.saveOwnGrid(try #require(.equal(.rows, [1, 3])), replacing: nil)
+        let id = controller.grid.layout.id
+        controller.resize(to: try #require(ControlRoomGridShape(axis: .rows, lines: [
+            .init(share: 0.8, panes: [1]), .init(share: 0.2, panes: [0.2, 0.3, 0.5]),
+        ])), of: id)
+        controller.resizeEnded()
+        #expect(defaults.dictionary(forKey: "controlRoom.grid.sizes")?[id] != nil)
+        controller.saveOwnGrid(try #require(.equal(.columns, [1, 2])), replacing: nil)
+        controller.keyboardSlot = 1
+        controller.toggleZoom()
+        let shown = controller.grid
+        controller.deleteOwnGrid(id)
+        #expect(controller.grid == shown && controller.keyboardSlot == 1 && controller.zoomedSlot == 1)
+        #expect(controller.ownGrids == [shown.layout])
+        #expect(defaults.dictionary(forKey: "controlRoom.grid.sizes")?[id] == nil)
+        // The four layouts are no one's to delete.
+        controller.deleteOwnGrid("2x2")
+        #expect(controller.grid == shown && controller.ownGrids == [shown.layout])
+        room.isOpen = false
+    }
+
+    @Test func chatsLeavingCountsChatsOnly() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle])
+        let shape = try #require(ControlRoomGridShape.equal(.columns, [1, 1]))
+        #expect(controller.grid.onScreen == ["a", "b", "c"])
+        #expect(controller.chatsLeaving(for: shape) == 1)
+        #expect(controller.chatsLeaving(for: ControlRoomGridLayout.oneAndTwo.shape) == 0)
+        // One that ended does not run on.
+        controller.clientEnded("c")
+        endChat("c", in: room)
+        await room.settle()
+        #expect(controller.isEnded("c") && controller.chatsLeaving(for: shape) == 0)
+        room.isOpen = false
+    }
+
+    /// A free automatic pane that stays takes a chat whose own pane goes.
+    @Test func chatsLeavingLeavesOutThoseAFreePaneTakes() async throws {
+        let (controller, room) = await make(chats: ["a": .idle, "b": .idle, "c": .idle, "d": .idle, "e": .idle], grid: ControlRoomGrid(layout: .threeByTwo))
+        let (three, four) = (try #require(ControlRoomGridShape.equal(.columns, [1, 2])), ControlRoomGridLayout.twoByTwo.shape)
+        #expect(controller.grid.slots.prefix(5) == ["a", "b", "c", "d", "e"])
+        #expect(controller.chatsLeaving(for: four) == 1 && controller.chatsLeaving(for: three) == 2)
+        // One whose chat ended is as free as an empty one.
+        controller.clientEnded("a")
+        endChat("a", in: room)
+        await room.settle()
+        #expect(controller.isEnded("a") && controller.chatsLeaving(for: four) == 0 && controller.chatsLeaving(for: three) == 1)
+        await controller.close(0, session: "a")
+        #expect(controller.grid.slots.prefix(5) == [nil, "b", "c", "d", "e"])
+        #expect(controller.chatsLeaving(for: four) == 0 && controller.chatsLeaving(for: three) == 1)
+        // Not while it is in use, and not one pinned empty; a pinned chat keeps its own pane.
+        controller.keyboardSlot = 0
+        #expect(controller.chatsLeaving(for: four) == 1)
+        controller.keyboardSlot = nil
+        controller.togglePin(0)
+        #expect(controller.isPinned(0) && controller.chatsLeaving(for: four) == 1)
+        controller.togglePin(0)
+        controller.togglePin(4)
+        #expect(controller.chatsLeaving(for: four) == 1)
+        controller.togglePin(4)
+        // As counted.
+        #expect(controller.saveOwnGrid(four, replacing: nil))
+        #expect(Set(controller.grid.onScreen) == ["b", "c", "d", "e"])
+        room.isOpen = false
+    }
+
+    /// A grid that is gone loads as 2×2. An automatic chat past its end is not on screen, and is not held there: it goes
+    /// into a free pane, as after a change to a smaller layout.
+    @Test func aChatPastTheEndOfALostGridComesBackOnScreen() async {
+        defaults.set("own-gone", forKey: "controlRoom.grid.layout")
+        defaults.set(["a", "", "", "", "e", "f"], forKey: "controlRoom.grid.slots")
+        defaults.set([0, 5], forKey: "controlRoom.grid.pinned")
+        let (controller, room) = await make(chats: ["a": .idle, "e": .waiting, "f": .idle])
+        #expect(controller.grid.layout == .twoByTwo)
+        #expect(controller.grid.onScreen == ["a", "e"])
+        #expect(controller.grid.session(in: 5) == "f" && controller.isPinned(5))
         room.isOpen = false
     }
 }

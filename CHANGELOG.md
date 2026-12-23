@@ -6,6 +6,8 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 
 ### New
 - Control Room: one window that lists every live chat with what you asked and what its agent did and said, including the question it waits on and how you answered it, and keeps the last 7 days. Replies are drawn with their headings, lists, links, tables and colored code. It also shows your chats' live terminals in a grid you can type into, 2×1, 1 + 2, 2×2 or 3×2. The grid fills itself with your live chats, chats that need you take a pane that is idle, and the panes you pin or set yourself stay as they are; the chat panel on the right can be hidden (toolbar button or ⌥⌘0) to give the terminals its width, or widened by dragging its border. You can also write to your chats from the chat panel (one chat, or `@all`) and answer their questions and permission prompts from the feed, for chats that run in Workdeck's tmux (Settings → Run Terminal chats in tmux). End a chat from its pane's ×; a chat that is busy, has unsent text or shares its terminal with another program asks first. The first time it opens, a card shows what it does and what is left to turn on.
+- Control Room's panes can be any size: drag the border between two of them, or the spot where borders meet to change both ways at once; double-click makes both sides equal. Each layout keeps its sizes.
+- Control Room shows grids of your own: click the + beside the layouts and put one together from two to six panes, in columns or rows. You can keep three; right-click one to edit or delete it.
 - Control Room starts chats: ⌘N, the + on a repository in the list, or "New chat here…" in an empty pane. Choose the project, the agent, the account (with how much of its limits is used), where it works and a first message. A chat works in the project folder as it is, or in a git worktree, on a new branch or one you have, so it does not change the files another chat is working on; worktree chats are listed under their repository.
 - Control Room continues Claude Code chats that ended: pick one under "Past chats" when you choose a chat for a pane, or double-click it under Ended in the list, or drag it from there onto a pane. It goes on in a pane with its history, on the account it last ran on.
 - Control Room's collapsed list shows a chat's full row while the pointer rests on its avatar, to read, click or drag.
@@ -17,6 +19,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Turn a Claude Code account off for a while: it leaves limits, alerts, Statistics, Chats and the account choices until you turn it on again.
 
 ### Improved
+- Control Room's layouts are small drawings of their panes instead of names; point at one for its name.
 - The notch names each chat and groups chats by project; session alerts say which chat finished or needs you.
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.
 - The notch stays empty while no Claude Code or Codex session is open, whatever your limits. The new default "With sessions" replaces "When active"; choose "Always" in Settings → Notch to keep the limit ring on screen.

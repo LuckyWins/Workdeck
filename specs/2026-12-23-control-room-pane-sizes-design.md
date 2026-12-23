@@ -1,6 +1,7 @@
 # Workdeck — Control Room: Panes of Any Size, and a Grid of Your Own
 
-**Status:** Approved, 2026-12-23. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
+**Status:** Implemented, 2026-12-24 (what was decided on the way is at the end, "Decided while building", and wins over what
+stands before it). Approved, 2026-12-23. `TODO.md` item 22. Branch `feature/control-room` (the merge into `develop` is the
 user's call). Changes part 2's grid (`specs/2026-12-16-control-room-2-terminals-design.md`, §4), whose panes in a layout
 are all of one size until now, and whose four layouts are fixed. Drawn on the design canvas: 0U (the window, its borders
 can be dragged) and 0U′ (step by step), approved by the user on 2026-12-23; 0V (the card that builds a grid) and 0V′ (step
@@ -143,3 +144,29 @@ because of a drag; a click or drag meant for a terminal taken by a border; a cha
 ## Left to the builder
 
 Whether one AppKit view holds all grab areas or each has its own; the names of types; how the ten times a second are kept.
+
+## Decided while building
+
+- **The smallest pane** stays at 40 × 8: a real Claude Code question with four answers could be read and answered there. A
+  permission menu whose choice wraps over six lines can hide its first choice at some sizes; that is Claude Code's scrolling.
+- **Lining up.** "The middle" and "equal columns" are both where the border's own two sides are equal, as the double-click has it.
+  With three or four columns that is not a third or a quarter of the grid unless the other columns already are.
+- **Lined-up borders of columns with different numbers of panes** can drift apart by a point or two when the grid's size changes, as
+  their gaps differ; they are two Ts then until lined up again.
+- **A crossing** takes only the gaps inside its 20 × 20 pt, so no pane's corner is taken. Of two that overlap, the nearer wins.
+- **A drag keeps the shares it does not touch,** also where a small window draws them otherwise. It ends with its layout, with a new
+  size of the grid, with the window, and when a zoom, the picker or a card comes; what was dragged so far is kept for its layout.
+- **Ten times a second** is kept by each terminal: the first size goes out at once, the last within 100 ms. tmux's own question for
+  the size gets the size last sent.
+- **The look.** The four-way pointer is drawn from an SF Symbol, as AppKit has no public one. The dot has a faint edge in a light
+  window. Held at the next column's border, the line runs on through it.
+- **VoiceOver:** a border's value is how far along its line it is. The switch is a group of buttons, the shown one selected.
+- **Stored values.** Each damaged value costs only itself. When the shown grid is not there any more, 2×2 loads with every chat in its
+  slot; the first tmux read then lets go of automatic ones past pane 4, so they can take a free pane. Pinned ones are remembered.
+- **An older Workdeck** does not know an own grid: with one shown, it opens an empty 2×2 and the grid's slots and pins are lost there.
+- **The card.** Edit… starts from the sizes last dragged. A click on the dim cancels only while nothing was changed. Tab reaches
+  Columns, Rows, every `−` and `+`, the dashed one and Delete. A row too low for `−` over `+` has them side by side. The drawing has the
+  window's grid's proportions, but is never under 260 × 160 pt. The count of chats that leave is less the automatic ones a free
+  automatic pane that stays takes, and less those that ended.
+- **Saving an edited grid** drops the sizes dragged since. When the pane with the keyboard goes with it, the list gets the keyboard.
+- **A narrow pane's header:** with no room left for the project the account goes, then the state is cut, and hidden under 24 pt.

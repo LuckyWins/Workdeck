@@ -16,8 +16,8 @@ struct ControlRoomGridTests {
     @Test func twoByOneHasTwoSlotsAndComesFirst() {
         #expect(ControlRoomGridLayout.twoByOne.slotCount == 2)
         #expect(ControlRoomGridLayout.twoByOne.label == "2×1")
-        #expect(ControlRoomGridLayout.twoByOne.rawValue == "2x1")
-        #expect(ControlRoomGridLayout.allCases == [.twoByOne, .oneAndTwo, .twoByTwo, .threeByTwo])
+        #expect(ControlRoomGridLayout.twoByOne.id == "2x1")
+        #expect(ControlRoomGridLayout.fixed == [.twoByOne, .oneAndTwo, .twoByTwo, .threeByTwo])
         #expect(ControlRoomGrid().layout == .twoByTwo)
     }
 
@@ -224,13 +224,12 @@ struct ControlRoomGridTests {
         #expect(ControlRoomGridStore(defaults: defaults).load() == saved)
     }
 
-    @Test func brokenStoredValuesLoadTheDefaultGrid() {
+    @Test func brokenStoredSlotsLoadEmptyInTheirLayout() {
         let defaults = makeTestDefaults()
         defaults.set("3x2", forKey: "controlRoom.grid.layout")
         defaults.set(["a", "b"], forKey: "controlRoom.grid.slots")
-        #expect(ControlRoomGridStore(defaults: defaults).load() == ControlRoomGrid())
-        defaults.set("4x4", forKey: "controlRoom.grid.layout")
-        defaults.set(["a", "", "", "", "", ""], forKey: "controlRoom.grid.slots")
+        #expect(ControlRoomGridStore(defaults: defaults).load() == ControlRoomGrid(layout: .threeByTwo))
+        defaults.removeObject(forKey: "controlRoom.grid.layout")
         #expect(ControlRoomGridStore(defaults: defaults).load() == ControlRoomGrid())
     }
 
@@ -297,5 +296,147 @@ struct ControlRoomGridTests {
         store.save(grid)
         #expect(defaults.array(forKey: "controlRoom.grid.keptEmpty") as? [Int] == [1])
         #expect(store.load() == grid)
+    }
+
+    // MARK: Sizes and own grids (pane sizes spec §1, §6)
+
+    private static let uneven = ControlRoomGridShape(axis: .columns, lines: [
+        .init(share: 0.6, panes: [0.7, 0.3]), .init(share: 0.4, panes: [0.5, 0.5]),
+    ])!
+
+    @Test func sizesAreKeptForEachLayout() {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        var twoByTwo = ControlRoomGridLayout.twoByTwo
+        twoByTwo.shape = Self.uneven
+        store.saveSizes(of: twoByTwo)
+        store.save(ControlRoomGrid(layout: twoByTwo, slots: ["a"]))
+
+        let next = ControlRoomGridStore(defaults: defaults)
+        #expect(next.load() == ControlRoomGrid(layout: twoByTwo, slots: ["a"]))
+        #expect(next.sized(.threeByTwo) == .threeByTwo)
+        // Another layout's sizes leave these alone, and forgetting them gives equal panes.
+        var twoByOne = ControlRoomGridLayout.twoByOne
+        twoByOne.shape = ControlRoomGridShape(axis: .columns, lines: [.init(share: 0.2, panes: [1]), .init(share: 0.8, panes: [1])])!
+        next.saveSizes(of: twoByOne)
+        #expect(next.sized(.twoByOne) == twoByOne && next.sized(.twoByTwo) == twoByTwo)
+        next.forgetSizes(of: "2x2")
+        #expect(next.sized(.twoByOne) == twoByOne && next.sized(.twoByTwo) == .twoByTwo)
+    }
+
+    @Test func ownGridsComeBackInOrder() throws {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        let grids = [
+            ControlRoomGridLayout.own(Self.uneven),
+            .own(try #require(.equal(.rows, [1, 3]))),
+            .own(try #require(.equal(.columns, [1, 2, 1]))),
+        ]
+        store.saveOwnGrids(grids)
+        store.save(ControlRoomGrid(layout: grids[1], slots: ["a", nil, "b"], pinned: [1, 2]))
+        #expect(ControlRoomGridStore(defaults: defaults).loadOwnGrids() == grids)
+        #expect(ControlRoomGridStore(defaults: defaults).load() == ControlRoomGrid(layout: grids[1], slots: ["a", nil, "b"], pinned: [1, 2]))
+    }
+
+    enum Damage: CaseIterable { case unknownLayout, noLayout, sizesAreText, sumOfTwo, anotherCount, anotherAxis, fourthOwnGrid, ownGridIsText, shownOwnGridOfTwo }
+
+    /// A bad entry costs only itself: the chats, the pins and the panes left empty load, and so do the sizes and the grids
+    /// beside it.
+    @Test(arguments: Damage.allCases) func damagedValuesLeaveTheChats(damage: Damage) throws {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        var twoByOne = ControlRoomGridLayout.twoByOne
+        twoByOne.shape = ControlRoomGridShape(axis: .columns, lines: [.init(share: 0.2, panes: [1]), .init(share: 0.8, panes: [1])])!
+        store.saveSizes(of: twoByOne)
+        let own = try (0..<3).map { _ in ControlRoomGridLayout.own(try #require(.equal(.rows, [1, 3]))) }
+        store.saveOwnGrids(own)
+        let chats = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, "b", nil, "e", nil], pinned: [1, 2, 4])
+        store.save(chats)
+
+        let keys = (layout: "controlRoom.grid.layout", sizes: "controlRoom.grid.sizes", own: "controlRoom.grid.own")
+        func form(_ axis: String, _ shares: [Double], _ panes: [[Double]]) -> [String: Any] {
+            ["axis": axis, "lines": zip(shares, panes).map { ["share": $0, "panes": $1] as [String: Any] }]
+        }
+        func setSizes(_ value: Any) {
+            var sizes = defaults.dictionary(forKey: keys.sizes) ?? [:]
+            sizes["2x2"] = value
+            defaults.set(sizes, forKey: keys.sizes)
+        }
+        var entries = defaults.array(forKey: keys.own) ?? []
+        var ownLeft = own
+        switch damage {
+        case .unknownLayout: defaults.set("own-gone", forKey: keys.layout)
+        case .noLayout: defaults.removeObject(forKey: keys.layout)
+        case .sizesAreText: setSizes("wide")
+        case .sumOfTwo: setSizes(form("columns", [1, 1], [[0.5, 0.5], [0.5, 0.5]]))
+        case .anotherCount: setSizes(form("columns", [0.4, 0.6], [[1], [0.5, 0.5]]))
+        case .anotherAxis: setSizes(form("rows", [0.4, 0.6], [[0.5, 0.5], [0.5, 0.5]]))
+        case .fourthOwnGrid:
+            entries.append(form("rows", [1], [[0.5, 0.5]]).merging(["id": "own-fourth"]) { $1 })
+            defaults.set(entries, forKey: keys.own)
+            defaults.set("own-fourth", forKey: keys.layout)
+        case .ownGridIsText:
+            entries = ["grid"] + entries.dropFirst()
+            defaults.set(entries, forKey: keys.own)
+            ownLeft.removeFirst()
+        case .shownOwnGridOfTwo:
+            entries[0] = form("rows", [1, 1], [[1], [0.2, 0.3, 0.5]]).merging(["id": own[0].id]) { $1 }
+            defaults.set(entries, forKey: keys.own)
+            defaults.set(own[0].id, forKey: keys.layout)
+            ownLeft.removeFirst()
+        }
+        let next = ControlRoomGridStore(defaults: defaults)
+        #expect(next.load() == chats)
+        #expect(next.sized(.twoByOne) == twoByOne)
+        #expect(next.loadOwnGrids() == ownLeft)
+    }
+
+    /// Everything the sizes hold in the wrong form altogether.
+    @Test func sizesAndOwnGridsOfAnotherKindAreLeftOut() {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        let chats = ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0])
+        store.save(chats)
+        defaults.set("sizes", forKey: "controlRoom.grid.sizes")
+        defaults.set(["id": "own-x"], forKey: "controlRoom.grid.own")
+        #expect(store.load() == chats && store.loadOwnGrids().isEmpty)
+        var sized = ControlRoomGridLayout.twoByTwo
+        sized.shape = Self.uneven
+        store.saveSizes(of: sized)
+        #expect(store.sized(.twoByTwo) == sized)
+    }
+
+    /// An entry that names a fixed layout, or one already there, is no grid of the user's own.
+    @Test func anOwnGridNeedsAnIdentifierOfItsOwn() throws {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        store.saveOwnGrids([.own(Self.uneven)])
+        let entry = try #require(defaults.array(forKey: "controlRoom.grid.own")?.first as? [String: Any])
+        let first = store.loadOwnGrids()
+        #expect(first.count == 1)
+        defaults.set([entry, entry, entry.merging(["id": "3x2"]) { $1 }], forKey: "controlRoom.grid.own")
+        #expect(store.loadOwnGrids() == first)
+    }
+
+    @Test func onlyNumbersAndIdentifiersAreStored() throws {
+        let defaults = makeTestDefaults()
+        let store = ControlRoomGridStore(defaults: defaults)
+        let own = ControlRoomGridLayout.own(Self.uneven)
+        store.saveOwnGrids([own])
+        store.saveSizes(of: own)
+        store.save(ControlRoomGrid(layout: own, slots: ["a"]))
+        func texts(_ value: Any) -> [String] {
+            switch value {
+            case let text as String: [text]
+            case let list as [Any]: list.flatMap(texts)
+            case let fields as [String: Any]: fields.keys + fields.values.flatMap(texts)
+            default: value is NSNumber ? [] : ["\(type(of: value))"]
+            }
+        }
+        let sizes = try #require(defaults.object(forKey: "controlRoom.grid.sizes"))
+        let grids = try #require(defaults.object(forKey: "controlRoom.grid.own"))
+        #expect(Set(texts(sizes)) == [own.id, "axis", "columns", "lines", "share", "panes"])
+        #expect(Set(texts(grids)) == [own.id, "id", "axis", "columns", "lines", "share", "panes"])
+        #expect(defaults.string(forKey: "controlRoom.grid.layout") == own.id)
     }
 }

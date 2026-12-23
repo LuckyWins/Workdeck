@@ -136,11 +136,11 @@ struct ControlRoomSidebar: View {
 
     /// The pane a row shows in (0): a live chat whose tmux session is in a slot the layout shows, and is the chat that
     /// session runs now (`tmuxChats`), so a session with two chats (Codex's app-server) badges one row.
-    static func slot(of chat: ControlRoomChat, in grid: ControlRoomGrid, tmuxChats: [String: ControlRoomTmuxChat]) -> Int? {
+    static func slot(of chat: ControlRoomChat, in paneNumbers: [String: Int], tmuxChats: [String: ControlRoomTmuxChat]) -> Int? {
         guard chat.status != nil, let session = chat.tmuxSession, tmuxChats[session]?.chat.sessionID == chat.chat.sessionID else {
             return nil
         }
-        return grid.slot(of: session)
+        return paneNumbers[session]
     }
 
     /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux its tmux session's name, one that
@@ -233,7 +233,7 @@ struct ControlRoomSidebar: View {
         let isLive = chat.status != nil
         let rowPick = ControlRoomPick.chat(chat.id)
         let highlight = ControlRoomPickedRow.Highlight.chat(indent: isRail ? 0 : ControlRoomListMetrics.chatRowIndent)
-        let slot = grid.flatMap { Self.slot(of: chat, in: $0.grid, tmuxChats: controller.tmuxChats) }
+        let slot = grid.flatMap { Self.slot(of: chat, in: $0.paneNumbers, tmuxChats: controller.tmuxChats) }
         return ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
             .modifier(ControlRoomPickedRow(
                 pick: rowPick, picked: picked, highlight: onCard ? .card : highlight, combinesChildren: !isRail, onPick: { pick(rowPick) }, onOpen: open,
