@@ -246,7 +246,7 @@ private final class TwoMacs {
     let there: MacsStore
     let keys: AuthorizedKeys
     private(set) lazy var visitors = VisitorsController(
-        store: there, facts: factsThere, keys: keys, hostKeys: LoopbackHostKeys(runner: OtherPort(port: port)),
+        store: there, facts: factsThere, keys: keys, hostKeys: LoopbackHostKeys(runner: OtherPort(port: port), folder: folder),
         now: { [unowned self] in Date() + clockThere })
     private lazy var server = AppLinkServer(
         socketURL: AppLink.socketURL(supportDirectory: homeThere.appending(path: "Library/Application Support/Workdeck")),
@@ -293,6 +293,8 @@ private final class TwoMacs {
             let hostKeyPair = SSHKeyPair()
             hostKey = hostKeyPair.publicKey
             try PrivateFile.write(Data(hostKeyPair.privateFile().utf8), to: folder.appending(path: "host_key"))
+            // Beside it, as in `/etc/ssh`: only a key that is there counts as this Mac's.
+            try "\(hostKey.line)\n".write(to: folder.appending(path: "ssh_host_ed25519_key.pub"), atomically: true, encoding: .utf8)
             // Nothing of the user's is read, and no password is taken. The rest is `sshd`'s own defaults.
             try """
             Port \(port)

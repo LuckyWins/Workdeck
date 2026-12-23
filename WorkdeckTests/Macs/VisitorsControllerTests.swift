@@ -608,9 +608,26 @@ struct VisitorsControllerTests {
         #expect(LoopbackHostKeys.keys(in: "# 127.0.0.1:22 SSH-2.0-OpenSSH_10.3\n") == nil)
     }
 
+    /// Another user of this Mac may listen on the port while Remote Login is off.
+    @Test func onlyAKeyOfThisMacsOwnCounts() async throws {
+        let own = FakeHostKeys.ed25519, foreign = SSHKeyPair(seed: Data(96..<128))!.publicKey
+        func scan(_ keys: [SSHPublicKey]) async -> [SSHPublicKey]? {
+            let lines = keys.map { "127.0.0.1 \($0.line)\n" }.joined()
+            let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data(lines.utf8), timedOut: false))
+            return await LoopbackHostKeys(runner: runner, folder: home).read()
+        }
+        #expect(await scan([own]) == nil)
+        try Data((own.line + " \n").utf8).write(to: home.appending(path: "ssh_host_ed25519_key.pub"))
+        // Not a host's key.
+        try Data(foreign.line.utf8).write(to: home.appending(path: "id_ed25519.pub"))
+        #expect(await scan([own]) == [own])
+        #expect(await scan([foreign, own]) == [own])
+        #expect(await scan([foreign]) == nil)
+    }
+
     @Test func theScanIsOfTheLoopbackOnly() async {
         let runner = FakeProcessRunner(ProcessResult(exitCode: 0, stdout: Data("127.0.0.1 \(FakeHostKeys.ed25519.line)\n".utf8), timedOut: false))
-        #expect(await LoopbackHostKeys(runner: runner).read() == [FakeHostKeys.ed25519])
+        _ = await LoopbackHostKeys(runner: runner, folder: home).read()
         #expect(runner.lastCall?.0.path == "/usr/bin/ssh-keyscan")
         #expect(runner.lastCall?.1 == ["-T", "3", "127.0.0.1"])
     }

@@ -162,7 +162,8 @@ connection with the new key has worked; if that fails the line is taken out agai
 take keys for this user." *(my call)*
 
 Workdeck there asks its own `sshd` for the host's keys over the loopback (`ssh-keyscan`). That also tells whether Remote
-Login is on, and has macOS make the keys on a Mac that no one has connected to yet.
+Login is on, and has macOS make the keys on a Mac that no one has connected to yet. Only a key that is in
+`/etc/ssh` too counts, as any user of a Mac may listen on that port while Remote Login is off; with none it reads as off.
 
 **The Mac's own key** is taken on trust at a first sign-in by password or `user@host`, unless `~/.ssh/known_hosts` knows
 it, in which case it must match. The card says to do this only on a network you trust.
