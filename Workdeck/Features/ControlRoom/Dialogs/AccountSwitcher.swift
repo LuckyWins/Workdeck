@@ -206,7 +206,7 @@ final class AccountSwitcher: AccountSwitching {
         // Another process may have taken the chat up meanwhile, from a terminal.
         guard !controlRoom.isRunning(chat: chat.sessionID) else { throw .stillRunning(command: command) }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
-        let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
+        let directory = URL(filePath: ProjectFolder.repositoryPath(of: cwd))
         let start = ChatTerminalStart(tmux: tmux, panes: grid, sleep: sleep)
         switch await start.run(tmuxCommand, baseName: chat.sessionID, in: directory) {
         case let .started(session):

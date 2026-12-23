@@ -116,7 +116,7 @@ nonisolated enum ControlRoomHistory {
     /// agent's.
     static func project(cwd: String?, agent: AgentKind) -> String {
         guard let cwd, !cwd.isEmpty else { return agent.name }
-        return URL(filePath: GitCheckout.repositoryPath(of: cwd)).lastPathComponent
+        return ProjectFolder.name(of: cwd)
     }
 
     /// A chat as the feed knows it, from the session the store keeps.

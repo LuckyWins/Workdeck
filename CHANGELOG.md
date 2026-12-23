@@ -23,6 +23,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 
 ### Fixed
 - Workdeck's windows (Control Room, Chats, Instances, Statistics, Release Notes) open where and as large as you left them, also on another display and after an update, instead of at their first size.
+- A chat in a git worktree shows under its repository in the notch, alerts, Statistics and `workdeck`, not under the worktree's folder.
 - Limits that were last updated days ago show their age in days instead of hundreds of hours.
 - Quick notes: the panel grows and shrinks evenly from the middle when it switches tabs or comes back from a confirmation, instead of jumping from the left edge.
 - The Chats window and `workdeck resume` notice a chat that was resumed and has no new prompt yet: they ask or attach, instead of opening it a second time. The Chats window does not open a chat again either while it is still starting.

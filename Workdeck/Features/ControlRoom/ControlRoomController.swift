@@ -284,13 +284,13 @@ final class ControlRoomController {
 
     /// The project folder of a live chat, a worktree's repository.
     func projectFolder(ofChat sessionID: String) -> String? {
-        newestSessions.first { $0.id == sessionID }?.cwd.map(GitCheckout.repositoryPath(of:))
+        newestSessions.first { $0.id == sessionID }?.cwd.map(ProjectFolder.repositoryPath(of:))
     }
 
     /// The folder of a project of the list, whose header knows only its name: its newest live chat's.
     func projectFolder(named project: String) -> String? {
         newestSessions.first { $0.cwd != nil && ControlRoomHistory.chat($0).project == project }?
-            .cwd.map(GitCheckout.repositoryPath(of:))
+            .cwd.map(ProjectFolder.repositoryPath(of:))
     }
 
     private var newestSessions: [ClaudeSession] {

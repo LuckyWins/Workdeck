@@ -42,7 +42,7 @@ nonisolated struct NewChatProject: Equatable, Sendable, Identifiable {
 
     /// A row per project, newest first, for the folders that exist. Checks the disk: call it off the main actor.
     static func all(in folders: [FolderCandidate]) -> [NewChatProject] {
-        let projects = folders.map { FolderCandidate(path: GitCheckout.repositoryPath(of: $0.path), lastUsed: $0.lastUsed) }
+        let projects = folders.map { FolderCandidate(path: ProjectFolder.repositoryPath(of: $0.path), lastUsed: $0.lastUsed) }
         var seen: Set<String> = []
         return projects.sorted { $0.lastUsed != $1.lastUsed ? $0.lastUsed > $1.lastUsed : $0.path < $1.path }
             .filter { !$0.path.isEmpty && seen.insert($0.path).inserted && ChatStarter.isFolder(URL(filePath: $0.path)) }
@@ -441,7 +441,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         codex = sources.codex()
         isTmuxAvailable = sources.isTmuxAvailable()
         if let project {
-            let project = NewChatProject(path: GitCheckout.repositoryPath(of: project))
+            let project = NewChatProject(path: ProjectFolder.repositoryPath(of: project))
             addedProjects = [project]
             self.project = project
             readProject()

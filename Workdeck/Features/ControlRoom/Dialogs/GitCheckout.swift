@@ -85,9 +85,7 @@ nonisolated enum GitCheckout {
     static let maxSuggestion = 40
     /// Of git's standard error.
     static let maxReason = 300
-    /// Where the worktrees are, under the main checkout.
-    static let worktreesFolder = [".claude", "worktrees"]
-    /// The rule that keeps them out of `git status`.
+    /// The rule that keeps the worktrees (`ProjectFolder.worktrees`) out of `git status`.
     static let excludeRule = ".claude/worktrees/"
 
     /// A branch name from the message's first words: lowercase ASCII letters and digits with dashes between, whole words
@@ -118,17 +116,6 @@ nonisolated enum GitCheckout {
 
     /// Longer ones too: cut to a name's length, they look like one.
     private static func isCommitID(_ word: Substring) -> Bool { word.count >= 40 && word.allSatisfy(\.isHexDigit) }
-
-    /// The repository a path belongs to, which is `path` itself unless it is in one of the worktrees under a repository's
-    /// `.claude/worktrees`, Workdeck's or Claude Code's own: Control Room shows a chat there under its repository.
-    static func repositoryPath(of path: String) -> String {
-        let marker = "/" + worktreesFolder.joined(separator: "/") + "/"
-        // The first one: a worktree made from inside another is the same repository's.
-        guard let found = path.range(of: marker), found.lowerBound > path.startIndex, found.upperBound < path.endIndex else {
-            return path
-        }
-        return String(path[..<found.lowerBound])
-    }
 
     /// The worktree's folder: the branch with `/` as `-`.
     static func folderName(for branch: String) -> String { branch.replacing("/", with: "-") }
@@ -518,7 +505,7 @@ nonisolated struct SystemGitCheckouts: GitCheckouts {
     /// the folder is this call's own.
     private func claimFolder(for branch: String, under root: String, made: inout Made) throws(GitError) -> String {
         var parent = root
-        for name in GitCheckout.worktreesFolder {
+        for name in ProjectFolder.worktrees {
             parent += "/" + name
             if mkdir(parent, 0o777) == 0 {
                 made.parents.append(parent)

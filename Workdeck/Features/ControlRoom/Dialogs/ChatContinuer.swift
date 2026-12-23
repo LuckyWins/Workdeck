@@ -182,7 +182,7 @@ final class ChatContinuer: ChatContinuing {
         // `claude` yet.
         if waited { try await checkTmux(for: id) }
         // A worktree's folder has its branch's name, which tmux's arguments never hold: the command goes there itself.
-        let directory = URL(filePath: GitCheckout.repositoryPath(of: cwd))
+        let directory = URL(filePath: ProjectFolder.repositoryPath(of: cwd))
         switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: id, in: directory) {
         case let .started(session):
             isListed = { [tmux] in tmux.isListed(session) }

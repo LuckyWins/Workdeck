@@ -1013,7 +1013,7 @@ struct GitCheckoutTests {
         ("", ""),
     ])
     func aWorktreesRepository(path: String, repository: String) {
-        #expect(GitCheckout.repositoryPath(of: path) == repository)
+        #expect(ProjectFolder.repositoryPath(of: path) == repository)
     }
 
     @Test func suggestedNamesAvoidExistingBranches() async throws {

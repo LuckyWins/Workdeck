@@ -152,8 +152,9 @@ nonisolated struct ClaudeSession: Equatable, Sendable, Identifiable {
         return session
     }
 
+    /// The repository's, for a chat in one of its worktrees too.
     var projectName: String {
         guard let cwd, !cwd.isEmpty else { return "Claude Code" }
-        return URL(filePath: cwd).lastPathComponent
+        return ProjectFolder.name(of: cwd)
     }
 }

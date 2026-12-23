@@ -160,7 +160,7 @@ final class ChatStarter: ChatStarting {
             worktree = checkout
         }
         // A worktree's folder can have its branch's name, which tmux's arguments never hold: the command goes there itself.
-        let directory = URL(filePath: GitCheckout.repositoryPath(of: request.folder.path))
+        let directory = URL(filePath: ProjectFolder.repositoryPath(of: request.folder.path))
         guard let command = command(folder) else { throw .notStarted(worktree: worktree) }
         switch await ChatTerminalStart(tmux: tmux, panes: panes, sleep: sleep).run(command, baseName: name, in: directory) {
         case let .started(session): return session

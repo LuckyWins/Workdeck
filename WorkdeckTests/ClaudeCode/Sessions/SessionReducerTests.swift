@@ -159,6 +159,15 @@ struct SessionReducerTests {
         #expect(session.projectName == "pokemon")
     }
 
+    /// A worktree's folder has its branch's name: the notch, the alerts, the log and Statistics name the repository.
+    @Test func aChatInAWorktreeIsItsRepositorys() throws {
+        let start = hookEvent(.sessionStart, at: 0) { $0.cwd = "/p/website/.claude/worktrees/fix-login" }
+        let session = try #require(SessionReducer.reduce([start]))
+        #expect(session.projectName == "website")
+        #expect(session.cwd == "/p/website/.claude/worktrees/fix-login", "the chat works there")
+        #expect(SessionChangeLog.lines(previous: [], current: [session]).allSatisfy { !$0.contains("fix-login") })
+    }
+
     @Test func projectNameFallsBackWithoutAFolder() throws {
         let session = try #require(SessionReducer.reduce([hookEvent(.stop, at: 0)]))
         #expect(session.projectName == "Claude Code")

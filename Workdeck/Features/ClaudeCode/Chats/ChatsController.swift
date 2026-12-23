@@ -471,7 +471,7 @@ final class ChatsController {
     func setDefaultAccount(_ name: String, forProjectOfChat id: String, on account: String) async {
         let chats = await scan()
         guard let cwd = chats.first(where: { $0.id == id && $0.isOn(account) })?.cwd else { return }
-        let repository = URL(filePath: GitCheckout.repositoryPath(of: cwd))
+        let repository = URL(filePath: ProjectFolder.repositoryPath(of: cwd))
         setDefaultAccount(name, forProject: ChatDefaultAccounts.projectDirectoryName(of: repository, in: chats))
     }
 
