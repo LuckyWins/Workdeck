@@ -4,6 +4,25 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 
 ## Unreleased
 
+### New
+- Set up Control Room: a card that shows what is still missing on this Mac, each with a button that does it: session hooks for every account and Codex, tmux (installed through Homebrew in Terminal, where you see it run), Remote Login and Launch at login. The first time Control Room opens it comes with the introduction; later, a line under the list names what is missing and opens it, and so does Settings → General.
+- Other Macs have short names, such as "mini", in Control Room and the notch. Workdeck suggests one as you add a Mac; change it with Rename… in the Mac's menu in the list, or in Settings → Macs.
+
+### Improved
+- With another Mac added, Control Room's list has a part for each Mac, with the number of its chats, how many wait, or its state in the heading. The Macs section at the bottom is gone.
+- The list says why another Mac shows no chats or opens no terminals, with the steps to do on that Mac.
+- A chat without a message yet stands in the list as "new chat", and a line tells of chats on this Mac that started before the session hooks and cannot be shown until you continue them.
+- The notch lists each other Mac's chats under its name. Alerts, panes and the pane picker show the Mac's name first and never cut it.
+- `@` in Control Room's message field lists other Macs' chats too, in gray: you write to those in their terminal, and Open takes you there. `@all` says that it is this Mac's chats.
+- Add a Mac says what to do on the other Mac first, asks for the short user name there, says whom that Mac did not let in and the usual reasons, and ends with the Mac's short name and what is missing there.
+- `workdeck macs` shows the short names too, and `workdeck macs remove` takes either name.
+
+### Fixed
+- Adding a Mac no longer fills in this Mac's user name for the other one, which often got the sign-in refused.
+- Another Mac's menu in Control Room no longer offers Settings…, which opened this Mac's.
+- Return pressed just as Add a Mac opened from the New chat card could start the chat; it no longer does.
+- Remote Login no longer reads as off when Workdeck could not find out.
+
 ## 1.5.1 — 2026-12-24
 
 ### New
