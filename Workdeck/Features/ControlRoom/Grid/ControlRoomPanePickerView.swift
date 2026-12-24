@@ -478,7 +478,7 @@ private struct ControlRoomPickerLine: View {
         HStack(spacing: 8) {
             ControlRoomTile(kind: .repository(project), size: ControlRoomPickerMetrics.tileSize)
             if let mac {
-                ControlRoomMacBadge(name: mac.name, fullName: mac.fullName)
+                ControlRoomMacBadge(name: mac.name, fullName: mac.fullName, icon: mac.icon)
             }
             Text("\(Text(verbatim: project).fontWeight(.bold)) \(Text(verbatim: "› \(ControlRoomText.oneLine(title))").foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title)))")
                 .font(.system(size: 12.5))

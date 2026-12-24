@@ -496,7 +496,7 @@ struct ControlRoomComposerPicker: View {
     private func heading(_ mac: ComposerOtherMac) -> some View {
         let metrics = ControlRoomComposerMetrics.self
         return HStack(spacing: 7) {
-            ControlRoomMacBadge(name: mac.name, fullName: mac.fullName)
+            ControlRoomMacBadge(name: mac.name, fullName: mac.fullName, icon: mac.icon)
             Text(verbatim: ControlRoomText.composerOthers)
                 .font(.system(size: 11))
                 .foregroundStyle(Color(nsColor: metrics.otherText))

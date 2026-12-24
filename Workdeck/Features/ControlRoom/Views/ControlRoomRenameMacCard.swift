@@ -1,27 +1,29 @@
 import Observation
 import SwiftUI
 
-/// The short name of a Mac, being changed.
+/// The short name and the icon of a Mac, being changed.
 @MainActor @Observable
 final class RenameMacModel {
     /// The computer's own.
     let fullName: String
     var text: String
-    @ObservationIgnored private let shown: String
+    var icon: MacIcon
+    @ObservationIgnored private let shown: (name: String, icon: MacIcon)
     @ObservationIgnored private let id: MacID
     @ObservationIgnored private let macs: MacsController
 
     /// `nil` for a Mac that is not in the list.
     init?(_ id: MacID, macs: MacsController) {
         guard let mac = macs.macs.first(where: { $0.id == id }) else { return nil }
-        (self.id, self.macs, fullName, text, shown) = (id, macs, mac.fullName, mac.name, mac.name)
+        (self.id, self.macs, fullName, text, icon, shown) = (id, macs, mac.fullName, mac.name, mac.icon, (mac.name, mac.icon))
     }
 
-    var isChanged: Bool { text != shown }
+    var isChanged: Bool { text != shown.name || icon != shown.icon }
 
     /// Left as it was, it may have the number that tells it from another of its name.
     func rename() {
-        if isChanged { macs.rename(id, to: text) }
+        if text != shown.name { macs.rename(id, to: text) }
+        if icon != shown.icon { macs.setIcon(id, to: icon) }
     }
 }
 
@@ -29,7 +31,7 @@ nonisolated extension RenameMacModel: DescribedByType {
     var type: String { "RenameMacModel" }
 }
 
-/// The card a Mac's Rename opens: its short name, which stands everywhere but where there is room for its own.
+/// The card a Mac's Rename opens: its icon and its short name, which stand everywhere but where there is room for its own.
 struct ControlRoomRenameMacCard: View {
     let model: RenameMacModel
     let dialogs: ControlRoomDialogs
@@ -63,6 +65,13 @@ struct ControlRoomRenameMacCard: View {
                     .foregroundStyle(Color(nsColor: Metrics.note))
                     .fixedSize(horizontal: false, vertical: true)
             }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(verbatim: Words.macIcon)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title))
+                    .accessibilityHidden(true)
+                ControlRoomMacIconPicker(picked: model.icon) { model.icon = $0 }
+            }
         } buttons: {
             ControlRoomCardButton(title: Words.paneCloseCancel, action: dialogs.close)
             ControlRoomCardButton(title: Words.renameMac, kind: .main, action: rename)
@@ -72,5 +81,57 @@ struct ControlRoomRenameMacCard: View {
     private func rename() {
         model.rename()
         dialogs.close()
+    }
+}
+
+/// The icons a Mac can have, side by side (artboard 0X⁗). A click leaves the keyboard where it is, Tab stops at each and Space picks.
+struct ControlRoomMacIconPicker: View {
+    let picked: MacIcon
+    let onPick: (MacIcon) -> Void
+
+    @State private var focused: MacIcon?
+
+    private typealias Metrics = ControlRoomChoiceMetrics
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(MacIcon.allCases, id: \.self) { icon in
+                Button { onPick(icon) } label: { tile(icon) }
+                    .buttonStyle(ControlRoomCardPressStyle())
+                    .focusable(false)
+                    .accessibilityHidden(true)
+                    .overlay {
+                        ControlRoomCardStop(label: Self.spoken(icon), isPicked: icon == picked, onFocusChange: { hasKeyboard in
+                            // The next one may take it before this one says that it is gone.
+                            if hasKeyboard { focused = icon } else if focused == icon { focused = nil }
+                        }, action: { onPick(icon) })
+                    }
+            }
+        }
+    }
+
+    static func spoken(_ icon: MacIcon) -> String { "\(ControlRoomText.macIcon), \(icon.title)" }
+
+    private func tile(_ icon: MacIcon) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Metrics.radius, style: .continuous)
+        let isPicked = icon == picked
+        return VStack(spacing: 6) {
+            // The symbols differ in height, the names under them stand in one line.
+            Image(systemName: icon.symbol)
+                .font(.system(size: 17, weight: .semibold))
+                .frame(height: 22)
+            Text(verbatim: icon.title)
+                .font(.system(size: 11.5))
+                .lineLimit(1)
+        }
+        .foregroundStyle(Color(nsColor: isPicked ? ControlRoomDialogCardMetrics.text : ControlRoomPickerMetrics.title))
+        .frame(maxWidth: .infinity)
+        .frame(height: 62)
+        .background(shape.fill(Color(nsColor: isPicked ? ControlRoomPickerMetrics.selection : ControlRoomDialogCardMetrics.box)))
+        .overlay {
+            shape.strokeBorder(Color(nsColor: isPicked ? ControlRoomAddMacCardMetrics.pickedBorder : Metrics.border), lineWidth: isPicked ? 2 : 1)
+        }
+        .modifier(ControlRoomChoiceFocus(isOn: focused == icon, radius: Metrics.radius))
+        .contentShape(shape)
     }
 }

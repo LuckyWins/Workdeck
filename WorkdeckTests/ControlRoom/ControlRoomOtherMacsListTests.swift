@@ -336,7 +336,7 @@ struct ControlRoomOtherMacsListTests {
     /// Whatever room it is given, the badge has its whole name.
     @Test func theBadgeIsNeverCut() throws {
         for size in [ControlRoomMacBadge.Size.text, .header] {
-            let badge = ControlRoomMacBadge(name: "sam-macbookp", fullName: Self.longName, size: size)
+            let badge = ControlRoomMacBadge(name: "sam-macbookp", fullName: Self.longName, icon: .macBook, size: size)
             let renderer = ImageRenderer(content: badge)
             let whole = try #require(renderer.cgImage).width
             renderer.proposedSize = ProposedViewSize(width: 30, height: 16)
@@ -712,7 +712,7 @@ struct ControlRoomOtherMacsListTests {
     /// The title and the project are cut, and the account goes, in the smallest pane too.
     @Test func thePanesBadgeIsWhole() throws {
         let name = "sam-macbookp"
-        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: name, fullName: name, size: .header)).cgImage).width
+        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: name, fullName: name, icon: .display, size: .header)).cgImage).width
         func pixels(_ look: ControlRoomPaneLook, _ width: CGFloat) throws -> ControlRoomPixels {
             let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
             return try #require(ControlRoomPixels(header, width: width, dark: true))

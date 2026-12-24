@@ -381,6 +381,32 @@ struct ControlRoomMacRowsTests {
         macs.controller.stop()
     }
 
+    /// The name is left as it is, and the other way round.
+    @Test func aMacsIconIsPickedOnItsCard() async throws {
+        let macs = try ControlRoomMacsFixture(added: [.made("Mac mini — sam.rivers")])
+        macs.controller.start()
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            #expect(grid.openRenameMac(.mini))
+            guard case let .renameMac(model) = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
+            await Views.expectSoon("the field did not take the keyboard") { Cards.field(ControlRoomText.renameMacField, in: window)?.currentEditor() != nil }
+            #expect(model.icon == .mini && !model.isChanged)
+            @MainActor func stop(_ icon: MacIcon) throws -> ControlRoomCardStop.Stop {
+                try #require(Views.views(ControlRoomCardStop.Stop.self, in: window.contentView!).first { $0.accessibilityLabel() == ControlRoomMacIconPicker.spoken(icon) })
+            }
+            let all = try MacIcon.allCases.map(stop)
+            #expect(Set(all.map(\.frame.width)).count == 1 && Set(all.map { $0.convert($0.bounds, to: nil).minY }).count == 1, "one row")
+            #expect(window.makeFirstResponder(try stop(.studio)))
+            Cards.type(" ", in: window)
+            await Views.expectSoon("not picked") { model.icon == .studio }
+            #expect(model.isChanged && macs.controller.macs.first?.icon == .mini, "nothing before Rename")
+            Cards.return(in: window)
+            await Views.expectSoon("not kept") { grid.dialogs.open == nil && macs.controller.macs.first?.icon == .studio }
+            #expect(macs.controller.macs.first?.name == "mini")
+        }
+        macs.controller.stop()
+    }
+
     /// The number that tells it from another is not its name: a name left as it is stays the suggestion.
     @Test func anUnchangedNameIsNotKept() throws {
         let macs = try ControlRoomMacsFixture(added: [.made(), .made(id: .studio)])

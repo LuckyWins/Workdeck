@@ -9,6 +9,8 @@ nonisolated struct AddedMac: Codable, Equatable, Sendable {
     var name: String
     /// The name the user gave it here.
     var givenName: String?
+    /// The `MacIcon` picked here, by its raw value, as a newer version may have more of them.
+    var givenIcon: String?
     var chip: String
     var user: String
     /// Workdeck's there.

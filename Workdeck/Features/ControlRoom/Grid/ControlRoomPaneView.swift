@@ -31,6 +31,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     var mac: String?
     /// The computer's own name.
     var macFullName: String?
+    var macIcon = MacIcon.display
     var isOffline = false
 
     var number: Int {
@@ -43,7 +44,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     /// and a needs-you border; the keyboard's blue wins over needs you's orange.
     static func make(
         slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true,
-        isOffline: Bool = false, mac: String? = nil, macFullName: String? = nil
+        isOffline: Bool = false, mac: String? = nil, macFullName: String? = nil, macIcon: MacIcon = .display
     ) -> ControlRoomPaneLook {
         let reads = isCurrent ? chat?.state : nil
         let state: (text: String, tint: ControlRoomTint)
@@ -84,6 +85,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
             isAtLimit: isRunning && reads == .stopped(.atLimit),
             mac: mac,
             macFullName: macFullName,
+            macIcon: macIcon,
             isOffline: isOffline
         )
     }
@@ -333,9 +335,10 @@ struct ControlRoomSessionPane: View {
 
     /// The chat the session runs now, else the last one it ran, which has no state (spec §5, R17).
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
-        ControlRoomPaneLook.make(
+        let mac = grid.macNames(of: session)
+        return ControlRoomPaneLook.make(
             slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
-            isCurrent: current != nil, isOffline: isOffline, mac: grid.macName(of: session), macFullName: grid.macFullName(of: session)
+            isCurrent: current != nil, isOffline: isOffline, mac: mac?.name, macFullName: mac?.fullName, macIcon: mac?.icon ?? .display
         )
     }
 
@@ -581,7 +584,7 @@ struct ControlRoomPaneHeader: View {
             ControlRoomSlotSquare(number: look.number, color: look.project.isEmpty ? .gray : RepositoryColor.color(for: look.project))
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
             if let mac = look.mac {
-                ControlRoomMacBadge(name: mac, fullName: look.macFullName ?? mac, size: .header, isOffline: look.isOffline)
+                ControlRoomMacBadge(name: mac, fullName: look.macFullName ?? mac, icon: look.macIcon, size: .header, isOffline: look.isOffline)
                     .layoutValue(key: ControlRoomHeaderPartKey.self, value: .mac)
             }
             Text(verbatim: look.project)

@@ -12,6 +12,7 @@ nonisolated struct SeenMac: Identifiable, Equatable, Sendable, DescribedByType {
     /// Workdeck's there.
     var version: String
     var status: MacStatus
+    var icon = MacIcon.display
 
     var type: String { "SeenMac" }
 }
@@ -126,6 +127,14 @@ final class MacsController {
         show()
     }
 
+    /// The suggested one is not kept, so that it follows the computer's name.
+    func setIcon(_ id: MacID, to icon: MacIcon) {
+        guard let connection = connection(id) else { return }
+        connection.mac.givenIcon = icon == .suggested(connection.mac.name) ? nil : icon.rawValue
+        save(connection.mac)
+        show()
+    }
+
     // MARK: Adding and removing
 
     /// Adds a Mac that has let this one's key in, once a link with that key worked; `false` when none did. From the hello on the
@@ -208,6 +217,7 @@ final class MacsController {
         var mac = mac
         let old = connection(mac.id)
         mac.givenName = mac.givenName ?? old?.mac.givenName
+        mac.givenIcon = mac.givenIcon ?? old?.mac.givenIcon
         mac.configHost = mac.configHost ?? old?.mac.configHost
         if let added = old?.mac.addedAddress {
             if mac.addedAddress.map(named.contains) ?? true { mac.addedAddress = added }
@@ -282,7 +292,7 @@ final class MacsController {
             let mac = connection.mac
             let isShared = own.count { $0 == name } > 1 && !mac.chip.isEmpty
             return SeenMac(id: mac.id, name: short[index], fullName: isShared ? "\(name) (\(mac.chip))" : name, version: mac.version,
-                           status: connection.status)
+                           status: connection.status, icon: mac.givenIcon.flatMap(MacIcon.init) ?? .suggested(mac.name))
         }
         if shown != macs { macs = shown }
         others.update(shown)

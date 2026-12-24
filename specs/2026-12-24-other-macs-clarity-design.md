@@ -17,7 +17,10 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
   "Mac Studio" and "Mac Pro" lose "Mac"; the rest is cut to 12. One that is taken gets a number ("mini 2"). A Mac added before 1.5.2 has
   its suggestion at once.
 - Changed on the last step of Add a Mac, by **Rename…** in the Mac's menu in the list, and in Settings → Macs. Empty: the suggestion again.
-- The badge: a small Mac and the short name, blue on a blue tint. It is never cut; the project and the title are.
+- Each added Mac has an icon too (0X⁗; the user, 2026-12-25): a display, a MacBook, a Mac mini or a Mac Studio, kept as `AddedMac.givenIcon`. At
+  first by the computer's own name, else the display *(my call)*. Picked under the name on the Rename card and on the last step of Add a
+  Mac. It stands on the heading, the avatars' corners, the badge and in the notch; This Mac keeps the display.
+- The badge: that icon and the short name, blue on a blue tint. It is never cut; the project and the title are.
 
 ## 2. The list, a part for each Mac (0X, B)
 

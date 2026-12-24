@@ -242,7 +242,7 @@ struct OtherMacsAlertsTests {
     /// The project is cut, not the badge, whatever this Mac's appearance: the notch is black.
     @Test func theBadgeIsWholeInAnAlert() throws {
         let long = MacNames(name: "sam-macbookp", fullName: "Sam's MacBook Pro")
-        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: long.name, fullName: long.fullName, size: .notch)).cgImage).width
+        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: long.name, fullName: long.fullName, icon: .display, size: .notch)).cgImage).width
         func blue(_ alerts: [LimitsAlert], y: CGFloat, dark: Bool) throws -> [CGFloat] {
             let model = LimitsNotchModel()
             model.alerts = alerts

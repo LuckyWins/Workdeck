@@ -99,12 +99,13 @@ struct TerminalMacHeader: View {
     let name: String
     /// The computer's own, for the tooltip and VoiceOver.
     let fullName: String
+    let icon: MacIcon
     let chats: Int
 
     var body: some View {
         HStack(spacing: 4) {
             Text("─")
-            Image(systemName: "display")
+            Image(systemName: icon.symbol)
                 .font(.system(size: 9, weight: .semibold))
             Text(verbatim: name)
             Rectangle()

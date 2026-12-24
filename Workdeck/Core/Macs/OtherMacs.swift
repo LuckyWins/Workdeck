@@ -15,9 +15,10 @@ final class OtherMacs: DescribedByType {
         var status: MacStatus
         /// `nil` without a link, and until its first one has come.
         var state: MacState?
+        var icon = MacIcon.display
 
         var type: String { "mac" }
-        var names: MacNames { MacNames(name: name, fullName: fullName) }
+        var names: MacNames { MacNames(name: name, fullName: fullName, icon: icon) }
     }
 
     /// Of each Mac one state in this time at most is taken: how many it sends is that Mac's to say, and each has the lists drawn anew.
@@ -56,10 +57,11 @@ final class OtherMacs: DescribedByType {
         passed = LinkSession.stopwatch(clock)
     }
 
-    func name(of mac: MacID) -> String? { macs.first { $0.id == mac }?.name }
+    func names(of mac: MacID) -> MacNames? { macs.first { $0.id == mac }?.names }
+    func name(of mac: MacID) -> String? { names(of: mac)?.name }
 
     /// The computer's own, for tooltips and VoiceOver.
-    func fullName(of mac: MacID) -> String? { macs.first { $0.id == mac }?.fullName }
+    func fullName(of mac: MacID) -> String? { names(of: mac)?.fullName }
 
     /// The Macs as they are now, in their order.
     func update(_ seen: [SeenMac]) {
@@ -69,7 +71,7 @@ final class OtherMacs: DescribedByType {
             var state: MacState?
             // The same link still, by when it began.
             if case .connected = mac.status, before?.status == mac.status { state = before?.state }
-            return Seen(id: mac.id, name: mac.name, fullName: mac.fullName, status: mac.status, state: state)
+            return Seen(id: mac.id, name: mac.name, fullName: mac.fullName, status: mac.status, state: state, icon: mac.icon)
         }
         guard new != macs else { return }
         // What waits goes with its link, and the next one's first is taken at once.
@@ -119,6 +121,7 @@ final class OtherMacs: DescribedByType {
 nonisolated struct MacNames: Equatable, Sendable, DescribedByType {
     let name: String
     let fullName: String
+    var icon = MacIcon.display
 
     var type: String { "MacNames" }
 }

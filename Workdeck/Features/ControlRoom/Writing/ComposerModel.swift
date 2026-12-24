@@ -71,6 +71,7 @@ nonisolated struct ComposerOtherMac: Identifiable, Equatable, Sendable, CustomSt
     /// The short one, and the computer's own.
     let name: String
     let fullName: String
+    var icon = MacIcon.display
     /// None while it is not connected.
     var chats: [ComposerOtherChat]
 

@@ -132,7 +132,7 @@ struct ControlRoomMacHeading: View {
         } else {
             note = waiting > 0 ? Words.waitCount(waiting) : Words.chatCount(part.chats.count)
         }
-        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, note: note, look: look, isWaiting: waiting > 0, isState: isState,
+        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, icon: mac?.icon ?? .display, note: note, look: look, isWaiting: waiting > 0, isState: isState,
                                           isFolded: isFolded, hasDots: macs != nil, showsDots: macs != nil && isHovering)
     }
 
@@ -333,6 +333,8 @@ struct ControlRoomMacHeadingLabel: View {
     let name: String
     /// The computer's own, for VoiceOver; `nil` for this Mac.
     var fullName: String?
+    /// This Mac keeps the display.
+    var icon = MacIcon.display
     let note: String
     let look: ControlRoomMacHeadingLook
     /// A chat there waits for you: the note is orange.
@@ -388,7 +390,7 @@ struct ControlRoomMacHeadingLabel: View {
     }
 
     private var glyph: some View {
-        Image(systemName: "display").font(.system(size: 10.5, weight: .semibold))
+        Image(systemName: icon.symbol).font(.system(size: 10.5, weight: .semibold))
     }
 
     private var title: some View {

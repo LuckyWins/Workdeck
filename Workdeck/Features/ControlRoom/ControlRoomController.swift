@@ -391,7 +391,7 @@ final class ControlRoomController {
         let rows = Dictionary(grouping: otherLive.filter { !$0.isBlank }) { MacChatID.split($0.id)?.mac }
         return macs.map { mac in
             let newestFirst = (rows[mac.id] ?? []).sorted { ($0.lastActivity, $1.id) > ($1.lastActivity, $0.id) }
-            return ComposerOtherMac(id: mac.id, name: mac.name, fullName: mac.fullName, chats: newestFirst.map {
+            return ComposerOtherMac(id: mac.id, name: mac.name, fullName: mac.fullName, icon: mac.icon, chats: newestFirst.map {
                 ComposerOtherChat(id: $0.id, project: $0.chat.project, name: ControlRoomText.chatName($0.title), canOpen: canOpenThere($0))
             })
         }
@@ -953,9 +953,8 @@ final class ControlRoomController {
             return ControlRoomChat.live(others.sessions, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
                 .map { row in
                     var row = row
-                    let mac = MacChatID.split(row.id)?.mac
-                    row.macName = mac.flatMap(others.name(of:))
-                    row.macFullName = mac.flatMap(others.fullName(of:))
+                    let mac = MacChatID.split(row.id).flatMap { others.names(of: $0.mac) }
+                    (row.macName, row.macFullName, row.macIcon) = (mac?.name, mac?.fullName, mac?.icon ?? .display)
                     row.step = steps[row.id] ?? nil
                     return row
                 }

@@ -113,7 +113,7 @@ final class MacsControllerTests {
         mac.givenName = "Office"
         let macs = try controller(mac)
         macs.start()
-        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", fullName: "Mac mini", version: "1.5.0", status: .connecting)])
+        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", fullName: "Mac mini", version: "1.5.0", status: .connecting, icon: .mini)])
         #expect(await waitFor { isConnected(macs) })
         #expect(macs.macs == [SeenMac(id: .mini, name: "Office", fullName: "Büro", version: "1.6.0", status: .connected(since: dates.now))])
         let kept = try #require(store().macs.first)
@@ -282,6 +282,30 @@ final class MacsControllerTests {
     // MARK: Names
 
     /// The short ones by a number, their own by the chip.
+    @Test func theIconFollowsTheNameUntilOneIsPicked() throws {
+        let macs = try controller(.made(), .made("Attic", id: .studio))
+        macs.start()
+        #expect(macs.macs.map(\.icon) == [.mini, .display] && macs.others.macs.map(\.names.icon) == [.mini, .display])
+        macs.setIcon(.studio, to: .macBook)
+        #expect(macs.macs.map(\.icon) == [.mini, .macBook] && macs.others.macs.map(\.names.icon) == [.mini, .macBook])
+        #expect(store().macs.map(\.givenIcon) == [nil, "macBook"])
+        macs.setIcon(.studio, to: .display)
+        #expect(store().macs.map(\.givenIcon) == [nil, nil], "the suggested one is not kept")
+        macs.stop()
+        // One of a newer version costs only itself.
+        var newer = AddedMac.made()
+        newer.givenIcon = "cube"
+        let later = try controller(newer)
+        later.start()
+        #expect(later.macs.first { $0.id == .mini }?.icon == .mini)
+        later.stop()
+    }
+
+    @Test(arguments: [
+        ("Mac mini — sam.rivers", MacIcon.mini), ("Sam’s\u{00A0}Mac\u{00A0}Studio", .studio), ("sam-macbookpro", .macBook), ("MacBook Air", .macBook),
+        ("Attic", .display), ("Minion", .display), ("", .display),
+    ]) func anIconIsSuggested(name: String, icon: MacIcon) { #expect(MacIcon.suggested(name) == icon) }
+
     @Test func twoOfOneNameAreToldApart() throws {
         var other = AddedMac.made(id: .studio)
         other.chip = "M4"
@@ -417,7 +441,7 @@ final class MacsControllerTests {
         let macs = try controller()
         macs.start()
         try macs.add(.made())
-        #expect(macs.macs == [SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.5.0", status: .connecting)])
+        #expect(macs.macs == [SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.5.0", status: .connecting, icon: .mini)])
         #expect(await waitFor { isConnected(macs) })
         #expect(store().macs.count == 1)
         macs.stop()

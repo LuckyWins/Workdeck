@@ -18,6 +18,7 @@ struct ControlRoomMacBadge: View {
     let name: String
     /// The computer's own, for the tooltip and VoiceOver.
     let fullName: String
+    let icon: MacIcon
     var size: Size = .text
     /// It cannot be reached: gray.
     var isOffline = false
@@ -92,7 +93,7 @@ struct ControlRoomMacBadge: View {
     }
 
     private func glyph(_ size: CGFloat) -> some View {
-        Image(systemName: "display").font(.system(size: size, weight: .semibold))
+        Image(systemName: icon.symbol).font(.system(size: size, weight: .semibold))
     }
 }
 
@@ -101,6 +102,7 @@ struct ControlRoomMacBadge: View {
 struct ControlRoomMacMark: ViewModifier {
     let name: String
     let fullName: String
+    let icon: MacIcon
 
     /// How far the mark reaches past the avatar's corner.
     private nonisolated static let reach = CGSize(width: 1, height: 3)
@@ -109,7 +111,7 @@ struct ControlRoomMacMark: ViewModifier {
         content
             .clipShape(Cut(), style: FillStyle(eoFill: true))
             .overlay(alignment: .bottomTrailing) {
-                ControlRoomMacBadge(name: name, fullName: fullName, size: .corner)
+                ControlRoomMacBadge(name: name, fullName: fullName, icon: icon, size: .corner)
                     .offset(Self.reach)
             }
     }

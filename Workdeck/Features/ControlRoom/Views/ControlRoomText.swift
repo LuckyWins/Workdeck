@@ -1314,6 +1314,7 @@ nonisolated extension ControlRoomText {
     static let renameMacField = "Short name"
     static let renameMacNote = "Up to 12 characters. Empty gives the suggested name back."
     static let renameMac = "Rename"
+    static let macIcon = "Icon"
 
     static func removeMacTitle(_ mac: String) -> String { "Remove \(mac)?" }
     static let removeMac = "Remove"

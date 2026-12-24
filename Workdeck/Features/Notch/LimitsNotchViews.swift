@@ -294,7 +294,7 @@ struct LimitsExpandedView: View {
     @ViewBuilder
     private func badge(_ alert: LimitsAlert) -> some View {
         if let mac = alert.mac {
-            ControlRoomMacBadge(name: mac.name, fullName: mac.fullName, size: .notch)
+            ControlRoomMacBadge(name: mac.name, fullName: mac.fullName, icon: mac.icon, size: .notch)
         }
     }
 

@@ -18,6 +18,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     var macName: String?
     /// The computer's own.
     var macFullName: String?
+    var macIcon = MacIcon.display
     var step: String?
     /// Without a message since its start, a `/clear` or a resume: in the list only (`ControlRoomController.blank`).
     var isBlank = false

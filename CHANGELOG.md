@@ -6,7 +6,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 
 ### New
 - Set up Control Room: a card that shows what is still missing on this Mac, each with a button that does it: session hooks for every account and Codex, tmux (installed through Homebrew in Terminal, where you see it run), Remote Login and Launch at login. The first time Control Room opens it comes with the introduction; later, a line under the list names what is missing and opens it, and so does Settings → General.
-- Other Macs have short names, such as "mini", in Control Room and the notch. Workdeck suggests one as you add a Mac; change it with Rename in the Mac's menu in the list, or in Settings → Macs.
+- Other Macs have short names, such as "mini", and icons in Control Room and the notch. Workdeck suggests both as you add a Mac; change them with Rename in the Mac's menu in the list (the name in Settings → Macs too).
 
 ### Improved
 - With another Mac added, Control Room's list has a part for each Mac, with the number of its chats, how many wait, or its state in the heading. The Macs section at the bottom is gone.

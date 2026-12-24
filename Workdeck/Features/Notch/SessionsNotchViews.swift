@@ -92,7 +92,7 @@ struct SessionsList: View {
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(parts) { part in
                     if let mac = part.mac {
-                        TerminalMacHeader(name: mac, fullName: part.macFullName ?? mac, chats: part.count)
+                        TerminalMacHeader(name: mac, fullName: part.macFullName ?? mac, icon: part.macIcon, chats: part.count)
                             .padding(.top, part.id == parts.first?.id ? 0 : 4)
                             .transition(.opacity.combined(with: .move(edge: .top)))
                     }

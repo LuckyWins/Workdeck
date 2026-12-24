@@ -173,6 +173,8 @@ struct ControlRoomAddMacCard: View {
                 labeled(Words.renameMacField) {
                     field(.shortName, label: Words.renameMacField, placeholder: MacShortName.suggested(naming.fullName), text: naming.text) { naming.text = $0 }
                 }
+                labeled(Words.macIcon) { ControlRoomMacIconPicker(picked: naming.icon) { naming.icon = $0 } }
+                    .padding(.vertical, 4)
                 HStack(spacing: 6) {
                     Text(verbatim: Words.addMacBeside)
                         .font(.system(size: 11.5))
@@ -199,7 +201,7 @@ struct ControlRoomAddMacCard: View {
     /// As it will stand there.
     private func badge(_ naming: RenameMacModel) -> some View {
         let name = MacShortName.clean(naming.text)
-        return ControlRoomMacBadge(name: name.isEmpty ? MacShortName.suggested(naming.fullName) : name, fullName: naming.fullName)
+        return ControlRoomMacBadge(name: name.isEmpty ? MacShortName.suggested(naming.fullName) : name, fullName: naming.fullName, icon: naming.icon)
     }
 
     // MARK: What its buttons do

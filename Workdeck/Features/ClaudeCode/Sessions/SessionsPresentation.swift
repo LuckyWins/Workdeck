@@ -133,6 +133,7 @@ nonisolated struct SessionMacPart: Equatable, Sendable, Identifiable, CustomStri
     var mac: String?
     /// The computer's own name.
     var macFullName: String?
+    var macIcon = MacIcon.display
     /// All of that Mac's chats, also those not shown.
     var count: Int
     var groups: [SessionGroup]
@@ -180,7 +181,7 @@ nonisolated struct SessionsViewState: Equatable, Sendable {
             let mac = MacChatID.split(row.id)?.mac
             let index = result.firstIndex { $0.id == mac } ?? {
                 let part = SessionMacPart(
-                    id: mac, mac: row.mac?.name, macFullName: row.mac?.fullName,
+                    id: mac, mac: row.mac?.name, macFullName: row.mac?.fullName, macIcon: row.mac?.icon ?? .display,
                     count: mac.map { macCounts[$0, default: 0] } ?? totalCount - macCounts.values.reduce(0, +), groups: [])
                 let place = mac == nil ? 0 : result.count
                 result.insert(part, at: place)

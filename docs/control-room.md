@@ -181,7 +181,7 @@ Once the Mac is added the card stays for its short name, and says what is missin
 
 ### Short names
 
-Control Room and the notch call another Mac by a short name of up to 12 characters. Workdeck suggests one from the computer's name: "Mac mini — sam.rivers" and "Sam's Mac mini" become "mini", and a second one "mini 2"; a second "MacBook Pro" is "MacBook 2". Change it on the last step of Add a Mac, with **Rename** in the Mac's menu in the list, or in Settings → Macs; an empty name gives the suggestion back. It is for this Mac only and changes nothing on the other.
+Control Room and the notch call another Mac by a short name of up to 12 characters. Workdeck suggests one from the computer's name: "Mac mini — sam.rivers" and "Sam's Mac mini" become "mini", and a second one "mini 2"; a second "MacBook Pro" is "MacBook 2". Change it on the last step of Add a Mac, with **Rename** in the Mac's menu in the list, or in Settings → Macs; an empty name gives the suggestion back. It is for this Mac only and changes nothing on the other. Rename, and the last step of Add a Mac, also have four icons to pick from: a display, a MacBook, a Mac mini and a Mac Studio. The first one comes from the computer's name too.
 
 The computer's own name is in tooltips, on the cards that rename or remove the Mac, in Settings → Macs, and VoiceOver reads it. Two Macs of one name have their chip there: "Mac mini (M5 Pro)".
 

@@ -764,7 +764,7 @@ struct ControlRoomChatRow: View {
     private var avatar: some View {
         let avatar = ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
         if let mac = chat.macName {
-            avatar.modifier(ControlRoomMacMark(name: mac, fullName: chat.macFullName ?? mac))
+            avatar.modifier(ControlRoomMacMark(name: mac, fullName: chat.macFullName ?? mac, icon: chat.macIcon))
         } else {
             avatar
         }
