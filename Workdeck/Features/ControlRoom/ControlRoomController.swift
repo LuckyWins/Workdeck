@@ -101,6 +101,8 @@ final class ControlRoomController {
     @ObservationIgnored private let limitPause: @Sendable () async -> Void
     /// The added Macs' chats; `nil` in tests that need none.
     @ObservationIgnored let otherMacs: OtherMacs?
+    /// The chats here that started before the session hooks, for the list's line; `nil` in tests that need none.
+    @ObservationIgnored var unseenChats: UnseenChats?
 
     // Kept while closed, as they are in no file: limit alerts, the interrupts the store adds, and each account's full
     // windows by its instance's name, since working on past one counts until its reset.
@@ -1405,6 +1407,13 @@ final class ControlRoomController {
 
     /// The processes of those chats; one that took such a PID since is none.
     var claudeProcesses: Set<Int32> { Set(claudeSessions().compactMap { ownProcess(of: $0)?.pid }) }
+
+    /// Those, and the panes of chats Workdeck started that have not told of themselves yet: a `claude` under none of them is a
+    /// chat nobody knows. `nil` while a chat's process is not known: it may be any.
+    var knownClaudeProcesses: Set<Int32>? {
+        guard !claudeSessions().contains(where: { $0.pid == nil }) else { return nil }
+        return claudeProcesses.union(tmux.unreportedPanes.compactMap(\.panePID))
+    }
 
     /// The live chats of both agents by their process, one without a prompt yet too: whose the load is (load bar spec §3).
     var loadChats: [Int32: [String]] {

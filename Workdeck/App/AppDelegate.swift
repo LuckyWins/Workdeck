@@ -574,6 +574,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return WelcomeSources(controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, tmux: workdeckTmux)
         }
         controlRoomGrid.macs = controlRoomMacs
+        // Reads the user's processes, so not in a hosted test either.
+        controlRoom.unseenChats = UnseenChats(
+            processes: SystemClaudeProcesses(), hasHooks: { [claudeCode] in claudeCode.sessions.isHooksConnected },
+            known: { [unowned controlRoom] in controlRoom.knownClaudeProcesses })
         claudeCode.sessions.store.onEvents = { [chats] in
             controlRoom.receive($0, from: .claudeCode)
             chats.noteReports($0)

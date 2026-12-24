@@ -75,11 +75,13 @@ struct ControlRoomSidebar: View {
         let picked = controller.picked
         let parts = controller.listParts
         let live = parts.flatMap(\.chats)
+        // The rail has no room for it.
+        let unseen = state.isRail ? nil : controller.unseenChats.flatMap { ControlRoomText.unseenChats($0.count) }
         ScrollViewReader { proxy in
             List {
                 everyone(picked: picked)
-                // With other Macs the headings say it.
-                if parts.count == 1, let line = Self.emptyLine(live: live, isRail: state.isRail) {
+                // With other Macs the headings say it, and a chat nobody knows runs all the same.
+                if parts.count == 1, unseen == nil, let line = Self.emptyLine(live: live, isRail: state.isRail) {
                     Text(line)
                         .foregroundStyle(.secondary)
                 }
@@ -87,6 +89,10 @@ struct ControlRoomSidebar: View {
                     if parts.count > 1 {
                         heading(part)
                         note(part)
+                    }
+                    if part.mac == nil, let unseen {
+                        ControlRoomNoteRow(text: unseen)
+                            .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                     }
                     ForEach(part.groups) { group in
                         Section {

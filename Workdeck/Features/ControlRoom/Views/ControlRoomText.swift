@@ -45,6 +45,14 @@ nonisolated enum ControlRoomText {
     static let needsYou = "Needs you"
     static let needsYouHelp = "Only the chats waiting for you"
     static let noAgents = "No agents are running."
+    /// The chats that started before the session hooks (other Macs clarity spec §3); `nil` without any.
+    static func unseenChats(_ count: Int) -> String? {
+        switch count {
+        case ...0: nil
+        case 1: "1 chat started before the session hooks. Quit it and continue it to see it here."
+        default: "\(count) chats started before the session hooks. Quit them and continue them to see them here."
+        }
+    }
     static let emptyFeed = "Nothing in the last 7 days."
     /// The feed with "Needs you" on when nothing waits.
     static let nothingWaiting = "No agent is waiting for you."

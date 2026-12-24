@@ -123,7 +123,10 @@ struct ControlRoomWindow: View {
                 onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 },
                 onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }, onPress: { [grid] in grid.keyWasPressed() }
             )
-            ControlRoomSeen { [load] in load.isShown = $0 }
+            ControlRoomSeen { [load, controller] in
+                load.isShown = $0
+                controller.unseenChats?.isShown = $0
+            }
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
             ControlRoomNewChatKey { grid.newChatByKey() }
@@ -147,6 +150,7 @@ struct ControlRoomWindow: View {
         .onDisappear {
             controller.isOpen = false
             load.isShown = false
+            controller.unseenChats?.isShown = false
             // The next showing starts on Everyone.
             controller.filter.chat = nil
         }

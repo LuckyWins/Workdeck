@@ -22,9 +22,18 @@ final class FakeChatContinuer: ChatContinuing {
 final class FakeClaudeProcesses: ClaudeProcessLooking {
     private(set) var asked: [(id: String, folder: String, known: Set<Int32>, panes: [TmuxSession])] = []
     var mayRun: () -> Bool = { false }
+    /// What `chats` finds, but for those it is told are known.
+    var unseen: Set<ClaudeProcess> = []
+    /// What each look for chats was told is known.
+    private(set) var looks: [Set<Int32>] = []
 
     @MainActor func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool {
         asked.append((id, folder, known, panes))
         return mayRun()
+    }
+
+    @MainActor func chats(besides known: Set<Int32>) async -> Set<ClaudeProcess> {
+        looks.append(known)
+        return unseen.filter { !known.contains($0.pid) }
     }
 }

@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import Synchronization
 import Testing
 @testable import Workdeck
 
@@ -16,6 +17,8 @@ final class ClaudeProcessesTests {
     private var started: [Int32] = []
     /// The file each process stands for: the system tells `bash`'s own for all of them.
     private var files: [Int32: String] = [:]
+    /// The other ends of the terminals some of them have, and of the pipes those write to.
+    private var otherEnds: [Int32] = []
 
     init() throws {
         folder = home.appending(path: "project").path
@@ -24,6 +27,7 @@ final class ClaudeProcessesTests {
 
     deinit {
         for pid in started { Self.end(pid) }
+        for end in otherEnds { close(end) }
         try? FileManager.default.removeItem(at: home)
     }
 
@@ -44,13 +48,45 @@ final class ClaudeProcessesTests {
         var attributes: posix_spawnattr_t?
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED))
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_START_SUSPENDED | POSIX_SPAWN_SETSID))
         var words = ([name ?? program.path] + arguments).map { strdup($0) } + [nil]
         defer { words.forEach { free($0) } }
         var pid: Int32 = 0
         try #require(posix_spawn(&pid, program.path, &actions, &attributes, &words, environ) == 0)
         started.append(pid)
         files[pid] = program.path
+        return pid
+    }
+
+    /// The same with a terminal of its own, as in a window of Terminal. Only a process itself can take one, so the system's `perl`
+    /// does and becomes the system's `yes`, which takes any arguments and waits once its pipe is full.
+    private func startInTerminal(_ file: String, as name: String? = nil, _ arguments: [String] = []) async throws -> Int32 {
+        let program = home.appending(path: file)
+        try FileManager.default.createDirectory(at: program.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.createSymbolicLink(at: program, withDestinationURL: URL(filePath: "/usr/bin/yes"))
+        let terminal = posix_openpt(O_RDWR | O_NOCTTY)
+        try #require(terminal >= 0 && grantpt(terminal) == 0 && unlockpt(terminal) == 0)
+        otherEnds.append(terminal)
+        let path = String(cString: try #require(ptsname(terminal)))
+        var ends: [Int32] = [0, 0]
+        try #require(pipe(&ends) == 0)
+        defer { close(ends[1]) }
+        otherEnds.append(ends[0])
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_adddup2(&actions, ends[1], 1)
+        // 0x20007461 is TIOCSCTTY.
+        let script = "use POSIX (); POSIX::setsid(); open(STDIN, '+<', shift) or die; ioctl(STDIN, 0x20007461, 0); my $file = shift; exec {$file} @ARGV"
+        var words = (["perl", "-e", script, path, program.path, name ?? program.path] + arguments).map { strdup($0) } + [nil]
+        defer { words.forEach { free($0) } }
+        var pid: Int32 = 0
+        try #require(posix_spawn(&pid, "/usr/bin/perl", &actions, nil, &words, environ) == 0)
+        started.append(pid)
+        files[pid] = program.path
+        var time = OwnTime(.seconds(10))
+        while UserProcesses.file(of: pid) != "/usr/bin/yes", time.isLeft() { try await Task.sleep(for: .milliseconds(2)) }
+        try #require(UserProcesses.file(of: pid) == "/usr/bin/yes")
         return pid
     }
 
@@ -182,5 +218,98 @@ final class ClaudeProcessesTests {
         let listed = UserProcesses.all()
         #expect(listed.contains(pid) && listed.contains(getpid()) && !listed.contains(1))
         #expect(await SystemClaudeProcesses(processes: { [] }).mayRun(chat: id, in: folder, besides: [], startedIn: []), "a list that was not read")
+    }
+
+    // MARK: Chats nobody knows (other Macs clarity spec §3)
+
+    private func chats(_ pids: [Int32], known: Set<Int32> = []) async -> [Int32] {
+        await system(pids).chats(besides: known).map(\.pid).sorted()
+    }
+
+    @Test func oneWithATerminalIsAChat() async throws {
+        let (chat, other) = (try await startInTerminal("one/claude"), try start("two/claude"))
+        #expect(await chats([chat, other]) == [chat], "one without a terminal is no chat of a person's")
+        #expect(await chats([chat], known: [chat]) == [])
+        #expect(await chats([]) == [])
+        // The same each time, as it is told by its start.
+        let seen = await system([chat]).chats(besides: [])
+        #expect(await system([chat]).chats(besides: []) == seen)
+        #expect(seen.first.map { abs($0.start.timeIntervalSinceNow) < 600 } == true)
+    }
+
+    @Test(arguments: [
+        ("claude/versions/2.1.355", ["--resume"]), ("bin/claude", ["--dangerously-skip-permissions", "Fix the print-out -p"]),
+        ("bin/claude", ["-c", "--model", "opus"]), ("bin/node", ["/usr/local/bin/claude"]),
+    ] as [(String, [String])])
+    func theWaysAChatRuns(file: String, arguments: [String]) async throws {
+        let pid = try await startInTerminal(file, arguments)
+        #expect(await chats([pid]) == [pid])
+    }
+
+    /// Those that answer and end, serve chats, do something else than chat, or run no session hooks of the user's.
+    @Test(arguments: [
+        ["-p"], ["--print", "Hello"], ["--model", "opus", "-p", "Hello"], ["-cp", "Go on"], ["--output-format", "stream-json"],
+        ["--input-format=stream-json"], ["daemon", "run"], ["--bg-pty-host", "--", "--session-id", "x"], ["--bg", "Fix it"], ["mcp", "serve"],
+        ["auth", "login"], ["setup-token"], ["agents"], ["attach", "0f0e"], ["--debug", "update"], ["--bare"], ["--setting-sources", "project"],
+    ])
+    func whatIsNoChatWithATerminal(arguments: [String]) async throws {
+        #expect(await chats([try await startInTerminal("bin/claude", arguments)]) == [])
+    }
+
+    @Test(arguments: [
+        ("Claude.app/Contents/MacOS/Claude", []), ("bin/vim", ["claude"]), ("bin/node", ["server.js", "claude"]),
+    ] as [(String, [String])])
+    func otherProgramsAreNoChats(file: String, arguments: [String]) async throws {
+        #expect(await chats([try await startInTerminal(file, arguments)]) == [])
+    }
+
+    /// Under Node its name lies over its arguments: `claude -p` reads the same.
+    @Test func oneWhoseArgumentsAreGoneIsADoubt() async throws {
+        #expect(await chats([try await startInTerminal("bin/node", as: "claude", ["", ""])]) == [])
+    }
+
+    /// What a chat started is that chat's, however far down; so is what a known one was started through.
+    @Test func whatBelongsToAKnownChatIsNone() async throws {
+        let (chat, other) = (try await startInTerminal("one/claude"), try await startInTerminal("two/claude"))
+        #expect(await chats([chat], known: [getpid()]) == [], "these are under the tests'")
+        var system = system([chat])
+        system.parent = { $0 == chat ? 900_001 : $0 < 900_009 ? $0 + 1 : 1 }
+        #expect(await system.chats(besides: [900_009]) == [])
+        #expect(await system.chats(besides: [900_020]).map(\.pid) == [chat])
+        // One that no store knows either.
+        system = self.system([chat, other])
+        system.parent = { $0 == other ? chat : 1 }
+        #expect(await system.chats(besides: []).map(\.pid) == [chat])
+        #expect(await system.chats(besides: [other]) == [], "a launcher of the known one")
+        // Parents that go round, as when a PID is taken anew.
+        system.parent = { $0 == chat ? 900_001 : chat }
+        #expect(await system.chats(besides: []).map(\.pid) == [chat])
+    }
+
+    /// Unlike before a chat goes on, a doubt says nothing.
+    @Test func whatCannotBeReadIsNoChat() async throws {
+        let pid = try await startInTerminal("bin/claude")
+        var system = system([pid])
+        system.parent = { _ in nil }
+        #expect(await system.chats(besides: []) == [])
+        Self.end(pid)
+        started = []
+        #expect(await chats([pid]) == [])
+        #expect(await SystemClaudeProcesses(processes: { [1] }, file: { _ in "/bin/claude" }).chats(besides: []) == [], "another user's")
+    }
+
+    /// An update removes the version that still runs, and a chat from before the hooks is an old one.
+    @Test func aChatWhoseFileIsGoneCounts() async throws {
+        let pid = try await startInTerminal("claude/versions/2.1.355")
+        #expect(await SystemClaudeProcesses(processes: { [pid] }, file: { _ in nil }).chats(besides: []).map(\.pid) == [pid])
+    }
+
+    @Test func theLookIsOffTheMainActor() async throws {
+        let wasOnMain = Mutex(true)
+        _ = await SystemClaudeProcesses(processes: {
+            wasOnMain.withLock { $0 = Thread.isMainThread }
+            return []
+        }).chats(besides: [])
+        #expect(!wasOnMain.withLock { $0 })
     }
 }
