@@ -10,7 +10,9 @@ import Testing
 struct UnseenChatsTests {
     @MainActor private final class Store {
         var known: Set<Int32>? = []
-        var hasHooks = true
+        var connectedAt: Date? = Date(timeIntervalSince1970: 500)
+        var accounts: Set<String> = []
+        var date = Date(timeIntervalSince1970: 1000)
     }
 
     private let clock = ManualClock()
@@ -19,7 +21,9 @@ struct UnseenChatsTests {
     private let unseen: UnseenChats
 
     init() {
-        unseen = UnseenChats(processes: processes, clock: clock, hasHooks: { [store] in store.hasHooks }, known: { [store] in store.known })
+        unseen = UnseenChats(
+            processes: processes, clock: clock, date: { [store] in store.date }, connectedAt: { [store] in store.connectedAt },
+            accountsWithoutHooks: { [store] in store.accounts }, known: { [store] in store.known })
     }
 
     private func process(_ pid: Int32, start: TimeInterval = 1) -> ClaudeProcess {
@@ -106,24 +110,92 @@ struct UnseenChatsTests {
     }
 
     @Test func withoutHooksNothingIsLookedFor() async {
-        store.hasHooks = false
+        store.connectedAt = nil
         processes.unseen = [process(10)]
         unseen.isShown = true
         await pass(60)
         await looked(next: 60)
         #expect(processes.looks.isEmpty)
         // Connected: as if the window opened now.
-        store.hasHooks = true
+        store.connectedAt = Date(timeIntervalSince1970: 500)
         clock.advance(by: .seconds(60))
         await pass(30)
         await looked(next: 60)
         #expect(unseen.count == 1)
-        store.hasHooks = false
+        store.connectedAt = nil
         #expect(unseen.count == 0, "at once")
         await pass(60)
         await looked(next: 60)
         #expect(processes.looks.count == 2)
         unseen.isShown = false
+    }
+
+    /// One that waits at the trust question, the sign-in or the list of chats to resume has not told of itself either.
+    @Test func onlyOneFromBeforeTheHooksCounts() async {
+        processes.unseen = [process(10, start: 499), process(11, start: 500), process(12, start: 900)]
+        unseen.isShown = true
+        await pass(30)
+        await pass(60)
+        await looked(next: 60)
+        #expect(unseen.count == 1)
+        unseen.isShown = false
+    }
+
+    /// The clock was set back since: nothing can be told.
+    @Test func hooksFromTheFutureTellNothing() async {
+        store.connectedAt = Date(timeIntervalSince1970: 1001)
+        processes.unseen = [process(10)]
+        unseen.isShown = true
+        await pass(60)
+        await looked(next: 60)
+        #expect(processes.looks.isEmpty && unseen.count == 0)
+        unseen.isShown = false
+    }
+
+    /// What runs on an account without hooks reports nothing, whenever it started, and to quit it would not help.
+    @Test func anAccountWithoutHooksIsADoubt() async {
+        processes.unseen = [process(10)]
+        unseen.isShown = true
+        await pass(30)
+        await looked(next: 60)
+        #expect(unseen.count == 1)
+        store.accounts = ["work"]
+        await pass(60)
+        await looked(next: 60)
+        #expect(unseen.count == 0 && processes.looks.count == 2)
+        store.accounts = []
+        await pass(60)
+        await pass(30)
+        await looked(next: 60)
+        #expect(unseen.count == 1)
+        unseen.isShown = false
+    }
+
+    /// Quit and continued, its chat is in the list: the line does not stand beside it for another minute.
+    @Test func theLineGoesAsTheChatComes() async {
+        let time = Date()
+        let fixture = ControlRoomFixture()
+        let room = fixture.makeController()
+        room.unseenChats = unseen
+        room.isOpen = true
+        await room.settle()
+        processes.unseen = [process(10)]
+        unseen.isShown = true
+        await pass(30)
+        await looked(next: 60)
+        #expect(unseen.count == 1)
+        processes.unseen = []
+        fixture.lists.claude = [ClaudeSession(id: "a", cwd: "/p/landing", status: .idle, since: time, lastEventAt: time)]
+        #expect(await ControlRoomHosting.poll { unseen.count == 0 })
+        #expect(processes.looks.count == 3)
+        // With no line there is nothing to take away.
+        await looked(next: 30)
+        fixture.lists.claude = []
+        await room.settle()
+        try? await Task.sleep(for: .milliseconds(20))
+        #expect(processes.looks.count == 3 && room.listedLive.isEmpty)
+        unseen.isShown = false
+        room.isOpen = false
     }
 
     /// The process of a chat the store has may be any of them.
@@ -202,12 +274,10 @@ struct UnseenChatsTests {
                 // Downwards in the window: what the line stands under, and what follows it.
                 let line = try #require(line("1 chat started before")).frame
                 let read = lines()
-                func place(_ words: String) throws -> CGFloat {
-                    let found = read.first { $0.shows(words) }
-                    return try #require(found, "\(read.map(\.text))").frame.midY
-                }
-                #expect(try place("Everyone") < line.midY)
-                if hasOtherMac { #expect(try place("This") < line.midY && line.midY < place("connected")) }
+                // Nowhere is neither over it nor under it.
+                func place(_ words: String) -> CGFloat { read.first { $0.shows(words) }?.frame.midY ?? .nan }
+                #expect(place("Everyone") < line.midY, "\(read.map(\.text))")
+                if hasOtherMac { #expect(place("This") < line.midY && line.midY < place("connected"), "\(read.map(\.text))") }
             }
         }
         unseen.isShown = false

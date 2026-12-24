@@ -267,6 +267,36 @@ struct OtherMacsAlertsTests {
         }
     }
 
+    /// What happened stays whole after a project cut in its middle, in one alert and in a line of several.
+    @Test func whatHappenedIsWholeInAnAlert() throws {
+        let long = MacNames(name: "sam-macbookp", fullName: "Sam's MacBook Pro")
+        func pixels(_ alerts: [LimitsAlert]) throws -> ControlRoomPixels {
+            let model = LimitsNotchModel()
+            model.alerts = alerts
+            return try #require(ControlRoomPixels(
+                LimitsExpandedView(model: model).font(Terminal.font()).foregroundStyle(Terminal.text).background(.black), width: 300, dark: true))
+        }
+        /// What is light at the end of the longest line in the first `height` points.
+        func end(_ pixels: ControlRoomPixels, height: CGFloat, points: CGFloat) throws -> [Bool] {
+            func isLight(_ x: CGFloat, _ y: CGFloat) -> Bool { pixels.color(at: CGPoint(x: x, y: y)).red > 0.5 }
+            let rows = Array(stride(from: CGFloat(0), to: height, by: 0.5))
+            let last = try #require(stride(from: pixels.size.width, through: 0, by: -0.5).first { x in rows.contains { isLight(x, $0) } })
+            return stride(from: last - points, through: last, by: 0.5).flatMap { x in rows.map { isLight(x, $0) } }
+        }
+        let project = "a-very-long-project-folder-name-for-the-notch"
+        func needsYou(_ project: String) -> LimitsAlert { .sessionNeedsYou(project: project, sessionID: id(), mac: long) }
+        func finished(_ project: String) -> LimitsAlert { .sessionFinished(project: project, worked: 720, sessionID: id(), title: "Add", mac: long) }
+        /// Whether both alerts' lines end alike, but for how a letter falls on the pixels.
+        func endAlike(_ long: [LimitsAlert], _ short: [LimitsAlert], height: CGFloat = 30, points: CGFloat) throws -> Bool {
+            let (long, short) = try (end(pixels(long), height: height, points: points), end(pixels(short), height: height, points: points))
+            return long.count == short.count && zip(long, short).count { $0 != $1 } * 50 <= long.count
+        }
+        #expect(try endAlike([needsYou(project)], [needsYou("api")], points: 55))
+        #expect(try endAlike([finished(project)], [finished("api")], points: 50))
+        #expect(try endAlike([needsYou(project), needsYou(project)], [needsYou("api"), needsYou("api")], height: 70, points: 55))
+        #expect(try endAlike([needsYou(project)], [needsYou("notch")], points: 75), "the project's end is there too")
+    }
+
     /// One project on two Macs: only its own rows glow.
     @Test func theirFlashIsASessions() throws {
         let one = try #require(NotchFlash.event(for: [waits()], thresholds: [80, 95], id: 1))

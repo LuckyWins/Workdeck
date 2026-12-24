@@ -423,9 +423,10 @@ final class ControlRoomController {
             model.edit(model.text(in: feed) + composing, caret: 0, in: feed)
         }
         let field = model.field(in: feed, chats: composerChats, answeredNo: composerAnsweredNo)
-        // Its first message is typed in its terminal.
-        if case let .chat(id) = feed, isBlank(id) {
-            return ComposerField(isEnabled: false, placeholder: ControlRoomText.noMessageYet, canSend: false, help: nil)
+        // Its first message, or the next once it was resumed, is typed in its terminal.
+        if case let .chat(id) = feed, let chat = blank.first(where: { $0.id == id }) {
+            let resumed = chat.inTmux ? ControlRoomText.composerChat : ControlRoomText.composerNotInTmux
+            return ComposerField(isEnabled: false, placeholder: chat.isNew ? ControlRoomText.noMessageYet : resumed, canSend: false, help: nil)
         }
         guard !composerKnowsChats else { return field }
         switch feed {
@@ -911,8 +912,8 @@ final class ControlRoomController {
         }
     }
 
-    /// Whether a chat of this Mac is in the list without a message yet.
-    func isBlank(_ sessionID: String) -> Bool { blank.contains { $0.id == sessionID } }
+    /// Whether a chat of this Mac is in the list as a new one, without a message yet.
+    func isNew(_ sessionID: String) -> Bool { blank.contains { $0.id == sessionID && $0.isNew } }
 
     // MARK: Other Macs (other Macs spec §6)
 
@@ -1247,6 +1248,7 @@ final class ControlRoomController {
         rebuildWaitingRequests(now: now)
         rebuildRows()
         requestReads()
+        if liveChanged { unseenChats?.chatsChanged() }
     }
 
     /// Asks the reader for what the window shows: the rows' titles and previews, the feed's words, prompts and calls,
@@ -1255,6 +1257,10 @@ final class ControlRoomController {
     private func requestReads() {
         let waiting = live.filter { $0.status == .waiting }.compactMap { waitingRequests[$0.id]?.item }
         reader.request(rows: live + ended, items: items + waiting, held: held, chats: chats)
+        // A resumed chat has a title; its row shows no words.
+        for row in blank {
+            reader.readTitle(of: row.chat, turn: held.summaries[row.id]?.newestStop, activeAt: row.lastActivity)
+        }
         noteWaitingCalls()
     }
 
@@ -1276,8 +1282,8 @@ final class ControlRoomController {
         return listed(sessions)
     }
 
-    /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, a "new chat" in the list; one that
-    /// moved to another account or was continued is the chat it was, so it is not blank in its new session.
+    /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, with its title in the list; one
+    /// that moved to another account or was continued is the chat it was, so it is not blank in its new session.
     private func listed(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
         guard !movedChats.isEmpty else { return sessions }
         return sessions.map { session in
@@ -1436,7 +1442,7 @@ final class ControlRoomController {
         }
     }
 
-    /// What a live chat of `loadChats` is called; `nil` once it ended. One without a prompt yet has no title.
+    /// What a live chat of `loadChats` is called; `nil` once it ended. One without a prompt yet has a title only when it was resumed.
     func loadName(of sessionID: String) -> (project: String, title: String?)? {
         if let row = live.first(where: { $0.id == sessionID }) { return (row.chat.project, row.title) }
         return (claudeSessions() + codexSessions()).first { $0.id == sessionID }.map { (ControlRoomHistory.chat($0).project, reader.titles[$0.id]) }

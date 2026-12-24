@@ -19,8 +19,10 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     /// The computer's own.
     var macFullName: String?
     var step: String?
-    /// Without a message yet, after a start, a `/clear` or a resume: in the list only (`ControlRoomController.blank`), as "new chat".
+    /// Without a message since its start, a `/clear` or a resume: in the list only (`ControlRoomController.blank`).
     var isBlank = false
+    /// It never had one, as far as is known: "new chat". One that was resumed has the title of what it said before.
+    var isNew: Bool { isBlank && title == nil }
 
     var id: String { chat.sessionID }
 
@@ -43,7 +45,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         ], displayStyle: .struct)
     }
 
-    /// Live chats' rows, grouped. A blank one has no title: a resumed chat's is that of what it said before.
+    /// Live chats' rows, grouped. A blank one of another Mac has no title, whatever that Mac says.
     static func live(
         _ sessions: [ClaudeSession],
         chats: [String: FeedChat],
@@ -54,7 +56,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         grouped(sessions.map { session in
             ControlRoomChat(
                 chat: chats[session.id] ?? ControlRoomHistory.chat(session),
-                title: session.isBlank ? nil : titles[session.id],
+                title: session.isBlank && MacChatID.split(session.id) != nil ? nil : titles[session.id],
                 status: session.status,
                 tmuxSession: tmuxSession(session),
                 lastActivity: session.lastEventAt,

@@ -106,14 +106,15 @@ struct ControlRoomMacHeading: View {
     /// What it says at `now`.
     func label(now: Date) -> ControlRoomMacHeadingLabel {
         let waiting = part.chats.filter { $0.status == .waiting }.count
-        var note: String
-        if let mac, mac.state == nil {
-            // Away, or it has not said yet.
+        // Away, or it has not said yet.
+        let isState = mac.map { $0.state == nil } ?? false
+        let note: String
+        if let mac, isState {
             note = MacsText.state(mac.status, now: now)
         } else {
             note = waiting > 0 ? Words.waitCount(waiting) : Words.chatCount(part.chats.count)
         }
-        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, note: note, look: look, isWaiting: waiting > 0)
+        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, note: note, look: look, isWaiting: waiting > 0, isState: isState)
     }
 
     func perform(_ action: Action) {
@@ -197,7 +198,7 @@ struct ControlRoomListPlace: NSViewRepresentable {
             tell()
         }
 
-        /// Not while the list lays out: the space over the section changes with it.
+        /// Not while the list lays out: the space over "Add a Mac…" changes with it.
         @objc private func tell() {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let table, let scroll = table.enclosingScrollView else { return }
@@ -310,6 +311,8 @@ struct ControlRoomMacHeadingLabel: View {
     let look: ControlRoomMacHeadingLook
     /// A chat there waits for you: the note is orange.
     var isWaiting = false
+    /// The note is the Mac's state, which is gray, and no count.
+    var isState = false
 
     /// "mini, Mac mini — sam.rivers, 2 chats", "This Mac, 5 chats".
     var spoken: String {
@@ -351,9 +354,24 @@ struct ControlRoomMacHeadingLabel: View {
     private var state: some View {
         Text(verbatim: note)
             .font(.system(size: 11))
-            .foregroundStyle(isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(Color(nsColor: look.text).opacity(0.95)))
+            .foregroundStyle(isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(Color(nsColor: isState ? ControlRoomDialogCardMetrics.note : look.text).opacity(0.95)))
             // A menu's label is one line unless it says otherwise.
             .lineLimit(nil)
+    }
+}
+
+/// Between the last other Mac's avatars and those of this Mac's ended chats, in the collapsed list.
+struct ControlRoomRailEndedLine: View {
+    var body: some View {
+        Rectangle()
+            .fill(Color(nsColor: .separatorColor))
+            .frame(width: 36, height: 1)
+            .padding(.top, 12)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ControlRoomText.ended)
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

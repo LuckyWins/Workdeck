@@ -157,6 +157,7 @@ final class ClaudeSessionsController {
 
     /// With `reviewed`, writes only the reviewed files, each only if it is still as reviewed (settings diff spec §2.3).
     func connectHooks(reviewed: [SettingsChange]? = nil) {
+        let hadHooks = hooksConnector.status == .connected
         do {
             if let reviewed {
                 if let change = reviewed.first(where: { $0.account == ClaudeInstance.mainName }) {
@@ -173,6 +174,7 @@ final class ClaudeSessionsController {
         }
         hooksStatus = hooksConnector.status
         if isHooksConnected {
+            if !hadHooks { settings.hooksConnectedAt = store.now }
             tmux?.forgetUnreportedPanes()
             for name in extraConnectors.keys {
                 if let reviewed {
@@ -214,6 +216,7 @@ final class ClaudeSessionsController {
             instanceHooks[name] = InstanceHooks(status: entry.connector.status, error: nil)
         }
         hooksStatus = hooksConnector.status
+        if !isHooksConnected { settings.hooksConnectedAt = nil }
         titles.update(listedSessions)
         onChange?()
     }

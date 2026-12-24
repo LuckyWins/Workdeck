@@ -276,6 +276,14 @@ struct LimitsExpandedView: View {
         return showsMark(alert) ? alert.agent.marked(title, size: 12) : Text(title)
     }
 
+    /// A project cut in its middle, then what is never cut.
+    private func projectLine(_ project: String, _ rest: String) -> some View {
+        HStack(spacing: 0) {
+            Text(verbatim: project).lineLimit(1).truncationMode(.middle)
+            Text(verbatim: rest).lineLimit(1).fixedSize()
+        }
+    }
+
     /// A line of an alert batch, after its agent's icon while more than one agent shows.
     private func batchLine(_ alert: LimitsAlert) -> Text {
         let line = LimitsText.batchLine(alert, now: model.state.now, showsAccount: model.state.showsClaudeAccounts)
@@ -309,11 +317,16 @@ struct LimitsExpandedView: View {
                 HStack(spacing: 6) {
                     AlertBadge(symbol: LimitsText.alertSymbol(alert), color: flashColor(alert))
                     badge(alert)
-                    headline(alert)
-                        .fontWeight(.semibold)
-                        // A new Mac's long name is cut, not that it connected.
-                        .lineLimit(isNewMac || alert.mac != nil ? 1 : nil)
-                        .truncationMode(isNewMac ? .middle : .tail)
+                    if alert.mac != nil, let headline = LimitsText.alertHeadline(alert) {
+                        projectLine(headline.project, " \(headline.event)")
+                            .fontWeight(.semibold)
+                    } else {
+                        headline(alert)
+                            .fontWeight(.semibold)
+                            // A new Mac's long name is cut, not that it connected.
+                            .lineLimit(isNewMac || alert.mac != nil ? 1 : nil)
+                            .truncationMode(isNewMac ? .middle : .tail)
+                    }
                     Spacer(minLength: 6)
                     if hoveredAlert == "single", let hint = clickTarget(alert)?.hint {
                         Text(hint)
@@ -397,9 +410,22 @@ struct LimitsExpandedView: View {
                         Text(LimitsText.alertSymbol(alert))
                             .foregroundStyle(flashColor(alert).color)
                         badge(alert)
-                        batchLine(alert)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                        if alert.mac != nil, let parts = LimitsText.batchParts(alert, now: model.state.now) {
+                            if let title = parts.title {
+                                // Neither hides the other.
+                                HStack(spacing: 0) {
+                                    Text(verbatim: parts.project).truncationMode(.middle)
+                                    Text(verbatim: "  \(title)")
+                                }
+                                .lineLimit(1)
+                            } else {
+                                projectLine(parts.project, "  \(parts.event)")
+                            }
+                        } else {
+                            batchLine(alert)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
                         Spacer(minLength: 6)
                         if hoveredAlert == "line\(index)" {
                             Text(clickTarget(alert)?.hint ?? "")

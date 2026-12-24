@@ -19,7 +19,18 @@ final class UnseenChats {
         }
     }
     /// None without the hooks, whose absence says it.
-    var count: Int { hasHooks() ? found : 0 }
+    var count: Int { hooksDate == nil ? 0 : found }
+
+    /// `nil` too for a date to come: the clock was set back since.
+    private var hooksDate: Date? { connectedAt().flatMap { $0 <= date() ? $0 : nil } }
+
+    /// The chats Workdeck knows of came or went, and what was counted may be one of them now: a look at once, or the line would
+    /// stand beside it.
+    func chatsChanged() {
+        guard isShown, found > 0 else { return }
+        looking?.cancel()
+        looking = start()
+    }
 
     private var found = 0
     @ObservationIgnored private var firstSeen: [ClaudeProcess: ContinuousClock.Instant] = [:]
@@ -27,18 +38,24 @@ final class UnseenChats {
     @ObservationIgnored private let processes: any ClaudeProcessLooking
     @ObservationIgnored private let clock: any Clock<Duration>
     @ObservationIgnored private let now: () -> ContinuousClock.Instant
-    @ObservationIgnored private let hasHooks: () -> Bool
+    @ObservationIgnored private let date: () -> Date
+    @ObservationIgnored private let connectedAt: () -> Date?
+    @ObservationIgnored private let accountsWithoutHooks: () async -> Set<String>
     @ObservationIgnored private let known: () -> Set<Int32>?
 
-    /// `hasHooks`: main's session hooks are connected. `known`: the processes of the chats that are known; `nil` when that cannot
-    /// be told.
+    /// `connectedAt`: since when main has the session hooks; `nil` without them, and when that is not known.
+    /// `accountsWithoutHooks`: those whose chats report nothing. `known`: the processes of the chats that are known; `nil` when
+    /// that cannot be told.
     init<C: Clock>(
-        processes: any ClaudeProcessLooking, clock: C = ContinuousClock(), hasHooks: @escaping () -> Bool, known: @escaping () -> Set<Int32>?
+        processes: any ClaudeProcessLooking, clock: C = ContinuousClock(), date: @escaping () -> Date = { Date() },
+        connectedAt: @escaping () -> Date?, accountsWithoutHooks: @escaping () async -> Set<String>, known: @escaping () -> Set<Int32>?
     ) where C.Instant == ContinuousClock.Instant {
         self.processes = processes
         self.clock = clock
         now = { clock.now }
-        self.hasHooks = hasHooks
+        self.date = date
+        self.connectedAt = connectedAt
+        self.accountsWithoutHooks = accountsWithoutHooks
         self.known = known
     }
 
@@ -54,13 +71,15 @@ final class UnseenChats {
 
     /// `false` when there was nothing to look for: the next look is a first one again.
     private func look() async -> Bool {
-        guard hasHooks(), let known = known() else {
+        // What runs on an account without hooks looks the same, and to quit it would not help.
+        guard hooksDate != nil, await accountsWithoutHooks().isEmpty, let known = known() else {
+            guard !Task.isCancelled else { return false }
             take([])
             return false
         }
         let seen = await processes.chats(besides: known)
         // Hidden meanwhile: the next showing looks itself.
-        if !Task.isCancelled { take(seen) }
+        if !Task.isCancelled, let hooksDate { take(seen.filter { $0.start < hooksDate }) }
         return true
     }
 

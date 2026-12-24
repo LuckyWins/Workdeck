@@ -23,6 +23,7 @@ final class ClaudeCodeSettings {
         static let connectedAt = "claudeLimits.connectedAt"
         static let firedAlertKeys = "claudeLimits.firedAlertKeys"
         static let fetchFromAPI = "claudeLimits.fetchFromAPI"
+        static let hooksConnectedAt = "claudeSessions.hooksConnectedAt"
         static let hookEventsVersion = "claudeSessions.hookEventsVersion"
         static let runsTerminalChatsInTmux = "claudeSessions.runTerminalChatsInTmux"
     }
@@ -130,6 +131,12 @@ final class ClaudeCodeSettings {
         didSet { defaults.set(fetchFromAPI, forKey: Keys.fetchFromAPI) }
     }
 
+    /// When Connect wrote main's session hooks where there were none; `nil` without them, and when that is not known: they were
+    /// there before Workdeck kept this, or were put there by hand.
+    var hooksConnectedAt: Date? {
+        didSet { defaults.set(hooksConnectedAt, forKey: Keys.hooksConnectedAt) }
+    }
+
     /// How many hook events this Mac's Workdeck last offered; newly added events are installed once.
     var hookEventsVersion: Int {
         didSet { defaults.set(hookEventsVersion, forKey: Keys.hookEventsVersion) }
@@ -147,6 +154,7 @@ final class ClaudeCodeSettings {
         connectedAt = defaults.object(forKey: Keys.connectedAt) as? Date
         firedAlertKeys = Set(defaults.stringArray(forKey: Keys.firedAlertKeys) ?? [])
         fetchFromAPI = defaults.bool(forKey: Keys.fetchFromAPI)
+        hooksConnectedAt = defaults.object(forKey: Keys.hooksConnectedAt) as? Date
         hookEventsVersion = defaults.integer(forKey: Keys.hookEventsVersion)
         runsTerminalChatsInTmux = defaults.bool(forKey: Keys.runsTerminalChatsInTmux)
     }

@@ -56,10 +56,10 @@ nonisolated enum ControlRoomListMetrics {
 }
 
 /// The list (spec §4, §12.7): Everyone, the live chats under their repositories, once another Mac is added in a part for
-/// each Mac (`ControlRoomListPart`), the chats that ended in the kept days, and last "Add a Mac…"; rows move to their new places with animation and the rings move with their
-/// chats' status (spec §12.8). As a rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
-/// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
-/// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux, or one that
+/// each Mac (`ControlRoomListPart`), the chats that ended in the kept days, and last "Add a Mac…"; rows move to their new
+/// places with animation and the rings move with their chats' status (spec §12.8). As a rail it shows the tiles and avatars
+/// only. The pick is drawn by the list itself, a neutral gray whatever the accent (spec §12.2): a `List` selection would draw
+/// the accent, on which the rings, marks and the repositories' colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux, or one that
 /// ended and can go on, drags onto a pane (terminals spec §7).
 struct ControlRoomSidebar: View {
     @Bindable var controller: ControlRoomController
@@ -113,6 +113,10 @@ struct ControlRoomSidebar: View {
                 if !controller.ended.isEmpty {
                     if state.isRail {
                         if state.showsEnded {
+                            // This Mac's, under another one's.
+                            if parts.contains(where: { $0.mac != nil && !$0.groups.isEmpty }) {
+                                ControlRoomRailEndedLine()
+                            }
                             Section {
                                 ForEach(controller.ended) { chat in
                                     row(chat, picked: picked)
@@ -139,7 +143,7 @@ struct ControlRoomSidebar: View {
                 guard let pick = controller.pickToReveal else { return }
                 controller.pickToReveal = nil
                 // Once the list has its rows: the window may only be opening.
-                Task { proxy.scrollTo(pick) }
+                Task { await reveal(pick, proxy) }
             }
             // The list takes the keyboard as a selection would: ↑↓ move the pick, Return opens it.
             .focusable()
@@ -163,8 +167,10 @@ struct ControlRoomSidebar: View {
         if !state.isRail {
             ControlRoomMacHeading(part: part, mac: mac, macs: grid?.macs, grid: grid)
                 .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
+                .id(HeadingID(mac: part.mac))
         } else if let mac, !part.groups.isEmpty {
             ControlRoomRailMacName(name: mac.name, fullName: mac.fullName)
+                .id(HeadingID(mac: part.mac))
         }
     }
 
@@ -226,9 +232,22 @@ struct ControlRoomSidebar: View {
         let picks = Self.picks(parts: controller.listParts, ended: controller.ended, showsEnded: state.showsEnded)
         let next = Self.step(from: controller.picked, by: offset, in: picks)
         controller.pick(next)
-        proxy.scrollTo(next)
+        Task { await reveal(next, proxy) }
         return .handled
     }
+
+    /// Brings the row into sight, and before it, over the first chat of a Mac, the heading that names it.
+    private func reveal(_ pick: ControlRoomPick, _ proxy: ScrollViewProxy) async {
+        if case let .chat(id) = pick, let part = controller.listParts.first(where: { $0.chats.first?.id == id }) {
+            proxy.scrollTo(HeadingID(mac: part.mac))
+            // Of two in one turn the list follows the last alone.
+            await Task.yield()
+        }
+        proxy.scrollTo(pick)
+    }
+
+    /// What a Mac's heading is scrolled to by; there is none without other Macs.
+    private struct HeadingID: Hashable { let mac: MacID? }
 
     /// What Return, a double click and the menu do with a chat: one that ended goes on, but Codex's do not, and another Mac's
     /// goes into the grid, which only one in Workdeck's tmux there can.
@@ -725,14 +744,14 @@ struct ControlRoomChatRow: View {
     }
 
     /// With a small Mac on its corner while its chat is on another one.
+    @ViewBuilder
     private var avatar: some View {
-        ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
-            .overlay(alignment: .bottomTrailing) {
-                if let mac = chat.macName {
-                    ControlRoomMacBadge(name: mac, fullName: chat.macFullName ?? mac, size: .corner)
-                        .offset(x: 3, y: 5)
-                }
-            }
+        let avatar = ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
+        if let mac = chat.macName {
+            avatar.modifier(ControlRoomMacMark(name: mac, fullName: chat.macFullName ?? mac))
+        } else {
+            avatar
+        }
     }
 
     /// The repository's color on the row's leading edge.
