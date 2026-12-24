@@ -307,10 +307,10 @@ extension LiveMacsTests {
                 try macs.reopenThere()
                 macs.macs.tryAll()
                 try await macs.areLinked()
-                #expect(room.grid.place(of: name) == .connecting(mac: "Mac mini") && macs.clients("#{client_pid}").isEmpty)
+                #expect(room.grid.place(of: name) == .connecting(mac: "mini") && macs.clients("#{client_pid}").isEmpty)
                 macs.chatsThere = .made([.made("t")])
                 try await eventually("the chat without its session") { macs.macs.others.sessions.count == 1 }
-                #expect(room.grid.place(of: name) == .connecting(mac: "Mac mini") && macs.clients("#{client_pid}").isEmpty)
+                #expect(room.grid.place(of: name) == .connecting(mac: "mini") && macs.clients("#{client_pid}").isEmpty)
                 macs.chatsThere = .made([.made("t", tmuxSession: "t")])
                 _ = try await room.attached()
                 #expect(room.grid.grid.slot(of: name) == 1 && room.grid.isPinned(1) && macs.clients("#{client_pid}").count == 1)
