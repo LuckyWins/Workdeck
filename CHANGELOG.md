@@ -4,8 +4,6 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 
 ## Unreleased
 
-## 1.5.0 — 2026-12-24
-
 ### New
 - Control Room: one window that lists every live chat with what you asked and what its agent did and said, including the question it waits on and how you answered it, and keeps the last 7 days. Replies are drawn with their headings, lists, links, tables and colored code. It also shows your chats' live terminals in a grid you can type into, 2×1, 1 + 2, 2×2 or 3×2. The grid fills itself with your live chats, chats that need you take a pane that is idle, and the panes you pin or set yourself stay as they are; the chat panel on the right can be hidden (toolbar button or ⌥⌘0) to give the terminals its width, or widened by dragging its border. You can also write to your chats from the chat panel (one chat, or `@all`) and answer their questions and permission prompts from the feed, for chats that run in Workdeck's tmux (Settings → Run Terminal chats in tmux). End a chat from its pane's ×; a chat that is busy, has unsent text or shares its terminal with another program asks first. The first time it opens, a card shows what it does and what is left to turn on.
 - Control Room's panes can be any size: drag the border between two of them, or the spot where borders meet to change both ways at once; double-click makes both sides equal. Each layout keeps its sizes.

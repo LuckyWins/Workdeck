@@ -6,6 +6,10 @@ APP="$1"
 TEAM="$2"
 status=0
 while IFS= read -r -d '' item; do
+  # A script among the resources has no signature of its own: the app's seal, checked below, covers it.
+  if [[ -f "$item" && "$item" == "$APP/Contents/Resources/"* && "$(head -c 2 "$item" | tr -d '\0')" == "#!" ]]; then
+    continue
+  fi
   info="$(codesign -dv "$item" 2>&1 || true)"
   if grep -q "Signature=adhoc" <<<"$info" || ! grep -q "TeamIdentifier=$TEAM" <<<"$info"; then
     echo "not signed by $TEAM: ${item#"$APP"/}"
