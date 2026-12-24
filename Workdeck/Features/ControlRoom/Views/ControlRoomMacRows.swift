@@ -229,7 +229,7 @@ struct ControlRoomMacRow: View {
     var isWaiting = false
 
     /// The dot of a Mac that is there; the offline one's ring: `#8E8E93`, the secondary label color.
-    static let dot = ControlRoomWelcomeCardMetrics.runs
+    static let dot = ControlRoomSetupCardMetrics.done
     static let offlineRing = ControlRoomDialogCardMetrics.color(0x8E, 0x8E, 0x93, light: .secondaryLabelColor)
     static let dotSize: CGFloat = 8
 

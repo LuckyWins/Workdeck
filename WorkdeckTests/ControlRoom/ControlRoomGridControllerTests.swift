@@ -1990,7 +1990,7 @@ struct ControlRoomGridControllerTests {
         let terminal = FakeChatTerminal()
         let panes = ControlRoomGrid(layout: .twoByTwo, slots: ["s1", "s2"], pinned: [0, 1])
         let (controller, room) = await make(chats: ["s1": .working, "s2": .idle], grid: panes, terminal: terminal)
-        try #require(controller.dialogs.show(.welcome(WelcomeModel())))
+        try #require(controller.dialogs.show(.setup(SetupModel())))
         await controller.close(0, session: "s1")
         let question = ControlRoomCloseConfirmation(slot: 0, session: "s1", reason: .working)
         #expect(controller.closeConfirmation == question && !controller.showsCloseCard)
@@ -2004,7 +2004,7 @@ struct ControlRoomGridControllerTests {
         // tmux refuses, a dialog open by then: a failure waits instead.
         fixture.tmux.endSucceeds = false
         let end = controller.beginConfirmedClose()
-        try #require(controller.dialogs.show(.welcome(WelcomeModel())))
+        try #require(controller.dialogs.show(.setup(SetupModel())))
         await end?.value
         try #require(controller.closeFailed && !controller.showsCloseCard)
         await controller.close(0, session: "s1")
@@ -2855,7 +2855,7 @@ struct ControlRoomGridControllerTests {
         case .picker: controller.openPicker(for: 4)
         case .card:
             controller.keyboardSlot = 4
-            try #require(controller.dialogs.show(.welcome(WelcomeModel())))
+            try #require(controller.dialogs.show(.setup(SetupModel())))
         }
         #expect(controller.saveOwnGrid(try #require(.equal(.columns, [1, 2])), replacing: id))
         if use == .card {

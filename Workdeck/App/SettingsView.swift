@@ -17,9 +17,10 @@ struct SettingsView: View {
     let tmuxServer: TmuxServerStarter
     let macs: MacsController
     let visitors: VisitorsController
-    /// Control Room's cards for the Macs.
+    /// Control Room's cards for the Macs, and its setup check.
     let openAddMac: () -> Void
     let openRemoveMac: (MacID) -> Void
+    let openSetup: () -> Void
 
     @State private var diagnosticsState = DiagnosticsCopyState.idle
 
@@ -30,6 +31,9 @@ struct SettingsView: View {
                     get: { settings.launchAtLogin },
                     set: { settings.setLaunchAtLogin($0) }
                 ))
+                LabeledContent("Control Room") {
+                    Button("Set Up…", action: openSetup)
+                }
                 CommandLineToolRow(controller: commandLineTool)
                 LabeledContent("Demo") {
                     HStack {
@@ -132,6 +136,7 @@ struct SettingsView: View {
         .formStyle(.grouped)
         .modifier(SettingsReveal(places: [
             .init(row: SettingsReveal.hooks, isAsked: claudeCode.sessions.asksForHooksInSettings, shown: claudeCode.sessions.hooksShownInSettings),
+            .init(row: SettingsReveal.codexHooks, isAsked: codex.sessions.asksForHooksInSettings, shown: codex.sessions.hooksShownInSettings),
             .init(row: SettingsReveal.macs, isAsked: visitors.asksForSettings) { visitors.asksForSettings = false },
         ]))
         .frame(width: 420)

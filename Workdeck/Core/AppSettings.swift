@@ -72,6 +72,12 @@ final class AppSettings {
         return enabled ? LoginItemText.didNotTurnOn : LoginItemText.didNotTurnOff
     }
 
+    /// The login item as it is now: System Settings changes it too.
+    func refreshLaunchAtLogin() {
+        let isOn = loginItem.status == .enabled
+        if isOn != launchAtLogin { launchAtLogin = isOn }
+    }
+
     /// Clamps to `thresholdRange` and rounds to the nearest `thresholdStep`.
     static func normalizedThreshold(_ value: Int) -> Int {
         let clamped = min(max(value, thresholdRange.lowerBound), thresholdRange.upperBound)

@@ -45,7 +45,7 @@ struct ControlRoomWindowState: Equatable {
 /// chats in Workdeck's tmux in the middle, what their agents did and said on the right. The window opens the
 /// controller's showing and closes it: nothing is read while it is closed. The window's shortcuts (⌥1–6, ⌥Z, ⌥N, ⌘0,
 /// ⌥⌘0, ⌘N) are taken before a pane's terminal sees them; while a card shows, a pane's close card or a dialog, every key is
-/// its own, but ⌘N on first run's card, which starts a chat.
+/// its own, but ⌘N on the setup card, which starts a chat.
 struct ControlRoomWindow: View {
     static let id = "control-room"
     /// The list collapsed to its avatars; wide enough for the window's buttons above it.
@@ -124,6 +124,7 @@ struct ControlRoomWindow: View {
                 onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }, onPress: { [grid] in grid.keyWasPressed() }
             )
             ControlRoomSeen { [load] in load.isShown = $0 }
+            ControlRoomSetupWatch(grid: grid, hasLine: !state.isRail)
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
             ControlRoomNewChatKey { grid.newChatByKey() }
@@ -155,6 +156,9 @@ struct ControlRoomWindow: View {
     private var split: some View {
         NavigationSplitView(columnVisibility: $state.visibility) {
             list
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    if let setup = grid.setup, !state.isRail { ControlRoomSetupLine(model: setup) { grid.openSetup() } }
+                }
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [railRow, isRail = state.isRail] width in
                     if !isRail, width >= ControlRoomListBorder.minimum { railRow.listWidth = width }
                 }
@@ -289,8 +293,8 @@ private struct ControlRoomOpenDialog: View {
 
     var body: some View {
         switch kind {
-        case let .welcome(model):
-            ControlRoomWelcomeCard(model: model, dialogs: dialogs)
+        case let .setup(model):
+            ControlRoomSetupCard(model: model, dialogs: dialogs)
         case let .newChat(model):
             ControlRoomNewChatCard(model: model, dialogs: dialogs)
         case let .limit(model):

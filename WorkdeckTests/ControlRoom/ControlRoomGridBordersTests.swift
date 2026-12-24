@@ -407,7 +407,7 @@ struct ControlRoomGridBordersTests {
             let covers: [(String, () -> Void, () -> Void)] = [
                 ("the zoom", { grid.toggleZoom() }, { grid.toggleZoom() }),
                 ("the picker", { grid.openPicker(for: 1) }, { grid.closePicker() }),
-                ("a card", { grid.dialogs.show(.welcome(WelcomeModel())) }, { grid.dialogs.close() }),
+                ("a card", { grid.dialogs.show(.setup(SetupModel())) }, { grid.dialogs.close() }),
             ]
             for (name, cover, uncover) in covers {
                 #expect(isTaken())

@@ -11,6 +11,8 @@ final class CodexSessionsController {
     private(set) var hooksError: String?
     /// A Connect or Disconnect waiting in Settings for the user to confirm its diff.
     var hooksReview: SettingsReview?
+    /// Settings is still to scroll to the hooks (`SettingsReveal`).
+    private(set) var asksForHooksInSettings = false
 
     @ObservationIgnored var onChange: (() -> Void)?
     @ObservationIgnored var onAlerts: (([LimitsAlert]) -> Void)?
@@ -56,6 +58,11 @@ final class CodexSessionsController {
         hooksStatus == .connected
     }
 
+    /// The hooks as Codex's file has them now, whoever changed it.
+    func readsHooksConnected() async -> Bool {
+        await hooksConnector.readStatus() == .connected
+    }
+
     var canConnectHooks: Bool {
         hooksConnector.canConnect
     }
@@ -82,6 +89,18 @@ final class CodexSessionsController {
 
     func reviewHooksConnect() {
         openReview(.connect)
+    }
+
+    /// Connect… from outside Settings (Control Room's setup card): Settings, opened next, shows the review, or why there is
+    /// none.
+    func reviewHooksInSettings() {
+        reviewHooksConnect()
+        asksForHooksInSettings = true
+    }
+
+    /// Settings shows them now.
+    func hooksShownInSettings() {
+        asksForHooksInSettings = false
     }
 
     func reviewHooksDisconnect() {

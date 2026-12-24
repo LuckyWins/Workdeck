@@ -88,6 +88,27 @@ struct SettingsViewTests {
         }
     }
 
+    /// The same for Codex's hooks, asked for from Control Room's setup card.
+    @Test func codexsHooksReviewIsScrolledTo() async throws {
+        fixture.codexHooks.plan = sampleChange("codex")
+        fixture.codex.reviewHooksInSettings()
+        try await show { window, offset in
+            await Views.expectSoon("the review is under the fold") { offset() > 400 }
+            #expect(!fixture.codex.asksForHooksInSettings)
+            try await expectShown("\"x\" : 1", "Cancel", in: window)
+        }
+    }
+
+    /// The way to Control Room's setup card, without scrolling.
+    @Test func generalOpensTheSetupCard() async throws {
+        try await show { window, _ in
+            let lines = try await expectShown("Control Room", "Set Up…", in: window)
+            let button = try #require(lines.first { $0.shows("Set Up") })
+            Views.click(at: button.frame.center, in: window)
+            #expect(fixture.setupOpened == 1)
+        }
+    }
+
     /// A click on the notch's alert of a new Mac.
     @Test func theMacsAreScrolledTo() async throws {
         let visitors = fixture.macs.visitors
@@ -142,6 +163,7 @@ private final class SettingsFixture {
     let work = makeTemporaryDirectory()
     let defaults = makeTestDefaults()
     let hooks = FakeHooksConnector()
+    let codexHooks = FakeHooksConnector()
     let macs = FakeMacs()
     private let notch: NotchSettings
     private let claudeSettings: ClaudeCodeSettings
@@ -156,6 +178,13 @@ private final class SettingsFixture {
         )
     }
 
+    private(set) lazy var codex = CodexSessionsController(
+        store: ClaudeSessionStore(directory: work.appending(path: "sessions-codex"), liveness: FakeLiveness(), agent: .codex) { fixedNow },
+        hooksConnector: codexHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(), notch: notch,
+        frontmostBundleID: { nil }, home: testTitleHome
+    )
+    private(set) var setupOpened = 0
+
     private(set) lazy var view: SettingsView = {
         let settings = AppSettings(defaults: defaults, loginItem: FakeLoginItem())
         let claudeCode = ClaudeCodeController(
@@ -169,11 +198,7 @@ private final class SettingsFixture {
         let codex = CodexController(
             settings: CodexSettings(defaults: defaults),
             limits: CodexLimitsSource(root: work.appending(path: "codex"), watcher: FakeSessionsWatcher(), fetcher: FakeFetcher(.failed), clock: { fixedNow }),
-            sessions: CodexSessionsController(
-                store: ClaudeSessionStore(directory: work.appending(path: "sessions-codex"), liveness: FakeLiveness(), agent: .codex) { fixedNow },
-                hooksConnector: FakeHooksConnector(), activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(), notch: notch,
-                frontmostBundleID: { nil }, home: testTitleHome
-            ),
+            sessions: self.codex,
             composer: NotchComposer(settings: notch, presenter: FakePresenter(), cameraHousings: { [true] }, clock: { fixedNow }), clock: { fixedNow }
         )
         let notes = NotesSettings(defaults: defaults)
@@ -210,7 +235,7 @@ private final class SettingsFixture {
                 supportDirectory: work, environment: [:], isExecutable: { _ in false }, socketName: "workdeck-test-none",
                 label: "workdeck-test-none", call: { _ in nil }, signal: { _, _ in -1 }
             ),
-            macs: macs.macs, visitors: macs.visitors, openAddMac: {}, openRemoveMac: { _ in }
+            macs: macs.macs, visitors: macs.visitors, openAddMac: {}, openRemoveMac: { _ in }, openSetup: { [unowned self] in setupOpened += 1 }
         )
     }()
 }

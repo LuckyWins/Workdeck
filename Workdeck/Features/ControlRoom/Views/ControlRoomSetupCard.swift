@@ -27,20 +27,23 @@ extension EnvironmentValues {
     @Entry var controlRoomSettingsOpener: ControlRoomSettingsOpener?
 }
 
-/// The shapes and colors of first run's card (artboard 0E) beside those every card shares: its own on a dark window, on a
-/// light one the system's.
-nonisolated enum ControlRoomWelcomeCardMetrics {
-    static let width: CGFloat = 720
+/// The shapes and colors of the setup card (artboards 0Y and, on first run, 0E) beside those every card shares: its own on a
+/// dark window, on a light one the system's.
+nonisolated enum ControlRoomSetupCardMetrics {
+    static let width: CGFloat = 600
+    /// With the introduction.
+    static let firstRunWidth: CGFloat = 720
     static let top: CGFloat = 40
     static let highlightRadius: CGFloat = 12
     static let markSize: CGFloat = 22
+    /// Between a section's rows, and its title and the first.
+    static let rowSpacing: CGFloat = 14
 
     /// The three cards' symbols: `#4DA3FF`, `#BF5AF2` and `#30D158`.
     static let chat = ControlRoomDialogCardMetrics.color(0x4D, 0xA3, 0xFF, light: .systemBlue)
     static let grid = ControlRoomDialogCardMetrics.color(0xBF, 0x5A, 0xF2, light: .systemPurple)
-    static let runs = ControlRoomDialogCardMetrics.color(0x30, 0xD1, 0x58, light: .systemGreen)
-    /// A step that is done: `#30D158` with a check in `#101114`; the system green with a white one.
-    static let done = runs
+    /// Also what is done: `#30D158` with a check in `#101114`; the system green with a white one.
+    static let done = ControlRoomDialogCardMetrics.color(0x30, 0xD1, 0x58, light: .systemGreen)
     static let check = ControlRoomDialogCardMetrics.color(0x10, 0x11, 0x14, light: .white)
 
     /// The space between lines that makes a line of `size` pt text `height` times as tall as its size.
@@ -50,44 +53,48 @@ nonisolated enum ControlRoomWelcomeCardMetrics {
     }
 }
 
-/// First run's card (dialogs spec §6, artboard 0E) on the shell every card shares: what Control Room is, in three cards, the
-/// one that waits for other Macs dimmed; then what is ready on this Mac and what is left to turn on, each step's button in its
-/// row; over the privacy line and "Open Control Room". Return, ⌘↩, Esc and a click on the dim do as that button: they close
-/// it, and so does ⌘N, which starts a chat then. The card itself has the keyboard; Tab goes to the steps' buttons, Space
-/// presses them, and none closes the card.
-struct ControlRoomWelcomeCard: View {
-    let model: WelcomeModel
+/// The setup card (other Macs clarity spec §6, artboard 0Y) on the shell every card shares: what Control Room needs on this
+/// Mac, for its own chats and for seeing it from others, each as it is now, with the button that does it in its row. On first
+/// run (dialogs spec §6, artboard 0E) what Control Room is and what it found come first. Return, ⌘↩, Esc and a click on the
+/// dim do as its button: they close it, and so does ⌘N, which starts a chat then. The card itself has the keyboard; Tab goes
+/// to the rows' buttons, Space presses them, and none closes the card.
+struct ControlRoomSetupCard: View {
+    let model: SetupModel
     let dialogs: ControlRoomDialogs
 
     @Environment(\.controlRoomSettingsOpener) private var opener
     @Environment(\.openSettings) private var openSettings
-    /// Read for its change: tmux may be installed in Terminal while the card is open, and nothing tells of that.
-    @Environment(\.appearsActive) private var appearsActive
 
     private typealias Metrics = ControlRoomDialogCardMetrics
-    private typealias Card = ControlRoomWelcomeCardMetrics
+    private typealias Card = ControlRoomSetupCardMetrics
     private typealias Words = ControlRoomText
 
     var body: some View {
-        let _ = appearsActive
+        let isFirstRun = model.isFirstRun, rows = model.rows
         ControlRoomDialogCard(
-            label: Words.welcomeTitle, width: Card.width, top: Card.top, canDismiss: true, onCancel: close, onConfirm: close
+            label: Words.setupTitle, width: isFirstRun ? Card.firstRunWidth : Card.width, top: Card.top, canDismiss: true,
+            onCancel: close, onConfirm: close
         ) {
-            header
-            highlights
-            steps
+            if isFirstRun {
+                introduction
+                highlights
+                ControlRoomSetupStep(title: Words.welcomeMac, note: Text(verbatim: Words.welcomeFound(model.found)), step: .done)
+            }
+            header(rows, size: isFirstRun ? 16 : 20)
+            section(Words.setupChats, rows.filter { !$0.item.isForOtherMacs })
+            section(Words.setupOthers, rows.filter(\.item.isForOtherMacs))
         } buttons: {
             HStack(spacing: 10) {
-                Text(verbatim: Words.welcomePrivacy)
-                    .font(.system(size: 11.5))
+                Text(verbatim: isFirstRun ? Words.welcomePrivacy : Words.setupAgain)
+                    .font(.system(size: isFirstRun ? 11.5 : 12))
                     .lineSpacing(ControlRoomCloseCardMetrics.lineSpacing(size: 11.5))
                     .foregroundStyle(Color(nsColor: Metrics.note))
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                ControlRoomCardButton(title: Words.welcomeOpen, kind: .main, action: close)
+                ControlRoomCardButton(title: isFirstRun ? Words.welcomeOpen : Words.setupDone, kind: isFirstRun ? .main : .plain, action: close)
             }
         }
-        .background { ControlRoomWelcomeSight(onSeen: model.seen).allowsHitTesting(false) }
+        .background { ControlRoomSetupSight(onSeen: model.seen).allowsHitTesting(false) }
     }
 
     /// Answered, it was seen, whatever the window said.
@@ -96,9 +103,10 @@ struct ControlRoomWelcomeCard: View {
         dialogs.close()
     }
 
-    /// The review waits in Settings, as it does after the popover's switch.
-    private func connect() {
-        model.reviewHooks()
+    private func act(on row: SetupRow) {
+        model.act(on: row.item)
+        guard row.step == .connect else { return }
+        // The review waits in Settings, as it does after the popover's switch.
         if let opener {
             opener()
         } else {
@@ -109,7 +117,43 @@ struct ControlRoomWelcomeCard: View {
 
     // MARK: Its rows
 
-    private var header: some View {
+    private func header(_ rows: [SetupRow], size: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: Words.setupTitle)
+                .font(.system(size: size, weight: .bold))
+                .foregroundStyle(Color(nsColor: Metrics.text))
+                .accessibilityAddTraits(.isHeader)
+            Text(verbatim: Words.setupLeft(model.left, of: rows.count))
+                .font(.system(size: 13))
+                .foregroundStyle(Color(nsColor: Metrics.note))
+        }
+    }
+
+    private func section(_ title: String, _ rows: [SetupRow]) -> some View {
+        VStack(alignment: .leading, spacing: Card.rowSpacing) {
+            Text(verbatim: title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color(nsColor: Metrics.note))
+                .accessibilityAddTraits(.isHeader)
+            ForEach(rows, id: \.item) { row in
+                ControlRoomSetupStep(
+                    title: Words.setupName(row.item), note: note(of: row), step: row.step, button: Words.setupButton(row.step),
+                    action: { act(on: row) }
+                )
+            }
+        }
+    }
+
+    private func note(of row: SetupRow) -> Text {
+        if row.item == .launchAtLogin, row.step == .turnOn, let problem = model.launchProblem { return Text(verbatim: problem) }
+        if row.step == .installTmux, model.terminalFailed { return Text(verbatim: Words.setupTerminalFailed) }
+        let note = Words.setupNote(row, userName: model.userName, isRemoteLoginOn: model.isRemoteLoginOn)
+        guard row.step == .installing, let command = note.range(of: Words.setupInstallCommand) else { return Text(verbatim: note) }
+        let code = Text(verbatim: Words.setupInstallCommand).font(.system(size: 11.5, design: .monospaced)).foregroundStyle(Color(nsColor: Metrics.text))
+        return Text("\(Text(verbatim: String(note[..<command.lowerBound])))\(code)")
+    }
+
+    private var introduction: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(verbatim: Words.welcomeNew.uppercased())
                 .font(.system(size: 12, weight: .semibold))
@@ -129,7 +173,7 @@ struct ControlRoomWelcomeCard: View {
         HStack(alignment: .top, spacing: 10) {
             highlight("number", Card.chat, Words.welcomeChat, Words.welcomeChatNote)
             highlight("square.grid.2x2.fill", Card.grid, Words.welcomeGrid, Words.welcomeGridNote)
-            highlight("play.fill", Card.runs, Words.welcomeRuns, Words.welcomeRunsNote, isComing: true)
+            highlight("play.fill", Card.done, Words.welcomeRuns, Words.welcomeRunsNote, isComing: true)
         }
         // As tall as the tallest, not as the card.
         .fixedSize(horizontal: false, vertical: true)
@@ -165,68 +209,46 @@ struct ControlRoomWelcomeCard: View {
         .opacity(isComing ? ControlRoomChoiceMetrics.dimmed : 1)
         .accessibilityElement(children: .combine)
     }
-
-    private var steps: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: Words.welcomeSteps.uppercased())
-                .font(.system(size: 11, weight: .semibold))
-                .tracking(0.66)
-                .foregroundStyle(Color(nsColor: ControlRoomLimitCardMetrics.caption))
-                .accessibilityLabel(Words.welcomeSteps)
-                .accessibilityAddTraits(.isHeader)
-            ControlRoomWelcomeStep(title: Words.welcomeMac, note: Words.welcomeFound(model.found), isDone: true)
-            ControlRoomWelcomeStep(
-                title: Words.welcomeTmux, note: model.tmuxNote, isDone: model.runsInTmux,
-                button: model.runsInTmux ? nil : Words.welcomeTurnOn, isEnabled: model.canTurnOnTmux, action: model.turnOnTmux
-            )
-            if model.needsHooks {
-                ControlRoomWelcomeStep(
-                    title: Words.welcomeHooks, note: Words.welcomeHooksNote, isDone: false, button: Words.welcomeConnect, action: connect
-                )
-            }
-        }
-    }
 }
 
-/// A step of first run's card: done or not, what it is and why, and the button that does it.
-private struct ControlRoomWelcomeStep: View {
+/// A row of the setup card: whether it is done, what it is and how it stands, and the button that does it.
+private struct ControlRoomSetupStep: View {
     let title: String
-    let note: String
-    let isDone: Bool
-    /// `nil` once there is nothing to press.
+    let note: Text
+    let step: SetupStep
+    /// `nil` when there is nothing to press.
     var button: String?
-    var isEnabled = true
     var action: () -> Void = {}
 
     @State private var hasKeyboard = false
 
     private typealias Metrics = ControlRoomDialogCardMetrics
-    private typealias Card = ControlRoomWelcomeCardMetrics
+    private typealias Card = ControlRoomSetupCardMetrics
 
     var body: some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                mark
+                mark.accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: title)
                         .font(.system(size: 13.5, weight: .bold))
                         .foregroundStyle(Color(nsColor: Metrics.text))
-                    Text(verbatim: note)
+                    note
                         .font(.system(size: 12))
+                        .lineSpacing(Card.lineSpacing(size: 12, height: 1.4))
                         .foregroundStyle(Color(nsColor: Metrics.note))
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(title), \(note)")
-            .accessibilityValue(isDone ? "done" : "not done")
+            .accessibilityElement(children: .combine)
+            .accessibilityValue(ControlRoomText.setupState(step))
             if let button {
-                ControlRoomCardButton(title: button, isSmall: true, isEnabled: isEnabled, action: action)
+                ControlRoomCardButton(title: button, kind: isMain ? .main : .plain, isSmall: true, action: action)
                     .accessibilityHidden(true)
-                    .modifier(ControlRoomChoiceFocus(isOn: hasKeyboard && isEnabled, radius: Metrics.buttonRadius))
+                    .modifier(ControlRoomChoiceFocus(isOn: hasKeyboard, radius: Metrics.buttonRadius))
                     .overlay {
-                        ControlRoomCardStop(label: "\(button), \(title)", isEnabled: isEnabled, onFocusChange: { hasKeyboard = $0 }, action: action)
+                        ControlRoomCardStop(label: "\(button), \(title)", onFocusChange: { hasKeyboard = $0 }, action: action)
                     }
             }
         }
@@ -235,24 +257,32 @@ private struct ControlRoomWelcomeStep: View {
         .background(RoundedRectangle(cornerRadius: ControlRoomChoiceMetrics.radius, style: .continuous).fill(Color(nsColor: Metrics.box)))
     }
 
+    private var isMain: Bool { step != .installing && step != .needsBrew }
+
     private var mark: some View {
         ZStack {
-            if isDone {
+            switch step {
+            case .done:
                 Circle().fill(Color(nsColor: Card.done))
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(Color(nsColor: Card.check))
-            } else {
+            case .unknown:
                 Circle().strokeBorder(Color(nsColor: ControlRoomLimitCardMetrics.caption), lineWidth: 1.5)
+            default:
+                Circle().strokeBorder(Color(nsColor: ControlRoomChoiceMetrics.high), lineWidth: 1.5)
+                Text(verbatim: "!")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.high))
             }
         }
         .frame(width: Card.markSize, height: Card.markSize)
     }
 }
 
-/// Lies behind first run's card and says when it is on screen: its window visible, not only made or ordered in under others,
+/// Lies behind the setup card and says when it is on screen: its window visible, not only made or ordered in under others,
 /// on another Space or a dark display.
-private struct ControlRoomWelcomeSight: NSViewRepresentable {
+private struct ControlRoomSetupSight: NSViewRepresentable {
     let onSeen: () -> Void
 
     final class Sight: NSView {

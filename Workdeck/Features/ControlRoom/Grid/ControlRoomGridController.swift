@@ -162,9 +162,13 @@ final class ControlRoomGridController {
     @ObservationIgnored var limitSwitchSources: ((_ sessionID: String) -> LimitSwitchSources)?
     /// The names of the accounts that are on; set by the app.
     @ObservationIgnored var accountsOn: () -> [String] = { [] }
-    /// What first run's card is about; `nil`, or an answer of `nil`, greets no one. Set by the app once it knows that no
-    /// test hosts it.
-    @ObservationIgnored var welcomeSources: (() -> WelcomeSources?)?
+    /// What the setup check is about; `nil` checks nothing and greets no one. Set by the app once it knows that no test
+    /// hosts it.
+    @ObservationIgnored var setupSources: (() -> SetupSources)?
+    /// Whether first run's card may come up by itself now.
+    @ObservationIgnored var mayGreet: () -> Bool = { true }
+    /// The setup check, for the line under the list and the card; made as the window first opens.
+    private(set) var setup: SetupModel?
     /// The window opened for someone first run's card has not greeted, and another card was in its way.
     @ObservationIgnored private var greetingIsDue = false
     /// The other Macs, for the list's section and the cards that add and remove one; set by the app.
@@ -284,6 +288,7 @@ final class ControlRoomGridController {
                 pastChats?.forget()
             }
         }
+        if isOpen { makeSetup() }
         let card = isOpen ? dueCard?() : nil
         dueCard = nil
         if let card { dialogs.show(card) }
@@ -301,8 +306,26 @@ final class ControlRoomGridController {
     private func greetWhenFree() {
         guard greetingIsDue, !showsCard else { return }
         greetingIsDue = false
-        guard let sources = welcomeSources?() else { return }
-        dialogs.show(.welcome(WelcomeModel(sources: sources, onSeen: { [store] in store.saveWelcomeShown() })))
+        // Opened by hand, it was seen meanwhile.
+        guard !store.loadWelcomeShown(), mayGreet(), let card = setupCard() else { return }
+        dialogs.show(card)
+    }
+
+    /// Opens the setup card, from the line under the list or from Settings; `false` while any card shows.
+    @discardableResult
+    func openSetup() -> Bool {
+        guard setupSources != nil else { return false }
+        return showMacCard { [weak self] in self?.setupCard() }
+    }
+
+    private func setupCard() -> ControlRoomDialogs.Kind? {
+        makeSetup()
+        setup?.willShow()
+        return setup.map { .setup($0) }
+    }
+
+    private func makeSetup() {
+        if setup == nil, let setupSources { setup = SetupModel(sources: setupSources(), store: store) }
     }
 
     // MARK: Picker
@@ -1372,7 +1395,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .welcome, .addMac, .removeMac, .ownGrid, nil: false
+        case .setup, .addMac, .removeMac, .ownGrid, nil: false
         }
     }
 
@@ -1444,10 +1467,10 @@ final class ControlRoomGridController {
         return dialogs.show(.newChat(model))
     }
 
-    /// ⌘N. First run's card says to start a chat with it: the card is done then, as with any answer. Over any other card the
-    /// key does nothing.
+    /// ⌘N. First run's card says to start a chat with it: the setup card is done then, as with any answer. Over any other card
+    /// the key does nothing.
     func newChatByKey() {
-        if case let .welcome(model) = dialogs.open {
+        if case let .setup(model) = dialogs.open {
             model.seen()
             dialogs.close()
         }

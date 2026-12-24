@@ -1,0 +1,454 @@
+import AppKit
+import Carbon.HIToolbox
+import ServiceManagement
+import SwiftUI
+import Testing
+@testable import Workdeck
+
+/// The setup card (other Macs clarity spec §6, artboard 0Y; on first run with the introduction of the dialogs spec §6, 0E) and
+/// the line under the list, in Control Room's window: what they show, their keys and buttons, and when the card counts as
+/// seen, on made-up chats and settings. What is found and done is `SetupModelTests`'. One test at a time, as in
+/// `ControlRoomNewChatCardTests`.
+@MainActor
+@Suite(.serialized)
+struct ControlRoomSetupCardTests {
+    private typealias Views = ControlRoomGridViewsTests
+    private typealias Cards = ControlRoomNewChatCardTests
+    private typealias Text = ControlRoomText
+    private let setup = SetupFixture()
+    private let settingsWindow = SettingsWindow()
+
+    /// How often the card opened Settings, and whether the review was there by then.
+    @MainActor private final class SettingsWindow {
+        var opened: [Bool] = []
+    }
+
+    // MARK: What it shows
+
+    /// Top to bottom as the artboard, each button at the end of its row.
+    @Test func theCardShowsTheArtboardsRowsInOrder() async throws {
+        setup.facts[\.hasCodex] = true
+        setup.codexHooks.status = .connected
+        setup.codex.reviewHooksConnect()
+        setup.room.tmux.isAvailable = false
+        setup.login.status = .enabled
+        try await showWindow { window, _, _ in
+            let lines = try Self.lines(inTheCardOf: window)
+            var last: CGFloat = -1
+            for text in [
+                "Set up Control Room", "2 of 5 left", "Chats on this Mac", "Claude Code main", "Session hooks are off", "Codex",
+                "Session hooks are on", "tmux", "Not installed. Terminals", "See this Mac from your others", "Remote Login",
+                "sam.rivers may sign in", "Launch at login", "On, so this Mac is back", "Open it any time",
+            ] {
+                let line = try #require(lines.first { $0.shows(text) && $0.frame.minY > last - 2 }, "no \(text) after \(last): \(lines.map(\.text))")
+                last = line.frame.minY
+            }
+            #expect(!lines.contains { $0.shows("Every agent in one window") }, "the introduction is first run's")
+            for (button, row) in [("Connect…", "Claude Code main"), ("Install tmux…", "Not installed. Terminals")] {
+                let stop = try #require(Cards.stop(button, in: window)).frameInContent
+                let title = try #require(lines.first { $0.shows(row) })
+                #expect(abs(stop.midY - title.frame.midY) < 16 && stop.minX > title.frame.minX + 200, "\(button) is not in its row")
+            }
+        }
+    }
+
+    /// The introduction and the counts first, then the same rows; the privacy line and "Open Control Room" stay in view.
+    @Test func firstRunHasItsIntroduction() async throws {
+        try await showWindow(isFirstRun: true) { window, _, _ in
+            let lines = try Self.lines(inTheCardOf: window)
+            var last: CGFloat = -1
+            for text in [
+                "NEW IN WORKDECK", "Control Room", "Every agent in one window.", "One chat for all agents", "This Mac",
+                "4 chats found in 2 repositories", "Set up Control Room", "Chats on this Mac", "Workdeck keeps no copy",
+            ] {
+                let line = try #require(lines.first { $0.shows(text) && $0.frame.minY > last - 2 }, "no \(text) after \(last): \(lines.map(\.text))")
+                last = line.frame.minY
+            }
+            #expect(lines.contains { $0.shows("Open Control Room") })
+        }
+    }
+
+    /// 40 pt under the top; 600 pt wide, on first run 720.
+    @Test func theCardIsWhereTheSpecPutsIt() async throws {
+        for isFirstRun in [true, false] {
+            setup.defaults.removeObject(forKey: "controlRoom.welcomeShown")
+            try await showWindow(isFirstRun: isFirstRun) { window, _, _ in
+                let frame = try #require(Views.shownCardFrame(in: window))
+                let area = try #require(Views.detailFrame(in: window))
+                #expect(abs(frame.width - (isFirstRun ? 720 : 600)) < 1 && abs(frame.midX - area.midX) < 1 && abs(frame.minY - area.minY - 40) < 1)
+            }
+        }
+    }
+
+    /// The longest name an account can have, and the longest texts: nothing is cut, and nothing goes under a button.
+    @Test func everyRowIsWhole() async throws {
+        let name = "client-with-long-nam"
+        try #require(name.count == ClaudeInstance.maxNameLength)
+        setup.addAccount(name, hooks: .notConnected)
+        setup.room.tmux.isAvailable = false
+        setup.facts[\.brew] = nil
+        setup.facts[\.access] = .notAllowed
+        for size in [CGSize(width: 1400, height: 900), CGSize(width: ControlRoomWindow.minWidth, height: 900)] {
+            try await showWindow(size) { window, _, _ in
+                let card = try #require(Views.shownCardFrame(in: window))
+                let lines = try Self.lines(inTheCardOf: window)
+                for text in [name, "do not show anywhere", "then come back", "not among those it lets in", "until Workdeck is opened"] {
+                    // Its last words may be on a line of their own.
+                    let end = String(text.split(separator: " ").last!)
+                    let shown = lines.filter { $0.shows(end) }
+                    #expect(!shown.isEmpty, "no \(text): \(lines.map(\.text))")
+                }
+                for button in ["Connect…, Claude Code · \(name)", "Open brew.sh", "Open Settings", "Turn On, Launch at login"] {
+                    let stop = try #require(Cards.stop(button, in: window), "no \(button)").frameInContent
+                    #expect(stop.maxX <= card.maxX - 22, "\(button) reaches past its row")
+                }
+            }
+        }
+    }
+
+    @Test func voiceOverReadsARowItsStateAndItsButton() async throws {
+        setup.login.status = .enabled
+        setup.facts[\.access] = .unknown
+        try await showWindow { window, _, _ in
+            let rows = Self.elements(in: window)
+            func value(_ title: String) -> String? {
+                rows.first { $0.label.hasPrefix(title) }?.value
+            }
+            #expect(value("Claude Code · main") == "not done" && value("tmux") == "not done", "\(rows)")
+            #expect(value("Remote Login") == "not known" && value("Launch at login") == "done")
+            #expect(rows.contains { $0.label.contains("Session hooks are off: its chats do not show anywhere") })
+            #expect(Cards.stop("Connect…, Claude Code · main", in: window)?.accessibilityRole() == .button)
+            #expect(Cards.stop("Turn On, tmux", in: window) != nil && Cards.stop("Turn On, Launch at login", in: window) == nil)
+        }
+    }
+
+    /// Dimmed, with "Coming soon"; the other two are not.
+    @Test func theRunsCardIsComingSoon() async throws {
+        try await showWindow(isFirstRun: true) { window, _, _ in
+            let lines = try Self.lines(inTheCardOf: window)
+            let soon = lines.filter { $0.shows("Coming soon") }
+            let runs = try #require(lines.first { $0.shows("Tests on your fastest Mac") })
+            let mark = try #require(soon.first)
+            // The recognizer reads the card in pieces: every find is the same one.
+            #expect(soon.allSatisfy { abs($0.frame.midX - mark.frame.midX) < 8 && abs($0.frame.midY - mark.frame.midY) < 4 })
+            #expect(mark.frame.maxX > runs.frame.minX && abs(mark.frame.midY - runs.frame.midY) < 40)
+            let pixels = try Cards.Pixels(window, dark: true)
+            @MainActor func brightest(_ text: String) throws -> Int {
+                let frame = try #require(lines.first { $0.shows(text) }).frame
+                var found = 0
+                for x in stride(from: frame.minX, to: frame.maxX, by: 0.5) {
+                    for y in stride(from: frame.minY, to: frame.maxY, by: 0.5) {
+                        found = max(found, pixels.color(at: CGPoint(x: x, y: y)).red)
+                    }
+                }
+                return found
+            }
+            #expect(try brightest("Tests on your fastest Mac") < 170)
+            #expect(try brightest("One chat for all agents") > 200)
+            #expect(try brightest("Terminals side by side") > 200)
+        }
+    }
+
+    /// In the narrowest window, 600 pt tall, the card stays inside: its rows scroll, the privacy line and its button stay.
+    /// Tab shows the control it goes to.
+    @Test func aSmallWindowFitsTheCard() async throws {
+        try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 600), isFirstRun: true) { window, _, grid in
+            let frame = try #require(Views.shownCardFrame(in: window))
+            let area = try #require(Views.detailFrame(in: window))
+            #expect(frame.minX >= area.minX + 19 && frame.maxX <= area.maxX - 19 && frame.maxY <= area.maxY - 19, "\(frame) in \(area)")
+            let lines = try Self.lines(inTheCardOf: window)
+            #expect(lines.contains { $0.shows("Open Control Room") } && lines.contains { $0.shows("Workdeck keeps no copy") })
+            Cards.tab([.shift], in: window)
+            let last = try #require(window.firstResponder as? ControlRoomCardStop.Stop)
+            #expect(last.accessibilityLabel() == "Turn On, Launch at login")
+            await Views.expectSoon("the last button is still under the fold") {
+                frame.contains(last.frameInContent) && last.visibleRect.height > last.bounds.height - 1
+            }
+            Self.clickOpen(in: window)
+            await Views.expectSoon { grid.dialogs.open == nil }
+        }
+    }
+
+    // MARK: What it does
+
+    /// Space on "Turn On" (Tab goes to it first): the row is checked, its button gone, and the card keeps the keyboard.
+    @Test func turnOnChecksItsRow() async throws {
+        setup.connectHooks()
+        try await showWindow { window, _, grid in
+            let isOn = try Self.isChecked("Installed", in: window)
+            #expect(!isOn)
+            #expect(try Self.isChecked("Session hooks are on", in: window))
+            Cards.tab(in: window)
+            #expect((window.firstResponder as? ControlRoomCardStop.Stop)?.accessibilityLabel() == "Turn On, tmux")
+            Cards.type(" ", in: window)
+            #expect(setup.settings.runsTerminalChatsInTmux)
+            await Views.expectSoon("Turn On stayed") { Cards.stop("Turn On, tmux", in: window) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(try Self.isChecked("Chats run in it", in: window))
+            #expect(Views.shownCard(in: window).map { window.firstResponder === $0 } == true, "the card lost the keyboard")
+            #expect(grid.dialogs.open != nil)
+            Cards.return(in: window)
+            #expect(grid.dialogs.open == nil)
+        }
+    }
+
+    /// Turned on in Settings or by `workdeck /settings` meanwhile.
+    @Test func theRowFollowsTheSetting() async throws {
+        try await showWindow { window, _, _ in
+            #expect(Cards.stop("Turn On, tmux", in: window) != nil)
+            setup.settings.runsTerminalChatsInTmux = true
+            await Views.expectSoon("the row did not follow") { Cards.stop("Turn On, tmux", in: window) == nil }
+        }
+    }
+
+    /// Without tmux there is a way to it and no Turn On; the row follows as Terminal has installed it, with the window as it is.
+    @Test func tmuxIsInstalledThenTurnedOn() async throws {
+        setup.room.tmux.isAvailable = false
+        try await showWindow { window, _, _ in
+            #expect(Cards.stop("Turn On, tmux", in: window) == nil)
+            try Cards.press("Install tmux…", in: window)
+            await Views.expectSoon("no way back to Terminal") { Cards.stop("Show, tmux", in: window) != nil }
+            #expect(Cards.stop("Turn On, tmux", in: window) == nil && Cards.stop("Install tmux…", in: window) == nil)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("brew install tmux") })
+            setup.room.tmux.isAvailable = true
+            await Views.expectSoon("tmux was not looked for") { Cards.stop("Turn On, tmux", in: window) != nil }
+        }
+        #expect(setup.launcher.commands.count == 1)
+    }
+
+    /// Back from Homebrew's page or System Settings.
+    @Test func itLooksAgainAsTheWindowBecomesKey() async throws {
+        setup.room.tmux.isAvailable = false
+        setup.facts[\.brew] = nil
+        try await showWindow { window, _, _ in
+            #expect(Cards.stop("Open brew.sh", in: window) != nil)
+            setup.facts[\.brew] = "/usr/local/bin/brew"
+            setup.login.status = .enabled
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(Cards.stop("Open brew.sh", in: window) != nil, "it looked with nothing to look for")
+            NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
+            await Views.expectSoon("it did not look again") {
+                Cards.stop("Install tmux…", in: window) != nil && Cards.stop("Turn On, Launch at login", in: window) == nil
+            }
+        }
+    }
+
+    /// "Connect…" opens Settings with the review of `settings.json`, and the card stays; the tick comes once they are written.
+    @Test func connectOpensSettingsAndTheCardStays() async throws {
+        setup.hooks.plan = sampleChange()
+        try await showWindow { window, _, grid in
+            try Cards.press("Connect…", in: window)
+            #expect(settingsWindow.opened == [true])
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(setup.hooks.reviewedConnects.isEmpty && Cards.stop("Connect…", in: window) != nil)
+            #expect(grid.dialogs.open != nil)
+            #expect(try !Self.isChecked("Session hooks are off", in: window))
+            setup.sessions.confirmHooksReview()
+            await Views.expectSoon("the button stayed") { Cards.stop("Connect…", in: window) == nil }
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            #expect(try Self.isChecked("Session hooks are on", in: window))
+            #expect(grid.dialogs.open != nil)
+        }
+    }
+
+    // MARK: The line under the list
+
+    @Test func theLineOpensTheCardAndHides() async throws {
+        try await showWindow(opensCard: false) { window, _, grid in
+            @MainActor func line() async throws -> [Cards.Line] {
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+                let area = try #require(Views.detailFrame(in: window))
+                return try Cards.lines(in: window, area: CGRect(x: 0, y: area.maxY - 140, width: area.minX, height: 140))
+            }
+            await Views.expectSoon { grid.setup?.firstMissing != nil }
+            var lines = try await line()
+            let open = try #require(lines.first { $0.shows("Set up") }, "\(lines.map(\.text))")
+            #expect(lines.contains { $0.shows("Session hooks") })
+            #expect(setup.facts[\.asked] == 0, "Remote Login was looked at for the line")
+            Views.click(at: open.frame.center, in: window)
+            guard case .setup = grid.dialogs.open else {
+                Issue.record("Set up… did not open the card")
+                return
+            }
+            await Views.expectSoon { Views.shownCard(in: window).map { window.firstResponder === $0 } ?? false }
+            Cards.escape(in: window)
+            await Views.expectSoon { Views.shownCard(in: window) == nil }
+            // ×, at the end of the line.
+            Views.click(at: CGPoint(x: open.frame.maxX + 11 + 8 + 9, y: open.frame.midY), in: window)
+            await Views.expectSoon("× did not hide it") { grid.setup?.firstMissing == nil }
+            lines = try await line()
+            #expect(!lines.contains { $0.shows("Set up") || $0.shows("Session hooks") })
+            setup.setUpChats()
+            await Views.expectSoon { setup.store.loadSetupHidden().isEmpty }
+            #expect(grid.setup?.firstMissing == nil)
+        }
+    }
+
+    /// The collapsed list has no room for it, and nothing is looked at for it.
+    @Test func theCollapsedListHasNoLine() async throws {
+        try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 700), opensCard: false) { window, _, grid in
+            await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
+            #expect(grid.setup != nil && Views.sidebarWidth(in: window) < 120)
+            let lines = try Cards.lines(in: window)
+            #expect(!lines.contains { $0.shows("Set up") })
+        }
+    }
+
+    // MARK: Closing it
+
+    /// Return, ⌘↩, Esc, its button and a click on the dim. Until then no key reaches a pane, and the card is spent by the
+    /// answer. Nothing had the keyboard before it, so the list gets it then, as in a window that opens without a card.
+    @Test func everyAnswerClosesIt() async throws {
+        let answers: [(String, (NSWindow) throws -> Void)] = [
+            ("Return", { Cards.return(in: $0) }), ("⌘↩", { Cards.commandReturn(in: $0) }), ("Esc", { Cards.escape(in: $0) }),
+            ("its button", { Self.clickOpen(in: $0) }),
+            ("the dim", { window in
+                let area = try #require(Views.detailFrame(in: window))
+                Views.click(at: CGPoint(x: area.minX + 30, y: area.maxY - 30), in: window)
+            }),
+        ]
+        for (name, answer) in answers {
+            setup.defaults.removeObject(forKey: "controlRoom.welcomeShown")
+            try await showWindow(isFirstRun: true) { window, room, grid in
+                Cards.type("x", in: window)
+                Views.press("1", characters: "¡", modifiers: .option, keyCode: UInt16(kVK_ANSI_1), in: window)
+                #expect(grid.dialogs.open != nil && grid.keyboardSlot == nil && !setup.isSpent)
+                try answer(window)
+                await Views.expectSoon("\(name) did not close it") { grid.dialogs.open == nil }
+                await Views.expectSoon { Views.shownCard(in: window) == nil }
+                #expect(setup.isSpent, "\(name) did not spend it")
+                #expect(room.filter.chat == nil)
+                Cards.arrow(.down, in: window)
+                await Views.expectSoon("↓ does nothing after \(name)") { room.filter.chat != nil }
+            }
+        }
+    }
+
+    /// Its own text says "Start one with ⌘N.": the key closes it, seen as with any answer, and opens the New chat card.
+    @Test func commandNStartsAChatFromIt() async throws {
+        let chat = NewChatFixture()
+        try await showWindow(isFirstRun: true) { window, _, grid in
+            grid.newChatSources = { chat.sources }
+            // From one of its buttons too.
+            Cards.tab(in: window)
+            let opening = grid.dialogs.openings
+            Cards.commandN(in: window)
+            guard case .newChat = grid.dialogs.open else {
+                Issue.record("⌘N did not open the New chat card")
+                return
+            }
+            #expect(setup.isSpent && grid.dialogs.openings == opening + 1)
+            await Views.expectSoon("the New chat card did not take the keyboard") {
+                ControlRoomCardKeyboard.Holder.isInCard(window.firstResponder, of: window)
+            }
+            Cards.escape(in: window)
+            #expect(grid.dialogs.open == nil)
+        }
+    }
+
+    // MARK: Seen
+
+    /// Spent once its window is on screen, answered or not: not while the window is only made, or lies where no one sees it.
+    @Test func itCountsOnceItIsOnScreen() async throws {
+        let (controller, grid) = setup.make()
+        let host = NSHostingView(rootView: ControlRoomWindow(controller: controller, grid: grid).environment(\.controlRoomPaneTmux, .testEnding))
+        host.sceneBridgingOptions = [.toolbars, .title]
+        host.sizingOptions = []
+        let window = SeenWindow(
+            contentRect: CGRect(x: -20_000, y: -20_000, width: 1100, height: 700), styleMask: [.titled, .resizable, .fullSizeContentView],
+            backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer {
+            window.close()
+            window.contentView = nil
+        }
+        window.orderFrontRegardless()
+        await Views.expectSoon { Views.shownCard(in: window) != nil }
+        await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+        #expect(!setup.isSpent, "no one saw it")
+        window.isOnScreen = true
+        #expect(setup.isSpent)
+        #expect(grid.dialogs.open != nil)
+    }
+
+    /// Says itself whether it is on screen, as no window of the tests is.
+    private final class SeenWindow: OffscreenWindow {
+        var isOnScreen = false {
+            didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
+        }
+
+        override var occlusionState: NSWindow.OcclusionState {
+            isOnScreen ? .visible : []
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Control Room's window with the fixture's four chats in two repositories, and the setup card, on first run or opened again;
+    /// the setting is off and the hooks are not connected unless the test says so.
+    private func showWindow(
+        _ size: CGSize = CGSize(width: 1400, height: 900), isFirstRun: Bool = false,
+        opensCard: Bool = true, _ body: (NSWindow, ControlRoomController, ControlRoomGridController) async throws -> Void
+    ) async throws {
+        await setup.room.fill()
+        if !isFirstRun { setup.store.saveWelcomeShown() }
+        let (controller, grid) = setup.make()
+        let view = ControlRoomWindow(controller: controller, grid: grid)
+            .environment(\.controlRoomPaneTmux, Views.sleepingClient)
+            .environment(\.controlRoomSettingsOpener, ControlRoomSettingsOpener(opener: ObjectIdentifier(settingsWindow)) { [settingsWindow, setup] in
+                settingsWindow.opened.append(setup.sessions.hooksReview != nil)
+            })
+            .preferredColorScheme(.dark)
+        try await Views.show(view, size: size) { window in
+            window.appearance = NSAppearance(named: .darkAqua)
+            await controller.settle()
+            if opensCard {
+                if !isFirstRun { #expect(grid.openSetup()) }
+                await Views.expectSoon("the card does not have the keyboard") {
+                    Views.shownCard(in: window).map { window.firstResponder === $0 } ?? false
+                }
+                await Views.expectSoon("nothing was looked at") { grid.setup?.rows.first?.step != .unknown }
+            }
+            await ControlRoomHosting.poll(timeout: .milliseconds(150)) { false }
+            try await body(window, controller, grid)
+        }
+    }
+
+    /// The lines of the card, whole and in pieces: the recognizer passes over some of the lines as long as the card is wide.
+    private static func lines(inTheCardOf window: NSWindow) throws -> [Cards.Line] {
+        let area = try #require(Views.shownCardFrame(in: window))
+        let pieces = [0, 1.0 / 3, 2.0 / 3].map { CGRect(x: area.minX + $0 * area.width, y: area.minY, width: area.width / 3, height: area.height) }
+        return try ([area] + pieces).flatMap { try Cards.lines(in: window, area: $0) }.sorted { $0.frame.minY < $1.frame.minY }
+    }
+
+    /// Whether the row with the note `note` has its tick: green around the middle of its mark.
+    private static func isChecked(_ note: String, in window: NSWindow) throws -> Bool {
+        let card = try #require(Views.shownCardFrame(in: window))
+        let lines = try lines(inTheCardOf: window)
+        let line = try #require(lines.first { $0.shows(note) }, "no row \(note): \(lines.map(\.text))")
+        // 22 pt of the card, 12 of the row and half of the mark, which is in the middle of the two lines.
+        let mark = CGPoint(x: card.minX + 22 + 12 + 11, y: line.frame.midY - 9)
+        let pixels = try Cards.Pixels(window, dark: true)
+        return [-7.5, 7.5].allSatisfy { pixels.isNear((0x30, 0xD1, 0x58), at: CGPoint(x: mark.x + $0, y: mark.y)) }
+    }
+
+    /// The labels and values VoiceOver has of the window's elements.
+    private static func elements(in window: NSWindow) -> [(label: String, value: String?)] {
+        guard let content = window.contentView else { return [] }
+        func text(_ name: String, of element: NSObject) -> String? {
+            let selector = NSSelectorFromString(name)
+            return element.responds(to: selector) ? element.perform(selector)?.takeUnretainedValue() as? String : nil
+        }
+        return ControlRoomMarkdownViewTests.elements(in: content) { element in
+            text("accessibilityLabel", of: element).map { ($0, text("accessibilityValue", of: element)) }
+        }
+    }
+
+    private static func clickOpen(in window: NSWindow) {
+        guard let button = Views.closeCardButton([Text.welcomeOpen], index: 0, in: window) else { return }
+        Views.click(at: button, in: window)
+    }
+}

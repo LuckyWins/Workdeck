@@ -690,7 +690,7 @@ final class AccountSwitcherTests {
     /// A × clicked just before the card opened asks once the card is gone: not about a chat that has moved.
     @Test(arguments: End.allCases) func aQuestionAboutTheChatGoesWithIt(end: End) async {
         let switcher = await open()
-        #expect(grid.dialogs.show(.welcome(WelcomeModel())))
+        #expect(grid.dialogs.show(.setup(SetupModel())))
         await grid.close(1, session: "c1")
         #expect(grid.closeConfirmation?.session == "c1")
         tmux.endSucceeds = end == .ended

@@ -30,7 +30,7 @@ nonisolated enum ControlRoomAddMacCardMetrics {
 
     /// The space between lines of `size` pt text that are 1.45 times as tall as it.
     static func lineSpacing(size: CGFloat) -> CGFloat {
-        ControlRoomWelcomeCardMetrics.lineSpacing(size: size, height: 1.45)
+        ControlRoomSetupCardMetrics.lineSpacing(size: size, height: 1.45)
     }
 }
 
@@ -235,7 +235,7 @@ struct ControlRoomAddMacCard: View {
         HStack(spacing: 10) {
             Text(verbatim: error.message(model.name))
                 .font(.system(size: 12.5))
-                .lineSpacing(ControlRoomWelcomeCardMetrics.lineSpacing(size: 12.5, height: 1.4))
+                .lineSpacing(ControlRoomSetupCardMetrics.lineSpacing(size: 12.5, height: 1.4))
                 .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.warning))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

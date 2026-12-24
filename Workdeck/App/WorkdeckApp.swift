@@ -66,6 +66,6 @@ private struct SettingsContent: View {
     let appDelegate: AppDelegate
 
     var body: some View {
-        SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux, tmuxServer: appDelegate.tmuxStarter, macs: appDelegate.macs, visitors: appDelegate.visitors, openAddMac: appDelegate.openAddMac, openRemoveMac: appDelegate.openRemoveMac)
+        SettingsView(settings: appDelegate.settings, controller: appDelegate.lidSleep, claudeCode: appDelegate.claudeCode, instances: appDelegate.instances, codex: appDelegate.codex, notes: appDelegate.notes, notesShortcuts: appDelegate.notesShortcuts, demo: appDelegate.demo, updates: appDelegate.updates, feedback: appDelegate.feedback, commandLineTool: appDelegate.commandLineTool, tmux: appDelegate.workdeckTmux, tmuxServer: appDelegate.tmuxStarter, macs: appDelegate.macs, visitors: appDelegate.visitors, openAddMac: appDelegate.openAddMac, openRemoveMac: appDelegate.openRemoveMac, openSetup: appDelegate.openSetup)
     }
 }

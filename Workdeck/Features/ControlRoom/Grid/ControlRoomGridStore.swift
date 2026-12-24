@@ -2,8 +2,8 @@ import Foundation
 
 /// Keeps the grid in `UserDefaults`: the layout and six tmux session names (a session name, never a chat's text; another
 /// Mac's with that Mac's ID, never its name), the pinned slots, and among them the ones the user left empty; each
-/// layout's sizes and the user's own grids, in numbers; the chat panel's state and width; and whether first run's card
-/// has been seen.
+/// layout's sizes and the user's own grids, in numbers; the chat panel's state and width; whether first run's card has
+/// been seen; and what the setup line was hidden for, by its kind.
 @MainActor final class ControlRoomGridStore {
     private enum Keys {
         static let layout = "controlRoom.grid.layout"
@@ -16,6 +16,7 @@ import Foundation
         static let chatPanelHidden = "controlRoom.chatPanelHidden"
         static let chatPanelWidth = "controlRoom.chatPanelWidth"
         static let welcomeShown = "controlRoom.welcomeShown"
+        static let setupHidden = "controlRoom.setup.hidden"
     }
 
     private let defaults: UserDefaults
@@ -120,6 +121,15 @@ import Foundation
 
     func saveWelcomeShown() {
         defaults.set(true, forKey: Keys.welcomeShown)
+    }
+
+    /// What was missing as the setup line was hidden (`SetupItem.name`, no account's name).
+    func loadSetupHidden() -> Set<String> {
+        Set(defaults.stringArray(forKey: Keys.setupHidden) ?? [])
+    }
+
+    func saveSetupHidden(_ names: Set<String>) {
+        defaults.set(names.sorted(), forKey: Keys.setupHidden)
     }
 
     /// The layout's identifier, not its sizes: a drag under way is not over yet (`saveSizes`).

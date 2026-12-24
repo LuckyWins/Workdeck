@@ -21,6 +21,7 @@ struct CodexSettingsSection: View {
                         .disabled(!sessions.canConnectHooks)
                 }
             }
+            .id(SettingsReveal.codexHooks)
             if let review = sessions.hooksReview {
                 SettingsChangeReview(review: review, onCancel: sessions.cancelHooksReview, onConfirm: sessions.confirmHooksReview)
             }

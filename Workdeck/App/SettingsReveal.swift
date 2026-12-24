@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Scrolls Settings, one long form, to a place once it is asked for from outside it: the session hooks' row, with the review
-/// under it or in the section's footer the reason there is none, or the Macs. Settings may be open already or open with it.
-/// What Settings' own buttons open is in view.
+/// Scrolls Settings, one long form, to a place once it is asked for from outside it: the session hooks' row, Claude Code's or
+/// Codex's, with the review under it or in the section's footer the reason there is none, or the Macs. Settings may be open
+/// already or open with it. What Settings' own buttons open is in view.
 struct SettingsReveal: ViewModifier {
     static let hooks = "session hooks"
+    static let codexHooks = "codex session hooks"
     static let macs = "macs"
 
     struct Place {

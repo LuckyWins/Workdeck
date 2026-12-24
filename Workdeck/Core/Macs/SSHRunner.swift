@@ -87,7 +87,7 @@ nonisolated enum SSHEnvironment {
 }
 
 nonisolated struct SystemSSH: SSHRunning {
-    /// Tests give another.
+    /// Another short one may be run the same way (`SystemSetupFacts`); tests give theirs.
     var program = URL(filePath: "/usr/bin/ssh")
 
     func start(_ arguments: [String], environment: [String: String]) throws -> any SSHProcess {

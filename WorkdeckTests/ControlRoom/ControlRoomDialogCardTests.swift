@@ -25,7 +25,7 @@ struct ControlRoomDialogCardTests {
             Views.click(review, in: window)
             await Views.expectSoon { grid.keyboardSlot == 0 }
             await Views.expectSoon("the echoing client did not start") { Views.screen(of: review).contains("ready") }
-            #expect(grid.dialogs.show(.welcome(WelcomeModel())))
+            #expect(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon("the card's search did not take the keyboard") { Self.focus(in: window) == "Search" }
             #expect(grid.keyboardSlot == nil)
 
@@ -72,7 +72,7 @@ struct ControlRoomDialogCardTests {
                 (Self.escape, "Search", (1, 0)), (Self.commandReturn, "Search", (1, 1)), (Self.commandReturn, "Message", (1, 2)),
                 (Self.return, "Name", (1, 3)), (Self.escape, "Message", (2, 3)),
             ] {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 try Self.give(field, theKeyboardIn: window)
                 press(true, window)
@@ -92,7 +92,7 @@ struct ControlRoomDialogCardTests {
         card.takesFocus = false
         try await showWindow(card) { window, _, grid, _ in
             for press in [Self.return, Self.commandReturn] {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon("the card did not take the keyboard") { Self.cardHasKeyboard(in: window) }
                 Self.typeKey("a", kVK_ANSI_A, in: window)
                 let confirms = card.confirms
@@ -100,7 +100,7 @@ struct ControlRoomDialogCardTests {
                 #expect(card.confirms == confirms + 1 && grid.dialogs.open == nil)
                 await Views.expectSoon { Views.shownCard(in: window) == nil }
             }
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.cardHasKeyboard(in: window) }
             Self.tab(in: window)
             #expect(Self.focus(in: window) == "Search")
@@ -112,7 +112,7 @@ struct ControlRoomDialogCardTests {
     @Test func returnInAMultiLineFieldIsALineBreak() async throws {
         let card = FieldsCard.Model()
         try await showWindow(card) { window, _, grid, _ in
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             try Self.give("Message", theKeyboardIn: window)
             Self.typeKey("a", kVK_ANSI_A, in: window)
@@ -128,7 +128,7 @@ struct ControlRoomDialogCardTests {
     @Test func whileComposingTheInputMethodHasReturnAndEsc() async throws {
         let card = FieldsCard.Model()
         try await showWindow(card) { window, _, grid, _ in
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             for field in ["Search", "Message"] {
                 await Views.expectSoon { Self.focus(in: window) != nil }
                 try Self.give(field, theKeyboardIn: window)
@@ -159,7 +159,7 @@ struct ControlRoomDialogCardTests {
             for (press, held) in [
                 (Self.escape, Self.escape), (Self.return, Self.return), (Self.commandReturn, Self.commandReturn), (Self.commandReturn, Self.return),
             ] {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 press(false, window)
                 #expect(grid.dialogs.open == nil)
@@ -191,8 +191,8 @@ struct ControlRoomDialogCardTests {
         try await showWindow(card, clock: { time }) { window, _, grid, review in
             Views.click(review, in: window)
             await Views.expectSoon { grid.keyboardSlot == 0 }
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
-            #expect(!grid.dialogs.show(.welcome(WelcomeModel())), "a dialog opened over a dialog")
+            try #require(grid.dialogs.show(.setup(SetupModel())))
+            #expect(!grid.dialogs.show(.setup(SetupModel())), "a dialog opened over a dialog")
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             // A × whose chat's screen was still being read when the dialog opened.
             await grid.close(0, session: "review")
@@ -204,7 +204,7 @@ struct ControlRoomDialogCardTests {
             Self.escape(false, window)
             #expect(card.cancels == 1 && grid.dialogs.open == nil)
             #expect(grid.showsCloseCard, "the question did not show after the dialog")
-            #expect(!grid.dialogs.show(.welcome(WelcomeModel())), "a dialog opened over the close card")
+            #expect(!grid.dialogs.show(.setup(SetupModel())), "a dialog opened over the close card")
             await Views.expectSoon("the close card did not take the keyboard") {
                 let width = Views.shownCardFrame(in: window)?.width ?? 0
                 return Self.cardHasKeyboard(in: window) && abs(width - ControlRoomCloseCardMetrics.width) < 1
@@ -223,14 +223,14 @@ struct ControlRoomDialogCardTests {
         room.isOpen = true
         await room.settle()
         fixture.lists.claude.append(ClaudeSession(id: "other", cwd: "/p/Workdeck", status: .idle, since: fixedNow, lastEventAt: fixedNow))
-        try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+        try #require(grid.dialogs.show(.setup(SetupModel())))
         await grid.close(0, session: "review")
         try #require(grid.closeConfirmation != nil)
         grid.place("other", in: 0)
         grid.dialogs.close()
         #expect(grid.closeConfirmation == nil && !grid.showsCard)
 
-        try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+        try #require(grid.dialogs.show(.setup(SetupModel())))
         await grid.close(0, session: "other")
         room.isOpen = false
         #expect(grid.dialogs.open == nil && grid.closeConfirmation == nil && !grid.showsCard)
@@ -241,7 +241,7 @@ struct ControlRoomDialogCardTests {
         let (fixture, room, grid) = await make()
         room.isOpen = true
         await room.settle()
-        try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+        try #require(grid.dialogs.show(.setup(SetupModel())))
         await grid.close(0, session: "review")
         try #require(grid.closeConfirmation != nil)
         fixture.tmux.names = [:]
@@ -263,7 +263,7 @@ struct ControlRoomDialogCardTests {
         var time = ContinuousClock.now
         try await showWindow(card, chats: ["review", "api", "docs"], fixture: fixture, clock: { time }) { window, _, grid, _ in
             @MainActor func raise(_ session: String, in slot: Int) async throws {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 await grid.close(slot, session: session)
                 Self.return(false, window)
@@ -322,7 +322,7 @@ struct ControlRoomDialogCardTests {
         let gate = Views.Gate()
         fixture.tmux.endGate = { await gate.wait() }
         let end = grid.beginConfirmedClose()
-        #expect(grid.dialogs.show(.welcome(WelcomeModel())), "a dialog could not open while a chat was ending")
+        #expect(grid.dialogs.show(.setup(SetupModel())), "a dialog could not open while a chat was ending")
         gate.open()
         await end?.value
         #expect(grid.closeFailed && !grid.showsCloseCard && !grid.showsCloseFailure && grid.dialogs.open != nil)
@@ -344,12 +344,12 @@ struct ControlRoomDialogCardTests {
                 canDismiss: { true }, onCancel: { answered.append("\(name) cancel") }, onConfirm: { answered.append("\(name) confirm") }
             ), opening: opening)
         }
-        try #require(dialogs.show(.welcome(WelcomeModel())))
+        try #require(dialogs.show(.setup(SetupModel())))
         let first = dialogs.openings
         draw("first", opening: first)
         dialogs.close()
         draw("first", opening: first)
-        try #require(dialogs.show(.welcome(WelcomeModel())))
+        try #require(dialogs.show(.setup(SetupModel())))
         draw("first", opening: first)
         dialogs.answer(.confirm)
         dialogs.dimClicked()
@@ -360,7 +360,7 @@ struct ControlRoomDialogCardTests {
         #expect(answered == ["second confirm", "second cancel"])
 
         dialogs.close()
-        try #require(dialogs.show(.welcome(WelcomeModel())))
+        try #require(dialogs.show(.setup(SetupModel())))
         dialogs.answer(.cancel)
         #expect(dialogs.open == nil)
     }
@@ -372,7 +372,7 @@ struct ControlRoomDialogCardTests {
             await Views.expectSoon { grid.keyboardSlot == 0 }
             grid.openPicker(for: 1)
             await Views.expectSoon { Views.pickerHasKeyboard(in: window) }
-            #expect(grid.dialogs.show(.welcome(WelcomeModel())))
+            #expect(grid.dialogs.show(.setup(SetupModel())))
             #expect(grid.pickerSlot == nil)
             await Views.expectSoon("the card did not take the picker's place") {
                 Self.focus(in: window) == "Search" && Views.pickerField(in: window) == nil
@@ -393,7 +393,7 @@ struct ControlRoomDialogCardTests {
         try await showWindow(card) { window, _, grid, review in
             let targets = try Self.dimmed(review, in: window)
             for (index, target) in targets.enumerated() {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 #expect(!Views.reaches(target, in: window), "a click reaches \(target) under the dim")
                 Views.click(at: try Self.point(on: target, besideTheCardIn: window), in: window)
@@ -409,7 +409,7 @@ struct ControlRoomDialogCardTests {
     @Test func aClickOnTheDimKeepsTypedText() async throws {
         let card = FieldsCard.Model()
         try await showWindow(card) { window, _, grid, review in
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             let frame = try #require(Views.shownCardFrame(in: window))
             Views.click(at: CGPoint(x: frame.minX + 8, y: frame.midY), in: window)
@@ -436,7 +436,7 @@ struct ControlRoomDialogCardTests {
         let card = FieldsCard.Model()
         try await showWindow(card) { window, _, grid, review in
             for (index, field) in ["Search", "Message"].enumerated() {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 try Self.give(field, theKeyboardIn: window)
                 let editor = try #require(window.firstResponder as? NSTextView)
@@ -471,7 +471,7 @@ struct ControlRoomDialogCardTests {
         try await showWindow(card) { window, _, grid, _ in
             @MainActor func grabs() -> Int { window.contentView.map { Views.views(ControlRoomBorderGrabView.self, in: $0).count } ?? 0 }
             await Views.expectSoon("the list's border and the chat panel's cannot be grabbed") { grabs() == 2 }
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             #expect(grabs() == 0, "a border can be grabbed under the dialog")
             Self.escape(false, window)
@@ -492,7 +492,7 @@ struct ControlRoomDialogCardTests {
             card.width = width
             card.top = top
             try await showWindow(card, size: CGSize(width: windowWidth, height: 900)) { window, _, grid, _ in
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 let content = try #require(window.contentView)
                 let frame = try #require(Views.shownCardFrame(in: window))
@@ -515,7 +515,9 @@ struct ControlRoomDialogCardTests {
         try await Views.show(view, size: CGSize(width: 1400, height: 900)) { window in
             await Views.expectSoon { room.isOpen && Views.terminals(in: window).count == 1 }
             for answer in [Self.escape, Self.return] {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                let model = SetupModel()
+                model.willShow()
+                try #require(model.isFirstRun && grid.dialogs.show(.setup(model)))
                 await Views.expectSoon("the card did not take the keyboard") { Self.cardHasKeyboard(in: window) }
                 let content = try #require(window.contentView)
                 let frame = try #require(Views.shownCardFrame(in: window))
@@ -535,7 +537,7 @@ struct ControlRoomDialogCardTests {
         let card = FieldsCard.Model()
         card.filler = 600
         try await showWindow(card, size: CGSize(width: 1400, height: 500)) { window, _, grid, _ in
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             let content = try #require(window.contentView)
             let frame = try #require(Views.shownCardFrame(in: window))
@@ -571,7 +573,7 @@ struct ControlRoomDialogCardTests {
             await Views.expectSoon { grid.keyboardSlot == 0 }
             await Views.expectSoon("the echoing client did not start") { Views.screen(of: review).contains("ready") }
             for answer in [Self.escape, Self.commandReturn] {
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 // A terminal that takes the keyboard under the card loses it to the card again, and ⌘V reaches no chat.
                 window.makeFirstResponder(review)
@@ -596,7 +598,7 @@ struct ControlRoomDialogCardTests {
         try await showWindow(card) { window, _, grid, review in
             Views.click(review, in: window)
             await Views.expectSoon { grid.keyboardSlot == 0 }
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             window.makeFirstResponder(review)
             // The main queue holds the terminal's word that it has the keyboard, then the card's taking it back; the
@@ -632,7 +634,7 @@ struct ControlRoomDialogCardTests {
             for ask in asks {
                 Views.click(review, in: window)
                 await Views.expectSoon { grid.keyboardSlot == 0 && window.firstResponder === review }
-                try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                try #require(grid.dialogs.show(.setup(SetupModel())))
                 await Views.expectSoon { Self.focus(in: window) == "Search" }
                 #expect(ask())
                 await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
@@ -660,7 +662,7 @@ struct ControlRoomDialogCardTests {
             await Views.expectSoon { Self.cardHasKeyboard(in: window) }
             Self.return(false, window)
             await Views.expectSoon { fixture.tmux.endRequests == ["review"] }
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             gate.open()
             await Views.expectSoon("the chat did not end") { grid.grid.session(in: 0) == nil }
@@ -685,7 +687,7 @@ struct ControlRoomDialogCardTests {
                 for field in ["Search", "Message"] {
                     window.makeFirstResponder(responder)
                     try #require(window.firstResponder === responder)
-                    try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+                    try #require(grid.dialogs.show(.setup(SetupModel())))
                     await Views.expectSoon { Self.focus(in: window) == "Search" }
                     window.makeFirstResponder(responder)
                     await Views.expectSoon("the card let \(responder) have the keyboard") { Self.cardHasKeyboard(in: window) }
@@ -706,11 +708,11 @@ struct ControlRoomDialogCardTests {
         try await showWindow(card) { window, _, grid, review in
             Views.click(review, in: window)
             await Views.expectSoon { grid.keyboardSlot == 0 }
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon { Self.focus(in: window) == "Search" }
             let first = Views.shownCard(in: window)
             grid.dialogs.close()
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             await Views.expectSoon("the second card has no keyboard") { Views.shownCard(in: window) !== first && Self.focus(in: window) == "Search" }
             window.makeFirstResponder(review)
             await Views.expectSoon("the second card did not hold the keyboard") { Self.cardHasKeyboard(in: window) }

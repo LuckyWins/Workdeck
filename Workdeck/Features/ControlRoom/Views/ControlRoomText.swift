@@ -129,8 +129,7 @@ nonisolated enum ControlRoomText {
     static func paneCloseMessage(_ reason: ControlRoomPaneClose.Reason) -> String {
         paneCloseCardMessage(reason) + " " + paneCloseFootnote
     }
-    /// First run's card (dialogs spec §6, 0E): its name for VoiceOver, then its texts from top to bottom.
-    static let welcomeTitle = "Welcome to Control Room"
+    /// The setup card's introduction on first run (dialogs spec §6, 0E), from top to bottom.
     static let welcomeNew = "New in Workdeck"
     static let welcomeSubtitle = "Every agent in one window."
     static let welcomeChat = "One chat for all agents"
@@ -139,14 +138,7 @@ nonisolated enum ControlRoomText {
     static let welcomeGridNote = "Live chats in a grid, the ones waiting for you first."
     static let welcomeRuns = "Tests on your fastest Mac"
     static let welcomeRunsNote = "Agents send heavy runs to a free Mac and get the result back."
-    static let welcomeSteps = "Get started"
     static let welcomeMac = "This Mac"
-    static let welcomeTmux = "Run Terminal chats in tmux"
-    static let welcomeTmuxNote = "Chats Workdeck opens in Terminal can then be messaged and shown in the grid"
-    static let welcomeTurnOn = "Turn On"
-    static let welcomeHooks = "Session hooks"
-    static let welcomeHooksNote = "They tell Workdeck about new Claude Code chats"
-    static let welcomeConnect = "Connect…"
     static let welcomePrivacy = "Workdeck keeps no copy of your messages or the agents' answers; it types into their terminals and shows what they print and what their own files hold."
     static let welcomeOpen = "Open Control Room"
 
@@ -155,6 +147,81 @@ nonisolated enum ControlRoomText {
         guard let found else { return "Looking for chats…" }
         guard found.chats > 0 else { return "No chats yet. Start one with ⌘N." }
         return "\(chatCount(found.chats)) found in \(found.repositories == 1 ? "1 repository" : "\(found.repositories) repositories")"
+    }
+
+    /// The setup card (other Macs clarity spec §6, 0Y) and the line under the list.
+    static let setupTitle = "Set up Control Room"
+    static func setupLeft(_ left: Int, of rows: Int) -> String { "\(left) of \(rows) left. It checks again as you come back to this window." }
+    static let setupChats = "Chats on this Mac"
+    static let setupOthers = "See this Mac from your others"
+    static let setupAgain = "Open it any time: Settings → General, or the line under the list."
+    static let setupDone = "Done"
+    static let setupOpen = "Set up…"
+    static let setupHide = "Hide"
+
+    static func setupName(_ item: SetupItem) -> String {
+        switch item {
+        case let .hooks(account): "Claude Code · \(account)"
+        case .codexHooks: "Codex"
+        case .tmux: "tmux"
+        case .remoteLogin: "Remote Login"
+        case .launchAtLogin: "Launch at login"
+        }
+    }
+
+    /// `userName` is this Mac's; `isRemoteLoginOn` counts when it is not known whether that user may sign in.
+    static func setupNote(_ row: SetupRow, userName: String = "", isRemoteLoginOn: Bool = false) -> String {
+        switch (row.item, row.step) {
+        case (.hooks, .done), (.codexHooks, .done): "Session hooks are on"
+        case (.hooks, .connect), (.codexHooks, .connect): "Session hooks are off: its chats do not show anywhere"
+        case (.tmux, .installTmux): "Not installed. Terminals, answering and other Macs need it"
+        case (.tmux, .needsBrew): "Needs Homebrew, a free installer for tools like this. Install it from brew.sh, then come back"
+        case (.tmux, .installing): "Installing in Terminal: \(setupInstallCommand)"
+        case (.tmux, .turnOn): "Installed. Run chats in it"
+        case (.tmux, .done): "Chats run in it"
+        case (.remoteLogin, .openSharing(notAllowed: false)): "Off. Other Macs connect through it"
+        case (.remoteLogin, .openSharing(notAllowed: true)): "On, but \(userName) is not among those it lets in"
+        case (.remoteLogin, .done): "On, and \(userName) may sign in"
+        case (.remoteLogin, _) where isRemoteLoginOn: "On. Whether \(userName) may sign in is not known"
+        case (.launchAtLogin, .done): "On, so this Mac is back after a restart"
+        case (.launchAtLogin, .turnOn): "Off, so after a restart this Mac is offline for them until Workdeck is opened"
+        default: "Not known yet"
+        }
+    }
+    static let setupInstallCommand = "brew install tmux"
+    static let setupTerminalFailed = "Terminal could not be opened."
+
+    /// `nil` for a row without one.
+    static func setupButton(_ step: SetupStep) -> String? {
+        switch step {
+        case .done, .unknown: nil
+        case .connect: "Connect…"
+        case .installTmux: "Install tmux…"
+        case .needsBrew: "Open brew.sh"
+        case .installing: "Show"
+        case .turnOn: "Turn On"
+        case .openSharing: "Open Settings"
+        }
+    }
+
+    /// VoiceOver's value of a row.
+    static func setupState(_ step: SetupStep) -> String {
+        switch step {
+        case .done: "done"
+        case .unknown: "not known"
+        default: "not done"
+        }
+    }
+
+    static func setupLine(_ row: SetupRow) -> String {
+        switch (row.item, row.step) {
+        case (.hooks, _), (.codexHooks, _): "Session hooks are off"
+        case (.tmux, .turnOn): "Chats do not run in tmux"
+        case (.tmux, _): "tmux is not installed"
+        case (.remoteLogin, .openSharing(notAllowed: true)): "Remote Login does not let you in"
+        case (.remoteLogin, _): "Remote Login is off"
+        case (.launchAtLogin, _): "Launch at login is off"
+        }
     }
 
     /// The New chat card (dialogs spec §4), and its ways in: "New chat here…" in an empty pane and in the picker, the `+` of

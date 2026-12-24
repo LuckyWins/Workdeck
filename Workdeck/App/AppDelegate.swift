@@ -481,6 +481,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func openAddMac() { controlRoomGrid.openAddMac() }
     func openRemoveMac(_ id: MacID) { controlRoomGrid.openRemoveMac(id) }
 
+    /// Settings → General → Control Room.
+    func openSetup() { controlRoomGrid.openSetup() }
+
+    /// What Control Room's setup check reads and does.
+    private var setupSources: SetupSources {
+        let userName = SystemMacFacts().userName, workspace = SystemWorkspace()
+        return SetupSources(
+            controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, codex: codex.sessions, tmux: workdeckTmux,
+            app: settings, visitors: visitors, accounts: { [unowned self] in instances.enabledInstances.map(\.name) },
+            userName: userName, facts: SystemSetupFacts(userName: userName), launcher: TerminalAppLauncher.standard(),
+            openURL: { NSWorkspace.shared.open($0) },
+            showTerminal: { workspace.applicationURL(forBundleID: "com.apple.Terminal").map(workspace.activateApplication) })
+    }
+
     /// Settings, scrolled to its Macs.
     private func openMacsSettings() {
         visitors.asksForSettings = true
@@ -568,11 +582,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { await instances.refreshAccounts() }
             return limitSwitchSources(for: $0)
         }
-        // First run's card, for people only: no hosted test comes this far. Not over the demo: the next opening has it.
-        controlRoomGrid.welcomeSources = { [unowned self] in
-            guard !demo.isActive else { return nil }
-            return WelcomeSources(controlRoom: controlRoom, settings: claudeCode.settings, sessions: claudeCode.sessions, tmux: workdeckTmux)
-        }
+        // The setup check and first run's card, for people only: no hosted test comes this far. That one not over the demo: the
+        // next opening has it.
+        controlRoomGrid.setupSources = { [unowned self] in setupSources }
+        controlRoomGrid.mayGreet = { [demo] in !demo.isActive }
         controlRoomGrid.macs = controlRoomMacs
         claudeCode.sessions.store.onEvents = { [chats] in
             controlRoom.receive($0, from: .claudeCode)

@@ -102,9 +102,9 @@ struct ControlRoomOwnGridCardTests {
     @Test func itOpensOverNoOtherCardAndForNoFourthGrid() async throws {
         try await showWindow { window, _, grid in
             #expect(!grid.openOwnGrid(editing: "own-gone") && !grid.openOwnGrid(editing: "2x2") && grid.dialogs.open == nil)
-            try #require(grid.dialogs.show(.welcome(WelcomeModel())))
+            try #require(grid.dialogs.show(.setup(SetupModel())))
             #expect(!grid.openOwnGrid(editing: nil))
-            guard case .welcome = grid.dialogs.open else { return #expect(Bool(false), "it took the other card's place") }
+            guard case .setup = grid.dialogs.open else { return #expect(Bool(false), "it took the other card's place") }
             grid.dialogs.close()
             for _ in 0..<3 { grid.saveOwnGrid(try #require(.equal(.columns, [1, 1, 1])), replacing: nil) }
             #expect(!grid.openOwnGrid(editing: nil) && grid.dialogs.open == nil)

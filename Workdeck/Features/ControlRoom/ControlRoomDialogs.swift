@@ -7,7 +7,7 @@ import Observation
 @MainActor @Observable
 final class ControlRoomDialogs {
     enum Kind {
-        case welcome(WelcomeModel)
+        case setup(SetupModel)
         case newChat(NewChatModel)
         case limit(LimitSwitchModel)
         case addMac(AddMacModel)

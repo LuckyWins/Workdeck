@@ -151,7 +151,7 @@ struct MacsSettingsSection: View {
 }
 
 /// Tells when the window it is in becomes the one in use.
-private struct WindowKeyWatch: NSViewRepresentable {
+struct WindowKeyWatch: NSViewRepresentable {
     let onKey: () -> Void
 
     func makeNSView(context: Context) -> Watch { Watch() }
