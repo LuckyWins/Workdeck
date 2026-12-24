@@ -395,7 +395,7 @@ struct LiveMacsTests {
     }
 
     /// Ends the two Macs in every outcome, also when the check ran out of time.
-    private func onTwoMacs(_ name: String = #function, _ check: (TwoMacs) async throws -> Void) async throws {
+    func onTwoMacs(_ name: String = #function, _ check: (TwoMacs) async throws -> Void) async throws {
         let macs = try TwoMacs()
         do {
             try await macs.start()
@@ -416,8 +416,8 @@ nonisolated enum LiveMacsSwitch {
 }
 
 @MainActor
-private func eventually(_ what: Comment, within limit: Duration = .seconds(20), sourceLocation: SourceLocation = #_sourceLocation,
-                        _ condition: () -> Bool) async throws {
+func eventually(_ what: Comment, within limit: Duration = .seconds(20), sourceLocation: SourceLocation = #_sourceLocation,
+                _ condition: () -> Bool) async throws {
     let end = ContinuousClock.now + limit
     while !condition() {
         try #require(ContinuousClock.now < end, what, sourceLocation: sourceLocation)
@@ -433,7 +433,7 @@ private extension Result {
 
 /// `here` sees `there`. Each has a folder in the place of its user's home folder.
 @MainActor
-private final class TwoMacs {
+final class TwoMacs {
     /// Its name in the configuration of the user here.
     static let host = "mini"
 
@@ -454,17 +454,13 @@ private final class TwoMacs {
     // There.
     let there: MacsStore
     let keys: AuthorizedKeys
-    private(set) lazy var visitors = VisitorsController(
-        store: there, facts: factsThere, keys: keys, hostKeys: LoopbackHostKeys(runner: OtherPort(port: port), folder: folder),
-        now: { [unowned self] in Date() + clockThere })
-    private lazy var server = AppLinkServer(
-        socketURL: AppLink.socketURL(supportDirectory: homeThere.appending(path: "Library/Application Support/Workdeck")),
-        handler: AppLinkHandler(lid: FakeLidControl(), tmux: { nil }, settings: FakeSettingsControl(), visitors: visitors, macs: FakeMacsControl()))
+    private(set) lazy var visitors = makeVisitors()
+    private lazy var server = makeServer()
 
     /// Workdeck's tmux there: under the name that the built command takes from its home folder.
-    private let tmux: ChatTerminalRealTmuxTests.RealTmux
-    /// What Workdeck there tells of its chats.
-    var chatsThere = MacState.made([]) {
+    let tmux: ChatTerminalRealTmuxTests.RealTmux
+    /// What Workdeck there tells of its chats; `nil` while it cannot tell yet.
+    var chatsThere: MacState? = .made([]) {
         didSet { visitors.states?.changed() }
     }
     private var terminals: [TerminalSSH] = []
@@ -565,7 +561,19 @@ private final class TwoMacs {
                          temporary: homeHere.appending(path: "tmp"), isNetworkRefused: { false })
     }
 
-    func start() async throws {
+    private func makeVisitors() -> VisitorsController {
+        VisitorsController(store: there, facts: factsThere, keys: keys, hostKeys: LoopbackHostKeys(runner: OtherPort(port: port), folder: folder),
+                           now: { [unowned self] in Date() + clockThere })
+    }
+
+    private func makeServer() -> AppLinkServer {
+        AppLinkServer(
+            socketURL: AppLink.socketURL(supportDirectory: homeThere.appending(path: "Library/Application Support/Workdeck")),
+            handler: AppLinkHandler(lid: FakeLidControl(), tmux: { nil }, settings: FakeSettingsControl(), visitors: visitors, macs: FakeMacsControl()))
+    }
+
+    /// Workdeck there begins, and answers its command.
+    private func openThere() throws {
         visitors.onNewVisitor = { [unowned self] in newVisitors.append($0) }
         visitors.hasSession = { [tmux] name in
             tmux.call(WorkdeckTmux.listPanes).map { WorkdeckTmux.sessions(fromList: $0.output).contains { $0.name == name } }
@@ -573,6 +581,23 @@ private final class TwoMacs {
         visitors.states = MacStateSource(state: { [unowned self] in chatsThere })
         visitors.start()
         try server.start()
+    }
+
+    /// Workdeck there quits; its chats run on.
+    func quitThere() {
+        visitors.stop()
+        server.stop()
+    }
+
+    /// And is opened again.
+    func reopenThere() throws {
+        visitors = makeVisitors()
+        server = makeServer()
+        try openThere()
+    }
+
+    func start() async throws {
+        try openThere()
         macs.start()
         sshd.executableURL = URL(filePath: "/usr/sbin/sshd")
         sshd.arguments = ["-D", "-f", folder.appending(path: "sshd.conf").path, "-E", logFile.path]
@@ -679,7 +704,15 @@ private final class TwoMacs {
     // MARK: A chat's terminal
 
     /// A chat in the tmux there, in the session `t`.
-    func startChat() throws { _ = try tmux.start("printf 'hello there'; exec cat") }
+    func startChat(_ script: String = "printf 'hello there'; exec cat") throws { _ = try tmux.start(script) }
+
+    /// Another, in a session of its own.
+    func startChat(in session: String, _ script: String) throws {
+        try #require(tmux.call(["new-session", "-d", "-s", session, "-x", "80", "-y", "24", script])?.status == 0)
+    }
+
+    /// What a chat's own screen has there.
+    func screenThere(_ session: String = "t") -> String { tmux.call(["capture-pane", "-p", "-t", "=\(session):"])?.output ?? "" }
 
     /// The link's own connection.
     var shared: [String] { ["-F", files.configURL(there.id).path] }
@@ -726,7 +759,7 @@ private final class TwoMacs {
         tmux.call(["show-environment", "-t", "=t"])?.output.split(separator: "\n").map(String.init) ?? ["no answer"]
     }
 
-    var logins: Int { log.count { $0.contains("Accepted ") } }
+    var logins: Int { log.count { $0.contains("Accepted publickey for ") } }
 
     // MARK: What runs there
 
@@ -756,7 +789,7 @@ private final class TwoMacs {
 
 /// The system's `ssh` in a terminal of its own, as a pane runs it: the terminal is its controlling one, so the system tells it of a
 /// new size.
-private nonisolated final class TerminalSSH: @unchecked Sendable {
+nonisolated final class TerminalSSH: @unchecked Sendable {
     /// Everything the terminal was told.
     let screen = LockedValue(Data())
     /// How it ended; `nil` while it runs.
