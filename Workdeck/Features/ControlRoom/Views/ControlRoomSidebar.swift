@@ -279,8 +279,7 @@ struct ControlRoomSidebar: View {
             chat, waitingLine: controller.waitingLine(for: chat.id),
             limitLine: controller.limit(of: chat.id).map { ControlRoomText.limitLine($0, now: controller.now()) },
             preview: chat.preview.flatMap(controller.words(for:)).map { ControlRoomText.previewLine($0.text) },
-            // Looked up on disk, so only for a row that says it.
-            hasTmux: chat.macName == nil || controller.tmuxIsAvailable
+            hasTmux: chat.macName == nil || controller.hasTmux
         )
     }
 
