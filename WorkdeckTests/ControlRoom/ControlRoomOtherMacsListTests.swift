@@ -343,8 +343,9 @@ struct ControlRoomOtherMacsListTests {
         #expect(mac(290) == 0, "the project would be cut past reading")
 
         func pixels(_ look: ControlRoomPaneLook, _ width: CGFloat) throws -> ControlRoomPixels {
-            try #require(ControlRoomPixels(ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {}),
-                                           width: width, dark: true))
+            let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
+            guard let pixels = ControlRoomPixels(header, width: width, dark: true) else { throw CocoaError(.fileReadCorruptFile) }
+            return pixels
         }
         func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels) -> Bool {
             stride(from: CGFloat(0), to: a.size.width, by: 0.5).contains { x in

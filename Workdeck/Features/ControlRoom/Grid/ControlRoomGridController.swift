@@ -39,11 +39,16 @@ final class ControlRoomGridController {
     private var otherMacsPanes: Set<String> = []
     /// Those of them whose Mac's link ended since: the next one's first state attaches them again.
     @ObservationIgnored private var cutOff: Set<String> = []
-    /// The tries to attach a pane whose client ended though its Mac is there with the chat.
+    /// The sessions of other Macs' chats in the grid that ran one since their Mac's link is up, hidden panes' too.
+    @ObservationIgnored private var seenThere: Set<String> = []
+    /// The tries to attach each pane of another Mac's chat, for as long as the window is open: whatever that Mac says in between,
+    /// it cannot have a client started more often.
     private var tries: [String: Tries] = [:]
-    /// Other Macs' chats whose pane × closed, which go on there: the fill leaves them out until they are placed again or the
-    /// window closes.
-    @ObservationIgnored private var closedHere: Set<String> = []
+    /// The attempt (`attaches`) that drew last in each of those panes: its screen stays until the next one draws.
+    private(set) var drawn: [String: Int] = [:]
+    /// Other Macs' chats whose pane × closed, by session: they go on there, and the fill leaves them out until they are placed
+    /// again or the window closes.
+    @ObservationIgnored private var closedHere: [String: String] = [:]
     /// The chat the window opens for (`showOtherMacsChat`), until the first tmux read says which panes are free.
     @ObservationIgnored private var dueChat: String?
     /// The pane that is first responder; set by the panes. The pane it leaves may fill (`protectionChanged`).
@@ -256,8 +261,11 @@ final class ControlRoomGridController {
             placedThisOpening = []
             otherMacsPanes = []
             cutOff = []
-            tries.keys.forEach { endTries(of: $0) }
-            closedHere = []
+            seenThere = []
+            tries.keys.forEach(stopWaiting)
+            tries = [:]
+            drawn = [:]
+            closedHere = [:]
             hasPruned = false
             greetingIsDue = false
             if isOpen {
@@ -472,6 +480,8 @@ final class ControlRoomGridController {
             // A picker whose pane the layout hides is done, as with Esc.
             if let slot = pickerSlot, !grid.visibleSlots.contains(slot) { finishPicker() }
             save()
+            // A chat there that ended while its pane was hidden.
+            Set(grid.onScreen.compactMap { MacChatID.split($0)?.mac }).forEach(emptyGonePanes)
             requestFill()
         }
     }
@@ -587,7 +597,7 @@ final class ControlRoomGridController {
             if pins, !session.isEmpty { next.setPinned(true, slot) }
             grid = next
             placedThisOpening.insert(session)
-            closedHere.remove(session)
+            closedHere[session] = nil
             guard grid != before else { return }
             // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
             // moves the blue border along, and the pane an open picker or a card gives the keyboard back to.
@@ -667,9 +677,17 @@ final class ControlRoomGridController {
             if let slot = grid.slot(of: session), keyboardSlot == slot {
                 keyboardSlot = nil
             }
+            settleTries(of: session)
             attachLater(session)
             requestFill()
         }
+    }
+
+    /// The client of another Mac's pane shows the chat: `ssh`'s own words are not that.
+    func clientDrew(_ session: String, attempt: Int) {
+        guard otherMacsPanes.contains(session), attempt == attaches[session, default: 0], drawn[session] != attempt else { return }
+        drawn[session] = attempt
+        tries[session, default: Tries()].drewAt = clock()
     }
 
     /// A new terminal for `session`'s pane, which attaches, with the keyboard: a click on "Detached", or Open and the
@@ -677,7 +695,7 @@ final class ControlRoomGridController {
     func attachAgain(_ session: String) {
         step {
             guard let slot = grid.slot(of: session) else { return }
-            endTries(of: session)
+            stopWaiting(for: session)
             renewTerminal(of: session)
             focus(slot)
         }
@@ -709,7 +727,10 @@ final class ControlRoomGridController {
     /// times first.
     func isDetached(_ session: String) -> Bool {
         guard endedClients.contains(session) else { return false }
-        if let place = place(of: session) { return place == .attached && tries[session]?.isOver ?? false }
+        if let place = place(of: session) {
+            guard place == .attached, let tried = tries[session] else { return false }
+            return tried.wait == nil && tried.count >= Self.pauses.count
+        }
         return !isEnded(session)
     }
 
@@ -717,16 +738,19 @@ final class ControlRoomGridController {
 
     /// How long after its client ended a pane is attached again, each time it does.
     private static let pauses: [Duration] = [.seconds(1), .seconds(2), .seconds(5), .seconds(10)]
-    /// A client that ran this long was attached: its end begins the tries anew.
-    private static let steady: Duration = .seconds(30)
+    /// A client that showed the chat for this long was attached: its end begins the tries anew.
+    private static let steady: Duration = .seconds(10)
 
     /// What a pane of another Mac's chat is; `nil` for a session of this Mac.
     func place(of session: String) -> ControlRoomPanePlace? {
         guard let there = MacChatID.split(session) else { return nil }
         guard let mac = controlRoom.otherMacs?.macs.first(where: { $0.id == there.mac }) else { return .gone }
         if case let .offline(_, since) = mac.status { return .offline(mac: mac.name, since: since) }
-        guard mac.state != nil else { return .connecting(mac: mac.name) }
-        return controlRoom.tmuxChats[session] == nil ? .gone : .attached
+        guard let state = mac.state else { return .connecting(mac: mac.name) }
+        guard controlRoom.tmuxChats[session] == nil else { return .attached }
+        // The chat is there, and that Mac does not know its session yet.
+        let isUnnamed = state.hasTmux && state.chats.contains { $0.tmuxSession == nil && WorkdeckTmux.isSessionName(there.name, forChat: $0.session) }
+        return isUnnamed && (!otherMacsPanes.contains(session) || cutOff.contains(session)) ? .connecting(mac: mac.name) : .gone
     }
 
     /// Its Mac cannot be reached now, or has not said yet which chats it has.
@@ -735,6 +759,12 @@ final class ControlRoomGridController {
         case .connecting, .offline: true
         case .attached, .gone, nil: false
         }
+    }
+
+    /// Its Mac is there with the chat, and a client is on its way: the first, or the next after one that ended.
+    func isAttaching(_ session: String) -> Bool {
+        guard otherMacsPanes.contains(session), place(of: session) == .attached, !isDetached(session) else { return false }
+        return endedClients.contains(session) || drawn[session] != attaches[session, default: 0]
     }
 
     /// The name of the Mac the chat of `session` is on; `nil` for this one's.
@@ -768,13 +798,17 @@ final class ControlRoomGridController {
             for session in grid.slots.compactMap({ $0 }) where MacChatID.split(session)?.mac == mac {
                 if isAway(session) {
                     if otherMacsPanes.contains(session) { cutOff.insert(session) }
-                    endTries(of: session)
-                    if let slot = grid.slot(of: session) { takeKeyboard(from: slot) }
+                    seenThere.remove(session)
+                    settleTries(of: session)
+                    stopWaiting(for: session)
+                    if let slot = grid.slot(of: session) { letGoOfKeyboard(slot) }
                 } else if place(of: session) == .gone {
-                    endTries(of: session)
-                } else if cutOff.remove(session) != nil || endedClients.contains(session) && tries[session] == nil {
-                    // The second: another chat runs in a session that had ended.
+                    stopWaiting(for: session)
+                } else if cutOff.remove(session) != nil {
                     renewTerminal(of: session)
+                } else if endedClients.contains(session) {
+                    // It is back, or another chat runs in a session that had ended.
+                    attachLater(session)
                 }
             }
             noteOtherMacsPanes()
@@ -783,15 +817,15 @@ final class ControlRoomGridController {
         }
     }
 
-    /// Panes of `mac`'s chats that are gone, but those with a last screen, which say "ended"; all of a Mac that was removed here.
+    /// Panes of `mac`'s chats that are gone, but those with a last screen, which say "ended", and hidden ones, whose chat may only
+    /// be between the two of a `/clear`; all of a Mac that was removed here.
     private func emptyGonePanes(of mac: MacID) {
         let isRemoved = controlRoom.otherMacs?.name(of: mac) == nil
-        let gone = grid.slots.compactMap { $0 }.filter {
-            MacChatID.split($0)?.mac == mac && place(of: $0) == .gone && (isRemoved || !otherMacsPanes.contains($0))
-        }
+        let kept = isRemoved ? [] : otherMacsPanes.union(seenThere.subtracting(grid.onScreen))
+        let gone = grid.slots.compactMap { $0 }.filter { MacChatID.split($0)?.mac == mac && place(of: $0) == .gone && !kept.contains($0) }
         guard !gone.isEmpty else { return }
         for slot in gone.compactMap(grid.slot(of:)) {
-            takeKeyboard(from: slot)
+            letGoOfKeyboard(slot)
             if zoomedSlot == slot { zoomedSlot = nil }
         }
         grid.keepOnly(Set(grid.slots.compactMap { $0 }).subtracting(gone))
@@ -801,39 +835,43 @@ final class ControlRoomGridController {
     /// A pane that may attach has its terminal from now on, for as long as it is on screen.
     private func noteOtherMacsPanes() {
         guard !otherMacsPanes.isEmpty || controlRoom.otherMacs?.macs.isEmpty == false else { return }
+        seenThere.formUnion(grid.slots.compactMap { $0 }.filter { place(of: $0) == .attached })
         let panes = Set(grid.onScreen.filter { otherMacsPanes.contains($0) || place(of: $0) == .attached })
         guard panes != otherMacsPanes else { return }
         for session in otherMacsPanes.subtracting(panes) {
             cutOff.remove(session)
-            endTries(of: session)
+            settleTries(of: session)
+            stopWaiting(for: session)
+            drawn[session] = nil
         }
         otherMacsPanes = panes
     }
 
     /// The connection may have broken under the client a moment before the link says so, or the Mac there took no more of them.
     private func attachLater(_ session: String) {
-        guard place(of: session) == .attached, tries[session]?.wait == nil else { return }
         var tried = tries[session] ?? Tries()
-        if let since = tried.attachedAt, clock() - since >= Self.steady { tried = Tries() }
-        guard tried.count < Self.pauses.count else {
-            tried.isOver = true
-            tries[session] = tried
-            return
-        }
+        guard place(of: session) == .attached, tried.wait == nil, tried.count < Self.pauses.count else { return }
         let pause = Self.pauses[tried.count]
-        tried.count += 1
         tried.wait = Task { [weak self, sleep] in
             guard (try? await sleep(pause)) != nil, !Task.isCancelled, let self else { return }
-            guard place(of: session) == .attached, endedClients.contains(session) else { return endTries(of: session) }
             tries[session]?.wait = nil
-            tries[session]?.attachedAt = clock()
+            guard place(of: session) == .attached, endedClients.contains(session) else { return }
+            tries[session]?.count += 1
             renewTerminal(of: session)
         }
         tries[session] = tried
     }
 
-    private func endTries(of session: String) {
-        tries.removeValue(forKey: session)?.wait?.cancel()
+    private func stopWaiting(for session: String) {
+        tries[session]?.wait?.cancel()
+        tries[session]?.wait = nil
+    }
+
+    /// A client is over: one that held begins the tries anew.
+    private func settleTries(of session: String) {
+        guard let drewAt = tries[session]?.drewAt else { return }
+        if clock() - drewAt >= Self.steady { tries[session]?.count = 0 }
+        tries[session]?.drewAt = nil
     }
 
     // MARK: Closing a pane (pane close spec)
@@ -850,7 +888,7 @@ final class ControlRoomGridController {
         let session = shown
         // Another Mac's chat goes on there: only its terminal here is taken away.
         if MacChatID.split(session) != nil {
-            closedHere.insert(session)
+            closedHere[session] = controlRoom.tmuxChats[session]?.chat.sessionID
             return emptyClosedPane(slot)
         }
         if isEnded(session) {
@@ -1321,14 +1359,21 @@ final class ControlRoomGridController {
     /// `slot` shows another chat now, and not by the person's doing: the keyboard it has, or would get back, goes to the
     /// list.
     private func takeKeyboard(from slot: Int) {
+        if letGoOfKeyboard(slot) { giveListKeyboard?() }
+    }
+
+    /// The keyboard `slot` has, or would get back, goes to nobody: whoever types on in a pane whose chat went away would type
+    /// into the list, another chat or the message field. `true` when the pane had it.
+    @discardableResult
+    private func letGoOfKeyboard(_ slot: Int) -> Bool {
         if focusRequest == slot { focusRequest = nil }
         if keyboardBeforePicker == slot { keyboardBeforePicker = nil }
         if keyboardBeforeCard == slot { keyboardBeforeCard = nil }
-        guard keyboardSlot == slot else { return }
+        guard keyboardSlot == slot else { return false }
         keyboardSlot = nil
         // Its old terminal has the keyboard until the pane is drawn, and the list takes it from no terminal.
         takeKeyboardForCard?()?.release()
-        giveListKeyboard?()
+        return true
     }
 
     /// A pane that has the keyboard, or gets it next or back.
@@ -1774,7 +1819,7 @@ final class ControlRoomGridController {
     private func fill() {
         guard controlRoom.isOpen, hasPruned else { return }
         let filled = ControlRoomGridFill.filled(
-            grid, chats: controlRoom.tmuxChats.filter { moves[$0.key] == nil && !closedHere.contains($0.key) },
+            grid, chats: controlRoom.tmuxChats.filter { moves[$0.key] == nil && closedHere[$0.key] != $0.value.chat.sessionID },
             ended: endedOnScreen, protected: protectedSlots, zoomed: zoomedSlot
         )
         if filled != grid {
@@ -1868,8 +1913,9 @@ private nonisolated struct Continuation {
 }
 
 /// What a pane of another Mac's chat is (other Macs spec §6).
-nonisolated enum ControlRoomPanePlace: Equatable, Sendable {
-    /// Its Mac has not said yet which chats it has.
+nonisolated enum ControlRoomPanePlace: Equatable, Sendable, DescribedByType {
+    var type: String { "place" }
+    /// Its Mac has not said yet which chats it has, or which session this one runs in.
     case connecting(mac: String)
     case attached
     /// `since`: that Mac's last sign of life.
@@ -1880,13 +1926,12 @@ nonisolated enum ControlRoomPanePlace: Equatable, Sendable {
 
 /// Attaching a pane of another Mac's chat again.
 private struct Tries {
-    /// The clients started since one ran for a while.
+    /// The clients started by themselves since one held.
     var count = 0
-    var attachedAt: ContinuousClock.Instant?
+    /// When the one that runs showed the chat.
+    var drewAt: ContinuousClock.Instant?
     /// Starts the next one.
     var wait: Task<Void, Never>?
-    /// It was tried often enough: the pane says "Detached".
-    var isOver = false
 }
 
 /// A chat that moves to another account: the pane that showed it (`nil`: none did), and the name its new session asks for.

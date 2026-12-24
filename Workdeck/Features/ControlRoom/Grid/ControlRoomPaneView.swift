@@ -228,10 +228,12 @@ struct ControlRoomSessionPane: View {
                 )
             }
             if showsScreen {
-                terminal(isEnded: isEnded, isDetached: isDetached, isAway: notice(of: place, showsScreen: true) != nil)
-                    .overlay(alignment: .bottom) {
-                        if let notice = notice(of: place, showsScreen: true) {
-                            ControlRoomPaneNotice(text: notice, isStrip: true, onTryNow: tryNow(for: place))
+                let hasDrawn = grid.drawn[session] != nil
+                let notice = notice(of: place, showsScreen: hasDrawn)
+                terminal(isEnded: isEnded, isDetached: isDetached, isWaiting: notice != nil)
+                    .overlay(alignment: hasDrawn ? .bottom : .center) {
+                        if let notice {
+                            ControlRoomPaneNotice(text: notice, isStrip: hasDrawn, onTryNow: tryNow(for: place))
                         }
                     }
             } else if let notice = notice(of: place, showsScreen: false) {
@@ -248,14 +250,15 @@ struct ControlRoomSessionPane: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(look.spoken(isDetached: isDetached, notice: notice(of: place, showsScreen: showsScreen)))
+        .accessibilityLabel(look.spoken(isDetached: isDetached, notice: notice(of: place, showsScreen: showsScreen && grid.drawn[session] != nil)))
     }
 
-    /// What a pane says while the Mac of its chat is away.
+    /// What a pane says while the Mac of its chat is away, or its client is on its way.
     private func notice(of place: ControlRoomPanePlace?, showsScreen: Bool) -> String? {
         switch place {
         case let .connecting(mac): ControlRoomText.paneConnecting(to: mac)
         case let .offline(mac, since): ControlRoomText.paneOffline(mac, screenOf: showsScreen ? since : nil, now: controlRoom.now())
+        case .attached where grid.isAttaching(session): grid.macName(of: session).map(ControlRoomText.paneConnecting(to:))
         case .attached, .gone, nil: nil
         }
     }
@@ -271,21 +274,26 @@ struct ControlRoomSessionPane: View {
     }
 
     /// The chat's terminal, with the overlay of a detached or ended pane. Each attach again (`attaches`) gives the
-    /// terminal a new identity, and a new terminal attaches.
-    private func terminal(isEnded: Bool, isDetached: Bool, isAway: Bool) -> some View {
-        let attempt = grid.attaches[session, default: 0]
+    /// terminal a new identity, and a new terminal attaches; another Mac's behind the last screen until it draws, dimmed as the
+    /// pane says that it waits (`isWaiting`).
+    private func terminal(isEnded: Bool, isDetached: Bool, isWaiting: Bool) -> some View {
+        let current = grid.attaches[session, default: 0]
+        let shown = grid.drawn[session] ?? (isWaiting ? nil : current)
         return ZStack {
-            ControlRoomTerminalView(
-                session: session, tmux: tmux, socketName: socketName, remote: remote, focusRequested: grid.focusRequest == slot,
-                isHidden: isAway || grid.zoomedSlot.map { $0 != slot } ?? false,
-                onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
-                onProcessEnd: { [session, attempt] in clientEnded(session, attempt: attempt) }, onFocusRequestEnded: focusRequestEnded
-            )
-            .id(attempt)
+            ForEach(Set([current, shown ?? current]).sorted(), id: \.self) { attempt in
+                ControlRoomTerminalView(
+                    session: session, tmux: tmux, socketName: socketName, remote: remote,
+                    focusRequested: attempt == current && grid.focusRequest == slot,
+                    isHidden: grid.isAway(session) || grid.zoomedSlot.map { $0 != slot } ?? false, isOver: attempt != current,
+                    onFirstResponder: { [session] in firstResponderChanged($0, session: session, attempt: attempt) },
+                    onProcessEnd: { [session] in clientEnded(session, attempt: attempt) }, onFocusRequestEnded: focusRequestEnded,
+                    onDrew: { [session] in grid.clientDrew(session, attempt: attempt) }
+                )
+                .opacity(attempt != shown ? 0 : isEnded || isWaiting ? ControlRoomPaneMetrics.endedOpacity : 1)
+            }
             .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
             .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
-            .opacity(isEnded || isAway ? ControlRoomPaneMetrics.endedOpacity : 1)
-            .allowsHitTesting(!isAway && !grid.endedClients.contains(session))
+            .allowsHitTesting(!isWaiting && !grid.endedClients.contains(session))
             if isDetached {
                 Button(action: attachAgain) {
                     Text(ControlRoomText.paneDetached)
@@ -298,7 +306,7 @@ struct ControlRoomSessionPane: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if isEnded || isAway {
+            } else if isEnded || isWaiting {
                 // The dimmed screen stays; clicks and the wheel stop here.
                 Color.clear
                     .contentShape(Rectangle())

@@ -158,4 +158,21 @@ struct ControlRoomPaneClientTests {
         terminal.showsAnotherMac = false
         #expect(terminal.opens("/etc/hosts"))
     }
+
+    /// Off by SwiftTerm's defaults, which an update may change: no program in a pane reads or writes the pasteboard through Kitty's
+    /// protocol, nor has a file of this Mac read or removed as an image.
+    @Test(arguments: [true, false]) func noKittyClipboardAndNoFilesAsImages(isAnotherMacs: Bool) {
+        let options = ControlRoomTerminal.options(showsAnotherMac: isAnotherMacs)
+        #expect(options.kittyClipboardPolicy.isEmpty && options.kittyGraphics.localMediaPolicy.isEmpty)
+    }
+
+    /// What a stranger sends stays small, with room for the copy that may come (`copyLimit`, in base64).
+    @Test func anotherMacGetsLittleMemory() {
+        let options = ControlRoomTerminal.options(showsAnotherMac: true)
+        #expect(options.kittyGraphics.storageLimitBytesPerScreen == 0)
+        #expect(options.maximumOscBytes <= 2 << 20 && options.maximumOscBytes > ControlRoomTerminal.copyLimit * 4 / 3 + 64)
+        #expect(options.inlineImages.maximumDecodedBytes <= 16 << 20)
+        let own = ControlRoomTerminal.options(showsAnotherMac: false)
+        #expect(own.kittyGraphics.storageLimitBytesPerScreen > 0 && own.maximumOscBytes > options.maximumOscBytes)
+    }
 }

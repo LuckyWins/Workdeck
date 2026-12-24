@@ -4,7 +4,9 @@ import Observation
 /// The chats of the added Macs, in memory only (other Macs spec §4, §6). A Mac's are there while its link is: they go with it, and
 /// come back whole with the next one.
 @Observable
-final class OtherMacs {
+final class OtherMacs: DescribedByType {
+    let type = "other Macs"
+
     struct Seen: Identifiable, Equatable, DescribedByType {
         let id: MacID
         /// As `SeenMac` has it.

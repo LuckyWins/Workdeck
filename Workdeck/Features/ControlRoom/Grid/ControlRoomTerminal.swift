@@ -159,6 +159,23 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// What it shows comes from another Mac, a stranger's words: it gets the pasteboard only as the user's own copy
     /// (`takesCopy`), and none of its links but the web's opens.
     var showsAnotherMac = false
+    /// The client entered the alternate screen, as tmux does before it draws: called later on the main queue.
+    var onDrew: (() -> Void)?
+    /// What SwiftTerm may do for the programs in a pane, whatever its defaults become: none reads or writes the pasteboard by
+    /// Kitty's protocol (OSC 5522), nor has a file of this Mac read, or removed, as an image. Another Mac gets little memory: no
+    /// Kitty images, and no sequence much longer than the copy that may come (`copyLimit`, in base64).
+    static func options(showsAnotherMac: Bool) -> TerminalOptions {
+        var options = TerminalOptions.default
+        options.kittyClipboardPolicy = []
+        options.kittyGraphics.localMediaPolicy = []
+        if showsAnotherMac {
+            options.kittyGraphics.storageLimitBytesPerScreen = 0
+            options.maximumOscBytes = 2 << 20
+            options.inlineImages.maximumDecodedBytes = 16 << 20
+        }
+        return options
+    }
+
     /// How long after the user's mouse or key in the pane a copy still counts as theirs, and the most one may hold.
     static let copyWindow: TimeInterval = 2
     static let copyLimit = 1 << 20
@@ -203,12 +220,13 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
     /// releases, whenever those come, so the chat's drag goes on with reporting on and its release reaches the chat.
     private var ignoredButtons: Set<Int> = []
 
-    init(clock: any Clock<Duration> = ContinuousClock()) {
+    init(clock: any Clock<Duration> = ContinuousClock(), showsAnotherMac: Bool = false) {
         self.clock = clock
+        self.showsAnotherMac = showsAnotherMac
         let events = ClientEvents()
         self.events = events
         process = LocalProcess(delegate: events, dispatchQueue: .main)
-        super.init(frame: .zero)
+        super.init(frame: .zero, options: Self.options(showsAnotherMac: showsAnotherMac))
         events.terminal = self
         terminalDelegate = self
         font = Self.paneFont
@@ -246,6 +264,12 @@ final class ControlRoomTerminal: TerminalView, TerminalViewDelegate {
         }
         selectedTextBackgroundColor = selection
         selectedTextForegroundColor = text
+    }
+
+    nonisolated override func bufferActivated(source: SwiftTerm.Terminal) {
+        super.bufferActivated(source: source)
+        guard source.isCurrentBufferAlternate else { return }
+        DispatchQueue.main.async { [weak self] in self?.onDrew?() }
     }
 
     /// Starts the client once the view is in a window with a size, so tmux (`window-size latest`) never sizes the
@@ -683,10 +707,13 @@ struct ControlRoomTerminalView: NSViewRepresentable {
     let focusRequested: Bool
     /// The zoom hides the pane: typing never goes there (R20), so the terminal lets go of the keyboard.
     var isHidden = false
+    /// Only its last screen is still shown: a newer terminal attaches.
+    var isOver = false
     let onFirstResponder: (Bool) -> Void
     let onProcessEnd: () -> Void
     /// A focus request is over (`ControlRoomTerminal.onFocusRequestEnded`).
     var onFocusRequestEnded: () -> Void = {}
+    var onDrew: () -> Void = {}
 
     final class Coordinator {
         var focusRequested = false
@@ -697,9 +724,8 @@ struct ControlRoomTerminalView: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> ControlRoomTerminal {
-        let terminal = ControlRoomTerminal()
+        let terminal = ControlRoomTerminal(showsAnotherMac: remote != nil)
         if let remote {
-            terminal.showsAnotherMac = true
             terminal.attach(remote, environment: ControlRoomPaneClient.environment(SSHEnvironment.variables(usersConfiguration: false)))
         } else {
             terminal.attach(ControlRoomPaneClient.command(tmux: tmux, session: session, socketName: socketName),
@@ -712,6 +738,8 @@ struct ControlRoomTerminalView: NSViewRepresentable {
         terminal.onFirstResponder = onFirstResponder
         terminal.onProcessEnd = onProcessEnd
         terminal.onFocusRequestEnded = onFocusRequestEnded
+        terminal.onDrew = onDrew
+        if isOver { terminal.stop() }
         terminal.apply(dark: context.environment.colorScheme == .dark)
         if focusRequested && !context.coordinator.focusRequested {
             terminal.requestFocus()

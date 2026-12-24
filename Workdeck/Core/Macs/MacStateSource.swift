@@ -23,22 +23,22 @@ final class MacStateSource {
     /// The last one, while watched. A link that gets ready later begins with it.
     private(set) var sent: MacState?
 
-    private let state: () -> MacState
+    /// `nil` while it cannot be told yet: `changed` once it can.
+    private let state: () -> MacState?
     private let clock: any Clock<Duration>
     /// Runs for `pause` after each sending.
     private var resting: Task<Void, Never>?
     /// Something changed meanwhile.
     private var isLate = false
 
-    init(state: @escaping () -> MacState, clock: any Clock<Duration> = ContinuousClock()) {
+    init(state: @escaping () -> MacState?, clock: any Clock<Duration> = ContinuousClock()) {
         (self.state, self.clock) = (state, clock)
     }
 
     /// The sessions, their titles or tmux may have changed.
     func changed() {
         guard isWatched else { return }
-        let new = state()
-        guard new != sent else { return }
+        guard let new = state(), new != sent else { return }
         guard resting == nil || Self.marks(new) != sent.map(Self.marks) else {
             isLate = true
             return
@@ -95,13 +95,16 @@ final class MacStateReader {
     /// Those in no tmux session of a listing made since they came.
     private var outside: Set<Run> = []
     private var isListing = false
+    /// A listing since the launch succeeded or failed.
+    private var wasListed = false
 
     init(sessions: @escaping () -> [ClaudeSession], titles: @escaping () -> [String: String],
          hooks: @escaping () -> (claude: Bool, codex: Bool), tmux: any WorkdeckTmuxing, clock: any Clock<Duration> = ContinuousClock()) {
         (self.sessions, self.titles, self.hooks, self.tmux, self.clock) = (sessions, titles, hooks, tmux, clock)
     }
 
-    func state() -> MacState {
+    /// `nil` before tmux was listed once, or failed to be: chats without their session would read as gone from tmux there.
+    func state() -> MacState? {
         let titles = titles(), hooks = hooks(), hasTmux = tmux.isAvailable
         var unnamed: Set<Run> = []
         let chats = sessions().map { session in
@@ -110,7 +113,8 @@ final class MacStateReader {
             return MacChat(session, title: titles[session.id], tmuxSession: name)
         }
         outside.formIntersection(unnamed)
-        if hasTmux, !unnamed.isSubset(of: outside) { list(for: unnamed) }
+        if hasTmux, !wasListed || !unnamed.isSubset(of: outside) { list(for: unnamed) }
+        guard wasListed || !hasTmux else { return nil }
         return MacState(chats: chats, hasTmux: hasTmux, hasClaudeHooks: hooks.claude, hasCodexHooks: hooks.codex)
     }
 
@@ -119,12 +123,16 @@ final class MacStateReader {
         isListing = true
         Task {
             // One that failed tells nothing: the next change asks again, after a while.
-            let isKnown = await tmux.refresh()
-            if !isKnown { try? await clock.sleep(for: Self.failurePause) }
+            let isKnown = await tmux.refresh(), isFirst = !wasListed
+            wasListed = true
+            if isKnown {
+                isListing = false
+                outside.formUnion(unnamed)
+            }
+            if isKnown || isFirst { onListed?() }
+            guard !isKnown else { return }
+            try? await clock.sleep(for: Self.failurePause)
             isListing = false
-            guard isKnown else { return }
-            outside.formUnion(unnamed)
-            onListed?()
         }
     }
 }

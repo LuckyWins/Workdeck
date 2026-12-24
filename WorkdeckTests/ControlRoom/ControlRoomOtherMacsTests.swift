@@ -20,6 +20,8 @@ struct ControlRoomOtherMacsTests {
     @MainActor private final class Seen {
         var broughtForward = 0
         var keyboardToList = 0
+        /// The window's keyboard was taken from whoever had it.
+        var letGo = 0
     }
 
     private struct Room {
@@ -48,6 +50,10 @@ struct ControlRoomOtherMacsTests {
             clock: { tries.now }, sleep: { try await tries.sleep(for: $0) }
         )
         grid.giveListKeyboard = { seen.keyboardToList += 1 }
+        grid.takeKeyboardForCard = {
+            seen.letGo += 1
+            return nil
+        }
         room.onOpenChange = { grid.windowOpenChanged($0) }
         others.onChange = { room.otherMacChanged($0) }
         others.update(macs ?? [mac()])
@@ -125,12 +131,30 @@ struct ControlRoomOtherMacsTests {
     // MARK: Panes
 
     @Test func theFillTreatsAllMacsAlike() async {
-        let made = await make(chats: ["a"], macs: [mac(), mac(.connected(since: fixedNow), .studio, "Studio")])
-        say([.made("c1", .waiting, tmuxSession: "a")], in: made)
-        say([.made("c1", tmuxSession: "a")], from: .studio, in: made)
-        // Three panes of one session name.
-        #expect(Set(made.grid.grid.onScreen) == ["a", Self.name("a"), Self.name("a", on: .studio)])
-        #expect(made.grid.grid.pinned.isEmpty)
+        func chat(_ id: String, _ status: SessionStatus, _ ago: TimeInterval) -> ClaudeSession {
+            let time = fixture.now.addingTimeInterval(-ago)
+            return ClaudeSession(id: id, cwd: "/p/api-server", status: status, since: time, lastEventAt: time)
+        }
+        // As this Mac's own go: the one that waits first, then the newest; two panes, so the order shows.
+        let here = [chat("old", .idle, 300), chat("asks", .waiting, 200), chat("new", .idle, 100)]
+        let layout = ControlRoomGrid(layout: .twoByOne, slots: [])
+        let local = await make(grid: layout, open: false)
+        fixture.lists.claude = here
+        fixture.tmux.names = ["old": "old", "asks": "asks", "new": "new"]
+        local.room.isOpen = true
+        await local.room.settle()
+        #expect(local.grid.grid.onScreen == ["asks", "new"])
+        local.room.isOpen = false
+        // Three of one session name, on three Macs.
+        ControlRoomGridStore(defaults: defaults).save(layout)
+        let made = await make(macs: [mac(), mac(.connected(since: fixedNow), .studio, "Studio")], open: false)
+        fixture.lists.claude = [chat("x", .idle, 300)]
+        fixture.tmux.names = ["x": "x"]
+        say([MacChat(chat("c1", .waiting, 200), title: nil, tmuxSession: "x")], in: made)
+        say([MacChat(chat("c1", .idle, 100), title: nil, tmuxSession: "x")], from: .studio, in: made)
+        made.room.isOpen = true
+        await made.room.settle()
+        #expect(made.grid.grid.onScreen == [Self.name("x"), Self.name("x", on: .studio)] && made.grid.grid.pinned.isEmpty)
         made.room.isOpen = false
     }
 
@@ -172,7 +196,7 @@ struct ControlRoomOtherMacsTests {
         let since = fixture.now
         made.others.update([mac(.offline(.noAnswer, since: since))])
         #expect(made.grid.place(of: there) == .offline(mac: "Mac mini", since: since))
-        #expect(made.grid.keyboardSlot == nil && seen.keyboardToList == 1)
+        #expect(made.grid.keyboardSlot == nil && seen.letGo == 1 && seen.keyboardToList == 0, "nobody gets it")
         made.grid.clientEnded(there)
         // Neither ended nor empty: b, which waits for a pane, does not get it from the fill, and its terminal stays.
         #expect(!made.grid.isEnded(there) && !made.grid.isDetached(there) && made.grid.mayAttach(there))
@@ -182,7 +206,7 @@ struct ControlRoomOtherMacsTests {
         #expect(made.grid.grid.session(in: 1) == there)
         // ⌥2 does not type into the last screen.
         made.grid.focus(1)
-        #expect(made.grid.focusRequest == nil && seen.keyboardToList == 2)
+        #expect(made.grid.focusRequest == nil && seen.keyboardToList == 1)
         // Open may take it.
         #expect(made.grid.show(session: "b", isNew: false))
         #expect(made.grid.grid.session(in: 1) == "b")
@@ -233,18 +257,50 @@ struct ControlRoomOtherMacsTests {
         }
         made.grid.clientEnded(there)
         #expect(made.grid.isDetached(there) && tries.left.isEmpty)
-        // A click is the user's own try; one that lasted begins anew.
+        // A click is the user's own try, and one only, unless it holds: an `ssh` that waits for an answer does not.
         made.grid.attachAgain(there)
         #expect(made.grid.attaches[there] == 5 && !made.grid.isDetached(there))
+        tries.advance(by: .seconds(60))
+        made.grid.clientDrew(there, attempt: 5)
+        tries.advance(by: .seconds(9))
         made.grid.clientEnded(there)
-        #expect(await tries.holds([.seconds(1)]))
-        tries.advance(by: .seconds(1))
-        await ControlRoomHosting.poll { made.grid.attaches[there] == 6 }
-        tries.advance(by: .seconds(31))
+        #expect(made.grid.isDetached(there))
+        made.grid.attachAgain(there)
+        made.grid.clientDrew(there, attempt: 6)
+        tries.advance(by: .seconds(10))
         made.grid.clientEnded(there)
         #expect(await tries.holds([.seconds(1)]))
         made.room.isOpen = false
         #expect(await tries.holds([]))
+    }
+
+    /// Whatever that Mac says between them, the tries go on where they were.
+    @Test func aMacCannotHaveItTriedMoreOften() async {
+        let made = await make(there: [.made("c1", tmuxSession: "x")])
+        let there = Self.name("x")
+        for _ in 0..<5 {
+            made.grid.clientEnded(there)
+            say([], in: made)
+            say([.made("c1", tmuxSession: "x")], in: made)
+        }
+        #expect(made.grid.attaches[there, default: 0] == 0 && !made.grid.isDetached(there))
+        for (index, pause) in [1, 2, 5, 10].enumerated() {
+            #expect(await tries.holds([.seconds(pause)]))
+            tries.advance(by: .seconds(pause))
+            await ControlRoomHosting.poll { made.grid.attaches[there] == index + 1 }
+            made.grid.clientEnded(there)
+            say([], in: made)
+            say([.made("c1", tmuxSession: "x")], in: made)
+        }
+        #expect(made.grid.isDetached(there) && made.grid.attaches[there] == 4)
+        // A new link is attached to at once, and once.
+        made.others.update([mac(.offline(.noAnswer, since: fixedNow))])
+        made.others.update([mac(.connected(since: fixedNow.addingTimeInterval(60)))])
+        say([.made("c1", tmuxSession: "x")], in: made)
+        #expect(made.grid.attaches[there] == 5)
+        made.grid.clientEnded(there)
+        #expect(made.grid.isDetached(there))
+        made.room.isOpen = false
     }
 
     /// The grid as Workdeck starts: a pane kept for a Mac that is not linked yet waits for it.
@@ -257,6 +313,56 @@ struct ControlRoomOtherMacsTests {
         #expect(!made.grid.mayAttach(there))
         say([.made("c1", tmuxSession: "x")], in: made)
         #expect(made.grid.mayAttach(there) && made.grid.grid.session(in: 0) == there)
+        made.room.isOpen = false
+    }
+
+    /// That Mac could not list its tmux: the chat is there, its session is not known.
+    @Test func aChatWithoutItsSessionYetKeepsItsPane() async {
+        let there = Self.name("x")
+        let made = await make(macs: [mac(.connecting)], grid: ControlRoomGrid(layout: .twoByOne, slots: [there], pinned: [0]))
+        made.others.update([mac()])
+        say([.made("x")], in: made)
+        #expect(made.grid.grid.session(in: 0) == there && stored().isPinned(0))
+        #expect(made.grid.place(of: there) == .connecting(mac: "Mac mini") && !made.grid.mayAttach(there))
+        say([.made("x", tmuxSession: "x")], in: made)
+        #expect(made.grid.mayAttach(there))
+        // One that was on screen when the link broke has not ended, and attaches once its session is known.
+        made.others.update([mac(.offline(.noAnswer, since: fixedNow))])
+        made.grid.clientEnded(there)
+        made.others.update([mac(.connected(since: fixedNow.addingTimeInterval(60)))])
+        say([.made("x")], in: made)
+        #expect(!made.grid.isEnded(there) && made.grid.attaches[there, default: 0] == 0)
+        say([.made("x", tmuxSession: "x")], in: made)
+        #expect(made.grid.attaches[there] == 1 && !made.grid.endedClients.contains(there))
+        // It goes on outside tmux: its session is gone.
+        made.grid.clientEnded(there)
+        say([.made("x")], in: made)
+        #expect(made.grid.isEnded(there))
+        made.room.isOpen = false
+    }
+
+    /// Between the two chats of a `/clear` there is none. A new link that has none is no such gap.
+    @Test func aHiddenPaneKeepsItsChatOverAClear() async {
+        let there = Self.name("x")
+        let setup = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, nil, there], pinned: [0, 3])
+        let made = await make(chats: ["a"], grid: setup, there: [.made("c1", tmuxSession: "x")])
+        made.grid.setLayout(.twoByOne)
+        say([], in: made)
+        #expect(stored().session(in: 3) == there)
+        say([.made("c2", tmuxSession: "x")], in: made)
+        made.grid.setLayout(.twoByTwo)
+        #expect(made.grid.grid.session(in: 3) == there && made.grid.mayAttach(there))
+        // Gone for good, it leaves the pane as that comes on screen.
+        made.grid.setLayout(.twoByOne)
+        say([], in: made)
+        made.grid.setLayout(.twoByTwo)
+        #expect(made.grid.grid.session(in: 3) == nil)
+        made.grid.place(there, in: 3)
+        made.grid.setLayout(.twoByOne)
+        made.others.update([mac(.offline(.noAnswer, since: fixedNow))])
+        made.others.update([mac(.connected(since: fixedNow.addingTimeInterval(60)))])
+        say([], in: made)
+        #expect(made.grid.grid.session(in: 3) == nil && stored().session(in: 3) == nil)
         made.room.isOpen = false
     }
 
@@ -292,6 +398,9 @@ struct ControlRoomOtherMacsTests {
     @Test func aMacsClearMovesThePane() async {
         let made = await make(there: [.made("c1", title: "Old", tmuxSession: "x")])
         let there = Self.name("x")
+        // Between the two there is no chat, and the pane stays as it is.
+        say([], in: made)
+        #expect(made.grid.grid.slot(of: there) == 0 && made.grid.mayAttach(there) && !made.grid.isEnded(there))
         say([.made("c2", title: "New", tmuxSession: "x")], in: made)
         #expect(made.grid.grid.slot(of: there) == 0 && made.room.tmuxChats[there]?.title == "New")
         #expect(made.grid.attaches[there, default: 0] == 0)
@@ -308,6 +417,11 @@ struct ControlRoomOtherMacsTests {
         #expect(made.grid.grid.slot(of: there) == nil)
         say([.made("c1", .idle, tmuxSession: "x")], in: made)
         #expect(made.grid.grid.slot(of: there) == nil && made.room.tmuxChats[there] != nil)
+        // Another chat in that session, after a `/clear` there, was not closed.
+        say([.made("c2", .idle, tmuxSession: "x")], in: made)
+        #expect(made.grid.grid.slot(of: there) != nil)
+        if let slot = made.grid.grid.slot(of: there) { await made.grid.close(slot, session: there) }
+        #expect(made.grid.grid.slot(of: there) == nil)
         // Opened again it is a chat as any.
         #expect(made.grid.show(session: there, isNew: false))
         #expect(made.grid.grid.slot(of: there) != nil)
@@ -318,16 +432,17 @@ struct ControlRoomOtherMacsTests {
         let made = await make(there: [.made("c1", title: "Secret title", tmuxSession: "x")])
         made.grid.togglePin(0)
         made.room.isOpen = false
-        let all = "\(defaults.dictionaryRepresentation().filter { $0.key.hasPrefix("controlRoom") })"
+        // Whatever its name; what every app reads (the user's language, say) is no key of ours.
+        let common = makeTestDefaults().dictionaryRepresentation()
+        let all = "\(defaults.dictionaryRepresentation().filter { common[$0.key] == nil })"
         #expect(all.contains(MacID.mini.text + "/x"))
         for word in ["Secret", "Mac mini", "api-server", "sam"] { #expect(!all.contains(word), "\(word)") }
     }
 
-    @Test func withNoMacAddedNothingIsDifferent() async {
-        let made = await make(chats: ["a"], macs: [])
-        #expect(made.room.listedLive == made.room.live && Set(made.room.tmuxChats.keys) == ["a"])
-        #expect(made.grid.place(of: "a") == nil && !made.grid.isAway("a") && made.grid.macName(of: "a") == nil)
-        made.room.isOpen = false
+    @Test func whereAPaneIsTellsNoName() {
+        for place in [ControlRoomPanePlace.connecting(mac: "Mac mini"), .offline(mac: "Mac mini", since: nil)] {
+            #expect(!"\(place)\(String(reflecting: place))\(Array(Mirror(reflecting: place).children))".contains("Mac mini"))
+        }
     }
 
     // MARK: On screen
@@ -342,7 +457,7 @@ struct ControlRoomOtherMacsTests {
     /// A client that prints the session it was given and stays.
     private static func client() -> ControlRoomPaneTmux {
         ControlRoomPaneTmux(binary: { URL(filePath: "/usr/bin/true") }, socketName: "workdeck-test-none", remote: { _, mac, session in
-            ("/bin/sh", ["-c", "printf 'screen of %s' \"$1\"; exec /bin/sleep 60", "sh", mac.text.prefix(4) + " " + session])
+            ("/bin/sh", ["-c", "printf '\\033[?1049hscreen of %s' \"$1\"; exec /bin/sleep 60", "sh", mac.text.prefix(4) + " " + session])
         })
     }
 
@@ -361,12 +476,115 @@ struct ControlRoomOtherMacsTests {
         made.room.isOpen = false
     }
 
+    /// A local session and one there of the same name: each key goes to the pane it is typed in.
+    @Test(.hangGuard) func typingStaysWithItsMac() async throws {
+        let made = await make(chats: ["x"], there: [.made("c1", tmuxSession: "x")])
+        let there = Self.name("x")
+        let echo = Views.echoingClient
+        let script = echo.binary()!.path
+        let tmux = ControlRoomPaneTmux(binary: echo.binary, socketName: echo.socketName, remote: { _, _, _ in ("/bin/sh", [script]) })
+        try await shown(made, tmux: tmux) { window in
+            await Views.expectSoon("not both ready") { Views.terminals(in: window).filter { Views.screen(of: $0).contains("ready") }.count == 2 }
+            let mine = try #require(Views.terminals(in: window).first { !$0.showsAnotherMac })
+            let theirs = try #require(Views.terminals(in: window).first { $0.showsAnotherMac })
+            for (name, letter, terminal, other) in [("x", "a", mine, theirs), (there, "b", theirs, mine)] {
+                made.grid.focus(try #require(made.grid.grid.slot(of: name)))
+                await Views.expectSoon("no keyboard") { window.firstResponder === terminal }
+                Views.press(letter, characters: letter, modifiers: [], keyCode: 0, in: window)
+                let code = String(format: "<%02x>", letter.utf8.first!)
+                await Views.expectSoon("not typed") { Views.screen(of: terminal).contains(code) }
+                #expect(!Views.screen(of: other).contains(code))
+            }
+        }
+        made.room.isOpen = false
+    }
+
+    enum Loss: CaseIterable { case offline, removedHere, gone }
+
+    /// The user types on as the pane goes: a chat of this Mac is the list's pick, and the Return must not open it.
+    @Test(.hangGuard, arguments: Loss.allCases) func aPaneThatGoesLeavesTheKeyboardToNobody(how: Loss) async throws {
+        let made = await make(chats: ["a"], there: [.made("c1", tmuxSession: "x")], open: false)
+        let there = Self.name("x")
+        made.grid.macs = try ControlRoomMacsFixture().macs
+        let view = ControlRoomWindow(controller: made.room, grid: made.grid).environment(\.controlRoomPaneTmux, Self.client())
+        try await Views.show(view, size: CGSize(width: 1400, height: 800)) { window in
+            await Views.expectSoon("no pane") { made.grid.grid.slot(of: there) != nil && Views.terminals(in: window).contains { $0.showsAnotherMac } }
+            made.room.pick(.chat("a"))
+            made.grid.focus(made.grid.grid.slot(of: there)!)
+            await Views.expectSoon("no keyboard") { (window.firstResponder as? ControlRoomTerminal)?.showsAnotherMac == true && made.grid.keyboardSlot != nil }
+            switch how {
+            case .offline: made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
+            case .removedHere: made.others.update([])
+            case .gone:
+                made.grid.clientEnded(there)
+                say([], in: made)
+            }
+            ControlRoomHosting.spin(0.3)
+            #expect(made.grid.keyboardSlot == nil && !(window.firstResponder is NSTableView) && !(window.firstResponder is NSText))
+            for (key, code) in [("k", 40), ("\r", 36)] as [(String, UInt16)] {
+                Views.press(key, characters: key, modifiers: [], keyCode: code, in: window)
+            }
+            ControlRoomHosting.spin(0.2)
+            #expect(made.grid.focusRequest == nil && made.grid.keyboardSlot == nil && fixture.tmux.attached.isEmpty)
+            #expect(made.room.composer.text(in: .chat("a")).isEmpty)
+            // Back, it does not take it.
+            if how == .offline {
+                made.others.update([mac(.connected(since: fixedNow.addingTimeInterval(60)))])
+                say([.made("c1", tmuxSession: "x")], in: made)
+                ControlRoomHosting.spin(0.3)
+                #expect(made.grid.keyboardSlot == nil && !(window.firstResponder is ControlRoomTerminal))
+            }
+        }
+        made.room.isOpen = false
+    }
+
+    /// A client that ends is started again behind its last screen, which stays, dimmed, until the new one draws: not for the
+    /// line `ssh` ends with.
+    @Test(.hangGuard) func aTryKeepsTheLastScreen() async throws {
+        let made = await make(there: [.made("c1", tmuxSession: "x")])
+        let folder = makeTemporaryDirectory()
+        let script = """
+        [ -e "$1/first" ] || { : > "$1/first"; printf '\\033[?1049hthe first screen'; until [ -e "$1/end" ]; do sleep 0.05; done; exit 0; }
+        printf 'Connection closed'
+        until [ -e "$1/go" ]; do sleep 0.05; done
+        printf '\\033[?1049hthe second screen'; exec /bin/sleep 60
+        """
+        let tmux = ControlRoomPaneTmux(binary: { URL(filePath: "/usr/bin/true") }, socketName: "workdeck-test-none", remote: { _, _, _ in
+            ("/bin/sh", ["-c", script, "sh", folder.path])
+        })
+        @MainActor func touch(_ name: String) { FileManager.default.createFile(atPath: folder.appending(path: name).path, contents: nil) }
+        try await shown(made, tmux: tmux) { window in
+            let content = try #require(window.contentView)
+            @MainActor func shows(_ text: String) -> ControlRoomTerminal? {
+                Views.terminals(in: window).first { Views.screen(of: $0).contains(text) }
+            }
+            @MainActor func saysConnecting() -> Bool {
+                ControlRoomMarkdownViewTests.elements(in: content) { ($0.value(forKey: "accessibilityLabel") as? String) }
+                    .contains { $0.contains("Connecting to Mac mini…") }
+            }
+            await Views.expectSoon("no screen") { shows("the first screen") != nil }
+            let first = try #require(shows("the first screen"))
+            await Views.expectSoon("not shown") { Views.dimming(of: first, in: window) == 1 && !saysConnecting() }
+            touch("end")
+            await Views.expectSoon("not dimmed") { Views.dimming(of: first, in: window) < 0.5 && saysConnecting() }
+            #expect(await tries.holds([.seconds(1)]))
+            tries.advance(by: .seconds(1))
+            await Views.expectSoon("not tried") { shows("Connection closed") != nil }
+            let second = try #require(shows("Connection closed"))
+            #expect(shows("the first screen") === first && Views.dimming(of: first, in: window) > 0.1 && saysConnecting())
+            #expect(Views.dimming(of: second, in: window) < 0.05, "only once it draws")
+            touch("go")
+            await Views.expectSoon("not shown") { Views.dimming(of: second, in: window) == 1 && shows("the first screen") == nil && !saysConnecting() }
+        }
+        made.room.isOpen = false
+    }
+
     @Test(.hangGuard) func offlineKeepsItsPlaceAndScreen() async throws {
         let made = await make(there: [.made("c1", tmuxSession: "x")])
         try await shown(made, tmux: Self.client()) { window in
             await Views.expectSoon("no screen") { Views.terminals(in: window).contains { Views.screen(of: $0).contains("screen of") } }
             let terminal = try #require(Views.terminals(in: window).first)
-            #expect(Views.dimming(of: terminal, in: window) == 1 && Views.reaches(terminal, in: window))
+            await Views.expectSoon("not shown") { Views.dimming(of: terminal, in: window) == 1 && Views.reaches(terminal, in: window) }
             made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
             await Views.expectSoon("not dimmed") { Views.dimming(of: terminal, in: window) < 0.5 }
             #expect(Views.screen(of: terminal).contains("screen of") && !Views.reaches(terminal, in: window))

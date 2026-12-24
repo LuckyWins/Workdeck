@@ -136,8 +136,9 @@ struct OtherMacsTests {
     @Test func itsDescriptionNamesNothing() {
         others.update([seen(.mini, connected, name: "Sam's Mac")])
         others.receive(titled("Fix the login"), from: .mini)
-        var text = "\(others.macs) \(String(reflecting: others.macs))"
+        var text = "\(others.macs) \(String(reflecting: others.macs)) \(String(describing: others))"
         dump(others.macs, to: &text)
+        dump(others, to: &text)
         for word in ["Sam", "login", "api-server", "chat-1"] { #expect(!text.contains(word), "\(text)") }
     }
 

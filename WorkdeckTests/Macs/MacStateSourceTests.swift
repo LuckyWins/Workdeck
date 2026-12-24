@@ -107,16 +107,47 @@ struct MacStateSourceTests {
 
     // MARK: What they are
 
-    @Test func aNewChatHasTmuxListedAgain() async {
+    /// The Macs that see this one would take the chats' panes for gone.
+    @Test func nothingIsSaidBeforeTmuxWasListed() async {
+        let sessions = [ClaudeSession(id: "chat-1", cwd: "/p/api-server", status: .idle, since: fixedNow, pid: 11, lastEventAt: fixedNow)]
+        func reader(_ tmux: FakeWorkdeckTmux) -> MacStateReader {
+            MacStateReader(sessions: { sessions }, titles: { [:] }, hooks: { (true, false) }, tmux: tmux, clock: clock)
+        }
+        let tmux = FakeWorkdeckTmux()
+        tmux.names = ["chat-1": "chat-1"]
+        let first = reader(tmux)
+        var sent: [MacState] = []
+        let source = MacStateSource(state: { first.state() }, clock: clock)
+        first.onListed = { source.changed() }
+        source.onState = { sent.append($0) }
+        source.isWatched = true
+        #expect(sent.isEmpty && source.sent == nil)
+        #expect(await waitFor { !sent.isEmpty })
+        #expect(sent.map { $0.chats.map(\.tmuxSession) } == [["chat-1"]] && tmux.refreshes == 1)
+        // A listing that fails is waited for once.
+        let silent = FakeWorkdeckTmux()
+        silent.refreshSucceeds = false
+        let second = reader(silent)
+        var listings = 0
+        second.onListed = { listings += 1 }
+        #expect(second.state() == nil)
+        #expect(await waitFor { listings == 1 })
+        #expect(second.state()?.chats.map(\.session) == ["chat-1"])
+        // Without tmux there is nothing to wait for.
+        silent.isAvailable = false
+        #expect(reader(silent).state() != nil)
+    }
+
+    @Test func aNewChatHasTmuxListedAgain() async throws {
         let tmux = FakeWorkdeckTmux()
         var sessions = [ClaudeSession(id: "chat-1", cwd: "/p/api-server", status: .idle, since: fixedNow, pid: 11, lastEventAt: fixedNow)]
         var listings = 0
         let reader = MacStateReader(sessions: { sessions }, titles: { ["chat-1": "Fix the flash"] }, hooks: { (true, false) }, tmux: tmux, clock: clock)
         reader.onListed = { listings += 1 }
+        #expect(reader.state() == nil, "which tmux session it runs in is not known")
+        #expect(await waitFor { listings == 1 })
         #expect(reader.state() == MacState(chats: [MacChat(sessions[0], title: "Fix the flash", tmuxSession: nil)],
                                            hasTmux: true, hasClaudeHooks: true, hasCodexHooks: false))
-        _ = reader.state()
-        #expect(await waitFor { listings == 1 })
         // It runs in no session of tmux's, so tmux is not asked at each change.
         _ = reader.state()
         await aMoment()
@@ -139,14 +170,14 @@ struct MacStateSourceTests {
         _ = reader.state()
         #expect(await waitFor { listings == 2 })
         tmux.names = ["chat-2": "chat-2-2"]
-        #expect(reader.state().chats.map(\.tmuxSession) == [nil, "chat-2-2"])
+        #expect(reader.state()?.chats.map(\.tmuxSession) == [nil, "chat-2-2"])
         // Continued elsewhere under its ID.
         sessions[0].pid = 13
         _ = reader.state()
         #expect(await waitFor { listings == 3 })
 
         tmux.isAvailable = false
-        let state = reader.state()
+        let state = try #require(reader.state())
         #expect(!state.hasTmux && state.chats.allSatisfy { $0.tmuxSession == nil })
         await aMoment()
         #expect(tmux.refreshes == 4)
