@@ -483,6 +483,8 @@ nonisolated enum ControlRoomText {
     static let composerField = "Message"
     static let send = "Send"
     static let composerPicker = "Chats"
+    /// Beside another Mac's badge in the picker (other Macs clarity spec §5).
+    static let composerOthers = "Write to these in their terminal"
 
     /// What a sent bubble says (part 3 spec §4): the start of its `Not sent:` line.
     static let notSent = "Not sent:"
@@ -550,9 +552,9 @@ nonisolated enum ControlRoomText {
     }
 
     /// `@all`'s note in the picker (0K, C33): the chats it will be tried in, and apart those in Workdeck's tmux that
-    /// wait for you: "3 chats · 1 waits for you"; "3 chats" when none waits.
-    static func composerAllReach(_ count: Int, waiting: Int) -> String {
-        let chats = chatCount(count)
+    /// wait for you: "3 chats · 1 waits for you"; "3 chats" when none waits. While other Macs are added, "3 chats on this Mac".
+    static func composerAllReach(_ count: Int, waiting: Int, isOneOfMacs: Bool = false) -> String {
+        let chats = chatCount(count) + (isOneOfMacs ? " on this Mac" : "")
         guard waiting > 0 else { return chats }
         return "\(chats) · \(waiting) \(waiting == 1 ? "waits" : "wait") for you"
     }
@@ -570,6 +572,11 @@ nonisolated enum ControlRoomText {
     /// A picker line for VoiceOver: "@all, 3 chats · 1 waits for you", "Review screen polish, Workdeck · idle".
     static func composerEntrySpoken(_ entry: ComposerPickerEntry) -> String {
         "\(entry.address == .all ? composerChip(entry.name) : entry.name), \(entry.note)"
+    }
+
+    /// Another Mac's line for VoiceOver: "Tidy the queue, api-server, mini, Mac mini — sam.rivers".
+    static func composerOtherSpoken(_ chat: ComposerOtherChat, on mac: ComposerOtherMac) -> String {
+        "\(chat.name), \(chat.project), \(ControlRoomMacBadge.spoken(mac.name, mac.fullName))"
     }
 
     /// A pane's pin: its help and accessibility label (part 2b spec §3).

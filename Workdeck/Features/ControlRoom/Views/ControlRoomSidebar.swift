@@ -228,7 +228,7 @@ struct ControlRoomSidebar: View {
     /// goes into the grid, which only one in Workdeck's tmux there can.
     private func opening(_ chat: ControlRoomChat) -> (() -> Void)? {
         if chat.macName != nil {
-            guard let grid, chat.inTmux, controller.tmuxIsAvailable else { return nil }
+            guard let grid, controller.canOpenThere(chat) else { return nil }
             return { grid.openOtherMacsChat(chat.id) }
         }
         if chat.status != nil { return { controller.open(chat.id) } }

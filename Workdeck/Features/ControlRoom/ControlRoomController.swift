@@ -368,6 +368,24 @@ final class ControlRoomController {
         }
     }
 
+    /// The added Macs as the picker lists them, each with its chats that have a message, newest first; one that is not connected
+    /// has none.
+    var composerOthers: [ComposerOtherMac] {
+        guard let macs = otherMacs?.macs, !macs.isEmpty else { return [] }
+        let rows = Dictionary(grouping: otherLive.filter { !$0.isBlank }) { MacChatID.split($0.id)?.mac }
+        return macs.map { mac in
+            let newestFirst = (rows[mac.id] ?? []).sorted { ($0.lastActivity, $1.id) > ($1.lastActivity, $0.id) }
+            return ComposerOtherMac(id: mac.id, name: mac.name, fullName: mac.fullName, chats: newestFirst.map {
+                ComposerOtherChat(id: $0.id, project: $0.chat.project, name: ControlRoomText.chatName($0.title), canOpen: canOpenThere($0))
+            })
+        }
+    }
+
+    /// Whether a pane can show another Mac's chat: only one in Workdeck's tmux there.
+    func canOpenThere(_ chat: ControlRoomChat) -> Bool {
+        chat.inTmux && tmuxIsAvailable
+    }
+
     /// The chats whose newest waiting request is a permission answered `No…` from here: Claude Code sends no hook on
     /// No, so they still read as waiting, and their own feed's field takes what to do instead (`ComposerModel.field`).
     var composerAnsweredNo: Set<String> {
@@ -409,7 +427,7 @@ final class ControlRoomController {
     /// typing; `nil` otherwise.
     func composerPicker(in feed: ComposerFeed, caret: Int) -> ComposerPicker? {
         guard composerKnowsChats, composerField(in: feed).isEnabled else { return nil }
-        return composer.picker(in: feed, caret: caret, chats: composerChats)
+        return composer.picker(in: feed, caret: caret, chats: composerChats, others: composerOthers)
     }
 
     /// Enter or `↑`: sends what the field holds in the feed shown, as the chats stand now, and clears that feed's draft

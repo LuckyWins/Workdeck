@@ -198,6 +198,7 @@ struct ControlRoomWindow: View {
                         ControlRoomFeedView(controller: controller)
                             .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
                             .environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
+                            .environment(\.controlRoomOpenOther, ControlRoomOpenOther(open: grid.openOtherMacsChat))
                             .frame(width: shown)
                     }
                     .overlay { ControlRoomPickerScrim(grid: grid) }
