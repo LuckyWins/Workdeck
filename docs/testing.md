@@ -445,6 +445,31 @@ CR92 needs a Retina display and, if there is one, another that is not. "Two work
 | CR109 | VoiceOver | Go to the bar, open the list with **What runs**, and go on from there through it; have a build color the bar while VoiceOver is elsewhere in the window. | The numbers are one sentence, with who loads the Mac most while it is colored; the chat and **What runs** are buttons, the latter says whether the list is open, and the list is a group reached after it. VoiceOver says the sentence when the color changes and not for each new number. |
 | CR110 | Demo mode | With Control Room open, start demo mode and watch the bar for a minute, then stop it. | Made-up programs only; Photos turns the bar orange for about half a minute. After the demo the Mac's own load is back. |
 
+### Other Macs' chats
+
+CR111–CR118 use the second user of [Other Macs](#other-macs), with `claude` signed in, session hooks connected and tmux on in its Workdeck; CR119–CR123 need a second Mac. Both sides run this version.
+
+| # | Case | Steps | Expected |
+|---|------|-------|----------|
+| CR111 | Their chats in the list | There: start two Claude Code chats in Workdeck's tmux, one in a repository this Mac also has a live chat of, one in another, and one chat in a plain Terminal window; give each a prompt. Here: look at the list open and as the rail, in light and dark, rename the Mac in Settings → Macs, press ↑↓ over the rows, and point at the chat from the plain window. | The chats stand under their repositories, the shared one once, with the Mac first in the second line, also after the rename. **Macs** counts them. ↑↓ only highlight, and the chat panel shows Everyone meanwhile. The plain one says that it is not in Workdeck's tmux on that Mac, and cannot be dragged. |
+| CR112 | A chat there in a pane | Click one of them; answer a question and a permission prompt of it by typing; scroll its history, resize the pane, zoom it, close and open the window, quit and start Workdeck. Look for its title in `defaults read com.appcreators.workdeck` and for its session in `ps -axww -o command \| grep '[s]sh'`. | The header has the Mac's name in a frame. All of it works as in a pane of this Mac's. After a start the pane says "Connecting to …" and then shows the chat, under its number. The title is in neither; `ssh` has the session's name only. |
+| CR113 | The chat panel stays this Mac's | With a chat there waiting for you, look at Everyone and its Needs you filter; type `@` in the message field; send `@all` a harmless message. | Nothing of that Mac's chats is in the panel, the `@` list or the answer buttons, and `@all` reaches this Mac's chats only. |
+| CR114 | × and what goes on there | Click × on its pane while the chat works; wait with a free automatic pane; click the chat in the list. Then **Remove…** the Mac with the pane open, and look at the chat there. | × asks nothing, and its tooltip says that the chat goes on. The grid does not bring it back by itself, the click does. After Remove its chats and panes are gone here; there the chats run on. |
+| CR115 | Copying, also by a typed key | In its pane select text with a drag and let go. Then copy with keys only: `ssh tester@localhost '/opt/homebrew/bin/tmux -L workdeck copy-mode -t <session>'` in Terminal, then in the pane ⌃Space, ↑, ⌥W. Last, `ssh tester@localhost 'sleep 5; printf late \| /opt/homebrew/bin/tmux -L workdeck load-buffer -w -'` in Terminal, copy something in another app here meanwhile, and wait. | The drag's text, then what the keys copied, is on this Mac's clipboard. "late" is not: the clipboard still has what the other app put there. |
+| CR116 | Their chats in the notch | Close Control Room. With alerts on, have a chat there finish after a longer turn and another ask for a permission. Open the notch; click the row, and an alert; click the chat from the plain window too. | The rows follow this Mac's, with the Mac beside the project, and alerts name the Mac. The first two open Control Room with the chat in a pane, the last one with its row highlighted. Nothing opens in Terminal. |
+| CR117 | Without tmux | There, then here: have Workdeck find no tmux (`brew unlink tmux`, `brew link tmux` after; only with the user's consent, as chats run in it) and start Workdeck again. | Without it there, their chats are listed and none can be opened. Without it here, a click only highlights the row, and no pane tries to connect. |
+| CR118 | A chat started over SSH | With a key in this Mac's agent, `ssh -A -t tester@localhost '~/.local/bin/workdeck new <folder>'`; in the chat run `!echo $SSH_AUTH_SOCK`. Disconnect and run it again from Control Room. | The socket is the one of that user's login session, not one under `/tmp` or `~/.ssh/agent` made for the connection, and the same after the disconnect. |
+
+With a second Mac:
+
+| # | Case | Steps | Expected |
+|---|------|-------|----------|
+| CR119 | Sleep with a pane open | With a chat of the other Mac in a pane that has the keyboard, let that Mac sleep for five minutes, type a few letters, wake it. The same with this Mac's lid. | The pane dims with "… is offline. This is its screen at HH:mm." and Try Now, its chats leave the list, and no pane gets the letters. Back: "Connecting to …" over the last screen, then the chat, in the same pane; the keyboard only after a click. One alert tells of what came to wait meanwhile. |
+| CR120 | Another network and a VPN | With a chat there in a pane, take this Mac to another network, turn on a VPN both are on, work in the pane for ten minutes, turn it off at home. | Offline, then back by itself each time. Typing over the VPN lags no more than `ssh` does, a chat that prints a lot does not hold up the window, and the chat there never ended. |
+| CR121 | A jump host | The same chat with the Mac added through `ProxyJump`. Cut the jump host's network for a minute. | The pane works through the jump host, and comes back after the cut. |
+| CR122 | One chat on two screens | Open the same chat in a Terminal tab or Control Room there and in a pane here, in different sizes; type in one, then in the other. | It takes the size of the screen last typed in and shows cut on the other; nothing typed is lost or doubled. |
+| CR123 | Two versions | Run this version here and the one before it there; then the other way round. | The row says which Mac to update, "update Workdeck there" or "update Workdeck here", no chats are listed, and after the update they come without adding the Mac again. |
+
 ### Screens after a Claude Code update
 
 Control Room writes to a chat only when its screen is one it knows (`ChatScreen`), and Claude Code changes those screens between versions. After Claude Code updates (`claude --version`), run:
@@ -484,7 +509,7 @@ It needs no second Mac and leaves this one alone: the test app plays both, each 
 
 At the end of each check its `ssh`, `sshd` and tmux server are ended and the folder is removed, also when it fails; then `sshd`'s log is printed. Only a run that is killed can leave them: `pgrep -fl workdeck-macs-` finds the `sshd`, `pgrep -fl workdeck-test-` the tmux server. `make test` skips the suite. The full log is in `build/verify-macs.log`.
 
-What it cannot show, and is checked by hand (CR70–CR88): a password that is accepted (an `sshd` without PAM and root cannot check one), the command that a login runs to find Workdeck there (it would find the installed one, so the user's key has a line that runs the built one), jump hosts, the local network's permission, sleep, and a Mac whose disk is still locked.
+What it cannot show, and is checked by hand (CR70–CR88, CR111–CR123): a password that is accepted (an `sshd` without PAM and root cannot check one), the command that a login runs to find Workdeck there (it would find the installed one, so the user's key has a line that runs the built one), jump hosts, the local network's permission, sleep, and a Mac whose disk is still locked.
 
 ## Results
 
