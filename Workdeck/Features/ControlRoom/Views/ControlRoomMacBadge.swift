@@ -22,11 +22,11 @@ struct ControlRoomMacBadge: View {
     /// It cannot be reached: gray.
     var isOffline = false
 
-    private static let cornerSize = CGSize(width: 15, height: 13)
-    private static let cornerRing: CGFloat = 2
+    fileprivate nonisolated static let cornerSize = CGSize(width: 15, height: 13)
+    fileprivate nonisolated static let cornerRadius: CGFloat = 4
 
     /// `#8FE0FF`; on a light window dark enough to read on its tint.
-    static let text = ControlRoomDialogCardMetrics.color(0x8F, 0xE0, 0xFF, light: ControlRoomPaneMetrics.rgb(0x0B, 0x5F, 0x7D))
+    nonisolated static let text = ControlRoomDialogCardMetrics.color(0x8F, 0xE0, 0xFF, light: ControlRoomPaneMetrics.rgb(0x0B, 0x5F, 0x7D))
     /// The notch's blue at 16 %.
     static let fill = tint(dark: 0.16, light: 0.13)
     /// The edge of its chat's pane.
@@ -36,7 +36,7 @@ struct ControlRoomMacBadge: View {
     private static let cornerFill = ControlRoomPaneMetrics.rgb(0x64, 0xD2, 0xFF)
     private static let cornerGlyph = ControlRoomPaneMetrics.rgb(0x06, 0x22, 0x2E)
 
-    static func tint(dark: CGFloat, light: CGFloat) -> NSColor {
+    nonisolated static func tint(dark: CGFloat, light: CGFloat) -> NSColor {
         NSColor(name: nil) { appearance in
             ControlRoomPaneMetrics.isDark(appearance)
                 ? ControlRoomPaneMetrics.rgb(0x64, 0xD2, 0xFF, alpha: dark) : ControlRoomPaneMetrics.rgb(0x00, 0x8A, 0xC0, alpha: light)
@@ -44,7 +44,7 @@ struct ControlRoomMacBadge: View {
     }
 
     /// "mini, Mac mini — sam.rivers"
-    static func spoken(_ name: String, _ fullName: String) -> String { name == fullName ? name : "\(name), \(fullName)" }
+    nonisolated static func spoken(_ name: String, _ fullName: String) -> String { name == fullName ? name : "\(name), \(fullName)" }
 
     var body: some View {
         switch size {
@@ -52,10 +52,7 @@ struct ControlRoomMacBadge: View {
             glyph(7.5)
                 .foregroundStyle(Color(nsColor: Self.cornerGlyph))
                 .frame(width: Self.cornerSize.width, height: Self.cornerSize.height)
-                .background(Color(nsColor: Self.cornerFill), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                // Apart from the avatar's ring.
-                .padding(Self.cornerRing)
-                .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 4 + Self.cornerRing, style: .continuous))
+                .background(Color(nsColor: Self.cornerFill), in: RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(fullName)
         case .text, .header, .notch:
@@ -96,5 +93,41 @@ struct ControlRoomMacBadge: View {
 
     private func glyph(_ size: CGFloat) -> some View {
         Image(systemName: "display").font(.system(size: size, weight: .semibold))
+    }
+}
+
+/// Another Mac's mark on an avatar's corner. The avatar is cut around it, so what lies under both, a picked row's gray too, shows
+/// between them.
+struct ControlRoomMacMark: ViewModifier {
+    let name: String
+    let fullName: String
+
+    /// How far the mark reaches past the avatar's corner.
+    private nonisolated static let reach = CGSize(width: 1, height: 3)
+
+    func body(content: Content) -> some View {
+        content
+            .clipShape(Cut(), style: FillStyle(eoFill: true))
+            .overlay(alignment: .bottomTrailing) {
+                ControlRoomMacBadge(name: name, fullName: fullName, size: .corner)
+                    .offset(Self.reach)
+            }
+    }
+
+    /// All but the mark's place and a gap around it.
+    private nonisolated struct Cut: Shape {
+        private static let gap: CGFloat = 2
+
+        func path(in rect: CGRect) -> Path {
+            let size = ControlRoomMacBadge.cornerSize
+            let mark = CGRect(origin: CGPoint(x: rect.maxX + reach.width - size.width, y: rect.maxY + reach.height - size.height), size: size)
+            // The ring may be drawn a little past the avatar.
+            var path = Path(rect.insetBy(dx: -20, dy: -20))
+            path.addRoundedRect(
+                in: mark.insetBy(dx: -Self.gap, dy: -Self.gap),
+                cornerSize: CGSize(width: ControlRoomMacBadge.cornerRadius + Self.gap, height: ControlRoomMacBadge.cornerRadius + Self.gap), style: .continuous
+            )
+            return path
+        }
     }
 }

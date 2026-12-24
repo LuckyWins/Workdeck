@@ -781,7 +781,7 @@ nonisolated enum ControlRoomText {
         if let title = chat.title?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
             return title
         }
-        if chat.isBlank { return pickerNewChat }
+        if chat.isNew { return pickerNewChat }
         return chat.status == nil ? pastChatUntitled : chat.chat.project
     }
 
@@ -969,7 +969,8 @@ nonisolated enum ControlRoomText {
 /// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
 /// repositories; and its help tag, the title with the agent and the account, which the row leaves out. A chat of another Mac
 /// has no words here: the line says what it does (other Macs spec §6), and the help tag which Mac it is on or why it cannot be
-/// opened. One without a message yet, wherever it runs, is a gray "new chat" and says so. Display-only: the description and the mirror leave the text out.
+/// opened. One without a message yet, wherever it runs, is a gray "new chat" and says so; one that was resumed has its title
+/// and is idle. Display-only: the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
@@ -1001,7 +1002,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         macFullName = chat.macFullName ?? chat.macName
         if chat.status == nil {
             line = chat.chat.project
-        } else if chat.isBlank {
+        } else if chat.isNew {
             line = ControlRoomText.noMessageYet
         } else if chat.macName != nil {
             line = isWaiting ? ControlRoomTag.needsYou.text : chat.status == .working ? chat.step ?? chat.state.word : chat.state.word

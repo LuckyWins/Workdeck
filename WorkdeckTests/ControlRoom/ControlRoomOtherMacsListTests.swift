@@ -130,8 +130,8 @@ struct ControlRoomOtherMacsListTests {
     // MARK: The list
 
     /// The list alone in a window.
-    private func showList(_ made: Room, isRail: Bool = false, width: CGFloat = 270, _ body: (NSWindow) async throws -> Void) async throws {
-        let list = ControlRoomSidebar(controller: made.room, state: .constant(ControlRoomWindowState(isRail: isRail)), grid: made.grid)
+    private func showList(_ made: Room, isRail: Bool = false, showsEnded: Bool = false, width: CGFloat = 270, _ body: (NSWindow) async throws -> Void) async throws {
+        let list = ControlRoomSidebar(controller: made.room, state: .constant(ControlRoomWindowState(isRail: isRail, showsEnded: showsEnded)), grid: made.grid)
         try await Views.show(list, size: CGSize(width: isRail ? 72 : width, height: 500)) { window in
             await Views.expectSoon("no list") { Self.table(in: window).map { $0.numberOfRows > 1 } == true }
             ControlRoomHosting.spin(0.2)
@@ -239,6 +239,56 @@ struct ControlRoomOtherMacsListTests {
                 }
             }
             #expect(try hasMark(there) && !hasMark(here), "rail: \(isRail)")
+        }
+        made.room.isOpen = false
+    }
+
+    /// What lies under the row, a pick's gray too, shows between the avatar and the mark.
+    @Test(arguments: [true, false]) func theMarkHasNoFrame(isRail: Bool) async throws {
+        let made = await make(there: [chat("c1", .idle, title: "Same", tmux: "c1")])
+        let there = try row(Self.name("c1"), in: made)
+        for dark in [true, false] {
+            let row = ControlRoomChatRow(chat: there, text: ControlRoomSidebar.text(of: there, in: made.room), isRail: isRail, now: { fixedNow }, onOpen: nil)
+            let pixels = try #require(ControlRoomPixels(row.background(Color(red: 1, green: 0, blue: 1)), width: isRail ? 60 : 240, dark: dark))
+            func points(_ matches: (NSColor) -> Bool) -> [CGPoint] {
+                stride(from: CGFloat(0), to: 60, by: 0.5).flatMap { x in
+                    stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).map { CGPoint(x: x, y: $0) }
+                }.filter { point in
+                    let color = pixels.color(at: point)
+                    return matches(NSColor(srgbRed: color.red, green: color.green, blue: color.blue, alpha: color.alpha))
+                }
+            }
+            let mark = points { abs($0.redComponent - 0.39) < 0.06 && abs($0.greenComponent - 0.82) < 0.06 && $0.blueComponent > 0.94 }
+            let left = try #require(mark.map(\.x).min()), right = try #require(mark.map(\.x).max())
+            let top = try #require(mark.map(\.y).min()), bottom = try #require(mark.map(\.y).max())
+            let middle = CGPoint(x: (left + right) / 2, y: (top + bottom) / 2)
+            // A point off its edges: over the avatar on two sides, past it on the others.
+            for point in [CGPoint(x: left - 1, y: middle.y), CGPoint(x: middle.x, y: top - 1), CGPoint(x: right + 1, y: middle.y), CGPoint(x: middle.x, y: bottom + 1)] {
+                let color = pixels.color(at: point)
+                #expect(color.red > 0.95 && color.green < 0.05 && color.blue > 0.95, "\(point) dark: \(dark): \(color)")
+            }
+        }
+        made.room.isOpen = false
+    }
+
+    /// This Mac's ended chats are not the last Mac's.
+    @Test func theRailSetsEndedApart() async throws {
+        let made = await make(there: [chat("c1")])
+        made.room.receive([HookEventName.userPromptSubmit, .stop, .sessionEnd].enumerated().map { index, name in
+            var event = HookEvent(time: fixture.now.addingTimeInterval(TimeInterval(index) - 600), name: name, sessionID: "gone")
+            event.cwd = "/p/api-server"
+            return event
+        }, from: .claudeCode)
+        await made.room.settle()
+        #expect(made.room.ended.map(\.id) == ["gone"])
+        // Everyone; a repository and its chat; the Mac's name, a repository and its chat; the line; Ended, which is empty, and its chat.
+        try await showList(made, isRail: true, showsEnded: true) { window in
+            #expect(Self.table(in: window)?.numberOfRows == 9)
+        }
+        // With no chat of another Mac over them there is nothing to set them apart from.
+        made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
+        try await showList(made, isRail: true, showsEnded: true) { window in
+            #expect(Self.table(in: window)?.numberOfRows == 5)
         }
         made.room.isOpen = false
     }
@@ -387,6 +437,33 @@ struct ControlRoomOtherMacsListTests {
         made.room.isOpen = false
     }
 
+    /// The first chat of a Mac comes into sight with the heading that names it.
+    @Test(.hangGuard, arguments: [false, true]) func theFirstChatBringsItsHeading(isRail: Bool) async throws {
+        let made = await make(there: (0..<40).map { chat("c\($0)", ago: 60 + TimeInterval($0)) })
+        try await showList(made, isRail: isRail) { window in
+            let table = try #require(Self.table(in: window))
+            @MainActor func isSeen(_ index: Int) -> Bool { table.visibleRect.insetBy(dx: 0, dy: -1).contains(table.rect(ofRow: Self.there(index, isRail: isRail))) }
+            made.grid.showOtherMacsChat(Self.name("c35"))
+            await Views.expectSoon("not down") { isSeen(35) && !isSeen(0) }
+            made.grid.showOtherMacsChat(Self.name("c0"))
+            await Views.expectSoon("no heading from the notch") { isSeen(0) && isSeen(-2) }
+            // ↑ from the second, with the first and the heading over the list's edge.
+            made.room.pick(.chat(Self.name("c1")))
+            await Views.expectSoon("the list took no keyboard") {
+                window.selectNextKeyView(nil)
+                Self.press(kVK_DownArrow, in: window)
+                return made.room.picked != .chat(Self.name("c1"))
+            }
+            made.room.pick(.chat(Self.name("c1")))
+            table.scroll(CGPoint(x: 0, y: table.rect(ofRow: Self.there(1, isRail: isRail)).minY))
+            await Views.expectSoon("not scrolled") { !isSeen(0) && !isSeen(-2) }
+            Self.press(kVK_UpArrow, in: window)
+            #expect(made.room.picked == .chat(Self.name("c0")))
+            await Views.expectSoon("no heading with ↑") { isSeen(0) && isSeen(-2) }
+        }
+        made.room.isOpen = false
+    }
+
     @Test func itsDragLandsInAPane() async throws {
         let made = await make(there: [chat("c1", tmux: "c1")])
         let payload = try #require(ControlRoomSidebar.dragPayload(for: try row(Self.name("c1"), in: made)))
@@ -486,6 +563,29 @@ struct ControlRoomOtherMacsListTests {
             }
         }
         #expect(try hasOrange(said(nil)) && !hasOrange(ControlRoomMacHeadingLabel(name: "mini", note: "2 chats", look: .there)))
+        made.room.isOpen = false
+    }
+
+    /// Only a count is blue: a Mac that is not there yet does not look like one that is.
+    @Test func aHeadingsStateIsGray() async throws {
+        let made = await make(there: [chat("c1")])
+        func isBlue(_ status: MacStatus, dark: Bool) throws -> Bool {
+            made.others.update([mac(status, .mini, "mini")])
+            if case .connected = status { say([chat("c1")], in: made) }
+            let heading = ControlRoomMacHeading(part: made.room.listParts[1], mac: made.others.macs[0], macs: nil, grid: nil)
+            let pixels = try #require(ControlRoomPixels(heading.label(now: fixture.now), width: 220, dark: dark))
+            return stride(from: CGFloat(140), to: 220, by: 0.5).contains { x in
+                stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).contains { y in
+                    let color = pixels.color(at: CGPoint(x: x, y: y))
+                    return color.alpha > 0.5 && color.blue - color.red > 0.15
+                }
+            }
+        }
+        for dark in [true, false] {
+            #expect(try isBlue(.connected(since: fixedNow), dark: dark), "1 chat")
+            #expect(try !isBlue(.connecting, dark: dark))
+            #expect(try !isBlue(.offline(.noAnswer, since: fixture.now), dark: dark))
+        }
         made.room.isOpen = false
     }
 

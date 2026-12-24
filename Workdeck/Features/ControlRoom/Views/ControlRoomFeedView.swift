@@ -697,7 +697,7 @@ struct ControlRoomFeedView: View {
     static func placeholder(for controller: ControlRoomController) -> String? {
         guard controller.items.isEmpty, !controller.isLoading else { return nil }
         if controller.filter.needsYouOnly { return ControlRoomText.nothingWaiting }
-        return controller.filter.chat.map(controller.isBlank) == true ? ControlRoomText.noMessageYet : ControlRoomText.emptyFeed
+        return controller.filter.chat.map(controller.isNew) == true ? ControlRoomText.noMessageYet : ControlRoomText.emptyFeed
     }
 
     /// More days can be shown: none of "Needs you" (it lists every waiting request) or while the history loads.

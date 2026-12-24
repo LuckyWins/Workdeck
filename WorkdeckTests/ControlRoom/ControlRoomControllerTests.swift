@@ -1292,6 +1292,41 @@ struct ControlRoomControllerTests {
         #expect(controller.listedLive.isEmpty)
     }
 
+    /// Resumed in a terminal, a chat is blank until its next prompt, but it said something before: its title tells.
+    @Test func aResumedChatHasItsTitle() async throws {
+        lists.claude = [session("resumed", last: 40, blank: true), session("new", last: 30, blank: true)]
+        await source.setTitle("Fix the limiter", for: "resumed")
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        let row = try #require(controller.listedLive.first { $0.id == "resumed" })
+        let text = ControlRoomSidebar.text(of: row, in: controller)
+        #expect((text.title, text.line, text.isQuiet, text.isOrange) == ("Fix the limiter", "idle", true, false))
+        #expect(row.isBlank && controller.live.isEmpty, "still in the list only")
+        controller.pick(.chat("resumed"))
+        #expect(ControlRoomFeedView.placeholder(for: controller) == ControlRoomText.emptyFeed)
+        #expect(controller.composerField(in: .chat("resumed"))
+            == ComposerField(isEnabled: false, placeholder: ControlRoomText.composerNotInTmux, canSend: false, help: nil))
+
+        let new = try #require(controller.listedLive.first { $0.id == "new" })
+        #expect(ControlRoomSidebar.text(of: new, in: controller).line == "No message yet")
+        controller.pick(.chat("new"))
+        #expect(ControlRoomFeedView.placeholder(for: controller) == "No message yet")
+        // Asked for once.
+        controller.pick(.everyone)
+        await controller.settle()
+        #expect(await source.titleCalls.sorted() == ["new", "resumed"])
+        controller.isOpen = false
+    }
+
+    /// Whatever another Mac says of one.
+    @Test func anotherMacsBlankChatIsNew() throws {
+        let id = try #require(MacChatID.make(.mini, "c1"))
+        let row = ControlRoomChat.live([session(id, blank: true)], chats: [:], titles: [id: "Fix the limiter"], previews: [:]) { _ in nil }[0]
+        #expect(ControlRoomRowText(row, waitingLine: nil, preview: nil).title == "new chat")
+    }
+
     /// A chat in a worktree under its repository's `.claude/worktrees` is the repository's: in the list, live and ended,
     /// in the feed, and in a pane's header, which all show the chat's project.
     @Test func aWorktreesChatIsUnderItsRepository() async {
