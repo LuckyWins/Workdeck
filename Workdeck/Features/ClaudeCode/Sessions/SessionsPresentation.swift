@@ -82,8 +82,8 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable, CustomStringCo
     var agent: AgentKind = .claudeCode
     /// The chat's title, once read.
     var title: String?
-    /// The name of the other Mac it runs on.
-    var mac: String?
+    /// The other Mac it runs on.
+    var mac: MacNames?
 
     /// The title and the Mac's name are display-only: the description and the mirror leave them out.
     var description: String { "SessionRow(\(id), \(agent.rawValue), \(status))" }
@@ -108,13 +108,11 @@ nonisolated struct SessionRow: Equatable, Sendable, Identifiable, CustomStringCo
 }
 
 /// The shown chats of one project, under one project line in the expanded notch.
-/// Titles and the Mac's name are display-only: the description and the mirror leave them out.
+/// Titles are display-only: the description and the mirror leave them out.
 nonisolated struct SessionGroup: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomReflectable {
     /// The project's name, on another Mac after that Mac's ID: one name on two Macs is two projects.
     var id: String
     var project: String
-    /// The name of the other Mac it is on.
-    var mac: String?
     var rows: [SessionRow]
 
     static func id(project: String, chat: String) -> String {
@@ -128,11 +126,41 @@ nonisolated struct SessionGroup: Equatable, Sendable, Identifiable, CustomString
     }
 }
 
+/// One Mac's shown chats in the expanded notch. Its names are for the screen only.
+nonisolated struct SessionMacPart: Equatable, Sendable, Identifiable, CustomStringConvertible, CustomReflectable {
+    /// `nil` for this Mac.
+    var id: MacID?
+    var mac: String?
+    /// The computer's own name.
+    var macFullName: String?
+    /// All of that Mac's chats, also those not shown.
+    var count: Int
+    var groups: [SessionGroup]
+
+    /// A group per project in the order of its first chat; the chats keep their order.
+    fileprivate mutating func add(_ row: SessionRow) {
+        let id = SessionGroup.id(project: row.projectName, chat: row.id)
+        if let index = groups.firstIndex(where: { $0.id == id }) {
+            groups[index].rows.append(row)
+        } else {
+            groups.append(SessionGroup(id: id, project: row.projectName, rows: [row]))
+        }
+    }
+
+    var description: String { "SessionMacPart(\(count) chats)" }
+
+    var customMirror: Mirror {
+        Mirror(self, children: ["count": count, "groups": groups], displayStyle: .struct)
+    }
+}
+
 /// Everything the notch needs to draw the sessions part.
 nonisolated struct SessionsViewState: Equatable, Sendable {
     var rows: [SessionRow] = []
     var hiddenSessionCount = 0
     var totalCount = 0
+    /// Of `totalCount`, each other Mac's.
+    var macCounts: [MacID: Int] = [:]
     /// Sessions that are working, compacting or waiting for you: what the compact counter shows.
     var activeCount = 0
     var waitingCount = 0
@@ -145,19 +173,26 @@ nonisolated struct SessionsViewState: Equatable, Sendable {
 
     static let none = SessionsViewState()
 
-    /// A group per project in the order of its first chat; the chats keep their order.
-    var groups: [SessionGroup] {
-        var result: [SessionGroup] = []
+    /// This Mac's chats, then the other Macs' in the order of their first chat; one without chats shown has no part.
+    var parts: [SessionMacPart] {
+        var result: [SessionMacPart] = []
         for row in rows {
-            let id = SessionGroup.id(project: row.projectName, chat: row.id)
-            if let index = result.firstIndex(where: { $0.id == id }) {
-                result[index].rows.append(row)
-            } else {
-                result.append(SessionGroup(id: id, project: row.projectName, mac: row.mac, rows: [row]))
-            }
+            let mac = MacChatID.split(row.id)?.mac
+            let index = result.firstIndex { $0.id == mac } ?? {
+                let part = SessionMacPart(
+                    id: mac, mac: row.mac?.name, macFullName: row.mac?.fullName,
+                    count: mac.map { macCounts[$0, default: 0] } ?? totalCount - macCounts.values.reduce(0, +), groups: [])
+                let place = mac == nil ? 0 : result.count
+                result.insert(part, at: place)
+                return place
+            }()
+            result[index].add(row)
         }
         return result
     }
+
+    /// Of all Macs, in the order of `parts`.
+    var groups: [SessionGroup] { parts.flatMap(\.groups) }
 }
 
 nonisolated enum SessionsPresentation {
@@ -190,7 +225,7 @@ nonisolated enum SessionsPresentation {
         let titles = others.titles.isEmpty ? titles : titles.merging(others.titles) { here, _ in here }
         let focusedID = shown.first { $0.status == .working || $0.status == .compacting }?.id
         let rows = shown.map { session in
-            let mac = others.macName(ofChat: session.id)
+            let mac = others.macNames(ofChat: session.id)
             let agents = session.agents.sorted { $0.startedAt < $1.startedAt }
             return SessionRow(
                 id: session.id,
@@ -227,6 +262,9 @@ nonisolated enum SessionsPresentation {
             rows: Array(rows),
             hiddenSessionCount: sessions.count - shown.count,
             totalCount: sessions.count,
+            macCounts: others.sessions.reduce(into: [:]) { counts, chat in
+                if let mac = MacChatID.split(chat.id)?.mac { counts[mac, default: 0] += 1 }
+            },
             activeCount: sessions.filter { $0.status != .idle }.count,
             waitingCount: sessions.filter { $0.status == .waiting }.count,
             agentCount: sessions.reduce(0) { $0 + $1.agents.count },

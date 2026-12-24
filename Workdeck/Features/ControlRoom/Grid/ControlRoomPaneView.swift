@@ -9,6 +9,8 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
         case keyboard
         /// Its chat needs you: 2 pt orange.
         case needsYou
+        /// It is on another Mac: 1 pt of a quiet blue.
+        case otherMac
         /// 1 pt separator.
         case plain
     }
@@ -65,6 +67,8 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
             .keyboard
         } else if isRunning, reads == .live(.waiting) {
             .needsYou
+        } else if mac != nil {
+            .otherMac
         } else {
             .plain
         }
@@ -542,7 +546,8 @@ struct ControlRoomLimitMark {
     let onContinue: (() -> Void)?
 }
 
-/// A pane's header (2A, at 0's sizes): the slot's number on its repository's color, the repository in bold, "› title",
+/// A pane's header (2A, at 0's sizes): the slot's number on its repository's color, the badge of the other Mac
+/// its chat is on, never cut, the repository in bold, "› title",
 /// the account, then on the trailing side the state in its color, "limit" while the chat is at its plan limit, ⤢, ×, and
 /// 0G's ⌄, which opens the picker as the names do. The space between yields first, then the title, which hides with its
 /// "›" below its least width, then "limit", unless it stands for the state; the account and the state stay whole, and the
@@ -575,6 +580,10 @@ struct ControlRoomPaneHeader: View {
         ControlRoomPaneHeaderLayout(hiddenPin: showsPin ? 0 : Self.pinWidth) {
             ControlRoomSlotSquare(number: look.number, color: look.project.isEmpty ? .gray : RepositoryColor.color(for: look.project))
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .leading)
+            if let mac = look.mac {
+                ControlRoomMacBadge(name: mac, fullName: look.macFullName ?? mac, size: .header, isOffline: look.isOffline)
+                    .layoutValue(key: ControlRoomHeaderPartKey.self, value: .mac)
+            }
             Text(verbatim: look.project)
                 .font(.system(size: 12, weight: .bold))
                 .foregroundStyle(.primary)
@@ -593,13 +602,6 @@ struct ControlRoomPaneHeader: View {
                 .onTapGesture(perform: onPick)
                 .help(pick)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .title)
-            if let mac = look.mac {
-                ControlRoomPaneMac(name: mac, fullName: look.macFullName ?? mac, isOffline: look.isOffline)
-                    // Offered no room, it draws nothing.
-                    .frame(minWidth: 0, maxWidth: .infinity)
-                    .clipped()
-                    .layoutValue(key: ControlRoomHeaderPartKey.self, value: .mac)
-            }
             Text(verbatim: look.account)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
@@ -765,9 +767,9 @@ private struct ControlRoomPinAction: ViewModifier {
 nonisolated enum ControlRoomHeaderPart: Sendable {
     /// From the leading edge, never cut.
     case leading
-    /// The other Mac's name, after the title: cut before it.
+    /// The other Mac's badge, before the project: from the leading edge, never cut.
     case mac
-    /// After them: whole, or gone once there is no room left for the project, or for the whole of the Mac's name.
+    /// After them: whole, or gone once there is no room left for the project, or, beside a Mac's badge, for the whole of it.
     case account
     /// The repository: cut last.
     case project
@@ -816,17 +818,6 @@ struct ControlRoomPaneHeaderLayout: Layout {
         return ControlRoomHeaderWidths(project: project, title: min(title, left))
     }
 
-    /// The least a Mac's name is cut to.
-    static let minimumMac: CGFloat = 56
-
-    /// How wide the Mac's name is drawn, `fixed` without it: as the title leaves it, down to its least width, then as the
-    /// project does (`showsYielding`), or 0.
-    static func mac(_ mac: CGFloat, available: CGFloat, fixed: CGFloat, project: CGFloat, title: CGFloat, spacing: CGFloat) -> CGFloat {
-        let left = available - fixed - project - spacing - (title > 0 ? title + spacing : 0)
-        let width = min(mac, max(minimumMac, left))
-        return showsYielding(available: available, fixed: fixed, yielding: width + spacing, project: project) ? width : 0
-    }
-
     /// Whether the yielding part, `yielding` wide with its spacing, shows: beside it the project keeps what a title needs,
     /// or its own width when that is less.
     static func showsYielding(available: CGFloat, fixed: CGFloat, yielding: CGFloat, project: CGFloat) -> Bool {
@@ -846,7 +837,7 @@ struct ControlRoomPaneHeaderLayout: Layout {
         func ideal(_ part: ControlRoomHeaderPart) -> CGFloat {
             parts.firstIndex(of: part).map { sizes[$0].width } ?? 0
         }
-        let others = subviews.indices.filter { [.leading, .account, .trailing, .state].contains(parts[$0]) && sizes[$0].width > 0.5 }
+        let others = subviews.indices.filter { [.leading, .mac, .account, .trailing, .state].contains(parts[$0]) && sizes[$0].width > 0.5 }
         let count = others.count + (ideal(.project) > 0.5 ? 1 : 0)
         var fixed = others.map { sizes[$0].width }.reduce(0, +) + spacing * CGFloat(max(0, count - 1))
         let marks: Set<ControlRoomHeaderPart> = [.mark, .yielding]
@@ -862,20 +853,8 @@ struct ControlRoomPaneHeaderLayout: Layout {
             }
         }
         var account = ideal(.account)
-        var mac = ideal(.mac)
-        if mac > 0.5 {
-            func fitted() -> CGFloat {
-                Self.mac(mac, available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
-            }
-            let whole = fixed + mac + spacing + ideal(.project)
-            if account > 0.5, fitted() < mac || whole > bounds.width {
-                fixed -= account + spacing
-                account = 0
-            }
-            mac = fitted()
-            if mac > 0.5 { fixed += mac + spacing }
-        }
-        if account > 0.5, fixed >= bounds.width {
+        let isCut = fixed + (ideal(.mac) > 0.5 ? ideal(.project) : 0) > bounds.width
+        if account > 0.5, isCut || fixed >= bounds.width {
             fixed -= account + spacing
             account = 0
         }
@@ -888,11 +867,10 @@ struct ControlRoomPaneHeaderLayout: Layout {
             switch parts[index] {
             case .project: widths[index] = fit.project
             case .title: widths[index] = fit.title
-            case .mac: widths[index] = mac
             case .account: widths[index] = account
             case .state: widths[index] = stateRoom < min(state, Self.minimumState) ? 0 : stateRoom
             case .mark, .yielding: widths[index] = mark
-            case .leading, .trailing: break
+            case .leading, .mac, .trailing: break
             }
         }
         var leading = bounds.minX
@@ -933,26 +911,6 @@ private struct ControlRoomPaneHeaderBar: ViewModifier {
                     .fill(Color(nsColor: .separatorColor))
                     .frame(height: 1)
             }
-    }
-}
-
-/// The name of the Mac a pane's chat is on, in a frame (0P); of one that cannot be reached, gray.
-private struct ControlRoomPaneMac: View {
-    let name: String
-    let fullName: String
-    let isOffline: Bool
-
-    var body: some View {
-        Text(verbatim: name)
-            .font(.system(size: 10))
-            .foregroundStyle(isOffline ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: ControlRoomPickerMetrics.title)))
-            .lineLimit(1)
-            .padding(.horizontal, 5)
-            .frame(height: 16)
-            .overlay {
-                RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.22))
-            }
-            .help(fullName)
     }
 }
 
@@ -1016,7 +974,8 @@ struct ControlRoomPaneDrop: ViewModifier {
 }
 
 /// A pane's card: the body's color, the corners, and the border (spec §5): 2 pt blue for the keyboard's pane, else 2 pt
-/// orange while its chat needs you, else 1 pt separator.
+/// orange while its chat needs you, else 1 pt: a quiet blue for a chat of another
+/// Mac, or the separator.
 struct ControlRoomPaneFrame: ViewModifier {
     let border: ControlRoomPaneLook.Border
 
@@ -1026,14 +985,22 @@ struct ControlRoomPaneFrame: ViewModifier {
             .background(Color(nsColor: ControlRoomPaneMetrics.body))
             .clipShape(shape)
             .overlay {
-                shape.strokeBorder(color, lineWidth: border == .plain ? 1 : 2)
+                shape.strokeBorder(color, lineWidth: width)
             }
+    }
+
+    private var width: CGFloat {
+        switch border {
+        case .keyboard, .needsYou: 2
+        case .otherMac, .plain: 1
+        }
     }
 
     private var color: Color {
         switch border {
         case .keyboard: .blue
         case .needsYou: .orange
+        case .otherMac: Color(nsColor: ControlRoomMacBadge.edge)
         case .plain: Color(nsColor: .separatorColor)
         }
     }

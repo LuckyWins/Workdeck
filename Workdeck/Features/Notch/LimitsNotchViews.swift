@@ -264,9 +264,9 @@ struct LimitsExpandedView: View {
         return model.recap != nil ? .indigo : nil
     }
 
-    /// One about the app or about several chats has no agent: never marked.
+    /// One about the app has no agent; one of another Mac has that Mac's badge there.
     private func showsMark(_ alert: LimitsAlert) -> Bool {
-        if case .macIsBack = alert { return false }
+        guard alert.mac == nil else { return false }
         return !alert.isAboutApp && (model.state.showsAgentMarks || (alert.sessionID != nil && model.state.sessions.showsAgentMarks))
     }
 
@@ -282,34 +282,37 @@ struct LimitsExpandedView: View {
         return showsMark(alert) ? alert.agent.marked(line, size: 12) : Text(line)
     }
 
-    /// The other Mac's name, the title cut at its end, then ` · rest` which is never cut.
-    private func detailLine(_ detail: (mac: String?, title: String?, rest: String), joinsMac: Bool) -> some View {
+    /// The other Mac an alert is about, first in its line and never cut.
+    @ViewBuilder
+    private func badge(_ alert: LimitsAlert) -> some View {
+        if let mac = alert.mac {
+            ControlRoomMacBadge(name: mac.name, fullName: mac.fullName, size: .notch)
+        }
+    }
+
+    /// The title cut at its end, then ` · rest` which is never cut.
+    private func detailLine(title: String?, rest: String) -> some View {
         HStack(spacing: 0) {
-            if let mac = detail.mac {
-                Text(mac).foregroundStyle(Terminal.otherMac).lineLimit(1).truncationMode(.middle)
-                Text(joinsMac ? " " : " · ").fixedSize()
-            }
-            if let title = detail.title {
+            if let title {
                 Text(title).lineLimit(1).truncationMode(.tail)
             }
-            if !detail.rest.isEmpty {
-                Text(detail.title == nil ? detail.rest : " · \(detail.rest)").lineLimit(1).fixedSize()
+            if !rest.isEmpty {
+                Text(title == nil ? rest : " · \(rest)").lineLimit(1).fixedSize()
             }
         }
     }
 
     private func alertView(_ alert: LimitsAlert) -> some View {
         let isNewMac = if case .macConnected = alert { true } else { false }
-        // "Mac mini is back online" is a sentence.
-        let isBack = if case .macIsBack = alert { true } else { false }
         return openable(alert, id: "single") {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
                     AlertBadge(symbol: LimitsText.alertSymbol(alert), color: flashColor(alert))
+                    badge(alert)
                     headline(alert)
                         .fontWeight(.semibold)
-                        // A long name is cut, not that it connected.
-                        .lineLimit(isNewMac ? 1 : nil)
+                        // A new Mac's long name is cut, not that it connected.
+                        .lineLimit(isNewMac || alert.mac != nil ? 1 : nil)
                         .truncationMode(isNewMac ? .middle : .tail)
                     Spacer(minLength: 6)
                     if hoveredAlert == "single", let hint = clickTarget(alert)?.hint {
@@ -317,7 +320,7 @@ struct LimitsExpandedView: View {
                     }
                 }
                 if let detail = LimitsText.alertDetail(alert, now: model.state.now) {
-                    detailLine(detail, joinsMac: isBack)
+                    detailLine(title: detail.title, rest: detail.rest)
                         .padding(.leading, 24)
                         .foregroundStyle(Terminal.dim)
                 } else if let subtitle = LimitsText.alertSubtitle(alert, now: model.state.now) {
@@ -393,6 +396,7 @@ struct LimitsExpandedView: View {
                     HStack(spacing: 6) {
                         Text(LimitsText.alertSymbol(alert))
                             .foregroundStyle(flashColor(alert).color)
+                        badge(alert)
                         batchLine(alert)
                             .lineLimit(1)
                             .truncationMode(.tail)

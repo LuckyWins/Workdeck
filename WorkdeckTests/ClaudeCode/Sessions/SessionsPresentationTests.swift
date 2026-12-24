@@ -61,12 +61,14 @@ struct SessionsPresentationTests {
 
     // MARK: Other Macs (other Macs spec §9)
 
+    private static let mini = MacNames(name: "mini", fullName: "Mac mini — sam.rivers")
+
     private func there(_ id: String, _ status: SessionStatus, on mac: MacID = .mini, project: String = "api-server", at offset: TimeInterval = 0) -> ClaudeSession {
         ClaudeSession(id: "\(mac.text)/\(id)", cwd: "/\(project)", status: status, since: fixedNow, lastEventAt: fixedNow + offset)
     }
 
     private func state(_ here: [ClaudeSession], _ there: ClaudeSession...) -> SessionsViewState {
-        let others = OtherMacsPart(sessions: there, titles: ["\(MacID.mini.text)/a": "Fix login"], names: [.mini: "Mac mini", .studio: "Studio"])
+        let others = OtherMacsPart(sessions: there, titles: ["\(MacID.mini.text)/a": "Fix login"], names: [.mini: Self.mini, .studio: MacNames(name: "Studio", fullName: "Studio")])
         return SessionsPresentation.viewState(sessions: here, now: fixedNow, titles: ["a": "Fix flash"], others: others)
     }
 
@@ -95,10 +97,32 @@ struct SessionsPresentationTests {
     @MainActor @Test func oneProjectOnTwoMacsIsTwoGroups() throws {
         let shown = state([inProject("a", "api-server", .working)], there("a", .working, at: 3), there("a", .working, on: .studio, at: 2), there("t2", .idle, at: 1))
         #expect(shown.groups.map(\.project) == ["api-server", "api-server", "api-server"])
-        #expect(shown.groups.map(\.mac) == [nil, "Mac mini", "Studio"])
+        #expect(shown.parts.map(\.mac) == [nil, "mini", "Studio"] && shown.parts.flatMap(\.groups) == shown.groups)
         #expect(shown.groups.map(\.rows.count) == [1, 2, 1] && Set(shown.groups.map(\.id)).count == 3)
         let header = SessionsList.groupHeader(try #require(shown.groups.dropFirst().first))
-        #expect(header.title == "api-server" && header.mac == "Mac mini" && header.count == "2")
+        #expect(header.title == "api-server" && header.count == "2")
+    }
+
+    /// This Mac's first, whatever another waits for; a Mac's chats are counted whether they show or not.
+    @Test func aPartForEachMac() throws {
+        let shown = state(
+            [session("a", .working), session("b", .idle), session("c", .idle), session("d", .idle)],
+            there("s", .waiting, on: .studio, at: 9), there("a", .working, at: 8), there("t2", .idle, project: "landing", at: 7),
+            there("t3", .idle, at: 6), there("t4", .idle, at: 5))
+        #expect(shown.parts.map(\.mac) == [nil, "Studio", "mini"] && shown.parts.map(\.id) == [nil, .studio, .mini])
+        #expect(shown.parts.map(\.count) == [4, 1, 4])
+        let mini = try #require(shown.parts.last)
+        #expect(mini.macFullName == "Mac mini — sam.rivers" && mini.groups.map(\.project) == ["api-server", "landing"])
+        #expect(shown.parts[0].groups.flatMap(\.rows).map(\.id) == ["a", "b", "c"])
+
+        // None here: no line for this Mac.
+        #expect(state([], there("a", .idle)).parts.map(\.mac) == ["mini"])
+    }
+
+    @Test func withoutOtherMacsThereIsOnePart() {
+        let shown = state([session("a", .working), session("b", .idle)])
+        #expect(shown.parts == [SessionMacPart(count: 2, groups: shown.groups)] && shown.macCounts.isEmpty)
+        #expect(state([]).parts.isEmpty)
     }
 
     @Test func noMacsNameInADescription() {
@@ -106,8 +130,9 @@ struct SessionsPresentationTests {
         var dumped = ""
         dump(shown, to: &dumped)
         dump(shown.groups, to: &dumped)
-        dump(OtherMacsPart(sessions: [], titles: ["x": "Fix login"], names: [.mini: "Mac mini"]), to: &dumped)
-        for text in ["\(shown)", "\(shown.groups)", dumped] { #expect(!text.contains("Mac mini") && !text.contains("Fix login")) }
+        dump(shown.parts, to: &dumped)
+        dump(OtherMacsPart(sessions: [], titles: ["x": "Fix login"], names: [.mini: Self.mini]), to: &dumped)
+        for text in ["\(shown)", "\(shown.groups)", "\(shown.parts)", dumped] { #expect(!text.contains("Mac mini") && !text.contains("sam.rivers") && !text.contains("Fix login")) }
     }
 
     @Test func levelFollowsTheMostUrgentSession() {

@@ -72,22 +72,24 @@ nonisolated extension LimitsText {
             return nil
         case .macConnected:
             return "it sees this Mac's chats · Settings"
-        case let .macIsBack(name, _, _):
-            return "\(name) is back online"
+        case .macIsBack:
+            return macIsBack
         }
     }
 
-    /// A session alert's line under its headline: the other Mac the chat runs on, its title (drawn cut at the end) and what
-    /// follows it (never cut). `nil` for other alerts, which keep `alertSubtitle`.
+    private static let macIsBack = "The Mac is back online"
+
+    /// A session alert's other Mac, whose badge stands before the headline, and the line under it: the chat's title (drawn cut at
+    /// the end) and what follows it (never cut). `nil` for other alerts, which keep `alertSubtitle`.
     static func alertDetail(_ alert: LimitsAlert, now: Date) -> (mac: String?, title: String?, rest: String)? {
         switch alert {
         case let .sessionFinished(_, worked, _, _, title, mac):
             let duration = SessionsText.duration(from: now.addingTimeInterval(-worked), to: now)
-            return title.map { (mac, $0, mac == nil ? duration : "") } ?? (mac, nil, "worked \(duration)")
+            return title.map { (mac?.name, $0, mac == nil ? duration : "") } ?? (mac?.name, nil, "worked \(duration)")
         case let .sessionNeedsYou(_, _, _, title, account, mac):
-            return title.map { (mac, $0, account ?? "") } ?? (mac, nil, "permission prompt")
-        case let .macIsBack(name, _, _):
-            return (name, nil, "is back online")
+            return title.map { (mac?.name, $0, account ?? "") } ?? (mac?.name, nil, "permission prompt")
+        case let .macIsBack(mac, _, _):
+            return (mac.name, nil, macIsBack)
         case .threshold, .reset, .updateAvailable, .macConnected:
             return nil
         }
@@ -105,21 +107,17 @@ nonisolated extension LimitsText {
         return "\(count) alerts"
     }
 
-    /// One alert as a line under a batch header.
+    /// One alert as a line under a batch header; one of another Mac comes after its badge.
     static func batchLine(_ alert: LimitsAlert, now: Date, showsAccount: Bool = false) -> String {
         switch alert {
-        case let .sessionFinished(project, worked, _, _, title, mac):
-            "\(place(project, mac))  \(title ?? "worked \(SessionsText.duration(from: now.addingTimeInterval(-worked), to: now))")"
-        case let .sessionNeedsYou(project, _, _, title, _, mac):
-            "\(place(project, mac))  \(title ?? "needs you")"
-        case let .macIsBack(name, _, _):
-            "\(alertTitle(alert)) · \(name)"
-        case .threshold, .reset, .updateAvailable, .macConnected:
+        case let .sessionFinished(project, worked, _, _, title, _):
+            "\(project)  \(title ?? "worked \(SessionsText.duration(from: now.addingTimeInterval(-worked), to: now))")"
+        case let .sessionNeedsYou(project, _, _, title, _, _):
+            "\(project)  \(title ?? "needs you")"
+        case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack:
             alertTitle(alert, showsAccount: showsAccount)
         }
     }
-
-    private static func place(_ project: String, _ mac: String?) -> String { mac.map { "\(project) · \($0)" } ?? project }
 
     /// Only a Claude limit alert opens the Chats window; a Codex one opens nothing (Codex spec §3.2).
     static func opensChats(_ alert: LimitsAlert) -> Bool {

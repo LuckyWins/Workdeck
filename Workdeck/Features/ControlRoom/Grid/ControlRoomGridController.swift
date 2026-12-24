@@ -773,13 +773,13 @@ final class ControlRoomGridController {
     }
 
     /// The name of the Mac the chat of `session` is on; `nil` for this one's.
-    func macName(of session: String) -> String? {
-        MacChatID.split(session).flatMap { controlRoom.otherMacs?.name(of: $0.mac) }
-    }
+    func macName(of session: String) -> String? { macNames(of: session)?.name }
 
     /// The same by the computer's own name, for tooltips and VoiceOver.
-    func macFullName(of session: String) -> String? {
-        MacChatID.split(session).flatMap { controlRoom.otherMacs?.fullName(of: $0.mac) }
+    func macFullName(of session: String) -> String? { macNames(of: session)?.fullName }
+
+    func macNames(of session: String) -> MacNames? {
+        MacChatID.split(session).flatMap { there in controlRoom.otherMacs?.macs.first { $0.id == there.mac }?.names }
     }
 
     /// Try Now in a pane.

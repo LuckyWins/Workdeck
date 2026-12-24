@@ -11,12 +11,16 @@ struct ControlRoomMacBadge: View {
         case corner
         /// In a pane's header.
         case header
+        /// In the notch's alerts, in its font: the notch is black whatever the window's appearance.
+        case notch
     }
 
     let name: String
     /// The computer's own, for the tooltip and VoiceOver.
     let fullName: String
     var size: Size = .text
+    /// It cannot be reached: gray.
+    var isOffline = false
 
     private static let cornerSize = CGSize(width: 15, height: 13)
     private static let cornerRing: CGFloat = 2
@@ -25,6 +29,10 @@ struct ControlRoomMacBadge: View {
     static let text = ControlRoomDialogCardMetrics.color(0x8F, 0xE0, 0xFF, light: ControlRoomPaneMetrics.rgb(0x0B, 0x5F, 0x7D))
     /// The notch's blue at 16 %.
     static let fill = tint(dark: 0.16, light: 0.13)
+    /// The edge of its chat's pane.
+    static let edge = tint(dark: 0.45, light: 0.45)
+    private static let notchText = ControlRoomPaneMetrics.rgb(0x8F, 0xE0, 0xFF)
+    private static let notchFill = ControlRoomPaneMetrics.rgb(0x64, 0xD2, 0xFF, alpha: 0.16)
     private static let cornerFill = ControlRoomPaneMetrics.rgb(0x64, 0xD2, 0xFF)
     private static let cornerGlyph = ControlRoomPaneMetrics.rgb(0x06, 0x22, 0x2E)
 
@@ -50,22 +58,40 @@ struct ControlRoomMacBadge: View {
                 .background(Color(nsColor: .windowBackgroundColor), in: RoundedRectangle(cornerRadius: 4 + Self.cornerRing, style: .continuous))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(fullName)
-        case .text, .header:
+        case .text, .header, .notch:
             HStack(spacing: 4) {
                 glyph(8)
                 Text(verbatim: name)
-                    .font(.system(size: 10.5, weight: .semibold))
+                    .font(size == .notch ? Terminal.font(weight: .semibold) : .system(size: 10.5, weight: .semibold))
                     .lineLimit(1)
             }
-            .foregroundStyle(ControlRoomTint.otherMac.textStyle)
+            .foregroundStyle(textStyle)
             .padding(.horizontal, 5)
-            .frame(height: size == .header ? 16 : 15)
-            .background(Color(nsColor: Self.fill), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .frame(height: height)
+            .background(fillStyle, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
             .fixedSize()
             .help(fullName)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Self.spoken(name, fullName))
         }
+    }
+
+    private var height: CGFloat {
+        switch size {
+        case .text, .corner: 15
+        case .header: 16
+        case .notch: 17
+        }
+    }
+
+    private var textStyle: AnyShapeStyle {
+        if size == .notch { return AnyShapeStyle(Color(nsColor: Self.notchText)) }
+        return isOffline ? AnyShapeStyle(.secondary) : ControlRoomTint.otherMac.textStyle
+    }
+
+    private var fillStyle: Color {
+        if size == .notch { return Color(nsColor: Self.notchFill) }
+        return isOffline ? .primary.opacity(0.08) : Color(nsColor: Self.fill)
     }
 
     private func glyph(_ size: CGFloat) -> some View {

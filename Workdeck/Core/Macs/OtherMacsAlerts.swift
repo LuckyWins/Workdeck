@@ -57,8 +57,8 @@ final class OtherMacsAlerts {
         // As on this Mac, a chat is one with its first prompt.
         let current = state.chats.compactMap { $0.chat(on: id) }.filter { !$0.isBlank }
         guard let before = last.updateValue(Last(sessions: current), forKey: id), isOn() else { return [] }
-        return (before.isOver ? afterBreak(before.sessions, current, name: mac.name) : told(before.sessions, current))
-            .map { $0.on(mac: mac.name, title: $0.sessionID.flatMap { others.titles[$0] }) }
+        return (before.isOver ? afterBreak(before.sessions, current, mac: mac.names) : told(before.sessions, current))
+            .map { $0.on(mac: mac.names, title: $0.sessionID.flatMap { others.titles[$0] }) }
     }
 
     /// The policy's notes go nowhere: they name a stranger's projects, and the notch logs the alerts itself.
@@ -70,11 +70,11 @@ final class OtherMacsAlerts {
     }
 
     /// Only what waits now and did not before, told at once.
-    private func afterBreak(_ previous: [ClaudeSession], _ current: [ClaudeSession], name: String) -> [LimitsAlert] {
+    private func afterBreak(_ previous: [ClaudeSession], _ current: [ClaudeSession], mac: MacNames) -> [LimitsAlert] {
         let waited = Set(previous.filter { $0.status == .waiting }.map(\.id))
         let waiting = current.filter { $0.status == .waiting && !waited.contains($0.id) }
         guard settings.notifyWhenNeedsYou, let first = waiting.first else { return [] }
-        guard waiting.count == 1 else { return [.macIsBack(name: name, waiting: waiting.count, sessionID: first.id)] }
+        guard waiting.count == 1 else { return [.macIsBack(mac: mac, waiting: waiting.count, sessionID: first.id)] }
         return [.sessionNeedsYou(project: first.projectName, agent: first.agent, sessionID: first.id)]
     }
 }

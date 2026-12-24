@@ -6,18 +6,18 @@ nonisolated enum LimitsAlert: Equatable, Sendable, CustomStringConvertible, Cust
     case threshold(UsageWindow, threshold: Int, account: String? = nil, agent: AgentKind = .claudeCode)
     /// Every window of one account that reset at the same check, in `UsageWindowKind.allCases` order.
     case reset([UsageWindowKind], account: String? = nil, agent: AgentKind = .claudeCode)
-    /// `sessionID` lets a click open that very chat; `title` is the chat's name when the alert fired, `mac` the name of the other
-    /// Mac it runs on.
-    case sessionFinished(project: String, worked: TimeInterval, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, mac: String? = nil)
+    /// `sessionID` lets a click open that very chat; `title` is the chat's name when the alert fired, `mac` the names of the
+    /// other Mac it runs on.
+    case sessionFinished(project: String, worked: TimeInterval, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, mac: MacNames? = nil)
     /// `account` is the session's account label, set only while the rows show accounts.
-    case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, account: String? = nil, mac: String? = nil)
+    case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, account: String? = nil, mac: MacNames? = nil)
     /// A newer Workdeck was found; about the app, not an agent (in-app updates spec §2.3).
     case updateAvailable(version: String)
     /// A Mac that was let in just now has its first link (other Macs spec §5).
     case macConnected(name: String)
     /// An added Mac is back after a break with several chats that began to wait meanwhile (other Macs spec §9). `sessionID` is the
     /// first of them.
-    case macIsBack(name: String, waiting: Int, sessionID: String? = nil)
+    case macIsBack(mac: MacNames, waiting: Int, sessionID: String? = nil)
 }
 
 nonisolated extension LimitsAlert {
@@ -76,7 +76,7 @@ nonisolated extension LimitsAlert {
     }
 
     /// A session alert of a chat on another Mac; other alerts are unchanged. An account there is none of this Mac's.
-    func on(mac: String, title: String?) -> LimitsAlert {
+    func on(mac: MacNames, title: String?) -> LimitsAlert {
         switch self {
         case let .sessionFinished(project, worked, agent, id, _, _):
             .sessionFinished(project: project, worked: worked, agent: agent, sessionID: id, title: title, mac: mac)
@@ -86,11 +86,12 @@ nonisolated extension LimitsAlert {
         }
     }
 
-    /// The other Mac a session alert's chat runs on.
-    var mac: String? {
+    /// The other Mac whose chats an alert is about.
+    var mac: MacNames? {
         switch self {
         case let .sessionFinished(_, _, _, _, _, mac), let .sessionNeedsYou(_, _, _, _, _, mac): mac
-        case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack: nil
+        case let .macIsBack(mac, _, _): mac
+        case .threshold, .reset, .updateAvailable, .macConnected: nil
         }
     }
 

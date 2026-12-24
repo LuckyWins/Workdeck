@@ -17,6 +17,7 @@ final class OtherMacs: DescribedByType {
         var state: MacState?
 
         var type: String { "mac" }
+        var names: MacNames { MacNames(name: name, fullName: fullName) }
     }
 
     /// Of each Mac one state in this time at most is taken: how many it sends is that Mac's to say, and each has the lists drawn anew.
@@ -113,24 +114,33 @@ final class OtherMacs: DescribedByType {
     }
 }
 
+/// What another Mac is called where its chats show: its short name, and the computer's own for tooltips and VoiceOver. For the
+/// screen only.
+nonisolated struct MacNames: Equatable, Sendable, DescribedByType {
+    let name: String
+    let fullName: String
+
+    var type: String { "MacNames" }
+}
+
 /// What the notch shows of other Macs (other Macs spec §9). Titles and the Macs' names are for the screen only.
 nonisolated struct OtherMacsPart: Equatable, Sendable, DescribedByType {
     /// Under `MacChatID`s, without the blank ones.
     var sessions: [ClaudeSession] = []
     var titles: [String: String] = [:]
-    var names: [MacID: String] = [:]
+    var names: [MacID: MacNames] = [:]
 
     var type: String { "OtherMacsPart" }
 
     static let none = OtherMacsPart()
 
-    func macName(ofChat id: String) -> String? { MacChatID.split(id).flatMap { names[$0.mac] } }
+    func macNames(ofChat id: String) -> MacNames? { MacChatID.split(id).flatMap { names[$0.mac] } }
 }
 
 extension OtherMacs {
     var notchPart: OtherMacsPart {
         let shown = sessions.filter { !$0.isBlank }
         guard !shown.isEmpty else { return .none }
-        return OtherMacsPart(sessions: shown, titles: titles, names: Dictionary(macs.map { ($0.id, $0.name) }) { first, _ in first })
+        return OtherMacsPart(sessions: shown, titles: titles, names: Dictionary(macs.map { ($0.id, $0.names) }) { first, _ in first })
     }
 }

@@ -48,6 +48,13 @@ struct ControlRoomGridViewsTests {
         let idle = look(tmuxChat(status: .idle))
         #expect((idle.state, idle.stateTint, idle.border) == ("idle", .secondary, .plain))
 
+        // One of another Mac has a quiet blue edge, under both of those.
+        func there(_ status: SessionStatus, keyboard: Bool = false, running: Bool = true) -> ControlRoomPaneLook.Border {
+            ControlRoomPaneLook.make(slot: 1, chat: tmuxChat(status: status), hasKeyboard: keyboard, isRunning: running, now: fixedNow, mac: "mini").border
+        }
+        #expect(there(.idle) == .otherMac && there(.waiting) == .needsYou && there(.idle, keyboard: true) == .keyboard)
+        #expect(there(.waiting, running: false) == .otherMac)
+
         // A chat with no title yet, or a blank one, is a new chat.
         #expect(look(tmuxChat(title: nil)).title == ControlRoomText.pickerNewChat)
         #expect(look(tmuxChat(title: "Old", isBlank: true)).title == "new chat")

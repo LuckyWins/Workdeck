@@ -13,6 +13,8 @@ struct OtherMacsAlertsTests {
         var show: ([LimitsAlert]) -> Void = { _ in }
     }
 
+    private static let mini = MacNames(name: "mini", fullName: "Mac mini — sam.rivers")
+
     private let clock = ManualClock()
     private let others: OtherMacs
     private let settings = NotchSettings(defaults: makeTestDefaults())
@@ -33,7 +35,7 @@ struct OtherMacsAlertsTests {
     }
 
     private func see(_ status: MacStatus?) {
-        others.update(status.map { [SeenMac(id: .mini, name: "Mac mini", fullName: "Mac mini", version: "1.5.0", status: $0)] } ?? [])
+        others.update(status.map { [SeenMac(id: .mini, name: Self.mini.name, fullName: Self.mini.fullName, version: "1.5.0", status: $0)] } ?? [])
     }
 
     private func connect(_ offset: TimeInterval = 0) { see(.connected(since: fixedNow + offset)) }
@@ -53,14 +55,14 @@ struct OtherMacsAlertsTests {
 
     private func id(_ chat: String = "chat-1") -> String { "\(MacID.mini.text)/\(chat)" }
     private func waits(_ chat: String = "chat-1") -> LimitsAlert {
-        .sessionNeedsYou(project: "api-server", sessionID: id(chat), title: "Add last_seen", mac: "Mac mini")
+        .sessionNeedsYou(project: "api-server", sessionID: id(chat), title: "Add last_seen", mac: Self.mini)
     }
 
     @Test func aFinishedChatThereAlerts() {
         settings.finishedAfterMinutes = 5
         get(chat(), chat("chat-2"))
         get(chat("chat-1", .idle, worked: 720), chat("chat-2", .idle, worked: 60))
-        #expect(told.all == [.sessionFinished(project: "api-server", worked: 720, sessionID: id(), title: "Add last_seen", mac: "Mac mini")])
+        #expect(told.all == [.sessionFinished(project: "api-server", worked: 720, sessionID: id(), title: "Add last_seen", mac: Self.mini)])
         #expect(told.redraws == 3)
     }
 
@@ -104,7 +106,7 @@ struct OtherMacsAlertsTests {
         // One that began meanwhile counts, one that waited before and one that finished do not.
         let back = [chat("chat-2", .waiting), chat("chat-3", .waiting), chat("chat-4", .idle, worked: 7200), chat("chat-9", .waiting)]
         get(back)
-        #expect(told.all == [.macIsBack(name: "Mac mini", waiting: 2, sessionID: id("chat-2"))])
+        #expect(told.all == [.macIsBack(mac: Self.mini, waiting: 2, sessionID: id("chat-2"))])
         get(back + [chat("chat-5")])
         #expect(told.all.count == 1)
     }
@@ -217,22 +219,52 @@ struct OtherMacsAlertsTests {
 
     // MARK: How they look
 
-    private let back = LimitsAlert.macIsBack(name: "Mac mini", waiting: 2, sessionID: "\(MacID.mini.text)/chat-1")
+    private let back = LimitsAlert.macIsBack(mac: Self.mini, waiting: 2, sessionID: "\(MacID.mini.text)/chat-1")
 
     @Test func theyNameTheirMac() throws {
         #expect(LimitsText.alertTitle(waits()) == "api-server needs you")
         let wait = try #require(LimitsText.alertDetail(waits(), now: fixedNow))
-        #expect(wait == ("Mac mini", "Add last_seen", ""))
-        let untitled = LimitsAlert.sessionFinished(project: "landing", worked: 720, sessionID: id(), mac: "Mac mini")
+        #expect(wait == ("mini", "Add last_seen", ""))
+        let untitled = LimitsAlert.sessionFinished(project: "landing", worked: 720, sessionID: id(), mac: Self.mini)
         let finished = try #require(LimitsText.alertDetail(untitled, now: fixedNow))
-        #expect(finished == ("Mac mini", nil, "worked 12m"))
-        #expect(LimitsText.batchLine(waits(), now: fixedNow) == "api-server · Mac mini  Add last_seen")
+        #expect(finished == ("mini", nil, "worked 12m"))
+        #expect(LimitsText.batchLine(waits(), now: fixedNow) == "api-server  Add last_seen", "its badge says where")
 
         #expect(LimitsText.alertTitle(back) == "2 chats need you" && LimitsText.alertSymbol(back) == "!")
         let news = try #require(LimitsText.alertDetail(back, now: fixedNow))
-        #expect(news == ("Mac mini", nil, "is back online"))
-        #expect(LimitsText.batchLine(back, now: fixedNow) == "2 chats need you · Mac mini")
+        #expect(news == ("mini", nil, "The Mac is back online"))
+        #expect(LimitsText.batchLine(back, now: fixedNow) == "2 chats need you")
+        #expect([waits(), untitled, back].map(\.mac) == [Self.mini, Self.mini, Self.mini])
+        #expect(LimitsText.alertSubtitle(back, now: fixedNow) == "The Mac is back online")
         #expect(!LimitsText.opensChats(back) && LimitsText.alertAccount(back) == nil && !back.isAboutApp && back.tapsHaptic)
+    }
+
+    /// The project is cut, not the badge, whatever this Mac's appearance: the notch is black.
+    @Test func theBadgeIsWholeInAnAlert() throws {
+        let long = MacNames(name: "sam-macbookp", fullName: "Sam's MacBook Pro")
+        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: long.name, fullName: long.fullName, size: .notch)).cgImage).width
+        func blue(_ alerts: [LimitsAlert], y: CGFloat, dark: Bool) throws -> [CGFloat] {
+            let model = LimitsNotchModel()
+            model.alerts = alerts
+            let pixels = try #require(ControlRoomPixels(
+                LimitsExpandedView(model: model).font(Terminal.font()).foregroundStyle(Terminal.text).background(.black), width: 268, dark: dark))
+            return stride(from: CGFloat(24), to: 268, by: 0.5).filter { x in
+                stride(from: y - 8, to: y + 8, by: 0.5).contains { y in
+                    let color = pixels.color(at: CGPoint(x: x, y: y))
+                    // Its fill on black, not the green ✓ before it.
+                    return color.blue - color.red > 0.07 && color.blue > color.green
+                }
+            }
+        }
+        let project = "a-very-long-project-folder-name-for-the-notch"
+        let alert = LimitsAlert.sessionFinished(project: project, worked: 720, sessionID: id(), title: "Add", mac: long)
+        for dark in [true, false] {
+            for (alerts, y) in [([alert], 11), ([alert, alert], 32)] as [([LimitsAlert], CGFloat)] {
+                let blue = try blue(alerts, y: y, dark: dark)
+                let first = try #require(blue.first), last = try #require(blue.last)
+                #expect(abs(last - first + 0.5 - CGFloat(whole)) <= 1.5, "\(last - first) of \(whole), \(alerts.count) alerts")
+            }
+        }
     }
 
     /// One project on two Macs: only its own rows glow.
@@ -245,11 +277,11 @@ struct OtherMacsAlertsTests {
 
     /// Copy Diagnostics hands the log on.
     @Test func anAlertsLogNamesNoMac() async {
-        let finished = LimitsAlert.sessionFinished(project: "api-server", worked: 720, sessionID: id(), title: "Add last_seen", mac: "Mac mini")
+        let finished = LimitsAlert.sessionFinished(project: "api-server", worked: 720, sessionID: id(), title: "Add last_seen", mac: Self.mini)
         var dumped = ""
         dump([waits(), back, finished], to: &dumped)
         for text in ["\(waits())", String(reflecting: back), "\([finished])", dumped] {
-            #expect(!text.contains("Mac mini") && !text.contains("last_seen"), "\(text)")
+            #expect(!text.contains("mini,") && !text.contains("sam.rivers") && !text.contains("last_seen"), "\(text)")
         }
         let started = Date()
         NotchComposer(settings: settings, presenter: FakePresenter()).flash([waits(), back, finished])
@@ -257,7 +289,7 @@ struct OtherMacsAlertsTests {
         for line in ["A chat on another Mac needs you, alert", "Another Mac is back, 2 chats need you, alert", "A chat on another Mac finished, alert"] {
             #expect(lines.contains { $0.hasSuffix(line) }, "\(line)")
         }
-        #expect(!lines.contains { $0.contains("Mac mini") || $0.contains("last_seen") || $0.contains("api-server needs") })
+        #expect(!lines.contains { $0.contains("sam.rivers") || $0.contains("last_seen") || $0.contains("api-server needs") })
     }
 
     @Test func aClickOpensItsPane() async {

@@ -491,8 +491,8 @@ struct ControlRoomOtherMacsListTests {
 
     // MARK: A pane's header
 
-    private func look(_ mac: String?, title: String = "Pricing table on phones", state: String = "needs you") -> ControlRoomPaneLook {
-        ControlRoomPaneLook(slot: 0, project: "landing", title: title, account: "work", state: state, stateTint: .orange, border: .plain, isEnded: false, mac: mac)
+    private func look(_ mac: String?, title: String = "Pricing table on phones", state: String = "needs you", account: String = "work") -> ControlRoomPaneLook {
+        ControlRoomPaneLook(slot: 0, project: "landing", title: title, account: account, state: state, stateTint: .orange, border: .plain, isEnded: false, mac: mac)
     }
 
     @Test func voiceOverNamesTheMac() {
@@ -503,23 +503,24 @@ struct ControlRoomOtherMacsListTests {
         #expect(look(nil).spoken(isDetached: false) == "Pane 1, landing, Pricing table on phones, needs you")
     }
 
-    /// Mac name first, down to what can be read, then the title; the account goes before either the Mac or the project does.
-    @Test func aLongMacNameIsCutBeforeTheTitle() throws {
-        typealias Layout = ControlRoomPaneHeaderLayout
-        func mac(_ available: CGFloat, name: CGFloat = 160) -> CGFloat {
-            Layout.mac(name, available: available, fixed: 200, project: 60, title: 150, spacing: 7)
-        }
-        // 200 and the project, the title and the Mac with their gaps: 584 holds all.
-        #expect(mac(600) == 160 && mac(584) == 160)
-        #expect(mac(540) == 116, "the title is whole still")
-        #expect(mac(480) == Layout.minimumMac && mac(360) == Layout.minimumMac, "now the title gives way")
-        #expect(mac(600, name: 40) == 40 && mac(360, name: 40) == 40, "a short one is never cut")
-        #expect(mac(290) == 0, "the project would be cut past reading")
-
+    /// The title and the project are cut, and the account goes, in the smallest pane too.
+    @Test func thePanesBadgeIsWhole() throws {
+        let name = "sam-macbookp"
+        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: name, fullName: name, size: .header)).cgImage).width
         func pixels(_ look: ControlRoomPaneLook, _ width: CGFloat) throws -> ControlRoomPixels {
             let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
-            guard let pixels = ControlRoomPixels(header, width: width, dark: true) else { throw CocoaError(.fileReadCorruptFile) }
-            return pixels
+            return try #require(ControlRoomPixels(header, width: width, dark: true))
+        }
+        for width in [600, 400, ControlRoomPaneMetrics.smallestPane.width] {
+            let drawn = try pixels(look(name), width)
+            // Right after the pane's number.
+            let blue = stride(from: CGFloat(28), to: width, by: 0.5).filter { x in
+                let color = drawn.color(at: CGPoint(x: x, y: 15))
+                return color.blue - color.red > 0.08
+            }
+            let first = try #require(blue.first), last = try #require(blue.last)
+            #expect(first < 36, "it starts at \(first)")
+            #expect(abs(last - first + 0.5 - CGFloat(whole)) <= 2, "\(last - first) of \(whole) at \(width)")
         }
         func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels) -> Bool {
             stride(from: CGFloat(0), to: a.size.width, by: 0.5).contains { x in
@@ -528,14 +529,10 @@ struct ControlRoomOtherMacsListTests {
                 }
             }
         }
-        var home = look("Mac mini")
-        home = ControlRoomPaneLook(slot: 0, project: "landing", title: home.title, account: "home", state: home.state, stateTint: .orange, border: .plain, isEnded: false, mac: "Mac mini")
-        // Wide: the account is there. Narrow: it is gone, and the Mac is not.
-        #expect(try differ(pixels(look("Mac mini"), 460), pixels(home, 460)))
-        for width in [296, 262] as [CGFloat] {
-            #expect(try !differ(pixels(look("Mac mini"), width), pixels(home, width)), "the account at \(width)")
-        }
-        #expect(try differ(pixels(look("Mac mini"), 262), pixels(look("Studio 2"), 262)), "the Mac")
+        // Wide: the account is there. Narrow: it is gone.
+        #expect(try differ(pixels(look(name), 460), pixels(look(name, account: "home"), 460)))
+        let smallest = ControlRoomPaneMetrics.smallestPane.width
+        #expect(try !differ(pixels(look(name), smallest), pixels(look(name, account: "home"), smallest)))
     }
 
     @Test(.hangGuard) func aPanesHeaderHasTheMacsName() async throws {
