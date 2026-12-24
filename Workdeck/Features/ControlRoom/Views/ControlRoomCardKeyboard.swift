@@ -147,8 +147,12 @@ struct ControlRoomCardKeyboard: NSViewRepresentable {
 
         /// Whether an input method composes in a field of the card: what it composes is not in the field's text yet.
         static func isComposing(in window: NSWindow) -> Bool {
-            guard let field = window.firstResponder as? NSTextInputClient, field.hasMarkedText() else { return false }
-            return isInCard(window.firstResponder, of: window)
+            hasMarkedText(in: window) && isInCard(window.firstResponder, of: window)
+        }
+
+        /// Whether an input method composes where the keyboard is: a field or a pane's terminal.
+        static func hasMarkedText(in window: NSWindow) -> Bool {
+            (window.firstResponder as? NSTextInputClient)?.hasMarkedText() == true
         }
 
         /// Tab in a card with fields: the keyboard goes to the next of the card's controls (the one before, with ⇧),

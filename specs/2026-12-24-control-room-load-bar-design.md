@@ -131,10 +131,19 @@ as it takes no keyboard.
 - **Starting anew.** Ten seconds or more between two readings, as after a sleep, drop the numbers, the graph and the color.
 - **The bar** names only one that is still there in the last reading. A chat off screen has no tile there; in the list its tile
   has its repository's color and no number, a program's is gray.
-- **The list.** A card or the picker closes it. Esc held on after it closed does not reach the agent either. A click beside it
+- **Under the pointer** nothing moves: a chat or program that ends keeps its place, dimmed, with dashes, and is no button; new
+  ones wait. It all settles when the pointer leaves. A list that has no rows yet takes the first that come.
+- **A zoomed pane** stays zoomed: a click on a chat in a pane the zoom hides only picks the chat, and the keyboard stays.
+- **The list.** A card or the picker closes it. While it is open the borders under it cannot be dragged and the collapsed list
+  shows no row under the pointer. The toolbar and the window's shortcuts leave it open. While an input method composes, Esc is
+  the input method's. Esc held on after it closed does not reach the agent either. A click beside it
   only closes it; the wheel beside it scrolls what lies there. "macOS and others" has no second line.
 - **A chat without a prompt yet** is called "new chat" and is not in the chat list, so a click only gives its pane the keyboard. A click
   on a chat that ended meanwhile does nothing.
 - **Memory** is counted in 1024s, as Activity Monitor does.
 - **The demo** has programs only, one of them busy for about half a minute.
+- **Summed up off the main actor,** as read. On 400 processes the sums took 30 ms with each path taken apart each time, and
+  take under half a millisecond with each file's name kept while a process has that file.
+- **The percent** has 36 pt, not the canvas's 32, which cut "100%".
+- **The window's least height** is 450 pt, 30 more than before, so the panes have what they had.
 - **Known limits.** A process that becomes another program of the same name keeps the file it had first.

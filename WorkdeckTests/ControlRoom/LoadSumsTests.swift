@@ -216,4 +216,17 @@ struct LoadSumsTests {
             #expect(!(dumped + String(describing: value) + String(reflecting: value)).contains("secret"))
         }
     }
+
+    /// A file's name is worked out once, and forgotten with the last process that has it.
+    @Test func namesGoWithTheirProcesses() {
+        func process(_ pid: Int32, _ file: String) -> LoadProcess {
+            LoadProcess(id: .init(pid: pid, start: 1), parent: 1, time: 0, endedChildrenTime: 0, memory: 0, file: file, responsible: nil)
+        }
+        var names = LoadNames()
+        names.read([process(10, "/bin/zsh"), process(11, "/bin/zsh"), process(12, "/opt/claude/versions/2.1.357")])
+        #expect(names.count == 2 && names.of("/bin/zsh")?.file == "zsh" && names.of("/opt/claude/versions/2.1.357")?.file == "claude")
+        names.read([process(11, "/bin/zsh")])
+        #expect(names.count == 1 && names.of("/bin/zsh")?.file == "zsh")
+        #expect("\(names) \(String(reflecting: names))".contains("zsh") == false)
+    }
 }

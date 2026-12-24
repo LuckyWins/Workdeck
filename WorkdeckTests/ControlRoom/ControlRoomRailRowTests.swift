@@ -305,8 +305,9 @@ struct ControlRoomRailRowTests {
                 rail.room.filter.chat = nil
                 Views.click(at: CGPoint(x: x, y: row.midY), in: rail.window)
                 await Views.expectSoon("nothing picked at \(x)") { rail.room.filter.chat == "migrate" }
-                // The next click is no second one.
-                try await Task.sleep(for: .seconds(NSEvent.doubleClickInterval + 0.1))
+                // The next click is no second one. In time the host had: while another test holds the main actor the row still
+                // waits for a second click, and takes one that comes as that ends for neither.
+                await ControlRoomHosting.poll(timeout: .seconds(NSEvent.doubleClickInterval + 0.1)) { false }
             }
             #expect(opened.ids.isEmpty && rail.window.firstResponder === holder && rail.card != nil)
             let content = try #require(rail.window.contentView)

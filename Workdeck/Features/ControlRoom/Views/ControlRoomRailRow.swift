@@ -55,13 +55,15 @@ struct ControlRoomRailItem: NSViewRepresentable {
 struct ControlRoomRailRowLayer: View {
     let list: ControlRoomSidebar
     let model: ControlRoomRailRowModel
+    /// What runs lies over the window: the items under it hear of the pointer all the same.
+    var isCovered = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var isRail: Bool { list.state.isRail }
 
     var body: some View {
-        let isBlocked = !isRail || list.grid.map { $0.pickerSlot != nil || $0.showsCard } ?? false
+        let isBlocked = !isRail || isCovered || list.grid.map { $0.pickerSlot != nil || $0.showsCard } ?? false
         let picks = ControlRoomSidebar.picks(live: list.controller.listedLive, ended: list.controller.ended, showsEnded: list.state.showsEnded)
         let shown = model.hover.shown
         GeometryReader { proxy in

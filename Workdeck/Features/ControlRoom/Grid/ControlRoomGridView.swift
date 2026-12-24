@@ -19,6 +19,8 @@ struct ControlRoomGridView: View {
 
     let grid: ControlRoomGridController
     let controlRoom: ControlRoomController
+    /// What runs lies over the window: the borders under it have no pointer.
+    var isCovered = false
 
     @Environment(\.controlRoomPaneTmux) private var paneTmux
     /// Counts the times a window became key: tmux is looked for again then (installed with the window open, say).
@@ -86,7 +88,7 @@ struct ControlRoomGridView: View {
             let id = shown.layout.id
             ControlRoomGridBorders(
                 shape: shown.layout.shape, smallest: ControlRoomPaneMetrics.smallestPane,
-                isEnabled: zoomed == nil && grid.pickerSlot == nil && !grid.showsCard,
+                isEnabled: zoomed == nil && grid.pickerSlot == nil && !grid.showsCard && !isCovered,
                 onResize: { grid.resize(to: $0, of: id) }, onEnd: { grid.resizeEnded() }
             )
             // A view for each layout: a drag goes with the one it began in, also when that layout comes back.

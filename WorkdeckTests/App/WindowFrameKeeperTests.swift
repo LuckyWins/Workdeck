@@ -37,6 +37,26 @@ struct WindowFrameKeeperTests {
         #expect(!opened.isVisible)
     }
 
+    /// Control Room's least height grew by the bar with the Mac's load: a window kept lower than that opens at the new one.
+    @Test func aControlRoomKeptTooLowOpensAtItsLeastHeight() async throws {
+        let visible = try #require(NSScreen.main?.visibleFrame)
+        let opened = window(CGRect(x: -20_000, y: -20_000, width: 1400, height: 900))
+        let kept = opened.frameRect(forContentRect: CGRect(x: visible.minX + 40, y: visible.minY + 40, width: 1000, height: 420))
+        let numbers = [kept.minX, kept.minY, kept.width, kept.height, visible.minX, visible.minY, visible.width, visible.height]
+        defaults.set(numbers.map { String(Int($0)) }.joined(separator: " ") + " ", forKey: key)
+        let room = ControlRoomFixture().makeController()
+        let host = NSHostingView(rootView: ControlRoomWindow(controller: room, grid: ControlRoomFixture().makeGrid(for: room))
+            .environment(\.controlRoomPaneTmux, .testEnding)
+            .background(WindowFrameKeeper(key: key, defaults: defaults)))
+        host.sizingOptions = [.minSize]
+        opened.contentView = host
+        await ControlRoomHosting.poll(timeout: .milliseconds(500)) { false }
+        let least = opened.contentMinSize.height
+        #expect(least == 450 && host.frame.height >= least, "\(least) \(opened.frame) \(host.frame)")
+        #expect(opened.frame.minX == kept.minX && opened.frame.width == kept.width)
+        #expect(!opened.isVisible)
+    }
+
     @Test func withNothingKeptTheWindowStaysAsItOpened() async {
         let opened = window(CGRect(x: -20_000, y: -20_000, width: 500, height: 400))
         let frame = opened.frame

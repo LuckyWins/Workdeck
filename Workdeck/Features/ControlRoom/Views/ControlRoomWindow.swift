@@ -90,7 +90,7 @@ struct ControlRoomWindow: View {
             split
             ControlRoomLoadBar(load: load, controller: controller, grid: grid)
         }
-        .overlay { ControlRoomRailRowLayer(list: list, model: railRow) }
+        .overlay { ControlRoomRailRowLayer(list: list, model: railRow, isCovered: load.isListOpen) }
         .overlay { ControlRoomLoadListLayer(load: load, controller: controller, grid: grid) }
         .toolbar {
             ToolbarItem(placement: .navigation) {
@@ -140,7 +140,7 @@ struct ControlRoomWindow: View {
         } action: { room in
             chatPanelRoom = room
         }
-        .frame(minWidth: Self.minWidth, minHeight: 420)
+        .frame(minWidth: Self.minWidth, minHeight: 420 + ControlRoomLoadMetrics.height)
         .onAppear {
             controller.isOpen = true
         }
@@ -171,11 +171,11 @@ struct ControlRoomWindow: View {
                 )
         } detail: {
             HStack(spacing: 0) {
-                ControlRoomGridView(grid: grid, controlRoom: controller)
+                ControlRoomGridView(grid: grid, controlRoom: controller, isCovered: load.isListOpen)
                     // The list's border, as wide to grab as the chat panel's; the rail's width is fixed, and the
                     // picker's scrim, or a card's, takes the click.
                     .overlay(alignment: .leading) {
-                        if !state.isRail && grid.pickerSlot == nil && !grid.showsCard {
+                        if !state.isRail && grid.pickerSlot == nil && !grid.showsCard && !load.isListOpen {
                             ControlRoomListBorderGrab()
                                 .frame(width: ControlRoomListBorder.grabWidth)
                                 .pointerStyle(.columnResize)
@@ -192,7 +192,7 @@ struct ControlRoomWindow: View {
                     HStack(spacing: 0) {
                         ControlRoomChatPanelHandle(
                             shownWidth: shown, storedWidth: grid.chatPanelWidth, room: chatPanelRoom,
-                            isEnabled: grid.pickerSlot == nil && !grid.showsCard,
+                            isEnabled: grid.pickerSlot == nil && !grid.showsCard && !load.isListOpen,
                             resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
                         )
                         ControlRoomFeedView(controller: controller)

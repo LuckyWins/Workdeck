@@ -618,6 +618,9 @@ nonisolated enum ControlRoomText {
     static let loadMostly = "Mostly"
     static let loadWhatRuns = "What runs"
     static let loadListTitle = "What loads this Mac"
+    /// For VoiceOver, of "What runs".
+    static let loadListOpen = "open"
+    static let loadListClosed = "closed"
     static let loadOthers = "macOS and others"
     static let loadActivityMonitor = "Open Activity Monitor"
     static let loadUnknown = "–"

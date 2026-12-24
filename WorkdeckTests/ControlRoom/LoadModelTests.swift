@@ -98,19 +98,53 @@ struct LoadModelTests {
         model.toggleList()
         #expect(owners() == [.program("10"), .program("11"), .program("12"), .others])
         model.holdsRows = true
-        // Another order, one that is gone and one that is new.
+        // Another order, one that is gone and one that is new: no row moves.
         mac.set([10: 1, 12: 4, 13: 5])
         await mac.pass(1)
-        #expect(owners() == [.program("10"), .program("12"), .others])
-        #expect(model.listRows.map { ($0.processor * 10).rounded() }.prefix(2) == [1, 4])
+        #expect(owners() == [.program("10"), .program("11"), .program("12"), .others])
+        #expect(model.goneRows == [LoadRow.ID(owner: .program("11"), isFromBuild: false)])
+        #expect(model.listRows.map { ($0.processor * 10).rounded() }.prefix(3) == [1, 2, 4])
+        // All are gone when nothing can be read, and those that are back have numbers again.
+        mac.state.withLock { $0.fails = true }
+        await mac.pass(5)
+        #expect(owners() == [.program("10"), .program("11"), .program("12"), .others] && model.goneRows.count == 4)
+        mac.state.withLock { $0.fails = false }
+        await mac.pass(2)
+        #expect(model.goneRows.map(\.owner) == [.program("11")])
+        // It all settles at once as the pointer leaves.
         model.holdsRows = false
-        await mac.pass(1)
-        #expect(owners() == [.program("13"), .program("12"), .program("10"), .others])
+        #expect(owners() == [.program("13"), .program("12"), .program("10"), .others] && model.goneRows.isEmpty)
         // Closing lets go.
         model.holdsRows = true
         model.closeList()
         #expect(!model.holdsRows)
         model.isShown = false
+    }
+
+    /// Opened before the first numbers were there, with the pointer on it.
+    @Test func aHeldListWithoutRowsTakesTheFirst() async {
+        mac.set([10: 3])
+        model.isShown = true
+        await mac.pass(0)
+        model.toggleList()
+        model.holdsRows = true
+        #expect(model.listRows.isEmpty)
+        await mac.pass(1)
+        #expect(model.listRows.map(\.owner) == [.program("10"), .others])
+        model.isShown = false
+    }
+
+    /// The app's lives as long as the app; one that goes reads no more.
+    @Test func aModelThatIsLetGoReadsNoMore() async {
+        var model: LoadModel? = LoadModel(read: { [mac] in mac.read() }, clock: mac.clock, chats: { [:] })
+        model?.isShown = true
+        await mac.pass(1)
+        let reads = mac.reads
+        model = nil
+        mac.clock.advance(by: .seconds(2))
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(await mac.clock.holds([]))
+        #expect(mac.reads == reads)
     }
 
     @Test func anEndedChatIsNoLongerNamed() async {
