@@ -14,11 +14,13 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     var preview: TurnKey?
     /// Set while its plan limit has it stopped.
     var stop: ControlRoomChatState.Stop?
-    /// The name of the other Mac it is on, and what it does there. For the screen only, as the title.
+    /// The short name of the other Mac it is on, and what it does there. For the screen only, as the title.
     var macName: String?
     /// The computer's own.
     var macFullName: String?
     var step: String?
+    /// Without a message yet, after a start, a `/clear` or a resume: in the list only (`ControlRoomController.blank`), as "new chat".
+    var isBlank = false
 
     var id: String { chat.sessionID }
 
@@ -37,10 +39,11 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
             "lastActivity": lastActivity,
             "preview": preview as Any,
             "stop": stop as Any,
+            "isBlank": isBlank,
         ], displayStyle: .struct)
     }
 
-    /// The live chats' rows: listed sessions only (blank ones are not), grouped.
+    /// Live chats' rows, grouped. A blank one has no title: a resumed chat's is that of what it said before.
     static func live(
         _ sessions: [ClaudeSession],
         chats: [String: FeedChat],
@@ -51,11 +54,12 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         grouped(sessions.map { session in
             ControlRoomChat(
                 chat: chats[session.id] ?? ControlRoomHistory.chat(session),
-                title: titles[session.id],
+                title: session.isBlank ? nil : titles[session.id],
                 status: session.status,
                 tmuxSession: tmuxSession(session),
                 lastActivity: session.lastEventAt,
-                preview: previews[session.id]
+                preview: previews[session.id],
+                isBlank: session.isBlank
             )
         })
     }
@@ -84,7 +88,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
         return previews
     }
 
-    /// Live chats grouped by project: projects by their latest activity, chats likewise, newest first.
+    /// Live chats grouped by project: projects by their latest activity, chats likewise, newest first, the blank ones last.
     static func grouped(_ rows: [ControlRoomChat]) -> [ControlRoomChat] {
         var latest: [String: Date] = [:]
         for row in rows {
@@ -95,6 +99,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
             let right = latest[rhs.chat.project] ?? .distantPast
             if left != right { return left > right }
             if lhs.chat.project != rhs.chat.project { return lhs.chat.project < rhs.chat.project }
+            if lhs.isBlank != rhs.isBlank { return rhs.isBlank }
             if lhs.lastActivity != rhs.lastActivity { return lhs.lastActivity > rhs.lastActivity }
             return lhs.id < rhs.id
         }

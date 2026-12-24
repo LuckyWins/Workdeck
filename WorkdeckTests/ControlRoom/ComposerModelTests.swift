@@ -117,6 +117,66 @@ struct ComposerModelTests {
         #expect(none.highlighted == nil)
     }
 
+    // MARK: Other Macs' chats
+
+    private static let mini = ComposerOtherMac(id: .mini, name: "mini", fullName: "Mac mini — sam.rivers", chats: [
+        ComposerOtherChat(id: MacChatID.make(.mini, "c1")!, project: "api-server", name: "Tidy the queue", canOpen: true),
+        ComposerOtherChat(id: MacChatID.make(.mini, "c2")!, project: "landing", name: "Pricing table on phones", canOpen: false),
+    ])
+    private static let offline = ComposerOtherMac(id: .studio, name: "studio", fullName: "Mac Studio", chats: [])
+
+    private func others(_ model: ComposerModel, _ others: [ComposerOtherMac] = [mini, offline]) -> ComposerPicker? {
+        let text = model.text(in: .everyone)
+        return model.picker(in: .everyone, caret: (text as NSString).length, chats: chats, others: others)
+    }
+
+    @Test func otherMacsChatsComeAfterThisMacsAndAreNeverPicked() throws {
+        var model = typed("@")
+        let shown = try #require(others(model))
+        #expect(shown.others == [Self.mini], "one without chats has no heading")
+        #expect(shown.entries.map(\.address) == picker(model)?.entries.map(\.address))
+        // ↓ goes no further than this Mac's last.
+        for _ in 0..<9 { model.movePick(by: 1, in: .everyone, caret: 1, chats: chats, others: [Self.mini]) }
+        #expect(others(model)?.highlighted == .chat("hero"))
+        let before = model
+        for chat in Self.mini.chats {
+            #expect(model.pick(.chat(chat.id), in: .everyone, caret: 1, chats: chats, others: [Self.mini]) == nil)
+        }
+        #expect(model == before)
+    }
+
+    @Test func aQueryFiltersOtherMacsChats() {
+        func found(_ query: String) -> [String]? { others(typed(query))?.others.flatMap(\.chats).map(\.name) }
+        #expect(found("@queue") == ["Tidy the queue"], "by title, though nothing here matches")
+        #expect(found("@LANDING") == ["Pricing table on phones"], "by project")
+        #expect(found("@mini") == ["Tidy the queue", "Pricing table on phones"], "by the Mac's name")
+        #expect(found("@rivers") == ["Tidy the queue", "Pricing table on phones"], "by the computer's own")
+        #expect(found("@docs") == [])
+        #expect(found("@src/main.swift") == nil && found("@studio") == nil)
+        #expect(picker(typed("@queue")) == nil)
+        #expect(others(typed("@queue"))?.highlighted == nil, "nothing for Return")
+        // @all stands above them, and can still be picked.
+        var model = typed("@queue")
+        #expect(others(model)?.entries.map(\.address) == [.all])
+        model.movePick(by: 1, in: .everyone, caret: 6, chats: chats, others: [Self.mini])
+        #expect(others(model)?.highlighted == .all)
+        #expect(model.pick(.all, in: .everyone, caret: 6, chats: chats, others: [Self.mini]) == 0)
+    }
+
+    @Test func allIsThisMacsChats() {
+        #expect(others(typed("@"))?.entries.first?.note == "3 chats on this Mac · 1 waits for you")
+        #expect(others(typed("@"), [Self.offline])?.entries.first?.note == "3 chats on this Mac · 1 waits for you")
+        #expect(others(typed("@"), [])?.entries.first?.note == "3 chats · 1 waits for you")
+        #expect(ControlRoomText.composerAllReach(2, waiting: 0, isOneOfMacs: true) == "2 chats on this Mac")
+    }
+
+    @Test func otherMacsNamesStayOnTheScreen() {
+        let shown = others(typed("@"))
+        for printed in ["\(Self.mini)", String(reflecting: Self.mini), "\(Self.mini.chats)", "\(String(describing: shown))"] {
+            for word in ["mini —", "\"mini\"", "Tidy", "landing"] { #expect(!printed.contains(word), "\(word) in \(printed)") }
+        }
+    }
+
     @Test func aPickedChatIsAChipNotText() throws {
         var model = typed("@Re")
         #expect(model.pick(.chat("review"), in: .everyone, caret: 3, chats: chats) == 0)

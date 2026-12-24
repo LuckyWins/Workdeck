@@ -63,8 +63,8 @@ nonisolated struct ControlRoomPickerRow: Identifiable, Equatable, Sendable, Cust
     let state: ControlRoomPickerState
     /// The pane it is in, when on screen.
     let slot: Int?
-    /// The name of the other Mac it is on.
-    var mac: String?
+    /// The other Mac it is on.
+    var mac: MacNames?
 
     var description: String { "ControlRoomPickerRow(\(id))" }
 
@@ -75,13 +75,13 @@ nonisolated struct ControlRoomPickerRow: Identifiable, Equatable, Sendable, Cust
 
 nonisolated enum ControlRoomPicker {
     /// The chats in Workdeck's tmux in the picker's sections, empty ones left out, each by last activity, newest first.
-    /// `call` gives the call a chat's session ID waits on, `macName` the name of the other Mac a tmux session is on.
+    /// `call` gives the call a chat's session ID waits on, `mac` the names of the other Mac a tmux session is on.
     static func sections(
         chats: [String: ControlRoomTmuxChat],
         grid: ControlRoomGrid,
         query: String,
         call: (String) -> PendingCall?,
-        macName: (String) -> String? = { _ in nil },
+        mac: (String) -> MacNames? = { _ in nil },
         now: Date
     ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -93,12 +93,12 @@ nonisolated enum ControlRoomPicker {
                 title: chat.isBlank ? ControlRoomText.pickerNewChat : (chat.title ?? ControlRoomText.pickerNewChat),
                 state: state(of: chat, call: call, now: now),
                 slot: grid.slot(of: name),
-                mac: macName(name)
+                mac: mac(name)
             )
             if !needle.isEmpty,
                !row.project.localizedCaseInsensitiveContains(needle),
                !row.title.localizedCaseInsensitiveContains(needle),
-               !(row.mac?.localizedCaseInsensitiveContains(needle) ?? false) { continue }
+               !(row.mac.map { [$0.name, $0.fullName].contains { $0.localizedCaseInsensitiveContains(needle) } } ?? false) { continue }
             let section: ControlRoomPickerSection = row.slot != nil ? .onScreen
                 : chat.status == .waiting ? .waitingOffScreen : .offScreen
             grouped[section, default: []].append((chat.lastActivity, name, row))

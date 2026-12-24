@@ -54,8 +54,6 @@ struct TerminalHeader: View {
     var mark: AgentKind?
     /// The trailing text's tooltip, e.g. what Codex's "↺×2" means.
     var help: String?
-    /// The other Mac the title's project is on, after it.
-    var mac: String?
     /// A title too long for the line is cut in its middle while the rules and the trailing text keep their size (a
     /// project's line in the sessions list); otherwise the title is never cut.
     var cutsTitle = false
@@ -91,9 +89,39 @@ struct TerminalHeader: View {
 
     private var titleText: some View {
         let named = mark.map { $0.marked(title, size: 10) } ?? Text(title)
-        let place = mac.map { Text(" · \(Text($0).fontWeight(.semibold).foregroundStyle(Terminal.otherMac))") } ?? Text(verbatim: "")
-        return Text("─ \(named)\(place)")
+        return Text("─ \(named)")
             .lineLimit(1)
+    }
+}
+
+/// "─ [Mac] mini ──────── 2 chats ─" in blue: the line over another Mac's projects. The name is never cut.
+struct TerminalMacHeader: View {
+    let name: String
+    /// The computer's own, for the tooltip and VoiceOver.
+    let fullName: String
+    let chats: Int
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text("─")
+            Image(systemName: "display")
+                .font(.system(size: 9, weight: .semibold))
+            Text(verbatim: name)
+            Rectangle()
+                .frame(height: 1)
+                .opacity(0.4)
+            Text(ControlRoomText.chatCount(chats))
+            Text("─")
+        }
+        .lineLimit(1)
+        .fixedSize(horizontal: false, vertical: true)
+        .font(Terminal.font(10, weight: .semibold))
+        .foregroundStyle(Terminal.otherMac)
+        .contentShape(Rectangle())
+        .help(fullName)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(ControlRoomMacBadge.spoken(name, fullName)), \(ControlRoomText.chatCount(chats))")
+        .accessibilityAddTraits(.isHeader)
     }
 }
 

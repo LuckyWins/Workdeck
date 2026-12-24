@@ -7,6 +7,16 @@ nonisolated protocol ClaudeProcessLooking: Sendable {
     /// Whether a `claude` of this user, none of `known`, may run the chat: its arguments name the chat, or it works in the
     /// chat's folder and in none of `panes`, where Workdeck started other chats.
     func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool
+
+    /// The chats a person has in a terminal that are none of `known`, nor started by one (other Macs clarity spec §3). Here a
+    /// doubt says nothing: a process that cannot be read, or may be no such chat, is left out.
+    func chats(besides known: Set<Int32>) async -> Set<ClaudeProcess>
+}
+
+/// A process that is Claude Code: all that is kept of one. Its start tells it from a later one with its ID.
+nonisolated struct ClaudeProcess: Hashable, Sendable {
+    let pid: Int32
+    let start: Date
 }
 
 /// Reads the processes that run now. Arguments can hold a person's prompt: they are compared here, and nothing of them is
@@ -16,6 +26,7 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
     var processes: @Sendable () -> [Int32] = { UserProcesses.all() }
     var file: @Sendable (Int32) -> String? = { UserProcesses.file(of: $0) }
     var folder: @Sendable (Int32) -> String? = { Self.folder(of: $0) }
+    var parent: @Sendable (Int32) -> Int32? = { CodexProcess.parentPID($0) }
 
     @concurrent func mayRun(chat id: String, in folder: String, besides known: Set<Int32>, startedIn panes: [TmuxSession]) async -> Bool {
         let folder = Self.realPath(folder)
@@ -33,7 +44,7 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
         if Self.names(id, in: start.arguments) { return true }
         // The service of background chats and the host of such a chat's terminal work in its folder too, and run none
         // themselves: the chat is a process of its own.
-        if ["daemon", "--bg-pty-host"].contains(start.arguments.dropFirst().first) { return false }
+        if Self.hostsChats(start.arguments) { return false }
         // Another chat, which Workdeck started and which has not told of itself yet.
         if WorkdeckTmux.sessionName(runningProcess: pid, parent: CodexProcess.parentPID, in: panes) != nil { return false }
         guard let folder = folder(pid) else { return Self.isRunning(pid) }
@@ -48,7 +59,70 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
         }
     }
 
+    // MARK: Chats nobody knows
+
+    @concurrent func chats(besides known: Set<Int32>) async -> Set<ClaudeProcess> {
+        let found = processes().compactMap { known.contains($0) ? nil : chat($0) }
+        guard !found.isEmpty else { return [] }
+        // What a known chat was started through, as npm's launcher, is that chat.
+        let launchers = known.reduce(into: Set<Int32>()) { $0.formUnion(ancestors(of: $1) ?? []) }
+        let chats = known.union(found.map(\.pid))
+        return Set(found.filter { process in
+            guard !launchers.contains(process.pid), let ancestors = ancestors(of: process.pid) else { return false }
+            return chats.isDisjoint(with: ancestors.subtracting([process.pid]))
+        })
+    }
+
+    /// The process as a chat in a terminal; `nil` for any other, and for a doubt.
+    private func chat(_ pid: Int32) -> ClaudeProcess? {
+        let file = file(pid)
+        if let file, !Self.isClaude(file), !Self.runsScripts(file) { return nil }
+        guard let info = Self.info(of: pid), info.pbi_flags & UInt32(PROC_FLAG_CONTROLT) != 0,
+              let start = Self.start(of: pid), Self.isClaudeCode(file ?? start.file, start.arguments),
+              // Under Node its name may lie over the arguments that would say what it is.
+              !(Self.runsScripts(file ?? start.file) && start.arguments.first == "claude"),
+              !Self.hostsChats(start.arguments), !Self.isNoChat(start.arguments.dropFirst()) else { return nil }
+        let seconds = TimeInterval(info.pbi_start_tvsec) + TimeInterval(info.pbi_start_tvusec) / 1_000_000
+        return ClaudeProcess(pid: pid, start: Date(timeIntervalSince1970: seconds))
+    }
+
+    /// All of them, up to the first process; `nil` when the process has gone.
+    private func ancestors(of pid: Int32) -> Set<Int32>? {
+        guard var next = parent(pid) else { return nil }
+        var ancestors: Set<Int32> = []
+        while next > 1, ancestors.insert(next).inserted, let parent = parent(next) { next = parent }
+        return ancestors
+    }
+
+    /// Options with which it answers and ends, hands the chat to another process, or leaves the user's hooks out.
+    private static let otherOptions: Set<String> = [
+        "--print", "--input-format", "--output-format", "--help", "--version", "--bg", "--background", "--cloud", "--desktop", "--tmux",
+        "--bare", "--safe-mode", "--setting-sources",
+    ]
+    /// Its commands that open no chat, though some wait in a terminal for long.
+    private static let commands: Set<String> = [
+        "accept-program", "agents", "attach", "auth", "auto-mode", "config", "doctor", "gateway", "import", "install", "kill", "login", "logout",
+        "logs", "mcp", "migrate-installer", "plugin", "plugins", "purge", "remote-control", "respawn", "rm", "setup-token", "stop",
+        "ultrareview", "update", "upgrade",
+    ]
+
+    /// Whether the arguments may be of something else than a chat. One word of a prompt or a name can read so too: that is a
+    /// doubt.
+    private static func isNoChat(_ arguments: ArraySlice<String>) -> Bool {
+        arguments.contains { argument in
+            if commands.contains(argument) || otherOptions.contains(String(argument.prefix { $0 != "=" })) { return true }
+            // `-p`, also with others: `-cp`.
+            let letters = argument.dropFirst()
+            return argument.hasPrefix("-") && letters.allSatisfy(\.isLetter) && letters.contains { "phv".contains($0) }
+        }
+    }
+
     // MARK: What is Claude Code
+
+    /// The service of background chats, or the host of such a chat's terminal.
+    private static func hostsChats(_ arguments: [String]) -> Bool {
+        ["daemon", "--bg-pty-host"].contains(arguments.dropFirst().first)
+    }
 
     /// Whether the process is Claude Code, by its file or by the script it runs.
     private static func isClaudeCode(_ file: String, _ arguments: [String]) -> Bool {
@@ -102,10 +176,12 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
         return path.isEmpty ? nil : path
     }
 
-    private static func isRunning(_ pid: Int32) -> Bool {
+    private static func isRunning(_ pid: Int32) -> Bool { info(of: pid) != nil }
+
+    private static func info(of pid: Int32) -> proc_bsdinfo? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
-        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
     }
 
     private static func realPath(_ path: String) -> String {

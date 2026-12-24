@@ -64,10 +64,39 @@ nonisolated struct ComposerPickerEntry: Identifiable, Equatable, Sendable, Custo
     }
 }
 
-/// The `@` picker as it shows: its lines, and the one Return picks.
+/// An added Mac under this Mac's lines of the `@` picker (other Macs clarity spec §5). It is no `ComposerPickerEntry`, and its
+/// chats have no `ComposerAddress`: nothing typed or picked can address them. The names are display-only.
+nonisolated struct ComposerOtherMac: Identifiable, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    let id: MacID
+    /// The short one, and the computer's own.
+    let name: String
+    let fullName: String
+    /// None while it is not connected.
+    var chats: [ComposerOtherChat]
+
+    var description: String { "ComposerOtherMac(\(chats.count) chats)" }
+    var customMirror: Mirror { Mirror(self, children: ["chats": chats], displayStyle: .struct) }
+}
+
+/// A chat of another Mac, written to in its terminal only.
+nonisolated struct ComposerOtherChat: Identifiable, Equatable, Sendable, CustomStringConvertible, CustomReflectable {
+    /// Its `MacChatID`.
+    let id: String
+    let project: String
+    /// Its title on one line, or `new chat`.
+    let name: String
+    /// A pane can show it.
+    let canOpen: Bool
+
+    var description: String { "ComposerOtherChat(\(id))" }
+    var customMirror: Mirror { Mirror(self, children: ["id": id, "canOpen": canOpen], displayStyle: .struct) }
+}
+
+/// The `@` picker as it shows: its lines, the one Return picks, and under them the chats of other Macs, which it passes over.
 nonisolated struct ComposerPicker: Equatable, Sendable {
     let entries: [ComposerPickerEntry]
     let highlighted: ComposerAddress?
+    var others: [ComposerOtherMac] = []
 }
 
 /// The field as it is drawn: whether it takes typing, its placeholder, whether `↑` sends and why not.
@@ -207,8 +236,9 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// through). `@all` comes first, then the live chats newest first, those whose name or project holds what is typed;
     /// what is picked already is left out. A chat waiting for you and one outside Workdeck's tmux show dimmed and
     /// cannot be picked, nor `@all` while no chat runs there. Return picks `@all` when what is typed begins it, else the
-    /// first chat that can be picked, unless ↑↓ moved.
-    func picker(in feed: ComposerFeed, caret: Int, chats: [ComposerChat]) -> ComposerPicker? {
+    /// first chat that can be picked, unless ↑↓ moved. Under them stand the chats of `others`, the added Macs, that match by
+    /// name, project or their Mac; with an added Mac `@all`'s note says it is this Mac's chats.
+    func picker(in feed: ComposerFeed, caret: Int, chats: [ComposerChat], others: [ComposerOtherMac] = []) -> ComposerPicker? {
         guard feed == .everyone, !isInstead(in: feed), let mention = Self.mention(in: text(in: feed), caret: caret),
               mention.start != dismissed else { return nil }
         let addressed = Set(addresses(in: feed))
@@ -219,8 +249,9 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
             !addressed.contains(.chat(chat.sessionID))
                 && (query.isEmpty || chat.name.localizedCaseInsensitiveContains(query) || chat.project.localizedCaseInsensitiveContains(query))
         }
-        guard (showsAll && allMatches) || !matching.isEmpty else { return nil }
-        let entries = (showsAll ? [Self.allEntry(chats)] : []) + matching.map(Self.entry)
+        let there = others.compactMap { Self.matching($0, query) }
+        guard (showsAll && allMatches) || !matching.isEmpty || !there.isEmpty else { return nil }
+        let entries = (showsAll ? [Self.allEntry(chats, isOneOfMacs: !others.isEmpty)] : []) + matching.map(Self.entry)
         let pickable = entries.filter(\.isPickable).map(\.address)
         let highlighted: ComposerAddress?
         if let pick, pick.start == mention.start, pick.query == query, pickable.contains(pick.address) {
@@ -230,12 +261,24 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         } else {
             highlighted = matching.lazy.map { ComposerAddress.chat($0.sessionID) }.first(where: pickable.contains)
         }
-        return ComposerPicker(entries: entries, highlighted: highlighted)
+        return ComposerPicker(entries: entries, highlighted: highlighted, others: there)
+    }
+
+    /// `mac` with the chats that match, all of them when its own name does; `nil` without any.
+    private static func matching(_ mac: ComposerOtherMac, _ query: String) -> ComposerOtherMac? {
+        func matches(_ words: String...) -> Bool {
+            query.isEmpty || words.contains { $0.localizedCaseInsensitiveContains(query) }
+        }
+        var mac = mac
+        if !matches(mac.name, mac.fullName) {
+            mac.chats.removeAll { !matches($0.name, $0.project) }
+        }
+        return mac.chats.isEmpty ? nil : mac
     }
 
     /// ↑ (`-1`) or ↓ (`1`) in the open picker: over the lines that can be picked, stopping at the ends.
-    mutating func movePick(by offset: Int, in feed: ComposerFeed, caret: Int, chats: [ComposerChat]) {
-        guard let picker = picker(in: feed, caret: caret, chats: chats),
+    mutating func movePick(by offset: Int, in feed: ComposerFeed, caret: Int, chats: [ComposerChat], others: [ComposerOtherMac] = []) {
+        guard let picker = picker(in: feed, caret: caret, chats: chats, others: others),
               let mention = Self.mention(in: text(in: feed), caret: caret) else { return }
         let pickable = picker.entries.filter(\.isPickable).map(\.address)
         guard !pickable.isEmpty else { return }
@@ -250,8 +293,10 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
 
     /// Makes `address` a chip and takes the mention at `caret` (and a space after it) out of the text; the caret, now
     /// where the `@` was. `nil`, changing nothing, when the picker does not offer it as a line that can be picked.
-    mutating func pick(_ address: ComposerAddress, in feed: ComposerFeed, caret: Int, chats: [ComposerChat]) -> Int? {
-        guard let picker = picker(in: feed, caret: caret, chats: chats),
+    mutating func pick(
+        _ address: ComposerAddress, in feed: ComposerFeed, caret: Int, chats: [ComposerChat], others: [ComposerOtherMac] = []
+    ) -> Int? {
+        guard let picker = picker(in: feed, caret: caret, chats: chats, others: others),
               picker.entries.contains(where: { $0.address == address && $0.isPickable }),
               var draft = drafts[feed], let mention = Self.mention(in: draft.text, caret: caret) else { return nil }
         let text = draft.text as NSString
@@ -464,12 +509,12 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// `@all` with how many chats it is tried in now (`isTried`) and, apart, how many of those in Workdeck's tmux wait
     /// for you (C33): they are addressed, and the writer lists them under `Not sent:`. Dimmed only while no live chat is
     /// in Workdeck's tmux.
-    private static func allEntry(_ chats: [ComposerChat]) -> ComposerPickerEntry {
+    private static func allEntry(_ chats: [ComposerChat], isOneOfMacs: Bool) -> ComposerPickerEntry {
         let tried = chats.count(where: isTried)
         let waiting = chats.count { $0.isInTmux && $0.status == .waiting }
         let nobody = !chats.contains(where: \.isInTmux)
         return ComposerPickerEntry(
-            address: .all, name: "all", project: nil, note: ControlRoomText.composerAllReach(tried, waiting: waiting),
+            address: .all, name: "all", project: nil, note: ControlRoomText.composerAllReach(tried, waiting: waiting, isOneOfMacs: isOneOfMacs),
             dimmed: nobody ? .nobody : nil
         )
     }

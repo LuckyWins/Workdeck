@@ -123,7 +123,10 @@ struct ControlRoomWindow: View {
                 onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 },
                 onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }, onPress: { [grid] in grid.keyWasPressed() }
             )
-            ControlRoomSeen { [load] in load.isShown = $0 }
+            ControlRoomSeen { [load, controller] in
+                load.isShown = $0
+                controller.unseenChats?.isShown = $0
+            }
             ControlRoomSetupWatch(grid: grid, hasLine: !state.isRail)
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
@@ -148,6 +151,7 @@ struct ControlRoomWindow: View {
         .onDisappear {
             controller.isOpen = false
             load.isShown = false
+            controller.unseenChats?.isShown = false
             // The next showing starts on Everyone.
             controller.filter.chat = nil
         }
@@ -202,6 +206,7 @@ struct ControlRoomWindow: View {
                         ControlRoomFeedView(controller: controller)
                             .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
                             .environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
+                            .environment(\.controlRoomOpenOther, ControlRoomOpenOther(open: grid.openOtherMacsChat))
                             .frame(width: shown)
                     }
                     .overlay { ControlRoomPickerScrim(grid: grid) }
@@ -307,6 +312,8 @@ private struct ControlRoomOpenDialog: View {
             ControlRoomRemoveMacCard(model: model, dialogs: dialogs)
         case let .renameMac(model):
             ControlRoomRenameMacCard(model: model, dialogs: dialogs)
+        case let .macHelp(help):
+            ControlRoomMacHelpCard(help: help, dialogs: dialogs)
         case let .ownGrid(model):
             ControlRoomOwnGridCard(model: model, dialogs: dialogs)
         }

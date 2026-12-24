@@ -56,14 +56,18 @@ struct ControlRoomPickerTests {
     /// A row says which other Mac its chat is on, and a search for that Mac finds it.
     @Test func thePickerNamesItsMac() throws {
         let there = try #require(MacChatID.make(.mini, "there"))
+        let names = MacNames(name: "mini", fullName: "Mac mini — sam.rivers")
         func rows(_ query: String) -> [ControlRoomPickerRow] {
             ControlRoomPicker.sections(
                 chats: ["here": chat("here"), there: chat(there)], grid: ControlRoomGrid(), query: query, call: { _ in nil },
-                macName: { $0 == there ? "Mac mini" : nil }, now: now
+                mac: { $0 == there ? names : nil }, now: now
             ).flatMap(\.1)
         }
-        #expect(Dictionary(uniqueKeysWithValues: rows("").map { ($0.id, $0.mac) }) == ["here": nil, there: "Mac mini"])
-        #expect(rows("mini").map(\.id) == [there])
+        #expect(Dictionary(uniqueKeysWithValues: rows("").map { ($0.id, $0.mac) }) == ["here": nil, there: names])
+        #expect(rows("mini").map(\.id) == [there] && rows("sam.rivers").map(\.id) == [there])
+        #expect(ControlRoomPickerRowView.spoken(rows("mini")[0], now: now).hasPrefix("mini, Mac mini — sam.rivers, "))
+        let here = try #require(rows("").first { $0.id == "here" })
+        #expect(ControlRoomPickerRowView.spoken(here, now: now).hasPrefix("\(here.project), "))
     }
 
     private func pastRow(_ id: String) -> PastChatRow {

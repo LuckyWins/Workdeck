@@ -803,13 +803,13 @@ final class ControlRoomGridController {
     }
 
     /// The name of the Mac the chat of `session` is on; `nil` for this one's.
-    func macName(of session: String) -> String? {
-        MacChatID.split(session).flatMap { controlRoom.otherMacs?.name(of: $0.mac) }
-    }
+    func macName(of session: String) -> String? { macNames(of: session)?.name }
 
     /// The same by the computer's own name, for tooltips and VoiceOver.
-    func macFullName(of session: String) -> String? {
-        MacChatID.split(session).flatMap { controlRoom.otherMacs?.fullName(of: $0.mac) }
+    func macFullName(of session: String) -> String? { macNames(of: session)?.fullName }
+
+    func macNames(of session: String) -> MacNames? {
+        MacChatID.split(session).flatMap { there in controlRoom.otherMacs?.macs.first { $0.id == there.mac }?.names }
     }
 
     /// Try Now in a pane.
@@ -1407,7 +1407,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .setup, .addMac, .removeMac, .renameMac, .ownGrid, nil: false
+        case .setup, .addMac, .removeMac, .renameMac, .macHelp, .ownGrid, nil: false
         }
     }
 
@@ -1708,6 +1708,13 @@ final class ControlRoomGridController {
     func openRenameMac(_ id: MacID) -> Bool {
         guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
         return showMacCard { RenameMacModel(id, macs: macs.controller).map { .renameMac($0) } }
+    }
+
+    /// Opens the card of How to… under a Mac's heading; `false` as for Remove….
+    @discardableResult
+    func openMacHelp(_ id: MacID, _ note: ControlRoomMacNote) -> Bool {
+        guard let name = controlRoom.otherMacs?.name(of: id) else { return false }
+        return showMacCard { .macHelp(ControlRoomMacHelp(name: name, note: note)) }
     }
 
     /// Also from outside the window: it comes forward, or opens first and shows the card then. `card` is made only for one that

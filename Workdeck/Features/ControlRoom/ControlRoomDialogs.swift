@@ -13,6 +13,7 @@ final class ControlRoomDialogs {
         case addMac(AddMacModel)
         case removeMac(RemoveMacModel)
         case renameMac(RenameMacModel)
+        case macHelp(ControlRoomMacHelp)
         case ownGrid(OwnGridModel)
     }
 

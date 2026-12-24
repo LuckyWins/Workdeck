@@ -151,6 +151,6 @@ struct OtherMacsTests {
         others.receive(.made([.made("chat-1", title: "Fix the flash"), MacChat(blank, title: nil, tmuxSession: nil)]), from: .mini)
         let (part, id) = (others.notchPart, "\(MacID.mini.text)/chat-1")
         #expect(part.sessions.map(\.id) == [id] && part.titles[id] == "Fix the flash")
-        #expect(part.macName(ofChat: id) == "Mac mini" && part.macName(ofChat: "chat-1") == nil)
+        #expect(part.macNames(ofChat: id)?.name == "Mac mini" && part.macNames(ofChat: "chat-1") == nil)
     }
 }

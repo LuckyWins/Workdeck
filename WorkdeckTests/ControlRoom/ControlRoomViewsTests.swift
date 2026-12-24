@@ -1930,13 +1930,13 @@ struct ControlRoomViewsTests {
                 status: ended ? nil : .working, tmuxSession: nil, lastActivity: fixedNow, preview: nil
             )
         }
-        let live = [chat("1", "Workdeck"), chat("2", "Workdeck"), chat("3", "api-server")]
+        let live = ControlRoomListPart.parts(live: [chat("1", "Workdeck"), chat("2", "Workdeck"), chat("3", "api-server")], macs: [])
         let ended = [chat("e1", "api-server", ended: true), chat("e2", "Workdeck", ended: true)]
-        #expect(ControlRoomSidebar.picks(live: live, ended: ended, showsEnded: false) == [.everyone, .chat("1"), .chat("2"), .chat("3")])
-        #expect(ControlRoomSidebar.picks(live: live, ended: ended, showsEnded: true) == [
+        #expect(ControlRoomSidebar.picks(parts: live, ended: ended, showsEnded: false) == [.everyone, .chat("1"), .chat("2"), .chat("3")])
+        #expect(ControlRoomSidebar.picks(parts: live, ended: ended, showsEnded: true) == [
             .everyone, .chat("1"), .chat("2"), .chat("3"), .chat("e1"), .chat("e2"),
         ])
-        #expect(ControlRoomSidebar.picks(live: [], ended: [], showsEnded: true) == [.everyone])
+        #expect(ControlRoomSidebar.picks(parts: [], ended: [], showsEnded: true) == [.everyone])
     }
 
     @Test func stepIsClamped() {

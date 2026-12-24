@@ -87,30 +87,38 @@ struct SessionsList: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let parts = state.parts
         TimelineView(.animation(minimumInterval: TerminalSpinner.frameInterval)) { context in
             VStack(alignment: .leading, spacing: 3) {
-                ForEach(state.groups) { group in
-                    let header = Self.groupHeader(group)
-                    // A long project name is cut in its middle; the count and the rules keep their size.
-                    TerminalHeader(title: header.title, trailing: header.count, mac: header.mac, cutsTitle: true)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                    ForEach(group.rows) { row in
-                        Button {
-                            onActivate(row.id)
-                        } label: {
-                            rowView(row, at: context.date)
-                        }
-                        .buttonStyle(.plain)
-                        .pointerStyle(.link)
-                        .onHover { hovering in
-                            if hovering {
-                                hoveredID = row.id
-                            } else if hoveredID == row.id {
-                                hoveredID = nil
+                ForEach(parts) { part in
+                    if let mac = part.mac {
+                        TerminalMacHeader(name: mac, fullName: part.macFullName ?? mac, chats: part.count)
+                            .padding(.top, part.id == parts.first?.id ? 0 : 4)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+                    ForEach(part.groups) { group in
+                        let header = Self.groupHeader(group)
+                        // A long project name is cut in its middle; the count and the rules keep their size.
+                        TerminalHeader(title: header.title, trailing: header.count, cutsTitle: true)
+                            .transition(.opacity.combined(with: .move(edge: .top)))
+                        ForEach(group.rows) { row in
+                            Button {
+                                onActivate(row.id)
+                            } label: {
+                                rowView(row, at: context.date)
                             }
+                            .buttonStyle(.plain)
+                            .pointerStyle(.link)
+                            .onHover { hovering in
+                                if hovering {
+                                    hoveredID = row.id
+                                } else if hoveredID == row.id {
+                                    hoveredID = nil
+                                }
+                            }
+                            .help(Self.helpText(row))
+                            .transition(.opacity.combined(with: .move(edge: .top)))
                         }
-                        .help(Self.helpText(row))
-                        .transition(.opacity.combined(with: .move(edge: .top)))
                     }
                 }
                 if state.hiddenSessionCount > 0 {
@@ -119,7 +127,8 @@ struct SessionsList: View {
                 }
             }
             .animation(.snappy, value: state.rows.map(\.id))
-            .animation(.snappy, value: state.groups.map(\.id))
+            .animation(.snappy, value: parts.map(\.id))
+            .animation(.snappy, value: parts.flatMap(\.groups).map(\.id))
             .animation(.snappy, value: state.rows.flatMap { $0.agents.map(\.id) })
             // Rows below a growing ticker slide with it (notch polish spec §4).
             .animation(reduceMotion ? nil : .timingCurve(0.4, 0, 0.2, 1, duration: 0.38), value: state.rows.map { $0.steps.map(\.id) })
@@ -128,9 +137,9 @@ struct SessionsList: View {
         }
     }
 
-    /// A project's line: its name, the other Mac it is on and how many of the shown chats are in it.
-    static func groupHeader(_ group: SessionGroup) -> (title: String, mac: String?, count: String) {
-        (group.project, group.mac, "\(group.rows.count)")
+    /// A project's line: its name and how many of the shown chats are in it.
+    static func groupHeader(_ group: SessionGroup) -> (title: String, count: String) {
+        (group.project, "\(group.rows.count)")
     }
 
     /// The characters of an action that always show.

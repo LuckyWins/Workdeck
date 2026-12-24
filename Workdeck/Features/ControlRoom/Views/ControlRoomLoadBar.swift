@@ -87,8 +87,7 @@ struct ControlRoomLoadItem: Identifiable, LoadUntold {
     static func go(to id: String, load: LoadModel, controller: ControlRoomController, grid: ControlRoomGridController) {
         guard controller.loadName(of: id) != nil else { return }
         load.closeList()
-        // One without a prompt yet is not in the list.
-        if controller.live.contains(where: { $0.id == id }) { controller.filter.chat = id }
+        if controller.listedLive.contains(where: { $0.id == id }) { controller.filter.chat = id }
         if let slot = slot(of: id, controller: controller, grid: grid), grid.zoomedSlot == nil || grid.zoomedSlot == slot { grid.focus(slot) }
     }
 

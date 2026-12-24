@@ -184,7 +184,7 @@ struct ControlRoomPanePickerView: View {
     ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
         let all = ControlRoomPicker.sections(
             chats: controlRoom.tmuxChats, grid: grid.grid, query: query, call: { controlRoom.waitingCall(for: $0) },
-            macName: grid.macName(of:), now: now
+            mac: grid.macNames(of:), now: now
         )
         return all.compactMap { section, rows -> (ControlRoomPickerSection, [ControlRoomPickerRow])? in
             let kept = rows.filter { $0.slot != slot }
@@ -433,10 +433,14 @@ struct ControlRoomPickerRowView: View {
     /// 0G's on-screen rows.
     static let onScreenOpacity: CGFloat = 0.6
 
+    /// What VoiceOver reads.
+    static func spoken(_ row: ControlRoomPickerRow, now: Date) -> String {
+        ControlRoomPickerLine.spoken(mac: row.mac, project: row.project, title: row.title, note: row.state.text(now: now), slot: row.slot)
+    }
+
     var body: some View {
         ControlRoomPickerLine(
-            project: row.project, title: row.title,
-            note: [row.mac, row.state.text(now: now)].compactMap { $0 }.joined(separator: " · "), isOrange: row.state.isOrange,
+            mac: row.mac, project: row.project, title: row.title, note: row.state.text(now: now), isOrange: row.state.isOrange,
             slot: row.slot, isSelected: isSelected, onPick: onPick
         )
     }
@@ -444,6 +448,8 @@ struct ControlRoomPickerRowView: View {
 
 /// How the picker draws a chat, running or not.
 private struct ControlRoomPickerLine: View {
+    /// The other Mac it is on; its badge is never cut.
+    var mac: MacNames?
     let project: String
     let title: String
     let note: String
@@ -459,13 +465,21 @@ private struct ControlRoomPickerLine: View {
         .buttonStyle(.plain)
         .focusable(false)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(([project, title, note] + (slot.map { ["Pane \($0 + 1)"] } ?? [])).joined(separator: ", "))
+        .accessibilityLabel(Self.spoken(mac: mac, project: project, title: title, note: note, slot: slot))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+
+    static func spoken(mac: MacNames?, project: String, title: String, note: String, slot: Int?) -> String {
+        [mac.map { ControlRoomMacBadge.spoken($0.name, $0.fullName) }, project, title, note, slot.map { "Pane \($0 + 1)" }]
+            .compactMap { $0 }.joined(separator: ", ")
     }
 
     private var label: some View {
         HStack(spacing: 8) {
             ControlRoomTile(kind: .repository(project), size: ControlRoomPickerMetrics.tileSize)
+            if let mac {
+                ControlRoomMacBadge(name: mac.name, fullName: mac.fullName)
+            }
             Text("\(Text(verbatim: project).fontWeight(.bold)) \(Text(verbatim: "› \(ControlRoomText.oneLine(title))").foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title)))")
                 .font(.system(size: 12.5))
                 .foregroundStyle(.primary)

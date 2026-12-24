@@ -158,7 +158,7 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
         }
     }
 
-    /// A blank chat goes over for its pane's sake: that it is there, and nothing of what it did before.
+    /// A blank chat goes over for its pane's sake and as the list's "new chat": that it is there, and nothing of what it did before.
     private static func bare(_ session: ClaudeSession) -> ClaudeSession {
         var bare = ClaudeSession(id: session.id, cwd: session.cwd, status: .idle, since: session.since, lastEventAt: session.lastEventAt)
         (bare.agent, bare.instance, bare.isBlank) = (session.agent, session.instance, true)

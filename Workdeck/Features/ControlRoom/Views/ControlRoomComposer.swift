@@ -25,6 +25,9 @@ nonisolated enum ControlRoomComposerMetrics {
     static let pickerPadding: CGFloat = 5
     static let pickerRadius: CGFloat = 10
     static let pickerTileSize: CGFloat = 20
+    /// Another Mac's badge over its lines: a rule over it, unless it is the picker's first.
+    static let pickerMacHeight: CGFloat = 27
+    static let pickerMacGap: CGFloat = 4
     /// A chip at most this wide; its name is cut.
     static let chipMaxWidth: CGFloat = 180
 
@@ -51,7 +54,11 @@ nonisolated enum ControlRoomComposerMetrics {
     static let highlight = NSColor(name: nil) { appearance in
         isDark(appearance) ? NSColor(white: 1, alpha: 0.09) : NSColor(white: 0, alpha: 0.06)
     }
-    /// `@all`'s tile: `#3A3B42`; the system gray.
+    /// Another Mac's lines, which nothing picks: `#A6A6AB`; the same weight on white.
+    static let otherText = NSColor(name: nil) { appearance in
+        isDark(appearance) ? rgb(0xA6, 0xA6, 0xAB) : rgb(0x6A, 0x6A, 0x70)
+    }
+    /// `@all`'s tile, and another Mac's chats': `#3A3B42`; the system gray.
     static let allTile = NSColor(name: nil) { appearance in
         isDark(appearance) ? rgb(0x3A, 0x3B, 0x42) : .systemGray
     }
@@ -65,6 +72,15 @@ nonisolated enum ControlRoomComposerMetrics {
     }
 }
 
+/// Opens another Mac's chat from the `@` picker, by its ID; `nil` where no grid can show it.
+struct ControlRoomOpenOther {
+    let open: (String) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var controlRoomOpenOther: ControlRoomOpenOther? = nil
+}
+
 /// The message field at the foot of the chat panel (part 3 spec §3; artboard 0's pill with `↑`, 0K's picker and
 /// states). In a chat's feed it writes to that chat; in Everyone to the chips `@` picks. Enter sends, ⇧Enter starts a new
 /// line, the field grows to five lines and then scrolls; while the picker shows, ↑↓ move, Return picks, Esc closes; ⌫ at
@@ -73,7 +89,10 @@ nonisolated enum ControlRoomComposerMetrics {
 /// The drafts live in the controller's `composer` while the window is open: the view keeps only the caret.
 struct ControlRoomComposer: View {
     let controller: ControlRoomController
+    /// Another Mac's chat whose row is drawn as under the pointer from the start: for tests, which no real pointer reaches.
+    var hoveredOther: String?
 
+    @Environment(\.controlRoomOpenOther) private var openOther
     @State private var caret = 0
     @State private var isFocused = false
     /// What an input method composes in the field, not confirmed yet: content for the placeholder, the height and `↑`.
@@ -99,12 +118,21 @@ struct ControlRoomComposer: View {
             .overlay(alignment: .top) {
                 if let picker {
                     let height = ControlRoomComposerPicker.height(of: picker)
-                    ControlRoomComposerPicker(picker: picker) { handle.pick($0) }
+                    ControlRoomComposerPicker(
+                        picker: picker, hoveredOther: hoveredOther, onPick: { handle.pick($0) },
+                        onOpen: openOther.map { opener in { openThere($0, with: opener) } }
+                    )
                         .frame(height: height)
                         .padding(.horizontal, ControlRoomComposerMetrics.outerSides)
                         .offset(y: -height)
                 }
             }
+    }
+
+    /// Open on another Mac's line: the pane it goes to gets the keyboard, and what was typed stays as it is.
+    private func openThere(_ id: String, with opener: ControlRoomOpenOther) {
+        controller.composer.closePicker(in: controller.composerFeed, caret: caret)
+        opener.open(id)
     }
 
     private func pill(
@@ -166,7 +194,7 @@ struct ControlRoomComposer: View {
             onCaret: { caret = $0 },
             onKey: { key, caret in Self.handle(key, caret: caret, feed: feed, controller: controller) },
             onPick: { address, caret in
-                controller.composer.pick(address, in: feed, caret: caret, chats: controller.composerChats)
+                controller.composer.pick(address, in: feed, caret: caret, chats: controller.composerChats, others: controller.composerOthers)
             },
             onSubmit: { controller.submitComposer() },
             onComposing: { if composing != $0 { composing = $0 } },
@@ -220,16 +248,17 @@ struct ControlRoomComposer: View {
     static func handle(
         _ key: ControlRoomComposerKey, caret: Int, feed: ComposerFeed, controller: ControlRoomController
     ) -> ControlRoomComposerKeyResult {
-        let chats = controller.composerChats
+        let (chats, others) = (controller.composerChats, controller.composerOthers)
         let picker = controller.composerPicker(in: feed, caret: caret)
         switch key {
         case .up, .down:
             guard picker != nil else { return .ignored }
-            controller.composer.movePick(by: key == .up ? -1 : 1, in: feed, caret: caret, chats: chats)
+            controller.composer.movePick(by: key == .up ? -1 : 1, in: feed, caret: caret, chats: chats, others: others)
             return .handled(caret: nil)
         case .send:
             if let picker {
-                if let address = picker.highlighted, let at = controller.composer.pick(address, in: feed, caret: caret, chats: chats) {
+                if let address = picker.highlighted,
+                   let at = controller.composer.pick(address, in: feed, caret: caret, chats: chats, others: others) {
                     return .handled(caret: at)
                 }
                 controller.composer.closePicker(in: feed, caret: caret)
@@ -387,35 +416,66 @@ struct ControlRoomComposerChip: View {
 /// The `@` picker (0K): `@all` with how many chats are in Workdeck's tmux, then the live chats newest first, each with
 /// its repository's tile, its name and "project · state"; one waiting for you or outside Workdeck's tmux dimmed with
 /// its note (orange for waiting). The line Return picks has the neutral highlight. A click picks; the keyboard stays in
-/// the field. Past six lines it scrolls.
+/// the field. Past six lines it scrolls. Under them each other Mac's badge and its chats in gray, which nothing picks
+/// (`ControlRoomComposerOtherRow`).
 struct ControlRoomComposerPicker: View {
     let picker: ComposerPicker
+    var hoveredOther: String?
     let onPick: (ComposerAddress) -> Void
+    /// Opens another Mac's chat; `nil` where nothing can.
+    var onOpen: ((String) -> Void)?
 
     @Environment(\.colorScheme) private var colorScheme
 
     /// How tall the picker is with `picker`'s lines: all of them up to six and a half, then it scrolls.
     static func height(of picker: ComposerPicker) -> CGFloat {
+        min(linesHeight(of: picker), linesLimit) + 2 * ControlRoomComposerMetrics.pickerPadding
+    }
+
+    private static let linesLimit = ControlRoomComposerMetrics.pickerVisibleRows * (ControlRoomComposerMetrics.pickerRowHeight
+        + ControlRoomComposerMetrics.pickerRowSpacing) - ControlRoomComposerMetrics.pickerRowSpacing
+
+    private static func linesHeight(of picker: ComposerPicker) -> CGFloat {
         let metrics = ControlRoomComposerMetrics.self
-        let shown = min(CGFloat(picker.entries.count), metrics.pickerVisibleRows)
-        return max(0, shown * (metrics.pickerRowHeight + metrics.pickerRowSpacing) - metrics.pickerRowSpacing) + 2 * metrics.pickerPadding
+        let rows = CGFloat(picker.entries.count + picker.others.reduce(0) { $0 + $1.chats.count })
+        let headings = picker.others.reduce(0) { $0 + headingHeight($1, in: picker) }
+        let lines = rows + CGFloat(picker.others.count)
+        return max(0, rows * metrics.pickerRowHeight + headings + (lines - 1) * metrics.pickerRowSpacing)
+    }
+
+    private static func headingHeight(_ mac: ComposerOtherMac, in picker: ComposerPicker) -> CGFloat {
+        ControlRoomComposerMetrics.pickerMacHeight + (isFirst(mac, in: picker) ? 0 : ControlRoomComposerMetrics.pickerMacGap)
+    }
+
+    /// Nothing stands over it.
+    private static func isFirst(_ mac: ComposerOtherMac, in picker: ComposerPicker) -> Bool {
+        picker.entries.isEmpty && picker.others.first?.id == mac.id
     }
 
     var body: some View {
         let metrics = ControlRoomComposerMetrics.self
-        let count = CGFloat(picker.entries.count)
         let height = Self.height(of: picker) - 2 * metrics.pickerPadding
         let shape = RoundedRectangle(cornerRadius: metrics.pickerRadius, style: .continuous)
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(alignment: .leading, spacing: metrics.pickerRowSpacing) {
+                // Lazy: another Mac may have hundreds.
+                LazyVStack(alignment: .leading, spacing: metrics.pickerRowSpacing) {
                     ForEach(picker.entries) { entry in
                         row(entry).id(entry.address)
+                    }
+                    ForEach(picker.others) { mac in
+                        heading(mac)
+                        ForEach(mac.chats) { chat in
+                            ControlRoomComposerOtherRow(
+                                chat: chat, spoken: ControlRoomText.composerOtherSpoken(chat, on: mac),
+                                onOpen: chat.canOpen ? onOpen.map { open in { open(chat.id) } } : nil, isHovered: chat.id == hoveredOther
+                            )
+                        }
                     }
                 }
             }
             .scrollIndicators(.automatic)
-            .scrollDisabled(count <= metrics.pickerVisibleRows)
+            .scrollDisabled(Self.linesHeight(of: picker) <= Self.linesLimit)
             .frame(height: height)
             .onChange(of: picker.highlighted) { _, highlighted in
                 if let highlighted {
@@ -431,6 +491,29 @@ struct ControlRoomComposerPicker: View {
         .overlay(shape.strokeBorder(Color(nsColor: metrics.border), lineWidth: 1))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(ControlRoomText.composerPicker)
+    }
+
+    private func heading(_ mac: ComposerOtherMac) -> some View {
+        let metrics = ControlRoomComposerMetrics.self
+        return HStack(spacing: 7) {
+            ControlRoomMacBadge(name: mac.name, fullName: mac.fullName)
+            Text(verbatim: ControlRoomText.composerOthers)
+                .font(.system(size: 11))
+                .foregroundStyle(Color(nsColor: metrics.otherText))
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 7)
+        .padding(.top, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(height: metrics.pickerMacHeight)
+        .overlay(alignment: .top) {
+            if !Self.isFirst(mac, in: picker) {
+                Rectangle().fill(Color(nsColor: metrics.border)).frame(height: 1)
+            }
+        }
+        .frame(height: Self.headingHeight(mac, in: picker), alignment: .bottom)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func row(_ entry: ComposerPickerEntry) -> some View {
@@ -479,15 +562,66 @@ struct ControlRoomComposerPicker: View {
         if let project = entry.project {
             ControlRoomTile(kind: .repository(project), size: size)
         } else {
-            RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
-                .fill(Color(nsColor: ControlRoomComposerMetrics.allTile))
-                .frame(width: size, height: size)
-                .overlay {
-                    Text(verbatim: "@")
-                        .font(.system(size: 11, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                }
-                .accessibilityHidden(true)
+            ControlRoomComposerGrayTile(mark: "@")
+        }
+    }
+}
+
+/// A gray tile of the picker: `@all`'s, and another Mac's chats' with their repository's initial.
+private struct ControlRoomComposerGrayTile: View {
+    let mark: String
+
+    var body: some View {
+        let size = ControlRoomComposerMetrics.pickerTileSize
+        RoundedRectangle(cornerRadius: size * 0.3, style: .continuous)
+            .fill(Color(nsColor: ControlRoomComposerMetrics.allTile))
+            .frame(width: size, height: size)
+            .overlay {
+                Text(verbatim: mark)
+                    .font(.system(size: 11, weight: .bold, design: .rounded))
+                    .foregroundStyle(.white)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// Another Mac's chat in the picker (other Macs clarity spec §5): gray, and no button, as it cannot be addressed. Under the
+/// pointer it has Open when a pane can show it; the keyboard stays in the field until that is clicked, or the picker would
+/// close under the pointer.
+struct ControlRoomComposerOtherRow: View {
+    let chat: ComposerOtherChat
+    let spoken: String
+    let onOpen: (() -> Void)?
+    @State var isHovered = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ControlRoomComposerGrayTile(mark: ControlRoomText.initial(chat.project))
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: chat.name)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(nsColor: ControlRoomComposerMetrics.otherText))
+                Text(verbatim: chat.project)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if isHovered, let onOpen {
+                ControlRoomCardButton(title: ControlRoomText.open, isSmall: true, action: onOpen)
+            }
+        }
+        .padding(.horizontal, 7)
+        .frame(height: ControlRoomComposerMetrics.pickerRowHeight)
+        .contentShape(Rectangle())
+        .onHover { isHovered = $0 }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+        .accessibilityActions {
+            if let onOpen {
+                Button(ControlRoomText.open, action: onOpen)
+            }
         }
     }
 }

@@ -533,6 +533,121 @@ struct ControlRoomComposerViewTests {
         }
     }
 
+    // MARK: Other Macs' chats
+
+    private static func there(_ id: String) -> String { MacChatID.make(.mini, id)! }
+
+    /// Everyone's field in Control Room's chat panel, "@" typed, with this Mac's `here` and Mac mini's "c1", in its tmux, and
+    /// "c2", in none; `hovered` is under the pointer.
+    private func showOthers(
+        hovered: String, typing: String = "@", here: [String] = ["review"],
+        _ body: (ControlRoomController, ControlRoomGridController, NSWindow, ControlRoomComposerText.Field) async throws -> Void
+    ) async throws {
+        let link = ManualClock()
+        let others = OtherMacs(clock: link)
+        let time = fixture.now
+        fixture.lists.claude = here.map { ClaudeSession(id: $0, cwd: "/p/Workdeck", status: .idle, since: time, lastEventAt: time) }
+        fixture.tmux.names = Dictionary(uniqueKeysWithValues: here.map { ($0, $0) })
+        let room = fixture.makeController(otherMacs: others)
+        // Its panes are kept empty, so none has a chat before Open.
+        let defaults = makeTestDefaults()
+        ControlRoomGridStore(defaults: defaults).save(ControlRoomGrid(layout: .twoByOne, slots: [], pinned: [0, 1]))
+        let grid = fixture.makeGrid(for: room, defaults: defaults)
+        others.onChange = { room.otherMacChanged($0) }
+        others.update([SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.6.0", status: .connected(since: time))])
+        room.isOpen = true
+        await room.settle()
+        link.advance(by: .seconds(1))
+        others.receive(.made([.made("c1", title: "Tidy the queue", tmuxSession: "x"), .made("c2", title: "Tidy in an editor")]), from: .mini)
+        let size = CGSize(width: ControlRoomWindow.feedWidth, height: 400)
+        let view = ControlRoomComposer(controller: room, hoveredOther: hovered)
+            .environment(\.controlRoomOpenOther, ControlRoomOpenOther(open: grid.openOtherMacsChat))
+            .frame(width: size.width, height: size.height, alignment: .bottom)
+        try await ControlRoomGridViewsTests.show(view, size: size) { window in
+            await ControlRoomGridViewsTests.expectSoon { Self.field(in: window) != nil }
+            let field = try #require(Self.field(in: window))
+            window.makeFirstResponder(field)
+            Self.type(typing, into: field)
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            try await body(room, grid, window, field)
+        }
+        room.isOpen = false
+    }
+
+    /// The middle of the row `fromEnd` rows over the picker's last, where Open is when it shows.
+    private static func openPoint(fromEnd: Int, field: NSView, in window: NSWindow) throws -> CGPoint {
+        let metrics = ControlRoomComposerMetrics.self
+        let composerTop = try fieldTop(field, in: window) - metrics.outerTop - metrics.innerVertical
+            - (metrics.buttonSize.height - ControlRoomComposerText.lineHeight) / 2
+        let row = metrics.pickerRowHeight + metrics.pickerRowSpacing
+        return CGPoint(x: ControlRoomWindow.feedWidth - metrics.outerSides - metrics.pickerPadding - 7 - 22,
+                       y: composerTop - metrics.pickerPadding - metrics.pickerRowHeight / 2 - CGFloat(fromEnd) * row)
+    }
+
+    /// The chat comes to a pane, which gets the keyboard; what was typed stays, and the picker closes.
+    @Test func openShowsAnotherMacsChatInAPane() async throws {
+        try await showOthers(hovered: Self.there("c1"), typing: "Ship it @Tid") { room, grid, window, field in
+            #expect(grid.grid.slot(of: Self.there("x")) == nil)
+            try Self.realClick(at: Self.openPoint(fromEnd: 1, field: field, in: window), in: window)
+            await ControlRoomGridViewsTests.expectSoon("Open did not open it") { grid.grid.slot(of: Self.there("x")) != nil }
+            #expect(grid.focusRequest != nil && grid.focusRequest == grid.grid.slot(of: Self.there("x")))
+            #expect(field.string == "Ship it @Tid" && room.composer.text(in: .everyone) == "Ship it @Tid")
+            #expect(room.composer.addresses(in: .everyone).isEmpty && room.composerPicker(in: .everyone, caret: 12) == nil)
+        }
+    }
+
+    /// Neither the row itself nor the place of the Open it lacks does anything: the picker stays, with the keyboard in the field.
+    @Test func aClickOnAnotherMacsRowDoesNothing() async throws {
+        try await showOthers(hovered: Self.there("c2")) { room, grid, window, field in
+            let end = try Self.openPoint(fromEnd: 0, field: field, in: window)
+            let shown = room.composerPicker(in: .everyone, caret: 1)
+            for point in [end, CGPoint(x: 80, y: end.y), CGPoint(x: 80, y: try Self.openPoint(fromEnd: 1, field: field, in: window).y)] {
+                try Self.realClick(at: point, in: window)
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+                #expect(window.firstResponder === field && field.string == "@")
+                #expect(room.composerPicker(in: .everyone, caret: 1) == shown && shown?.others.first?.chats.count == 2)
+                #expect(grid.grid.onScreen.isEmpty && room.picked == .everyone)
+            }
+        }
+    }
+
+    /// ↓ to this Mac's last of many brings it into view, no further: the other Mac's lie below.
+    @Test func theLineReturnPicksStaysInView() async throws {
+        try await showOthers(hovered: "", here: (1...9).map { "h\($0)" }) { room, _, window, field in
+            for _ in 0..<12 {
+                Self.press(kVK_DownArrow, String(UnicodeScalar(NSDownArrowFunctionKey)!), in: window)
+            }
+            let picker = try #require(room.composerPicker(in: .everyone, caret: 1))
+            #expect(picker.highlighted == picker.entries.last?.address && picker.entries.count == 10)
+            let metrics = ControlRoomComposerMetrics.self
+            let last = 10 * (metrics.pickerRowHeight + metrics.pickerRowSpacing) - metrics.pickerRowSpacing
+            let content = try #require(window.contentView)
+            await ControlRoomGridViewsTests.expectSoon("the picked line is out of view") {
+                let scroll = ControlRoomGridViewsTests.views(NSScrollView.self, in: content).first { $0 !== field.enclosingScrollView }
+                guard let shown = scroll?.documentVisibleRect else { return false }
+                return shown.minY <= last - metrics.pickerRowHeight && abs(shown.maxY - last) < 2
+            }
+        }
+    }
+
+    /// Return and Tab with only another Mac's chats found address nobody and send nothing; ↑↓ reach `@all` at most.
+    @Test func noKeyAddressesAnotherMacsChat() async throws {
+        try await showOthers(hovered: "", typing: "@Tidy") { room, _, window, field in
+            #expect(room.composerPicker(in: .everyone, caret: 5)?.others.first?.chats.count == 2)
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(field.string == "@Tidy" && room.composer.addresses(in: .everyone).isEmpty && room.sentMessages.isEmpty)
+            #expect(room.composerPicker(in: .everyone, caret: 5) == nil)
+            Self.type(" @Tidy", into: field)
+            Self.press(kVK_Tab, "\t", in: window)
+            #expect(room.composer.addresses(in: .everyone).isEmpty && room.sentMessages.isEmpty)
+            Self.type("@Tidy", into: field)
+            Self.press(kVK_DownArrow, String(UnicodeScalar(NSDownArrowFunctionKey)!), in: window)
+            Self.press(kVK_DownArrow, String(UnicodeScalar(NSDownArrowFunctionKey)!), in: window)
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.composer.addresses(in: .everyone) == [.all] && room.sentMessages.isEmpty)
+        }
+    }
+
     @Test func anInputMethodsCompositionSurvivesRendersAndReturnConfirmsIt() async throws {
         let room = await make([("review", .idle, true), ("docs", .idle, true)])
         room.filter.chat = "review"

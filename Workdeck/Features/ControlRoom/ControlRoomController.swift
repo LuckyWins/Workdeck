@@ -40,10 +40,15 @@ final class ControlRoomController {
 
     /// This Mac's: the feed, the field and all that acts on a chat know no other (other Macs spec §6).
     private(set) var live: [ControlRoomChat] = []
-    /// The live chats of connected other Macs, blank ones left out, by their `MacChatID`s. For the list only.
+    /// This Mac's live chats without a message yet, for the list only: the feed, the field, Everyone's line and the counts go by
+    /// `live`. One that moved or was continued is in `live` (`listed`).
+    private(set) var blank: [ControlRoomChat] = []
+    /// The live chats of connected other Macs, blank ones too, by their `MacChatID`s. For the list only.
     private(set) var otherLive: [ControlRoomChat] = []
-    /// The list's rows: every Mac's live chats, in their repositories.
-    var listedLive: [ControlRoomChat] { otherLive.isEmpty ? live : ControlRoomChat.grouped(live + otherLive) }
+    /// The list's live chats, a part for each Mac.
+    var listParts: [ControlRoomListPart] { ControlRoomListPart.parts(live: live + blank + otherLive, macs: otherMacs?.macs.map(\.id) ?? []) }
+    /// Their rows, in the list's order.
+    var listedLive: [ControlRoomChat] { listParts.flatMap(\.chats) }
     private(set) var ended: [ControlRoomChat] = []
     /// The list's pick while it is another Mac's chat: the feed, which knows none, shows Everyone meanwhile.
     private var pickedOther: String?
@@ -96,6 +101,8 @@ final class ControlRoomController {
     @ObservationIgnored private let limitPause: @Sendable () async -> Void
     /// The added Macs' chats; `nil` in tests that need none.
     @ObservationIgnored let otherMacs: OtherMacs?
+    /// The chats here that started before the session hooks, for the list's line; `nil` in tests that need none.
+    @ObservationIgnored var unseenChats: UnseenChats?
 
     // Kept while closed, as they are in no file: limit alerts, the interrupts the store adds, and each account's full
     // windows by its instance's name, since working on past one counts until its reset.
@@ -107,6 +114,7 @@ final class ControlRoomController {
     @ObservationIgnored private var held = HeldEvents()
     @ObservationIgnored private var chats: [String: FeedChat] = [:]
     @ObservationIgnored private var liveSessions: [ClaudeSession] = []
+    @ObservationIgnored private var blankSessions: [ClaudeSession] = []
     /// Both stores' sessions as the last refresh read them, blank ones included.
     @ObservationIgnored private var currentSessionList: [ClaudeSession] = []
     /// A tmux refresh was started since the window opened.
@@ -362,6 +370,24 @@ final class ControlRoomController {
         }
     }
 
+    /// The added Macs as the picker lists them, each with its chats that have a message, newest first; one that is not connected
+    /// has none.
+    var composerOthers: [ComposerOtherMac] {
+        guard let macs = otherMacs?.macs, !macs.isEmpty else { return [] }
+        let rows = Dictionary(grouping: otherLive.filter { !$0.isBlank }) { MacChatID.split($0.id)?.mac }
+        return macs.map { mac in
+            let newestFirst = (rows[mac.id] ?? []).sorted { ($0.lastActivity, $1.id) > ($1.lastActivity, $0.id) }
+            return ComposerOtherMac(id: mac.id, name: mac.name, fullName: mac.fullName, chats: newestFirst.map {
+                ComposerOtherChat(id: $0.id, project: $0.chat.project, name: ControlRoomText.chatName($0.title), canOpen: canOpenThere($0))
+            })
+        }
+    }
+
+    /// Whether a pane can show another Mac's chat: only one in Workdeck's tmux there.
+    func canOpenThere(_ chat: ControlRoomChat) -> Bool {
+        chat.inTmux && tmuxIsAvailable
+    }
+
     /// The chats whose newest waiting request is a permission answered `No…` from here: Claude Code sends no hook on
     /// No, so they still read as waiting, and their own feed's field takes what to do instead (`ComposerModel.field`).
     var composerAnsweredNo: Set<String> {
@@ -385,6 +411,10 @@ final class ControlRoomController {
             model.edit(model.text(in: feed) + composing, caret: 0, in: feed)
         }
         let field = model.field(in: feed, chats: composerChats, answeredNo: composerAnsweredNo)
+        // Its first message is typed in its terminal.
+        if case let .chat(id) = feed, isBlank(id) {
+            return ComposerField(isEnabled: false, placeholder: ControlRoomText.noMessageYet, canSend: false, help: nil)
+        }
         guard !composerKnowsChats else { return field }
         switch feed {
         case .chat:
@@ -399,7 +429,7 @@ final class ControlRoomController {
     /// typing; `nil` otherwise.
     func composerPicker(in feed: ComposerFeed, caret: Int) -> ComposerPicker? {
         guard composerKnowsChats, composerField(in: feed).isEnabled else { return nil }
-        return composer.picker(in: feed, caret: caret, chats: composerChats)
+        return composer.picker(in: feed, caret: caret, chats: composerChats, others: composerOthers)
     }
 
     /// Enter or `↑`: sends what the field holds in the feed shown, as the chats stand now, and clears that feed's draft
@@ -869,6 +899,9 @@ final class ControlRoomController {
         }
     }
 
+    /// Whether a chat of this Mac is in the list without a message yet.
+    func isBlank(_ sessionID: String) -> Bool { blank.contains { $0.id == sessionID } }
+
     // MARK: Other Macs (other Macs spec §6)
 
     /// What the list has picked.
@@ -901,7 +934,7 @@ final class ControlRoomController {
     private func rebuildOtherMacs() {
         let rows = otherMacs.map { others -> [ControlRoomChat] in
             let steps = Dictionary(others.sessions.map { ($0.id, $0.action) }) { first, _ in first }
-            return ControlRoomChat.live(others.sessions.filter { !$0.isBlank }, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
+            return ControlRoomChat.live(others.sessions, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
                 .map { row in
                     var row = row
                     let mac = MacChatID.split(row.id)?.mac
@@ -1039,6 +1072,7 @@ final class ControlRoomController {
         held = HeldEvents()
         chats = [:]
         liveSessions = []
+        blankSessions = []
         liveIDs = []
         reader.reset()
         refreshIsScheduled = false
@@ -1047,6 +1081,7 @@ final class ControlRoomController {
         isObservingSessions = false
         items = []
         live = []
+        blank = []
         otherLive = []
         pickedOther = nil
         pickToReveal = nil
@@ -1179,6 +1214,7 @@ final class ControlRoomController {
             }
         }
         liveSessions = sessions.filter { !$0.isBlank }
+        blankSessions = sessions.filter(\.isBlank)
         let ids = Set(sessions.map(\.id))
         let liveChanged = ids != liveIDs
         if liveChanged {
@@ -1208,7 +1244,7 @@ final class ControlRoomController {
         noteWaitingCalls()
     }
 
-    /// Both stores' sessions, blank ones included (live, but not listed); a change refreshes once.
+    /// Both stores' sessions, blank ones included; a change refreshes once.
     private func currentSessions() -> [ClaudeSession] {
         guard !isObservingSessions else { return listed(claudeSessions() + codexSessions()) }
         isObservingSessions = true
@@ -1226,8 +1262,8 @@ final class ControlRoomController {
         return listed(sessions)
     }
 
-    /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, and blank ones have no row; one
-    /// that moved to another account or was continued is the chat it was, so it is not blank in its new session.
+    /// `sessions` as the window lists them. A resumed chat is blank until its first prompt, a "new chat" in the list; one that
+    /// moved to another account or was continued is the chat it was, so it is not blank in its new session.
     private func listed(_ sessions: [ClaudeSession]) -> [ClaudeSession] {
         guard !movedChats.isEmpty else { return sessions }
         return sessions.map { session in
@@ -1372,6 +1408,13 @@ final class ControlRoomController {
     /// The processes of those chats; one that took such a PID since is none.
     var claudeProcesses: Set<Int32> { Set(claudeSessions().compactMap { ownProcess(of: $0)?.pid }) }
 
+    /// Those, and the panes of chats Workdeck started that have not told of themselves yet: a `claude` under none of them is a
+    /// chat nobody knows. `nil` while a chat's process is not known: it may be any.
+    var knownClaudeProcesses: Set<Int32>? {
+        guard !claudeSessions().contains(where: { $0.pid == nil }) else { return nil }
+        return claudeProcesses.union(tmux.unreportedPanes.compactMap(\.panePID))
+    }
+
     /// The live chats of both agents by their process, one without a prompt yet too: whose the load is (load bar spec §3).
     var loadChats: [Int32: [String]] {
         (claudeSessions() + codexSessions()).reduce(into: [:]) { chats, session in
@@ -1488,6 +1531,9 @@ final class ControlRoomController {
         let liveRows = ControlRoomChat.live(liveSessions, chats: chats, titles: titles, previews: previews) { [tmux] in
             tmux.sessionName(for: $0)
         }
+        let blankRows = ControlRoomChat.live(blankSessions, chats: chats, titles: titles, previews: [:]) { [tmux] in
+            tmux.sessionName(for: $0)
+        }
         let tmuxRows = ControlRoomTmuxChat.bySession(currentSessionList, titles: titles) { [tmux] in
             tmux.sessionName(for: $0)
         }
@@ -1502,14 +1548,22 @@ final class ControlRoomController {
             previews: previews,
             since: clock().addingTimeInterval(-FeedBuilder.history)
         )
+        let left = Set((live + blank).map(\.id)).subtracting((markedLiveRows + blankRows).map(\.id))
+        for id in left {
+            leftAt[id] = clock()
+        }
         if markedLiveRows != live {
-            for id in Set(live.map(\.id)).subtracting(markedLiveRows.map(\.id)) {
-                leftAt[id] = clock()
-            }
             live = markedLiveRows
+        }
+        if blankRows != blank {
+            blank = blankRows
         }
         if endedRows != ended {
             ended = endedRows
+        }
+        // One that ended without a message, as `/clear` ends it, has no row under Ended, and its feed nothing to show.
+        if let id = filter.chat, left.contains(id), !endedRows.contains(where: { $0.id == id }) {
+            filter.chat = nil
         }
         noteWaitingCalls()
     }

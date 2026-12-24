@@ -24,7 +24,7 @@ struct ControlRoomMacRowsTests {
     }
 
     /// The lines of the list's column.
-    private static func list(in window: NSWindow) throws -> [Cards.Line] {
+    static func list(in window: NSWindow) throws -> [ControlRoomNewChatCardTests.Line] {
         // The glass is left blank in a picture of the window, and its rows' labels are black over it.
         let table = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first })
         let drawn = try #require(table.bitmapImageRepForCachingDisplay(in: table.bounds))
@@ -71,39 +71,38 @@ struct ControlRoomMacRowsTests {
         }
     }
 
-    @Test func statesAndDots() async throws {
+    /// The headings say what the section at the bottom did, and "Add a Mac…" alone stays there.
+    @Test func theHeadingsSayTheStates() async throws {
         let macs = try added(.nothing)
         macs.controller.start()
         #expect(await ControlRoomHosting.poll { Self.isOnline(macs) })
-        try await cards.showWindow { window, _, grid in
-            grid.macs = macs.macs
+        let fixture = ControlRoomFixture()
+        await fixture.fill()
+        let room = fixture.makeController(otherMacs: macs.controller.others)
+        let grid = fixture.makeGrid(for: room)
+        grid.macs = macs.macs
+        room.isOpen = true
+        await room.settle()
+        try await Views.show(ListAlone(room: room, grid: grid, shown: ShownEnded()), size: CGSize(width: 280, height: 900)) { window in
             var lines: [Cards.Line] = []
-            await Views.expectSoon("no section: \(lines.map(\.text))") {
+            await Views.expectSoon { window.contentView.map { !Views.views(NSTableView.self, in: $0).isEmpty } == true }
+            await Views.expectSoon("no headings: \(lines.map(\.text))") {
                 lines = (try? Self.list(in: window)) ?? []
                 return lines.contains { $0.shows("connecting") }
             }
-            // Under the chats, this Mac first with how many it has, then the others as they are.
-            let section = lines.drop { $0.text.uppercased() != "MACS" }
-            for text in ["Mac mini M2 Pro", "3 chats", "mini", "connected", "Studio", "connecting"] {
-                let isShown = section.contains { $0.shows(text) }
-                #expect(isShown, "no \(text): \(section.map(\.text))")
+            var last: CGFloat = 0
+            for text in ["This Mac", "mini", "Studio", "Ended", "Add a Mac"] {
+                let line = try #require(lines.first { $0.shows(text) && $0.frame.minY > last }, "no \(text): \(lines.map(\.text))")
+                last = line.frame.minY
             }
-            #expect(!section.contains { $0.shows("landing") })
-            // A short list leaves them at its bottom, over the Mac's load.
-            let bottom = try #require(window.contentView).bounds.height - ControlRoomLoadMetrics.height
-            await Views.expectSoon { ((try? Self.list(in: window))?.last?.frame.maxY).map { (10..<30).contains(bottom - $0) } == true }
-            let table = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first })
+            #expect(!lines.contains { $0.text.uppercased() == "MACS" || $0.text == "+" })
+            let content = try #require(window.contentView)
+            await Views.expectSoon { ((try? Self.list(in: window))?.last?.frame.maxY).map { (10..<32).contains(content.bounds.height - $0) } == true }
+            let table = try #require(Views.views(NSTableView.self, in: content).first)
             let scroll = try #require(table.enclosingScrollView)
             #expect(table.frame.height <= scroll.frame.height - scroll.contentInsets.top, "It scrolls with nothing to show")
         }
-        #expect(ControlRoomMacRow(name: "Mac mini", note: "offline · 18:04", status: .offline(.noAnswer, since: fixedNow)).spoken == "Mac mini, offline · 18:04")
-        #expect(ControlRoomMacRow(name: "MacBook Pro", note: "1 chat", status: nil).spoken == "MacBook Pro, this Mac, 1 chat")
-        #expect(ControlRoomMacRow(name: "mini", fullName: "Mac mini — sam.rivers", note: "2 chats", status: .connected(since: fixedNow)).spoken
-            == "mini, Mac mini — sam.rivers, 2 chats")
-        // A disk while it is there, else a ring.
-        let blue = try dot(.connecting)
-        #expect(try dot(nil).isDisk && dot(.connected(since: fixedNow)).isDisk && !blue.isDisk && !dot(.offline(.noAnswer, since: nil)).isDisk)
-        #expect(blue.color.blue > blue.color.red + 0.3)
+        room.isOpen = false
         macs.controller.stop()
     }
 
@@ -185,26 +184,10 @@ struct ControlRoomMacRowsTests {
         }
     }
 
-    /// The middle and the edge of a Mac's dot, 8 pt wide at the row's start.
-    private func dot(_ status: MacStatus?) throws -> (isDisk: Bool, color: (red: Double, green: Double, blue: Double, alpha: Double)) {
-        let row = ControlRoomMacRow(name: "Studio", note: "note", status: status).frame(width: 200).padding(4).background(.black)
-        let host = NSHostingView(rootView: row.environment(\.colorScheme, .dark))
-        host.frame = CGRect(origin: .zero, size: host.fittingSize)
-        let pixels = try ControlRoomMarkdownViewTests.pixels(of: host, dark: true)
-        func light(_ x: CGFloat, _ y: CGFloat) -> Double {
-            let color = pixels.color(at: CGPoint(x: x, y: y))
-            return color.red + color.green + color.blue
-        }
-        // Its lines are the ones with ink over its width.
-        let inked = stride(from: 0.5, to: host.bounds.height, by: 0.5).filter { y in light(8, y) > 0.4 }
-        let (top, bottom) = (try #require(inked.first), try #require(inked.last))
-        return (light(8, (top + bottom) / 2) > 0.4, pixels.color(at: CGPoint(x: 8, y: top + 0.5)))
-    }
-
     /// Beside the name while there is room, else whole under it.
     @Test func aLongStateWraps() {
         func height(_ note: String, _ width: CGFloat) -> CGFloat {
-            ControlRoomHosting.size(of: ControlRoomMacRow(name: "Mac mini", note: note, status: .offline(.otherMac, since: nil)).frame(width: width)).height
+            ControlRoomHosting.size(of: ControlRoomMacHeadingLabel(name: "Mac mini", note: note, look: .offline).frame(width: width)).height
         }
         let one = height("offline · 18:04", 200)
         #expect(one < 18)
@@ -213,7 +196,7 @@ struct ControlRoomMacRowsTests {
     }
 
     @Test func theMenuFitsTheState() async throws {
-        typealias Rows = ControlRoomMacRows
+        typealias Rows = ControlRoomMacHeading
         #expect(Rows.actions(for: nil) == [.settings])
         // Settings… opens this Mac's, so no other Mac has it.
         #expect(Rows.actions(for: .connected(since: fixedNow)) == [.rename, .remove])
@@ -224,13 +207,15 @@ struct ControlRoomMacRowsTests {
         let (room, defaults) = (ControlRoomFixture(), makeTestDefaults())
         let grid = room.makeGrid(for: room.makeController(), defaults: defaults)
         grid.macs = macs.macs
-        let rows = Rows(macs: macs.macs, grid: grid, chats: 1)
-        rows.perform(.settings, on: nil)
+        func heading(_ id: MacID?) -> Rows {
+            Rows(part: ControlRoomListPart(mac: id, groups: []), mac: macs.controller.others.macs.first { $0.id == id }, macs: macs.macs, grid: grid)
+        }
+        heading(nil).perform(.settings)
         #expect(macs.settingsOpened == 1)
         macs.controller.start()
         #expect(await ControlRoomHosting.poll { Self.isOnline(macs) && !macs.ssh.tried.filter { $0.hasPrefix("studio") }.isEmpty })
         let tried = macs.ssh.tried.count
-        rows.perform(.tryNow, on: .studio)
+        heading(.studio).perform(.tryNow)
         #expect(await ControlRoomHosting.poll { macs.ssh.tried.count == tried + 1 })
         macs.controller.stop()
     }
@@ -380,7 +365,9 @@ struct ControlRoomMacRowsTests {
             Cards.escape(in: window)
             #expect(grid.dialogs.open == nil && name == "mini")
             // From the menu.
-            ControlRoomMacRows(macs: macs.macs, grid: grid, chats: 1).perform(.rename, on: .mini)
+            ControlRoomMacHeading(
+                part: ControlRoomListPart(mac: .mini, groups: []), mac: macs.controller.others.macs.first { $0.id == .mini }, macs: macs.macs, grid: grid
+            ).perform(.rename)
             await Views.expectSoon("the field did not take the keyboard") { field?.currentEditor().map { $0 === window.firstResponder } == true }
             await type("Office")
             Cards.return(in: window)

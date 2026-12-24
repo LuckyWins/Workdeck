@@ -3,6 +3,8 @@ import Foundation
 /// The color of a tag or of an event row's symbol (control room spec §12.7); the views give each the system's color.
 nonisolated enum ControlRoomTint: Hashable, Sendable {
     case secondary, green, orange, red, blue, cyan
+    /// Another Mac's.
+    case otherMac
 }
 
 /// A message's state in its header line (spec §12.7): the turn's words `finished in 50m` in green, a request

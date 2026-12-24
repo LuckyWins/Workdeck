@@ -479,10 +479,14 @@ struct ControlRoomLoadBarTests {
 
     @Test func aWindowThatIsNotSeenReadsNothing() async throws {
         calm()
-        try await show { window, _, _, load in
+        try await show { window, room, _, load in
+            let unseen = UnseenChats(processes: FakeClaudeProcesses(), clock: ManualClock(), hasHooks: { true }, known: { [] })
+            room.unseenChats = unseen
+            unseen.isShown = true
             #expect(load.isShown)
             NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
             #expect(!load.isShown && load.state == LoadState())
+            #expect(!unseen.isShown)
         }
     }
 

@@ -140,7 +140,7 @@ final class MacStateReader {
 extension VisitorsController {
     /// What the Macs that see this one get of it (other Macs spec §4): the chats its own notch has, so none of an agent that is
     /// off, told again as the notch's change, and a terminal for each in Workdeck's tmux. The blank ones go last and bare: a pane
-    /// there keeps its place by them, and nothing else shows them.
+    /// there keeps its place by them, and the list names them; the notch and its alerts leave them out.
     func share(claude: ClaudeCodeController, codex: CodexController, notch: NotchComposer, tmux: any WorkdeckTmuxing) {
         hasSession = { name in await tmux.refresh() ? tmux.isListed(name) : nil }
         let (claudeChats, codexChats) = (claude.sessions, codex.sessions)

@@ -272,11 +272,13 @@ struct NotchComposerTests {
 
     // MARK: Other Macs (other Macs spec §9)
 
+    private static let mini = MacNames(name: "mini", fullName: "Mac mini")
+
     private func there(_ statuses: SessionStatus...) -> OtherMacsPart {
         let sessions = statuses.enumerated().map { index, status in
             ClaudeSession(id: "\(MacID.mini.text)/chat-\(index)", cwd: "/api-server", status: status, since: fixedNow, lastEventAt: fixedNow + 60)
         }
-        return OtherMacsPart(sessions: sessions, names: [.mini: "Mac mini"])
+        return OtherMacsPart(sessions: sessions, names: [.mini: Self.mini])
     }
 
     @Test func keepAwakeAndRecapCountOnlyHere() throws {
@@ -319,7 +321,7 @@ struct NotchComposerTests {
         #expect(composer.state.display == .hidden)
         composer.otherMacs = { there(.idle) }
         composer.refresh()
-        #expect(composer.state.display == .notch(.normal) && composer.state.sessions.rows.map(\.mac) == ["Mac mini"])
+        #expect(composer.state.display == .notch(.normal) && composer.state.sessions.rows.map(\.mac) == [Self.mini])
         // Every agent off here: the notch is.
         held.sources[0].notchPart.isEnabled = false
         composer.refresh()
@@ -348,7 +350,7 @@ struct NotchComposerTests {
         demo.isDemo = true
         let source = add(demo, to: composer)
         composer.otherMacs = { there(.waiting) }
-        composer.refresh(alerts: [.macIsBack(name: "Mac mini", waiting: 2)])
+        composer.refresh(alerts: [.macIsBack(mac: Self.mini, waiting: 2)])
         #expect(composer.state.sessions.rows.map(\.id) == ["a"] && composer.state.sessions.totalCount == 1 && presenter.flashes.isEmpty)
         source.notchPart.isDemo = false
         composer.refresh()

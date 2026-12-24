@@ -244,7 +244,8 @@ struct ControlRoomControllerTests {
         liveness: any ProcessLiveness = FakeLiveness(),
         terminal: (any ChatTerminal)? = nil,
         workdeckTmux: (any WorkdeckTmuxing)? = nil,
-        limitPause: @escaping @Sendable () async -> Void = { await endlessPause() }
+        limitPause: @escaping @Sendable () async -> Void = { await endlessPause() },
+        otherMacs: OtherMacs? = nil
     ) -> ControlRoomController {
         let lists = lists
         let usage = usage
@@ -266,6 +267,7 @@ struct ControlRoomControllerTests {
             liveness: liveness,
             usage: { usage.snapshot(of: $0 ?? "main", now: clock.now) },
             limitPause: limitPause,
+            otherMacs: otherMacs,
             dayChanges: { dayChange.handler = $0 }
         )
     }
@@ -1246,6 +1248,50 @@ struct ControlRoomControllerTests {
         #expect(tmux.refreshes >= 1)
     }
 
+    /// A chat without a message yet stands in the list alone, last in its repository, until its first one.
+    @Test func aBlankChatIsInTheListOnly() async throws {
+        lists.claude = [
+            session("a", last: 10), session("new", last: 40, blank: true), session("b", last: 20, status: .working),
+            session("alone", project: "Gamma", last: 5, blank: true),
+        ]
+        tmux.names = ["new": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+
+        #expect(controller.listedLive.map(\.id) == ["b", "a", "new", "alone"])
+        #expect(controller.listedLive.map(\.isBlank) == [false, false, true, true])
+        #expect(controller.live.map(\.id) == ["b", "a"] && controller.composerChats.map(\.sessionID) == ["b", "a"])
+        #expect(controller.everyoneLine == nil && !controller.waitingRequests.keys.contains("new"))
+        let row = try #require(controller.listedLive.first { $0.id == "new" })
+        let text = ControlRoomSidebar.text(of: row, in: controller)
+        #expect((text.title, text.line, text.isQuiet, text.isOrange) == ("new chat", "No message yet", true, false))
+        #expect(ControlRoomSidebar.dragPayload(for: row) == "s1")
+        controller.open("new")
+        #expect(activated.claude == ["new"])
+
+        // Its feed.
+        controller.pick(.chat("new"))
+        #expect(controller.picked == .chat("new") && ControlRoomFeedView.placeholder(for: controller) == "No message yet")
+        #expect(controller.composerField(in: .chat("new")) == ComposerField(isEnabled: false, placeholder: "No message yet", canSend: false, help: nil))
+
+        // Its first message.
+        lists.claude[1] = session("new", last: 50, status: .working)
+        controller.receive([event(.userPromptSubmit, 50, session: "new")], from: .claudeCode)
+        await controller.settle()
+        #expect(controller.listedLive.map(\.id) == ["new", "b", "a", "alone"] && controller.live.map(\.id) == ["new", "b", "a"])
+        #expect(controller.picked == .chat("new"))
+        #expect(controller.composerField(in: .chat("new")).isEnabled)
+
+        // One that goes without a message leaves no row, and no feed to show.
+        controller.pick(.chat("alone"))
+        lists.claude.removeLast()
+        await controller.settle()
+        #expect(controller.listedLive.map(\.id) == ["new", "b", "a"] && controller.picked == .everyone)
+        controller.isOpen = false
+        #expect(controller.listedLive.isEmpty)
+    }
+
     /// A chat in a worktree under its repository's `.claude/worktrees` is the repository's: in the list, live and ended,
     /// in the feed, and in a pane's header, which all show the chat's project.
     @Test func aWorktreesChatIsUnderItsRepository() async {
@@ -2130,6 +2176,49 @@ struct ControlRoomControllerTests {
         await withoutTmux.settle()
         #expect(!withoutTmux.hasReadTmux && withoutTmux.composerKnowsChats)
         #expect(withoutTmux.composerField(in: .chat("b")).placeholder == "Not in Workdeck's tmux")
+    }
+
+    /// The picker's other Macs: connected ones' chats with a message, newest first; `@all` and the field know none of them.
+    @Test func thePickerHasOtherMacsChats() async throws {
+        lists.claude = [session("a", last: 10)]
+        tmux.names = ["a": "a"]
+        let link = ManualClock()
+        let others = OtherMacs(clock: link)
+        let controller = makeController(otherMacs: others)
+        others.onChange = { controller.otherMacChanged($0) }
+        func mac(_ status: MacStatus) -> SeenMac {
+            SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.6.0", status: status)
+        }
+        func chat(_ id: String, last seconds: TimeInterval, title: String?, tmux: String?) -> MacChat {
+            MacChat(session(id, project: "landing", last: seconds), title: title, tmuxSession: tmux)
+        }
+        others.update([mac(.connected(since: fixedNow))])
+        link.advance(by: .seconds(1))
+        others.receive(.made([
+            chat("old", last: 1, title: "Old", tmux: "x"), chat("new", last: 9, title: nil, tmux: nil), .blank("blank", tmuxSession: "y"),
+        ]), from: .mini)
+        controller.isOpen = true
+        await controller.settle()
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        let shown = try #require(controller.composerPicker(in: .everyone, caret: 1))
+        #expect(shown.entries.map(\.address) == [.all, .chat("a")] && shown.entries.first?.note == "1 chat on this Mac")
+        let there = try #require(shown.others.first)
+        #expect(shown.others.count == 1 && (there.name, there.fullName) == ("mini", "Mac mini"))
+        #expect(there.chats == [
+            ComposerOtherChat(id: MacChatID.make(.mini, "new")!, project: "landing", name: "new chat", canOpen: false),
+            ComposerOtherChat(id: MacChatID.make(.mini, "old")!, project: "landing", name: "Old", canOpen: true),
+        ])
+        // @all, sent, goes to this Mac's.
+        _ = controller.composer.pick(.all, in: .everyone, caret: 1, chats: controller.composerChats)
+        controller.composer.edit("Ship it", caret: 7, in: .everyone)
+        #expect(controller.composer.submission(in: .everyone, chats: controller.composerChats) == .send("Ship it", to: ["a"], address: .all(count: 1)))
+        // Without tmux here no pane can show one.
+        tmux.isAvailable = false
+        #expect(controller.composerOthers.first?.chats.contains(where: \.canOpen) == false)
+        others.update([mac(.offline(.noAnswer, since: fixedNow))])
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        #expect(controller.composerPicker(in: .everyone, caret: 1)?.others.isEmpty != false && controller.composerOthers.map(\.chats) == [[]])
+        controller.isOpen = false
     }
 
     @Test func allWithNoChatInWorkdecksTmuxSaysSo() async {

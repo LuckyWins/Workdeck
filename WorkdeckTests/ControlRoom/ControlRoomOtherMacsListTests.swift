@@ -84,9 +84,9 @@ struct ControlRoomOtherMacsListTests {
             chat("c1", title: "Settings over CLI", step: "Run the tests", tmux: "c1"), chat("c2", .idle, step: "Edit old.swift", tmux: "c2"), chat("c3"),
         ])
         let working = try text(Self.name("c1"), in: made)
-        #expect((working.title, working.mac, working.line, working.isOrange) == ("Settings over CLI", "Mac mini", "Run the tests", false))
+        #expect((working.title, working.macFullName, working.line, working.isOrange) == ("Settings over CLI", "Mac mini", "Run the tests", false))
         let idle = try text(Self.name("c2"), in: made)
-        #expect((idle.mac, idle.line) == ("Mac mini", "idle"), "what it did last is no state")
+        #expect((idle.macFullName, idle.line) == ("Mac mini", "idle"), "what it did last is no state")
         #expect(try text(Self.name("c3"), in: made).line == "working")
         #expect(working.help.contains("Mac mini"))
         #expect(ControlRoomChatRow.railHelp(working).contains("Mac mini"))
@@ -94,7 +94,7 @@ struct ControlRoomOtherMacsListTests {
         // The name it has here now.
         made.others.update([SeenMac(id: .mini, name: "Office", fullName: "Mac mini — sam.rivers", version: "1.6.0", status: .connected(since: fixedNow))])
         let renamed = try text(Self.name("c1"), in: made)
-        #expect(renamed.mac == "Office" && renamed.help == "Settings over CLI · Mac mini — sam.rivers · Claude Code")
+        #expect(renamed.help == "Settings over CLI · Mac mini — sam.rivers · Claude Code")
         #expect(ControlRoomChatRow.railHelp(renamed) == "Settings over CLI · Mac mini — sam.rivers")
         #expect(ControlRoomChatRow.railLabel(renamed, agent: .claudeCode, state: .live(.working)) == "Settings over CLI, Mac mini — sam.rivers, Claude Code, working")
         #expect(try text(Self.name("c3"), in: made).help == "Not in Workdeck's tmux on Mac mini — sam.rivers, so it can't be opened here.")
@@ -112,7 +112,7 @@ struct ControlRoomOtherMacsListTests {
     @Test func thisMacsRowsAreAsBefore() async throws {
         let made = await make(there: [chat("c1")])
         let here = try text("here", in: made)
-        #expect(here.mac == nil && here.line == "idle" && !here.help.contains("Mac mini"))
+        #expect(here.macFullName == nil && here.line == "idle" && !here.help.contains("Mac mini"))
         #expect(ControlRoomChatRow.railLabel(here, agent: .claudeCode, state: .live(.idle)) == "\(here.title), Claude Code, idle")
         made.room.isOpen = false
     }
@@ -130,9 +130,9 @@ struct ControlRoomOtherMacsListTests {
     // MARK: The list
 
     /// The list alone in a window.
-    private func showList(_ made: Room, isRail: Bool = false, _ body: (NSWindow) async throws -> Void) async throws {
+    private func showList(_ made: Room, isRail: Bool = false, width: CGFloat = 270, _ body: (NSWindow) async throws -> Void) async throws {
         let list = ControlRoomSidebar(controller: made.room, state: .constant(ControlRoomWindowState(isRail: isRail)), grid: made.grid)
-        try await Views.show(list, size: CGSize(width: isRail ? 72 : 270, height: 500)) { window in
+        try await Views.show(list, size: CGSize(width: isRail ? 72 : width, height: 500)) { window in
             await Views.expectSoon("no list") { Self.table(in: window).map { $0.numberOfRows > 1 } == true }
             ControlRoomHosting.spin(0.2)
             try await body(window)
@@ -143,10 +143,15 @@ struct ControlRoomOtherMacsListTests {
         window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first }
     }
 
-    /// The chat's row, by the one group the list has: Everyone, the header, then the chats by their last activity.
-    private static func place(ofChat index: Int, in window: NSWindow) throws -> CGPoint {
+    /// The table's row of "here": after Everyone, This Mac and the repository.
+    private static let here = 3
+
+    /// Of a chat there, by its last activity: after "here", the Mac's heading and the one repository. The rail has no This Mac.
+    private static func there(_ index: Int, isRail: Bool = false) -> Int { (isRail ? 5 : 6) + index }
+
+    private static func place(ofRow row: Int, in window: NSWindow) throws -> CGPoint {
         let table = try #require(table(in: window))
-        let frame = table.convert(table.rect(ofRow: 2 + index), to: nil)
+        let frame = table.convert(table.rect(ofRow: row), to: nil)
         return CGPoint(x: frame.midX, y: frame.midY)
     }
 
@@ -163,21 +168,130 @@ struct ControlRoomOtherMacsListTests {
         Views.press(text, characters: text, modifiers: key == kVK_Return ? [] : [.numericPad, .function], keyCode: UInt16(key), in: window)
     }
 
-    @Test func itStandsInItsRepository() async throws {
+    @Test func eachMacHasItsPart() async throws {
         let made = await make(there: [chat("c1", ago: 60), chat("c2", project: "landing", ago: 30)])
-        let groups = ControlRoomGroup.groups(made.room.listedLive)
-        #expect(groups.map(\.project) == ["landing", "api-server"])
-        #expect(groups.last?.chats.map(\.id) == [Self.name("c1"), "here"])
-        // ↑↓ walk them, and the list shows them: Everyone, two headers, three chats.
+        #expect(made.room.listParts.map(\.mac) == [nil, .mini])
+        #expect(made.room.listParts.map { $0.groups.map(\.project) } == [["api-server"], ["landing", "api-server"]])
+        #expect(made.room.listedLive.map(\.id) == ["here", Self.name("c2"), Self.name("c1")])
+        // Everyone, two headings, three repositories, three chats.
         try await showList(made) { window in
-            #expect(Self.table(in: window)?.numberOfRows == 6)
+            #expect(Self.table(in: window)?.numberOfRows == 9)
         }
         try await showList(made, isRail: true) { window in
-            // A rail's header is there, and empty.
-            #expect(Self.table(in: window)?.numberOfRows == 6)
+            // A rail's repository is there, and empty; this Mac has no name there.
+            #expect(Self.table(in: window)?.numberOfRows == 8)
         }
         made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
         #expect(made.room.listedLive.map(\.id) == ["here"], "its chats leave the list with it")
+        #expect(made.room.listParts.map(\.mac) == [nil, .mini], "and its heading stays")
+        try await showList(made, isRail: true) { window in
+            #expect(Self.table(in: window)?.numberOfRows == 3, "no name over nothing")
+        }
+        // Without Macs the list is as it was.
+        made.others.update([])
+        try await showList(made) { window in
+            #expect(Self.table(in: window)?.numberOfRows == 3)
+        }
+        made.room.isOpen = false
+    }
+
+    private static let longName = "Mac mini — sam.rivers"
+
+    private func long(_ name: String, _ status: MacStatus = .connected(since: fixedNow)) -> SeenMac {
+        SeenMac(id: .mini, name: name, fullName: Self.longName, version: "1.6.0", status: status)
+    }
+
+    /// The short name stands once, over the chats; the long one is a tooltip and VoiceOver's.
+    @Test func theHeadingHasTheShortNameAndNoRowTheLong() async throws {
+        let made = await make(there: [chat("c1", .waiting, title: "Add last_seen and migrate", tmux: "c1"), chat("c2", .idle, title: "Pricing table")])
+        made.others.update([long("sam-macbookp")])
+        say([chat("c1", .waiting, title: "Add last_seen and migrate", tmux: "c1"), chat("c2", .idle, title: "Pricing table")], in: made)
+        for width in [220, 300] as [CGFloat] {
+            try await showList(made, width: width) { window in
+                let table = try #require(Self.table(in: window))
+                var lines: [String] = []
+                await Views.expectSoon("\(width): \(lines)") {
+                    lines = ((try? ControlRoomMacRowsTests.list(in: window)) ?? []).map(\.text)
+                    return lines.contains { $0.contains("This Mac") } && lines.contains { $0.contains("sam-macbookp") } && lines.contains { $0.contains("1 waits") }
+                }
+                #expect(!lines.contains { $0.contains("sam.riv") || $0.contains("Mac mini") }, "\(width): \(lines)")
+                #expect(abs(table.rect(ofRow: 1).height - table.rect(ofRow: 4).height) < 12, "one line at \(width)")
+            }
+        }
+        made.room.isOpen = false
+    }
+
+    /// The corner of an avatar there, and of none here.
+    @Test func anAvatarThereHasASmallMac() async throws {
+        let made = await make(there: [chat("c1", .idle, title: "Same", tmux: "c1")])
+        var here = try row("here", in: made)
+        here.title = "Same"
+        let there = try row(Self.name("c1"), in: made)
+        for isRail in [false, true] {
+            func hasMark(_ chat: ControlRoomChat) throws -> Bool {
+                let row = ControlRoomChatRow(chat: chat, text: ControlRoomSidebar.text(of: chat, in: made.room), isRail: isRail, now: { fixedNow }, onOpen: nil)
+                let pixels = try #require(ControlRoomPixels(row, width: isRail ? 60 : 240, dark: true))
+                return stride(from: CGFloat(0), to: 60, by: 0.5).contains { x in
+                    stride(from: pixels.size.height / 2, to: pixels.size.height, by: 0.5).contains { y in
+                        let color = pixels.color(at: CGPoint(x: x, y: y))
+                        return abs(color.red - 0.39) < 0.06 && abs(color.green - 0.82) < 0.06 && color.blue > 0.94
+                    }
+                }
+            }
+            #expect(try hasMark(there) && !hasMark(here), "rail: \(isRail)")
+        }
+        made.room.isOpen = false
+    }
+
+    /// Whatever room it is given, the badge has its whole name.
+    @Test func theBadgeIsNeverCut() throws {
+        for size in [ControlRoomMacBadge.Size.text, .header] {
+            let badge = ControlRoomMacBadge(name: "sam-macbookp", fullName: Self.longName, size: size)
+            let renderer = ImageRenderer(content: badge)
+            let whole = try #require(renderer.cgImage).width
+            renderer.proposedSize = ProposedViewSize(width: 30, height: 16)
+            #expect(renderer.cgImage?.width == whole && whole > 70)
+        }
+        #expect(ControlRoomMacBadge.spoken("mini", Self.longName) == "mini, Mac mini — sam.rivers" && ControlRoomMacBadge.spoken("Office", "Office") == "Office")
+    }
+
+    /// A chat starts on this Mac: only its repositories have a `+`.
+    @Test func onlyThisMacsRepositoriesHaveAPlus() async throws {
+        let made = await make(there: [chat("c1")])
+        try await showList(made) { window in
+            @MainActor func hasPlus(row: Int) async throws -> Bool {
+                let table = try #require(Self.table(in: window))
+                let rect = table.convert(table.rect(ofRow: row), to: window.contentView)
+                // From the count to the name.
+                for fromTrailing in stride(from: CGFloat(20), to: 90, by: 6) where made.grid.dialogs.open == nil {
+                    Views.click(at: CGPoint(x: rect.maxX - fromTrailing, y: rect.midY), in: window)
+                    await ControlRoomHosting.poll(timeout: .milliseconds(30)) { made.grid.dialogs.open != nil }
+                }
+                return made.grid.dialogs.open != nil
+            }
+            let sources = NewChatFixture()
+            made.grid.newChatSources = { sources.sources }
+            let (there, here) = (try await hasPlus(row: Self.there(-1)), try await hasPlus(row: Self.here - 1))
+            #expect(!there && here)
+        }
+        made.room.isOpen = false
+    }
+
+    @Test func aPickGoesAsItsMacDoes() async throws {
+        let made = await make(there: [chat("c1", tmux: "c1")])
+        try await showList(made) { window in
+            await Views.expectSoon("the list took no keyboard") {
+                window.selectNextKeyView(nil)
+                Self.press(kVK_DownArrow, in: window)
+                return made.room.picked == .chat("here")
+            }
+            Self.press(kVK_DownArrow, in: window)
+            #expect(made.room.picked == .chat(Self.name("c1")))
+            made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
+            #expect(made.room.picked == .everyone)
+            Self.press(kVK_DownArrow, in: window)
+            #expect(made.room.picked == .chat("here"))
+        }
         made.room.isOpen = false
     }
 
@@ -185,13 +299,13 @@ struct ControlRoomOtherMacsListTests {
         let made = await make(there: [chat("c1", tmux: "c1")])
         try await showList(made) { window in
             made.room.filter.chat = "here"
-            Self.click(try Self.place(ofChat: 0, in: window), in: window)
+            Self.click(try Self.place(ofRow: Self.there(0), in: window), in: window)
             await Views.expectSoon("not picked") { made.room.picked == .chat(Self.name("c1")) }
             #expect(made.room.filter.chat == nil, "the chat panel is this Mac's")
             #expect(made.grid.grid.slot(of: Self.name("c1")) != nil && made.grid.focusRequest != nil)
             // A chat here is picked in its place; its click opens nothing.
             made.grid.focusHandled()
-            Self.click(try Self.place(ofChat: 1, in: window), in: window)
+            Self.click(try Self.place(ofRow: Self.here, in: window), in: window)
             await Views.expectSoon { made.room.picked == .chat("here") }
             #expect(made.room.filter.chat == "here" && made.grid.focusRequest == nil)
         }
@@ -204,12 +318,14 @@ struct ControlRoomOtherMacsListTests {
             await Views.expectSoon("the list took no keyboard") {
                 window.selectNextKeyView(nil)
                 Self.press(kVK_DownArrow, in: window)
-                return made.room.picked == .chat(Self.name("c1"))
+                return made.room.picked == .chat("here")
             }
-            #expect(made.room.filter.chat == nil && made.grid.grid.slot(of: Self.name("c1")) == nil && seen.broughtForward == 0)
             Self.press(kVK_DownArrow, in: window)
-            #expect(made.room.picked == .chat("here"))
+            #expect(made.room.picked == .chat(Self.name("c1")))
+            #expect(made.room.filter.chat == nil && made.grid.grid.slot(of: Self.name("c1")) == nil && seen.broughtForward == 0)
             Self.press(kVK_UpArrow, in: window)
+            #expect(made.room.picked == .chat("here"))
+            Self.press(kVK_DownArrow, in: window)
             #expect(made.room.picked == .chat(Self.name("c1")))
             // Return opens it.
             Self.press(kVK_Return, in: window)
@@ -224,7 +340,7 @@ struct ControlRoomOtherMacsListTests {
         #expect(try text(id, in: made).help == "Not in Workdeck's tmux on Mac mini, so it can't be opened here.")
         #expect(ControlRoomSidebar.dragPayload(for: try row(id, in: made)) == nil)
         try await showList(made) { window in
-            Self.click(try Self.place(ofChat: 0, in: window), in: window)
+            Self.click(try Self.place(ofRow: Self.there(0), in: window), in: window)
             await Views.expectSoon("not picked") { made.room.picked == .chat(id) }
             #expect(made.grid.grid.onScreen.isEmpty && made.grid.focusRequest == nil && seen.broughtForward == 0)
         }
@@ -252,7 +368,7 @@ struct ControlRoomOtherMacsListTests {
         }
         try await showList(made, isRail: isRail) { window in
             let table = try #require(Self.table(in: window))
-            @MainActor func isSeen(_ index: Int) -> Bool { table.visibleRect.insetBy(dx: 0, dy: -1).contains(table.rect(ofRow: 2 + index)) }
+            @MainActor func isSeen(_ index: Int) -> Bool { table.visibleRect.insetBy(dx: 0, dy: -1).contains(table.rect(ofRow: Self.there(index, isRail: isRail))) }
             if isOpen {
                 #expect(!isSeen(35))
                 made.grid.showOtherMacsChat(Self.name("c35"))
@@ -333,40 +449,50 @@ struct ControlRoomOtherMacsListTests {
 
     // MARK: The Macs
 
-    @Test func theMacsCountTheirChats() async throws {
-        let macs = try ControlRoomMacsFixture()
-        let others = macs.controller.others
-        others.update([mac(), mac(.connected(since: fixedNow), .studio, "Studio"), mac(.offline(.noAnswer, since: fixture.now), MacID("5b0e7a1c-52d4-4c1a-9f6e-2a8d7b1c4e50")!, "Office")])
-        let grid = fixture.makeGrid(for: fixture.makeController(), defaults: defaults)
-        func said(_ id: MacID?, chats: Int = 2, waiting: Int = 0) -> ControlRoomMacRow {
-            let rows = ControlRoomMacRows(macs: macs.macs, grid: grid, chats: chats, waiting: waiting)
-            let mac = id.flatMap { id in others.macs.first { $0.id == id } }
-            return rows.macRow(mac?.name ?? "MacBook Pro", status: mac?.status, id: id, now: fixture.now)
+    @Test func theHeadingsCountTheirChats() async throws {
+        let made = await make()
+        let office = MacID("5b0e7a1c-52d4-4c1a-9f6e-2a8d7b1c4e50")!
+        made.others.update([mac(), mac(.connected(since: fixedNow), .studio, "Studio"), mac(.offline(.noAnswer, since: fixture.now), office, "Office")])
+        func heading(_ id: MacID?) throws -> ControlRoomMacHeading {
+            let part = try #require(made.room.listParts.first { $0.mac == id })
+            return ControlRoomMacHeading(part: part, mac: made.others.macs.first { $0.id == id }, macs: nil, grid: nil)
         }
-        #expect(said(nil).note == "2 chats" && !said(nil).isWaiting)
-        #expect(said(nil, waiting: 1).note == "1 waits" && said(nil, waiting: 1).isWaiting)
-        #expect(said(.mini).note == "connected", "it has not said yet")
-        others.receive(.made([chat("c1"), chat("c2", .idle)]), from: .mini)
-        others.receive(.made([chat("c1", .waiting), chat("c2", .waiting), chat("c3")]), from: .studio)
-        #expect(said(.mini).note == "2 chats" && !said(.mini).isWaiting)
-        #expect(said(.studio).note == "2 wait" && said(.studio).isWaiting)
-        #expect(said(.studio).spoken == "Studio, 2 wait")
-        let office = try #require(others.macs.last)
-        #expect(said(office.id).note.hasPrefix("offline · ") && !said(office.id).isWaiting)
+        func said(_ id: MacID?) throws -> ControlRoomMacHeadingLabel { try heading(id).label(now: fixture.now) }
+        #expect(try (said(nil).name, said(nil).note, said(nil).look) == ("This Mac", "1 chat", .here))
+        #expect(try said(nil).spoken == "This Mac, 1 chat")
+        #expect(try said(.studio).note == "connected", "it has not said yet")
+        say([chat("c1"), chat("c2", .idle)], in: made)
+        say([chat("c1", .waiting), chat("c2", .waiting), chat("c3")], from: .studio, in: made)
+        #expect(try (said(.mini).note, said(.mini).isWaiting, said(.mini).look) == ("2 chats", false, .there))
+        #expect(try (said(.studio).note, said(.studio).isWaiting, said(.studio).spoken) == ("2 wait", true, "Studio, 2 wait"))
+        #expect(try said(office).note.hasPrefix("offline · ") && !said(office).isWaiting && said(office).look == .offline)
+        made.others.update([SeenMac(id: .mini, name: "mini", fullName: Self.longName, version: "1.6.0", status: .connected(since: fixedNow))])
+        #expect(try said(.mini).spoken == "mini, Mac mini — sam.rivers, 2 chats")
+        #expect(try heading(.mini).tooltip == Self.longName && heading(nil).tooltip.isEmpty)
+        // This Mac's own that waits.
+        fixture.lists.claude[0].status = .waiting
+        made.room.isOpen = false
+        made.room.isOpen = true
+        await made.room.settle()
+        #expect(try (said(nil).note, said(nil).isWaiting) == ("1 waits", true))
         // Orange is drawn.
-        let orange = try #require(ControlRoomPixels(said(.studio), width: 220, dark: true))
-        let plain = try #require(ControlRoomPixels(said(.mini), width: 220, dark: true))
-        func isOrange(_ pixels: ControlRoomPixels) -> Bool {
-            let color = pixels.color(at: CGPoint(x: 4, y: pixels.size.height / 2))
-            return color.red > 0.9 && color.green > 0.4 && color.green < 0.75 && color.blue < 0.3
+        func hasOrange(_ label: ControlRoomMacHeadingLabel) throws -> Bool {
+            let pixels = try #require(ControlRoomPixels(label, width: 220, dark: true))
+            return stride(from: CGFloat(150), to: 220, by: 0.5).contains { x in
+                stride(from: CGFloat(0), to: pixels.size.height, by: 0.5).contains { y in
+                    let color = pixels.color(at: CGPoint(x: x, y: y))
+                    return color.red > 0.8 && color.blue < 0.4 && color.alpha > 0.8
+                }
+            }
         }
-        #expect(isOrange(orange) && !isOrange(plain), "the dot")
+        #expect(try hasOrange(said(nil)) && !hasOrange(ControlRoomMacHeadingLabel(name: "mini", note: "2 chats", look: .there)))
+        made.room.isOpen = false
     }
 
     // MARK: A pane's header
 
-    private func look(_ mac: String?, title: String = "Pricing table on phones", state: String = "needs you") -> ControlRoomPaneLook {
-        ControlRoomPaneLook(slot: 0, project: "landing", title: title, account: "work", state: state, stateTint: .orange, border: .plain, isEnded: false, mac: mac)
+    private func look(_ mac: String?, title: String = "Pricing table on phones", state: String = "needs you", account: String = "work") -> ControlRoomPaneLook {
+        ControlRoomPaneLook(slot: 0, project: "landing", title: title, account: account, state: state, stateTint: .orange, border: .plain, isEnded: false, mac: mac)
     }
 
     @Test func voiceOverNamesTheMac() {
@@ -377,23 +503,24 @@ struct ControlRoomOtherMacsListTests {
         #expect(look(nil).spoken(isDetached: false) == "Pane 1, landing, Pricing table on phones, needs you")
     }
 
-    /// Mac name first, down to what can be read, then the title; the account goes before either the Mac or the project does.
-    @Test func aLongMacNameIsCutBeforeTheTitle() throws {
-        typealias Layout = ControlRoomPaneHeaderLayout
-        func mac(_ available: CGFloat, name: CGFloat = 160) -> CGFloat {
-            Layout.mac(name, available: available, fixed: 200, project: 60, title: 150, spacing: 7)
-        }
-        // 200 and the project, the title and the Mac with their gaps: 584 holds all.
-        #expect(mac(600) == 160 && mac(584) == 160)
-        #expect(mac(540) == 116, "the title is whole still")
-        #expect(mac(480) == Layout.minimumMac && mac(360) == Layout.minimumMac, "now the title gives way")
-        #expect(mac(600, name: 40) == 40 && mac(360, name: 40) == 40, "a short one is never cut")
-        #expect(mac(290) == 0, "the project would be cut past reading")
-
+    /// The title and the project are cut, and the account goes, in the smallest pane too.
+    @Test func thePanesBadgeIsWhole() throws {
+        let name = "sam-macbookp"
+        let whole = try #require(ImageRenderer(content: ControlRoomMacBadge(name: name, fullName: name, size: .header)).cgImage).width
         func pixels(_ look: ControlRoomPaneLook, _ width: CGFloat) throws -> ControlRoomPixels {
             let header = ControlRoomPaneHeader(look: look, isZoomed: false, isPinned: false, onPick: {}, onZoom: {}, onTogglePin: {}, onClose: {})
-            guard let pixels = ControlRoomPixels(header, width: width, dark: true) else { throw CocoaError(.fileReadCorruptFile) }
-            return pixels
+            return try #require(ControlRoomPixels(header, width: width, dark: true))
+        }
+        for width in [600, 400, ControlRoomPaneMetrics.smallestPane.width] {
+            let drawn = try pixels(look(name), width)
+            // Right after the pane's number.
+            let blue = stride(from: CGFloat(28), to: width, by: 0.5).filter { x in
+                let color = drawn.color(at: CGPoint(x: x, y: 15))
+                return color.blue - color.red > 0.08
+            }
+            let first = try #require(blue.first), last = try #require(blue.last)
+            #expect(first < 36, "it starts at \(first)")
+            #expect(abs(last - first + 0.5 - CGFloat(whole)) <= 2, "\(last - first) of \(whole) at \(width)")
         }
         func differ(_ a: ControlRoomPixels, _ b: ControlRoomPixels) -> Bool {
             stride(from: CGFloat(0), to: a.size.width, by: 0.5).contains { x in
@@ -402,14 +529,10 @@ struct ControlRoomOtherMacsListTests {
                 }
             }
         }
-        var home = look("Mac mini")
-        home = ControlRoomPaneLook(slot: 0, project: "landing", title: home.title, account: "home", state: home.state, stateTint: .orange, border: .plain, isEnded: false, mac: "Mac mini")
-        // Wide: the account is there. Narrow: it is gone, and the Mac is not.
-        #expect(try differ(pixels(look("Mac mini"), 460), pixels(home, 460)))
-        for width in [296, 262] as [CGFloat] {
-            #expect(try !differ(pixels(look("Mac mini"), width), pixels(home, width)), "the account at \(width)")
-        }
-        #expect(try differ(pixels(look("Mac mini"), 262), pixels(look("Studio 2"), 262)), "the Mac")
+        // Wide: the account is there. Narrow: it is gone.
+        #expect(try differ(pixels(look(name), 460), pixels(look(name, account: "home"), 460)))
+        let smallest = ControlRoomPaneMetrics.smallestPane.width
+        #expect(try !differ(pixels(look(name), smallest), pixels(look(name, account: "home"), smallest)))
     }
 
     @Test(.hangGuard) func aPanesHeaderHasTheMacsName() async throws {
