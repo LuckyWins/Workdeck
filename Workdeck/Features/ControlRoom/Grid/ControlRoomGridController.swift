@@ -800,6 +800,11 @@ final class ControlRoomGridController {
         MacChatID.split(session).flatMap { controlRoom.otherMacs?.name(of: $0.mac) }
     }
 
+    /// The same by the computer's own name, for tooltips and VoiceOver.
+    func macFullName(of session: String) -> String? {
+        MacChatID.split(session).flatMap { controlRoom.otherMacs?.fullName(of: $0.mac) }
+    }
+
     /// Try Now in a pane.
     func tryMacNow(of session: String) {
         MacChatID.split(session).map { macs?.controller.tryNow($0.mac) }
@@ -1395,7 +1400,7 @@ final class ControlRoomGridController {
         switch dialogs.open {
         case let .newChat(model): model.startingChat == baseName
         case let .limit(model): model.isMoving && model.chat.sessionID == baseName
-        case .setup, .addMac, .removeMac, .ownGrid, nil: false
+        case .setup, .addMac, .removeMac, .renameMac, .ownGrid, nil: false
         }
     }
 
@@ -1689,6 +1694,13 @@ final class ControlRoomGridController {
     func openRemoveMac(_ id: MacID) -> Bool {
         guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
         return showMacCard { RemoveMacModel(id, macs: macs.controller).map { .removeMac($0) } }
+    }
+
+    /// Opens the card of a Mac's Rename…; `false` as for Remove….
+    @discardableResult
+    func openRenameMac(_ id: MacID) -> Bool {
+        guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
+        return showMacCard { RenameMacModel(id, macs: macs.controller).map { .renameMac($0) } }
     }
 
     /// Also from outside the window: it comes forward, or opens first and shows the card then. `card` is made only for one that

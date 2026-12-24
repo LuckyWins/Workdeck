@@ -904,7 +904,9 @@ final class ControlRoomController {
             return ControlRoomChat.live(others.sessions.filter { !$0.isBlank }, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
                 .map { row in
                     var row = row
-                    row.macName = MacChatID.split(row.id).flatMap { others.name(of: $0.mac) }
+                    let mac = MacChatID.split(row.id)?.mac
+                    row.macName = mac.flatMap(others.name(of:))
+                    row.macFullName = mac.flatMap(others.fullName(of:))
                     row.step = steps[row.id] ?? nil
                     return row
                 }

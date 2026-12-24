@@ -33,7 +33,7 @@ struct OtherMacsAlertsTests {
     }
 
     private func see(_ status: MacStatus?) {
-        others.update(status.map { [SeenMac(id: .mini, name: "Mac mini", version: "1.5.0", status: $0)] } ?? [])
+        others.update(status.map { [SeenMac(id: .mini, name: "Mac mini", fullName: "Mac mini", version: "1.5.0", status: $0)] } ?? [])
     }
 
     private func connect(_ offset: TimeInterval = 0) { see(.connected(since: fixedNow + offset)) }

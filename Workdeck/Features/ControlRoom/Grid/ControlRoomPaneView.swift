@@ -27,6 +27,8 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     var isAtLimit = false
     /// The name of the other Mac the chat is on, and whether it cannot be reached.
     var mac: String?
+    /// The computer's own name.
+    var macFullName: String?
     var isOffline = false
 
     var number: Int {
@@ -39,7 +41,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     /// and a needs-you border; the keyboard's blue wins over needs you's orange.
     static func make(
         slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true,
-        isOffline: Bool = false, mac: String? = nil
+        isOffline: Bool = false, mac: String? = nil, macFullName: String? = nil
     ) -> ControlRoomPaneLook {
         let reads = isCurrent ? chat?.state : nil
         let state: (text: String, tint: ControlRoomTint)
@@ -77,6 +79,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
             isEnded: !isRunning,
             isAtLimit: isRunning && reads == .stopped(.atLimit),
             mac: mac,
+            macFullName: macFullName,
             isOffline: isOffline
         )
     }
@@ -84,7 +87,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     /// What VoiceOver reads for the pane: "Pane 2, Workdeck, Review screen, working 22 min"; a chat of another Mac has its name
     /// before the state.
     func spoken(isDetached: Bool, notice: String? = nil) -> String {
-        (["Pane \(number)", project, title, mac ?? "", state] + (isDetached ? [ControlRoomText.paneDetached] : []) + [notice ?? ""])
+        (["Pane \(number)", project, title, macFullName ?? mac ?? "", state] + (isDetached ? [ControlRoomText.paneDetached] : []) + [notice ?? ""])
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
@@ -223,7 +226,7 @@ struct ControlRoomSessionPane: View {
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
                     onTogglePin: { grid.togglePin(slot) }, onClose: { [session] in Task { await grid.close(slot, session: session) } },
-                    closeHelp: grid.macName(of: session).map(ControlRoomText.paneCloseHelp(on:)) ?? ControlRoomText.paneCloseHelp,
+                    closeHelp: grid.macFullName(of: session).map(ControlRoomText.paneCloseHelp(on:)) ?? ControlRoomText.paneCloseHelp,
                     limit: isEnded ? nil : current.flatMap(limitMark)
                 )
             }
@@ -328,7 +331,7 @@ struct ControlRoomSessionPane: View {
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
             slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
-            isCurrent: current != nil, isOffline: isOffline, mac: grid.macName(of: session)
+            isCurrent: current != nil, isOffline: isOffline, mac: grid.macName(of: session), macFullName: grid.macFullName(of: session)
         )
     }
 
@@ -587,7 +590,7 @@ struct ControlRoomPaneHeader: View {
                 .help(pick)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .title)
             if let mac = look.mac {
-                ControlRoomPaneMac(name: mac, isOffline: look.isOffline)
+                ControlRoomPaneMac(name: mac, fullName: look.macFullName ?? mac, isOffline: look.isOffline)
                     // Offered no room, it draws nothing.
                     .frame(minWidth: 0, maxWidth: .infinity)
                     .clipped()
@@ -932,6 +935,7 @@ private struct ControlRoomPaneHeaderBar: ViewModifier {
 /// The name of the Mac a pane's chat is on, in a frame (0P); of one that cannot be reached, gray.
 private struct ControlRoomPaneMac: View {
     let name: String
+    let fullName: String
     let isOffline: Bool
 
     var body: some View {
@@ -944,7 +948,7 @@ private struct ControlRoomPaneMac: View {
             .overlay {
                 RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.22))
             }
-            .help(name)
+            .help(fullName)
     }
 }
 

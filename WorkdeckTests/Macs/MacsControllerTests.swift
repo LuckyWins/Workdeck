@@ -113,9 +113,9 @@ final class MacsControllerTests {
         mac.givenName = "Office"
         let macs = try controller(mac)
         macs.start()
-        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", version: "1.5.0", status: .connecting)])
+        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", fullName: "Mac mini", version: "1.5.0", status: .connecting)])
         #expect(await waitFor { isConnected(macs) })
-        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", version: "1.6.0", status: .connected(since: dates.now))])
+        #expect(macs.macs == [SeenMac(id: .mini, name: "Office", fullName: "Büro", version: "1.6.0", status: .connected(since: dates.now))])
         let kept = try #require(store().macs.first)
         #expect(kept.name == "Büro" && kept.chip == "M6" && kept.version == "1.6.0" && kept.givenName == "Office")
         #expect(kept.addresses.map(\.text) == ["mac-mini.local", "buero.local", "10.0.0.3"])
@@ -157,7 +157,7 @@ final class MacsControllerTests {
         // Its new name changes nothing of them.
         changes = []
         macs.rename(.mini, to: "Office")
-        #expect(macs.others.name(of: .mini) == "Office" && macs.others.sessions.count == 2)
+        #expect(macs.others.name(of: .mini) == "Office" && macs.others.fullName(of: .mini) == "Mac mini" && macs.others.sessions.count == 2)
         #expect(changes == [.mini])
 
         ssh.answers = [:]
@@ -281,21 +281,38 @@ final class MacsControllerTests {
 
     // MARK: Names
 
-    @Test func twoOfOneNameGetTheirChip() throws {
+    /// The short ones by a number, their own by the chip.
+    @Test func twoOfOneNameAreToldApart() throws {
         var other = AddedMac.made(id: .studio)
         other.chip = "M4"
         let macs = try controller(.made(), other)
         macs.start()
-        #expect(macs.macs.map(\.name) == ["Mac mini (M5 Pro)", "Mac mini (M4)"])
+        #expect(macs.macs.map(\.name) == ["mini", "mini 2"])
+        #expect(macs.macs.map(\.fullName) == ["Mac mini (M5 Pro)", "Mac mini (M4)"])
+        #expect(macs.others.macs.map(\.fullName) == macs.macs.map(\.fullName))
         macs.rename(.studio, to: "  Office \n")
-        #expect(macs.macs.map(\.name) == ["Mac mini", "Office"])
+        #expect(macs.macs.map(\.name) == ["mini", "Office"])
+        #expect(macs.macs.map(\.fullName) == ["Mac mini (M5 Pro)", "Mac mini (M4)"])
         #expect(store().macs.map(\.givenName) == [nil, "Office"])
         macs.rename(.mini, to: "Office")
-        #expect(macs.macs.map(\.name) == ["Office (M5 Pro)", "Office (M4)"])
+        #expect(macs.macs.map(\.name) == ["Office", "Office 2"])
+        #expect(store().macs.map(\.givenName) == ["Office", "Office"], "the number is only shown")
         macs.rename(.mini, to: " ")
-        macs.rename(.studio, to: String(repeating: "a", count: 70))
-        #expect(macs.macs.map(\.name) == ["Mac mini", String(repeating: "a", count: 63)])
-        #expect(store().macs.first?.givenName == nil)
+        macs.rename(.studio, to: String(repeating: "ü", count: 70))
+        #expect(macs.macs.map(\.name) == ["mini", String(repeating: "ü", count: 12)])
+        #expect(store().macs.map(\.givenName) == [nil, String(repeating: "ü", count: 12)])
+        macs.stop()
+    }
+
+    /// Added before there were short names.
+    @Test func aMacAddedBeforeHasItsSuggestionAtOnce() throws {
+        var long = AddedMac.made("Studio", id: .studio)
+        long.givenName = "The one in the office"
+        let macs = try controller(.made("Mac mini — sam.rivers"), long, .made("  ", id: MacID("11111111-52d4-4c1a-9f6e-2a8d7b1c4e50")!))
+        macs.start()
+        #expect(macs.macs.map(\.name) == ["mini", "The one in t", "Mac"])
+        #expect(macs.macs.map(\.fullName) == ["Mac mini — sam.rivers", "Studio", "Another Mac"])
+        #expect(store().macs.map(\.givenName) == [nil, "The one in the office", nil])
         macs.stop()
     }
 
@@ -392,7 +409,7 @@ final class MacsControllerTests {
         let macs = try controller()
         macs.start()
         try macs.add(.made())
-        #expect(macs.macs == [SeenMac(id: .mini, name: "Mac mini", version: "1.5.0", status: .connecting)])
+        #expect(macs.macs == [SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.5.0", status: .connecting)])
         #expect(await waitFor { isConnected(macs) })
         #expect(store().macs.count == 1)
         macs.stop()

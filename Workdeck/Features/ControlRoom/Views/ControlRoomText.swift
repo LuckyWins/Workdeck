@@ -1036,6 +1036,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     let help: String
     /// The other Mac it is on, whose name comes before the line.
     let mac: String?
+    /// The computer's own name, for the help tag and VoiceOver.
+    let macFullName: String?
 
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
     /// (`ControlRoomText.limitLine`); `preview`: its last words on one line; `hasTmux`: this Mac has tmux.
@@ -1047,6 +1049,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         limit = limitLine
         project = chat.status == nil ? chat.chat.project : nil
         mac = chat.macName
+        macFullName = chat.macFullName ?? chat.macName
         if chat.status == nil {
             line = chat.chat.project
         } else if chat.macName != nil {
@@ -1060,12 +1063,12 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         } else {
             line = chat.state.word
         }
-        if let mac, !chat.inTmux {
-            help = ControlRoomText.notInTmux(on: mac)
+        if let macFullName, !chat.inTmux {
+            help = ControlRoomText.notInTmux(on: macFullName)
         } else if mac != nil, !hasTmux {
             help = ControlRoomText.needsTmuxHere
         } else {
-            help = [title, mac, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
+            help = [title, macFullName, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
         }
     }
 
@@ -1201,6 +1204,7 @@ nonisolated extension ControlRoomText {
     static let macs = "Macs"
     static let macTryNow = "Try Now"
     static let macSettings = "Settings…"
+    static let macRename = "Rename…"
     static let macRemove = "Remove…"
 
     static let addMac = "Add a Mac"
@@ -1238,6 +1242,11 @@ nonisolated extension ControlRoomText {
             ("Invitation from \(mac)", "No password needed. Good for \(minutes) more \(minutes == 1 ? "minute" : "minutes"), once.")
         }
     }
+
+    static func renameMacTitle(_ mac: String) -> String { "Rename “\(mac)”" }
+    static let renameMacField = "Short name"
+    static let renameMacNote = "Up to 12 characters. Empty gives the suggested name back."
+    static let renameMac = "Rename"
 
     static func removeMacTitle(_ mac: String) -> String { "Remove \(mac)?" }
     static let removeMac = "Remove"

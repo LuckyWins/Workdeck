@@ -11,6 +11,7 @@ final class OtherMacs: DescribedByType {
         let id: MacID
         /// As `SeenMac` has it.
         var name: String
+        var fullName: String
         var status: MacStatus
         /// `nil` without a link, and until its first one has come.
         var state: MacState?
@@ -56,6 +57,9 @@ final class OtherMacs: DescribedByType {
 
     func name(of mac: MacID) -> String? { macs.first { $0.id == mac }?.name }
 
+    /// The computer's own, for tooltips and VoiceOver.
+    func fullName(of mac: MacID) -> String? { macs.first { $0.id == mac }?.fullName }
+
     /// How many live chats a Mac has, as the list has them, and how many of them wait; `nil` until it said.
     func counts(on mac: MacID) -> (chats: Int, waiting: Int)? {
         guard macs.first(where: { $0.id == mac })?.state != nil else { return nil }
@@ -71,7 +75,7 @@ final class OtherMacs: DescribedByType {
             var state: MacState?
             // The same link still, by when it began.
             if case .connected = mac.status, before?.status == mac.status { state = before?.state }
-            return Seen(id: mac.id, name: mac.name, status: mac.status, state: state)
+            return Seen(id: mac.id, name: mac.name, fullName: mac.fullName, status: mac.status, state: state)
         }
         guard new != macs else { return }
         // What waits goes with its link, and the next one's first is taken at once.

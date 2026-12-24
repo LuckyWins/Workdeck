@@ -213,47 +213,57 @@ private struct MacLines: View {
     }
 }
 
-/// A Mac seen from here. Its name is changed in the row: Return or Save keeps it, Esc or Cancel does not.
+/// A Mac seen from here, by its own name. Its short one is changed in the row: Return and leaving the field keep it, Esc does not.
 private struct SeenMacRow: View {
     let mac: SeenMac
     let rename: (String) -> Void
     let remove: () -> Void
 
+    /// `nil` while the field has the name as it is.
     @State private var typed: String?
+    /// Esc, until the field has the keyboard again.
+    @State private var isCancelled = false
     @FocusState private var isTyping: Bool
 
     var body: some View {
-        HStack {
-            if typed != nil {
-                TextField("Name", text: text, prompt: Text("Its own name"))
-                    .labelsHidden()
-                    .textFieldStyle(.roundedBorder)
-                    .focused($isTyping)
-                    .task {
-                        // The field takes the keyboard only once it is in the window, a moment after it appears.
-                        try? await Task.sleep(for: .milliseconds(100))
-                        isTyping = true
-                    }
-                    .onSubmit(save)
-                    .onExitCommand { typed = nil }
-                Button("Cancel") { typed = nil }
-                Button("Save", action: save)
-            } else {
-                MacLines(name: mac.name, lines: [MacsText.state(mac.status, now: Date()), "Workdeck \(mac.version)"])
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                MacLines(name: mac.fullName, lines: [MacsText.state(mac.status, now: Date()), "Workdeck \(mac.version)"])
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Rename") { typed = mac.name }
                 Button("Remove…", action: remove)
             }
+            HStack {
+                Text(verbatim: ControlRoomText.renameMacField)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                TextField(ControlRoomText.renameMacField, text: text, prompt: Text(verbatim: MacShortName.suggested(mac.fullName)))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 130)
+                    .focused($isTyping)
+                    .onSubmit(save)
+                    .onExitCommand(perform: cancel)
+                    .help(ControlRoomText.renameMacNote)
+            }
         }
+        .onChange(of: isTyping) { if isTyping { isCancelled = false } else { save() } }
+        // The window closes with the keyboard in the field.
+        .onDisappear(perform: save)
     }
 
-    /// Read as it is now, as the field asks again on Return; and what it writes once more as it goes away opens nothing.
+    /// The field writes its text once more as it is left: that is nothing typed.
     private var text: Binding<String> {
-        Binding(get: { typed ?? "" }, set: { if typed != nil { typed = $0 } })
+        Binding(get: { typed ?? mac.name }, set: { if !isCancelled, $0 != typed ?? mac.name { typed = $0 } })
+    }
+
+    /// The field shows the name as it is only once it is left.
+    private func cancel() {
+        (typed, isCancelled, isTyping) = (nil, true, false)
     }
 
     private func save() {
-        // Unchanged it may have the chip that tells it from another of its name.
+        // Unchanged it may have the number that tells it from another of its name.
         if let typed, typed != mac.name { rename(typed) }
         typed = nil
     }

@@ -16,7 +16,7 @@ final class RemoveMacModel {
     /// `nil` for a Mac that is not in the list.
     init?(_ id: MacID, macs: MacsController) {
         guard let mac = macs.macs.first(where: { $0.id == id }) else { return nil }
-        (self.id, self.macs, name) = (id, macs, mac.name)
+        (self.id, self.macs, name) = (id, macs, mac.fullName)
     }
 
     /// The key stays there, or did.

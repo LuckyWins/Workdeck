@@ -303,6 +303,8 @@ private struct ControlRoomOpenDialog: View {
             ControlRoomAddMacCard(model: model, dialogs: dialogs)
         case let .removeMac(model):
             ControlRoomRemoveMacCard(model: model, dialogs: dialogs)
+        case let .renameMac(model):
+            ControlRoomRenameMacCard(model: model, dialogs: dialogs)
         case let .ownGrid(model):
             ControlRoomOwnGridCard(model: model, dialogs: dialogs)
         }

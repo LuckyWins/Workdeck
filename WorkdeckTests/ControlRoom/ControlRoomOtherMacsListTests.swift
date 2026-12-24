@@ -27,7 +27,7 @@ struct ControlRoomOtherMacsListTests {
     private static func name(_ id: String, on mac: MacID = .mini) -> String { MacChatID.make(mac, id)! }
 
     private func mac(_ status: MacStatus = .connected(since: fixedNow), _ id: MacID = .mini, _ name: String = "Mac mini") -> SeenMac {
-        SeenMac(id: id, name: name, version: "1.6.0", status: status)
+        SeenMac(id: id, name: name, fullName: name, version: "1.6.0", status: status)
     }
 
     /// A chat in `project` that was last heard of `ago` seconds before the fixture's now.
@@ -92,8 +92,13 @@ struct ControlRoomOtherMacsListTests {
         #expect(ControlRoomChatRow.railHelp(working).contains("Mac mini"))
         #expect(ControlRoomChatRow.railLabel(working, agent: .claudeCode, state: .live(.working)) == "Settings over CLI, Mac mini, Claude Code, working")
         // The name it has here now.
-        made.others.update([SeenMac(id: .mini, name: "Office", version: "1.6.0", status: .connected(since: fixedNow))])
-        #expect(try text(Self.name("c1"), in: made).mac == "Office")
+        made.others.update([SeenMac(id: .mini, name: "Office", fullName: "Mac mini — sam.rivers", version: "1.6.0", status: .connected(since: fixedNow))])
+        let renamed = try text(Self.name("c1"), in: made)
+        #expect(renamed.mac == "Office" && renamed.help == "Settings over CLI · Mac mini — sam.rivers · Claude Code")
+        #expect(ControlRoomChatRow.railHelp(renamed) == "Settings over CLI · Mac mini — sam.rivers")
+        #expect(ControlRoomChatRow.railLabel(renamed, agent: .claudeCode, state: .live(.working)) == "Settings over CLI, Mac mini — sam.rivers, Claude Code, working")
+        #expect(try text(Self.name("c3"), in: made).help == "Not in Workdeck's tmux on Mac mini — sam.rivers, so it can't be opened here.")
+        #expect(made.grid.macName(of: Self.name("c1")) == "Office" && made.grid.macFullName(of: Self.name("c1")) == "Mac mini — sam.rivers")
         made.room.isOpen = false
     }
 
@@ -366,6 +371,9 @@ struct ControlRoomOtherMacsListTests {
 
     @Test func voiceOverNamesTheMac() {
         #expect(look("Mac mini").spoken(isDetached: false) == "Pane 1, landing, Pricing table on phones, Mac mini, needs you")
+        var short = look("mini")
+        short.macFullName = "Mac mini — sam.rivers"
+        #expect(short.spoken(isDetached: false) == "Pane 1, landing, Pricing table on phones, Mac mini — sam.rivers, needs you")
         #expect(look(nil).spoken(isDetached: false) == "Pane 1, landing, Pricing table on phones, needs you")
     }
 

@@ -545,7 +545,7 @@ final class MacAdderTests {
         let kept = store.macs
         #expect(try await error(adder().add(adder().look(mini).get())) == .differentKey)
         #expect(store.macs == kept)
-        #expect(macs.macs.map(\.name) == ["Mac mini"])
+        #expect(macs.macs.map(\.fullName) == ["Mac mini"])
         macs.stop()
     }
 

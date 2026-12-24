@@ -314,6 +314,8 @@ struct AppMacsLinkTests {
     @Test func theListsAreTheControllers() async throws {
         try keys.add(.mini, name: "MacBook Pro", key: SSHKeyPair().publicKey)
         try macs.add(.made("Office mini", id: .studio))
+        // The command names it by its own name, whatever it is called here.
+        macs.rename(.studio, to: "Attic")
         defer { macs.stop() }
         let report = await link().report()
         #expect(report.visitors == [MacsReport.Row(id: "visitor/" + MacID.mini.text, name: "MacBook Pro", state: "offline", isConnected: false)])

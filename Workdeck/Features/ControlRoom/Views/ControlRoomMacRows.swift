@@ -26,23 +26,24 @@ struct ControlRoomMacRows: View {
 
     /// What a click on a Mac offers.
     nonisolated enum Action: Equatable, Sendable {
-        case tryNow, settings, remove
+        case tryNow, settings, rename, remove
 
         var title: String {
             switch self {
             case .tryNow: Words.macTryNow
             case .settings: Words.macSettings
+            case .rename: Words.macRename
             case .remove: Words.macRemove
             }
         }
     }
 
-    /// `nil` for this Mac.
+    /// `nil` for this Mac, the only one whose Settings can be opened from here.
     nonisolated static func actions(for status: MacStatus?) -> [Action] {
         switch status {
         case nil: [.settings]
-        case .connected: [.settings, .remove]
-        case .connecting, .offline: [.tryNow, .settings, .remove]
+        case .connected: [.rename, .remove]
+        case .connecting, .offline: [.tryNow, .rename, .remove]
         }
     }
 
@@ -71,7 +72,7 @@ struct ControlRoomMacRows: View {
             } else {
                 header
                 row(system.macName(), status: nil)
-                ForEach(others) { mac in row(mac.name, status: mac.status, id: mac.id) }
+                ForEach(others) { mac in row(mac.name, fullName: mac.fullName, status: mac.status, id: mac.id) }
             }
         }
         .focusable(false)
@@ -97,7 +98,7 @@ struct ControlRoomMacRows: View {
         .padding(.bottom, 2)
     }
 
-    private func row(_ name: String, status: MacStatus?, id: MacID? = nil) -> some View {
+    private func row(_ name: String, fullName: String? = nil, status: MacStatus?, id: MacID? = nil) -> some View {
         Menu {
             ForEach(Self.actions(for: status), id: \.self) { action in
                 Button(action.title) { perform(action, on: id) }
@@ -105,16 +106,17 @@ struct ControlRoomMacRows: View {
         } label: {
             // A Mac that went offline yesterday says the day.
             TimelineView(.everyMinute) { time in
-                macRow(name, status: status, id: id, now: time.date)
+                macRow(name, fullName: fullName, status: status, id: id, now: time.date)
             }
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(ControlRoomMacRowStyle())
+        .help(fullName ?? "")
     }
 
     /// A row as it is at `now`.
-    func macRow(_ name: String, status: MacStatus?, id: MacID?, now: Date) -> ControlRoomMacRow {
+    func macRow(_ name: String, fullName: String? = nil, status: MacStatus?, id: MacID?, now: Date) -> ControlRoomMacRow {
         var counts: (chats: Int, waiting: Int)? = (chats, waiting)
         if let status {
             counts = nil
@@ -122,13 +124,14 @@ struct ControlRoomMacRows: View {
         }
         let waiting = counts?.waiting ?? 0
         let note = waiting > 0 ? Words.waitCount(waiting) : counts.map { Words.chatCount($0.chats) } ?? status.map { MacsText.state($0, now: now) } ?? ""
-        return ControlRoomMacRow(name: name, note: note, status: status, isWaiting: waiting > 0)
+        return ControlRoomMacRow(name: name, fullName: fullName, note: note, status: status, isWaiting: waiting > 0)
     }
 
     func perform(_ action: Action, on id: MacID?) {
         switch action {
         case .settings: macs.openMacsSettings()
         case .tryNow: id.map(macs.controller.tryNow)
+        case .rename: id.map { _ = grid.openRenameMac($0) }
         case .remove: id.map { _ = grid.openRemoveMac($0) }
         }
     }
@@ -222,6 +225,8 @@ private struct ControlRoomMacRowStyle: ButtonStyle {
 /// its state.
 struct ControlRoomMacRow: View {
     let name: String
+    /// The computer's own, for VoiceOver.
+    var fullName: String?
     let note: String
     /// `nil` for this Mac.
     let status: MacStatus?
@@ -233,9 +238,9 @@ struct ControlRoomMacRow: View {
     static let offlineRing = ControlRoomDialogCardMetrics.color(0x8E, 0x8E, 0x93, light: .secondaryLabelColor)
     static let dotSize: CGFloat = 8
 
-    /// "Mac mini, offline · 18:04", "MacBook Pro, this Mac, 5 chats".
+    /// "mini, Mac mini — sam.rivers, offline · 18:04", "MacBook Pro, this Mac, 5 chats".
     var spoken: String {
-        ([name] + (status == nil ? ["this Mac"] : []) + [note]).joined(separator: ", ")
+        ([name] + [fullName].compactMap { $0 == name ? nil : $0 } + (status == nil ? ["this Mac"] : []) + [note]).joined(separator: ", ")
     }
 
     private var isOffline: Bool {
