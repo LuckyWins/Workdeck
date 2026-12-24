@@ -18,6 +18,8 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
 
     /// What it reads as.
     var state: ControlRoomChatState { ControlRoomChatState(status, stop: stop) }
+    /// A blank one of another Mac: only the pane it is in shows it.
+    var isForItsPaneOnly: Bool { isBlank && MacChatID.split(sessionName) != nil }
     /// Its agent has something under way, which ends with the terminal.
     var isAtWork: Bool { state == .live(.working) || state == .live(.compacting) }
 

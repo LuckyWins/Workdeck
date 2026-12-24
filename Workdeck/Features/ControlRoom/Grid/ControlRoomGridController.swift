@@ -47,8 +47,8 @@ final class ControlRoomGridController {
     /// The attempt (`attaches`) that drew last in each of those panes: its screen stays until the next one draws.
     private(set) var drawn: [String: Int] = [:]
     /// Other Macs' chats whose pane × closed, by session: they go on there, and the fill leaves them out until they are placed
-    /// again or the window closes.
-    @ObservationIgnored private var closedHere: [String: String] = [:]
+    /// again or the window closes. `.some(nil)`: its Mac was away, and the chat its session comes back with is the one.
+    @ObservationIgnored private var closedHere: [String: String?] = [:]
     /// The chat the window opens for (`showOtherMacsChat`), until the first tmux read says which panes are free.
     @ObservationIgnored private var dueChat: String?
     /// The pane that is first responder; set by the panes. The pane it leaves may fill (`protectionChanged`).
@@ -119,6 +119,8 @@ final class ControlRoomGridController {
     @ObservationIgnored private var keyboardBeforeCard: Int? {
         didSet { protectionChanged(from: oldValue, to: keyboardBeforeCard) }
     }
+    /// The pane the keyboard would go back to went away under the card: it goes to nobody (`letGoOfKeyboard`).
+    @ObservationIgnored private var cardGivesToNobody = false
     /// The card's hold on the keyboard while it has it, set by the card (`cardTookKeyboard`): let go when the card
     /// is done, and handed back to whoever had it before (the list, the composer) when no pane did.
     @ObservationIgnored private var cardKeyboard: ControlRoomPickerKeyboard?
@@ -252,6 +254,7 @@ final class ControlRoomGridController {
             continueFailures = []
             dialogs.discard()
             keyboardBeforeCard = nil
+            cardGivesToNobody = false
             let held = cardKeyboard
             cardKeyboard = nil
             held?.release()
@@ -597,7 +600,7 @@ final class ControlRoomGridController {
             if pins, !session.isEmpty { next.setPinned(true, slot) }
             grid = next
             placedThisOpening.insert(session)
-            closedHere[session] = nil
+            closedHere.removeValue(forKey: session)
             guard grid != before else { return }
             // A pane's terminal moves with its session, and the keyboard with the terminal: a swap of two panes on screen
             // moves the blue border along, and the pane an open picker or a card gives the keyboard back to.
@@ -780,7 +783,7 @@ final class ControlRoomGridController {
     /// A chat of another Mac asked for from outside the window (the notch): it goes where Open puts one, once the window is open.
     func showOtherMacsChat(_ id: String) {
         // Without tmux here nothing is read: it has no pane then.
-        if controlRoom.isOpen, hasPruned || !controlRoom.tmuxIsAvailable { openOtherMacsChat(id) } else { dueChat = id }
+        if controlRoom.isOpen, hasPruned || !controlRoom.tmuxIsAvailable { openAndReveal(id) } else { dueChat = id }
         bringForward()
     }
 
@@ -789,6 +792,12 @@ final class ControlRoomGridController {
     func openOtherMacsChat(_ id: String) {
         if controlRoom.tmuxIsAvailable, let session = controlRoom.otherMacs?.paneNames[id], open(session, isNew: false) { return }
         controlRoom.pick(.chat(id))
+    }
+
+    /// Asked for from outside, its row may be anywhere in the list.
+    private func openAndReveal(_ id: String) {
+        openOtherMacsChat(id)
+        if controlRoom.picked == .chat(id) { controlRoom.pickToReveal = .chat(id) }
     }
 
     /// One Mac's link or chats changed: its panes give up the keyboard as it goes, attach again as it is back, and empty when
@@ -888,7 +897,11 @@ final class ControlRoomGridController {
         let session = shown
         // Another Mac's chat goes on there: only its terminal here is taken away.
         if MacChatID.split(session) != nil {
-            closedHere[session] = controlRoom.tmuxChats[session]?.chat.sessionID
+            if let chat = controlRoom.tmuxChats[session]?.chat.sessionID {
+                closedHere[session] = .some(chat)
+            } else if isAway(session) {
+                closedHere[session] = .some(nil)
+            }
             return emptyClosedPane(slot)
         }
         if isEnded(session) {
@@ -1108,9 +1121,13 @@ final class ControlRoomGridController {
         guard !showsCard, confirmedEnds.isEmpty else { return }
         let back = keyboardBeforeCard
         let keyboard = cardKeyboard
+        // Another Mac's chat that ended under the card is as lost as one whose Mac went away.
+        let ended = back.flatMap(grid.session(in:)).map { MacChatID.split($0) != nil && (isEnded($0) || isDetached($0)) } ?? false
+        let isForNobody = cardGivesToNobody || ended
         keyboardBeforeCard = nil
+        cardGivesToNobody = false
         cardKeyboard = nil
-        guard keyboardSlot == nil, focusRequest == nil, pickerSlot == nil else {
+        guard !isForNobody, keyboardSlot == nil, focusRequest == nil, pickerSlot == nil else {
             keyboard?.release()
             return
         }
@@ -1239,8 +1256,9 @@ final class ControlRoomGridController {
     var counts: (onScreen: Int, total: Int, waitingOffScreen: Int) {
         let chats = controlRoom.tmuxChats
         let onScreen = Set(grid.onScreen)
-        let waiting = chats.values.filter { $0.status == .waiting && !onScreen.contains($0.sessionName) }
-        return (onScreen.filter { chats[$0] != nil }.count, chats.count, waiting.count)
+        let known = chats.values.filter { !$0.isForItsPaneOnly || grid.slot(of: $0.sessionName) != nil }
+        let waiting = known.filter { $0.status == .waiting && !onScreen.contains($0.sessionName) }
+        return (onScreen.filter { chats[$0] != nil }.count, known.count, waiting.count)
     }
 
     /// Whether a pane may run a tmux client for `session` (spec §7, §10). A slot restored at the opening may hold a
@@ -1359,7 +1377,9 @@ final class ControlRoomGridController {
     /// `slot` shows another chat now, and not by the person's doing: the keyboard it has, or would get back, goes to the
     /// list.
     private func takeKeyboard(from slot: Int) {
+        let wasNobodys = cardGivesToNobody
         if letGoOfKeyboard(slot) { giveListKeyboard?() }
+        cardGivesToNobody = wasNobodys
     }
 
     /// The keyboard `slot` has, or would get back, goes to nobody: whoever types on in a pane whose chat went away would type
@@ -1368,7 +1388,10 @@ final class ControlRoomGridController {
     private func letGoOfKeyboard(_ slot: Int) -> Bool {
         if focusRequest == slot { focusRequest = nil }
         if keyboardBeforePicker == slot { keyboardBeforePicker = nil }
-        if keyboardBeforeCard == slot { keyboardBeforeCard = nil }
+        if keyboardBeforeCard == slot {
+            keyboardBeforeCard = nil
+            cardGivesToNobody = true
+        }
         guard keyboardSlot == slot else { return false }
         keyboardSlot = nil
         // Its old terminal has the keyboard until the pane is drawn, and the list takes it from no terminal.
@@ -1818,8 +1841,13 @@ final class ControlRoomGridController {
     /// that moves to another account has its pane already.
     private func fill() {
         guard controlRoom.isOpen, hasPruned else { return }
+        for (session, chat) in closedHere where chat == nil {
+            if let back = controlRoom.tmuxChats[session]?.chat.sessionID { closedHere[session] = .some(back) }
+        }
         let filled = ControlRoomGridFill.filled(
-            grid, chats: controlRoom.tmuxChats.filter { moves[$0.key] == nil && closedHere[$0.key] != $0.value.chat.sessionID },
+            grid, chats: controlRoom.tmuxChats.filter {
+                moves[$0.key] == nil && !$0.value.isForItsPaneOnly && closedHere[$0.key] != .some($0.value.chat.sessionID)
+            },
             ended: endedOnScreen, protected: protectedSlots, zoomed: zoomedSlot
         )
         if filled != grid {
@@ -1862,7 +1890,7 @@ final class ControlRoomGridController {
     }
 
     private func openDueChat() {
-        dueChat.map(openOtherMacsChat)
+        dueChat.map(openAndReveal)
         dueChat = nil
     }
 

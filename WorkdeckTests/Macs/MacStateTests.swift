@@ -7,6 +7,13 @@ extension MacChat {
         MacChat(ClaudeSession(id: id, cwd: "/Users/sam/work/api-server", status: status, since: fixedNow, lastEventAt: fixedNow),
                 title: title, tmuxSession: tmuxSession)
     }
+
+    /// One without its first prompt: after a start, a `/clear`, a resume.
+    static func blank(_ id: String, tmuxSession: String? = nil) -> MacChat {
+        var session = ClaudeSession(id: id, cwd: "/Users/sam/work/api-server", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        session.isBlank = true
+        return MacChat(session, title: nil, tmuxSession: tmuxSession)
+    }
 }
 
 extension MacState {
@@ -93,6 +100,17 @@ struct MacStateTests {
             here.cwd = cwd
             #expect(try overTheLine(here).projectName == here.projectName)
         }
+    }
+
+    /// Its pane there needs it to be known. What it did before a resume, say, the notch there does not show.
+    @Test func aBlankChatGoesOverBare() throws {
+        var here = session(.waiting)
+        (here.isBlank, here.waitingAgentID) = (true, "a1")
+        let read = try #require(try overTheLine(.made([MacChat(here, title: "Fix the login", tmuxSession: "chat-1")])).chats.first)
+        #expect(read.isBlank && read.tmuxSession == "chat-1" && read.project == here.projectName && read.instance == "work")
+        #expect(read.title == nil && read.status == .idle && read.action == nil && read.waitingAgentID == nil)
+        #expect(read.steps.isEmpty && read.agents.isEmpty && read.turn.edits == 0 && read.turn.files == 0)
+        #expect(read.workStartedAt == nil && read.quietSince == nil && read.lastStopAt == nil && read.statusBeforeCompact == nil)
     }
 
     @Test func noPathOrProcessGoesOver() {

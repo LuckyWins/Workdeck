@@ -226,6 +226,46 @@ struct ControlRoomOtherMacsListTests {
         made.room.isOpen = false
     }
 
+    @Test func withoutTmuxHereItSaysWhatItTakes() async throws {
+        for (hasTmux, help) in [(true, nil), (false, "To open it here, this Mac needs tmux.")] as [(Bool, String?)] {
+            let made = await make(there: [chat("c1", title: "Migrate", tmux: "c1"), chat("c2")], hasTmux: hasTmux)
+            #expect(try text(Self.name("c1"), in: made).help == help ?? "Migrate · Mac mini · Claude Code")
+            #expect(try text(Self.name("c2"), in: made).help.hasPrefix("Not in Workdeck's tmux on Mac mini"))
+            #expect(try !text("here", in: made).help.contains("tmux"))
+            made.room.isOpen = false
+        }
+    }
+
+    /// A click in the notch on a chat that no pane takes: its row may be far down the list, open or collapsed, and the window
+    /// may only be opening.
+    @Test(.hangGuard, arguments: [false, true], [false, true]) func theNotchScrollsToTheRow(isRail: Bool, isOpen: Bool) async throws {
+        let made = await make(there: (0..<40).map { chat("c\($0)", ago: 60 + TimeInterval($0)) }, open: isOpen)
+        if !isOpen {
+            made.grid.showOtherMacsChat(Self.name("c35"))
+            made.room.isOpen = true
+            await made.room.settle()
+        }
+        try await showList(made, isRail: isRail) { window in
+            let table = try #require(Self.table(in: window))
+            @MainActor func isSeen(_ index: Int) -> Bool { table.visibleRect.insetBy(dx: 0, dy: -1).contains(table.rect(ofRow: 2 + index)) }
+            if isOpen {
+                #expect(!isSeen(35))
+                made.grid.showOtherMacsChat(Self.name("c35"))
+            }
+            await Views.expectSoon("the row is not in sight") { isSeen(35) }
+            // Another, back up; and the same one again once the user has scrolled away.
+            for index in [2, 35] {
+                made.grid.showOtherMacsChat(Self.name("c\(index)"))
+                await Views.expectSoon("not \(index)") { isSeen(index) }
+            }
+            table.scrollRowToVisible(0)
+            #expect(!isSeen(35))
+            made.grid.showOtherMacsChat(Self.name("c35"))
+            await Views.expectSoon("not again") { isSeen(35) }
+        }
+        made.room.isOpen = false
+    }
+
     @Test func itsDragLandsInAPane() async throws {
         let made = await make(there: [chat("c1", tmux: "c1")])
         let payload = try #require(ControlRoomSidebar.dragPayload(for: try row(Self.name("c1"), in: made)))

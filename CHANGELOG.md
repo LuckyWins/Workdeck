@@ -20,6 +20,7 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - Turn a Claude Code account off for a while: it leaves limits, alerts, Statistics, Chats and the account choices until you turn it on again.
 
 ### Improved
+- A chat started or continued over SSH with `workdeck` uses the SSH agent of the Mac it runs on, not the one forwarded with `ssh -A`.
 - Control Room's layouts are small drawings of their panes instead of names; point at one for its name.
 - The notch names each chat and groups chats by project; session alerts say which chat finished or needs you.
 - The notch shows what a Claude Code command is for, as the terminal does ("Run the tests"), instead of the command itself.

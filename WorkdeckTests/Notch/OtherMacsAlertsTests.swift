@@ -22,7 +22,7 @@ struct OtherMacsAlertsTests {
         (settings.notifyWhenFinished, settings.notifyWhenNeedsYou) = (true, true)
         let told = told, others = OtherMacs(clock: clock)
         self.others = others
-        alerts = OtherMacsAlerts(others: others, settings: settings, isOn: { told.isOn }) {
+        alerts = OtherMacsAlerts(others: others, settings: settings, clock: clock, isOn: { told.isOn }) {
             told.all += $0
             told.redraws += 1
         }
@@ -128,6 +128,33 @@ struct OtherMacsAlertsTests {
         #expect(told.all.isEmpty)
         get(chat("chat-1", .waiting), chat("chat-2", .idle, worked: 7200))
         #expect(told.all == [waits()])
+    }
+
+    /// A Mac that flips its chats could keep the notch open for good. Ten busy chats that all come to wait at once are told, again
+    /// a minute later too; what is over that is not told later either.
+    @Test func aMacAlertsOnlySoOften() {
+        func flip(_ count: Int) {
+            get((0..<count).map { chat("chat-\($0)") })
+            get((0..<count).map { chat("chat-\($0)", .waiting) })
+        }
+        flip(10)
+        #expect(told.all.count == 10)
+        clock.advance(by: .seconds(60))
+        flip(10)
+        #expect(told.all.count == 20)
+        clock.advance(by: .seconds(60))
+        told.all = []
+        for _ in 0..<30 { flip(30) }
+        // The burst, then one each 5 seconds of the minute that took.
+        #expect((20...23).contains(told.all.count), "\(told.all.count)")
+        // Nothing waits to be told, and a new link gives no new burst.
+        let count = told.all.count
+        get((0..<30).map { chat("chat-\($0)", .waiting) })
+        #expect(told.all.count == count)
+        loseTheLink()
+        connect(300)
+        flip(30)
+        #expect(told.all.count <= count + 2)
     }
 
     /// Not even once it has: as on this Mac, a chat is one with its first prompt.

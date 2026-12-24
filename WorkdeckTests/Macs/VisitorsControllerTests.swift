@@ -250,7 +250,8 @@ struct VisitorsControllerTests {
         #expect(await waitFor { !source.isWatched })
     }
 
-    /// All that `AppDelegate` hands over: what a Mac sees of this one is what its own notch has.
+    /// All that `AppDelegate` hands over: what a Mac sees of this one is what its own notch has, and the blank chats after them,
+    /// marked so.
     @Test func whatIsSharedIsWhatTheNotchHas() async throws {
         let defaults = makeTestDefaults(), tmux = FakeWorkdeckTmux()
         let (claudeEvents, codexEvents) = (makeTemporaryDirectory(), makeTemporaryDirectory())
@@ -292,11 +293,11 @@ struct VisitorsControllerTests {
         session.onState = { seen.append($0) }
         session.start()
         #expect(await waitFor { !seen.isEmpty })
-        #expect(seen.last?.chats.map(\.session) == ["chat-1", "chat-2"])
+        #expect(seen.last?.chats.map(\.session) == ["chat-1", "chat-2", "blank"] && seen.last?.chats.map(\.isBlank) == [false, false, true])
         #expect(seen.last?.hasTmux == true && seen.last?.hasClaudeHooks == true && seen.last?.hasCodexHooks == true)
         // Turned off in the popover there, and on again: nobody has to ask.
         codex.setEnabled(false)
-        #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-1"] })
+        #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-1", "blank"] })
         codex.setEnabled(true)
         claude.setEnabled(false)
         #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-2"] })

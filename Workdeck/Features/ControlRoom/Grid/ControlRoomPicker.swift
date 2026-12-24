@@ -86,7 +86,7 @@ nonisolated enum ControlRoomPicker {
     ) -> [(ControlRoomPickerSection, [ControlRoomPickerRow])] {
         let needle = query.trimmingCharacters(in: .whitespacesAndNewlines)
         var grouped: [ControlRoomPickerSection: [(Date, String, ControlRoomPickerRow)]] = [:]
-        for (name, chat) in chats {
+        for (name, chat) in chats where !chat.isForItsPaneOnly || grid.slot(of: name) != nil {
             let row = ControlRoomPickerRow(
                 id: name,
                 project: chat.chat.project,

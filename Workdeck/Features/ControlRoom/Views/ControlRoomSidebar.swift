@@ -115,6 +115,12 @@ struct ControlRoomSidebar: View {
             .listStyle(.sidebar)
             // A chat that comes to need you, or sets to work, moves to its new place (spec §12.8).
             .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: live.map(\.id))
+            .onChange(of: controller.pickToReveal, initial: true) {
+                guard let pick = controller.pickToReveal else { return }
+                controller.pickToReveal = nil
+                // Once the list has its rows: the window may only be opening.
+                Task { proxy.scrollTo(pick) }
+            }
             // The list takes the keyboard as a selection would: ↑↓ move the pick, Return opens it.
             .focusable()
             .focusEffectDisabled()
@@ -187,7 +193,7 @@ struct ControlRoomSidebar: View {
     /// goes into the grid, which only one in Workdeck's tmux there can.
     private func opening(_ chat: ControlRoomChat) -> (() -> Void)? {
         if chat.macName != nil {
-            guard let grid, chat.inTmux else { return nil }
+            guard let grid, chat.inTmux, controller.tmuxIsAvailable else { return nil }
             return { grid.openOtherMacsChat(chat.id) }
         }
         if chat.status != nil { return { controller.open(chat.id) } }
@@ -212,7 +218,9 @@ struct ControlRoomSidebar: View {
         ControlRoomRowText(
             chat, waitingLine: controller.waitingLine(for: chat.id),
             limitLine: controller.limit(of: chat.id).map { ControlRoomText.limitLine($0, now: controller.now()) },
-            preview: chat.preview.flatMap(controller.words(for:)).map { ControlRoomText.previewLine($0.text) }
+            preview: chat.preview.flatMap(controller.words(for:)).map { ControlRoomText.previewLine($0.text) },
+            // Looked up on disk, so only for a row that says it.
+            hasTmux: chat.macName == nil || controller.tmuxIsAvailable
         )
     }
 

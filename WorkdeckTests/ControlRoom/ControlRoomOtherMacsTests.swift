@@ -366,6 +366,55 @@ struct ControlRoomOtherMacsTests {
         made.room.isOpen = false
     }
 
+    /// After a `/clear` there, before the next prompt, the link breaks and comes back.
+    @Test func aBlankChatKeepsItsPaneOverABreak() async {
+        let made = await make(there: [.made("c1", title: "Old", tmuxSession: "x")])
+        let there = Self.name("x")
+        say([.blank("c2", tmuxSession: "x")], in: made)
+        #expect(made.grid.place(of: there) == .attached && made.room.tmuxChats[there]?.title == nil)
+        made.others.update([mac(.offline(.noAnswer, since: fixedNow))])
+        made.grid.clientEnded(there)
+        made.others.update([mac(.connected(since: fixedNow.addingTimeInterval(60)))])
+        say([.blank("c2", tmuxSession: "x")], in: made)
+        #expect(made.grid.grid.slot(of: there) == 0 && made.grid.place(of: there) == .attached && !made.grid.isEnded(there))
+        #expect(made.grid.attaches[there] == 1 && !made.grid.endedClients.contains(there))
+        made.room.isOpen = false
+    }
+
+    @Test func aBlankChatKeepsItsPaneOverAReopening() async {
+        let setup = ControlRoomGrid(layout: .twoByTwo, slots: ["a", nil, Self.name("x"), Self.name("y")], pinned: [0, 2])
+        let made = await make(chats: ["a"], grid: setup, there: [.blank("c1", tmuxSession: "x"), .blank("c2", tmuxSession: "y")])
+        for _ in 0..<2 {
+            #expect(made.grid.grid.session(in: 2) == Self.name("x") && made.grid.grid.session(in: 3) == Self.name("y"))
+            #expect(made.grid.grid.isPinned(2) && !made.grid.grid.isPinned(3) && made.grid.mayAttach(Self.name("x")))
+            made.room.isOpen = false
+            made.room.isOpen = true
+            await made.room.settle()
+        }
+        made.room.isOpen = false
+    }
+
+    /// Of a blank chat in no pane nothing shows: the fill, the picker, the list, the counts and the notch have it once it has a
+    /// prompt.
+    @Test func aBlankChatInNoPaneIsSeenNowhere() async {
+        let made = await make(chats: ["a"], there: [.blank("c1", tmuxSession: "x")])
+        let there = Self.name("x")
+        #expect(made.grid.grid.onScreen == ["a"] && made.grid.counts.total == 1 && made.room.listedLive.map(\.id) == ["a"])
+        func picker() -> [String] {
+            ControlRoomPanePickerView.sections(grid: made.grid, controlRoom: made.room, slot: 1, query: "", now: fixture.now).flatMap(\.1).map(\.id)
+        }
+        #expect(picker() == ["a"])
+        #expect(made.others.counts(on: .mini)?.chats == 0 && made.others.notchPart == .none)
+        say([.made("c1", tmuxSession: "x")], in: made)
+        #expect(made.grid.grid.slot(of: there) != nil && made.grid.counts.total == 2 && made.others.notchPart != .none)
+        // In a pane, the picker says so.
+        say([.blank("c2", tmuxSession: "x")], in: made)
+        #expect(made.grid.counts.total == 2 && Set(picker()) == ["a"], "its own pane's is left out")
+        made.grid.setLayout(.twoByTwo)
+        #expect(made.grid.grid.slot(of: there) == 1)
+        made.room.isOpen = false
+    }
+
     @Test func aChatThatIsGoneEmptiesItsPane() async {
         let there = Self.name("x")
         let made = await make(macs: [mac(.connecting)], grid: ControlRoomGrid(layout: .twoByOne, slots: [there], pinned: [0]))
@@ -424,6 +473,26 @@ struct ControlRoomOtherMacsTests {
         #expect(made.grid.grid.slot(of: there) == nil)
         // Opened again it is a chat as any.
         #expect(made.grid.show(session: there, isNew: false))
+        #expect(made.grid.grid.slot(of: there) != nil)
+        made.room.isOpen = false
+    }
+
+    /// Its chat is not known then: the one its session comes back with is the one that was closed.
+    @Test(arguments: [MacStatus.offline(.noAnswer, since: fixedNow), .connected(since: fixedNow.addingTimeInterval(30))])
+    func closingAPaneWhoseMacIsAwayLasts(status: MacStatus) async {
+        let made = await make(there: [.made("c1", .waiting, tmuxSession: "x")])
+        let there = Self.name("x")
+        made.others.update([mac(status)])
+        #expect(made.grid.isAway(there))
+        await made.grid.close(made.grid.grid.slot(of: there)!, session: there)
+        #expect(made.grid.grid.slot(of: there) == nil)
+        made.others.update([mac(.connected(since: fixedNow.addingTimeInterval(60)))])
+        for status in [SessionStatus.waiting, .idle] {
+            say([.made("c1", status, tmuxSession: "x")], in: made)
+            #expect(made.grid.grid.slot(of: there) == nil && made.room.tmuxChats[there] != nil)
+        }
+        // Another chat in it was not closed.
+        say([.made("c2", tmuxSession: "x")], in: made)
         #expect(made.grid.grid.slot(of: there) != nil)
         made.room.isOpen = false
     }
@@ -502,22 +571,34 @@ struct ControlRoomOtherMacsTests {
     enum Loss: CaseIterable { case offline, removedHere, gone }
 
     /// The user types on as the pane goes: a chat of this Mac is the list's pick, and the Return must not open it.
-    @Test(.hangGuard, arguments: Loss.allCases) func aPaneThatGoesLeavesTheKeyboardToNobody(how: Loss) async throws {
+    /// With a card open meanwhile, it is the card's answer that would hand it on.
+    @Test(.hangGuard, arguments: Loss.allCases, [false, true]) func aPaneThatGoesLeavesTheKeyboardToNobody(how: Loss, underACard: Bool) async throws {
         let made = await make(chats: ["a"], there: [.made("c1", tmuxSession: "x")], open: false)
         let there = Self.name("x")
-        made.grid.macs = try ControlRoomMacsFixture().macs
+        let macs = try ControlRoomMacsFixture()
+        made.grid.macs = macs.macs
+        defer { withExtendedLifetime(macs) {} }
         let view = ControlRoomWindow(controller: made.room, grid: made.grid).environment(\.controlRoomPaneTmux, Self.client())
         try await Views.show(view, size: CGSize(width: 1400, height: 800)) { window in
             await Views.expectSoon("no pane") { made.grid.grid.slot(of: there) != nil && Views.terminals(in: window).contains { $0.showsAnotherMac } }
             made.room.pick(.chat("a"))
             made.grid.focus(made.grid.grid.slot(of: there)!)
             await Views.expectSoon("no keyboard") { (window.firstResponder as? ControlRoomTerminal)?.showsAnotherMac == true && made.grid.keyboardSlot != nil }
+            if underACard {
+                #expect(made.grid.openAddMac())
+                ControlRoomHosting.spin(0.3)
+                #expect(made.grid.showsCard)
+            }
             switch how {
             case .offline: made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
             case .removedHere: made.others.update([])
             case .gone:
                 made.grid.clientEnded(there)
                 say([], in: made)
+            }
+            if underACard {
+                ControlRoomHosting.spin(0.2)
+                made.grid.dialogs.close()
             }
             ControlRoomHosting.spin(0.3)
             #expect(made.grid.keyboardSlot == nil && !(window.firstResponder is NSTableView) && !(window.firstResponder is NSText))

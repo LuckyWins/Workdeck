@@ -130,7 +130,7 @@ struct ControlRoomGridView: View {
             ControlRoomEmptyPane(
                 slot: item.slot,
                 content: ControlRoomEmptyPane.content(
-                    hasReadTmux: controlRoom.hasReadTmux, tmuxChats: controlRoom.tmuxChats.count, isContinuing: grid.isContinuing(in: item.slot)
+                    hasReadTmux: controlRoom.hasReadTmux, tmuxChats: grid.counts.total, isContinuing: grid.isContinuing(in: item.slot)
                 ),
                 isFocusRequested: grid.focusRequest == item.slot,
                 onShow: { grid.openPicker(for: item.slot) },

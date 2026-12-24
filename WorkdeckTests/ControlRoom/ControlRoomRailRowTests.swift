@@ -208,6 +208,7 @@ struct ControlRoomRailRowTests {
         let window: NSWindow
         let room: ControlRoomController
         let grid: ControlRoomGridController
+        let load: LoadModel
 
         func item(_ pick: ControlRoomPick) throws -> ControlRoomRailItem.ItemView {
             try #require(window.contentView.flatMap { Views.views(ControlRoomRailItem.ItemView.self, in: $0).first { $0.pick == pick } })
@@ -255,13 +256,14 @@ struct ControlRoomRailRowTests {
         let room = fixture.makeController(activate: activate)
         let grid = fixture.makeGrid(for: room)
         grid.place("review", in: 0)
-        let view = ControlRoomWindow(controller: room, grid: grid, initialState: ControlRoomWindowState(isRail: true, showsEnded: showsEnded))
+        let load = LoadModel(read: { nil }, chats: { [:] })
+        let view = ControlRoomWindow(controller: room, grid: grid, load: load, initialState: ControlRoomWindowState(isRail: true, showsEnded: showsEnded))
             .environment(\.controlRoomPaneTmux, Views.sleepingClient)
         try await Views.show(view, size: CGSize(width: 1400, height: height)) { window in
             await Views.expectSoon { room.isOpen && Views.terminals(in: window).count == 1 }
             await room.settle()
             ControlRoomHosting.spin(0.2)
-            try await body(Rail(window: window, room: room, grid: grid), fixture)
+            try await body(Rail(window: window, room: room, grid: grid, load: load), fixture)
         }
     }
 
@@ -417,7 +419,7 @@ struct ControlRoomRailRowTests {
         }
     }
 
-    enum End: CaseIterable { case picker, card, openList, otherWindow, scroll, chatGone }
+    enum End: CaseIterable { case picker, card, isCovered, openList, otherWindow, scroll, chatGone }
 
     @Test(arguments: End.allCases) func theRowGoes(end: End) async throws {
         try await show(showsEnded: false) { rail, fixture in
@@ -432,6 +434,8 @@ struct ControlRoomRailRowTests {
                 rail.grid.pastChats = past.past
                 rail.grid.continueEnded(try #require(rail.room.ended.first { $0.chat.agent == .claudeCode }))
                 #expect(await yields { rail.grid.showsCard })
+            // What runs lies over the window: `ControlRoomRailRowLayer.isCovered`.
+            case .isCovered: rail.load.toggleList()
             case .openList: Views.press("0", characters: "0", modifiers: .command, keyCode: 29, in: rail.window)
             case .otherWindow: NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: rail.window)
             case .scroll:
@@ -446,7 +450,7 @@ struct ControlRoomRailRowTests {
             if end != .scroll {
                 await Views.expectSoon("the row stayed") { model.hover.shown == nil && rail.card == nil }
             }
-            if [.picker, .card].contains(end) {
+            if [.picker, .card, .isCovered].contains(end) {
                 item.mouseEntered(with: Rail.pointer(.mouseEntered, rail.window))
                 #expect(model.hover == ControlRoomRailHover(), "none comes under it")
             }

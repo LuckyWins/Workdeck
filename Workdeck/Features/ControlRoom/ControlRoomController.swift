@@ -47,6 +47,8 @@ final class ControlRoomController {
     private(set) var ended: [ControlRoomChat] = []
     /// The list's pick while it is another Mac's chat: the feed, which knows none, shows Everyone meanwhile.
     private var pickedOther: String?
+    /// A picked row the list is to scroll to; the list clears it.
+    var pickToReveal: ControlRoomPick?
     var filter = FeedFilter(chat: nil, needsYouOnly: false) {
         didSet {
             if filter.chat != nil { pickedOther = nil }
@@ -1045,6 +1047,7 @@ final class ControlRoomController {
         live = []
         otherLive = []
         pickedOther = nil
+        pickToReveal = nil
         ended = []
         waitingRequests = [:]
         tmuxChats = [:]

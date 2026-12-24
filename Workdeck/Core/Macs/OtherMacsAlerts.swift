@@ -15,12 +15,32 @@ final class OtherMacsAlerts {
     private let deliver: ([LimitsAlert]) -> Void
     private var last: [MacID: Last] = [:]
 
+    /// How many alerts a Mac may give at once, and how long one of them takes to come back. Ten busy chats that all come to wait
+    /// at once, once a minute, stay under it.
+    private static let burst = 10.0
+    private static let pause: Duration = .seconds(5)
+    /// What each Mac has left of its burst, and since when.
+    private var left: [MacID: (alerts: Double, at: Duration)] = [:]
+    private let passed: () -> Duration
+
     /// `isOn`: the notch shows agents at all. `deliver` is called for every change, mostly with nothing: the rows are drawn again.
-    init(others: OtherMacs, settings: NotchSettings, isOn: @escaping () -> Bool, deliver: @escaping ([LimitsAlert]) -> Void) {
+    init(others: OtherMacs, settings: NotchSettings, clock: any Clock<Duration> = ContinuousClock(), isOn: @escaping () -> Bool,
+         deliver: @escaping ([LimitsAlert]) -> Void) {
         (self.others, self.settings, self.isOn, self.deliver) = (others, settings, isOn, deliver)
+        passed = LinkSession.stopwatch(clock)
     }
 
-    func changed(_ id: MacID) { deliver(alerts(of: id)) }
+    func changed(_ id: MacID) { deliver(allowed(alerts(of: id), of: id)) }
+
+    /// What is over a Mac's measure is dropped: one that flips its chats would keep the notch open for good.
+    private func allowed(_ alerts: [LimitsAlert], of id: MacID) -> [LimitsAlert] {
+        guard !alerts.isEmpty else { return [] }
+        let now = passed(), old = left[id] ?? (Self.burst, now)
+        let has = min(Self.burst, old.alerts + (now - old.at) / Self.pause)
+        let told = alerts.prefix(Int(has))
+        left[id] = (has - Double(told.count), now)
+        return Array(told)
+    }
 
     private func alerts(of id: MacID) -> [LimitsAlert] {
         guard let mac = others.macs.first(where: { $0.id == id }) else {

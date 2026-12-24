@@ -57,6 +57,8 @@ nonisolated enum ControlRoomText {
     static let inTmux = "In Workdeck's tmux"
     /// Why a chat of another Mac cannot have a pane.
     static func notInTmux(on mac: String) -> String { "Not in Workdeck's tmux on \(mac), so it can't be opened here." }
+    /// The same where this Mac has no tmux.
+    static let needsTmuxHere = "To open it here, this Mac needs tmux."
     static let collapseSidebar = "Collapse Sidebar"
     static let expandSidebar = "Expand Sidebar"
     /// A terminal pane's context menu, with the system's own titles.
@@ -969,8 +971,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     let mac: String?
 
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
-    /// (`ControlRoomText.limitLine`); `preview`: its last words on one line.
-    init(_ chat: ControlRoomChat, waitingLine: String?, limitLine: String? = nil, preview: String?) {
+    /// (`ControlRoomText.limitLine`); `preview`: its last words on one line; `hasTmux`: this Mac has tmux.
+    init(_ chat: ControlRoomChat, waitingLine: String?, limitLine: String? = nil, preview: String?, hasTmux: Bool = true) {
         title = ControlRoomText.rowTitle(chat)
         isWaiting = chat.status == .waiting
         isQuiet = chat.status == .idle
@@ -993,6 +995,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         }
         if let mac, !chat.inTmux {
             help = ControlRoomText.notInTmux(on: mac)
+        } else if mac != nil, !hasTmux {
+            help = ControlRoomText.needsTmuxHere
         } else {
             help = [title, mac, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
         }

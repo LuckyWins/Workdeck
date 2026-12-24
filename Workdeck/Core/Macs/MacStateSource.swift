@@ -138,13 +138,17 @@ final class MacStateReader {
 }
 
 extension VisitorsController {
-    /// What the Macs that see this one get of it (other Macs spec §4): the chats its own notch has, so no blank ones and none of an
-    /// agent that is off, told again as the notch's change, and a terminal for each in Workdeck's tmux.
+    /// What the Macs that see this one get of it (other Macs spec §4): the chats its own notch has, so none of an agent that is
+    /// off, told again as the notch's change, and a terminal for each in Workdeck's tmux. The blank ones go last and bare: a pane
+    /// there keeps its place by them, and nothing else shows them.
     func share(claude: ClaudeCodeController, codex: CodexController, notch: NotchComposer, tmux: any WorkdeckTmuxing) {
         hasSession = { name in await tmux.refresh() ? tmux.isListed(name) : nil }
         let (claudeChats, codexChats) = (claude.sessions, codex.sessions)
         let reader = MacStateReader(
-            sessions: { (claude.settings.isEnabled ? claudeChats.listedSessions : []) + (codex.settings.isEnabled ? codexChats.listedSessions : []) },
+            sessions: {
+                let open = (claude.settings.isEnabled ? claudeChats.openSessions : []) + (codex.settings.isEnabled ? codexChats.openSessions : [])
+                return open.filter { !$0.isBlank } + open.filter(\.isBlank)
+            },
             titles: { claudeChats.titles.titles.merging(codexChats.titles.titles) { first, _ in first } },
             hooks: { (claudeChats.isHooksConnected, codexChats.isHooksConnected) },
             tmux: tmux)

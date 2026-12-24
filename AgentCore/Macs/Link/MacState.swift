@@ -1,7 +1,8 @@
 import Foundation
 
-/// A Mac's live chats, as its own notch has them, for the Macs that see it (other Macs spec §4). It goes over whole each time,
-/// so nothing missed leaves a stale chat. Read as a stranger's: a chat that is not in order is left out, the rest stay.
+/// A Mac's live chats, as its own notch has them, and its blank ones, for the Macs that see it (other Macs spec §4). It goes over
+/// whole each time, so nothing missed leaves a stale chat. Read as a stranger's: a chat that is not in order is left out, the
+/// rest stay.
 nonisolated struct MacState: Codable, Equatable, Sendable {
     static let maxChats = 200
 
@@ -127,6 +128,8 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
     var agents: [Agent]
 
     init(_ session: ClaudeSession, title: String?, tmuxSession: String?) {
+        let title = session.isBlank ? nil : title
+        let session = session.isBlank ? Self.bare(session) : session
         self.session = session.id
         agent = session.agent
         self.title = title.map { MacName.clean($0, limit: Self.maxTitle) }
@@ -153,6 +156,13 @@ nonisolated struct MacChat: Codable, Equatable, Sendable {
             Agent(id: $0.id, kind: $0.type, task: $0.description, action: $0.action, lines: $0.actionLines.map(Lines.init),
                   startedAt: $0.startedAt, model: $0.modelID ?? $0.model, isBackground: $0.isBackground, steps: $0.steps)
         }
+    }
+
+    /// A blank chat goes over for its pane's sake: that it is there, and nothing of what it did before.
+    private static func bare(_ session: ClaudeSession) -> ClaudeSession {
+        var bare = ClaudeSession(id: session.id, cwd: session.cwd, status: .idle, since: session.since, lastEventAt: session.lastEventAt)
+        (bare.agent, bare.instance, bare.isBlank) = (session.agent, session.instance, true)
+        return bare
     }
 
     /// As a session of this Mac's lists. Its ID is `MacChatID.make`'s. Its `cwd` only names the project, and its `instance` an
