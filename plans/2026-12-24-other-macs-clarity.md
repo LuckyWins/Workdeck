@@ -292,6 +292,6 @@ Tests: `AddMacModelTests`, `ControlRoomAddMacCardTests`, `MacAdderTests`, the CL
   rows are gone and the arrows pass them, the rail keeps all, a restart keeps it, a removed Mac is forgotten, `pickToReveal` unfolds.
 - [x] **Step 3: the click.** `ControlRoomGridController.clicked(_ session: String)`, called by the row's `onPick`. Tests: zoomed and in no pane,
   zoomed and in another, in the grid, in no pane, a kept pane, another Mac's, ended, ↑↓.
-- [ ] **Step 4:** docs, `CHANGELOG.md`, hand checks; `make screenshots`; the full suite; a review of this task; `make build`.
+- [x] **Step 4:** docs, `CHANGELOG.md`, hand checks; `make screenshots`; the full suite; a review of this task; `make build`.
 
 After it: asking the user before an install, and again before releasing 1.5.2.
