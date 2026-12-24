@@ -415,7 +415,7 @@ final class WorkdeckTmuxControllerTests {
         #expect(mode == 0o700)
 
         let create = try #require(tmux.calls.first { $0.count > 4 && $0[4] == "new-session" })
-        #expect(create == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "abc-2", "-c", "/p/x",
+        #expect(create == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", "abc-2", "-c", "/p/x",
                            "-x", "120", "-y", "36", "--",
                            "/usr/bin/env", "COLORTERM=truecolor", "/bin/zsh",
                            scriptFolder.appending(path: script.lastPathComponent).path])

@@ -290,7 +290,7 @@ struct CLIResumeTests {
                                                                                                   resuming: "c1", trueColorInTmux: true)))
         // The size is this terminal's, whatever runs the tests.
         let created = try #require(run.tmux.calls.last)
-        #expect(Array(created.prefix(10)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path])
+        #expect(Array(created.prefix(11)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", "c1", "-c", project.path])
         #expect(Array(created.drop(while: { $0 != "--" }).dropFirst()) == ["/usr/bin/env", "COLORTERM=truecolor"] + command)
         #expect(run.launcher.launched == [run.attachArguments("c1")])
     }
@@ -480,7 +480,7 @@ struct CLIResumeTests {
         run.tmux.panePIDs = ["c1": 30]
         let result = await run.resume("c1")
         #expect(result == CLIResult(out: "", err: "", code: 0))
-        #expect(Array(try #require(run.tmux.calls.last).prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1-2"])
+        #expect(Array(try #require(run.tmux.calls.last).prefix(9)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", "c1-2"])
         #expect(run.launcher.launched == [run.attachArguments("c1-2")])
 
         // Open in another window: still refused without `--force`, then a session of its own.
@@ -547,7 +547,7 @@ struct CLIResumeTests {
         #expect(result.code == 0)
         let created = try #require(run.tmux.calls.last)
         #expect(created[4] == "new-session")
-        let id = created[7]
+        let id = created[8]
         #expect(UUID(uuidString: id) != nil && id == id.lowercased())
         #expect(created.last?.contains("--session-id " + id) == true)
         #expect(run.launcher.launched == [run.attachArguments(id)])

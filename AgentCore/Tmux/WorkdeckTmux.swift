@@ -94,10 +94,11 @@ nonisolated enum WorkdeckTmux {
         ["/usr/bin/env", "COLORTERM=truecolor"] + command
     }
 
-    /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`).
+    /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`). `-E`: the session keeps the
+    /// server's environment, whoever starts it, as with `attach`.
     static func newSession(name: String, directory: URL, columns: Int, rows: Int, command: [String]) -> [String] {
         let folder = directory.path.replacingOccurrences(of: "#", with: "##")
-        return ["new-session", "-d", "-s", name, "-c", folder, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
+        return ["new-session", "-d", "-E", "-s", name, "-c", folder, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
     }
 
     /// `-E`: a session keeps its environment. Without it one that attaches over SSH leaves its `SSH_CONNECTION` there and takes the

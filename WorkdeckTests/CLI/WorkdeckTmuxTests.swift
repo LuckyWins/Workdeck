@@ -56,7 +56,7 @@ struct WorkdeckTmuxTests {
         let folder = URL(filePath: "/tmp/a b'c")
         let command = ["/bin/zsh", "-c", "x; y"]
         let arguments = WorkdeckTmux.newSession(name: "n", directory: folder, columns: 120, rows: 40, command: command)
-        #expect(arguments == ["new-session", "-d", "-s", "n", "-c", "/tmp/a b'c", "-x", "120", "-y", "40", "--"] + command)
+        #expect(arguments == ["new-session", "-d", "-E", "-s", "n", "-c", "/tmp/a b'c", "-x", "120", "-y", "40", "--"] + command)
         let separator = try #require(arguments.firstIndex(of: "--"))
         #expect(Array(arguments[(separator + 1)...]) == command)
     }
@@ -65,7 +65,7 @@ struct WorkdeckTmuxTests {
     @Test func newSessionEscapesFormatsInTheFolder() {
         let folder = URL(filePath: "/Users/test/C#Sharp/#{session_name}")
         let arguments = WorkdeckTmux.newSession(name: "n", directory: folder, columns: 80, rows: 24, command: ["/bin/zsh", "-c", "echo #"])
-        #expect(arguments[5] == "/Users/test/C##Sharp/##{session_name}")
+        #expect(arguments[6] == "/Users/test/C##Sharp/##{session_name}")
         #expect(arguments.last == "echo #")
     }
 
