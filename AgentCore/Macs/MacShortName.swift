@@ -11,7 +11,8 @@ nonisolated enum MacShortName {
 
     /// "Mac mini — sam.rivers" and "Sam’s Mac mini" are "mini". The computer's name may be another Mac's word for itself.
     static func suggested(_ computerName: String) -> String {
-        var name = MacName.clean(computerName).trimmingCharacters(in: .whitespacesAndNewlines)
+        // macOS itself puts a no-break space before the dash in some languages.
+        var name = String(MacName.clean(computerName).map { $0.isWhitespace ? " " : $0 }).trimmingCharacters(in: .whitespaces)
         if let end = [" — ", " - ", " ("].compactMap({ name.range(of: $0)?.lowerBound }).min() { name = String(name[..<end]) }
         if let owner = ["’s ", "'s "].compactMap({ name.range(of: $0)?.upperBound }).min() { name = String(name[owner...]) }
         let words = name.split(separator: " ")

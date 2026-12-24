@@ -11,6 +11,12 @@ struct MacShortNameTests {
     ])
     func suggests(name: String, short: String) { #expect(MacShortName.suggested(name) == short) }
 
+    /// macOS puts a no-break space before the dash in some languages.
+    @Test func aNoBreakSpaceIsASpace() {
+        #expect(MacShortName.suggested("Mac mini\u{00A0}— sam.rivers") == "mini")
+        #expect(MacShortName.suggested("Sam’s\u{00A0}Mac\u{00A0}Studio") == "Studio")
+    }
+
     @Test func tellsEqualNamesApart() {
         #expect(MacShortName.distinct(["mini", "mini", "Studio"]) == ["mini", "mini 2", "Studio"])
         #expect(MacShortName.distinct(["mini", "mini 2", "mini"]) == ["mini", "mini 2", "mini 3"])
