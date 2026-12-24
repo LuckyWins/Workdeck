@@ -20,7 +20,7 @@ struct OtherMacsTests {
     }
 
     private func seen(_ id: MacID, _ status: MacStatus, name: String = "Mac mini") -> SeenMac {
-        SeenMac(id: id, name: name, version: "1.5.0", status: status)
+        SeenMac(id: id, name: name, fullName: name, version: "1.5.0", status: status)
     }
 
     @Test func oneIDOnTwoMacsIsTwoChats() {

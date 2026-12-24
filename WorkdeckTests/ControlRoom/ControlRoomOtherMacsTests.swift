@@ -33,7 +33,7 @@ struct ControlRoomOtherMacsTests {
     private static func name(_ session: String, on mac: MacID = .mini) -> String { MacChatID.make(mac, session)! }
 
     private func mac(_ status: MacStatus = .connected(since: fixedNow), _ id: MacID = .mini, _ name: String = "Mac mini") -> SeenMac {
-        SeenMac(id: id, name: name, version: "1.6.0", status: status)
+        SeenMac(id: id, name: name, fullName: name, version: "1.6.0", status: status)
     }
 
     /// Next to `chats` of this Mac, in tmux sessions of their names, `macs` with a link and no state yet.

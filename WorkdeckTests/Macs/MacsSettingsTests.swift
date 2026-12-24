@@ -224,21 +224,41 @@ final class MacsSettingsTests {
             let window = try #require(host.window)
             await expectSoon("its state and Workdeck there") { ["Mac mini", "connected", "Workdeck 1.5.0"].allSatisfy(words(host).contains) }
             var field: NSTextField? { ControlRoomGridViewsTests.views(NSTextField.self, in: host).first { $0.isEditable } }
-            @MainActor func rename(_ name: String) async {
-                #expect(Views.press("Rename", in: host))
-                await expectSoon("the field has the keyboard, its text selected") { field?.currentEditor()?.selectedRange.length == 8 }
+            var kept: String? { fake.macs.macs.first?.name }
+            #expect(field?.stringValue == "mini" && field?.placeholderString == "mini")
+            @MainActor func type(_ name: String) async {
+                window.makeFirstResponder(field)
+                await expectSoon("the field has the keyboard") { field?.currentEditor() != nil }
+                field?.currentEditor()?.selectAll(nil)
                 // SwiftUI hears of the focus some turns of the run loop after AppKit's field has it, and gives the row no Esc
                 // before that.
                 await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
                 for letter in name { ControlRoomNewChatCardTests.type(letter, in: window) }
+                await expectSoon("it is typed") { field?.stringValue == name }
             }
-            await rename("Attic")
+            @MainActor func leave() async {
+                window.makeFirstResponder(nil)
+                await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            }
+            await type("Attic")
             ControlRoomNewChatCardTests.escape(in: window)
-            await expectSoon("Esc ends it") { field == nil }
-            #expect(fake.macs.macs.first?.name == "Mac mini")
-            await rename("Office")
+            await expectSoon("Esc gives the name back") { field?.stringValue == "mini" }
+            await leave()
+            #expect(kept == "mini")
+            await type("Office")
             ControlRoomNewChatCardTests.return(in: window)
-            await expectSoon("Return keeps it") { field == nil && words(host).contains("Office") }
+            await expectSoon("Return keeps it") { kept == "Office" }
+            await leave()
+            await type("The big attic")
+            await leave()
+            await expectSoon("so does leaving the field, cut") { kept == "The big atti" && field?.stringValue == "The big atti" }
+            // Changed elsewhere, it is not written back.
+            fake.macs.rename(.mini, to: "Desk")
+            await expectSoon("the new one shows") { field?.stringValue == "Desk" }
+            await type(" ")
+            await leave()
+            await expectSoon("empty gives the suggestion back") { kept == "mini" && field?.stringValue == "mini" }
+            #expect(words(host).contains("Mac mini"), "its own name stays")
 
             #expect(Views.press("Remove…", in: host) && Views.press("Add a Mac…", in: host))
             #expect(removed == [.mini] && added == 1)
@@ -251,8 +271,8 @@ final class MacsSettingsTests {
         #expect(MacsDiagnostics.lines(macs: [], visitors: [], remoteLogin: nil)
             == ["Macs seen from here: 0", "Macs that see this one: 0; Remote Login: unknown"])
         let macs = [
-            SeenMac(id: .studio, name: "Studio", version: "1.5.0", status: .offline(.noAnswer, since: fixedNow)),
-            SeenMac(id: .mini, name: "Mac mini", version: "1.5.0", status: .connected(since: fixedNow)),
+            SeenMac(id: .studio, name: "Studio", fullName: "Studio", version: "1.5.0", status: .offline(.noAnswer, since: fixedNow)),
+            SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.5.0", status: .connected(since: fixedNow)),
         ]
         let visitors = [VisitorsController.Visitor(id: book, name: "MacBook Pro", connectedSince: fixedNow, lastSeen: fixedNow)]
         #expect(MacsDiagnostics.lines(macs: macs, visitors: visitors, remoteLogin: true)

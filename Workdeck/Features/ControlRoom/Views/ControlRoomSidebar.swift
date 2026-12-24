@@ -708,12 +708,12 @@ struct ControlRoomChatRow: View {
     /// limit · resets 17:40", "Fix the limiter, api-server, Claude Code, ended". A chat its limit stopped has no other state.
     static func railLabel(_ text: ControlRoomRowText, agent: AgentKind, state: ControlRoomChatState) -> String {
         let states = if case .stopped = state { [text.limit ?? state.word] } else { [state.word, text.limit].compactMap(\.self) }
-        return ([text.title, text.mac, text.project, agent.name].compactMap(\.self) + states).joined(separator: ", ")
+        return ([text.title, text.macFullName, text.project, agent.name].compactMap(\.self) + states).joined(separator: ", ")
     }
 
     /// "Fix the limiter · limit · resets 17:40", "Fix the limiter · api-server", "Fix the limiter · Mac mini"
     static func railHelp(_ text: ControlRoomRowText) -> String {
-        [text.title, text.mac, text.project, text.limit].compactMap(\.self).joined(separator: " · ")
+        [text.title, text.macFullName, text.project, text.limit].compactMap(\.self).joined(separator: " · ")
     }
 }
 

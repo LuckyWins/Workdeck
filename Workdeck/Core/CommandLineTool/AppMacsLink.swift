@@ -68,7 +68,7 @@ final class AppMacsLink: MacsControlling {
                 let status = visitor.connectedSince.map { MacStatus.connected(since: $0) } ?? .offline(.noAnswer, since: visitor.lastSeen)
                 return row(MacsReport.Row.id(ofVisitor: visitor.id), visitor.name, status)
             },
-            macs: macs.macs.map { row(MacsReport.Row.id(ofSeen: $0.id), $0.name, $0.status) },
+            macs: macs.macs.map { row(MacsReport.Row.id(ofSeen: $0.id), $0.fullName, $0.status) },
             invitation: visitors.invitation.map { MacsReport.Invitation(text: $0.text, until: $0.until) },
             isRemoteLoginOn: visitors.isRemoteLoginOn,
             candidates: isLooking ? finder.candidates : [])
@@ -159,7 +159,7 @@ final class AppMacsLink: MacsControlling {
     }
 
     private func shownName(_ mac: AddedMac) -> String {
-        let name = macs.macs.first { $0.id == mac.id }?.name ?? mac.name
+        let name = macs.macs.first { $0.id == mac.id }?.fullName ?? mac.name
         return name.allSatisfy(\.isWhitespace) ? MacName.none : name
     }
 
@@ -170,7 +170,7 @@ final class AppMacsLink: MacsControlling {
         if await macs.remove(id) { return .success(nil) }
         // There it is gone already.
         if case .offline(.removedThere, _) = mac.status { return .success(nil) }
-        return .success(MacsReport.keyStays(mac.name))
+        return .success(MacsReport.keyStays(mac.fullName))
     }
 
     func remove(visitor id: MacID) -> Result<String?, MacsRefusal> {

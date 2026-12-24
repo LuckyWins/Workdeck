@@ -5,8 +5,10 @@ import OSLog
 /// An added Mac as the list, Settings and the terminal show it.
 nonisolated struct SeenMac: Identifiable, Equatable, Sendable {
     let id: MacID
-    /// The one given here, else its own, with its chip when another has the same.
+    /// The short one, given here or suggested, with a number when another has the same (`MacShortName`).
     var name: String
+    /// The computer's own, with its chip when another has the same.
+    var fullName: String
     /// Workdeck's there.
     var version: String
     var status: MacStatus
@@ -113,10 +115,10 @@ final class MacsController {
         connections.forEach { $0.tryAgain() }
     }
 
-    /// An empty name gives the Mac's own back.
+    /// Its short name; an empty one gives the suggestion back.
     func rename(_ id: MacID, to name: String) {
         guard let connection = connection(id) else { return }
-        let given = MacName.clean(name.trimmingCharacters(in: .whitespacesAndNewlines))
+        let given = MacShortName.clean(name)
         connection.mac.givenName = given.isEmpty ? nil : given
         save(connection.mac)
         show()
@@ -267,11 +269,18 @@ final class MacsController {
     }
 
     private func show() {
-        let names = connections.map { $0.mac.givenName ?? $0.mac.name }
-        let shown = zip(connections, names).map { connection, name in
+        let short = MacShortName.distinct(connections.map { connection in
+            // One given before 1.5.2 may be longer.
+            let given = connection.mac.givenName.map(MacShortName.clean) ?? ""
+            return given.isEmpty ? MacShortName.suggested(connection.mac.name) : given
+        })
+        let own = connections.map { $0.mac.name.allSatisfy(\.isWhitespace) ? MacName.none : $0.mac.name }
+        let shown = connections.indices.map { index in
+            let (connection, name) = (connections[index], own[index])
             let mac = connection.mac
-            let isShared = names.count { $0 == name } > 1 && !mac.chip.isEmpty
-            return SeenMac(id: mac.id, name: isShared ? "\(name) (\(mac.chip))" : name, version: mac.version, status: connection.status)
+            let isShared = own.count { $0 == name } > 1 && !mac.chip.isEmpty
+            return SeenMac(id: mac.id, name: short[index], fullName: isShared ? "\(name) (\(mac.chip))" : name, version: mac.version,
+                           status: connection.status)
         }
         if shown != macs { macs = shown }
         others.update(shown)

@@ -84,7 +84,7 @@ struct ControlRoomMacRowsTests {
             }
             // Under the chats, this Mac first with how many it has, then the others as they are.
             let section = lines.drop { $0.text.uppercased() != "MACS" }
-            for text in ["Mac mini M2 Pro", "3 chats", "Mac mini", "connected", "Studio", "connecting"] {
+            for text in ["Mac mini M2 Pro", "3 chats", "mini", "connected", "Studio", "connecting"] {
                 let isShown = section.contains { $0.shows(text) }
                 #expect(isShown, "no \(text): \(section.map(\.text))")
             }
@@ -98,6 +98,8 @@ struct ControlRoomMacRowsTests {
         }
         #expect(ControlRoomMacRow(name: "Mac mini", note: "offline · 18:04", status: .offline(.noAnswer, since: fixedNow)).spoken == "Mac mini, offline · 18:04")
         #expect(ControlRoomMacRow(name: "MacBook Pro", note: "1 chat", status: nil).spoken == "MacBook Pro, this Mac, 1 chat")
+        #expect(ControlRoomMacRow(name: "mini", fullName: "Mac mini — sam.rivers", note: "2 chats", status: .connected(since: fixedNow)).spoken
+            == "mini, Mac mini — sam.rivers, 2 chats")
         // A disk while it is there, else a ring.
         let blue = try dot(.connecting)
         #expect(try dot(nil).isDisk && dot(.connected(since: fixedNow)).isDisk && !blue.isDisk && !dot(.offline(.noAnswer, since: nil)).isDisk)
@@ -213,9 +215,10 @@ struct ControlRoomMacRowsTests {
     @Test func theMenuFitsTheState() async throws {
         typealias Rows = ControlRoomMacRows
         #expect(Rows.actions(for: nil) == [.settings])
-        #expect(Rows.actions(for: .connected(since: fixedNow)) == [.settings, .remove])
-        #expect(Rows.actions(for: .connecting) == [.tryNow, .settings, .remove])
-        #expect(Rows.actions(for: .offline(.removedThere, since: nil)).map(\.title) == ["Try Now", "Settings…", "Remove…"])
+        // Settings… opens this Mac's, so no other Mac has it.
+        #expect(Rows.actions(for: .connected(since: fixedNow)) == [.rename, .remove])
+        #expect(Rows.actions(for: .connecting) == [.tryNow, .rename, .remove])
+        #expect(Rows.actions(for: .offline(.removedThere, since: nil)).map(\.title) == ["Try Now", "Rename…", "Remove…"])
 
         let macs = try added(.ends(255, errors: "ssh: connect to host studio.local port 22: Operation timed out\r\n"))
         let (room, defaults) = (ControlRoomFixture(), makeTestDefaults())
@@ -334,6 +337,67 @@ struct ControlRoomMacRowsTests {
         guard case let .removeMac(model) = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
         #expect(model.name == "Mac mini")
         controller.isOpen = false
+        macs.controller.stop()
+    }
+
+    // MARK: Rename
+
+    @Test func aMacIsRenamedOnItsCard() async throws {
+        let macs = try ControlRoomMacsFixture(added: [.made("Mac mini — sam.rivers"), .made("Studio", id: .studio)])
+        macs.controller.start()
+        try await cards.showWindow { window, _, grid in
+            grid.macs = macs.macs
+            var field: NSTextField? { Cards.field(ControlRoomText.renameMacField, in: window) }
+            var name: String? { macs.controller.macs.first?.name }
+            @MainActor func open() async throws -> RenameMacModel {
+                #expect(grid.openRenameMac(.mini))
+                guard case let .renameMac(model) = grid.dialogs.open else { throw CocoaError(.fileNoSuchFile) }
+                await Views.expectSoon("the field did not take the keyboard") { field?.currentEditor().map { $0 === window.firstResponder } == true }
+                return model
+            }
+            @MainActor func type(_ text: String) async {
+                field?.currentEditor()?.selectAll(nil)
+                for letter in text { Cards.type(letter, in: window) }
+                await Views.expectSoon { field?.stringValue == text }
+            }
+            #expect(!grid.openRenameMac(MacID("11111111-52d4-4c1a-9f6e-2a8d7b1c4e50")!))
+            let model = try await open()
+            #expect(model.fullName == "Mac mini — sam.rivers" && field?.stringValue == "mini")
+            #expect(!grid.openRenameMac(.studio), "one card at a time")
+            let lines = try Self.cardLines(in: window)
+            for text in ["Rename", "sam.rivers", "Up to 12 characters. Empty gives the suggested name back.", "Cancel"] {
+                #expect(lines.contains { $0.shows(text) }, "no \(text): \(lines.map(\.text))")
+            }
+            await type("Attic")
+            // A slip beside the card loses nothing typed.
+            grid.dialogs.dimClicked()
+            #expect(grid.dialogs.open != nil)
+            Cards.escape(in: window)
+            #expect(grid.dialogs.open == nil && name == "mini")
+            // From the menu.
+            ControlRoomMacRows(macs: macs.macs, grid: grid, chats: 1).perform(.rename, on: .mini)
+            await Views.expectSoon("the field did not take the keyboard") { field?.currentEditor().map { $0 === window.firstResponder } == true }
+            await type("Office")
+            Cards.return(in: window)
+            await Views.expectSoon { grid.dialogs.open == nil && name == "Office" }
+            _ = try await open()
+            await type(" ")
+            Cards.return(in: window)
+            await Views.expectSoon { grid.dialogs.open == nil && name == "mini" }
+        }
+        #expect(ControlRoomText.renameMacTitle("Mac mini — sam.rivers") == "Rename “Mac mini — sam.rivers”")
+        macs.controller.stop()
+    }
+
+    /// The number that tells it from another is not its name: a name left as it is stays the suggestion.
+    @Test func anUnchangedNameIsNotKept() throws {
+        let macs = try ControlRoomMacsFixture(added: [.made(), .made(id: .studio)])
+        macs.controller.start()
+        let model = try #require(RenameMacModel(.studio, macs: macs.controller))
+        #expect(model.text == "mini 2" && !model.isChanged)
+        model.rename()
+        macs.controller.rename(.mini, to: "Office")
+        #expect(macs.controller.macs.map(\.name) == ["Office", "mini"])
         macs.controller.stop()
     }
 

@@ -16,6 +16,8 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     var stop: ControlRoomChatState.Stop?
     /// The name of the other Mac it is on, and what it does there. For the screen only, as the title.
     var macName: String?
+    /// The computer's own.
+    var macFullName: String?
     var step: String?
 
     var id: String { chat.sessionID }
