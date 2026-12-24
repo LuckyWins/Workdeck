@@ -20,12 +20,14 @@ nonisolated struct LoopbackHostKeys: HostKeyReading {
     var refuses: @Sendable () -> Bool = { Self.refuses(port: 22) }
 
     func read() async throws -> [SSHPublicKey]? {
-        // Waits for the process: on a thread of its own, not one of the cooperative pool.
-        let result = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: runner.run(URL(filePath: "/usr/bin/ssh-keyscan"), arguments: ["-T", "3", "127.0.0.1"], timeout: 10))
-            }
+        // Waits for the process and the port: on a thread of its own, not one of the cooperative pool and never the caller's actor.
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try scan() }) }
         }
+    }
+
+    private func scan() throws -> [SSHPublicKey]? {
+        let result = runner.run(URL(filePath: "/usr/bin/ssh-keyscan"), arguments: ["-T", "3", "127.0.0.1"], timeout: 10)
         // Read after the scan, which may have had them made.
         let own = ownKeys(), keys = Self.keys(in: String(decoding: result.stdout, as: UTF8.self))?.filter(own.contains) ?? []
         guard keys.isEmpty else { return keys }

@@ -1240,7 +1240,7 @@ nonisolated extension ControlRoomText {
         "On \(mac): open Workdeck → Settings → Codex → Session hooks → Connect…"
     }
     static func macInstallTmux(on mac: String) -> AttributedString {
-        var command = AttributedString("brew install tmux")
+        var command = AttributedString(setupInstallCommand)
         command.inlinePresentationIntent = .code
         return AttributedString("On \(mac): open Workdeck's Set up Control Room and choose Install tmux…, or run ") + command + AttributedString(".")
     }
@@ -1287,16 +1287,18 @@ nonisolated extension ControlRoomText {
         }
     }
 
-    /// What the added Mac has and lacks for its chats to show and open here.
-    static func addMacThere(_ state: MacState) -> [(title: String, note: String?, isDone: Bool)] {
+    /// The added Mac in the steps for it: its short name is still being typed.
+    private static let addMacThat = "that Mac"
+    /// What the added Mac has and lacks for its chats to show and open here, in the words of its heading's line and How to….
+    static func addMacThere(_ state: MacState) -> [(title: String, note: [AttributedString], isDone: Bool)] {
         // As its chats show with either agent's.
         let (hasTmux, hasHooks) = (state.hasTmux, state.hasClaudeHooks || state.hasCodexHooks)
-        guard !hasTmux || !hasHooks else { return [("Its chats are in the list.", nil, true)] }
+        guard !hasTmux || !hasHooks else { return [("Its chats are in the list.", [], true)] }
         return [
-            hasTmux ? ("tmux", "Installed there", true)
-                : ("No tmux there", "Its terminals do not open here. Install it on that Mac: `\(setupInstallCommand)` in Terminal.", false),
-            hasHooks ? ("Session hooks", "On there", true)
-                : ("Session hooks are off there", "Its chats do not show. Turn them on in Workdeck on that Mac: Settings → Claude Code.", false),
+            hasTmux ? ("tmux", ["Installed there"], true)
+                : (macNoTmux, ControlRoomMacNote.noTmux.steps(on: addMacThat), false),
+            hasHooks ? ("Session hooks", ["On there"], true)
+                : (macHooksOff, ControlRoomMacNote.hooksOff.steps(on: addMacThat), false),
         ]
     }
     static func addMacAdded(_ mac: String) -> String { "\(mac) is added" }

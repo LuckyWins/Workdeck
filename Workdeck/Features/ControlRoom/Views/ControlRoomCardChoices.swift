@@ -156,7 +156,7 @@ struct ControlRoomCardStop: NSViewRepresentable {
                 guard let stop, let window = stop.window else { return }
                 window.makeFirstResponder(stop)
                 // Past the fold of a card that scrolls.
-                stop.scrollToVisible(stop.bounds)
+                ControlRoomCardFade.show(stop)
                 onTookKeyboard()
             }
         }

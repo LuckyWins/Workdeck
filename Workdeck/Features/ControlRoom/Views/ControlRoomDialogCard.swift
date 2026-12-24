@@ -74,11 +74,20 @@ struct ControlRoomCardActions {
 
 /// The rows of a card that scrolls fade into it at their lower edge while there are more under it, as the quick notes list
 /// does. The scroller shows only as one scrolls.
-private struct ControlRoomCardFade: ViewModifier {
+struct ControlRoomCardFade: ViewModifier {
     /// 0 with nothing under the edge, 1 once that is as tall as the fade.
     @State private var strength = 0.0
 
     private static let height: CGFloat = 30
+
+    /// Scrolls the least that shows `view` clear of the fade.
+    static func show(_ view: NSView) {
+        guard let document = view.enclosingScrollView?.documentView else { return }
+        var shown = view.convert(view.bounds, to: document)
+        if !document.isFlipped { shown.origin.y -= height }
+        shown.size.height += height
+        document.scrollToVisible(shown)
+    }
 
     func body(content: Content) -> some View {
         content

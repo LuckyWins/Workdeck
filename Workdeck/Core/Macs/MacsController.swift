@@ -3,7 +3,7 @@ import Observation
 import OSLog
 
 /// An added Mac as the list, Settings and the terminal show it.
-nonisolated struct SeenMac: Identifiable, Equatable, Sendable {
+nonisolated struct SeenMac: Identifiable, Equatable, Sendable, DescribedByType {
     let id: MacID
     /// The short one, given here or suggested, with a number when another has the same (`MacShortName`).
     var name: String
@@ -12,6 +12,8 @@ nonisolated struct SeenMac: Identifiable, Equatable, Sendable {
     /// Workdeck's there.
     var version: String
     var status: MacStatus
+
+    var type: String { "SeenMac" }
 }
 
 /// The Macs added here, each with its connection while Workdeck runs (other Macs spec §4, §5).

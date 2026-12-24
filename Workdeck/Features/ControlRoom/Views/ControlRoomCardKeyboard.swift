@@ -175,8 +175,7 @@ struct ControlRoomCardKeyboard: NSViewRepresentable {
                     window.makeFirstResponder(next)
                     // Past the fold of a card that scrolls; a multi-line field with the scroll view of its own.
                     let own = next.enclosingScrollView.flatMap { $0.documentView === next ? $0 : nil }
-                    let shown = own ?? next
-                    shown.scrollToVisible(shown.bounds)
+                    ControlRoomCardFade.show(own ?? next)
                     return
                 }
             }

@@ -393,6 +393,24 @@ struct ControlRoomMacRowsTests {
         macs.controller.stop()
     }
 
+    /// A Mac's names are for the screen: nothing that is logged or dumped has them.
+    @Test func whatNamesAMacDoesNotTellIt() throws {
+        let macs = try ControlRoomMacsFixture(added: [.made()])
+        macs.controller.start()
+        defer { macs.controller.stop() }
+        let model = try #require(RenameMacModel(.mini, macs: macs.controller))
+        model.text = "Office"
+        let seen = try #require(macs.controller.macs.first)
+        func told(_ value: Any) -> String {
+            var dumped = ""
+            dump(value, to: &dumped)
+            return "\(value) \(String(reflecting: value)) \(dumped)"
+        }
+        for text in [told(seen), told([seen]), told(model), told(ControlRoomDialogs.Kind.renameMac(model))] {
+            for name in ["mini", "Office"] { #expect(!text.contains(name), "\(text)") }
+        }
+    }
+
     // MARK: Remove
 
     @Test func offlineRemoveSaysTheKeyStays() async throws {

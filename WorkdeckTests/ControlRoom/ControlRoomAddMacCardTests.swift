@@ -294,7 +294,7 @@ struct ControlRoomAddMacCardTests {
             await macs.says(hooks: false, tmux: true)
             await Views.expectSoon("\(try Cards.lines(inTheCardOf: window).map(\.text))") {
                 let text = (try? Cards.lines(inPiecesOfTheCardOf: window).map(\.text).joined(separator: " ")) ?? ""
-                return ["Mac mini is added", "Short name", "Session hooks are off there", "Done"].allSatisfy(text.contains)
+                return ["Mac mini is added", "Short name", "Session hooks are off there", "On that Mac: open Workdeck", "Codex", "Done"].allSatisfy(text.contains)
             }
             // Connected there while the card shows.
             await macs.says(hooks: true, tmux: true)

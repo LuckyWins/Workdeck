@@ -33,16 +33,6 @@ nonisolated enum ControlRoomAddMacCardMetrics {
         ControlRoomDialogCardMetrics.system(.systemRed, in: appearance).withAlphaComponent(ControlRoomPaneMetrics.isDark(appearance) ? 0.14 : 0.12)
     }
     static let refusalText = ControlRoomDialogCardMetrics.color(0xFF, 0xC9, 0xC5, light: .labelColor)
-    /// The short name beside the Mac's chats: `#8FE0FF` on `#64D2FF` at 16 %; on a light window the blue every text has.
-    static let badge = NSColor(name: nil) { appearance in
-        ControlRoomPaneMetrics.isDark(appearance) ? ControlRoomPaneMetrics.rgb(0x8F, 0xE0, 0xFF) : ControlRoomTextColor.resolved(.systemBlue, in: appearance)
-    }
-    static let badgeFill = NSColor(name: nil) { appearance in
-        let isDark = ControlRoomPaneMetrics.isDark(appearance)
-        return (isDark ? ControlRoomPaneMetrics.rgb(0x64, 0xD2, 0xFF) : ControlRoomDialogCardMetrics.system(.systemBlue, in: appearance))
-            .withAlphaComponent(isDark ? 0.16 : 0.12)
-    }
-
     /// The space between lines of `size` pt text that are 1.45 times as tall as it.
     static func lineSpacing(size: CGFloat) -> CGFloat {
         ControlRoomSetupCardMetrics.lineSpacing(size: size, height: 1.45)
@@ -195,7 +185,7 @@ struct ControlRoomAddMacCard: View {
         if let there = model.there {
             VStack(spacing: ControlRoomSetupCardMetrics.rowSpacing) {
                 ForEach(Words.addMacThere(there), id: \.title) { row in
-                    ControlRoomSetupStep(title: row.title, note: row.note.map(Self.marked), step: row.isDone ? .done : .connect)
+                    ControlRoomSetupStep(title: row.title, note: Self.lines(row.note), step: row.isDone ? .done : .connect)
                 }
             }
         } else if model.isAwaitingState {
@@ -206,18 +196,10 @@ struct ControlRoomAddMacCard: View {
         }
     }
 
-    /// As it will stand, in as many characters as there is room for.
+    /// As it will stand there.
     private func badge(_ naming: RenameMacModel) -> some View {
         let name = MacShortName.clean(naming.text)
-        return HStack(spacing: 4) {
-            Image(systemName: "display").font(.system(size: 8, weight: .semibold))
-            Text(verbatim: name.isEmpty ? MacShortName.suggested(naming.fullName) : name).font(.system(size: 10.5, weight: .semibold))
-        }
-        .foregroundStyle(Color(nsColor: Card.badge))
-        .padding(.horizontal, 5)
-        .padding(.vertical, 1)
-        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(nsColor: Card.badgeFill)))
-        .fixedSize()
+        return ControlRoomMacBadge(name: name.isEmpty ? MacShortName.suggested(naming.fullName) : name, fullName: naming.fullName)
     }
 
     // MARK: What its buttons do
@@ -314,6 +296,12 @@ struct ControlRoomAddMacCard: View {
     private static func marked(_ text: String) -> Text {
         // Only what is in a line: "1." would begin a list, whose numbers a text does not draw.
         Text((try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(text))
+    }
+
+    /// Steps, a line each; `nil` without any.
+    private static func lines(_ steps: [AttributedString]) -> Text? {
+        guard let first = steps.first else { return nil }
+        return Text(steps.dropFirst().reduce(first) { $0 + AttributedString("\n") + $1 })
     }
 
     private func title(_ text: String) -> some View {

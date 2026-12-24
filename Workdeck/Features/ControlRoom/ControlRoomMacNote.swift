@@ -12,6 +12,14 @@ nonisolated enum ControlRoomMacNote: Equatable {
         }
     }
 
+    /// What to do about it on `mac`, a step a line.
+    func steps(on mac: String) -> [AttributedString] {
+        switch self {
+        case .hooksOff: [AttributedString(ControlRoomText.macConnectClaude(on: mac)), AttributedString(ControlRoomText.macConnectCodex(on: mac))]
+        case .noTmux: [ControlRoomText.macInstallTmux(on: mac)]
+        }
+    }
+
     /// `nil` when nothing is missing, and without a state: the Mac's heading says then that it is away. Without hooks there is
     /// no chat to open, so that goes first.
     static func of(_ state: MacState?) -> ControlRoomMacNote? {
@@ -28,11 +36,5 @@ nonisolated struct ControlRoomMacHelp: Equatable, DescribedByType {
 
     var type: String { "ControlRoomMacHelp" }
 
-    /// A step a line.
-    var steps: [AttributedString] {
-        switch note {
-        case .hooksOff: [AttributedString(ControlRoomText.macConnectClaude(on: name)), AttributedString(ControlRoomText.macConnectCodex(on: name))]
-        case .noTmux: [ControlRoomText.macInstallTmux(on: name)]
-        }
-    }
+    var steps: [AttributedString] { note.steps(on: name) }
 }

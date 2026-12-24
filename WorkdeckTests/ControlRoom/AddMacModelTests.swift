@@ -339,9 +339,13 @@ struct AddMacModelTests {
         }
         #expect(rows(true, false, true) == ["Its chats are in the list."])
         #expect(rows(false, true, true) == ["Its chats are in the list."])
-        #expect(rows(false, false, true) == ["tmux", "Session hooks are off there"])
-        #expect(rows(true, false, false) == ["No tmux there", "Session hooks"])
-        #expect(rows(false, false, false) == ["No tmux there", "Session hooks are off there"])
+        let (noTmux, hooksOff) = (ControlRoomMacNote.noTmux.text, ControlRoomMacNote.hooksOff.text)
+        #expect(rows(false, false, true) == ["tmux", hooksOff])
+        #expect(rows(true, false, false) == [noTmux, "Session hooks"])
+        #expect(rows(false, false, false) == [noTmux, hooksOff])
+        // What to do there is How to…'s, word for word.
+        let missing = ControlRoomText.addMacThere(MacState(chats: [], hasTmux: false, hasClaudeHooks: false, hasCodexHooks: false))
+        #expect(missing.map(\.note) == [.noTmux, .hooksOff].map { ControlRoomMacHelp(name: "that Mac", note: $0).steps })
     }
 
     // MARK: Closing

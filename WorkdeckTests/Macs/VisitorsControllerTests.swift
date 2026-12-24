@@ -1047,6 +1047,16 @@ struct VisitorsControllerTests {
         }
     }
 
+    /// A port that gives no answer holds whoever asks for a second: not the main actor.
+    @MainActor @Test func thePortIsAskedOffTheMainThread() async throws {
+        let runner = FakeProcessRunner(ProcessResult(exitCode: 1, stdout: Data(), timedOut: false)), onMain = Mutex<[Bool]>([])
+        let keys = try await LoopbackHostKeys(runner: runner, folder: home, refuses: {
+            onMain.withLock { $0.append(Thread.isMainThread) }
+            return true
+        }).read()
+        #expect(keys == nil && onMain.withLock { $0 } == [false])
+    }
+
     /// A port of the test's own: taken it answers, given back it refuses. One that is bound without listening gives no answer.
     @Test func aRefusalIsKnownFromAnAnswer() throws {
         let listener = socket(AF_INET, SOCK_STREAM, 0)

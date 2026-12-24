@@ -214,6 +214,25 @@ struct ControlRoomSetupCardTests {
         }
     }
 
+    /// Each button Tab goes to is clear of the lower fade, which would dim the one with the keyboard.
+    @Test func tabNeverLeavesAButtonUnderTheFade() async throws {
+        try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 600), isFirstRun: true) { window, _, _ in
+            var passed: [String] = []
+            for modifiers in [NSEvent.ModifierFlags](repeating: [], count: 6) + [NSEvent.ModifierFlags](repeating: .shift, count: 6) {
+                Cards.tab(modifiers, in: window)
+                await ControlRoomHosting.poll(timeout: .milliseconds(100)) { false }
+                let stop = try #require(window.firstResponder as? ControlRoomCardStop.Stop)
+                let scroll = try #require(stop.enclosingScrollView), document = try #require(scroll.documentView)
+                let under = document.frame.height - scroll.documentVisibleRect.maxY
+                let clear = scroll.documentVisibleRect.maxY - stop.convert(stop.bounds, to: document).maxY
+                let name = stop.accessibilityLabel() ?? ""
+                #expect(under <= 1 || clear >= 29, "\(name): \(clear) over the edge, \(under) under it")
+                passed.append(name)
+            }
+            #expect(Set(passed).count > 1, "\(passed)")
+        }
+    }
+
     // MARK: What it does
 
     /// Space on "Turn On" (Tab goes to it first): the row is checked, its button gone, and the card keeps the keyboard.
@@ -344,6 +363,63 @@ struct ControlRoomSetupCardTests {
         }
     }
 
+    /// In the least height a list longer than the window scrolls its last row clear of the line, and each takes its click.
+    @Test func theListsLastRowScrollsClearOfTheLine() async throws {
+        let macs = try ControlRoomMacsFixture()
+        for index in 0..<8 {
+            var event = HookEvent(time: setup.room.now.addingTimeInterval(-Double(300 + index) * 60), name: .userPromptSubmit, sessionID: "ended-\(index)")
+            event.cwd = "/p/landing"
+            writeSessionEvent(event, to: setup.room.claudeLive)
+            event.name = .sessionEnd
+            event.time += 30
+            writeSessionEvent(event, to: setup.room.claudeLive)
+        }
+        let size = CGSize(width: 1200, height: 420 + ControlRoomLoadMetrics.height)
+        try await showWindow(size, opensCard: false, state: ControlRoomWindowState(showsEnded: true)) { window, room, grid in
+            grid.macs = macs.macs
+            await Views.expectSoon("Ended is short: \(room.ended.count)") { room.ended.count > 8 }
+            await Views.expectSoon { grid.setup?.firstMissing != nil }
+            let content = try #require(window.contentView)
+            let table = try #require(Views.views(NSTableView.self, in: content).first), scroll = try #require(table.enclosingScrollView)
+            await Views.expectSoon("it does not scroll") { table.frame.height > scroll.frame.height + 40 }
+            @MainActor func toTheEnd() async {
+                let end = table.frame.height - scroll.contentView.bounds.height + scroll.contentInsets.bottom
+                scroll.contentView.scroll(to: CGPoint(x: 0, y: end))
+                scroll.reflectScrolledClipView(scroll.contentView)
+                await ControlRoomHosting.poll(timeout: .milliseconds(300)) { false }
+            }
+            @MainActor func setUp() throws -> Cards.Line {
+                let area = try #require(Views.detailFrame(in: window))
+                let lines = try Cards.lines(in: window, area: CGRect(x: 0, y: area.maxY - 140, width: area.minX, height: 140))
+                return try #require(lines.first { $0.shows("Set up") }, "\(lines.map(\.text))")
+            }
+            // The list makes its last rows, and knows their heights, only once it is there.
+            var (last, read): (Cards.Line?, [Cards.Line]) = (nil, [])
+            for _ in 0..<10 {
+                await toTheEnd()
+                read = try ControlRoomMacRowsTests.list(in: window)
+                let found = read.first { $0.shows("Add a Mac") }
+                defer { last = found }
+                if let found, let last, abs(found.frame.minY - last.frame.minY) < 1 { break }
+            }
+            let place = "\(table.frame), \(scroll.contentView.bounds), \(scroll.contentInsets), \(read.map(\.text))"
+            let add = try #require(last, "\(place)")
+            let open = try setUp()
+            // The line's box begins 8 pt over its text and the button's.
+            #expect(add.frame.maxY < open.frame.minY - 12, "\(add.frame) under \(open.frame)")
+            #expect(add.frame.minY > scroll.frameInContent.minY)
+            Views.click(at: add.frame.center, in: window)
+            guard case .addMac = grid.dialogs.open else {
+                let hit = content.superview?.hitTest(content.convert(add.frame.center, to: content.superview))
+                return #expect(Bool(false), "Add a Mac… opened no card: \(add.frame), \(open.frame), \(place), \(String(describing: hit))")
+            }
+            grid.dialogs.close()
+            await Views.expectSoon { Views.shownCard(in: window) == nil }
+            Views.click(at: open.frame.center, in: window)
+            guard case .setup = grid.dialogs.open else { return #expect(Bool(false), "Set up… opened no card") }
+        }
+    }
+
     /// The collapsed list has no room for it, and nothing is looked at for it.
     @Test func theCollapsedListHasNoLine() async throws {
         try await showWindow(CGSize(width: ControlRoomWindow.minWidth, height: 700), opensCard: false) { window, _, grid in
@@ -450,12 +526,13 @@ struct ControlRoomSetupCardTests {
     /// the setting is off and the hooks are not connected unless the test says so.
     private func showWindow(
         _ size: CGSize = CGSize(width: 1400, height: 900), isFirstRun: Bool = false,
-        opensCard: Bool = true, _ body: (NSWindow, ControlRoomController, ControlRoomGridController) async throws -> Void
+        opensCard: Bool = true, state: ControlRoomWindowState = ControlRoomWindowState(),
+        _ body: (NSWindow, ControlRoomController, ControlRoomGridController) async throws -> Void
     ) async throws {
         await setup.room.fill()
         if !isFirstRun { setup.store.saveWelcomeShown() }
         let (controller, grid) = setup.make()
-        let view = ControlRoomWindow(controller: controller, grid: grid)
+        let view = ControlRoomWindow(controller: controller, grid: grid, initialState: state)
             .environment(\.controlRoomPaneTmux, Views.sleepingClient)
             .environment(\.controlRoomSettingsOpener, ControlRoomSettingsOpener(opener: ObjectIdentifier(settingsWindow)) { [settingsWindow, setup] in
                 settingsWindow.opened.append(setup.sessions.hooksReview != nil)
