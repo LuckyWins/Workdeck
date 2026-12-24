@@ -6,6 +6,8 @@ nonisolated enum ControlRoomLoadMetrics {
     static let height: CGFloat = 30
     static let padding: CGFloat = 14
     static let tile: CGFloat = 15
+    /// "100%" is 34 pt, the artboard's 32 cut it.
+    static let percent: CGFloat = 36
     static let bar = CGSize(width: 2, height: 16)
     static let barGap: CGFloat = 1
 
@@ -56,31 +58,38 @@ struct ControlRoomLoadItem: Identifiable, LoadUntold {
     let project: String?
     /// The pane a chat is in, from 0.
     let slot: Int?
+    /// It ended while the list held its rows: nowhere to go, and nothing to tell.
+    let isGone: Bool
 
     var id: LoadRow.ID { row.id }
 
-    /// `nil` for a chat that ended since the reading.
-    init?(_ row: LoadRow, controller: ControlRoomController, grid: ControlRoomGridController) {
+    /// `nil` for a chat that ended since the reading. One that ended in a held list keeps `known`, the name it had.
+    init?(
+        _ row: LoadRow, controller: ControlRoomController, grid: ControlRoomGridController, isGone: Bool = false,
+        known: (project: String, title: String?)? = nil
+    ) {
         self.row = row
         switch row.owner {
         case let .chat(id):
-            guard let chat = controller.loadName(of: id) else { return nil }
+            let live = controller.loadName(of: id)
+            guard let chat = live ?? known else { return nil }
             name = ControlRoomText.chat(project: chat.project, title: ControlRoomText.chatName(chat.title))
-            (self.chat, project) = (id, chat.project)
+            self.isGone = isGone || live == nil
+            (self.chat, project) = (self.isGone ? nil : id, chat.project)
             slot = Self.slot(of: id, controller: controller, grid: grid)
-        case let .program(program): (name, chat, project, slot) = (program, nil, nil, nil)
-        case .others: (name, chat, project, slot) = (ControlRoomText.loadOthers, nil, nil, nil)
+        case let .program(program): (name, chat, project, slot, self.isGone) = (program, nil, nil, nil, isGone)
+        case .others: (name, chat, project, slot, self.isGone) = (ControlRoomText.loadOthers, nil, nil, nil, isGone)
         }
     }
 
-    /// Picks the chat in the list, as a click there does, and gives its pane the keyboard; nothing opens or moves. A chat that
-    /// ended meanwhile is nowhere to go.
+    /// Picks the chat in the list, as a click there does, and gives its pane the keyboard, unless the zoom hides it; nothing
+    /// opens or moves. A chat that ended meanwhile is nowhere to go.
     static func go(to id: String, load: LoadModel, controller: ControlRoomController, grid: ControlRoomGridController) {
         guard controller.loadName(of: id) != nil else { return }
         load.closeList()
         // One without a prompt yet is not in the list.
         if controller.live.contains(where: { $0.id == id }) { controller.filter.chat = id }
-        if let slot = slot(of: id, controller: controller, grid: grid) { grid.focus(slot) }
+        if let slot = slot(of: id, controller: controller, grid: grid), grid.zoomedSlot == nil || grid.zoomedSlot == slot { grid.focus(slot) }
     }
 
     private static func slot(of id: String, controller: ControlRoomController, grid: ControlRoomGridController) -> Int? {
@@ -123,6 +132,7 @@ struct ControlRoomLoadBar: View {
             .fixedSize()
             .help(ControlRoomText.loadListTitle)
             .accessibilityLabel(ControlRoomText.loadWhatRuns)
+            .accessibilityValue(load.isListOpen ? ControlRoomText.loadListOpen : ControlRoomText.loadListClosed)
         }
         .font(.system(size: 11.5))
         .foregroundStyle(Color(nsColor: Metrics.gray))
@@ -149,7 +159,7 @@ struct ControlRoomLoadBar: View {
                 Text(ControlRoomText.loadPercent(state.processor))
                     .fontWeight(.semibold)
                     .monospacedDigit()
-                    .frame(width: 32, alignment: .trailing)
+                    .frame(width: Metrics.percent, alignment: .trailing)
                 ControlRoomLoadGraph(bars: state.graph, isColored: state.processorLevel > .calm)
             }
             .foregroundStyle(Metrics.hue(state.processorLevel))

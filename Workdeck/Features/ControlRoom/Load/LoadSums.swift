@@ -4,6 +4,11 @@ import Foundation
 nonisolated enum LoadSums {
     /// `chats`: the live chats by their agent's process; a process that several have is no chat's.
     static func tick(from old: LoadReading, to new: LoadReading, chats: [Int32: [String]]) -> LoadTick? {
+        var names = LoadNames()
+        return tick(from: old, to: new, chats: chats, names: &names)
+    }
+
+    static func tick(from old: LoadReading, to new: LoadReading, chats: [Int32: [String]], names: inout LoadNames) -> LoadTick? {
         let elapsed = (new.at - old.at) / .seconds(1)
         guard elapsed >= 1, new.allTicks > old.allTicks else { return nil }
         let busy = new.busyTicks > old.busyTicks ? new.busyTicks - old.busyTicks : 0
@@ -12,10 +17,11 @@ nonisolated enum LoadSums {
 
         let running = byPID(new.processes)
         let times = times(from: old, to: new, whole: whole)
-        var sums: [Key: Sum] = [:]
+        names.read(new.processes)
+        var sums: [LoadNames.Program: Sum] = [:]
         for process in new.processes {
-            guard let time = times[process.id], let key = key(of: process, in: running, chats: chats) else { continue }
-            sums[key, default: Sum()].add(process, time: time)
+            guard let time = times[process.id], let key = program(of: process, in: running, chats: chats, names: names) else { continue }
+            sums[key, default: Sum()].add(process, name: names.of(process.file)?.file, time: time)
         }
 
         let shares = sums.values.reduce(0) { $0 + Double($1.time) } / whole
@@ -32,24 +38,19 @@ nonisolated enum LoadSums {
         return LoadTick(processor: processor, pressure: new.pressure, swap: new.swap, rows: rows)
     }
 
-    private struct Key: Hashable {
-        let owner: LoadOwner
-        var isFromBuild = false
-    }
-
     private struct Sum {
         var time: UInt64 = 0
         var memory: UInt64 = 0
         var processes = 0
         private var programs: [String: (time: UInt64, memory: UInt64)] = [:]
 
-        mutating func add(_ process: LoadProcess, time: UInt64) {
+        mutating func add(_ process: LoadProcess, name: String?, time: UInt64) {
             self.time += time
             memory += process.memory
             processes += 1
-            guard let file = process.file else { return }
-            let program = programs[LoadSums.name(file)] ?? (0, 0)
-            programs[LoadSums.name(file)] = (program.time + time, program.memory + process.memory)
+            guard let name else { return }
+            let program = programs[name] ?? (0, 0)
+            programs[name] = (program.time + time, program.memory + process.memory)
         }
 
         /// The program with the most time, all its processes together; with the most memory when none did anything.
@@ -100,38 +101,23 @@ nonisolated enum LoadSums {
     // MARK: Whose
 
     /// The chat's or program's; `nil` when nothing names it.
-    private static func key(of process: LoadProcess, in running: [Int32: LoadProcess], chats: [Int32: [String]]) -> Key? {
+    private static func program(
+        of process: LoadProcess, in running: [Int32: LoadProcess], chats: [Int32: [String]], names: LoadNames
+    ) -> LoadNames.Program? {
         if let agent = line(of: process, in: running).first(where: { chats[$0.id.pid] != nil }) {
             // One that several chats share is a program, with all it started.
-            return chat(of: agent.id.pid, in: chats).map { Key(owner: .chat($0)) } ?? agent.file.map(program)
+            return chat(of: agent.id.pid, in: chats).map { LoadNames.Program(owner: .chat($0)) } ?? names.of(agent.file)?.program
         }
         // What tmux or an agent started is not theirs: each names itself.
-        if let responsible = process.responsible, let file = running[responsible]?.file, name(file) != "tmux",
+        if let responsible = process.responsible, let name = names.of(running[responsible]?.file), name.file != "tmux",
            chat(of: responsible, in: chats) == nil {
-            return program(file)
+            return name.program
         }
-        return process.file.map(program)
-    }
-
-    /// The outermost app the file is in, else the file.
-    private static func program(_ file: String) -> Key {
-        let parts = file.split(separator: "/")
-        guard let app = parts.firstIndex(where: { $0.hasSuffix(".app") }) else { return Key(owner: .program(name(file))) }
-        let folder = "/" + parts[..<app].joined(separator: "/") + "/"
-        return Key(owner: .program(String(parts[app].dropLast(4))),
-                   isFromBuild: folder.contains("/DerivedData/") || folder.contains("/Build/Products/"))
+        return names.of(process.file)?.program
     }
 
     private static func chat(of pid: Int32, in chats: [Int32: [String]]) -> String? {
         chats[pid].flatMap { $0.count == 1 ? $0[0] : nil }
-    }
-
-    /// The file's name. Of one that is only a version, as Claude Code's `claude/versions/2.1.357`, the folder's that holds
-    /// the versions.
-    private static func name(_ file: String) -> String {
-        let parts = file.split(separator: "/")
-        let name = parts.last { $0 != "versions" && $0.wholeMatch(of: /\d+(\.\d+)+(-[\w.]+)?/) == nil }
-        return (name ?? parts.last).map(String.init) ?? file
     }
 
     // MARK: The processes

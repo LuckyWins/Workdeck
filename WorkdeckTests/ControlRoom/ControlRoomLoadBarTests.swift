@@ -164,6 +164,20 @@ struct ControlRoomLoadBarTests {
         }
     }
 
+    /// The processor when it matters most, and nothing beside it moves for it.
+    @Test func aFullProcessorIsReadWhole() async throws {
+        overload()
+        try await show { window, _, _, _ in
+            @MainActor func memory() throws -> CGFloat { try #require(try Self.barLines(in: window).first { $0.shows("Memory") }).frame.minX }
+            let before = try memory()
+            mac.state.withLock { $0.others = 1.5 }
+            await mac.pass(2)
+            await settle()
+            #expect(try Self.shows("100%", in: Self.barLines(in: window)))
+            #expect(try abs(memory() - before) < 1.5)
+        }
+    }
+
     @Test func voiceOverHearsTheColorOnly() async throws {
         calm()
         let room = fixture.makeController(), grid = fixture.makeGrid(for: room)
@@ -269,6 +283,123 @@ struct ControlRoomLoadBarTests {
             #expect(load.state.rows().first?.owner == .chat("migrate"))
             Views.click(at: place, in: window)
             #expect(room.filter.chat == "review")
+        }
+    }
+
+    private static func pointer(_ type: NSEvent.EventType, in window: NSWindow) throws -> NSEvent {
+        try #require(NSEvent.enterExitEvent(
+            with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+            eventNumber: 0, trackingNumber: 0, userData: nil
+        ))
+    }
+
+    /// A row that ends under the pointer moves none: the click still means the row it is on.
+    @Test func aRowThatEndsKeepsItsPlace() async throws {
+        overload()
+        mac.state.withLock { $0.programs[201] = .init(cores: 0.2, file: "/usr/bin/cc", gigabytes: 0.5) }
+        try await show { window, room, _, load in
+            try await openList(in: window, load)
+            let list = try #require(Self.listView(in: window)), height = list.host.frame.height
+            let places = try ["Review screen", "Add last_seen", "Safari", "macOS and others"].map { try Self.row($0, in: window) }
+            list.mouseEntered(with: try Self.pointer(.mouseEntered, in: window))
+            // A chat and a program end, one gets a second process and a new one comes.
+            fixture.lists.claude.removeAll { $0.id == "migrate" }
+            mac.state.withLock {
+                $0.programs[101] = nil
+                $0.programs[201] = nil
+                $0.programs[202] = .init(cores: 2, file: "/usr/bin/ld", gigabytes: 0.5)
+                $0.programs[203] = .init(cores: 0.1, file: "/Applications/Safari.app/Contents/MacOS/Safari", gigabytes: 0.1)
+            }
+            // A new process has numbers from its second reading on.
+            await mac.pass(2)
+            await Views.expectSoon { room.live.allSatisfy { $0.id != "migrate" } }
+            await settle()
+            #expect(list.host.frame.height == height)
+            let after = try ["Review screen", "Add last_seen", "Safari", "macOS and others"].map { try Self.row($0, in: window) }
+            // A name goes up by half a line in its row when a second line comes; the rows are 40 pt apart.
+            #expect(zip(places, after).allSatisfy { abs($0.y - $1.y) < 10 }, "\(places) \(after)")
+            #expect(load.goneRows.map(\.owner).contains(.chat("migrate")) && !load.listRows.contains { $0.owner == .program("ld") })
+            var lines = try Cards.lines(in: window, area: Self.listArea(in: window))
+            #expect(!lines.contains { ["9%", "1.2 GB"].contains($0.text) }, "an ended row has numbers")
+            if let folder = ControlRoomHosting.renderFolder {
+                let rep = try ControlRoomComposerViewTests.snapshot(window)
+                try #require(rep.representation(using: .png, properties: [:])).write(to: folder.appending(path: "load-held-dark.png"))
+            }
+            // The ended chat is no button.
+            Views.click(at: places[1], in: window)
+            #expect(room.filter.chat == nil && load.isListOpen)
+            list.mouseExited(with: try Self.pointer(.mouseExited, in: window))
+            await settle()
+            lines = try Cards.lines(in: window, area: Self.listArea(in: window))
+            #expect(!Self.shows("Add last_seen", in: lines) && load.listRows.map(\.owner).prefix(2) == [.chat("review"), .program("ld")])
+        }
+    }
+
+    /// Nothing opens or moves: with another pane zoomed only the feed changes.
+    @Test func aClickLeavesTheZoom() async throws {
+        overload()
+        try await show { window, room, grid, load in
+            grid.focus(1)
+            grid.toggleZoom(of: 1)
+            await settle()
+            #expect(grid.zoomedSlot == 1)
+            let before = window.firstResponder
+            ControlRoomLoadItem.go(to: "review", load: load, controller: room, grid: grid)
+            await settle()
+            #expect(room.filter.chat == "review" && grid.zoomedSlot == 1 && grid.focusRequest == nil && window.firstResponder === before)
+        }
+    }
+
+    /// What lies under the open list hears of the pointer through its tracking areas.
+    @Test func nothingUnderTheListTakesThePointer() async throws {
+        overload()
+        try await show { window, _, grid, load in
+            let borders = try #require(window.contentView.flatMap { Views.views(ControlRoomGridBordersView.self, in: $0).first })
+            let gap = borders.convert(CGPoint(x: borders.bounds.midX, y: borders.bounds.height / 4), to: borders.superview)
+            #expect(borders.hitTest(gap) != nil)
+            #expect(!Views.views(ControlRoomBorderGrabView.self, in: try #require(window.contentView)).isEmpty)
+            try await openList(in: window, load)
+            #expect(borders.hitTest(gap) == nil)
+            load.closeList()
+            await Views.expectSoon { borders.hitTest(gap) != nil }
+        }
+        try await show(CGSize(width: 1000, height: 700)) { window, _, _, load in
+            let content = try #require(window.contentView)
+            let item = try #require(Views.views(ControlRoomRailItem.ItemView.self, in: content).first { $0.pick == .chat("review") })
+            @MainActor func rest(at x: CGFloat) throws {
+                let event = try #require(NSEvent.mouseEvent(
+                    with: .mouseMoved, location: CGPoint(x: x, y: 300), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 0, clickCount: 0, pressure: 0
+                ))
+                item.mouseMoved(with: event)
+            }
+            @MainActor func shows() -> Bool { !Views.views(ControlRoomRailCardView.self, in: content).isEmpty }
+            try rest(at: 20)
+            await Views.expectSoon("no row") { shows() }
+            try await openList(in: window, load)
+            await Views.expectSoon("the row stayed") { !shows() }
+            try rest(at: 24)
+            await ControlRoomHosting.poll(timeout: .milliseconds(600)) { false }
+            #expect(!shows())
+        }
+    }
+
+    /// An input method's Esc cancels what it composes.
+    @Test func aCompositionKeepsItsEsc() async throws {
+        overload()
+        try await show { window, _, _, load in
+            let field = try #require(ControlRoomComposerViewTests.field(in: window))
+            window.makeFirstResponder(field)
+            try await openList(in: window, load)
+            let none = NSRange(location: NSNotFound, length: 0)
+            let escape = try #require(NSEvent.keyEvent(
+                with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: UInt16(kVK_Escape)
+            ))
+            field.setMarkedText("にほ", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)
+            #expect(Views.localKeyMonitors(escape) != nil && load.isListOpen)
+            field.setMarkedText("", selectedRange: NSRange(location: 0, length: 0), replacementRange: none)
+            #expect(Views.localKeyMonitors(escape) == nil && !load.isListOpen)
         }
     }
 

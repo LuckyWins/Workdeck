@@ -146,7 +146,8 @@ struct ControlRoomWindowKeys: NSViewRepresentable {
             if let shown = card?() {
                 return take(event, for: shown, in: window)
             }
-            if Int(event.keyCode) == kVK_Escape, !event.isARepeat, !event.modifierFlags.contains(.command), onEscape?() == true {
+            if Int(event.keyCode) == kVK_Escape, !event.isARepeat, !event.modifierFlags.contains(.command),
+               !ControlRoomCardKeyboard.Holder.hasMarkedText(in: window), onEscape?() == true {
                 answeredKey = event.keyCode
                 return nil
             }
