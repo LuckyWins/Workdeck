@@ -71,6 +71,49 @@ struct SessionInstancesTests {
         #expect(extraHooks.status == .notConnected)
     }
 
+    // MARK: Since when main has them (other Macs clarity spec §3)
+
+    private var connectedAt: Date? { ClaudeCodeSettings(defaults: defaults).hooksConnectedAt }
+
+    @Test func connectKeepsWhenAndDisconnectForgets() {
+        let controller = makeController()
+        controller.start()
+        #expect(connectedAt == nil)
+        mainHooks.connectError = ClaudeConnectorError.invalidSettings
+        controller.connectHooks()
+        #expect(connectedAt == nil, "nothing was written")
+        mainHooks.connectError = nil
+        controller.connectHooks()
+        #expect(connectedAt == controller.store.now)
+        // Written again where they were: the chats since then reported.
+        let before = Date(timeIntervalSince1970: 1000)
+        controller.settings.hooksConnectedAt = before
+        controller.connectHooks()
+        controller.settleNothingToWrite(.connect)
+        #expect(connectedAt == before)
+        controller.disconnectHooks()
+        #expect(connectedAt == nil)
+    }
+
+    /// Hooks of an earlier Workdeck, or put there by hand: nobody knows since when.
+    @Test func hooksThatWereThereHaveNoDate() {
+        mainHooks.status = .connected
+        let controller = makeController()
+        controller.start()
+        controller.settleNothingToWrite(.connect)
+        controller.connectHooks()
+        #expect(controller.isHooksConnected && connectedAt == nil)
+    }
+
+    /// Workdeck renews the command's path as it starts.
+    @Test func aRenewalKeepsTheDate() {
+        mainHooks.status = .connected
+        let before = Date(timeIntervalSince1970: 1000)
+        ClaudeCodeSettings(defaults: defaults).hooksConnectedAt = before
+        makeController().start()
+        #expect(!mainHooks.repairs.isEmpty && connectedAt == before)
+    }
+
     @Test func startConnectsExtrasWhenMainIsConnected() {
         mainHooks.status = .connected
         let controller = makeController()

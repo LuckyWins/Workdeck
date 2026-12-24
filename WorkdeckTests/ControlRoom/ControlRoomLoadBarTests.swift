@@ -480,7 +480,7 @@ struct ControlRoomLoadBarTests {
     @Test func aWindowThatIsNotSeenReadsNothing() async throws {
         calm()
         try await show { window, room, _, load in
-            let unseen = UnseenChats(processes: FakeClaudeProcesses(), clock: ManualClock(), hasHooks: { true }, known: { [] })
+            let unseen = UnseenChats(processes: FakeClaudeProcesses(), clock: ManualClock(), connectedAt: { .distantPast }, accountsWithoutHooks: { [] }, known: { [] })
             room.unseenChats = unseen
             unseen.isShown = true
             #expect(load.isShown)

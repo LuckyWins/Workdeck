@@ -1234,6 +1234,7 @@ final class ControlRoomController {
         rebuildWaitingRequests(now: now)
         rebuildRows()
         requestReads()
+        if liveChanged { unseenChats?.chatsChanged() }
     }
 
     /// Asks the reader for what the window shows: the rows' titles and previews, the feed's words, prompts and calls,

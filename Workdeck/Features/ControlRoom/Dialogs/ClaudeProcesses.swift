@@ -69,7 +69,7 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
         let chats = known.union(found.map(\.pid))
         return Set(found.filter { process in
             guard !launchers.contains(process.pid), let ancestors = ancestors(of: process.pid) else { return false }
-            return chats.isDisjoint(with: ancestors.subtracting([process.pid]))
+            return chats.isDisjoint(with: ancestors.subtracting([process.pid])) && !ancestors.contains(where: isHost)
         })
     }
 
@@ -86,6 +86,14 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
         return ClaudeProcess(pid: pid, start: Date(timeIntervalSince1970: seconds))
     }
 
+    /// Whether it serves background chats: what runs under it has a terminal that no person has.
+    private func isHost(_ pid: Int32) -> Bool {
+        let file = file(pid)
+        if let file, !Self.isClaude(file), !Self.runsScripts(file) { return false }
+        guard let start = Self.start(of: pid) else { return false }
+        return Self.isClaudeCode(file ?? start.file, start.arguments) && Self.hostsChats(start.arguments)
+    }
+
     /// All of them, up to the first process; `nil` when the process has gone.
     private func ancestors(of pid: Int32) -> Set<Int32>? {
         guard var next = parent(pid) else { return nil }
@@ -97,7 +105,9 @@ nonisolated struct SystemClaudeProcesses: ClaudeProcessLooking {
     /// Options with which it answers and ends, hands the chat to another process, or leaves the user's hooks out.
     private static let otherOptions: Set<String> = [
         "--print", "--input-format", "--output-format", "--help", "--version", "--bg", "--background", "--cloud", "--desktop", "--tmux",
-        "--bare", "--safe-mode", "--setting-sources",
+        "--bare", "--safe-mode", "--setting-sources", "--bg-spare",
+        // A teammate, which the chat that leads its team started.
+        "--agent-id", "--team-name", "--parent-session-id",
     ]
     /// Its commands that open no chat, though some wait in a terminal for long.
     private static let commands: Set<String> = [

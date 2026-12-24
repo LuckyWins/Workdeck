@@ -251,6 +251,7 @@ final class ClaudeProcessesTests {
         ["-p"], ["--print", "Hello"], ["--model", "opus", "-p", "Hello"], ["-cp", "Go on"], ["--output-format", "stream-json"],
         ["--input-format=stream-json"], ["daemon", "run"], ["--bg-pty-host", "--", "--session-id", "x"], ["--bg", "Fix it"], ["mcp", "serve"],
         ["auth", "login"], ["setup-token"], ["agents"], ["attach", "0f0e"], ["--debug", "update"], ["--bare"], ["--setting-sources", "project"],
+        ["--bg-spare"], ["--agent-id", "a1"], ["--team-name=docs"], ["--parent-session-id", "x"],
     ])
     func whatIsNoChatWithATerminal(arguments: [String]) async throws {
         #expect(await chats([try await startInTerminal("bin/claude", arguments)]) == [])
@@ -283,6 +284,16 @@ final class ClaudeProcessesTests {
         #expect(await system.chats(besides: [other]) == [], "a launcher of the known one")
         // Parents that go round, as when a PID is taken anew.
         system.parent = { $0 == chat ? 900_001 : chat }
+        #expect(await system.chats(besides: []).map(\.pid) == [chat])
+    }
+
+    /// The service of background chats and the host of such a chat's terminal: what runs under them has no person's terminal.
+    @Test(arguments: ["daemon", "--bg-pty-host"]) func aBackgroundChatIsNone(host first: String) async throws {
+        let (host, chat) = (try start("one/claude", [first, "run"]), try await startInTerminal("two/claude", ["--session-id", id]))
+        var system = system([host, chat])
+        system.parent = { $0 == chat ? 900_001 : $0 == 900_001 ? host : 1 }
+        #expect(await system.chats(besides: []) == [])
+        system.parent = { $0 == chat ? 900_001 : 1 }
         #expect(await system.chats(besides: []).map(\.pid) == [chat])
     }
 

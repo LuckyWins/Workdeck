@@ -576,7 +576,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controlRoomGrid.macs = controlRoomMacs
         // Reads the user's processes, so not in a hosted test either.
         controlRoom.unseenChats = UnseenChats(
-            processes: SystemClaudeProcesses(), hasHooks: { [claudeCode] in claudeCode.sessions.isHooksConnected },
+            processes: SystemClaudeProcesses(),
+            connectedAt: { [sessions = claudeCode.sessions] in sessions.isHooksConnected ? sessions.settings.hooksConnectedAt : nil },
+            accountsWithoutHooks: { [sessions = claudeCode.sessions] in await sessions.accountsWithoutHooks() },
             known: { [unowned controlRoom] in controlRoom.knownClaudeProcesses })
         claudeCode.sessions.store.onEvents = { [chats] in
             controlRoom.receive($0, from: .claudeCode)
