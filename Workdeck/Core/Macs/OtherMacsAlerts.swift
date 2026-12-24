@@ -15,10 +15,12 @@ final class OtherMacsAlerts {
     private let deliver: ([LimitsAlert]) -> Void
     private var last: [MacID: Last] = [:]
 
-    /// How many alerts a Mac may give at once, and how long one of them takes to come back. Ten busy chats that all come to wait
-    /// at once, once a minute, stay under it.
+    /// How many alerts a Mac may give at once, and how long one of them takes to come back: well over the time an alert shows,
+    /// as each that joins it keeps the notch open longer.
     private static let burst = 10.0
-    private static let pause: Duration = .seconds(5)
+    private static let pause: Duration = .seconds(30)
+    /// The last ones of a burst are for chats that need you.
+    private static let keptForWaiting = 3
     /// What each Mac has left of its burst, and since when.
     private var left: [MacID: (alerts: Double, at: Duration)] = [:]
     private let passed: () -> Duration
@@ -37,7 +39,8 @@ final class OtherMacsAlerts {
         guard !alerts.isEmpty else { return [] }
         let now = passed(), old = left[id] ?? (Self.burst, now)
         let has = min(Self.burst, old.alerts + (now - old.at) / Self.pause)
-        let told = alerts.prefix(Int(has))
+        let waiting = alerts.filter(\.needsYou).prefix(Int(has))
+        let told = waiting + alerts.filter { !$0.needsYou }.prefix(max(0, Int(has) - waiting.count - Self.keptForWaiting))
         left[id] = (has - Double(told.count), now)
         return Array(told)
     }

@@ -415,6 +415,20 @@ struct ControlRoomOtherMacsTests {
         made.room.isOpen = false
     }
 
+    /// A second agent at its prompt beside the first, in a split of the same session.
+    @Test func aBlankChatHidesNoOtherOfItsSession() async {
+        let made = await make(there: [])
+        var blank = ClaudeSession(id: "c2", cwd: "/w/api-server", status: .idle, since: fixedNow, lastEventAt: fixedNow + 60)
+        blank.isBlank = true
+        let chats = [MacChat.made("c1", .waiting, tmuxSession: "x"), MacChat(blank, title: nil, tmuxSession: "x")]
+        for order in [chats, chats.reversed()] {
+            say(order, in: made)
+            #expect(made.room.tmuxChats[Self.name("x")]?.chat.sessionID == Self.name("c1"))
+            #expect(made.grid.counts.total == 1 && made.grid.grid.slot(of: Self.name("x")) != nil)
+        }
+        made.room.isOpen = false
+    }
+
     @Test func aChatThatIsGoneEmptiesItsPane() async {
         let there = Self.name("x")
         let made = await make(macs: [mac(.connecting)], grid: ControlRoomGrid(layout: .twoByOne, slots: [there], pinned: [0]))
@@ -616,6 +630,22 @@ struct ControlRoomOtherMacsTests {
                 #expect(made.grid.keyboardSlot == nil && !(window.firstResponder is ControlRoomTerminal))
             }
         }
+        made.room.isOpen = false
+    }
+
+    /// A chat started from the card whose pane before went away: the user waits for it.
+    @Test func aPaneThatAsksUnderTheCardGetsTheKeyboard() async throws {
+        let made = await make(chats: ["a"], there: [.made("c1", tmuxSession: "x")])
+        let macs = try ControlRoomMacsFixture()
+        made.grid.macs = macs.macs
+        defer { withExtendedLifetime(macs) {} }
+        let there = try #require(made.grid.grid.slot(of: Self.name("x"))), here = try #require(made.grid.grid.slot(of: "a"))
+        made.grid.focus(there)
+        #expect(made.grid.focusRequest == there && made.grid.openAddMac())
+        made.others.update([mac(.offline(.noAnswer, since: fixture.now))])
+        made.grid.focus(here)
+        made.grid.dialogs.close()
+        #expect(made.grid.focusRequest == here)
         made.room.isOpen = false
     }
 

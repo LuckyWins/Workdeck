@@ -251,8 +251,9 @@ are counted *(my call)*. Their rows show what local ones do. The working count a
 a chat there opens Control Room with it in a pane; one outside Workdeck's tmux is highlighted in the list *(my call)*.
 
 **Alerts** for chats there go by this Mac's settings and carry the Mac's name. The first state after launch alerts
-nothing. A Mac gives ten alerts at once at most, then one every 5 seconds; what is over that is dropped. After a break one alert tells of all that wait and did not before: "2 chats need you / Mac mini is back
-online"; what finished meanwhile is not told *(my call)*. The Mac there alerts on its own screen as always.
+nothing. A Mac gives ten alerts at once at most, then one every 30 seconds, so the notch closes between them;
+"needs you" goes first and has the last three of the ten to itself; what is over that is dropped. After a break
+one alert tells of all that wait and did not before: "2 chats need you / Mac mini is back online"; what finished meanwhile is not told *(my call)*. The Mac there alerts on its own screen as always.
 
 **Only this Mac's:** the limits, keeping it awake while chats work, Statistics and the weekly recap, the popover's rows.
 

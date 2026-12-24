@@ -10,6 +10,7 @@ struct OtherMacsAlertsTests {
         var isOn = true
         var all: [LimitsAlert] = []
         var redraws = 0
+        var show: ([LimitsAlert]) -> Void = { _ in }
     }
 
     private let clock = ManualClock()
@@ -25,6 +26,7 @@ struct OtherMacsAlertsTests {
         alerts = OtherMacsAlerts(others: others, settings: settings, clock: clock, isOn: { told.isOn }) {
             told.all += $0
             told.redraws += 1
+            told.show($0)
         }
         others.onChange = { [alerts] in alerts.changed($0) }
         connect()
@@ -130,8 +132,8 @@ struct OtherMacsAlertsTests {
         #expect(told.all == [waits()])
     }
 
-    /// A Mac that flips its chats could keep the notch open for good. Ten busy chats that all come to wait at once are told, again
-    /// a minute later too; what is over that is not told later either.
+    /// A Mac that flips its chats could keep the notch open for good. Ten busy chats that all come to wait at once are told;
+    /// what is over that is not told later either.
     @Test func aMacAlertsOnlySoOften() {
         func flip(_ count: Int) {
             get((0..<count).map { chat("chat-\($0)") })
@@ -141,12 +143,15 @@ struct OtherMacsAlertsTests {
         #expect(told.all.count == 10)
         clock.advance(by: .seconds(60))
         flip(10)
-        #expect(told.all.count == 20)
-        clock.advance(by: .seconds(60))
+        #expect(told.all.count == 12)
+        // Five minutes later all ten are told again.
+        clock.advance(by: .seconds(300))
         told.all = []
+        flip(30)
+        #expect(told.all.count == 10)
+        // Then one each 30 seconds of the minute this takes.
         for _ in 0..<30 { flip(30) }
-        // The burst, then one each 5 seconds of the minute that took.
-        #expect((20...23).contains(told.all.count), "\(told.all.count)")
+        #expect((11...12).contains(told.all.count), "\(told.all.count)")
         // Nothing waits to be told, and a new link gives no new burst.
         let count = told.all.count
         get((0..<30).map { chat("chat-\($0)", .waiting) })
@@ -154,7 +159,51 @@ struct OtherMacsAlertsTests {
         loseTheLink()
         connect(300)
         flip(30)
-        #expect(told.all.count <= count + 2)
+        #expect(told.all.count <= count + 1)
+    }
+
+    /// Who waits is told before who finished, and what finishes leaves room for who comes to wait next.
+    @Test func whoWaitsGoesFirst() {
+        settings.finishedAfterMinutes = 5
+        let done = (0..<9).map { chat("done-\($0)", .idle, worked: 720) }
+        let asks = (0..<4).map { chat("ask-\($0)", .waiting) }
+        get((0..<9).map { chat("done-\($0)") } + (0..<4).map { chat("ask-\($0)") })
+        get(done + [asks[0]] + (1..<4).map { chat("ask-\($0)") })
+        #expect(told.all.first == waits("ask-0"))
+        #expect(told.all.count == 7, "\(told.all.count)")
+        get(done + asks)
+        #expect(Array(told.all.dropFirst(7)) == [waits("ask-1"), waits("ask-2"), waits("ask-3")])
+    }
+
+    /// An alert that comes while another shows keeps the notch open longer.
+    @Test(.hangGuard) func aChatThatFlapsWithoutEndLetsTheNotchClose() async {
+        let surface = FakeNotchSurface(), clock = clock
+        let presenter = NotchPresenter(
+            makeSurface: { _ in surface }, screen: { NSScreen.screens.first.map { NotchScreen(screen: $0, isVirtual: false) } },
+            fullScreen: FakeFullScreen(), pointer: FakePointer(), flashDuration: .zero,
+            time: NotchTime(now: { clock.now }, sleep: { try? await clock.sleep(until: $0, tolerance: nil) }),
+            haptics: FakeHaptics(), observeScreenChanges: false)
+        presenter.show(LimitsViewState(display: .notch(.normal), windows: [], now: fixedNow, age: nil, thresholds: [80, 95]))
+        told.show = { if !$0.isEmpty { presenter.flash($0) } }
+        /// Seconds of `count` flaps, 2 each, after which the notch is closed.
+        func closed(_ count: Int) async -> Int {
+            var closed = 0
+            for _ in 0..<count {
+                for status in [SessionStatus.working, .waiting] {
+                    get(chat("chat-1", status))
+                    // Until the alert's time runs, or nothing shows any more.
+                    while presenter.isBusy, clock.left.isEmpty { try? await Task.sleep(for: .milliseconds(2)) }
+                    if !presenter.isBusy, presenter.appliedTarget == .compact { closed += 1 }
+                }
+            }
+            return closed
+        }
+        _ = await closed(15)
+        let before = told.all.count
+        let seconds = await closed(60)
+        #expect(told.all.count > before)
+        #expect(seconds > 80, "closed for \(seconds) of 120 s")
+        #expect(presenter.model.alerts.count <= 1)
     }
 
     /// Not even once it has: as on this Mac, a chat is one with its first prompt.

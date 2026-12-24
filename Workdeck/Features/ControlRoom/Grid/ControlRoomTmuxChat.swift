@@ -38,7 +38,8 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
     }
 
     /// Each tmux session's chat, blank ones included. A session with several (Codex's app-server runs every chat of a
-    /// window) gives its newest by `lastEventAt`; a session `sessionName` does not place is left out.
+    /// window) gives its newest by `lastEventAt`, on another Mac a blank one only when all are: it would hide the others, as
+    /// only its pane shows it. A session `sessionName` does not place is left out.
     static func bySession(
         _ sessions: [ClaudeSession],
         titles: [String: String],
@@ -47,7 +48,11 @@ nonisolated struct ControlRoomTmuxChat: Equatable, Sendable, CustomStringConvert
         var newest: [String: ClaudeSession] = [:]
         for session in sessions {
             guard let name = sessionName(session) else { continue }
-            if let current = newest[name], (current.lastEventAt, current.id) >= (session.lastEventAt, session.id) { continue }
+            let isThere = MacChatID.split(name) != nil
+            func rank(_ session: ClaudeSession) -> (Int, Date, String) {
+                (isThere && session.isBlank ? 0 : 1, session.lastEventAt, session.id)
+            }
+            if let current = newest[name], rank(current) >= rank(session) { continue }
             newest[name] = session
         }
         return newest.reduce(into: [:]) { result, entry in

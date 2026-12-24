@@ -659,6 +659,8 @@ final class ControlRoomGridController {
             }
             if showsCard {
                 keyboardBeforeCard = slot
+                // The pane that went away under the card is not the one that asks now.
+                cardGivesToNobody = false
             } else {
                 focusRequest = slot
             }
