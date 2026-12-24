@@ -64,7 +64,7 @@ struct ControlRoomRailRowLayer: View {
 
     var body: some View {
         let isBlocked = !isRail || isCovered || list.grid.map { $0.pickerSlot != nil || $0.showsCard } ?? false
-        let picks = ControlRoomSidebar.picks(live: list.controller.listedLive, ended: list.controller.ended, showsEnded: list.state.showsEnded)
+        let picks = ControlRoomSidebar.picks(parts: list.controller.listParts, ended: list.controller.ended, showsEnded: list.state.showsEnded)
         let shown = model.hover.shown
         GeometryReader { proxy in
             // The view a drag comes from stays even without its chat.

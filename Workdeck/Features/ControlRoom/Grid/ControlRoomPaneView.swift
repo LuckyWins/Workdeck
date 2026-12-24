@@ -391,12 +391,16 @@ struct ControlRoomPaneNotice: View {
     let isStrip: Bool
     let onTryNow: (() -> Void)?
 
+    /// `#8E8E93`, the secondary label color.
+    private static let offlineRing = ControlRoomDialogCardMetrics.color(0x8E, 0x8E, 0x93, light: .secondaryLabelColor)
+    private static let offlineRingSize: CGFloat = 8
+
     var body: some View {
         if isStrip {
             HStack(spacing: 8) {
                 Circle()
-                    .strokeBorder(Color(nsColor: ControlRoomMacRow.offlineRing), lineWidth: 1.5)
-                    .frame(width: ControlRoomMacRow.dotSize, height: ControlRoomMacRow.dotSize)
+                    .strokeBorder(Color(nsColor: Self.offlineRing), lineWidth: 1.5)
+                    .frame(width: Self.offlineRingSize, height: Self.offlineRingSize)
                 words
                 Spacer(minLength: 0)
                 button

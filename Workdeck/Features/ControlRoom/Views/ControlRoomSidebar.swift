@@ -7,21 +7,23 @@ nonisolated enum ControlRoomPick: Hashable, Sendable {
     case chat(String)
 }
 
-/// Live chats of one project, in the list's order.
+/// Live chats of one project on one Mac, in the list's order.
 nonisolated struct ControlRoomGroup: Identifiable, Equatable, Sendable {
+    /// `nil` for this Mac.
+    var mac: MacID?
     let project: String
     var chats: [ControlRoomChat]
 
-    var id: String { project }
+    var id: String { mac.map { "\($0.text)/\(project)" } ?? project }
 
-    /// `live` is ordered with each project's chats together (`ControlRoomChat.grouped`); this splits it by project.
-    static func groups(_ live: [ControlRoomChat]) -> [ControlRoomGroup] {
+    /// `live`, a Mac's, is ordered with each project's chats together (`ControlRoomChat.grouped`); this splits it by project.
+    static func groups(_ live: [ControlRoomChat], on mac: MacID? = nil) -> [ControlRoomGroup] {
         var groups: [ControlRoomGroup] = []
         for chat in live {
             if groups.last?.project == chat.chat.project {
                 groups[groups.count - 1].chats.append(chat)
             } else {
-                groups.append(ControlRoomGroup(project: chat.chat.project, chats: [chat]))
+                groups.append(ControlRoomGroup(mac: mac, project: chat.chat.project, chats: [chat]))
             }
         }
         return groups
@@ -42,7 +44,10 @@ nonisolated enum ControlRoomListMetrics {
     static let stripeWidth: CGFloat = 2
     /// Between the stripe and the avatar.
     static let chatPadding: CGFloat = 7
-    /// Over the Macs, at least, and under them at the window's bottom: with less there the list would scroll by its own
+    /// Over This Mac's heading, and over another Mac's.
+    static let thisMacSpacing: CGFloat = 4
+    static let otherMacSpacing: CGFloat = 12
+    /// Over "Add a Mac…", at least, and under it at the window's bottom: with less there the list would scroll by its own
     /// padding.
     static let macsSpacing: CGFloat = 14
     static let macsBottom: CGFloat = 14
@@ -50,8 +55,8 @@ nonisolated enum ControlRoomListMetrics {
     static let chatRadius: CGFloat = 9
 }
 
-/// The list (spec §4, §12.7): Everyone, the live chats under their repositories, and the chats that ended in the kept
-/// days, last the Macs (`ControlRoomMacRows`); rows move to their new places with animation and the rings move with their
+/// The list (spec §4, §12.7): Everyone, the live chats under their repositories, once another Mac is added in a part for
+/// each Mac (`ControlRoomListPart`), the chats that ended in the kept days, and last "Add a Mac…"; rows move to their new places with animation and the rings move with their
 /// chats' status (spec §12.8). As a rail it shows the tiles and avatars only. The pick is drawn by the list itself, a neutral gray whatever
 /// the accent (spec §12.2): a `List` selection would draw the accent, on which the rings, marks and the repositories'
 /// colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux, or one that
@@ -68,25 +73,31 @@ struct ControlRoomSidebar: View {
 
     var body: some View {
         let picked = controller.picked
-        let live = controller.listedLive
+        let parts = controller.listParts
+        let live = parts.flatMap(\.chats)
         ScrollViewReader { proxy in
             List {
                 everyone(picked: picked)
-                if let line = Self.emptyLine(live: live, isRail: state.isRail) {
+                // With other Macs the headings say it.
+                if parts.count == 1, let line = Self.emptyLine(live: live, isRail: state.isRail) {
                     Text(line)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(ControlRoomGroup.groups(live)) { group in
-                    Section {
-                        ForEach(group.chats) { chat in
-                            row(chat, picked: picked)
-                        }
-                    } header: {
-                        if !state.isRail {
-                            ControlRoomRepositoryHeader(
-                                project: group.project, count: group.chats.count,
-                                onNew: grid.map { grid in { grid.openNewChat(project: group.project) } }
-                            )
+                ForEach(parts) { part in
+                    if parts.count > 1 { heading(part) }
+                    ForEach(part.groups) { group in
+                        Section {
+                            ForEach(group.chats) { chat in
+                                row(chat, picked: picked)
+                            }
+                        } header: {
+                            if !state.isRail {
+                                ControlRoomRepositoryHeader(
+                                    project: group.project, count: group.chats.count,
+                                    // A chat starts on this Mac.
+                                    onNew: part.mac == nil ? grid.map { grid in { grid.openNewChat(project: group.project) } } : nil
+                                )
+                            }
                         }
                     }
                 }
@@ -107,8 +118,8 @@ struct ControlRoomSidebar: View {
                         }
                     }
                 }
-                if let grid, let macs = grid.macs, !state.isRail {
-                    ControlRoomMacRows(macs: macs, grid: grid, chats: controller.live.count, waiting: controller.live.filter { $0.status == .waiting }.count)
+                if let grid, grid.macs != nil, !state.isRail {
+                    ControlRoomAddMacRow(grid: grid)
                         .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                 }
             }
@@ -133,6 +144,18 @@ struct ControlRoomSidebar: View {
                 }
                 return .handled
             }
+        }
+    }
+
+    /// A Mac's heading; on the rail another Mac's name over its avatars, and nothing without them.
+    @ViewBuilder
+    private func heading(_ part: ControlRoomListPart) -> some View {
+        let mac = part.mac.flatMap { id in controller.otherMacs?.macs.first { $0.id == id } }
+        if !state.isRail {
+            ControlRoomMacHeading(part: part, mac: mac, macs: grid?.macs, grid: grid)
+                .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
+        } else if let mac, !part.groups.isEmpty {
+            ControlRoomRailMacName(name: mac.name, fullName: mac.fullName)
         }
     }
 
@@ -168,9 +191,9 @@ struct ControlRoomSidebar: View {
         filter.chat.map(ControlRoomPick.chat) ?? .everyone
     }
 
-    /// The rows ↑↓ walk, in the list's order: Everyone, the live chats in their groups' order, then Ended when it shows.
-    static func picks(live: [ControlRoomChat], ended: [ControlRoomChat], showsEnded: Bool) -> [ControlRoomPick] {
-        let chats = ControlRoomGroup.groups(live).flatMap(\.chats) + (showsEnded ? ended : [])
+    /// The rows ↑↓ walk, in the list's order: Everyone, each Mac's live chats, then Ended when it shows.
+    static func picks(parts: [ControlRoomListPart], ended: [ControlRoomChat], showsEnded: Bool) -> [ControlRoomPick] {
+        let chats = parts.flatMap(\.chats) + (showsEnded ? ended : [])
         return [.everyone] + chats.map { .chat($0.id) }
     }
 
@@ -182,7 +205,7 @@ struct ControlRoomSidebar: View {
     }
 
     private func move(by offset: Int, _ proxy: ScrollViewProxy) -> KeyPress.Result {
-        let picks = Self.picks(live: controller.listedLive, ended: controller.ended, showsEnded: state.showsEnded)
+        let picks = Self.picks(parts: controller.listParts, ended: controller.ended, showsEnded: state.showsEnded)
         let next = Self.step(from: controller.picked, by: offset, in: picks)
         controller.pick(next)
         proxy.scrollTo(next)
@@ -604,7 +627,7 @@ struct ControlRoomRepositoryHeader: View {
 
 /// One chat in the list (spec §12.7): the stripe in its repository's color, the avatar with its status ring, the
 /// title (bold while it waits, gray while idle) over what it asks in orange or its last words in gray, and the time
-/// since its last activity; before the line the name of the Mac a chat of another one is on; Open on hover while it
+/// since its last activity; on the avatar of another Mac's chat a small Mac; Open on hover while it
 /// runs; at the end its pane's number while on screen, in the room every row keeps for it (0, terminals spec §7).
 /// Ended, it is dimmed; off screen, it is not. The account is in the help tag only.
 struct ControlRoomChatRow: View {
@@ -625,7 +648,7 @@ struct ControlRoomChatRow: View {
     var body: some View {
         let isEnded = chat.status == nil
         if isRail {
-            ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
+            avatar
                 .padding(.vertical, 4)
                 .frame(maxWidth: .infinity)
                 .overlay(alignment: .leading) { stripe }
@@ -635,7 +658,7 @@ struct ControlRoomChatRow: View {
                 .accessibilityLabel(Self.railLabel(text, agent: chat.chat.agent, state: chat.state))
         } else {
             HStack(spacing: 8) {
-                ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
+                avatar
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(alignment: .firstTextBaseline, spacing: 4) {
                         Text(verbatim: text.title)
@@ -652,9 +675,9 @@ struct ControlRoomChatRow: View {
                         Spacer(minLength: 4)
                         ControlRoomRelativeTime(date: chat.lastActivity, now: now)
                     }
-                    Text("\(mac)\(Text(verbatim: text.line).foregroundStyle(text.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary)))")
+                    Text(verbatim: text.line)
                         .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(text.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
                         .lineLimit(1)
                 }
                 if isHovered, let onOpen {
@@ -683,10 +706,15 @@ struct ControlRoomChatRow: View {
         }
     }
 
-    /// "Mac mini · "
-    private var mac: Text {
-        guard let mac = text.mac else { return Text(verbatim: "") }
-        return Text("\(Text(verbatim: mac).foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title))) · ")
+    /// With a small Mac on its corner while its chat is on another one.
+    private var avatar: some View {
+        ControlRoomAvatar(agent: chat.chat.agent, state: chat.state, size: Self.avatarSize)
+            .overlay(alignment: .bottomTrailing) {
+                if let mac = chat.macName {
+                    ControlRoomMacBadge(name: mac, fullName: chat.macFullName ?? mac, size: .corner)
+                        .offset(x: 3, y: 5)
+                }
+            }
     }
 
     /// The repository's color on the row's leading edge.

@@ -244,7 +244,7 @@ struct ControlRoomRailRowTests {
     }
 
     private func show(
-        showsEnded: Bool = true, more: Int = 0, height: CGFloat = 900, activate: @escaping (String) -> Void = { _ in },
+        showsEnded: Bool = true, more: Int = 0, height: CGFloat = 900, activate: @escaping (String) -> Void = { _ in }, others: OtherMacs? = nil,
         _ body: (Rail, ControlRoomFixture) async throws -> Void
     ) async throws {
         let fixture = ControlRoomFixture()
@@ -253,7 +253,8 @@ struct ControlRoomRailRowTests {
             let time = fixture.now.addingTimeInterval(-9_000 - Double(number))
             fixture.lists.claude.append(ClaudeSession(id: "more-\(number)", cwd: "/p/tools", status: .idle, since: time, lastEventAt: time))
         }
-        let room = fixture.makeController(activate: activate)
+        let room = fixture.makeController(activate: activate, otherMacs: others)
+        others?.onChange = { room.otherMacChanged($0) }
         let grid = fixture.makeGrid(for: room)
         grid.place("review", in: 0)
         let load = LoadModel(read: { nil }, chats: { [:] })
@@ -294,6 +295,26 @@ struct ControlRoomRailRowTests {
             try rail.item(.chat("migrate")).mouseExited(with: Rail.pointer(.mouseExited, rail.window))
             await Views.expectSoon("the row stayed") { rail.card == nil }
             #expect(rail.hit(over)?.isDescendant(of: terminal) == true)
+        }
+    }
+
+    /// Its row is the open list's, and goes with its Mac's link; the Mac's name over it has none.
+    @Test func anotherMacsChatHasItsRow() async throws {
+        let others = OtherMacs()
+        func seen(_ status: MacStatus) -> SeenMac { SeenMac(id: .mini, name: "mini", fullName: "Mac mini — sam.rivers", version: "1.6.0", status: status) }
+        others.update([seen(.connected(since: fixedNow))])
+        let session = ClaudeSession(id: "c1", cwd: "/Users/sam/api-server", status: .idle, since: fixedNow, lastEventAt: fixedNow)
+        others.receive(.made([MacChat(session, title: "Migrate", tmuxSession: "c1")]), from: .mini)
+        try await show(others: others) { rail, _ in
+            let pick = ControlRoomPick.chat(try #require(MacChatID.make(.mini, "c1")))
+            let card = try await rail.rest(on: pick)
+            #expect(abs(rail.frame(card).midY - rail.frame(try rail.item(pick)).midY) < 1)
+            #expect(try ControlRoomMacRowsTests.list(in: rail.window).contains { $0.shows("mini") && !$0.shows("sam") })
+            // This Mac's chats come first, and the name stands between.
+            let last = try #require(rail.room.live.last)
+            #expect(rail.frame(try rail.item(pick)).minY - rail.frame(try rail.item(.chat(last.id))).maxY > 18)
+            others.update([seen(.offline(.noAnswer, since: fixedNow))])
+            await Views.expectSoon("the row stayed") { rail.card == nil }
         }
     }
 

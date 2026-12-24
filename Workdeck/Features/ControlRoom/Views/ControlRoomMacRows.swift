@@ -8,19 +8,42 @@ struct ControlRoomMacs {
     let openMacsSettings: () -> Void
 }
 
-/// The list's last section (other Macs spec §6, artboards 0P and 0Q): this Mac and the others, each with a dot, how many
-/// chats it has, or wait, or its state, and a menu on a click; + adds one. Without other Macs it is only "Add a Mac…".
-struct ControlRoomMacRows: View {
-    let macs: ControlRoomMacs
+/// The list's last row, "Add a Mac…": a short list leaves the rest of its height over it, so it stands at the window's bottom.
+struct ControlRoomAddMacRow: View {
     let grid: ControlRoomGridController
-    /// This Mac's live chats, and how many of them wait.
-    let chats: Int
-    var waiting = 0
 
-    @Environment(\.controlRoomNewChatSystem) private var system
-    /// Where the section starts in the list, the list's height, and its own without the space over it.
+    /// Where the row starts in the list, the list's height, and its own without the space over it.
     @State private var place = (top: CGFloat(0), list: CGFloat(0))
     @State private var height: CGFloat = 0
+
+    private var space: CGFloat {
+        max(ControlRoomListMetrics.macsSpacing, place.list - place.top - height - ControlRoomListMetrics.macsBottom)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ControlRoomListPlace { place = ($0, $1) }.frame(height: space)
+            Button { grid.openAddMac() } label: {
+                Text(verbatim: ControlRoomText.addMacLink)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.link))
+            }
+            .buttonStyle(ControlRoomMacRowStyle())
+            .focusable(false)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
+        }
+    }
+}
+
+/// A Mac over its chats, once another one is added (other Macs clarity spec §2, artboard 0X, B): its name, and at the end how many
+/// chats it has, or wait, or its state; a click opens its menu.
+struct ControlRoomMacHeading: View {
+    let part: ControlRoomListPart
+    /// `nil` for this Mac.
+    let mac: OtherMacs.Seen?
+    /// `nil` in tests that need no menu.
+    let macs: ControlRoomMacs?
+    let grid: ControlRoomGridController?
 
     private typealias Words = ControlRoomText
 
@@ -47,92 +70,58 @@ struct ControlRoomMacRows: View {
         }
     }
 
-    /// A short list leaves the rest of its height over the section, which then stands at the window's bottom.
-    private var space: CGFloat {
-        max(ControlRoomListMetrics.macsSpacing, place.list - place.top - height - ControlRoomListMetrics.macsBottom)
-    }
-
     var body: some View {
-        VStack(spacing: 0) {
-            ControlRoomListPlace { place = ($0, $1) }.frame(height: space)
-            section.onGeometryChange(for: CGFloat.self, of: \.size.height) { height = $0 }
-        }
-    }
-
-    private var section: some View {
-        let others = macs.controller.macs
-        return VStack(alignment: .leading, spacing: 2) {
-            if others.isEmpty {
-                Button { grid.openAddMac() } label: {
-                    Text(verbatim: Words.addMacLink)
-                        .font(.system(size: 12.5))
-                        .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.link))
+        Group {
+            if macs != nil {
+                Menu {
+                    ForEach(Self.actions(for: mac?.status), id: \.self) { action in
+                        Button(action.title) { perform(action) }
+                    }
+                } label: {
+                    timedLabel
                 }
-                .buttonStyle(ControlRoomMacRowStyle())
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .buttonStyle(ControlRoomMacHeadingStyle(look: look))
+                .focusable(false)
             } else {
-                header
-                row(system.macName(), status: nil)
-                ForEach(others) { mac in row(mac.name, fullName: mac.fullName, status: mac.status, id: mac.id) }
+                timedLabel.modifier(ControlRoomMacHeadingBar(look: look))
             }
         }
-        .focusable(false)
+        .help(tooltip)
+        .accessibilityAddTraits(.isHeader)
+        .padding(.top, mac == nil ? ControlRoomListMetrics.thisMacSpacing : ControlRoomListMetrics.otherMacSpacing)
     }
 
-    private var header: some View {
-        HStack(spacing: 0) {
-            ControlRoomNewChatCaption(title: Words.macs)
-            Spacer(minLength: 4)
-            Button { grid.openAddMac() } label: {
-                Text(verbatim: "+")
-                    .font(.system(size: 15))
-                    .frame(width: 18, height: 18)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(ControlRoomHeaderButtonStyle(base: Color(nsColor: ControlRoomPickerMetrics.title)))
-            .help(Words.addMac)
-            .accessibilityLabel(Words.addMac)
+    /// The computer's own name.
+    var tooltip: String { mac?.fullName ?? "" }
+
+    /// A Mac that went offline yesterday says the day.
+    private var timedLabel: some View {
+        TimelineView(.everyMinute) { label(now: $0.date) }
+    }
+
+    private var look: ControlRoomMacHeadingLook { ControlRoomMacHeadingLook(mac?.status) }
+
+    /// What it says at `now`.
+    func label(now: Date) -> ControlRoomMacHeadingLabel {
+        let waiting = part.chats.filter { $0.status == .waiting }.count
+        var note: String
+        if let mac, mac.state == nil {
+            // Away, or it has not said yet.
+            note = MacsText.state(mac.status, now: now)
+        } else {
+            note = waiting > 0 ? Words.waitCount(waiting) : Words.chatCount(part.chats.count)
         }
-        .padding(.leading, 6)
-        // The glyph ends 8 pt before the rows do.
-        .padding(.trailing, 4)
-        .padding(.bottom, 2)
+        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, note: note, look: look, isWaiting: waiting > 0)
     }
 
-    private func row(_ name: String, fullName: String? = nil, status: MacStatus?, id: MacID? = nil) -> some View {
-        Menu {
-            ForEach(Self.actions(for: status), id: \.self) { action in
-                Button(action.title) { perform(action, on: id) }
-            }
-        } label: {
-            // A Mac that went offline yesterday says the day.
-            TimelineView(.everyMinute) { time in
-                macRow(name, fullName: fullName, status: status, id: id, now: time.date)
-            }
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(ControlRoomMacRowStyle())
-        .help(fullName ?? "")
-    }
-
-    /// A row as it is at `now`.
-    func macRow(_ name: String, fullName: String? = nil, status: MacStatus?, id: MacID?, now: Date) -> ControlRoomMacRow {
-        var counts: (chats: Int, waiting: Int)? = (chats, waiting)
-        if let status {
-            counts = nil
-            if let id, case .connected = status { counts = macs.controller.others.counts(on: id) }
-        }
-        let waiting = counts?.waiting ?? 0
-        let note = waiting > 0 ? Words.waitCount(waiting) : counts.map { Words.chatCount($0.chats) } ?? status.map { MacsText.state($0, now: now) } ?? ""
-        return ControlRoomMacRow(name: name, fullName: fullName, note: note, status: status, isWaiting: waiting > 0)
-    }
-
-    func perform(_ action: Action, on id: MacID?) {
+    func perform(_ action: Action) {
         switch action {
-        case .settings: macs.openMacsSettings()
-        case .tryNow: id.map(macs.controller.tryNow)
-        case .rename: id.map { _ = grid.openRenameMac($0) }
-        case .remove: id.map { _ = grid.openRemoveMac($0) }
+        case .settings: macs?.openMacsSettings()
+        case .tryNow: if let mac { macs?.controller.tryNow(mac.id) }
+        case .rename: if let mac { _ = grid?.openRenameMac(mac.id) }
+        case .remove: if let mac { _ = grid?.openRemoveMac(mac.id) }
         }
     }
 }
@@ -195,16 +184,11 @@ struct ControlRoomListPlace: NSViewRepresentable {
     }
 }
 
-/// The section's row: padded 5 × 7, a soft fill under the pointer.
+/// "Add a Mac…": padded 5 × 7, a soft fill under the pointer.
 private struct ControlRoomMacRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
 
     private struct Row: View {
-        /// White 7 %; black 5 %.
-        static let hovered = NSColor(name: nil) { appearance in
-            ControlRoomPaneMetrics.isDark(appearance) ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.05)
-        }
-
         let configuration: Configuration
         @State private var isHovered = false
 
@@ -214,49 +198,108 @@ private struct ControlRoomMacRowStyle: ButtonStyle {
                 .padding(.vertical, 5)
                 .padding(.horizontal, 7)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(shape.fill(Color(nsColor: isHovered || configuration.isPressed ? Self.hovered : .clear)))
+                .background(shape.fill(Color(nsColor: isHovered || configuration.isPressed ? ControlRoomMacHeadingLook.hovered : .clear)))
                 .contentShape(shape)
                 .onHover { isHovered = $0 }
         }
     }
 }
 
-/// A Mac of the section: its dot, its name and, at the end or under a name it does not fit beside, how many chats it has or
-/// its state.
-struct ControlRoomMacRow: View {
-    let name: String
-    /// The computer's own, for VoiceOver.
-    var fullName: String?
-    let note: String
-    /// `nil` for this Mac.
-    let status: MacStatus?
-    /// A chat there waits for you: the note and the dot are orange.
-    var isWaiting = false
+/// A heading's colors: this Mac gray, another blue, gray again while it is offline.
+nonisolated enum ControlRoomMacHeadingLook: Equatable, Sendable {
+    case here, there, offline
 
-    /// The dot of a Mac that is there; the offline one's ring: `#8E8E93`, the secondary label color.
-    static let dot = ControlRoomWelcomeCardMetrics.runs
-    static let offlineRing = ControlRoomDialogCardMetrics.color(0x8E, 0x8E, 0x93, light: .secondaryLabelColor)
-    static let dotSize: CGFloat = 8
-
-    /// "mini, Mac mini — sam.rivers, offline · 18:04", "MacBook Pro, this Mac, 5 chats".
-    var spoken: String {
-        ([name] + [fullName].compactMap { $0 == name ? nil : $0 } + (status == nil ? ["this Mac"] : []) + [note]).joined(separator: ", ")
+    init(_ status: MacStatus?) {
+        self = switch status {
+        case nil: .here
+        case .connected, .connecting: .there
+        case .offline: .offline
+        }
     }
 
-    private var isOffline: Bool {
-        if case .offline = status { true } else { false }
+    /// White 7 %; black 5 %.
+    static let hovered = gray(dark: 0.07, light: 0.05)
+
+    /// `#C7C7CC`, `#8FE0FF`, `#98989D`.
+    var text: NSColor {
+        switch self {
+        case .here: ControlRoomPickerMetrics.title
+        case .there: ControlRoomMacBadge.text
+        case .offline: ControlRoomDialogCardMetrics.note
+        }
+    }
+
+    /// White 6 %, the notch's blue 13 %, white 4 %.
+    var fill: NSColor {
+        switch self {
+        case .here: Self.gray(dark: 0.06, light: 0.05)
+        case .there: ControlRoomMacBadge.tint(dark: 0.13, light: 0.11)
+        case .offline: Self.gray(dark: 0.04, light: 0.03)
+        }
+    }
+
+    private static func gray(dark: CGFloat, light: CGFloat) -> NSColor {
+        NSColor(name: nil) { appearance in
+            ControlRoomPaneMetrics.isDark(appearance) ? NSColor(white: 1, alpha: dark) : NSColor(white: 0, alpha: light)
+        }
+    }
+}
+
+/// The heading's bar: padded 6 × 8, lighter under the pointer.
+private struct ControlRoomMacHeadingBar: ViewModifier {
+    let look: ControlRoomMacHeadingLook
+    var isPressed = false
+    var takesClicks = false
+
+    @State private var isHovered = false
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        content
+            .padding(.vertical, 6)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Color(nsColor: takesClicks && (isHovered || isPressed) ? ControlRoomMacHeadingLook.hovered : .clear)))
+            .background(shape.fill(Color(nsColor: look.fill)))
+            .contentShape(shape)
+            .onHover { isHovered = $0 }
+    }
+}
+
+private struct ControlRoomMacHeadingStyle: ButtonStyle {
+    let look: ControlRoomMacHeadingLook
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.modifier(ControlRoomMacHeadingBar(look: look, isPressed: configuration.isPressed, takesClicks: true))
+    }
+}
+
+/// What a heading says: a small Mac, the name and, at the end or under a name it does not fit beside, how many chats the Mac has
+/// or its state.
+struct ControlRoomMacHeadingLabel: View {
+    let name: String
+    /// The computer's own, for VoiceOver; `nil` for this Mac.
+    var fullName: String?
+    let note: String
+    let look: ControlRoomMacHeadingLook
+    /// A chat there waits for you: the note is orange.
+    var isWaiting = false
+
+    /// "mini, Mac mini — sam.rivers, 2 chats", "This Mac, 5 chats".
+    var spoken: String {
+        "\(ControlRoomMacBadge.spoken(name, fullName ?? name)), \(note)"
     }
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                mark
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                glyph
                 title
                 Spacer(minLength: 0)
                 state
             }
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                mark
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                glyph
                 VStack(alignment: .leading, spacing: 1) {
                     title
                     state.fixedSize(horizontal: false, vertical: true)
@@ -264,35 +307,53 @@ struct ControlRoomMacRow: View {
                 Spacer(minLength: 0)
             }
         }
+        .foregroundStyle(Color(nsColor: look.text))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
     }
 
+    private var glyph: some View {
+        Image(systemName: "display").font(.system(size: 10.5, weight: .semibold))
+    }
+
     private var title: some View {
         Text(verbatim: name)
-            .font(.system(size: 12.5))
-            .foregroundStyle(isOffline ? AnyShapeStyle(Color(nsColor: ControlRoomDialogCardMetrics.note)) : AnyShapeStyle(.primary))
+            .font(.system(size: 12.5, weight: .bold))
             .lineLimit(1)
     }
 
     private var state: some View {
         Text(verbatim: note)
             .font(.system(size: 11))
-            .foregroundStyle(isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(Color(nsColor: ControlRoomDialogCardMetrics.note)))
+            .foregroundStyle(isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(Color(nsColor: look.text).opacity(0.95)))
             // A menu's label is one line unless it says otherwise.
             .lineLimit(nil)
     }
+}
 
-    private var mark: some View {
-        Group {
-            switch status {
-            case nil, .connected: Circle().fill(isWaiting ? ControlRoomTint.orange.style : AnyShapeStyle(Color(nsColor: Self.dot)))
-            case .connecting: Circle().strokeBorder(ControlRoomTint.blue.style, lineWidth: 1.5)
-            case .offline: Circle().strokeBorder(Color(nsColor: Self.offlineRing), lineWidth: 1.5)
-            }
-        }
-        .frame(width: Self.dotSize, height: Self.dotSize)
-        // Its middle at the middle of the name's capitals.
-        .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 4.4 }
+/// Another Mac's short name over its avatars in the collapsed list, smaller where it is long.
+struct ControlRoomRailMacName: View {
+    let name: String
+    let fullName: String
+
+    /// Past an avatar's row on both sides: a long name needs the rail's whole width.
+    private static let reach: CGFloat = 10
+
+    var body: some View {
+        Text(verbatim: name)
+            .font(.system(size: 10.5, weight: .bold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.5)
+            .foregroundStyle(ControlRoomTint.otherMac.textStyle)
+            .padding(.horizontal, 4)
+            .frame(minWidth: 36, minHeight: 18, maxHeight: 18)
+            .background(Color(nsColor: ControlRoomMacBadge.fill), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, -Self.reach)
+            .padding(.top, 12)
+            .help(fullName)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ControlRoomMacBadge.spoken(name, fullName))
+            .accessibilityAddTraits(.isHeader)
     }
 }

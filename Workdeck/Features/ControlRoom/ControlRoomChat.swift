@@ -14,7 +14,7 @@ nonisolated struct ControlRoomChat: Identifiable, Equatable, Sendable, CustomStr
     var preview: TurnKey?
     /// Set while its plan limit has it stopped.
     var stop: ControlRoomChatState.Stop?
-    /// The name of the other Mac it is on, and what it does there. For the screen only, as the title.
+    /// The short name of the other Mac it is on, and what it does there. For the screen only, as the title.
     var macName: String?
     /// The computer's own.
     var macFullName: String?

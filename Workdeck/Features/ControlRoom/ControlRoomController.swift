@@ -42,8 +42,10 @@ final class ControlRoomController {
     private(set) var live: [ControlRoomChat] = []
     /// The live chats of connected other Macs, blank ones left out, by their `MacChatID`s. For the list only.
     private(set) var otherLive: [ControlRoomChat] = []
-    /// The list's rows: every Mac's live chats, in their repositories.
-    var listedLive: [ControlRoomChat] { otherLive.isEmpty ? live : ControlRoomChat.grouped(live + otherLive) }
+    /// The list's live chats, a part for each Mac.
+    var listParts: [ControlRoomListPart] { ControlRoomListPart.parts(live: live + otherLive, macs: otherMacs?.macs.map(\.id) ?? []) }
+    /// Their rows, in the list's order.
+    var listedLive: [ControlRoomChat] { listParts.flatMap(\.chats) }
     private(set) var ended: [ControlRoomChat] = []
     /// The list's pick while it is another Mac's chat: the feed, which knows none, shows Everyone meanwhile.
     private var pickedOther: String?

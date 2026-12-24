@@ -1084,6 +1084,7 @@ extension ControlRoomTint {
         case .red: AnyShapeStyle(.red)
         case .blue: AnyShapeStyle(.blue)
         case .cyan: AnyShapeStyle(SessionStatus.compacting.ringColor)
+        case .otherMac: AnyShapeStyle(Terminal.otherMac)
         }
     }
 
@@ -1096,6 +1097,7 @@ extension ControlRoomTint {
         case .orange: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.orange))
         case .red: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.red))
         case .blue: AnyShapeStyle(Color(nsColor: ControlRoomTextColor.blue))
+        case .otherMac: AnyShapeStyle(Color(nsColor: ControlRoomMacBadge.text))
         // No text is drawn in it.
         case .cyan: style
         }

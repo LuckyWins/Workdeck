@@ -950,7 +950,7 @@ nonisolated enum ControlRoomText {
 /// orange, while it waits, else its plan limit in orange when it is at one (dialogs spec §5), else the last words'
 /// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
 /// repositories; and its help tag, the title with the agent and the account, which the row leaves out. A chat of another Mac
-/// has no words here: after its Mac's name the line says what it does (other Macs spec §6), and the help tag why it cannot be
+/// has no words here: the line says what it does (other Macs spec §6), and the help tag which Mac it is on or why it cannot be
 /// opened. Display-only: the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
@@ -967,9 +967,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
     let isQuiet: Bool
     let help: String
-    /// The other Mac it is on, whose name comes before the line.
-    let mac: String?
-    /// The computer's own name, for the help tag and VoiceOver.
+    /// The computer's own name of the other Mac it is on, for the help tag and VoiceOver.
     let macFullName: String?
 
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
@@ -981,7 +979,6 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         isOrange = isWaiting || limitLine != nil
         limit = limitLine
         project = chat.status == nil ? chat.chat.project : nil
-        mac = chat.macName
         macFullName = chat.macFullName ?? chat.macName
         if chat.status == nil {
             line = chat.chat.project
@@ -998,7 +995,7 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         }
         if let macFullName, !chat.inTmux {
             help = ControlRoomText.notInTmux(on: macFullName)
-        } else if mac != nil, !hasTmux {
+        } else if macFullName != nil, !hasTmux {
             help = ControlRoomText.needsTmuxHere
         } else {
             help = [title, macFullName, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
@@ -1133,15 +1130,15 @@ nonisolated struct ControlRoomShortcut: Equatable, Sendable {
 
 /// Other Macs in the list, and the cards that add and remove one (other Macs spec §5, §6).
 nonisolated extension ControlRoomText {
-    /// The list's last section, and what a click on a Mac there offers.
-    static let macs = "Macs"
+    /// This Mac's heading in the list, and what a click on a Mac's offers.
+    static let thisMac = "This Mac"
     static let macTryNow = "Try Now"
     static let macSettings = "Settings…"
     static let macRename = "Rename…"
     static let macRemove = "Remove…"
 
     static let addMac = "Add a Mac"
-    /// What opens the card where no other Mac is yet.
+    /// The list's last row.
     static let addMacLink = "Add a Mac…"
     static let addMacNote = "See its chats here and work in them."
     static let addMacNetwork = "On this network"

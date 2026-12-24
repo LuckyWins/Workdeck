@@ -404,7 +404,7 @@ struct ControlRoomOtherMacsTests {
             ControlRoomPanePickerView.sections(grid: made.grid, controlRoom: made.room, slot: 1, query: "", now: fixture.now).flatMap(\.1).map(\.id)
         }
         #expect(picker() == ["a"])
-        #expect(made.others.counts(on: .mini)?.chats == 0 && made.others.notchPart == .none)
+        #expect(made.room.listParts.last?.mac == .mini && made.room.listParts.last?.groups.isEmpty == true && made.others.notchPart == .none)
         say([.made("c1", tmuxSession: "x")], in: made)
         #expect(made.grid.grid.slot(of: there) != nil && made.grid.counts.total == 2 && made.others.notchPart != .none)
         // In a pane, the picker says so.
