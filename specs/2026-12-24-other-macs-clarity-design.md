@@ -1,6 +1,6 @@
 # Workdeck 1.5.2 — Clear Which Mac, Clear What Is Missing
 
-**Status:** Waiting for approval. From the first use with a real second Mac (1.5.1, 2026-12-24). The user picked the artboards 0X (variant B),
+**Status:** Approved 2026-12-24. From the first use with a real second Mac (1.5.1, 2026-12-24). The user picked the artboards 0X (variant B),
 0X′, 0X″, 0Y and 0Z of the design canvas the same day. Branch `feature/control-room`. *My call* marks what the user did not decide.
 
 ## Why
@@ -26,7 +26,7 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
   this Mac's chats only; "Add a Mac…". The Macs section at the bottom goes: the headings say what it said.
 - A heading has the name and, at its end, "2 chats", "1 waits" in orange, or the state ("connecting…", "offline · 18:04", gray). A click
   opens the menu the Mac's row has now, with Rename….
-- A repository on two Macs stands in both parts. Within a part the order is today's: what needs you first.
+- A repository on two Macs stands in both parts. Within a part the order is today's: the latest activity first.
 - A row of another Mac's chat has its preview line for the chat alone, and a small Mac on its avatar, also on the collapsed list, where
   the short name stands over that Mac's avatars.
 - ↑↓ walk the rows in the new order. Clicks, drags and pane numbers stay as they are.
@@ -60,7 +60,7 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
 ## 6. Set up Control Room (0Y)
 
 - The first-run card becomes **Set up Control Room**: first run shows it once with its introduction, as now; after that it opens from the
-  line under the list and from Settings → Control Room *(my call: a row under Settings → General if that pane does not exist)*.
+  line under the list and from a row in Settings → General *(my call: there is no Control Room section)*.
 - *Chats on this Mac:* each Claude Code account that is on, and Codex when `~/.codex` exists: hooks on, or **Connect…**, which starts the
   same review in Settings; the tick comes only once the hooks are written. **tmux:** not installed → **Install tmux…**; installed →
   **Turn On**; else a tick.
