@@ -83,6 +83,28 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
   users. A name that cannot be one ("Sam Rivers") is told so before anything is sent.
 - **The last step** has the short name, and what is missing on that Mac (hooks, tmux) once its first state came.
 
+## 8. A heading folds, a click shows, no ellipses (0X‴; the user, 2026-12-25)
+
+**Folding.** A click on a Mac's heading, This Mac's too, folds and unfolds what stands under it: repositories, chats and the lines of §3 and
+§4. A chevron at the left says which. The count, "1 waits" or the state stays on a folded heading.
+- The menu moves to three dots at the right, in the place of the count while the pointer is on the heading; a right click opens the same
+  menu: Settings for this Mac; Try Now (when away), Rename, Remove for another.
+- What is folded is remembered over a restart, by the Mac's ID only, and forgotten with the Mac. With no other Mac there is no heading and
+  nothing is folded.
+- ↑↓ pass over folded chats. Only the open list folds: the collapsed list, the panes, the notch and the counts do not change. A chat the
+  window is asked to show from outside unfolds its Mac *(my call)*.
+
+**One click in the list.** A click shows a chat where that breaks no layout; the feed follows it as before.
+- A pane is zoomed: a running chat shows zoomed at once and has the keyboard. In another pane already: the zoom goes there. In none: it takes
+  the zoomed pane, pinned as by Open; the chat that was there runs on.
+- The grid shows: a chat in a pane gets the keyboard there. One in no pane is only picked; a double click, Return or Open places it as before.
+- A chat that ended is only picked; a double click continues it. One outside Workdeck's tmux is only picked. ↑↓ only pick, always.
+- Another Mac's chats do the same. Until now one click placed them, whatever they pushed out *(changed)*.
+- A pane kept for a chat that is starting is not taken *(my call)*.
+
+**No ellipses.** Menu items and buttons do not end with "…", in the app and in `workdeck`. It stays for what is under way, in the
+placeholders of fields and where a text is cut.
+
 ## Not
 
 Writing to another Mac's chats from the message field; changing another Mac's settings from here; a narrower pane than 40 columns (the

@@ -66,5 +66,9 @@ struct ControlRoomListPartsTests {
         let (mini, studio) = (MacChatID.make(.mini, "m")!, MacChatID.make(.studio, "s")!)
         #expect(ControlRoomSidebar.picks(parts: parts, ended: ended, showsEnded: true) == [.everyone, .chat("h"), .chat(mini), .chat(studio), .chat("e")])
         #expect(ControlRoomSidebar.picks(parts: parts, ended: ended, showsEnded: false).last == .chat(studio))
+        // Folded ones are passed over; with no other Mac there is no heading to unfold by.
+        #expect(ControlRoomSidebar.picks(parts: parts, ended: ended, showsEnded: true, folded: ["", MacID.mini.text]) == [.everyone, .chat(studio), .chat("e")])
+        let alone = ControlRoomListPart.parts(live: [chat("h")], macs: [])
+        #expect(ControlRoomSidebar.picks(parts: alone, ended: [], showsEnded: false, folded: [""]) == [.everyone, .chat("h")])
     }
 }

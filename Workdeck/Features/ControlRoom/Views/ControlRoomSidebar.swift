@@ -75,6 +75,7 @@ struct ControlRoomSidebar: View {
         let picked = controller.picked
         let parts = controller.listParts
         let live = parts.flatMap(\.chats)
+        let folded = parts.count > 1 ? self.folded : []
         // The rail has no room for it.
         let unseen = state.isRail ? nil : controller.unseenChats.flatMap { ControlRoomText.unseenChats($0.count) }
         ScrollViewReader { proxy in
@@ -88,13 +89,14 @@ struct ControlRoomSidebar: View {
                 ForEach(parts) { part in
                     if parts.count > 1 {
                         heading(part)
-                        note(part)
                     }
-                    if part.mac == nil, let unseen {
+                    let isFolded = folded.contains(part.id)
+                    if parts.count > 1, !isFolded { note(part) }
+                    if part.mac == nil, let unseen, !isFolded {
                         ControlRoomNoteRow(text: unseen)
                             .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                     }
-                    ForEach(part.groups) { group in
+                    ForEach(isFolded ? [] : part.groups) { group in
                         Section {
                             ForEach(group.chats) { chat in
                                 row(chat, picked: picked)
@@ -142,6 +144,9 @@ struct ControlRoomSidebar: View {
             .onChange(of: controller.pickToReveal, initial: true) {
                 guard let pick = controller.pickToReveal else { return }
                 controller.pickToReveal = nil
+                if case let .chat(id) = pick, let part = controller.listParts.first(where: { $0.chats.contains { $0.id == id } }) {
+                    grid?.unfold(part.id)
+                }
                 // Once the list has its rows: the window may only be opening.
                 Task { await reveal(pick, proxy) }
             }
@@ -160,12 +165,17 @@ struct ControlRoomSidebar: View {
         }
     }
 
+    /// The parts folded under their headings; the rail has no headings and folds nothing.
+    private var folded: Set<String> { state.isRail ? [] : grid?.foldedMacs ?? [] }
+
     /// A Mac's heading; on the rail another Mac's name over its avatars, and nothing without them.
     @ViewBuilder
     private func heading(_ part: ControlRoomListPart) -> some View {
         let mac = part.mac.flatMap { id in controller.otherMacs?.macs.first { $0.id == id } }
         if !state.isRail {
-            ControlRoomMacHeading(part: part, mac: mac, macs: grid?.macs, grid: grid)
+            ControlRoomMacHeading(part: part, mac: mac, macs: grid?.macs, grid: grid, isFolded: folded.contains(part.id)) {
+                withAnimation(ControlRoomMotion(reduceMotion: reduceMotion).change) { grid?.toggleFold(part.id) }
+            }
                 .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                 .id(HeadingID(mac: part.mac))
         } else if let mac, !part.groups.isEmpty {
@@ -191,10 +201,13 @@ struct ControlRoomSidebar: View {
     /// The pane a row shows in (0): a live chat whose tmux session is in a slot the layout shows, and is the chat that
     /// session runs now (`tmuxChats`), so a session with two chats (Codex's app-server) badges one row.
     static func slot(of chat: ControlRoomChat, in paneNumbers: [String: Int], tmuxChats: [String: ControlRoomTmuxChat]) -> Int? {
-        guard chat.status != nil, let session = chat.tmuxSession, tmuxChats[session]?.chat.sessionID == chat.chat.sessionID else {
-            return nil
-        }
-        return paneNumbers[session]
+        paneSession(of: chat, tmuxChats: tmuxChats).flatMap { paneNumbers[$0] }
+    }
+
+    /// The session a pane shows a live chat by; `nil` for one that has none, or whose session runs another chat now.
+    private static func paneSession(of chat: ControlRoomChat, tmuxChats: [String: ControlRoomTmuxChat]) -> String? {
+        guard chat.status != nil, let session = chat.tmuxSession, tmuxChats[session]?.chat.sessionID == chat.chat.sessionID else { return nil }
+        return session
     }
 
     /// What dragging a row carries (terminals spec §7): a live chat in Workdeck's tmux its tmux session's name, one that
@@ -215,9 +228,10 @@ struct ControlRoomSidebar: View {
         filter.chat.map(ControlRoomPick.chat) ?? .everyone
     }
 
-    /// The rows ↑↓ walk, in the list's order: Everyone, each Mac's live chats, then Ended when it shows.
-    static func picks(parts: [ControlRoomListPart], ended: [ControlRoomChat], showsEnded: Bool) -> [ControlRoomPick] {
-        let chats = parts.flatMap(\.chats) + (showsEnded ? ended : [])
+    /// The rows ↑↓ walk, in the list's order: Everyone, each Mac's live chats, those of the parts in `folded` left out, then
+    /// Ended when it shows. A part alone has no heading, so it is never folded.
+    static func picks(parts: [ControlRoomListPart], ended: [ControlRoomChat], showsEnded: Bool, folded: Set<String> = []) -> [ControlRoomPick] {
+        let chats = parts.filter { parts.count == 1 || !folded.contains($0.id) }.flatMap(\.chats) + (showsEnded ? ended : [])
         return [.everyone] + chats.map { .chat($0.id) }
     }
 
@@ -229,7 +243,7 @@ struct ControlRoomSidebar: View {
     }
 
     private func move(by offset: Int, _ proxy: ScrollViewProxy) -> KeyPress.Result {
-        let picks = Self.picks(parts: controller.listParts, ended: controller.ended, showsEnded: state.showsEnded)
+        let picks = Self.picks(parts: controller.listParts, ended: controller.ended, showsEnded: state.showsEnded, folded: folded)
         let next = Self.step(from: controller.picked, by: offset, in: picks)
         controller.pick(next)
         Task { await reveal(next, proxy) }
@@ -303,10 +317,9 @@ struct ControlRoomSidebar: View {
         return ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
             .modifier(ControlRoomPickedRow(
                 pick: rowPick, picked: picked, highlight: onCard ? .card : highlight, combinesChildren: !isRail,
-                // The feed has nothing of another Mac's chat to show: a click opens it at once.
                 onPick: {
                     controller.pick(rowPick)
-                    if chat.macName != nil { open?() }
+                    if let session = Self.paneSession(of: chat, tmuxChats: controller.tmuxChats) { grid?.clicked(session) }
                 },
                 onOpen: open,
                 openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded,

@@ -36,7 +36,7 @@ struct ControlRoomAddMacRow: View {
 }
 
 /// A Mac over its chats, once another one is added (other Macs clarity spec §2, artboard 0X, B): its name, and at the end how many
-/// chats it has, or wait, or its state; a click opens its menu.
+/// chats it has, or wait, or its state; a click folds its chats, the dots under the pointer open its menu (artboard 0X‴).
 struct ControlRoomMacHeading: View {
     let part: ControlRoomListPart
     /// `nil` for this Mac.
@@ -44,10 +44,15 @@ struct ControlRoomMacHeading: View {
     /// `nil` in tests that need no menu.
     let macs: ControlRoomMacs?
     let grid: ControlRoomGridController?
+    var isFolded = false
+    /// A click on it.
+    var onFold: () -> Void = {}
+    /// Given only by tests: the pointer never comes over a view offscreen.
+    @State var isHovering = false
 
     private typealias Words = ControlRoomText
 
-    /// What a click on a Mac offers.
+    /// What the dots at its end and a right click offer.
     nonisolated enum Action: Equatable, Sendable {
         case tryNow, settings, rename, remove
 
@@ -71,26 +76,36 @@ struct ControlRoomMacHeading: View {
     }
 
     var body: some View {
-        Group {
-            if macs != nil {
-                Menu {
-                    ForEach(Self.actions(for: mac?.status), id: \.self) { action in
-                        Button(action.title) { perform(action) }
+        Button(action: onFold) { timedLabel }
+            .buttonStyle(ControlRoomMacHeadingStyle(look: look, isHovered: isHovering))
+            .focusable(false)
+            .help(tooltip)
+            .accessibilityValue(isFolded ? Words.macFolded : Words.macUnfolded)
+            .accessibilityAddTraits(.isHeader)
+            .overlay(alignment: .trailing) {
+                if macs != nil {
+                    // Always in its place, clear until the pointer is over the heading: its menu stays open when that leaves.
+                    Menu { menuItems } label: {
+                        Image(systemName: "ellipsis")
                     }
-                } label: {
-                    timedLabel
+                    .menuStyle(.button)
+                    .menuIndicator(.hidden)
+                    .buttonStyle(ControlRoomMacDotsStyle(look: look, isShown: isHovering))
+                    .focusable(false)
+                    .fixedSize()
+                    .padding(.trailing, 5)
+                    .accessibilityLabel(Words.macOptions(mac?.name ?? Words.thisMac))
                 }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .buttonStyle(ControlRoomMacHeadingStyle(look: look))
-                .focusable(false)
-            } else {
-                timedLabel.modifier(ControlRoomMacHeadingBar(look: look))
             }
+            .onHover { isHovering = $0 }
+            .contextMenu { if macs != nil { menuItems } }
+            .padding(.top, mac == nil ? ControlRoomListMetrics.thisMacSpacing : ControlRoomListMetrics.otherMacSpacing)
+    }
+
+    private var menuItems: some View {
+        ForEach(Self.actions(for: mac?.status), id: \.self) { action in
+            Button(action.title) { perform(action) }
         }
-        .help(tooltip)
-        .accessibilityAddTraits(.isHeader)
-        .padding(.top, mac == nil ? ControlRoomListMetrics.thisMacSpacing : ControlRoomListMetrics.otherMacSpacing)
     }
 
     /// The computer's own name.
@@ -114,7 +129,8 @@ struct ControlRoomMacHeading: View {
         } else {
             note = waiting > 0 ? Words.waitCount(waiting) : Words.chatCount(part.chats.count)
         }
-        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, note: note, look: look, isWaiting: waiting > 0, isState: isState)
+        return ControlRoomMacHeadingLabel(name: mac?.name ?? Words.thisMac, fullName: mac?.fullName, note: note, look: look, isWaiting: waiting > 0, isState: isState,
+                                          isFolded: isFolded, hasDots: macs != nil, showsDots: macs != nil && isHovering)
     }
 
     func perform(_ action: Action) {
@@ -247,6 +263,9 @@ nonisolated enum ControlRoomMacHeadingLook: Equatable, Sendable {
     /// White 7 %; black 5 %.
     static let hovered = gray(dark: 0.07, light: 0.05)
 
+    /// White 10 %; black 8 %.
+    static let dots = gray(dark: 0.10, light: 0.08)
+
     /// `#C7C7CC`, `#8FE0FF`, `#98989D`.
     var text: NSColor {
         switch self {
@@ -273,35 +292,39 @@ nonisolated enum ControlRoomMacHeadingLook: Equatable, Sendable {
 }
 
 /// The heading's bar: padded 6 × 8, lighter under the pointer.
-private struct ControlRoomMacHeadingBar: ViewModifier {
+private struct ControlRoomMacHeadingStyle: ButtonStyle {
     let look: ControlRoomMacHeadingLook
-    var isPressed = false
-    var takesClicks = false
+    let isHovered: Bool
 
-    @State private var isHovered = false
-
-    func body(content: Content) -> some View {
+    func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
-        content
+        configuration.label
             .padding(.vertical, 6)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(Color(nsColor: takesClicks && (isHovered || isPressed) ? ControlRoomMacHeadingLook.hovered : .clear)))
+            .background(shape.fill(Color(nsColor: isHovered || configuration.isPressed ? ControlRoomMacHeadingLook.hovered : .clear)))
             .background(shape.fill(Color(nsColor: look.fill)))
             .contentShape(shape)
-            .onHover { isHovered = $0 }
     }
 }
 
-private struct ControlRoomMacHeadingStyle: ButtonStyle {
+/// The three dots at the heading's end: 24 × 20, on a fill of their own.
+private struct ControlRoomMacDotsStyle: ButtonStyle {
     let look: ControlRoomMacHeadingLook
+    let isShown: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.modifier(ControlRoomMacHeadingBar(look: look, isPressed: configuration.isPressed, takesClicks: true))
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        configuration.label
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(isShown || configuration.isPressed ? Color(nsColor: look.text) : .clear)
+            .frame(width: ControlRoomMacHeadingLabel.dotsWidth, height: 20)
+            .background(shape.fill(isShown || configuration.isPressed ? Color(nsColor: ControlRoomMacHeadingLook.dots) : .clear))
+            .contentShape(shape)
     }
 }
 
-/// What a heading says: a small Mac, the name and, at the end or under a name it does not fit beside, how many chats the Mac has
+/// What a heading says: whether it is folded, a small Mac, the name and, at the end or under a name it does not fit beside, how many chats the Mac has
 /// or its state.
 struct ControlRoomMacHeadingLabel: View {
     let name: String
@@ -313,6 +336,13 @@ struct ControlRoomMacHeadingLabel: View {
     var isWaiting = false
     /// The note is the Mac's state, which is gray, and no count.
     var isState = false
+    var isFolded = false
+    /// There is a menu at its end; `showsDots` while the pointer is over it: the dots take the note's place there, but not that of one
+    /// under the name, which keeps clear of them.
+    var hasDots = false
+    var showsDots = false
+
+    static let dotsWidth: CGFloat = 24
 
     /// "mini, Mac mini — sam.rivers, 2 chats", "This Mac, 5 chats".
     var spoken: String {
@@ -321,24 +351,34 @@ struct ControlRoomMacHeadingLabel: View {
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                chevron
                 glyph
                 title
                 Spacer(minLength: 0)
-                state
+                state.opacity(showsDots ? 0 : 1)
             }
-            HStack(alignment: .firstTextBaseline, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                chevron
                 glyph
                 VStack(alignment: .leading, spacing: 1) {
                     title
                     state.fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: hasDots ? Self.dotsWidth : 0)
             }
         }
         .foregroundStyle(Color(nsColor: look.text))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spoken)
+    }
+
+    private var chevron: some View {
+        Image(systemName: "chevron.right")
+            .font(.system(size: 8.5, weight: .bold))
+            .rotationEffect(.degrees(isFolded ? 0 : 90))
+            .frame(width: 8)
+            .opacity(0.8)
     }
 
     private var glyph: some View {

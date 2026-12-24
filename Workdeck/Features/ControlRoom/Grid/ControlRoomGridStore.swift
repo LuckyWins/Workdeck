@@ -14,6 +14,7 @@ import Foundation
         static let own = "controlRoom.grid.own"
         static let ownID = "id"
         static let chatPanelHidden = "controlRoom.chatPanelHidden"
+        static let foldedMacs = "controlRoom.list.folded"
         static let chatPanelWidth = "controlRoom.chatPanelWidth"
         static let welcomeShown = "controlRoom.welcomeShown"
         static let setupHidden = "controlRoom.setup.hidden"
@@ -100,6 +101,15 @@ import Foundation
 
     func saveChatPanelHidden(_ hidden: Bool) {
         defaults.set(hidden, forKey: Keys.chatPanelHidden)
+    }
+
+    /// The Macs folded in the list, by the IDs of their parts (`ControlRoomListPart.id`), never a name.
+    func loadFoldedMacs() -> Set<String> {
+        Set(defaults.stringArray(forKey: Keys.foldedMacs) ?? [])
+    }
+
+    func saveFoldedMacs(_ macs: Set<String>) {
+        defaults.set(macs.sorted(), forKey: Keys.foldedMacs)
     }
 
     /// The chat panel's width in points, 368–640; a missing or unreadable value is 368.

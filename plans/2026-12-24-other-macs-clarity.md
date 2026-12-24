@@ -284,4 +284,14 @@ Tests: `AddMacModelTests`, `ControlRoomAddMacCardTests`, `MacAdderTests`, the CL
 - [ ] **Step 4:** the whole-branch review with the Review Focus above; its fixes in one pass with the minors kept from the tasks; the touched suites.
 - [ ] **Step 5:** `make screenshots`: no image but `notch-expanded.png` may change. Commit `docs: describe setup and other Macs' names`.
 
+### Task 10: What the first look at 1.5.2 asked for (spec §8)
+
+- [x] **Step 1:** ellipses out of the labels, tests and docs.
+- [x] **Step 2: folding.** `ControlRoomGridController.foldedMacs: Set<String>` (a part's `id`, stored under `controlRoom.list.folded`), `toggleFold(_:)`;
+  `ControlRoomSidebar.picks(parts:ended:showsEnded:folded:)`; `ControlRoomMacHeading` with the chevron, the dots and the context menu. Tests: folded
+  rows are gone and the arrows pass them, the rail keeps all, a restart keeps it, a removed Mac is forgotten, `pickToReveal` unfolds.
+- [x] **Step 3: the click.** `ControlRoomGridController.clicked(_ session: String)`, called by the row's `onPick`. Tests: zoomed and in no pane,
+  zoomed and in another, in the grid, in no pane, a kept pane, another Mac's, ended, ↑↓.
+- [ ] **Step 4:** docs, `CHANGELOG.md`, hand checks; `make screenshots`; the full suite; a review of this task; `make build`.
+
 After it: asking the user before an install, and again before releasing 1.5.2.

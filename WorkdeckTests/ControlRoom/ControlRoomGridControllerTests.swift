@@ -274,6 +274,49 @@ struct ControlRoomGridControllerTests {
         #expect(controller.grid.session(in: 0) == "a")
     }
 
+    // MARK: One click in the list (other Macs clarity spec §8)
+
+    @Test func aClickUnderTheZoomShowsTheChatThere() async {
+        let (controller, room) = await make(chats: ["a": .working, "b": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1]))
+        controller.toggleZoom(of: 0)
+        controller.focusHandled()
+        // In no pane: it takes the zoomed one, and the chat there runs on.
+        controller.clicked("c")
+        #expect(controller.grid.session(in: 0) == "c" && controller.isPinned(0) && controller.zoomedSlot == 0 && controller.focusRequest == 0)
+        #expect(room.tmuxChats["a"] != nil && controller.grid.session(in: 1) == "b")
+        // In another pane: the zoom goes there, and nothing moves.
+        controller.focusHandled()
+        controller.clicked("b")
+        #expect(controller.zoomedSlot == 1 && controller.focusRequest == 1 && controller.grid.session(in: 0) == "c")
+        #expect(forwarded.count == 0, "the click was in the window")
+        room.isOpen = false
+    }
+
+    @Test func aClickInTheGridPushesNoChatOut() async {
+        let (controller, room) = await make(chats: ["a": .working, "b": .idle, "c": .idle], grid: ControlRoomGrid(layout: .twoByOne, slots: ["a", "b"], pinned: [0, 1]))
+        let before = controller.grid
+        controller.clicked("c")
+        #expect(controller.grid == before && controller.focusRequest == nil)
+        controller.clicked("b")
+        #expect(controller.grid == before && controller.focusRequest == 1 && controller.zoomedSlot == nil)
+        room.isOpen = false
+    }
+
+    @Test func whatIsFoldedIsKept() async {
+        let (controller, room) = await make()
+        #expect(controller.foldedMacs.isEmpty)
+        controller.toggleFold(MacID.mini.text)
+        controller.toggleFold("")
+        controller.toggleFold("")
+        #expect(controller.foldedMacs == [MacID.mini.text])
+        #expect(ControlRoomGridStore(defaults: defaults).loadFoldedMacs() == [MacID.mini.text])
+        controller.unfold(MacID.mini.text)
+        #expect(controller.foldedMacs.isEmpty && ControlRoomGridStore(defaults: defaults).loadFoldedMacs().isEmpty)
+        defaults.set("damaged", forKey: "controlRoom.list.folded")
+        #expect(ControlRoomGridStore(defaults: defaults).loadFoldedMacs().isEmpty)
+        room.isOpen = false
+    }
+
     @Test func zoomTogglesTheKeyboardPane() async {
         let (controller, room) = await make(chats: ["a": .idle])
         controller.toggleZoom()

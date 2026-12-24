@@ -16,6 +16,8 @@ What changed in each version of Workdeck, for the people using it. New lines go 
 - `@` in Control Room's message field lists other Macs' chats too, in gray: you write to those in their terminal, and Open takes you there. `@all` says that it is this Mac's chats.
 - Add a Mac says what to do on the other Mac first, asks for the short user name there, says whom that Mac did not let in and the usual reasons, and ends with the Mac's short name and what is missing there.
 - `workdeck macs` shows the short names too, and `workdeck macs remove` takes either name.
+- A click on a Mac's heading in Control Room's list folds its chats away; its menu is behind the ⋯ under the pointer, or a right-click.
+- With a pane zoomed, one click on a running chat in the list shows it there at once. In the grid one click goes to the chat's pane when it has one, and a double-click places the others, another Mac's too.
 - Menu items and buttons no longer end with "…", in the app and in `workdeck`.
 
 ### Fixed

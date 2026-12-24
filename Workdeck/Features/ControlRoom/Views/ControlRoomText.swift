@@ -1226,6 +1226,10 @@ nonisolated extension ControlRoomText {
     static let thisMac = "This Mac"
     static let macTryNow = "Try Now"
     static let macSettings = "Settings"
+    /// What VoiceOver says of a Mac's heading, and of the dots at its end.
+    static let macFolded = "folded"
+    static let macUnfolded = "unfolded"
+    static func macOptions(_ mac: String) -> String { "Options for \(mac)" }
     static let macRename = "Rename"
     static let macRemove = "Remove"
 

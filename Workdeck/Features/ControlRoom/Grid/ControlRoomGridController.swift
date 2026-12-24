@@ -64,6 +64,8 @@ final class ControlRoomGridController {
     }
     /// The feed's column is hidden (⌥⌘0, the toolbar's button); remembered. Nothing to do with the fill.
     private(set) var isChatPanelHidden: Bool
+    /// The Macs whose chats the open list folds under their heading, by their parts' IDs; remembered.
+    private(set) var foldedMacs: Set<String>
     /// The feed's column's width, 368–640 pt: live while its border is dragged, stored when the drag ends; hiding the
     /// panel keeps it.
     private(set) var chatPanelWidth: CGFloat
@@ -208,6 +210,7 @@ final class ControlRoomGridController {
         paneNumbers = stored.paneNumbers
         ownGrids = store.loadOwnGrids()
         isChatPanelHidden = store.loadChatPanelHidden()
+        foldedMacs = store.loadFoldedMacs()
         chatPanelWidth = store.loadChatPanelWidth()
         // The controller tells each finished tmux refresh; the first one of an opening prunes. Each read and each change
         // of the chats in tmux (a chat came, went or changed its state) fills the automatic panes.
@@ -863,10 +866,21 @@ final class ControlRoomGridController {
         }
     }
 
+    /// A click on a Mac's heading in the list.
+    func toggleFold(_ part: String) {
+        foldedMacs.formSymmetricDifference([part])
+        store.saveFoldedMacs(foldedMacs)
+    }
+
+    func unfold(_ part: String) {
+        if foldedMacs.contains(part) { toggleFold(part) }
+    }
+
     /// Panes of `mac`'s chats that are gone, but those with a last screen, which say "ended", and hidden ones, whose chat may only
     /// be between the two of a `/clear`; all of a Mac that was removed here.
     private func emptyGonePanes(of mac: MacID) {
         let isRemoved = controlRoom.otherMacs?.name(of: mac) == nil
+        if isRemoved { unfold(mac.text) }
         let kept = isRemoved ? [] : otherMacsPanes.union(seenThere.subtracting(grid.onScreen))
         let gone = grid.slots.compactMap { $0 }.filter { MacChatID.split($0)?.mac == mac && place(of: $0) == .gone && !kept.contains($0) }
         guard !gone.isEmpty else { return }
@@ -1323,6 +1337,25 @@ final class ControlRoomGridController {
         guard open(session, isNew: isNew) else { return false }
         bringForward()
         return true
+    }
+
+    /// One click on a running chat in the list (other Macs clarity spec §8): its pane gets the keyboard, and under a zoom a
+    /// chat in no pane takes the one that shows, pinned as by Open. In the grid such a chat pushes no other out: it is only
+    /// picked.
+    func clicked(_ session: String) {
+        guard controlRoom.isOpen, controlRoom.tmuxIsAvailable else { return }
+        step {
+            if grid.slot(of: session) == nil {
+                guard moves[session] == nil, let zoomed = unreserved(zoomedSlot) else { return }
+                place(session, in: zoomed)
+                requestFill()
+            }
+            if endedClients.contains(session) {
+                attachAgain(session)
+            } else if let slot = grid.slot(of: session) {
+                focus(slot)
+            }
+        }
     }
 
     /// `show` without the window's coming forward.

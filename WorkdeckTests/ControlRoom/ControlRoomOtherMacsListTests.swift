@@ -345,20 +345,58 @@ struct ControlRoomOtherMacsListTests {
         made.room.isOpen = false
     }
 
-    @Test func aClickOpensItEveryoneStays() async throws {
-        let made = await make(there: [chat("c1", tmux: "c1")])
+    /// One click breaks no layout (other Macs clarity spec §8): it opens a chat in a pane, or under the zoom; two open any.
+    @Test func aClickPicksItAndTwoOpenIt() async throws {
+        let made = await make(there: [chat("c1", tmux: "c1"), chat("c2", ago: 90, tmux: "c2")])
         try await showList(made) { window in
             made.room.filter.chat = "here"
             Self.click(try Self.place(ofRow: Self.there(0), in: window), in: window)
             await Views.expectSoon("not picked") { made.room.picked == .chat(Self.name("c1")) }
             #expect(made.room.filter.chat == nil, "the chat panel is this Mac's")
-            #expect(made.grid.grid.slot(of: Self.name("c1")) != nil && made.grid.focusRequest != nil)
-            // A chat here is picked in its place; its click opens nothing.
+            #expect(made.grid.grid.slot(of: Self.name("c1")) == nil && made.grid.focusRequest == nil)
+            made.grid.openOtherMacsChat(Self.name("c1"))
             made.grid.focusHandled()
+            Self.click(try Self.place(ofRow: Self.there(0), in: window), in: window)
+            await Views.expectSoon("its pane has no keyboard") { made.grid.focusRequest != nil }
+            // Under the zoom it takes the pane that shows.
+            let slot = try #require(made.grid.grid.slot(of: Self.name("c1")))
+            if made.grid.zoomedSlot == nil { made.grid.toggleZoom(of: slot) }
+            Self.click(try Self.place(ofRow: Self.there(1), in: window), in: window)
+            await Views.expectSoon("not shown") { made.grid.grid.slot(of: Self.name("c2")) == slot }
+            #expect(made.grid.zoomedSlot == slot)
+            // One here does the same.
             Self.click(try Self.place(ofRow: Self.here, in: window), in: window)
             await Views.expectSoon { made.room.picked == .chat("here") }
-            #expect(made.room.filter.chat == "here" && made.grid.focusRequest == nil)
+            #expect(made.room.filter.chat == "here" && made.grid.grid.slot(of: "here") == slot)
         }
+        made.room.isOpen = false
+    }
+
+    /// The heading folds what stands under it, in the open list only.
+    @Test func aClickOnTheHeadingFolds() async throws {
+        let made = await make(there: [chat("c1", tmux: "c1"), chat("c2", ago: 90)])
+        try await showList(made) { window in
+            let table = try #require(Self.table(in: window))
+            let all = table.numberOfRows
+            Self.click(try Self.place(ofRow: Self.there(-2), in: window), in: window)
+            // The repository and both chats.
+            await Views.expectSoon("not folded: \(table.numberOfRows) of \(all)") { table.numberOfRows == all - 3 }
+            #expect(made.grid.foldedMacs == [MacID.mini.text] && made.room.picked == .everyone)
+            #expect(made.room.listParts[1].chats.count == 2, "its heading counts them")
+            // Asked for from outside, its chat is there to see.
+            made.room.pick(.chat(Self.name("c2")))
+            made.room.pickToReveal = .chat(Self.name("c2"))
+            await Views.expectSoon("not unfolded") { table.numberOfRows == all }
+            #expect(made.grid.foldedMacs.isEmpty)
+        }
+        made.grid.toggleFold(MacID.mini.text)
+        try await showList(made, isRail: true) { window in
+            let table = try #require(Self.table(in: window))
+            #expect(table.numberOfRows > Self.there(1, isRail: true), "the rail folds nothing")
+        }
+        // A Mac that is removed is forgotten.
+        made.others.update([])
+        #expect(made.grid.foldedMacs.isEmpty)
         made.room.isOpen = false
     }
 
