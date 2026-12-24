@@ -67,15 +67,16 @@ struct ControlRoomSidebar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let picked = Self.pick(for: controller.filter)
+        let picked = controller.picked
+        let live = controller.listedLive
         ScrollViewReader { proxy in
             List {
                 everyone(picked: picked)
-                if let line = Self.emptyLine(live: controller.live, isRail: state.isRail) {
+                if let line = Self.emptyLine(live: live, isRail: state.isRail) {
                     Text(line)
                         .foregroundStyle(.secondary)
                 }
-                ForEach(ControlRoomGroup.groups(controller.live)) { group in
+                ForEach(ControlRoomGroup.groups(live)) { group in
                     Section {
                         ForEach(group.chats) { chat in
                             row(chat, picked: picked)
@@ -107,21 +108,21 @@ struct ControlRoomSidebar: View {
                     }
                 }
                 if let grid, let macs = grid.macs, !state.isRail {
-                    ControlRoomMacRows(macs: macs, grid: grid, chats: controller.live.count)
+                    ControlRoomMacRows(macs: macs, grid: grid, chats: controller.live.count, waiting: controller.live.filter { $0.status == .waiting }.count)
                         .padding(.horizontal, -ControlRoomListMetrics.highlightReach)
                 }
             }
             .listStyle(.sidebar)
             // A chat that comes to need you, or sets to work, moves to its new place (spec §12.8).
-            .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: controller.live.map(\.id))
+            .animation(ControlRoomMotion(reduceMotion: reduceMotion).change, value: live.map(\.id))
             // The list takes the keyboard as a selection would: ↑↓ move the pick, Return opens it.
             .focusable()
             .focusEffectDisabled()
             .onKeyPress(.upArrow) { move(by: -1, proxy) }
             .onKeyPress(.downArrow) { move(by: 1, proxy) }
             .onKeyPress(.return) {
-                if case let .chat(id) = Self.pick(for: controller.filter), !controller.hasJustEnded(id),
-                   let chat = (controller.live + controller.ended).first(where: { $0.id == id }) {
+                if case let .chat(id) = controller.picked, !controller.hasJustEnded(id),
+                   let chat = (controller.listedLive + controller.ended).first(where: { $0.id == id }) {
                     opening(chat)?()
                 }
                 return .handled
@@ -174,23 +175,21 @@ struct ControlRoomSidebar: View {
         return picks[min(max(index + offset, 0), picks.count - 1)]
     }
 
-    private func pick(_ pick: ControlRoomPick) {
-        switch pick {
-        case .everyone: controller.filter.chat = nil
-        case let .chat(id): controller.filter.chat = id
-        }
-    }
-
     private func move(by offset: Int, _ proxy: ScrollViewProxy) -> KeyPress.Result {
-        let picks = Self.picks(live: controller.live, ended: controller.ended, showsEnded: state.showsEnded)
-        let next = Self.step(from: Self.pick(for: controller.filter), by: offset, in: picks)
-        pick(next)
+        let picks = Self.picks(live: controller.listedLive, ended: controller.ended, showsEnded: state.showsEnded)
+        let next = Self.step(from: controller.picked, by: offset, in: picks)
+        controller.pick(next)
         proxy.scrollTo(next)
         return .handled
     }
 
-    /// What Return, a double click and the menu do with a chat: one that ended goes on, but Codex's do not.
+    /// What Return, a double click and the menu do with a chat: one that ended goes on, but Codex's do not, and another Mac's
+    /// goes into the grid, which only one in Workdeck's tmux there can.
     private func opening(_ chat: ControlRoomChat) -> (() -> Void)? {
+        if chat.macName != nil {
+            guard let grid, chat.inTmux else { return nil }
+            return { grid.openOtherMacsChat(chat.id) }
+        }
         if chat.status != nil { return { controller.open(chat.id) } }
         guard let grid, chat.chat.agent == .claudeCode else { return nil }
         return { grid.continueEnded(chat) }
@@ -202,7 +201,7 @@ struct ControlRoomSidebar: View {
         let waiting = controller.live.filter { $0.status == .waiting }.count
         return ControlRoomEveryoneRow(line: isRail ? nil : controller.everyoneLine, waiting: waiting, isRail: isRail)
             .modifier(ControlRoomPickedRow(
-                pick: .everyone, picked: picked, highlight: onCard ? .card : .rounded, combinesChildren: false, onPick: { pick(.everyone) }, onOpen: nil,
+                pick: .everyone, picked: picked, highlight: onCard ? .card : .rounded, combinesChildren: false, onPick: { controller.pick(.everyone) }, onOpen: nil,
                 clickInsets: onCard ? ControlRoomRowCard.insets(leading: ControlRoomListMetrics.highlightReach) : ControlRoomPickedRow.listInsets
             ))
             .background { railItem(.everyone, isRail: isRail) }
@@ -236,7 +235,13 @@ struct ControlRoomSidebar: View {
         let slot = grid.flatMap { Self.slot(of: chat, in: $0.paneNumbers, tmuxChats: controller.tmuxChats) }
         return ControlRoomChatRow(chat: chat, text: text, isRail: isRail, now: controller.now, onOpen: isLive ? open : nil, slot: slot)
             .modifier(ControlRoomPickedRow(
-                pick: rowPick, picked: picked, highlight: onCard ? .card : highlight, combinesChildren: !isRail, onPick: { pick(rowPick) }, onOpen: open,
+                pick: rowPick, picked: picked, highlight: onCard ? .card : highlight, combinesChildren: !isRail,
+                // The feed has nothing of another Mac's chat to show: a click opens it at once.
+                onPick: {
+                    controller.pick(rowPick)
+                    if chat.macName != nil { open?() }
+                },
+                onOpen: open,
                 openTitle: isLive ? ControlRoomText.open : ControlRoomText.continueEnded,
                 // On every chat's row, so a row keeps its identity when its chat enters Workdeck's tmux.
                 drag: ControlRoomRowDrag(
@@ -589,11 +594,11 @@ struct ControlRoomRepositoryHeader: View {
     }
 }
 
-/// One chat in the list (spec §12.7): the stripe in its repository's color, the avatar with its status ring, the title
-/// (bold while it waits, gray while idle) over what it asks in orange or its last words in gray, and the time since its
-/// last activity; Open on hover while it runs; at the end its pane's number while on screen, in the room every row
-/// keeps for it (0, terminals spec §7). Ended, it is dimmed; off screen, it is not. The account is in the help tag
-/// only.
+/// One chat in the list (spec §12.7): the stripe in its repository's color, the avatar with its status ring, the
+/// title (bold while it waits, gray while idle) over what it asks in orange or its last words in gray, and the time
+/// since its last activity; before the line the name of the Mac a chat of another one is on; Open on hover while it
+/// runs; at the end its pane's number while on screen, in the room every row keeps for it (0, terminals spec §7).
+/// Ended, it is dimmed; off screen, it is not. The account is in the help tag only.
 struct ControlRoomChatRow: View {
     let chat: ControlRoomChat
     let text: ControlRoomRowText
@@ -639,9 +644,9 @@ struct ControlRoomChatRow: View {
                         Spacer(minLength: 4)
                         ControlRoomRelativeTime(date: chat.lastActivity, now: now)
                     }
-                    Text(verbatim: text.line)
+                    Text("\(mac)\(Text(verbatim: text.line).foregroundStyle(text.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary)))")
                         .font(.system(size: 10.5))
-                        .foregroundStyle(text.isOrange ? ControlRoomTint.orange.textStyle : AnyShapeStyle(.secondary))
+                        .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
                 if isHovered, let onOpen {
@@ -670,6 +675,12 @@ struct ControlRoomChatRow: View {
         }
     }
 
+    /// "Mac mini · "
+    private var mac: Text {
+        guard let mac = text.mac else { return Text(verbatim: "") }
+        return Text("\(Text(verbatim: mac).foregroundStyle(Color(nsColor: ControlRoomPickerMetrics.title))) · ")
+    }
+
     /// The repository's color on the row's leading edge.
     private var stripe: some View {
         Rectangle()
@@ -689,12 +700,12 @@ struct ControlRoomChatRow: View {
     /// limit · resets 17:40", "Fix the limiter, api-server, Claude Code, ended". A chat its limit stopped has no other state.
     static func railLabel(_ text: ControlRoomRowText, agent: AgentKind, state: ControlRoomChatState) -> String {
         let states = if case .stopped = state { [text.limit ?? state.word] } else { [state.word, text.limit].compactMap(\.self) }
-        return ([text.title, text.project, agent.name].compactMap(\.self) + states).joined(separator: ", ")
+        return ([text.title, text.mac, text.project, agent.name].compactMap(\.self) + states).joined(separator: ", ")
     }
 
-    /// "Fix the limiter · limit · resets 17:40", "Fix the limiter · api-server"
+    /// "Fix the limiter · limit · resets 17:40", "Fix the limiter · api-server", "Fix the limiter · Mac mini"
     static func railHelp(_ text: ControlRoomRowText) -> String {
-        [text.title, text.project, text.limit].compactMap(\.self).joined(separator: " · ")
+        [text.title, text.mac, text.project, text.limit].compactMap(\.self).joined(separator: " · ")
     }
 }
 

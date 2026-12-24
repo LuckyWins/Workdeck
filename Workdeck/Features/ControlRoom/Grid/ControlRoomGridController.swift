@@ -263,6 +263,7 @@ final class ControlRoomGridController {
             if isOpen {
                 // As it was, automatic panes too; the first tmux read empties those whose chat is gone, and they fill.
                 grid = store.load()
+                if !controlRoom.tmuxIsAvailable { openDueChat() }
             } else {
                 dueChat = nil
                 keyboardSlot = nil
@@ -747,14 +748,17 @@ final class ControlRoomGridController {
     }
 
     /// A chat of another Mac asked for from outside the window (the notch): it goes where Open puts one, once the window is open.
-    /// With no pane for it, and for one outside Workdeck's tmux, Control Room only comes forward: nothing opens in Terminal.
     func showOtherMacsChat(_ id: String) {
-        guard controlRoom.isOpen, hasPruned else {
-            dueChat = id
-            return bringForward()
-        }
-        if let session = controlRoom.otherMacs?.paneNames[id], show(session: session, isNew: false) { return }
+        // Without tmux here nothing is read: it has no pane then.
+        if controlRoom.isOpen, hasPruned || !controlRoom.tmuxIsAvailable { openOtherMacsChat(id) } else { dueChat = id }
         bringForward()
+    }
+
+    /// Puts a chat of another Mac where Open puts one. With no pane for it, and for one outside Workdeck's tmux, only its row is
+    /// highlighted: nothing opens in Terminal.
+    func openOtherMacsChat(_ id: String) {
+        if controlRoom.tmuxIsAvailable, let session = controlRoom.otherMacs?.paneNames[id], open(session, isNew: false) { return }
+        controlRoom.pick(.chat(id))
     }
 
     /// One Mac's link or chats changed: its panes give up the keyboard as it goes, attach again as it is back, and empty when
@@ -1806,11 +1810,15 @@ final class ControlRoomGridController {
                     .union(grid.slots.compactMap { $0 }.filter { isAway($0) || otherMacsPanes.contains($0) }))
                 arrivals = []
                 if grid != before { save() }
-                if let id = dueChat, let session = controlRoom.otherMacs?.paneNames[id] { _ = open(session, isNew: false) }
-                dueChat = nil
+                openDueChat()
             }
             requestFill()
         }
+    }
+
+    private func openDueChat() {
+        dueChat.map(openOtherMacsChat)
+        dueChat = nil
     }
 
     private func save() {

@@ -45,8 +45,11 @@ final class ControlRoomController {
     /// The list's rows: every Mac's live chats, in their repositories.
     var listedLive: [ControlRoomChat] { otherLive.isEmpty ? live : ControlRoomChat.grouped(live + otherLive) }
     private(set) var ended: [ControlRoomChat] = []
+    /// The list's pick while it is another Mac's chat: the feed, which knows none, shows Everyone meanwhile.
+    private var pickedOther: String?
     var filter = FeedFilter(chat: nil, needsYouOnly: false) {
         didSet {
+            if filter.chat != nil { pickedOther = nil }
             // The words after `No…` belong to the feed they were asked for in.
             if filter.chat != oldValue.chat, composer.insteadChat != nil {
                 composer.endInstead()
@@ -866,6 +869,22 @@ final class ControlRoomController {
 
     // MARK: Other Macs (other Macs spec §6)
 
+    /// What the list has picked.
+    var picked: ControlRoomPick { pickedOther.map(ControlRoomPick.chat) ?? ControlRoomSidebar.pick(for: filter) }
+
+    /// One of another Mac that the list does not have changes nothing.
+    func pick(_ pick: ControlRoomPick) {
+        switch pick {
+        case .everyone:
+            (filter.chat, pickedOther) = (nil, nil)
+        case let .chat(id) where Self.isHere(id):
+            filter.chat = id
+        case let .chat(id):
+            guard otherLive.contains(where: { $0.id == id }) else { return }
+            (filter.chat, pickedOther) = (nil, id)
+        }
+    }
+
     /// Whether a chat or a tmux session is this Mac's, by its ID or name: with another's nothing here is looked up, and nothing
     /// here is done.
     private static func isHere(_ id: String) -> Bool { MacChatID.split(id) == nil }
@@ -878,10 +897,18 @@ final class ControlRoomController {
     }
 
     private func rebuildOtherMacs() {
-        let rows = otherMacs.map { others in
-            ControlRoomChat.live(others.sessions.filter { !$0.isBlank }, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
+        let rows = otherMacs.map { others -> [ControlRoomChat] in
+            let steps = Dictionary(others.sessions.map { ($0.id, $0.action) }) { first, _ in first }
+            return ControlRoomChat.live(others.sessions.filter { !$0.isBlank }, chats: [:], titles: others.titles, previews: [:]) { others.paneNames[$0.id] }
+                .map { row in
+                    var row = row
+                    row.macName = MacChatID.split(row.id).flatMap { others.name(of: $0.mac) }
+                    row.step = steps[row.id] ?? nil
+                    return row
+                }
         } ?? []
         if rows != otherLive { otherLive = rows }
+        if let pickedOther, !rows.contains(where: { $0.id == pickedOther }) { self.pickedOther = nil }
         show(tmuxRows: tmuxChats.filter { Self.isHere($0.key) })
     }
 
@@ -1017,6 +1044,7 @@ final class ControlRoomController {
         items = []
         live = []
         otherLive = []
+        pickedOther = nil
         ended = []
         waitingRequests = [:]
         tmuxChats = [:]

@@ -55,6 +55,8 @@ nonisolated enum ControlRoomText {
     /// After the capsules of a question that takes several of its options.
     static let chooseAny = "Choose any"
     static let inTmux = "In Workdeck's tmux"
+    /// Why a chat of another Mac cannot have a pane.
+    static func notInTmux(on mac: String) -> String { "Not in Workdeck's tmux on \(mac), so it can't be opened here." }
     static let collapseSidebar = "Collapse Sidebar"
     static let expandSidebar = "Expand Sidebar"
     /// A terminal pane's context menu, with the system's own titles.
@@ -532,6 +534,11 @@ nonisolated enum ControlRoomText {
         count == 1 ? "1 chat" : "\(count) chats"
     }
 
+    /// "1 waits"
+    static func waitCount(_ count: Int) -> String {
+        count == 1 ? "1 waits" : "\(count) wait"
+    }
+
     /// A chat as the field's picker, its chips and the sent bubbles name it: its title on one line, else `new chat`.
     static func chatName(_ title: String?) -> String {
         let name = title.map(oneLine) ?? ""
@@ -937,8 +944,9 @@ nonisolated enum ControlRoomText {
 /// What a chat's row says (spec §12.7): its title, bold while it waits and gray while idle; under it what it asks, in
 /// orange, while it waits, else its plan limit in orange when it is at one (dialogs spec §5), else the last words'
 /// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
-/// repositories; and its help tag, the title with the agent and the account, which the row leaves out. Display-only:
-/// the description and the mirror leave the text out.
+/// repositories; and its help tag, the title with the agent and the account, which the row leaves out. A chat of another Mac
+/// has no words here: after its Mac's name the line says what it does (other Macs spec §6), and the help tag why it cannot be
+/// opened. Display-only: the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
@@ -954,6 +962,8 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
     let isQuiet: Bool
     let help: String
+    /// The other Mac it is on, whose name comes before the line.
+    let mac: String?
 
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
     /// (`ControlRoomText.limitLine`); `preview`: its last words on one line.
@@ -964,8 +974,11 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         isOrange = isWaiting || limitLine != nil
         limit = limitLine
         project = chat.status == nil ? chat.chat.project : nil
+        mac = chat.macName
         if chat.status == nil {
             line = chat.chat.project
+        } else if chat.macName != nil {
+            line = isWaiting ? ControlRoomTag.needsYou.text : chat.status == .working ? chat.step ?? chat.state.word : chat.state.word
         } else if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
         } else if let limitLine {
@@ -975,7 +988,11 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         } else {
             line = chat.state.word
         }
-        help = [title, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
+        if let mac, !chat.inTmux {
+            help = ControlRoomText.notInTmux(on: mac)
+        } else {
+            help = [title, mac, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
+        }
     }
 
     var description: String {

@@ -54,6 +54,13 @@ final class OtherMacs {
 
     func name(of mac: MacID) -> String? { macs.first { $0.id == mac }?.name }
 
+    /// How many live chats a Mac has, as the list has them, and how many of them wait; `nil` until it said.
+    func counts(on mac: MacID) -> (chats: Int, waiting: Int)? {
+        guard macs.first(where: { $0.id == mac })?.state != nil else { return nil }
+        let chats = sessions.filter { !$0.isBlank && MacChatID.split($0.id)?.mac == mac }
+        return (chats.count, chats.filter { $0.status == .waiting }.count)
+    }
+
     /// The Macs as they are now, in their order.
     func update(_ seen: [SeenMac]) {
         let old = Dictionary(macs.map { ($0.id, $0) }) { first, _ in first }

@@ -16,7 +16,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     let slot: Int
     let project: String
     let title: String
-    /// `main`, `work`, …; `codex` for Codex (2A's "M2 · work" without the Mac, which joins in part 5).
+    /// `main`, `work`, …; `codex` for Codex.
     let account: String
     let state: String
     let stateTint: ControlRoomTint
@@ -25,6 +25,9 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     let isEnded: Bool
     /// The state is the plan limit the chat stopped at, which the header says with its mark.
     var isAtLimit = false
+    /// The name of the other Mac the chat is on, and whether it cannot be reached.
+    var mac: String?
+    var isOffline = false
 
     var number: Int {
         slot + 1
@@ -32,12 +35,11 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
 
     /// `chat`: the chat the session runs now (`isCurrent`), or the last one it ran (the gap after `/clear` until the new
     /// chat shows, or once the pane ended); `nil` while not known yet. `isRunning`: the pane has not ended (spec §5: its
-    /// client ended and its session is gone). `isOffline`: its Mac cannot be reached. Only a current chat has a state and a
-    /// needs-you border; the keyboard's
-    /// blue wins over needs you's orange.
+    /// client ended and its session is gone). `isOffline`: its Mac, `mac`, cannot be reached. Only a current chat has a state
+    /// and a needs-you border; the keyboard's blue wins over needs you's orange.
     static func make(
         slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true,
-        isOffline: Bool = false
+        isOffline: Bool = false, mac: String? = nil
     ) -> ControlRoomPaneLook {
         let reads = isCurrent ? chat?.state : nil
         let state: (text: String, tint: ControlRoomTint)
@@ -73,13 +75,16 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
             stateTint: state.tint,
             border: border,
             isEnded: !isRunning,
-            isAtLimit: isRunning && reads == .stopped(.atLimit)
+            isAtLimit: isRunning && reads == .stopped(.atLimit),
+            mac: mac,
+            isOffline: isOffline
         )
     }
 
-    /// What VoiceOver reads for the pane: "Pane 2, Workdeck, Review screen, working 22 min".
+    /// What VoiceOver reads for the pane: "Pane 2, Workdeck, Review screen, working 22 min"; a chat of another Mac has its name
+    /// before the state.
     func spoken(isDetached: Bool, notice: String? = nil) -> String {
-        (["Pane \(number)", project, title, state] + (isDetached ? [ControlRoomText.paneDetached] : []) + [notice ?? ""])
+        (["Pane \(number)", project, title, mac ?? "", state] + (isDetached ? [ControlRoomText.paneDetached] : []) + [notice ?? ""])
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
@@ -315,7 +320,7 @@ struct ControlRoomSessionPane: View {
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
             slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
-            isCurrent: current != nil, isOffline: isOffline
+            isCurrent: current != nil, isOffline: isOffline, mac: grid.macName(of: session)
         )
     }
 
@@ -573,6 +578,13 @@ struct ControlRoomPaneHeader: View {
                 .onTapGesture(perform: onPick)
                 .help(pick)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .title)
+            if let mac = look.mac {
+                ControlRoomPaneMac(name: mac, isOffline: look.isOffline)
+                    // Offered no room, it draws nothing.
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .clipped()
+                    .layoutValue(key: ControlRoomHeaderPartKey.self, value: .mac)
+            }
             Text(verbatim: look.account)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
@@ -738,7 +750,9 @@ private struct ControlRoomPinAction: ViewModifier {
 nonisolated enum ControlRoomHeaderPart: Sendable {
     /// From the leading edge, never cut.
     case leading
-    /// After them: whole, or gone once there is no room left for the project.
+    /// The other Mac's name, after the title: cut before it.
+    case mac
+    /// After them: whole, or gone once there is no room left for the project, or for the whole of the Mac's name.
     case account
     /// The repository: cut last.
     case project
@@ -787,6 +801,17 @@ struct ControlRoomPaneHeaderLayout: Layout {
         return ControlRoomHeaderWidths(project: project, title: min(title, left))
     }
 
+    /// The least a Mac's name is cut to.
+    static let minimumMac: CGFloat = 56
+
+    /// How wide the Mac's name is drawn, `fixed` without it: as the title leaves it, down to its least width, then as the
+    /// project does (`showsYielding`), or 0.
+    static func mac(_ mac: CGFloat, available: CGFloat, fixed: CGFloat, project: CGFloat, title: CGFloat, spacing: CGFloat) -> CGFloat {
+        let left = available - fixed - project - spacing - (title > 0 ? title + spacing : 0)
+        let width = min(mac, max(minimumMac, left))
+        return showsYielding(available: available, fixed: fixed, yielding: width + spacing, project: project) ? width : 0
+    }
+
     /// Whether the yielding part, `yielding` wide with its spacing, shows: beside it the project keeps what a title needs,
     /// or its own width when that is less.
     static func showsYielding(available: CGFloat, fixed: CGFloat, yielding: CGFloat, project: CGFloat) -> Bool {
@@ -822,6 +847,19 @@ struct ControlRoomPaneHeaderLayout: Layout {
             }
         }
         var account = ideal(.account)
+        var mac = ideal(.mac)
+        if mac > 0.5 {
+            func fitted() -> CGFloat {
+                Self.mac(mac, available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
+            }
+            let whole = fixed + mac + spacing + ideal(.project)
+            if account > 0.5, fitted() < mac || whole > bounds.width {
+                fixed -= account + spacing
+                account = 0
+            }
+            mac = fitted()
+            if mac > 0.5 { fixed += mac + spacing }
+        }
         if account > 0.5, fixed >= bounds.width {
             fixed -= account + spacing
             account = 0
@@ -835,6 +873,7 @@ struct ControlRoomPaneHeaderLayout: Layout {
             switch parts[index] {
             case .project: widths[index] = fit.project
             case .title: widths[index] = fit.title
+            case .mac: widths[index] = mac
             case .account: widths[index] = account
             case .state: widths[index] = stateRoom < min(state, Self.minimumState) ? 0 : stateRoom
             case .mark, .yielding: widths[index] = mark
@@ -879,6 +918,25 @@ private struct ControlRoomPaneHeaderBar: ViewModifier {
                     .fill(Color(nsColor: .separatorColor))
                     .frame(height: 1)
             }
+    }
+}
+
+/// The name of the Mac a pane's chat is on, in a frame (0P); of one that cannot be reached, gray.
+private struct ControlRoomPaneMac: View {
+    let name: String
+    let isOffline: Bool
+
+    var body: some View {
+        Text(verbatim: name)
+            .font(.system(size: 10))
+            .foregroundStyle(isOffline ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: ControlRoomPickerMetrics.title)))
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(height: 16)
+            .overlay {
+                RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.22))
+            }
+            .help(name)
     }
 }
 

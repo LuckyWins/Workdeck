@@ -9,12 +9,13 @@ struct ControlRoomMacs {
 }
 
 /// The list's last section (other Macs spec §6, artboards 0P and 0Q): this Mac and the others, each with a dot, how many
-/// chats it has or its state, and a menu on a click; + adds one. Without other Macs it is only "Add a Mac…".
+/// chats it has, or wait, or its state, and a menu on a click; + adds one. Without other Macs it is only "Add a Mac…".
 struct ControlRoomMacRows: View {
     let macs: ControlRoomMacs
     let grid: ControlRoomGridController
-    /// This Mac's live chats.
+    /// This Mac's live chats, and how many of them wait.
     let chats: Int
+    var waiting = 0
 
     @Environment(\.controlRoomNewChatSystem) private var system
     /// Where the section starts in the list, the list's height, and its own without the space over it.
@@ -104,12 +105,24 @@ struct ControlRoomMacRows: View {
         } label: {
             // A Mac that went offline yesterday says the day.
             TimelineView(.everyMinute) { time in
-                ControlRoomMacRow(name: name, note: status.map { MacsText.state($0, now: time.date) } ?? Words.chatCount(chats), status: status)
+                macRow(name, status: status, id: id, now: time.date)
             }
         }
         .menuStyle(.button)
         .menuIndicator(.hidden)
         .buttonStyle(ControlRoomMacRowStyle())
+    }
+
+    /// A row as it is at `now`.
+    func macRow(_ name: String, status: MacStatus?, id: MacID?, now: Date) -> ControlRoomMacRow {
+        var counts: (chats: Int, waiting: Int)? = (chats, waiting)
+        if let status {
+            counts = nil
+            if let id, case .connected = status { counts = macs.controller.others.counts(on: id) }
+        }
+        let waiting = counts?.waiting ?? 0
+        let note = waiting > 0 ? Words.waitCount(waiting) : counts.map { Words.chatCount($0.chats) } ?? status.map { MacsText.state($0, now: now) } ?? ""
+        return ControlRoomMacRow(name: name, note: note, status: status, isWaiting: waiting > 0)
     }
 
     func perform(_ action: Action, on id: MacID?) {
@@ -212,6 +225,8 @@ struct ControlRoomMacRow: View {
     let note: String
     /// `nil` for this Mac.
     let status: MacStatus?
+    /// A chat there waits for you: the note and the dot are orange.
+    var isWaiting = false
 
     /// The dot of a Mac that is there; the offline one's ring: `#8E8E93`, the secondary label color.
     static let dot = ControlRoomWelcomeCardMetrics.runs
@@ -258,7 +273,7 @@ struct ControlRoomMacRow: View {
     private var state: some View {
         Text(verbatim: note)
             .font(.system(size: 11))
-            .foregroundStyle(Color(nsColor: ControlRoomDialogCardMetrics.note))
+            .foregroundStyle(isWaiting ? ControlRoomTint.orange.textStyle : AnyShapeStyle(Color(nsColor: ControlRoomDialogCardMetrics.note)))
             // A menu's label is one line unless it says otherwise.
             .lineLimit(nil)
     }
@@ -266,7 +281,7 @@ struct ControlRoomMacRow: View {
     private var mark: some View {
         Group {
             switch status {
-            case nil, .connected: Circle().fill(Color(nsColor: Self.dot))
+            case nil, .connected: Circle().fill(isWaiting ? ControlRoomTint.orange.style : AnyShapeStyle(Color(nsColor: Self.dot)))
             case .connecting: Circle().strokeBorder(ControlRoomTint.blue.style, lineWidth: 1.5)
             case .offline: Circle().strokeBorder(Color(nsColor: Self.offlineRing), lineWidth: 1.5)
             }

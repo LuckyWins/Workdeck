@@ -62,7 +62,7 @@ struct ControlRoomRailRowLayer: View {
 
     var body: some View {
         let isBlocked = !isRail || list.grid.map { $0.pickerSlot != nil || $0.showsCard } ?? false
-        let picks = ControlRoomSidebar.picks(live: list.controller.live, ended: list.controller.ended, showsEnded: list.state.showsEnded)
+        let picks = ControlRoomSidebar.picks(live: list.controller.listedLive, ended: list.controller.ended, showsEnded: list.state.showsEnded)
         let shown = model.hover.shown
         GeometryReader { proxy in
             // The view a drag comes from stays even without its chat.
@@ -96,13 +96,13 @@ struct ControlRoomRailCardContent: View {
     let width: CGFloat
 
     var body: some View {
-        let picked = ControlRoomSidebar.pick(for: list.controller.filter)
+        let picked = list.controller.picked
         switch pick {
         case .everyone:
             list.everyone(picked: picked, onCard: true)
                 .modifier(ControlRoomRowCard(width: width, leading: ControlRoomListMetrics.highlightReach, leadingRadius: ControlRoomListMetrics.everyoneRadius))
         case let .chat(id):
-            if let chat = (list.controller.live + list.controller.ended).first(where: { $0.id == id }) {
+            if let chat = (list.controller.listedLive + list.controller.ended).first(where: { $0.id == id }) {
                 list.row(chat, picked: picked, onCard: true)
                     .modifier(ControlRoomRowCard(width: width))
             }
