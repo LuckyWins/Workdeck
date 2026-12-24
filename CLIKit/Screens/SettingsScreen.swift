@@ -15,7 +15,7 @@ nonisolated enum SettingsScreen {
     static let sessionHooks = "Session hooks"
     static let fetchUsage = "Fetch usage from Anthropic (unofficial)"
     static let tmuxChats = "Run Terminal chats in tmux"
-    static let addAccount = "+ Add account…"
+    static let addAccount = "+ Add account"
 
     static let on = "● on"
     static let off = "○ off"

@@ -86,7 +86,7 @@ struct NotesSettingsSection: View {
             if case .combination = controller.settings.shortcut {
                 Text(NotesShortcutText.label(controller.settings.shortcut)).tag(ShortcutChoice.recorded)
             }
-            Text("Custom…").tag(ShortcutChoice.record)
+            Text("Custom").tag(ShortcutChoice.record)
         }
         .disabled(isRecording)
         if isRecording {

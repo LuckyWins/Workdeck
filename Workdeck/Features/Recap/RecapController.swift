@@ -130,7 +130,7 @@ final class RecapController {
         onOpenStatistics?()
     }
 
-    /// `Details…`: the recap is done with, its week opens in the window.
+    /// `Details`: the recap is done with, its week opens in the window.
     func openRecapDetails() {
         let week = isDemoActive ? demoRecap?.weekStart : pendingRecap?.weekStart
         dismissRecap()

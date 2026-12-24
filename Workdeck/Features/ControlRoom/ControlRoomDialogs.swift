@@ -27,7 +27,7 @@ final class ControlRoomDialogs {
     @ObservationIgnored var isBlocked: () -> Bool = { false }
     /// Runs a change of `open` with what it does to the keyboard and the other cards; set by the grid controller.
     @ObservationIgnored var changing: (_ change: () -> Void) -> Void = { $0() }
-    /// "Add a Mac…" on the New chat card: its card takes the open one's place; set by the grid controller.
+    /// "Add a Mac" on the New chat card: its card takes the open one's place; set by the grid controller.
     @ObservationIgnored var openAddMac: () -> Void = {}
     /// The New chat card whose place the Add a Mac card took: it comes back as it was left once that one is done.
     @ObservationIgnored private var givenWay: NewChatModel?

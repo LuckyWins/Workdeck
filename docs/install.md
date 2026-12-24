@@ -12,7 +12,7 @@ curl -fsSL https://luckywins.github.io/Workdeck/install.sh | bash
 
 It downloads the latest version into Applications, checks it is signed by Workdeck's team and opens it, with no "could not verify" prompt. macOS 26 or later. More on [the Workdeck page](https://luckywins.github.io/Workdeck/).
 
-The first time you turn on Closed-Lid Mode, macOS asks you to approve Workdeck's helper: click **Open System Settings…** in the popover and allow Workdeck in **General → Login Items & Extensions**. See [Closed-Lid Mode](closed-lid-mode.md#first-run).
+The first time you turn on Closed-Lid Mode, macOS asks you to approve Workdeck's helper: click **Open System Settings** in the popover and allow Workdeck in **General → Login Items & Extensions**. See [Closed-Lid Mode](closed-lid-mode.md#first-run).
 
 The installer also links the `workdeck` command into `~/.local/bin` (see [The workdeck Command](cli.md)). If `~/.local/bin` is not on your `PATH`, it prints the line to add to `~/.zshrc`; tmux keeps chats running when SSH drops, and it says so when it is missing.
 
@@ -26,13 +26,13 @@ With automatic checks on (Workdeck asks once, on its second launch), it looks fo
 
 ## Setup
 
-1. **Connect Claude Code.** Turn on Claude Code in the popover, or click **Connect…** in Settings. Workdeck shows the change to `~/.claude/settings.json` as a diff; after you confirm, it adds its status line command (limits) and saves a backup. A status line you already had keeps running after Workdeck's.
-2. **Connect the session hooks** in Settings → Claude Code · Sessions to see sessions and agents. Again a diff first, then a backup; **Disconnect…** removes only Workdeck's entries. For [Control Room](control-room.md#set-up-control-room), **Set up Control Room** shows what else is missing, tmux for its terminals included, and does it with you: it comes up the first time Control Room opens, and later from Settings → General → Control Room → **Set Up…**.
+1. **Connect Claude Code.** Turn on Claude Code in the popover, or click **Connect** in Settings. Workdeck shows the change to `~/.claude/settings.json` as a diff; after you confirm, it adds its status line command (limits) and saves a backup. A status line you already had keeps running after Workdeck's.
+2. **Connect the session hooks** in Settings → Claude Code · Sessions to see sessions and agents. Again a diff first, then a backup; **Disconnect** removes only Workdeck's entries. For [Control Room](control-room.md#set-up-control-room), **Set up Control Room** shows what else is missing, tmux for its terminals included, and does it with you: it comes up the first time Control Room opens, and later from Settings → General → Control Room → **Set Up**.
 3. **Optional:** only working in the Claude Code VS Code extension, whose panel does not run the status line? Turn on **Fetch usage from Anthropic (unofficial)**: it calls an undocumented endpoint with Claude Code's login token. Read the [risks](claude-code.md#limits) first.
 4. **Optional:** add a second account in Settings → Claude Code · Instances.
 5. **Optional:** turn on **Codex** in the popover to see its limits (it needs Codex signed in with ChatGPT), and connect its session hooks in Settings → Codex.
 6. **Quick notes** need nothing set up: tap the right Option key and save a note; the first save asks for access to Reminders. See [Quick Notes](quick-notes.md).
-7. **Optional:** link your other Macs, to see their live chats in Control Room and the notch and to open them in a terminal here. On the Mac to add, install Workdeck too (1.5.1 or later) and turn on Remote Login (System Settings → General → Sharing) with your user among those it allows; **Set Up…** in Settings → General there shows what is missing. Then use **Add a Mac…** in Settings → Macs here. Ask your company before you link a work Mac. See [Other Macs](control-room.md#other-macs).
+7. **Optional:** link your other Macs, to see their live chats in Control Room and the notch and to open them in a terminal here. On the Mac to add, install Workdeck too (1.5.1 or later) and turn on Remote Login (System Settings → General → Sharing) with your user among those it allows; **Set Up** in Settings → General there shows what is missing. Then use **Add a Mac** in Settings → Macs here. Ask your company before you link a work Mac. See [Other Macs](control-room.md#other-macs).
 
 Claude Code reports plan usage only for Pro and Max subscriptions. Details: [Claude Code](claude-code.md).
 
@@ -89,7 +89,7 @@ Claude Code reports plan usage only for Pro and Max subscriptions. Details: [Cla
 
 ## Try It Without Claude Code
 
-Open Settings from the gear in the popover and click **Try Demo** under General. For one minute the notch plays a scripted session: two accounts' limits, a session with a step ticker and an agent, a second session that needs you, a limit alert, a finished session, a Codex session working in parallel, a quick note typed into the panel and a weekly recap whose **Details…** open the Statistics window with 26 made-up weeks. Nothing is written to disk, and your real sessions are still tracked while it plays.
+Open Settings from the gear in the popover and click **Try Demo** under General. For one minute the notch plays a scripted session: two accounts' limits, a session with a step ticker and an agent, a second session that needs you, a limit alert, a finished session, a Codex session working in parallel, a quick note typed into the panel and a weekly recap whose **Details** open the Statistics window with 26 made-up weeks. Nothing is written to disk, and your real sessions are still tracked while it plays.
 
 ## Privacy
 
@@ -114,7 +114,7 @@ Open Settings from the gear in the popover and click **Try Demo** under General.
 - **Helper logs:** `/usr/bin/log stream --predicate 'subsystem == "com.appcreators.workdeck.helper"'`.
 - **"Couldn't change the sleep setting" after rebuilding in Xcode:** launchd may still run an older helper build; turn Workdeck off and on again in Login Items & Extensions.
 - **Claude Code:** Settings → About → **Copy Diagnostics** copies Workdeck's recent log and current state, without prompts, answers or tool details. It also says whether Workdeck's tmux server runs as its own background job (`yes`), so its chats outlive Workdeck, or not (`no`: they end if Workdeck quits or crashes while in front).
-- **Tell the developer:** Settings → About → **Send Feedback…** opens an email in your mail app with the diagnostics attached; nothing is sent until you press Send.
+- **Tell the developer:** Settings → About → **Send Feedback** opens an email in your mail app with the diagnostics attached; nothing is sent until you press Send.
 
 ### Other Macs
 
@@ -127,7 +127,7 @@ What each state in the list means: [Other Macs](control-room.md#what-the-states-
 - **"… did not let “sam” in."** The user name is the short one of your account there, not the one of this Mac: `whoami` in Terminal there prints it. Remote Login must allow that user: System Settings → General → Sharing → Remote Login → ⓘ. Else the password is wrong.
 - **"… does not take keys for this user."** Workdeck's key was put in place there and `sshd` did not take it. Its configuration may turn keys off, or look for them in another file than `~/.ssh/authorized_keys`.
 - **"This is not the Mac you added: its key is different."** Another Mac has that address now, or `~/.ssh/known_hosts` has an older key of it. If you know why it changed, as after macOS was erased, take the old one out with `ssh-keygen -R <host>` and add the Mac again.
-- **A Mac is connected but its chats are missing:** the list says so when the session hooks are off there; connect them on that Mac (Settings → Claude Code · Sessions, Settings → Codex, or **Set Up…** in Settings → General). A chat that started before the hooks shows once it is quit and continued.
+- **A Mac is connected but its chats are missing:** the list says so when the session hooks are off there; connect them on that Mac (Settings → Claude Code · Sessions, Settings → Codex, or **Set Up** in Settings → General). A chat that started before the hooks shows once it is quit and continued.
 - **"1 chat started before the session hooks."** in this Mac's list: quit that `claude` and continue the chat, in [a pane's picker](control-room.md#past-chats) or in Chats.
 - **Remote Login says "Not known yet" in Set up Control Room:** Workdeck could not find out; come back to the window to have it look again. It stays so when something other than macOS's Remote Login answers on port 22.
 - **A chat of another Mac does not open:** it needs tmux on both Macs, and the chat has to run in Workdeck's tmux there (Settings → Run Terminal chats in tmux).

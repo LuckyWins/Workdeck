@@ -229,7 +229,7 @@ final class NewChatModelTests {
         #expect(model.project?.name == "landing")
     }
 
-    /// "Choose a folder…": listed first and picked, a worktree as itself, since it was asked for by name.
+    /// "Choose a folder": listed first and picked, a worktree as itself, since it was asked for by name.
     @Test func aChosenFolderIsListedAndPicked() async throws {
         fixture.live = [try fixture.folder("Workdeck", minutesAgo: 1)]
         let chosen = try fixture.folder("Workdeck/.claude/worktrees/review", minutesAgo: 0)

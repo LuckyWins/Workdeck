@@ -13,7 +13,7 @@ Keeps your Mac awake while the lid is closed — for long builds, remote session
 
 The first time you turn on Closed-Lid Mode, Workdeck registers its helper and macOS asks for approval:
 
-1. Click **Open System Settings…** in the popover.
+1. Click **Open System Settings** in the popover.
 2. In **General → Login Items & Extensions**, allow Workdeck.
 3. Reopen the popover and turn on Closed-Lid Mode.
 

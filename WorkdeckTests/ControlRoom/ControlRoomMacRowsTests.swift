@@ -71,7 +71,7 @@ struct ControlRoomMacRowsTests {
         }
     }
 
-    /// The headings say what the section at the bottom did, and "Add a Mac…" alone stays there.
+    /// The headings say what the section at the bottom did, and "Add a Mac" alone stays there.
     @Test func theHeadingsSayTheStates() async throws {
         let macs = try added(.nothing)
         macs.controller.start()
@@ -198,10 +198,10 @@ struct ControlRoomMacRowsTests {
     @Test func theMenuFitsTheState() async throws {
         typealias Rows = ControlRoomMacHeading
         #expect(Rows.actions(for: nil) == [.settings])
-        // Settings… opens this Mac's, so no other Mac has it.
+        // Settings opens this Mac's, so no other Mac has it.
         #expect(Rows.actions(for: .connected(since: fixedNow)) == [.rename, .remove])
         #expect(Rows.actions(for: .connecting) == [.tryNow, .rename, .remove])
-        #expect(Rows.actions(for: .offline(.removedThere, since: nil)).map(\.title) == ["Try Now", "Rename…", "Remove…"])
+        #expect(Rows.actions(for: .offline(.removedThere, since: nil)).map(\.title) == ["Try Now", "Rename", "Remove"])
 
         let macs = try added(.ends(255, errors: "ssh: connect to host studio.local port 22: Operation timed out\r\n"))
         let (room, defaults) = (ControlRoomFixture(), makeTestDefaults())
@@ -228,7 +228,7 @@ struct ControlRoomMacRowsTests {
             grid.macs = macs.macs
             try await cards.open(grid, in: window)
             let link = try #require(Cards.stop("Other Macs", in: window))
-            #expect(link.accessibilityLabel() == "Other Macs, Add a Mac…" && link.accessibilityRole() == .button)
+            #expect(link.accessibilityLabel() == "Other Macs, Add a Mac" && link.accessibilityRole() == .button)
             Views.click(link, in: window)
             guard case .addMac = grid.dialogs.open else { return #expect(Bool(false), "it opened no card") }
             await Views.expectSoon("the line did not take the keyboard") {

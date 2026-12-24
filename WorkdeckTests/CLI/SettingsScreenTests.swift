@@ -43,7 +43,7 @@ struct SettingsScreenTests {
             " Accounts",
             "   main   me@example.com                        ● on",
             "   dev    dev@example.com  ● on · Limits ✓ · Sessions ✓",
-            "   + Add account…",
+            "   + Add account",
             "",
             " Codex",
             "   Session hooks                       not connected",

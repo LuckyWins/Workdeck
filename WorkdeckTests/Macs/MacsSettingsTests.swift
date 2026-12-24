@@ -57,7 +57,7 @@ final class MacsSettingsTests {
     @Test func aCopiedInvitationIsMarkedSecret() async throws {
         let fake = FakeMacs()
         try await show(section(fake)) { host in
-            #expect(Views.press("Invite Another Mac…", in: host))
+            #expect(Views.press("Invite Another Mac", in: host))
             await expectSoon("it is copied as it is made") { pasteboard.string(forType: .string) != nil }
             let invitation = try #require(fake.visitors.invitation)
             #expect(pasteboard.string(forType: .string) == invitation.text)
@@ -128,11 +128,11 @@ final class MacsSettingsTests {
             await expectSoon("no word of Remote Login") {
                 words(host).contains("Other Macs connect through Remote Login. Turn it on first.")
             }
-            #expect(words(host).contains("Open Sharing…") && !words(host).contains("Invite Another Mac…"))
+            #expect(words(host).contains("Open Sharing") && !words(host).contains("Invite Another Mac"))
         }
         #expect(MacsSettingsSection.sharing.absoluteString == "x-apple.systempreferences:com.apple.Sharing-Settings.extension")
         try await show(section(FakeMacs())) { host in
-            #expect(words(host).contains("Invite Another Mac…") && !words(host).contains("Open Sharing…"))
+            #expect(words(host).contains("Invite Another Mac") && !words(host).contains("Open Sharing"))
         }
     }
 
@@ -260,7 +260,7 @@ final class MacsSettingsTests {
             await expectSoon("empty gives the suggestion back") { kept == "mini" && field?.stringValue == "mini" }
             #expect(words(host).contains("Mac mini"), "its own name stays")
 
-            #expect(Views.press("Remove…", in: host) && Views.press("Add a Mac…", in: host))
+            #expect(Views.press("Remove", in: host) && Views.press("Add a Mac", in: host))
             #expect(removed == [.mini] && added == 1)
         }
     }

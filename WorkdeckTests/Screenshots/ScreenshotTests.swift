@@ -332,7 +332,7 @@ struct ScreenshotTests {
         }
     }
 
-    /// Pure: runs in every test run. The Instances scene's clicks land, in order, on the popover's Instances… button,
+    /// Pure: runs in every test run. The Instances scene's clicks land, in order, on the popover's Instances button,
     /// the missing cell, the menu's item, Confirm and Close (measured places in the snapshots, `InstancesAnimation.Layout`).
     @Test func instancesPointerTargetsTheButtonTheCellTheItemAndTheSheet() throws {
         let layout = InstancesAnimation.layout
@@ -451,7 +451,7 @@ struct ScreenshotTests {
         #expect(points(animation.reviewSheet) == Layout.reviewSheetSize, "the review sheet is \(points(animation.reviewSheet))")
         #expect(points(animation.doneSheet) == Layout.doneSheetSize, "the done sheet is \(points(animation.doneSheet))")
         #expect(animation.itemTitle == InstancesAnimation.menuTitle)
-        #expect(!animation.claudeCode.limits.extras.isEmpty, "the popover's Claude Code row shows Instances… only with a second instance")
+        #expect(!animation.claudeCode.limits.extras.isEmpty, "the popover's Claude Code row shows Instances only with a second instance")
         try expectAnimation(try await animation.write(), canvas: layout.canvas, limit: 8_000_000)
     }
 

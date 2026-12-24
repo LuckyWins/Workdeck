@@ -147,7 +147,7 @@ nonisolated enum PermissionRead: Equatable, Sendable, CustomStringConvertible, C
 }
 
 /// A permission menu's choice as a capsule (C38): the menu's own digit and its word, `1 · Yes`, `2 · Always: git push *`
-/// and `3 · Yes + auto mode` (each only when the menu has that choice), `4 · No…`. The rule is screen text:
+/// and `3 · Yes + auto mode` (each only when the menu has that choice), `4 · No`. The rule is screen text:
 /// display-only.
 nonisolated struct PermissionCapsule: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let choice: PermissionChoice

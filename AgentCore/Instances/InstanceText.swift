@@ -9,7 +9,7 @@ nonisolated enum InstanceText {
     static let namePrompt = "work"
 
     /// The button on an extra instance's row that asks the Remove question.
-    static let removeAction = "Remove…"
+    static let removeAction = "Remove"
 
     /// The Remove question's title: `Remove work?`.
     static func removeTitle(_ name: String) -> String {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// A plugin a marketplace offers, as listed in its `marketplace.json` (Instances spec, "Browse Plugins…").
+/// A plugin a marketplace offers, as listed in its `marketplace.json` (Instances spec, "Browse Plugins").
 nonisolated struct CatalogPlugin: Identifiable, Equatable, Sendable {
     let name: String
     let marketplace: String

@@ -50,7 +50,7 @@ struct FolderPromptView: View {
                     Image(systemName: "ellipsis.circle")
                         .font(.system(size: 14))
                         .frame(width: 18)
-                    Text("Choose Other Folder…")
+                    Text("Choose Other Folder")
                         .font(NotesPanelStyle.font(15, weight: .medium))
                     Spacer(minLength: 8)
                 }

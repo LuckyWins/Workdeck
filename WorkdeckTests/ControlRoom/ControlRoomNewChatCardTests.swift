@@ -18,7 +18,7 @@ struct ControlRoomNewChatCardTests {
     private let folders = Folders()
     private let panes = Panes()
 
-    /// What "Choose a folder…" is answered with, and how often it was asked.
+    /// What "Choose a folder" is answered with, and how often it was asked.
     @MainActor private final class Folders {
         var answer: URL?
         var asked = 0
@@ -81,7 +81,7 @@ struct ControlRoomNewChatCardTests {
             let mac = try #require(lines.first { $0.shows("Mac mini") })
             let others = try #require(lines.first { $0.shows("Other Macs") })
             #expect(abs(mac.frame.minY - others.frame.minY) < 3 && others.frame.minX > mac.frame.maxX)
-            #expect(lines.contains { $0.shows("this Mac · 3 chats") } && lines.contains { $0.shows("Add a Mac…") })
+            #expect(lines.contains { $0.shows("this Mac · 3 chats") } && lines.contains { $0.shows("Add a Mac") })
             // There is nothing to choose yet, but the other opens its card.
             #expect(Self.stop("Mac mini", in: window) == nil && Self.stop("Other Macs", in: window)?.accessibilityRole() == .button)
         }
@@ -709,7 +709,7 @@ struct ControlRoomNewChatCardTests {
         }
     }
 
-    /// "Choose a folder…" by its key and by a click; a panel that is cancelled changes nothing.
+    /// "Choose a folder" by its key and by a click; a panel that is cancelled changes nothing.
     @Test func aFolderCanBeChosen() async throws {
         try await showWindow { window, _, grid in
             let model = try await open(grid, in: window)

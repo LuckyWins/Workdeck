@@ -7,7 +7,7 @@ Tap the right Option key, type a line, press Return: the note is a reminder in A
 ## The Key
 
 - **A tap of the right Option key** opens the panel: pressed and released within 0.3 s, with no other key, mouse click or scroll in between and no other modifier held. Typing `«`, `—` or `⌥←` with the right Option never opens it, and the left Option does nothing.
-- Settings → Notes → **Shortcut** offers the right Command key instead, or **Custom…**: press a combination that has ⌃, or two of ⌘, ⌥ and ⇧ (⌘ or ⌥ alone would take an app's command or a typed character; Esc cancels). If another app already holds the combination, Settings says "This shortcut is taken".
+- Settings → Notes → **Shortcut** offers the right Command key instead, or **Custom**: press a combination that has ⌃, or two of ⌘, ⌥ and ⇧ (⌘ or ⌥ alone would take an app's command or a typed character; Esc cancels). If another app already holds the combination, Settings says "This shortcut is taken".
 - Workdeck reads the state of the right Option or Command key about 40 times a second while Quick notes is on, which needs neither Accessibility nor Input Monitoring. A recorded combination is a system hot key and needs no permission either; nothing is polled then. Turning **Quick notes** off in Settings or in the popover stops both.
 - A tap while the panel is open closes it. So do Esc and a click outside; the app you were in is active again. The popover's **Notes** row opens the panel too and shows how many notes are open.
 
@@ -59,8 +59,8 @@ With the field empty, the panel lists the open notes of the lists you used here 
 
 **⌘↩** saves the note, then opens Terminal in the project's folder and starts the agent with the note's title as its first prompt (the date and the project are left out). The note stays open; tick it when the work is done.
 
-- The default is **Claude Code on the main instance**. A click on the destination line or **⌘⇧↩** opens the picker: every Claude Code instance, then Codex while its tool is on and `codex` is installed, and **Change Folder…**. Your choice and the folder are remembered **per list**; the default list's choice applies to notes without a project.
-- An instance that no longer exists falls back to main. A list without a folder, or whose folder is gone, asks where the agent should start: folders where Claude Code ran (from your chats and live sessions, the ones named like the project first, each with when an agent last ran there), or **Choose Other Folder…**. Esc keeps the note saved without starting anything.
+- The default is **Claude Code on the main instance**. A click on the destination line or **⌘⇧↩** opens the picker: every Claude Code instance, then Codex while its tool is on and `codex` is installed, and **Change Folder**. Your choice and the folder are remembered **per list**; the default list's choice applies to notes without a project.
+- An instance that no longer exists falls back to main. A list without a folder, or whose folder is gone, asks where the agent should start: folders where Claude Code ran (from your chats and live sessions, the ones named like the project first, each with when an agent last ran there), or **Choose Other Folder**. Esc keeps the note saved without starting anything.
 - The title reaches the shell only quoted, after `--`, so a note that starts with `-` or holds `$(…)`, quotes or backticks is passed as text.
 - With **Run Terminal chats in tmux** on (Settings → Claude Code · Sessions), the agent starts in Workdeck's tmux inside the Terminal window, so it keeps running when the window closes ([Chats in tmux](claude-code.md#chats-in-tmux)). The note's text never reaches tmux's arguments. Without tmux, or if it does not start, a plain Terminal window opens.
 - The reminder gets one line in its notes: `Given to Claude · main, Nov 6, 14:32`. Giving the same note again within 5 seconds is ignored. If Terminal cannot be opened, the panel offers the command to copy.

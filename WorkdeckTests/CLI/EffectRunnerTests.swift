@@ -1208,7 +1208,7 @@ struct EffectRunnerTests {
     }
 
     /// Remove asks the app. A line it could not delete from `~/.zshrc` is the window's text and the line under
-    /// `+ Add account…` (the account's row is gone); a refusal is a note under the account.
+    /// `+ Add account` (the account's row is gone); a refusal is a note under the account.
     @Test func removingShowsTheLineLeftBehind() async {
         var state = await settingsState()
         let line = "alias claude-work='CLAUDE_CONFIG_DIR=\"$HOME/.claude-work\" claude'  # Workdeck"

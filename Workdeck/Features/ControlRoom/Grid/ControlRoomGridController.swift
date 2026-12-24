@@ -337,7 +337,7 @@ final class ControlRoomGridController {
 
     // MARK: Picker
 
-    /// "Show a chat…", the title's ⌄. The picker's field takes the keyboard, so no pane has it while it shows; moving an
+    /// "Show a chat", the title's ⌄. The picker's field takes the keyboard, so no pane has it while it shows; moving an
     /// open picker to another pane keeps the pane to give it back to. None opens while a card shows.
     func openPicker(for slot: Int) {
         step {
@@ -394,7 +394,7 @@ final class ControlRoomGridController {
 
     /// Return or a click in the picker (spec §7): its chat goes into the picker's pane (one on screen swaps places, one that
     /// ended is continued there), or "Leave pane N empty" empties it; each pins the pane (part 2b spec §3), a chat that ended
-    /// once it comes. "New chat here…" opens the New chat card for the pane. A chat that left Workdeck's tmux meanwhile is not
+    /// once it comes. "New chat here" opens the New chat card for the pane. A chat that left Workdeck's tmux meanwhile is not
     /// placed. A chat the pick pushed out of the pane may go into a free automatic one.
     func choose(_ item: ControlRoomPickerItem) {
         step {
@@ -566,7 +566,7 @@ final class ControlRoomGridController {
         if grid.layout.id == id { apply(store.sized(.twoByTwo)) }
     }
 
-    /// The switch's `+`, and Edit… of the own grid `id`: opens the card that builds a grid.
+    /// The switch's `+`, and Edit of the own grid `id`: opens the card that builds a grid.
     /// `false`, and nothing changes, while any card shows, for a fourth grid and for one that is not there.
     @discardableResult
     func openOwnGrid(editing id: String?) -> Bool {
@@ -1695,7 +1695,7 @@ final class ControlRoomGridController {
         return showMacCard { .addMac(AddMacModel(sources: macs.adding)) }
     }
 
-    /// Opens the card a Mac's Remove… asks with, from the list or Settings; `false` while any card shows, and for a Mac that is
+    /// Opens the card a Mac's Remove asks with, from the list or Settings; `false` while any card shows, and for a Mac that is
     /// not in the list.
     @discardableResult
     func openRemoveMac(_ id: MacID) -> Bool {
@@ -1703,14 +1703,14 @@ final class ControlRoomGridController {
         return showMacCard { RemoveMacModel(id, macs: macs.controller).map { .removeMac($0) } }
     }
 
-    /// Opens the card of a Mac's Rename…; `false` as for Remove….
+    /// Opens the card of a Mac's Rename; `false` as for Remove.
     @discardableResult
     func openRenameMac(_ id: MacID) -> Bool {
         guard let macs, macs.controller.macs.contains(where: { $0.id == id }) else { return false }
         return showMacCard { RenameMacModel(id, macs: macs.controller).map { .renameMac($0) } }
     }
 
-    /// Opens the card of How to… under a Mac's heading; `false` as for Remove….
+    /// Opens the card of How to under a Mac's heading; `false` as for Remove.
     @discardableResult
     func openMacHelp(_ id: MacID, _ note: ControlRoomMacNote) -> Bool {
         guard let name = controlRoom.otherMacs?.name(of: id) else { return false }

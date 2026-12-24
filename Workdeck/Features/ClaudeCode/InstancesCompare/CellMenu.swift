@@ -131,14 +131,14 @@ nonisolated enum CellMenu {
         case .skills:
             let reason = context.sharedSkills[instance].map { "Shares the skills folder with \($0.joined(separator: ", "))" }
                 ?? linkedReason(row: row, instance: instance, context: context)
-            return [CellMenuItem(action: .remove, title: "Remove from \(instance)…", disabledReason: reason)]
+            return [CellMenuItem(action: .remove, title: "Remove from \(instance)", disabledReason: reason)]
         case .plugins:
-            return [CellMenuItem(action: .remove, title: "Uninstall from \(instance)…", disabledReason: nil)]
+            return [CellMenuItem(action: .remove, title: "Uninstall from \(instance)", disabledReason: nil)]
         case .mcp:
             let isGone = row.projectPath.map { !context.fileExists($0) } ?? false
-            return [CellMenuItem(action: .remove, title: "Remove from \(instance)…", disabledReason: isGone ? goneFolderReason : nil)]
+            return [CellMenuItem(action: .remove, title: "Remove from \(instance)", disabledReason: isGone ? goneFolderReason : nil)]
         case .instructions:
-            return [CellMenuItem(action: .remove, title: "Remove from \(instance)…", disabledReason: linkedReason(row: row, instance: instance, context: context))]
+            return [CellMenuItem(action: .remove, title: "Remove from \(instance)", disabledReason: linkedReason(row: row, instance: instance, context: context))]
         }
     }
 

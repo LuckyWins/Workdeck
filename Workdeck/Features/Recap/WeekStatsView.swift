@@ -20,7 +20,7 @@ struct WeekStatsView: View {
                     .padding(.vertical, 4)
                 HStack {
                     Spacer()
-                    RecapCardParts.button("Details…", action: onDetails)
+                    RecapCardParts.button("Details", action: onDetails)
                 }
             }
         }

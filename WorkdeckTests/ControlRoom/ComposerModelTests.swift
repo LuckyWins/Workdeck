@@ -3,7 +3,7 @@ import Testing
 @testable import Workdeck
 
 /// The composer at the foot of the chat panel (control room part 3 spec §3, artboards 0 and 0K): the `@` picker, the
-/// chips, what Enter sends, the field's states, the drafts per feed and the words after `3 · No…`.
+/// chips, what Enter sends, the field's states, the drafts per feed and the words after `3 · No`.
 struct ComposerModelTests {
     private static func chat(
         _ id: String, _ name: String, project: String, status: SessionStatus = .idle, inTmux: Bool = true, minutesAgo: Double
@@ -433,7 +433,7 @@ struct ComposerModelTests {
         #expect(model.text(in: .chat("migrate")) == "a draft")
     }
 
-    /// `No…` answered from here, then the chat's own feed shown (the "instead" state ended with the feed it began in):
+    /// `No` answered from here, then the chat's own feed shown (the "instead" state ended with the feed it began in):
     /// Claude Code sends no hook on No, so the chat still reads as waiting, and its own field takes what to do instead.
     @Test func aChatAnsweredNoFromHereTakesWhatToDoInsteadInItsOwnFeed() {
         var model = typed(" Use the staging database ", in: .chat("migrate"))

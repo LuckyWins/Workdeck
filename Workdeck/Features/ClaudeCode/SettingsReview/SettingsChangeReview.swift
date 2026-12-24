@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The block under a Connect… or Disconnect… button: one tab per changed file, its diff, and the buttons
+/// The block under a Connect or Disconnect button: one tab per changed file, its diff, and the buttons
 /// (settings diff spec §3.1).
 struct SettingsChangeReview: View {
     let review: SettingsReview

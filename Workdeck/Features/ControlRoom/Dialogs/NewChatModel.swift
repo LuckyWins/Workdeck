@@ -144,7 +144,7 @@ final class NewChatModel: CustomStringConvertible, CustomReflectable {
         if !wasReading { countReading() }
     }
 
-    /// "Choose a folder…": as chosen, a worktree too.
+    /// "Choose a folder": as chosen, a worktree too.
     func pick(folder: URL) {
         guard !isStarting else { return }
         let project = NewChatProject(path: folder.standardizedFileURL.path)

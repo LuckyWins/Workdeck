@@ -35,7 +35,7 @@ struct MacsSettingsSection: View {
                     SeenMacRow(mac: mac, rename: { macs.rename(mac.id, to: $0) }, remove: { openRemoveMac(mac.id) })
                     Divider()
                 }
-                Button("Add a Mac…", action: openAddMac)
+                Button("Add a Mac", action: openAddMac)
             }
             .padding(.vertical, 4)
             // Each look at Remote Login runs a program: again and again only with something to keep up to date.
@@ -59,11 +59,11 @@ struct MacsSettingsSection: View {
                 if visitors.isRemoteLoginOn == false {
                     line(Text("Other Macs connect through Remote Login. Turn it on first.").font(.system(size: 12.5))
                         .foregroundStyle(Color(nsColor: ControlRoomChoiceMetrics.warning))) {
-                        Button("Open Sharing…") { openURL(Self.sharing) }
+                        Button("Open Sharing") { openURL(Self.sharing) }
                     }
                 } else {
                     line(Text("Let another Mac see this one's chats and work in them.").font(.system(size: 12)).foregroundStyle(.secondary)) {
-                        Button("Invite Another Mac…", action: invite).disabled(isInviting)
+                        Button("Invite Another Mac", action: invite).disabled(isInviting)
                     }
                     if inviteFailed { failure("An invitation could not be made. Try again.") }
                 }
@@ -117,7 +117,7 @@ struct MacsSettingsSection: View {
     private func row(_ visitor: VisitorsController.Visitor) -> some View {
         let said = MacsText.visitor(isConnected: visitor.connectedSince != nil, lastSeen: visitor.lastSeen, now: Date())
         return line(MacLines(name: visitor.name, lines: [said])) {
-            Button("Remove…") { removing = visitor }
+            Button("Remove") { removing = visitor }
         }
     }
 
@@ -230,7 +230,7 @@ private struct SeenMacRow: View {
             HStack {
                 MacLines(name: mac.fullName, lines: [MacsText.state(mac.status, now: Date()), "Workdeck \(mac.version)"])
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Button("Remove…", action: remove)
+                Button("Remove", action: remove)
             }
             HStack {
                 Text(verbatim: ControlRoomText.renameMacField)

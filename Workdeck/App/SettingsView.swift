@@ -32,7 +32,7 @@ struct SettingsView: View {
                     set: { settings.setLaunchAtLogin($0) }
                 ))
                 LabeledContent("Control Room") {
-                    Button("Set Up…", action: openSetup)
+                    Button("Set Up", action: openSetup)
                 }
                 CommandLineToolRow(controller: commandLineTool)
                 LabeledContent("Demo") {
@@ -99,7 +99,7 @@ struct SettingsView: View {
                     versionText
                 }
                 LabeledContent("Release notes") {
-                    Button("Show…") {
+                    Button("Show") {
                         updates.showReleaseNotes(version: nil)
                         WindowOpener.shared.open(ReleaseNotesWindow.id)
                     }
@@ -111,7 +111,7 @@ struct SettingsView: View {
                     .disabled(diagnosticsState == .copying)
                 }
                 LabeledContent("Feedback") {
-                    Button(feedback.isPreparing ? "Preparing…" : "Send Feedback…") {
+                    Button(feedback.isPreparing ? "Preparing…" : "Send Feedback") {
                         Task { await feedback.send() }
                     }
                     .disabled(feedback.isPreparing)
@@ -182,7 +182,7 @@ struct SettingsView: View {
             Text("Installed on first use")
                 .foregroundStyle(.secondary)
         case .requiresApproval:
-            Button("Open System Settings…") {
+            Button("Open System Settings") {
                 controller.openApprovalSettings()
             }
         case let .unavailable(message):

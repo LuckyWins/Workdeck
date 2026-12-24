@@ -461,7 +461,7 @@ struct ControlRoomWriterTests {
         #expect(terminal.calls.isEmpty)
         #expect(await !makeWriter(terminal: nil).answer(steps, sessionID: "outside"))
 
-        // The words after No… go to a chat the hook still says waits, once its box is empty.
+        // The words after No go to a chat the hook still says waits, once its box is empty.
         place("after-no", pid: 83, waiting: true, screens: [Screens.empty, Screens.pasted])
         #expect(await writer.answer(steps, sessionID: "after-no"))
         #expect(terminal.pastes == ["Go on"])

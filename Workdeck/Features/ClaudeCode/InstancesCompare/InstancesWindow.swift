@@ -52,7 +52,7 @@ struct InstancesWindow: View {
             }
             if controller.tab == .plugins {
                 ToolbarItem {
-                    Button("Browse Plugins…") { isBrowsing = true }
+                    Button("Browse Plugins") { isBrowsing = true }
                         .disabled(controller.setups.isEmpty)
                 }
             }
@@ -330,7 +330,7 @@ private struct CompareCell: View {
         case .missing:
             if hasMenu {
                 AddMark(text: controller.tab == .plugins ? "+ Install" : "+ Add")
-                    .help(controller.tab == .plugins ? "Install \(row.title) in \(instance)…" : "Copy \(row.title) to \(instance)…")
+                    .help(controller.tab == .plugins ? "Install \(row.title) in \(instance)" : "Copy \(row.title) to \(instance)")
             } else {
                 Text("—")
                     .foregroundStyle(.tertiary)
@@ -636,7 +636,7 @@ private struct InstanceInspector: View {
         let others = items.filter { if case .copy = $0.action { false } else { true } }
         return VStack(alignment: .leading, spacing: 8) {
             if copies.count > 2 {
-                Menu("Copy…") {
+                Menu("Copy") {
                     ForEach(copies) { item in
                         Button(item.title) { perform(item, row) }
                     }

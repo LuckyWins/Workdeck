@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The card of How to… under a Mac's heading (other Macs clarity spec §3): what is off there, and what to do about it on that Mac.
+/// The card of How to under a Mac's heading (other Macs clarity spec §3): what is off there, and what to do about it on that Mac.
 struct ControlRoomMacHelpCard: View {
     let help: ControlRoomMacHelp
     let dialogs: ControlRoomDialogs

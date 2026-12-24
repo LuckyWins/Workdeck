@@ -128,7 +128,7 @@ struct CommandMenuTests {
         for word in ["Keys", "ctrl-c", "tab", "esc", "pgup pgdn", "Commands", "/limits", "/exit", "Leave Workdeck"] {
             #expect(text.contains(word))
         }
-        // → opens a project's actions too (Default account…), and PgUp and PgDn move a page in a diff.
+        // → opens a project's actions too (Default account), and PgUp and PgDn move a page in a diff.
         #expect(text.contains("a chat's or a project's actions (Chats)"))
         #expect(text.contains("move a page (Chats, New chat, Limits, Help, a diff)"))
     }

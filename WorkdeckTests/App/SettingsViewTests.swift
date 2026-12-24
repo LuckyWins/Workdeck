@@ -69,7 +69,7 @@ struct SettingsViewTests {
     }
 
     /// Asked for once, shown once: Settings opens at its top again, whatever the hooks' reason still says, and its own
-    /// Connect… scrolls nothing.
+    /// Connect scrolls nothing.
     @Test func settingsStaysWhereItIsOtherwise() async throws {
         fixture.hooks.planError = ClaudeConnectorError.invalidSettings
         fixture.sessions.reviewHooksInSettings()
@@ -84,7 +84,7 @@ struct SettingsViewTests {
             fixture.hooks.plan = sampleChange()
             fixture.sessions.reviewHooksConnect()
             await ControlRoomHosting.poll(timeout: .milliseconds(400)) { false }
-            #expect(fixture.sessions.hooksReview != nil && offset() < 1, "Settings' own Connect… scrolled")
+            #expect(fixture.sessions.hooksReview != nil && offset() < 1, "Settings' own Connect scrolled")
         }
     }
 
@@ -102,7 +102,7 @@ struct SettingsViewTests {
     /// The way to Control Room's setup card, without scrolling.
     @Test func generalOpensTheSetupCard() async throws {
         try await show { window, _ in
-            let lines = try await expectShown("Control Room", "Set Up…", in: window)
+            let lines = try await expectShown("Control Room", "Set Up", in: window)
             let button = try #require(lines.first { $0.shows("Set Up") })
             Views.click(at: button.frame.center, in: window)
             #expect(fixture.setupOpened == 1)

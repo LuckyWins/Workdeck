@@ -51,7 +51,7 @@ Press ⏎ on a chat to continue it with the project's Default Account, or the ch
 ╰──────────────────────────────────────────────────╯
 ```
 
-Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with…, Link into…, Unlink from…, End chat… for one in Workdeck's tmux, or a project's: Default account…), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/macs` ([other Macs](#workdeck-macs)), `/help` (the keys) and `/exit` (`/quit` works too).
+Type `/` for the commands: `/chats` (every chat by project, with a filter you type, `⇧Tab` to cycle accounts, `Ctrl-A` for the last 30 days or all, `→` for a chat's actions: Continue with an account, Link into, Unlink from, End chat for one in Workdeck's tmux, or a project's: Default account), `/limits` (every account's windows and resets), `/new` (start a chat in one of your projects, asking for the account when the project has no Default Account), `/lid` (Closed-Lid Mode: the state, ⏎ turns it on, or off after a question; Esc leaves), `/settings` and `/update` ([below](#settings-accounts-and-updates)), `/macs` ([other Macs](#workdeck-macs)), `/help` (the keys) and `/exit` (`/quit` works too).
 
 | Key | Does |
 |---|---|
@@ -110,7 +110,7 @@ To start chats in the login session and to control Closed-Lid Mode, the command 
  Accounts
    main   me@example.com
    dev    dev@example.com     Limits ✓ · Sessions ✓
-   + Add account…
+   + Add account
 
  Codex
    Session hooks                       not connected
@@ -126,22 +126,22 @@ To start chats in the login session and to control Closed-Lid Mode, the command 
 
 ### Connecting and disconnecting
 
-⏎ on **Status line** or **Session hooks** (Claude Code or Codex) shows the diff Settings shows before it connects or disconnects: one part per `settings.json` (or `~/.codex/hooks.json`), `+` and `-` lines, unchanged runs folded, secrets masked. ⏎ then asks `Connect the status line?` (or `Disconnect…`, `Connect session hooks?`), and confirming writes exactly what you saw, with the same backup. When a file changed after the diff was shown, nothing is written: the screen shows the new diff with `<file> changed since this preview…` on top. A `settings.json` that is not valid JSON shows its error under the row. The Settings window and the command each have their own review; one never opens or closes the other's.
+⏎ on **Status line** or **Session hooks** (Claude Code or Codex) shows the diff Settings shows before it connects or disconnects: one part per `settings.json` (or `~/.codex/hooks.json`), `+` and `-` lines, unchanged runs folded, secrets masked. ⏎ then asks `Connect the status line?` (or `Disconnect`, `Connect session hooks?`), and confirming writes exactly what you saw, with the same backup. When a file changed after the diff was shown, nothing is written: the screen shows the new diff with `<file> changed since this preview…` on top. A `settings.json` that is not valid JSON shows its error under the row. The Settings window and the command each have their own review; one never opens or closes the other's.
 
 ### Accounts
 
 Each account shows `● on` or `○ off`. ⏎ on an account opens its actions; main has only **Turn off** or **Turn on**.
 
-- **+ Add account…** asks for a name and checks it as Settings does (lowercase letters, digits and hyphens; not an existing name) while you type. ⏎ creates `~/.claude-<name>`, adds the `claude-<name>` alias to `~/.zshrc` (backed up first; an existing alias is kept) and the account's connections, then signs in. A folder that is already signed in skips the sign-in. An existing `~/.claude-<name>` that is a symbolic link is refused.
+- **+ Add account** asks for a name and checks it as Settings does (lowercase letters, digits and hyphens; not an existing name) while you type. ⏎ creates `~/.claude-<name>`, adds the `claude-<name>` alias to `~/.zshrc` (backed up first; an existing alias is kept) and the account's connections, then signs in. A folder that is already signed in skips the sign-in. An existing `~/.claude-<name>` that is a symbolic link is refused.
 - **Sign In** (an account that is not signed in) runs `claude` for that account in a new session of Workdeck's tmux, or in this terminal without tmux at the Mac; Claude Code asks to log in on its first start, otherwise type `/login`. When `claude` exits or you detach, `/settings` asks the app again and shows the email.
-- **Turn off** / **Turn on** (main too) does what the switch in Settings does, at once: an account that is off leaves the limits, `chats`, the account pickers and `/limits`, and keeps its alias, files and login. The last account that is on cannot be turned off (`At least one account stays on.`). `chats --account NAME`, `resume --as NAME` and `new --as NAME` for an account that is off, and `resume ID` of a chat that lives only in accounts that are off, print `NAME is turned off. Turn it on in Workdeck's Settings or workdeck /settings.` and exit 1; `resume ID --as NAME` with an account that is on still continues such a chat. A project whose Default Account is off counts as having none: `new` uses the first account that is on, `resume` the chat's own account (or the account it opens in when its own is off), and a new chat in the interactive view asks which account to use. **Default account…** offers only accounts that are on.
-- **Remove…** asks `Remove <name>?` with Settings' text: the alias and the account in Workdeck go, the folder `~/.claude-<name>` and its login stay. When `~/.zshrc` cannot be edited, the screen shows the line to delete.
+- **Turn off** / **Turn on** (main too) does what the switch in Settings does, at once: an account that is off leaves the limits, `chats`, the account pickers and `/limits`, and keeps its alias, files and login. The last account that is on cannot be turned off (`At least one account stays on.`). `chats --account NAME`, `resume --as NAME` and `new --as NAME` for an account that is off, and `resume ID` of a chat that lives only in accounts that are off, print `NAME is turned off. Turn it on in Workdeck's Settings or workdeck /settings.` and exit 1; `resume ID --as NAME` with an account that is on still continues such a chat. A project whose Default Account is off counts as having none: `new` uses the first account that is on, `resume` the chat's own account (or the account it opens in when its own is off), and a new chat in the interactive view asks which account to use. **Default account** offers only accounts that are on.
+- **Remove** asks `Remove <name>?` with Settings' text: the alias and the account in Workdeck go, the folder `~/.claude-<name>` and its login stay. When `~/.zshrc` cannot be edited, the screen shows the line to delete.
 
 Over SSH without tmux the sign-in is refused: `Signing in over SSH needs tmux on this Mac: brew install tmux`, since a login made in an SSH session cannot be saved to the Keychain. An Add there still adds the account, then refuses the sign-in; **Sign In** works once tmux is installed.
 
 ### Default Account
 
-In `/chats`, **→** on a project's header (when there is more than one account) offers **Default account…**: `None`, then every account, the current one marked. The header's `default:` follows, and the Chats window shows it at once. Only a project that Chats lists can be set.
+In `/chats`, **→** on a project's header (when there is more than one account) offers **Default account**: `None`, then every account, the current one marked. The header's `default:` follows, and the Chats window shows it at once. Only a project that Chats lists can be set.
 
 ### Updates
 
@@ -253,7 +253,7 @@ It is working. What it is doing stops. Text typed in it and not sent is lost. Th
 Run workdeck end ID --yes to end it.
 ```
 
-On a terminal the chat's title is the second line. In the view the same is **End chat…** in a chat's actions (`→` in `/chats`), with Cancel picked first; if the chat has started to work or to wait since the question, or something else runs in its terminal now, the view asks again.
+On a terminal the chat's title is the second line. In the view the same is **End chat** in a chat's actions (`→` in `/chats`), with Cancel picked first; if the chat has started to work or to wait since the question, or something else runs in its terminal now, the view asks again.
 
 A chat that has ended already gives exit code 0 and no words. Otherwise it exits 1 and ends nothing:
 
@@ -293,7 +293,7 @@ The Macs linked to this one, also over SSH: those that see it, and those seen fr
 - `workdeck macs add` asks for an invitation or `user@host`, and for a user name and password only when your SSH keys do not open that Mac. The user name is asked for unless you typed it before the `@`; it is the short one that `whoami` prints there, never suggested, and one that cannot be a user name (with a space, for example) is told before anything is sent. When that Mac refuses, the command says whom it did not let in and the two usual reasons. The invitation or address and the password are not shown as you type, and the password is used once and not saved. The first time, sign in by password only on a network you trust: nothing tells this Mac yet that it is the right one that answers. An invitation has the other Mac's key, so it is safe on any network as long as nobody else gets the line. A Mac behind a jump host is added by its name in `~/.ssh/config`. When it could not be added, the reason is printed and it exits 1. Ctrl-C ends it. It needs a terminal, else it exits 2.
 - `workdeck macs remove NAME` takes the computer's name or the short one, says what removing means and asks first, with the Mac's name in the question; a Mac in both lists is asked about twice. A name that fits more than one Mac is refused: remove that one in Settings or `/macs`. When a Mac seen from here is offline, this Mac's key stays there, and the command says so: take it out there too.
 
-`/macs` in the interactive view does the same, short names included, and follows the states while it is open. ⏎ on **+ Invite another Mac…** shows the invitation with the time it has left (`x` cancels it, ⏎ puts it away and leaves it good), ⏎ on **+ Add a Mac…** lists the Macs on this network and the hosts of your SSH configuration, with a row for an invitation or `user@host`, and ⏎ on a Mac offers **Try Now** (one seen from here that is not connected) and **Remove…**. A Mac is renamed in the Settings window or in Control Room's list.
+`/macs` in the interactive view does the same, short names included, and follows the states while it is open. ⏎ on **+ Invite another Mac** shows the invitation with the time it has left (`x` cancels it, ⏎ puts it away and leaves it good), ⏎ on **+ Add a Mac** lists the Macs on this network and the hosts of your SSH configuration, with a row for an invitation or `user@host`, and ⏎ on a Mac offers **Try Now** (one seen from here that is not connected) and **Remove**. A Mac is renamed in the Settings window or in Control Room's list.
 
 `workdeck remote` is not for typing: `sshd` runs it on a Mac that others see. It takes a link, a new Mac's key or the terminal of a chat in Workdeck's tmux, and nothing else.
 

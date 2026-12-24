@@ -55,7 +55,7 @@ final class NotesPanelModel {
     @ObservationIgnored var onClose: (() -> Void)?
     /// A confirmation showed; true when it closes the panel afterwards (the keyboard can go back to the user's app).
     @ObservationIgnored var onConfirm: ((Bool) -> Void)?
-    /// Runs the folder chooser ("Choose Other Folder…"); the presenter keeps the panel open meanwhile.
+    /// Runs the folder chooser ("Choose Other Folder"); the presenter keeps the panel open meanwhile.
     @ObservationIgnored var chooseFolderWithPanel: (() async -> String?)?
 
     var draft = NoteDraft(text: "", project: nil) {
@@ -79,14 +79,14 @@ final class NotesPanelModel {
     private(set) var needsAccess = false
     /// A save or a hand-off is running: ↩, ⌘↩, ⌘⇧↩ and picks wait for it.
     private(set) var isBusy = false
-    /// The picker's rows: every agent, then "Change Folder…".
+    /// The picker's rows: every agent, then "Change Folder".
     private(set) var pickerAgents: [AgentDestination] = []
     /// What the picker's note goes to now, for the checkmark and the folder.
     private(set) var pickerCurrent = AgentDestination.standard
     private(set) var folderSuggestions: [FolderCandidate] = []
     /// The folder prompt follows a save that just happened ("Saved to …").
     private(set) var folderNoteWasSaved = false
-    /// The folder prompt came from "Change Folder…": the list may have a folder already.
+    /// The folder prompt came from "Change Folder": the list may have a folder already.
     private(set) var folderIsChange = false
     /// A confirmation that waits for the user instead of closing on its own (a command to copy).
     private(set) var confirmationStays = false
@@ -1169,7 +1169,7 @@ final class NotesPanelModel {
         }
     }
 
-    /// "Change Folder…" in the picker: the folder prompt for the note's list (a typed note is saved first).
+    /// "Change Folder" in the picker: the folder prompt for the note's list (a typed note is saved first).
     func changeFolder() async {
         await perform {
             let item: ReminderItem
@@ -1199,7 +1199,7 @@ final class NotesPanelModel {
         mode = .folder(listID: listID, listTitle: listTitle)
     }
 
-    /// The folder prompt's question (spec §3.6); after "Change Folder…" the list may have one already.
+    /// The folder prompt's question (spec §3.6); after "Change Folder" the list may have one already.
     var folderPrompt: String? {
         guard case let .folder(_, listTitle) = mode else { return nil }
         return folderIsChange ? "Choose a folder for \(listTitle)" : "\(listTitle) has no folder yet. Where should the agent start?"
@@ -1215,7 +1215,7 @@ final class NotesPanelModel {
         }
     }
 
-    /// "Choose Other Folder…": the standard folder chooser, then as a picked folder.
+    /// "Choose Other Folder": the standard folder chooser, then as a picked folder.
     func chooseOtherFolder() async {
         guard !isBusy, let choose = chooseFolderWithPanel, let path = await choose() else { return }
         await pickFolder(path)

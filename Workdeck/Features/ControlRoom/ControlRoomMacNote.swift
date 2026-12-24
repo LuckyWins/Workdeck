@@ -29,7 +29,7 @@ nonisolated enum ControlRoomMacNote: Equatable {
     }
 }
 
-/// What the card of How to… says: what is off on a Mac, by the short name it had as the card opened.
+/// What the card of How to says: what is off on a Mac, by the short name it had as the card opened.
 nonisolated struct ControlRoomMacHelp: Equatable, DescribedByType {
     let name: String
     let note: ControlRoomMacNote

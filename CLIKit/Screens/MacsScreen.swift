@@ -4,13 +4,13 @@ import Foundation
 /// Remove's question. Names come without control characters (`AppLinking.macs`).
 nonisolated enum MacsScreen {
     static let title = "Macs"
-    static let invite = "+ Invite another Mac…"
-    static let add = "+ Add a Mac…"
+    static let invite = "+ Invite another Mac"
+    static let add = "+ Add a Mac"
     static let addTitle = "Add a Mac"
     static let placeholder = "Paste an invitation, or type user@host"
     static let remoteLoginOff = "Other Macs connect through Remote Login. Turn it on first."
     static let tryNow = "Try Now"
-    static let remove = "Remove…"
+    static let remove = "Remove"
     static let removeChoices = ["Remove", "Cancel"]
 
     static let inviteKey = "macs:invite"

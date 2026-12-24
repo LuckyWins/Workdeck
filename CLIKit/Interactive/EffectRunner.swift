@@ -188,7 +188,7 @@ final class EffectRunner {
             if let refusal = change.refusal {
                 state.settingsNote = SettingsNote(row: .account(name), text: refusal)
             } else if let line = change.note {
-                // The account's row is gone: the window's text and the line go under `+ Add account…`.
+                // The account's row is gone: the window's text and the line go under `+ Add account`.
                 state.settingsNote = SettingsNote(row: .addAccount, text: InstanceText.aliasLeftBehind, detail: line)
             } else {
                 state.settingsNote = nil

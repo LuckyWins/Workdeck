@@ -44,7 +44,7 @@ struct ControlRoomSetupCardTests {
                 last = line.frame.minY
             }
             #expect(!lines.contains { $0.shows("Every agent in one window") }, "the introduction is first run's")
-            for (button, row) in [("Connect…", "Claude Code main"), ("Install tmux…", "Not installed. Terminals")] {
+            for (button, row) in [("Connect", "Claude Code main"), ("Install tmux", "Not installed. Terminals")] {
                 let stop = try #require(Cards.stop(button, in: window)).frameInContent
                 let title = try #require(lines.first { $0.shows(row) })
                 #expect(abs(stop.midY - title.frame.midY) < 16 && stop.minX > title.frame.minX + 200, "\(button) is not in its row")
@@ -109,7 +109,7 @@ struct ControlRoomSetupCardTests {
                     for word in words { #expect(read.contains(word), "no \(word) of \(row.item): \(read)") }
                 }
                 #expect(read.contains(name))
-                for button in ["Connect…, Claude Code · \(name)", "Open brew.sh", "Open Settings", "Turn On, Launch at login"] {
+                for button in ["Connect, Claude Code · \(name)", "Open brew.sh", "Open Settings", "Turn On, Launch at login"] {
                     let stop = try #require(Cards.stop(button, in: window), "no \(button)").frameInContent
                     #expect(stop.maxX <= card.maxX - 22, "\(button) reaches past its row")
                 }
@@ -128,7 +128,7 @@ struct ControlRoomSetupCardTests {
             #expect(value("Claude Code · main") == "not done" && value("tmux") == "not done", "\(rows)")
             #expect(value("Remote Login") == "not known" && value("Launch at login") == "done")
             #expect(rows.contains { $0.label.contains("Session hooks are off: its chats do not show anywhere") })
-            #expect(Cards.stop("Connect…, Claude Code · main", in: window)?.accessibilityRole() == .button)
+            #expect(Cards.stop("Connect, Claude Code · main", in: window)?.accessibilityRole() == .button)
             #expect(Cards.stop("Turn On, tmux", in: window) != nil && Cards.stop("Turn On, Launch at login", in: window) == nil)
         }
     }
@@ -270,9 +270,9 @@ struct ControlRoomSetupCardTests {
         setup.room.tmux.isAvailable = false
         try await showWindow { window, _, _ in
             #expect(Cards.stop("Turn On, tmux", in: window) == nil)
-            try Cards.press("Install tmux…", in: window)
+            try Cards.press("Install tmux", in: window)
             await Views.expectSoon("no way back to Terminal") { Cards.stop("Show, tmux", in: window) != nil }
-            #expect(Cards.stop("Turn On, tmux", in: window) == nil && Cards.stop("Install tmux…", in: window) == nil)
+            #expect(Cards.stop("Turn On, tmux", in: window) == nil && Cards.stop("Install tmux", in: window) == nil)
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             #expect(try Self.lines(inTheCardOf: window).contains { $0.shows("brew install tmux") })
             setup.room.tmux.isAvailable = true
@@ -293,23 +293,23 @@ struct ControlRoomSetupCardTests {
             #expect(Cards.stop("Open brew.sh", in: window) != nil, "it looked with nothing to look for")
             NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: window)
             await Views.expectSoon("it did not look again") {
-                Cards.stop("Install tmux…", in: window) != nil && Cards.stop("Turn On, Launch at login", in: window) == nil
+                Cards.stop("Install tmux", in: window) != nil && Cards.stop("Turn On, Launch at login", in: window) == nil
             }
         }
     }
 
-    /// "Connect…" opens Settings with the review of `settings.json`, and the card stays; the tick comes once they are written.
+    /// "Connect" opens Settings with the review of `settings.json`, and the card stays; the tick comes once they are written.
     @Test func connectOpensSettingsAndTheCardStays() async throws {
         setup.hooks.plan = sampleChange()
         try await showWindow { window, _, grid in
-            try Cards.press("Connect…", in: window)
+            try Cards.press("Connect", in: window)
             #expect(settingsWindow.opened == [true])
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
-            #expect(setup.hooks.reviewedConnects.isEmpty && Cards.stop("Connect…", in: window) != nil)
+            #expect(setup.hooks.reviewedConnects.isEmpty && Cards.stop("Connect", in: window) != nil)
             #expect(grid.dialogs.open != nil)
             #expect(try !Self.isChecked("Session hooks are off", in: window))
             setup.sessions.confirmHooksReview()
-            await Views.expectSoon("the button stayed") { Cards.stop("Connect…", in: window) == nil }
+            await Views.expectSoon("the button stayed") { Cards.stop("Connect", in: window) == nil }
             await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
             #expect(try Self.isChecked("Session hooks are on", in: window))
             #expect(grid.dialogs.open != nil)
@@ -320,7 +320,7 @@ struct ControlRoomSetupCardTests {
     @Test func connectWithoutAReviewSaysWhyOnTheRow() async throws {
         setup.hooks.planError = ClaudeConnectorError.invalidSettings
         try await showWindow { window, _, grid in
-            try Cards.press("Connect…", in: window)
+            try Cards.press("Connect", in: window)
             let words = ClaudeConnectorError.invalidSettings.localizedDescription.split(separator: " ").filter { $0.count > 3 && $0.allSatisfy(\.isLetter) }
             await Views.expectSoon("the row says nothing") {
                 let read = ((try? Self.lines(inTheCardOf: window)) ?? []).map(\.text).joined(separator: " ")
@@ -346,7 +346,7 @@ struct ControlRoomSetupCardTests {
             #expect(setup.facts[\.asked] == 0, "Remote Login was looked at for the line")
             Views.click(at: open.frame.center, in: window)
             guard case .setup = grid.dialogs.open else {
-                Issue.record("Set up… did not open the card")
+                Issue.record("Set up did not open the card")
                 return
             }
             await Views.expectSoon { Views.shownCard(in: window).map { window.firstResponder === $0 } ?? false }
@@ -411,12 +411,12 @@ struct ControlRoomSetupCardTests {
             Views.click(at: add.frame.center, in: window)
             guard case .addMac = grid.dialogs.open else {
                 let hit = content.superview?.hitTest(content.convert(add.frame.center, to: content.superview))
-                return #expect(Bool(false), "Add a Mac… opened no card: \(add.frame), \(open.frame), \(place), \(String(describing: hit))")
+                return #expect(Bool(false), "Add a Mac opened no card: \(add.frame), \(open.frame), \(place), \(String(describing: hit))")
             }
             grid.dialogs.close()
             await Views.expectSoon { Views.shownCard(in: window) == nil }
             Views.click(at: open.frame.center, in: window)
-            guard case .setup = grid.dialogs.open else { return #expect(Bool(false), "Set up… opened no card") }
+            guard case .setup = grid.dialogs.open else { return #expect(Bool(false), "Set up opened no card") }
         }
     }
 

@@ -3,7 +3,7 @@ import SwiftUI
 import Testing
 @testable import Workdeck
 
-/// Why another Mac shows no chats, and what How to… says (other Macs clarity spec §3).
+/// Why another Mac shows no chats, and what How to says (other Macs clarity spec §3).
 @MainActor
 @Suite(.serialized)
 struct ControlRoomMacNoteTests {
@@ -32,10 +32,10 @@ struct ControlRoomMacNoteTests {
             ControlRoomMacHelp(name: name, note: note).steps.map { String($0.characters) }
         }
         #expect(steps(.hooksOff) == [
-            "On mini: open Workdeck → Settings → Claude Code → Session hooks → Connect…",
-            "On mini: open Workdeck → Settings → Codex → Session hooks → Connect…",
+            "On mini: open Workdeck → Settings → Claude Code → Session hooks → Connect",
+            "On mini: open Workdeck → Settings → Codex → Session hooks → Connect",
         ])
-        #expect(steps(.noTmux) == ["On mini: run brew install tmux in Terminal, or choose Install tmux… in Workdeck's Set up Control Room."])
+        #expect(steps(.noTmux) == ["On mini: run brew install tmux in Terminal, or choose Install tmux in Workdeck's Set up Control Room."])
         #expect(steps(.noTmux, on: "*a*")[0].hasPrefix("On *a*: "), "a name is no Markdown")
         let help = ControlRoomMacHelp(name: "mini", note: .noTmux)
         #expect(!"\(help)".contains("mini") && Mirror(reflecting: help).children.isEmpty)

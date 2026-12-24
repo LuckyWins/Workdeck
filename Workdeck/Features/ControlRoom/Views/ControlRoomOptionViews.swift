@@ -393,7 +393,7 @@ nonisolated enum ControlRoomAnswerLook {
     static let dimmed: Double = 0.4
 }
 
-/// A question's options to mark (0K panels 3 and 4): its own, then "Other…", marked in blue with a check, a click marking
+/// A question's options to mark (0K panels 3 and 4): its own, then "Other", marked in blue with a check, a click marking
 /// or clearing (the keyboard stays where it is); "Choose any" after them when it takes several; Submit at the end of the
 /// message's last question. Marked, "Other" opens a line under the options for its words, which takes the keyboard
 /// (C41); on the last question Submit follows that line.

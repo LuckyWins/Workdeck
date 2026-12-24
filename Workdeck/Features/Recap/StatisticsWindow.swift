@@ -153,7 +153,7 @@ struct StatisticsContent: View {
             if !controller.isHooksConnected {
                 HStack(spacing: 4) {
                     Text("Coding time is counted while session hooks are connected.")
-                    Button("Settings…") {
+                    Button("Settings") {
                         openSettings()
                         NSApp.activate()
                     }

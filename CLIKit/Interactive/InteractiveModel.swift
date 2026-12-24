@@ -521,7 +521,7 @@ nonisolated enum InteractiveModel {
 
     /// ⏎ changes the selected row (settings spec §5.2): the switches flip at once, the battery floor opens its box,
     /// Fetch usage asks before it turns on, and the tmux switch does nothing without tmux, as the window's disabled
-    /// one. An extra account opens its actions (main has none), `+ Add account…` the name box (§5.4). Nothing while
+    /// one. An extra account opens its actions (main has none), `+ Add account` the name box (§5.4). Nothing while
     /// the app is asked or cannot be reached.
     private static func handleSettings(_ key: TerminalKey, _ state: inout InteractiveState) -> [InteractiveEffect] {
         guard key == .enter else { return handleOther(key, &state) }
@@ -556,7 +556,7 @@ nonisolated enum InteractiveModel {
     }
 
     /// An account's actions: Sign In goes back to `/settings` and runs `claude` for it, Turn off and Turn on go back to
-    /// `/settings` and ask the app, Remove… asks first.
+    /// `/settings` and ask the app, Remove asks first.
     private static func handleAccountActions(_ key: TerminalKey, _ name: String,
                                              _ state: inout InteractiveState) -> [InteractiveEffect] {
         let actions = AccountScreens.actions(for: name, report: state.data.settings?.report)

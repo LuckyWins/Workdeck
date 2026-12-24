@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// A line of the pane picker that ↑↓ walk and Return acts on: a chat (by its tmux session's name), one that ended (by its
-/// `PastChatRow`'s ID), "New chat here…", or "Leave pane N empty".
+/// `PastChatRow`'s ID), "New chat here", or "Leave pane N empty".
 nonisolated enum ControlRoomPickerItem: Hashable, Sendable {
     case chat(String)
     case past(String)
@@ -145,7 +145,7 @@ nonisolated enum ControlRoomPickerMetrics {
 /// The pane picker (spec §7, 0G): "Show in pane N" with the chat the pane shows now, "Find a chat", the chats in
 /// Workdeck's tmux in their sections (each with its repository's tile, "repository › title", its state, and its pane's
 /// number when on screen), among them the chats that ended (past chats spec §3, 0L; the account and the age for the state),
-/// then "New chat here…" and "Leave pane N empty" and its keys. The field has the keyboard while it shows: ↑↓ move over the
+/// then "New chat here" and "Leave pane N empty" and its keys. The field has the keyboard while it shows: ↑↓ move over the
 /// chats and the two buttons, Return or a click places or continues, Esc closes; the window's shortcuts still come first.
 /// Titles are shown, never kept.
 struct ControlRoomPanePickerView: View {
@@ -506,7 +506,7 @@ private struct ControlRoomPickerLine: View {
     }
 }
 
-/// "New chat here…" and "Leave pane N empty" as 0G draws its buttons; the one picked with ↑↓ takes the picked line's blue.
+/// "New chat here" and "Leave pane N empty" as 0G draws its buttons; the one picked with ↑↓ takes the picked line's blue.
 /// A click leaves the keyboard in the field, as a row's does.
 private struct ControlRoomPickerButton: View {
     let title: String

@@ -1234,7 +1234,7 @@ struct ClaudeCodeControllerTests {
     }
 
     @Test func disconnectWithNothingLeftToRemoveStillDisconnects() {
-        // Workdeck's status line was removed outside Workdeck: no diff, but Disconnect… must still take effect.
+        // Workdeck's status line was removed outside Workdeck: no diff, but Disconnect must still take effect.
         connector.status = .connected
         let (controller, _) = makeController()
         controller.start()

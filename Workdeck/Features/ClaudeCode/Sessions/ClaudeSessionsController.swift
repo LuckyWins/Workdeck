@@ -225,7 +225,7 @@ final class ClaudeSessionsController {
         openHooksReview(.connect)
     }
 
-    /// Connect… from outside Settings (Control Room's first run): Settings, opened next, shows the review, or why there is
+    /// Connect from outside Settings (Control Room's first run): Settings, opened next, shows the review, or why there is
     /// none.
     func reviewHooksInSettings() {
         reviewHooksConnect()

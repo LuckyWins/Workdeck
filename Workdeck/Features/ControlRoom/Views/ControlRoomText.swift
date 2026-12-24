@@ -81,7 +81,7 @@ nonisolated enum ControlRoomText {
     static let layout = "Layout"
     static let newGrid = "New grid"
     static let newGridLimit = "Delete a grid first"
-    static let editGrid = "Edit…"
+    static let editGrid = "Edit"
     static let deleteGrid = "Delete"
     /// The card that builds a grid (pane sizes spec §6), and what VoiceOver calls its buttons.
     static let editGridTitle = "Edit grid"
@@ -168,7 +168,7 @@ nonisolated enum ControlRoomText {
     static let setupOthers = "See this Mac from your others"
     static let setupAgain = "Open it any time: Settings → General, or the line under the list."
     static let setupDone = "Done"
-    static let setupOpen = "Set up…"
+    static let setupOpen = "Set up"
     static let setupHide = "Hide"
 
     static func setupName(_ item: SetupItem) -> String {
@@ -207,8 +207,8 @@ nonisolated enum ControlRoomText {
     static func setupButton(_ step: SetupStep) -> String? {
         switch step {
         case .done, .unknown: nil
-        case .connect: "Connect…"
-        case .installTmux: "Install tmux…"
+        case .connect: "Connect"
+        case .installTmux: "Install tmux"
         case .needsBrew: "Open brew.sh"
         case .installing: "Show"
         case .stillInstalling: addMacTryAgain
@@ -237,11 +237,11 @@ nonisolated enum ControlRoomText {
         }
     }
 
-    /// The New chat card (dialogs spec §4), and its ways in: "New chat here…" in an empty pane and in the picker, the `+` of
+    /// The New chat card (dialogs spec §4), and its ways in: "New chat here" in an empty pane and in the picker, the `+` of
     /// a repository's header.
     static let newChatTitle = "New chat"
     static let newChatWays = "⌘N · or + under a repository"
-    static let newChatHere = "New chat here…"
+    static let newChatHere = "New chat here"
     static let newChatProject = "Project"
     static let newChatFind = "Find a project"
     static let newChatNoMatch = "No project matches."
@@ -249,7 +249,7 @@ nonisolated enum ControlRoomText {
     static let newChatReading = "Reading projects…"
     /// In place of the footer's sentence while Start waits for git or the project's Default Account.
     static let newChatReadingProject = "Reading the project…"
-    static let newChatChooseFolder = "Choose a folder…"
+    static let newChatChooseFolder = "Choose a folder"
     /// The folder panel's button and the line over its files.
     static let newChatUseFolder = "Use Folder"
     static let newChatWhichFolder = "Where should the agent work?"
@@ -387,7 +387,7 @@ nonisolated enum ControlRoomText {
     static let limitMark = "limit"
     /// What a chat its limit stopped reads as once the limit is over, until its next event.
     static let stoppedAfterLimit = "stopped"
-    static let limitContinue = "Continue with another account…"
+    static let limitContinue = "Continue with another account"
 
     /// Its row's line: "limit · resets 21:40".
     static func limitLine(_ limit: ChatLimit, now: Date, calendar: Calendar = .current) -> String {
@@ -574,11 +574,11 @@ nonisolated enum ControlRoomText {
     static let answerInTerminal = "Answer in the terminal"
     static let answerInTerminalHelp = "Show the chat in the grid"
     /// A question's last option, whose words are typed in a line under it (C41), and that line's placeholder.
-    static let otherOption = "Other…"
+    static let otherOption = "Other"
     static let otherPlaceholder = "Type something else…"
     /// A permission menu's choices as capsules (C38).
     static let permissionYes = "Yes"
-    static let permissionNo = "No…"
+    static let permissionNo = "No"
     /// Yes, and switch the chat to auto mode (Claude Code 2.1.352's choice).
     static let permissionAutoMode = "Yes + auto mode"
 
@@ -665,7 +665,7 @@ nonisolated enum ControlRoomText {
     static func pinLabel(isPinned: Bool, number: Int) -> String {
         isPinned ? "Unpin pane \(number)" : "Pin pane \(number)"
     }
-    static let showAChat = "Show a chat…"
+    static let showAChat = "Show a chat"
     /// In a pane's header, where its chat's state was, once its session ended.
     static let paneEnded = "ended"
     static let paneDetached = "Detached — click to attach again"
@@ -1225,31 +1225,31 @@ nonisolated extension ControlRoomText {
     /// This Mac's heading in the list, and what a click on a Mac's offers.
     static let thisMac = "This Mac"
     static let macTryNow = "Try Now"
-    static let macSettings = "Settings…"
-    static let macRename = "Rename…"
-    static let macRemove = "Remove…"
+    static let macSettings = "Settings"
+    static let macRename = "Rename"
+    static let macRemove = "Remove"
 
-    /// Under a Mac's heading (other Macs clarity spec §3), and what How to… says to do on that Mac.
+    /// Under a Mac's heading (other Macs clarity spec §3), and what How to says to do on that Mac.
     static let macHooksOff = "Session hooks are off there, so its chats do not show."
     static let macNoTmux = "No tmux there: its terminals do not open here."
-    static let macHowTo = "How to…"
+    static let macHowTo = "How to"
     static let macHelpDone = "Done"
     static func macConnectClaude(on mac: String) -> String {
-        "On \(mac): open Workdeck → Settings → Claude Code → Session hooks → Connect…"
+        "On \(mac): open Workdeck → Settings → Claude Code → Session hooks → Connect"
     }
     static func macConnectCodex(on mac: String) -> String {
-        "On \(mac): open Workdeck → Settings → Codex → Session hooks → Connect…"
+        "On \(mac): open Workdeck → Settings → Codex → Session hooks → Connect"
     }
     static func macInstallTmux(on mac: String) -> AttributedString {
         var command = AttributedString(setupInstallCommand)
         command.inlinePresentationIntent = .code
         // The command first: a Mac with 1.5.1 has no Set up Control Room.
-        return AttributedString("On \(mac): run ") + command + AttributedString(" in Terminal, or choose Install tmux… in Workdeck's Set up Control Room.")
+        return AttributedString("On \(mac): run ") + command + AttributedString(" in Terminal, or choose Install tmux in Workdeck's Set up Control Room.")
     }
 
     static let addMac = "Add a Mac"
     /// The list's last row.
-    static let addMacLink = "Add a Mac…"
+    static let addMacLink = "Add a Mac"
     static let addMacNote = "See its chats here and work in them."
     /// What the other Mac needs, first of all.
     static let addMacThereFirst = "On the other Mac:"
@@ -1291,7 +1291,7 @@ nonisolated extension ControlRoomText {
 
     /// The added Mac in the steps for it: its short name is still being typed.
     private static let addMacThat = "that Mac"
-    /// What the added Mac has and lacks for its chats to show and open here, in the words of its heading's line and How to….
+    /// What the added Mac has and lacks for its chats to show and open here, in the words of its heading's line and How to.
     static func addMacThere(_ state: MacState) -> [(title: String, note: [AttributedString], isDone: Bool)] {
         // As its chats show with either agent's.
         let (hasTmux, hasHooks) = (state.hasTmux, state.hasClaudeHooks || state.hasCodexHooks)

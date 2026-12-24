@@ -18,7 +18,7 @@ final class InstancesState {
     var pointerScale = 1.0
 }
 
-/// The Every account tab (polish batch spec §6): the popover's Instances… opens the Instances window, main lacks the
+/// The Every account tab (polish batch spec §6): the popover's Instances opens the Instances window, main lacks the
 /// `write-docs` skill personal has, its cell's menu copies it from personal after the review, and the cell turns
 /// present. The row keeps its place (work still lacks it), so the eye stays on the cell.
 @MainActor
@@ -56,7 +56,7 @@ struct InstancesAnimation {
         /// How much taller `snapshotWindow`'s window is than the size it is given: the title bar with the toolbar (52) and
         /// the 32 pt more content a screen gives it (`ScreenshotRenderer.keepScreenSize`; measured, as `instances-dark.png`).
         static let chrome: CGFloat = 84
-        /// The Instances… link in the popover scene (`PopoverScene`'s own points), measured.
+        /// The Instances link in the popover scene (`PopoverScene`'s own points), measured.
         static let instancesButtonInPopover = CGRect(x: 134, y: 192, width: 56, height: 16)
         /// The row and columns `addCellInWindow` was measured on: write-docs third under "Not everywhere", main first.
         static let rowIndex = 2
@@ -232,7 +232,7 @@ struct InstancesAnimation {
     // MARK: Rendering
 
     let popover: AnyView
-    /// The popover's Claude Code: its row shows Instances… only with a second instance.
+    /// The popover's Claude Code: its row shows Instances only with a second instance.
     let claudeCode: ClaudeCodeController
     let before: CGImage
     let after: CGImage
@@ -242,7 +242,7 @@ struct InstancesAnimation {
     let itemTitle: String
 
     static func make(fixtures: ScreenshotFixtures) async throws -> InstancesAnimation {
-        // A second instance, as in the window, so the row shows Instances….
+        // A second instance, as in the window, so the row shows Instances.
         let claudeCode = try fixtures.claudeCode(extraInstance: "personal")
         let lid = await fixtures.closedLidMode()
         let composer = NotchComposer(settings: NotchSettings(defaults: fixtures.defaults()), presenter: FakePresenter(), cameraHousings: { [true] }, clock: { Date() })

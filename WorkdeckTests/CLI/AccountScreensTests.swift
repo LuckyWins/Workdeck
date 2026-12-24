@@ -53,7 +53,7 @@ struct AccountScreensTests {
         let state = actions("dev", report: report(devEmail: nil))
         #expect(state.screen == .accountActions("dev"))
         #expect(AccountScreens.actions(for: "dev", report: report(devEmail: nil)) == [.signIn, .turnOff, .remove])
-        #expect(text(state) == [" dev · not signed in", " › Sign In", "   Turn off", "   Remove…", " esc back"])
+        #expect(text(state) == [" dev · not signed in", " › Sign In", "   Turn off", "   Remove", " esc back"])
         let lines = styled(state)
         #expect(lines[0].role(of: "dev") == .account(1))
         #expect(lines[0].role(of: "not signed in") == .dim)
@@ -64,7 +64,7 @@ struct AccountScreensTests {
 
     @Test func actionsForASignedInExtraAreTurnOffAndRemove() {
         let state = actions("dev", report: report(devEmail: "dev@example.com"))
-        #expect(text(state) == [" dev · dev@example.com", " › Turn off", "   Remove…", " esc back"])
+        #expect(text(state) == [" dev · dev@example.com", " › Turn off", "   Remove", " esc back"])
         // Esc and ← go back to the account's row.
         var escaped = state
         press(.escape, in: &escaped)
@@ -95,8 +95,8 @@ struct AccountScreensTests {
     @Test func settingsOffersTurnOffAndTurnOn() {
         #expect(AccountScreens.actions(for: "dev", report: power(dev: true)) == [.turnOff, .remove])
         #expect(AccountScreens.actions(for: "dev", report: power(dev: false)) == [.turnOn, .remove])
-        #expect(AccountScreens.actions(for: "dev", report: power(dev: true)).map(\.label) == ["Turn off", "Remove…"])
-        #expect(AccountScreens.actions(for: "dev", report: power(dev: false)).map(\.label) == ["Turn on", "Remove…"])
+        #expect(AccountScreens.actions(for: "dev", report: power(dev: true)).map(\.label) == ["Turn off", "Remove"])
+        #expect(AccountScreens.actions(for: "dev", report: power(dev: false)).map(\.label) == ["Turn on", "Remove"])
         var off = actions("dev", report: power(dev: true))
         #expect(press(.enter, in: &off) == [.setAccountPower("dev", false)])
         // Back on `/settings`, where the answer, a refusal or an unreachable app shows.
@@ -209,13 +209,13 @@ struct AccountScreensTests {
         #expect(state.settingsNote == nil)
     }
 
-    /// An alias the app could not remove: the window's text, then the line as it is, under `+ Add account…`.
+    /// An alias the app could not remove: the window's text, then the line as it is, under `+ Add account`.
     @Test func aLeftBehindAliasShowsTheWindowsTextAndTheLine() throws {
         var state = F.settingsState()
         let line = "alias claude-dev='CLAUDE_CONFIG_DIR=\"$HOME/.claude-dev\" claude'  # Workdeck"
         state.settingsNote = SettingsNote(row: .addAccount, text: InstanceText.aliasLeftBehind, detail: line + "\u{1B}[2J")
         let lines = text(state, width: 100)
-        let add = try #require(lines.firstIndex(of: "   + Add account…"))
+        let add = try #require(lines.firstIndex(of: "   + Add account"))
         #expect(lines[add + 1] == "   Workdeck could not edit ~/.zshrc. Delete this line from it:")
         #expect(lines[add + 2] == "   " + line + "[2J")
         // Narrower than the line: broken where the terminal ends, its spaces kept.

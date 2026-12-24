@@ -13,7 +13,7 @@ Workdeck shows [Codex](https://developers.openai.com/codex)'s plan limits in the
 
 ## Sessions
 
-Connect **Session hooks** in Settings → Codex to list Codex sessions next to Claude Code's, marked with the Codex icon. Workdeck shows the change to `~/.codex/hooks.json` as a diff, saves `~/.codex/hooks.json.workdeck-backup`, and adds `workdeck-hook --agent codex` to ten Codex events; **Disconnect…** removes only those entries. Sessions already running appear once restarted, because Codex reads the file when a session starts.
+Connect **Session hooks** in Settings → Codex to list Codex sessions next to Claude Code's, marked with the Codex icon. Workdeck shows the change to `~/.codex/hooks.json` as a diff, saves `~/.codex/hooks.json.workdeck-backup`, and adds `workdeck-hook --agent codex` to ten Codex events; **Disconnect** removes only those entries. Sessions already running appear once restarted, because Codex reads the file when a session starts.
 
 - Chats are named as in Claude Code's notch, by the name Codex gives the thread, read from Codex's `~/.codex/session_index.jsonl` (only each line's ID and thread name, for display; never stored or logged); a thread without a name shows `new chat`, and so does any chat when that file is missing.
 - A session works, waits for you (a permission request, until you answer) or is idle; its agents appear as a tree with their own steps and model.

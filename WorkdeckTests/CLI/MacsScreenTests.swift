@@ -67,11 +67,11 @@ struct MacsScreenTests {
             "",
             " See this one",
             "   MacBook Pro        ● connected  since today",
-            " › + Invite another Mac…",
+            " › + Invite another Mac",
             "",
             " Seen from here",
             "   Office mini        ○ offline · 18:04",
-            "   + Add a Mac…",
+            "   + Add a Mac",
             "",
             " Invitation · works once, for 9:41 more",
             " workdeck-invite-qSyY3v6ysjB6f2RsDLHZg8RakGnRAxPcTM82",
@@ -84,7 +84,7 @@ struct MacsScreenTests {
         ])
         #expect(try #require(list.line(containing: "MacBook Pro")).role(of: "● connected") == .level(.normal))
         #expect(try #require(list.line(containing: "Office mini")).role(of: "○ offline · 18:04") == .dim)
-        #expect(try #require(list.line(containing: "Invite another")).role(of: "+ Invite another Mac…") == .bold)
+        #expect(try #require(list.line(containing: "Invite another")).role(of: "+ Invite another Mac") == .bold)
 
         #expect(Self.text(Self.signingIn()) == [
             " Add a Mac",
@@ -263,7 +263,7 @@ struct MacsScreenTests {
     @MainActor @Test func aMacsBoxFitsItsState() {
         var state = Self.state(.report(Self.report()))
         press([.enter], &state)
-        #expect(Self.text(state).contains { $0.contains("❯ 1. Remove…") })
+        #expect(Self.text(state).contains { $0.contains("❯ 1. Remove") })
         #expect(!Self.text(state).joined().contains("Try Now"))
         press([.escape, .down, .down, .enter], &state)
         let id = "seen/" + MacID.studio.text

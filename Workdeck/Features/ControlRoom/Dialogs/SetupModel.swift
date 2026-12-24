@@ -93,7 +93,7 @@ final class SetupModel {
     private var installingSince: Date?
     /// It takes longer than an installation does.
     private var canRetry = false
-    /// Why no review came of a row's Connect….
+    /// Why no review came of a row's Connect.
     private var connectProblems: [SetupItem: String] = [:]
     private var remoteLogin: RemoteLoginAccess?
     /// Why Launch at login did not turn on, in macOS's words.
@@ -228,7 +228,7 @@ final class SetupModel {
 
     // MARK: Doing
 
-    /// Why no review came of the row's Connect…, as long as that is so.
+    /// Why no review came of the row's Connect, as long as that is so.
     func connectProblem(of item: SetupItem) -> String? { connectProblems[item] }
 
     /// What the row's button does. `true` when a review of hooks was made: whoever asks opens Settings, which shows it.

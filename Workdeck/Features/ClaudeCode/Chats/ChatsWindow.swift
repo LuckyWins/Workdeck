@@ -173,20 +173,20 @@ private struct ChatRow: View {
                 if inTmux {
                     Button("Attach") { Task { await controller.attach(chat) } }
                         .help("Attach to it in Terminal")
-                        // Continue with Another Account… in the menu chooses here, among the accounts but the owner.
+                        // Continue with Another Account in the menu chooses here, among the accounts but the owner.
                         .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) {
                             chooser(.terminal, among: controller.targets(for: chat))
                         }
                 } else {
                     Button("Terminal") { open(.terminal, on: account) }
                         .disabled(!canOpen)
-                        .help(account.map { "Open in Terminal as \($0.name)" } ?? "Open in Terminal as…")
+                        .help(account.map { "Open in Terminal as \($0.name)" } ?? "Open in Terminal")
                         .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) { chooser(.terminal) }
                 }
                 if controller.canOpenVSCode {
                     Button("VS Code") { open(.vscode, on: account) }
                         .disabled(!canOpen)
-                        .help(account.map { "Open in VS Code as \($0.name)" } ?? "Open in VS Code as…")
+                        .help(account.map { "Open in VS Code as \($0.name)" } ?? "Open in VS Code")
                         .popover(isPresented: chooserBinding(.vscode), arrowEdge: .bottom) { chooser(.vscode) }
                 }
                 if hasMenuActions {
@@ -239,7 +239,7 @@ private struct ChatRow: View {
     /// `among` is every account unless given.
     private func chooser(_ destination: ChatsController.Destination, among instances: [ClaudeInstance]? = nil) -> some View {
         AccountChooser(
-            title: destination == .vscode ? "Open in VS Code as…" : "Open in Terminal as…",
+            title: destination == .vscode ? "Open in VS Code as" : "Open in Terminal as",
             instances: instances ?? controller.enabledInstances,
             plans: controller.instances.plans
         ) { instance in
@@ -253,7 +253,7 @@ private struct ChatRow: View {
     @ViewBuilder
     private var menuActions: some View {
         if controller.canContinueWithAnotherAccount(chat) {
-            Button("Continue with Another Account…") { choosing = .terminal }
+            Button("Continue with Another Account") { choosing = .terminal }
                 .disabled(!controller.projectExists(chat))
             if hasLinkActions {
                 Divider()
@@ -264,7 +264,7 @@ private struct ChatRow: View {
             if hasLinkActions || controller.canContinueWithAnotherAccount(chat) {
                 Divider()
             }
-            Button("End Chat…") { Task { await controller.askToEnd(chat) } }
+            Button("End Chat") { Task { await controller.askToEnd(chat) } }
         }
     }
 
@@ -282,7 +282,7 @@ private struct ChatRow: View {
                 Divider()
             }
             ForEach(linked) { target in
-                Button("Unlink from \(target.name)…") {
+                Button("Unlink from \(target.name)") {
                     unlinking = target
                 }
             }
@@ -403,12 +403,12 @@ private struct ProjectHeader: View {
             if isHovering || choosing != nil {
                 Button("Terminal") { open(.terminal, on: account) }
                     .disabled(!canOpen)
-                    .help(account.map { "New chat in Terminal as \($0.name)" } ?? "New chat in Terminal as…")
+                    .help(account.map { "New chat in Terminal as \($0.name)" } ?? "New chat in Terminal")
                     .popover(isPresented: chooserBinding(.terminal), arrowEdge: .bottom) { chooser(.terminal) }
                 if controller.canOpenVSCode {
                     Button("VS Code") { open(.vscode, on: account) }
                         .disabled(!canOpen)
-                        .help(account.map { "New chat in VS Code as \($0.name)" } ?? "New chat in VS Code as…")
+                        .help(account.map { "New chat in VS Code as \($0.name)" } ?? "New chat in VS Code")
                         .popover(isPresented: chooserBinding(.vscode), arrowEdge: .bottom) { chooser(.vscode) }
                 }
                 if controller.showsDefaultAccountMenu {
@@ -462,7 +462,7 @@ private struct ProjectHeader: View {
 
     private func chooser(_ destination: ChatsController.Destination) -> some View {
         AccountChooser(
-            title: destination == .vscode ? "New chat in VS Code as…" : "New chat in Terminal as…",
+            title: destination == .vscode ? "New chat in VS Code as" : "New chat in Terminal as",
             instances: controller.enabledInstances,
             plans: controller.instances.plans
         ) { instance in

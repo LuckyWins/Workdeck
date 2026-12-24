@@ -124,7 +124,7 @@ struct ControlRoomQuickAnswerViewTests {
         CGSize(width: Self.width, height: 520)
     }
 
-    /// The lunch question's capsules as drawn unmarked: its options, then "Other…".
+    /// The lunch question's capsules as drawn unmarked: its options, then "Other".
     private var lunchCapsules: [NeedsYouOption] {
         NeedsYouQuestion(Screens.lunchAsked).options + [NeedsYouOption(number: 3, label: ControlRoomText.otherOption, detail: nil)]
     }

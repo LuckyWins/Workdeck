@@ -204,12 +204,12 @@ struct ChatsScreenTests {
         #expect(state.screen == .actions(F.chats[2]))
         // Owner main, linked into work: continue and unlink, no link.
         let items = ActionsScreen.items(for: F.chats[2], instances: F.instances)
-        #expect(items.map(\.label) == ["Continue with…", "Unlink from…"])
+        #expect(items.map(\.label) == ["Continue with an account", "Unlink from"])
         let lines = screen(state)
         #expect(lines.map(\.plainText) == [
             " Migrate auth tokens",
-            " › Continue with…",
-            "   Unlink from…            work",
+            " › Continue with an account",
+            "   Unlink from                       work",
             " esc back",
         ])
         #expect(try #require(lines.line(containing: "Unlink")).role(of: "work") == .account(1))
@@ -227,14 +227,14 @@ struct ChatsScreenTests {
 
     @Test func linkIntoOffersEveryAccountThatCanTakeOne() {
         let fix = F.chats[0]
-        #expect(ActionsScreen.items(for: fix, instances: F.instances).map(\.label) == ["Continue with…", "Link into…"])
+        #expect(ActionsScreen.items(for: fix, instances: F.instances).map(\.label) == ["Continue with an account", "Link into"])
         var state = chatsState()
         press(.right, .down, .enter, in: &state)
         #expect(state.screen == .accountPicker(AccountPicker(purpose: .link(fix), choices: ["work"])))
         #expect(press(.enter, in: &state) == [.link(fix, "work")])
         // Nothing to link into or unlink from: only Continue (a single instance, the owner's).
         let single = ActionsScreen.items(for: fix, instances: [F.instances[0]])
-        #expect(single.map(\.label) == ["Continue with…"])
+        #expect(single.map(\.label) == ["Continue with an account"])
         // A chat owned by work, linked nowhere, offers main.
         #expect(ActionsScreen.items(for: F.chats[1], instances: F.instances).first { $0.kind == .linkInto }?.choices == ["main"])
     }
@@ -327,7 +327,7 @@ struct ChatsScreenTests {
         #expect(state.screen == .projectActions(apiServer))
         #expect(screen(state).map(\.plainText) == [
             " api-server",
-            " › Default account…          work",
+            " › Default account          work",
             " esc back",
         ])
         let lines = screen(state)

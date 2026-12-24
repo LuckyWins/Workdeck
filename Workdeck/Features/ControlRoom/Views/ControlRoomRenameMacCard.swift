@@ -29,7 +29,7 @@ nonisolated extension RenameMacModel: DescribedByType {
     var type: String { "RenameMacModel" }
 }
 
-/// The card a Mac's Rename… opens: its short name, which stands everywhere but where there is room for its own.
+/// The card a Mac's Rename opens: its short name, which stands everywhere but where there is room for its own.
 struct ControlRoomRenameMacCard: View {
     let model: RenameMacModel
     let dialogs: ControlRoomDialogs

@@ -949,7 +949,7 @@ struct InstancesCompareWindowStateTests {
         let controller = fixture.controller()
         await controller.reload()
         let deploy = try row(controller, "skill:deploy")
-        controller.perform(try item(controller, deploy, "main", "Remove from main…"), row: deploy, instance: "main")
+        controller.perform(try item(controller, deploy, "main", "Remove from main"), row: deploy, instance: "main")
         let pending = try #require(controller.pending)
         #expect(pending.isDestructive)
         #expect(pending.review.contains("Move skill deploy from main to Workdeck's Replaced folder"))
@@ -966,7 +966,7 @@ struct InstancesCompareWindowStateTests {
         controller.tab = .instructions
         await controller.reload()
         let claude = try row(controller, "instruction:CLAUDE.md")
-        controller.perform(try item(controller, claude, "main", "Remove from main…"), row: claude, instance: "main")
+        controller.perform(try item(controller, claude, "main", "Remove from main"), row: claude, instance: "main")
         let pending = try #require(controller.pending)
         #expect(pending.review.contains("This is main's instructions for every project."))
         #expect(pending.isDestructive)
@@ -993,7 +993,7 @@ struct InstancesCompareWindowStateTests {
         controller.tab = .plugins
         await controller.reload()
         let lsp = try row(controller, "plugin:lsp@m")
-        controller.perform(try item(controller, lsp, "main", "Uninstall from main…"), row: lsp, instance: "main")
+        controller.perform(try item(controller, lsp, "main", "Uninstall from main"), row: lsp, instance: "main")
         let pending = try #require(controller.pending)
         #expect(pending.review.contains("Its data folder is kept."))
         #expect(pending.isDestructive)
@@ -1008,7 +1008,7 @@ struct InstancesCompareWindowStateTests {
         controller.tab = .mcp
         await controller.reload()
         let cloudwatch = try row(controller, "mcp:cloudwatch")
-        controller.perform(try item(controller, cloudwatch, "main", "Remove from main…"), row: cloudwatch, instance: "main")
+        controller.perform(try item(controller, cloudwatch, "main", "Remove from main"), row: cloudwatch, instance: "main")
         #expect(controller.pending?.review.contains(fixture.secret) == false)
         await controller.confirm()
         #expect(fixture.launcher.commands.last == "claude mcp remove 'cloudwatch' --scope user")
@@ -1047,7 +1047,7 @@ struct InstancesCompareWindowStateTests {
         while !controller.isApplying {
             await Task.yield()
         }
-        controller.perform(try item(controller, lsp, "main", "Uninstall from main…"), row: lsp, instance: "main")
+        controller.perform(try item(controller, lsp, "main", "Uninstall from main"), row: lsp, instance: "main")
         #expect(controller.pending == pending)
         launcher.release()
         await confirming.value
@@ -1092,8 +1092,8 @@ struct InstancesCompareWindowStateTests {
         controller.filter = .all
         await controller.reload()
         let deploy = try row(controller, "skill:deploy")
-        #expect(try item(controller, deploy, "personal", "Remove from personal…").disabledReason == "Shared with main through a link")
-        #expect(try item(controller, deploy, "main", "Remove from main…").disabledReason == nil)
+        #expect(try item(controller, deploy, "personal", "Remove from personal").disabledReason == "Shared with main through a link")
+        #expect(try item(controller, deploy, "main", "Remove from main").disabledReason == nil)
     }
 
     @Test func instructionsAnotherInstanceLinksToCannotBeRemovedThere() async throws {
@@ -1108,8 +1108,8 @@ struct InstancesCompareWindowStateTests {
         controller.filter = .all
         await controller.reload()
         let claude = try row(controller, "instruction:CLAUDE.md")
-        #expect(try item(controller, claude, "main", "Remove from main…").disabledReason == "Shared with personal through a link")
-        #expect(try item(controller, claude, "personal", "Remove from personal…").disabledReason == nil)
+        #expect(try item(controller, claude, "main", "Remove from main").disabledReason == "Shared with personal through a link")
+        #expect(try item(controller, claude, "personal", "Remove from personal").disabledReason == nil)
     }
 
     @Test func aClickThatFindsNothingToChangeRefreshes() async throws {
@@ -1165,8 +1165,8 @@ struct InstancesCompareWindowStateTests {
         controller.filter = .all
         await controller.reload()
         let style = try row(controller, "instruction:rules/style.md")
-        #expect(try item(controller, style, "personal", "Remove from personal…").disabledReason == "Shared with main through a link")
-        #expect(try item(controller, style, "main", "Remove from main…").disabledReason == "Shared with personal through a link")
+        #expect(try item(controller, style, "personal", "Remove from personal").disabledReason == "Shared with main through a link")
+        #expect(try item(controller, style, "main", "Remove from main").disabledReason == "Shared with personal through a link")
     }
 }
 

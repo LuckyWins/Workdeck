@@ -15,9 +15,9 @@ struct CodexSettingsSection: View {
             let sessions = controller.sessions
             LabeledContent("Session hooks") {
                 if sessions.isHooksConnected {
-                    Button("Disconnect…") { sessions.reviewHooksDisconnect() }
+                    Button("Disconnect") { sessions.reviewHooksDisconnect() }
                 } else {
-                    Button("Connect…") { sessions.reviewHooksConnect() }
+                    Button("Connect") { sessions.reviewHooksConnect() }
                         .disabled(!sessions.canConnectHooks)
                 }
             }

@@ -57,7 +57,7 @@ final class ControlRoomController {
     var filter = FeedFilter(chat: nil, needsYouOnly: false) {
         didSet {
             if filter.chat != nil { pickedOther = nil }
-            // The words after `No…` belong to the feed they were asked for in.
+            // The words after `No` belong to the feed they were asked for in.
             if filter.chat != oldValue.chat, composer.insteadChat != nil {
                 composer.endInstead()
             }
@@ -357,7 +357,7 @@ final class ControlRoomController {
     // MARK: The composer (part 3 spec §3, §4)
 
     /// The field at the foot of the chat panel: the drafts per feed, Everyone's chips, the picker, the words after
-    /// `3 · No…`. In memory while the window is open; closing drops it.
+    /// `3 · No`. In memory while the window is open; closing drops it.
     var composer = ComposerModel()
     /// The messages sent from the field while the window is open, oldest first, each chat's result filling in as it
     /// comes: the feed draws them (spec §4). Their text lives here only; closing drops them.
@@ -400,7 +400,7 @@ final class ControlRoomController {
         chat.inTmux && hasTmux
     }
 
-    /// The chats whose newest waiting request is a permission answered `No…` from here: Claude Code sends no hook on
+    /// The chats whose newest waiting request is a permission answered `No` from here: Claude Code sends no hook on
     /// No, so they still read as waiting, and their own feed's field takes what to do instead (`ComposerModel.field`).
     var composerAnsweredNo: Set<String> {
         Set(waitingRequests.compactMap { id, waiting in answeredPermissions[waiting.key]?.choice == .no ? id : nil })
@@ -460,7 +460,7 @@ final class ControlRoomController {
         }
     }
 
-    /// After `3 · No…` was sent to `sessionID` (C1, C27): the field in the feed shown takes the keyboard and the words
+    /// After `3 · No` was sent to `sessionID` (C1, C27): the field in the feed shown takes the keyboard and the words
     /// for what to do instead, although the chat still reads as waiting (Claude Code sends no hook on No). It ends after
     /// sending, on Esc, or when the feed shows another chat.
     func composeInstead(sessionID: String) {
@@ -495,7 +495,7 @@ final class ControlRoomController {
         return id
     }
 
-    /// The words after `No…` (C22): pasted into the chat's empty prompt box through `answer`, not `send`, which skips a
+    /// The words after `No` (C22): pasted into the chat's empty prompt box through `answer`, not `send`, which skips a
     /// chat that reads as waiting. Kept as a message to that chat; an answer that fails lists it `could not be reached`.
     private func answerInstead(_ text: String, sessionID: String, feed: ComposerFeed) {
         let address: SentAddress = feed == .chat(sessionID) ? .chat : .chats([sessionID])
@@ -639,7 +639,7 @@ final class ControlRoomController {
     }
 
     /// Submit: the marks go into the chat's terminal through the writer, which checks its screen first (spec §5, §6a).
-    /// Meanwhile the options are dimmed. A permission answered is shown so at once, and after `No…` the field takes what
+    /// Meanwhile the options are dimmed. A permission answered is shown so at once, and after `No` the field takes what
     /// to do instead (C26); a question's options stay dimmed until the transcript shows the answer (the message turns
     /// answered and its marks go) or for `answerWait`. An answer that could not go keeps its marks and says so.
     func submitQuickAnswer(for item: FeedItem) {

@@ -96,7 +96,7 @@ final class ScreenshotFixtures {
     }
 
     /// Claude Code with a 5-hour window at 55 % and a weekly one at 61 %, and two working sessions. `extraInstance`
-    /// adds a second instance's account, so the row shows Instances… (the Instances scene).
+    /// adds a second instance's account, so the row shows Instances (the Instances scene).
     func claudeCode(extraInstance: String? = nil) throws -> ClaudeCodeController {
         let presenter = FakePresenter()
         let connector = FakeConnector()

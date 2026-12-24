@@ -30,7 +30,7 @@ final class NotchComposer {
     @ObservationIgnored var onSessionsMayHaveChanged: (() -> Void)?
     @ObservationIgnored var onRecapDismiss: (() -> Void)?
     @ObservationIgnored var onRecapDetails: (() -> Void)?
-    /// `Details…` on the Stats tab (notch tabs spec §5).
+    /// `Details` on the Stats tab (notch tabs spec §5).
     @ObservationIgnored var onStatsDetails: (() -> Void)?
     /// The Notes icon in the expanded notch (notch tabs spec §4).
     @ObservationIgnored var onOpenNotes: (() -> Void)?

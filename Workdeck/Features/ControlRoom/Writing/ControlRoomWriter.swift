@@ -199,7 +199,7 @@ final class ControlRoomWriter {
     /// pressed, copy mode or a pane not found, and answers `false`; nothing is written after a failed check.
     /// Steps that do not start with a check of a named screen (`notPermission` is not one), and a paste of a blank text
     /// (as `send` has it), are refused before anything is read or written; no steps is `false`. The chat's waiting state is not asked: the screen decides (the words
-    /// after `No…` go to a chat the hooks may still say waits).
+    /// after `No` go to a chat the hooks may still say waits).
     func answer(_ steps: [ChatStep], sessionID: String) async -> Bool {
         guard !steps.isEmpty else { return false }
         return await oneAtATime { [self] in

@@ -20,9 +20,9 @@ struct ClaudeSessionsSettingsSection: View {
         Section {
             LabeledContent("Session hooks") {
                 if controller.isHooksConnected {
-                    Button("Disconnect…") { controller.reviewHooksDisconnect() }
+                    Button("Disconnect") { controller.reviewHooksDisconnect() }
                 } else {
-                    Button("Connect…") { controller.reviewHooksConnect() }
+                    Button("Connect") { controller.reviewHooksConnect() }
                         .disabled(!controller.canConnectHooks)
                 }
             }

@@ -70,7 +70,7 @@ struct RecapView: View {
             }
             HStack(spacing: 6) {
                 Spacer()
-                button("Details…", action: onDetails)
+                button("Details", action: onDetails)
                 if let onDismiss {
                     button(RecapText.dismiss, action: onDismiss)
                 }

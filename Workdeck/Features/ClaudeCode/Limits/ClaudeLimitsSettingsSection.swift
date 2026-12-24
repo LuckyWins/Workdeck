@@ -9,9 +9,9 @@ struct ClaudeLimitsSettingsSection: View {
         Section {
             LabeledContent("Status line") {
                 if controller.isConnected {
-                    Button("Disconnect…") { controller.reviewDisconnect() }
+                    Button("Disconnect") { controller.reviewDisconnect() }
                 } else {
-                    Button("Connect…") { controller.reviewConnect() }
+                    Button("Connect") { controller.reviewConnect() }
                         .disabled(!controller.canConnect)
                 }
             }

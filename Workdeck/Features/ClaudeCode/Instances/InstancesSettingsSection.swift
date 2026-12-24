@@ -21,14 +21,14 @@ struct InstancesSettingsSection: View {
                     .foregroundStyle(.red)
             }
             HStack {
-                Button("Add Instance…") { isAdding = true }
+                Button("Add Instance") { isAdding = true }
                 Spacer()
-                Button("Compare…") {
+                Button("Compare") {
                     openWindow(id: InstancesWindow.id)
                     NSApp.activate()
                 }
                 .help("Compare skills, MCP servers, plugins and instructions across instances")
-                Button("Open Chats…") {
+                Button("Open Chats") {
                     openWindow(id: ChatsWindow.id)
                     NSApp.activate()
                 }
@@ -112,13 +112,13 @@ struct InstancesSettingsSection: View {
         return LabeledContent {
             HStack {
                 if !instance.isMain, controller.accounts[instance.name] == nil {
-                    Button("Sign In…") { Task { await controller.signIn(instance) } }
+                    Button("Sign In") { Task { await controller.signIn(instance) } }
                 }
                 Button("Show in Finder") {
                     NSWorkspace.shared.activateFileViewerSelecting([instance.directory])
                 }
                 if !instance.isMain {
-                    Button("VS Code…") { settingUpVSCode = instance }
+                    Button("VS Code") { settingUpVSCode = instance }
                         .help("Set up a VS Code profile that uses this account")
                     Button(InstanceText.removeAction, role: .destructive) { removing = instance }
                 }

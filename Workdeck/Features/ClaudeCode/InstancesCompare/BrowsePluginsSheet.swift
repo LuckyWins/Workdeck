@@ -47,14 +47,14 @@ struct BrowsePluginsSheet: View {
                     ContentUnavailableView(
                         "No Plugins",
                         systemImage: "puzzlepiece.extension",
-                        description: Text("Your instances know no marketplace yet. Add one with Add Marketplace….")
+                        description: Text("Your instances know no marketplace yet. Add one with Add Marketplace.")
                     )
                 } else if shown.isEmpty {
                     ContentUnavailableView.search(text: search)
                 }
             }
             HStack {
-                Button("Add Marketplace…") { isAddingMarketplace = true }
+                Button("Add Marketplace") { isAddingMarketplace = true }
                     .popover(isPresented: $isAddingMarketplace, arrowEdge: .top) {
                         AddMarketplaceForm(instances: instances) { source, targets in
                             isAddingMarketplace = false
@@ -171,7 +171,7 @@ struct BrowsePluginsSheet: View {
     }
 }
 
-/// "Add Marketplace…": a GitHub `owner/repo` or a URL, and the instances to add it to.
+/// "Add Marketplace": a GitHub `owner/repo` or a URL, and the instances to add it to.
 private struct AddMarketplaceForm: View {
     let instances: [ClaudeInstance]
     let add: (String, [String]) -> Void
@@ -208,7 +208,7 @@ private struct AddMarketplaceForm: View {
             }
             HStack {
                 Spacer()
-                Button("Add…") { submit(isValid) }
+                Button("Add") { submit(isValid) }
                     .keyboardShortcut(.defaultAction)
                     .disabled(!isValid || chosen.isEmpty)
             }

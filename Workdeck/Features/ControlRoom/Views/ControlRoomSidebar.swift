@@ -47,7 +47,7 @@ nonisolated enum ControlRoomListMetrics {
     /// Over This Mac's heading, and over another Mac's.
     static let thisMacSpacing: CGFloat = 4
     static let otherMacSpacing: CGFloat = 12
-    /// Over "Add a Mac…", at least, and under it at the window's bottom: with less there the list would scroll by its own
+    /// Over "Add a Mac", at least, and under it at the window's bottom: with less there the list would scroll by its own
     /// padding.
     static let macsSpacing: CGFloat = 14
     static let macsBottom: CGFloat = 14
@@ -56,7 +56,7 @@ nonisolated enum ControlRoomListMetrics {
 }
 
 /// The list (spec §4, §12.7): Everyone, the live chats under their repositories, once another Mac is added in a part for
-/// each Mac (`ControlRoomListPart`), the chats that ended in the kept days, and last "Add a Mac…"; rows move to their new
+/// each Mac (`ControlRoomListPart`), the chats that ended in the kept days, and last "Add a Mac"; rows move to their new
 /// places with animation and the rings move with their chats' status (spec §12.8). As a rail it shows the tiles and avatars
 /// only. The pick is drawn by the list itself, a neutral gray whatever the accent (spec §12.2): a `List` selection would draw
 /// the accent, on which the rings, marks and the repositories' colors read badly. A chat on screen carries its pane's number; a chat in Workdeck's tmux, or one that

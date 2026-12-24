@@ -2426,7 +2426,7 @@ struct ControlRoomControllerTests {
         #expect(sentItems(controller.items).first?.result == SendResult(sent: ["a"], notSent: [("w", .waitingForYou)]))
         #expect(terminal.pastes == ["Ship it"])
 
-        // The words after No… typed in the waiting chat's feed with "Needs you" on, which fail: listed there.
+        // The words after No typed in the waiting chat's feed with "Needs you" on, which fail: listed there.
         controller.filter.chat = "w"
         terminal.setPasteOutcome(.failed, pane: "%1")
         controller.composeInstead(sessionID: "w")
@@ -2651,7 +2651,7 @@ struct ControlRoomControllerTests {
         }
         // The menu's own digits; capsule 2 with the rule it would save.
         #expect(PermissionCapsule.capsules(menu).map(\.option.capsule)
-                == ["1 · Yes", "2 · Always: npm run build *", "3 · Yes + auto mode", "4 · No…"])
+                == ["1 · Yes", "2 · Always: npm run build *", "3 · Yes + auto mode", "4 · No"])
         #expect(PermissionCapsule.capsules(menu).map(\.choice) == [.yes, .always, .autoMode, .no])
         // Reading the menu typed nothing.
         #expect(terminal.keyPresses.isEmpty && terminal.pastes.isEmpty)
@@ -2671,7 +2671,7 @@ struct ControlRoomControllerTests {
         #expect(controller.quickAnswer(for: waitingKey).permission == .no)
         // Its digit, then a steady screen without that menu (C42).
         #expect(controller.quickAnswer(for: waitingKey).steps(for: offer) == [.expect(.permission(menu)), .keys(["4"]), .expect(.notPermission(menu))])
-        // No… presses the menu's own digit; then the field takes what to do instead (C26).
+        // No presses the menu's own digit; then the field takes what to do instead (C26).
         controller.submitQuickAnswer(for: item)
         await controller.settle()
         #expect(terminal.keyPresses == [["4"]])
@@ -2699,7 +2699,7 @@ struct ControlRoomControllerTests {
             Issue.record("no menu without always")
             return
         }
-        #expect(PermissionCapsule.capsules(plain).map(\.option.capsule) == ["1 · Yes", "2 · No…"])
+        #expect(PermissionCapsule.capsules(plain).map(\.option.capsule) == ["1 · Yes", "2 · No"])
         plainRoom.toggleQuickAnswer(.permission(.always), for: plainItem)
         #expect(plainRoom.quickAnswer(for: key("y", 5)).permission == nil)
         plainRoom.toggleQuickAnswer(.permission(.autoMode), for: plainItem)
@@ -2792,7 +2792,7 @@ struct ControlRoomControllerTests {
     }
 
     @Test func afterNoTheChatsOwnFeedStillTakesWhatToDoInstead() async throws {
-        // `No…` answered from Everyone; the chat's own feed shown next ends that field's state, but Claude Code sent no
+        // `No` answered from Everyone; the chat's own feed shown next ends that field's state, but Claude Code sent no
         // hook, so the chat still reads as waiting: its own field takes what to do instead.
         let terminal = FakeChatTerminal()
         let (controller, item) = try await waiting(
@@ -2812,7 +2812,7 @@ struct ControlRoomControllerTests {
         controller.composer.edit("Use the staging database", caret: 24, in: .chat("w"))
         controller.submitComposer()
         await controller.settle()
-        // Into its empty prompt box, as right after No…, although the hooks still say it waits.
+        // Into its empty prompt box, as right after No, although the hooks still say it waits.
         #expect(terminal.keyPresses == [["4"]])
         #expect(terminal.pastes == ["Use the staging database"])
         #expect(terminal.enters == ["%101"])

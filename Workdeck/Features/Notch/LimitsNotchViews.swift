@@ -51,7 +51,7 @@ final class LimitsNotchModel {
     @ObservationIgnored var onRecapDetails: (() -> Void)?
     /// The Notes icon: the quick notes panel takes over, on Notes (notch tabs spec §4).
     @ObservationIgnored var onOpenNotes: (() -> Void)?
-    /// `Details…` on the Stats tab: the Statistics window on the current week.
+    /// `Details` on the Stats tab: the Statistics window on the current week.
     @ObservationIgnored var onStatsDetails: (() -> Void)?
 }
 

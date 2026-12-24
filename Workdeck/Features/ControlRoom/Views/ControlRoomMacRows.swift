@@ -8,7 +8,7 @@ struct ControlRoomMacs {
     let openMacsSettings: () -> Void
 }
 
-/// The list's last row, "Add a Mac…": a short list leaves the rest of its height over it, so it stands at the window's bottom.
+/// The list's last row, "Add a Mac": a short list leaves the rest of its height over it, so it stands at the window's bottom.
 struct ControlRoomAddMacRow: View {
     let grid: ControlRoomGridController
 
@@ -198,7 +198,7 @@ struct ControlRoomListPlace: NSViewRepresentable {
             tell()
         }
 
-        /// Not while the list lays out: the space over "Add a Mac…" changes with it.
+        /// Not while the list lays out: the space over "Add a Mac" changes with it.
         @objc private func tell() {
             DispatchQueue.main.async { [weak self] in
                 guard let self, let table, let scroll = table.enclosingScrollView else { return }
@@ -211,7 +211,7 @@ struct ControlRoomListPlace: NSViewRepresentable {
     }
 }
 
-/// "Add a Mac…": padded 5 × 7, a soft fill under the pointer.
+/// "Add a Mac": padded 5 × 7, a soft fill under the pointer.
 private struct ControlRoomMacRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
 

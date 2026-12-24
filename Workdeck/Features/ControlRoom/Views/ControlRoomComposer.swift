@@ -84,7 +84,7 @@ extension EnvironmentValues {
 /// The message field at the foot of the chat panel (part 3 spec §3; artboard 0's pill with `↑`, 0K's picker and
 /// states). In a chat's feed it writes to that chat; in Everyone to the chips `@` picks. Enter sends, ⇧Enter starts a new
 /// line, the field grows to five lines and then scrolls; while the picker shows, ↑↓ move, Return picks, Esc closes; ⌫ at
-/// the start removes the last chip. It takes the keyboard only when clicked or after `3 · No…`, so a click or ↑↓ in
+/// the start removes the last chip. It takes the keyboard only when clicked or after `3 · No`, so a click or ↑↓ in
 /// the list never moves the keyboard; the window's shortcuts come first (`ControlRoomWindowKeys`, the key equivalents).
 /// The drafts live in the controller's `composer` while the window is open: the view keeps only the caret.
 struct ControlRoomComposer: View {
@@ -678,7 +678,7 @@ struct ControlRoomComposerText: NSViewRepresentable {
         }
 
         /// Out of the key view loop, as the panes are: neither a window that opens nor Tab hands the field the keyboard
-        /// (a click in the list or ↑↓ there never moves it); a click in it, or the composer's focus turn after `No…`,
+        /// (a click in the list or ↑↓ there never moves it); a click in it, or the composer's focus turn after `No`,
         /// makes it first responder directly.
         override var canBecomeKeyView: Bool {
             false

@@ -75,7 +75,7 @@ struct ControlRoomOwnGridCardTests {
         }
     }
 
-    /// Edit… starts from the sizes it is shown with, and Save sets them; Delete is there only then.
+    /// Edit starts from the sizes it is shown with, and Save sets them; Delete is there only then.
     @Test func editingSavesInItsPlaceAndDeletes() async throws {
         try await showWindow { window, _, grid in
             let saved = try #require(Shape.equal(.rows, [1, 3]))

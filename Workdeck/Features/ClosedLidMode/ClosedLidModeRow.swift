@@ -29,7 +29,7 @@ struct ClosedLidModeRow: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .help(controller.lastError ?? "")
                 if controller.helperStatus == .requiresApproval {
-                    Button("Open System Settings…") {
+                    Button("Open System Settings") {
                         controller.openApprovalSettings()
                     }
                     .controlSize(.small)

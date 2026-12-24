@@ -39,7 +39,7 @@ Paste it in Terminal: it downloads the latest version into Applications, checks 
 
 ## Getting Started
 
-1. Turn on Claude Code (or Codex) in the menu bar popover, then **Connect…** the status line and session hooks in Settings. You see the exact change to its settings file first, and a backup is kept.
+1. Turn on Claude Code (or Codex) in the menu bar popover, then **Connect** the status line and session hooks in Settings. You see the exact change to its settings file first, and a backup is kept.
 2. Want a look first? Settings → General → **Try Demo** plays a one-minute tour with made-up data.
 
 [Setup in detail](docs/install.md#setup)

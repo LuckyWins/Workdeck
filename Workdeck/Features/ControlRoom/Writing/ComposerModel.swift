@@ -111,7 +111,7 @@ nonisolated struct ComposerField: Equatable, Sendable {
 nonisolated enum ComposerSubmission: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     /// A message to these chats, in this order.
     case send(String, to: [String], address: SentAddress)
-    /// The words after `3 · No…`, typed into that chat's empty prompt box.
+    /// The words after `3 · No`, typed into that chat's empty prompt box.
     case instead(String, sessionID: String)
 
     var description: String {
@@ -128,7 +128,7 @@ nonisolated enum ComposerSubmission: Equatable, Sendable, CustomStringConvertibl
 
 /// The composer at the foot of the chat panel (part 3 spec §3), pure: a draft per feed (Everyone and each chat), the
 /// addresses in Everyone, the `@` picker, the field's state per feed and chat, what Enter sends, and the "instead" state
-/// after `3 · No…`. The controller holds it while the window is open and drops it when it closes. Drafts are never
+/// after `3 · No`. The controller holds it while the window is open and drops it when it closes. Drafts are never
 /// stored, logged or described: the description and the mirror carry counts only.
 ///
 /// Carets are UTF-16 offsets into the feed's text, as the field's text view counts them. In Everyone an `@` that begins
@@ -142,7 +142,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         var isEmpty: Bool { text.isEmpty && addresses.isEmpty }
     }
 
-    /// The words after `3 · No…` for one chat (C27), typed in the feed it began in; the feed's draft waits aside.
+    /// The words after `3 · No` for one chat (C27), typed in the feed it began in; the feed's draft waits aside.
     private struct Instead: Equatable, Sendable {
         let sessionID: String
         let feed: ComposerFeed
@@ -349,8 +349,8 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// always, and sends once it has an address. The "instead" state takes typing although its chat reads as waiting.
     /// `↑` sends text that is more than spaces; a command (`/` or `!` first) goes to one chat only.
     ///
-    /// `answeredNo`: chats whose waiting permission was answered `No…` from Control Room. Claude Code sends no hook on
-    /// No, so such a chat still reads as waiting; its own feed's field takes what to do instead, as right after `No…`,
+    /// `answeredNo`: chats whose waiting permission was answered `No` from Control Room. Claude Code sends no hook on
+    /// No, so such a chat still reads as waiting; its own feed's field takes what to do instead, as right after `No`,
     /// whichever feed that was answered from (the "instead" state ends when the feed changes).
     func field(in feed: ComposerFeed, chats: [ComposerChat], answeredNo: Set<String> = []) -> ComposerField {
         let hasText = !Self.trimmed(text(in: feed)).isEmpty
@@ -437,7 +437,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
 
     // MARK: Instead
 
-    /// After `3 · No…` (C27): the field in `feed` takes the words for `sessionID` and asks for the keyboard; the
+    /// After `3 · No` (C27): the field in `feed` takes the words for `sessionID` and asks for the keyboard; the
     /// feed's draft waits aside.
     mutating func beginInstead(sessionID: String, in feed: ComposerFeed) {
         instead = Instead(sessionID: sessionID, feed: feed)
@@ -445,7 +445,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         focusTurn &+= 1
     }
 
-    /// Esc, or the feed changed: the words typed after `No…` go, the draft comes back.
+    /// Esc, or the feed changed: the words typed after `No` go, the draft comes back.
     mutating func endInstead() {
         instead = nil
     }
@@ -468,7 +468,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         return nil
     }
 
-    /// The chat still reads as waiting after its permission was answered `No…` from here (`field`'s `answeredNo`).
+    /// The chat still reads as waiting after its permission was answered `No` from here (`field`'s `answeredNo`).
     private static func waitsAfterNo(_ id: String, chats: [ComposerChat], answeredNo: Set<String>) -> Bool {
         answeredNo.contains(id) && chats.contains { $0.sessionID == id && $0.status == .waiting }
     }

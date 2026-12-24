@@ -36,11 +36,11 @@ protocol LimitsPresenting: AnyObject {
     var isRecapExpanded: Bool { get }
     /// What `Got it` on the recap does.
     func setRecapDismissAction(_ action: @escaping () -> Void)
-    /// What `Details…` on the recap does (statistics spec §4).
+    /// What `Details` on the recap does (statistics spec §4).
     func setRecapDetailsAction(_ action: @escaping () -> Void)
     /// The current week for the Stats tab (notch tabs spec §5).
     func showWeekStats(_ summary: WeeklyRecapSummary?)
-    /// What `Details…` on the Stats tab does.
+    /// What `Details` on the Stats tab does.
     func setStatsDetailsAction(_ action: @escaping () -> Void)
     /// What the Notes icon in the expanded notch does: the quick notes panel opens on Notes (notch tabs spec §4).
     func setOpenNotesAction(_ action: @escaping () -> Void)

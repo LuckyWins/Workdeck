@@ -20,13 +20,13 @@ struct ClaudeCodeRow: View {
                     .foregroundStyle(controller.limits.connectError == nil ? AnyShapeStyle(.secondary) : AnyShapeStyle(.red))
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: 10) {
-                    Button("Chats…") {
+                    Button("Chats") {
                         openWindow(id: ChatsWindow.id)
                         NSApp.activate()
                     }
                     // Comparing needs a second instance.
                     if !controller.limits.extras.isEmpty {
-                        Button("Instances…") {
+                        Button("Instances") {
                             openWindow(id: InstancesWindow.id)
                             NSApp.activate()
                         }

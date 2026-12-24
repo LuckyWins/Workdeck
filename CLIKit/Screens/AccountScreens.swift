@@ -45,7 +45,7 @@ nonisolated enum AccountScreens {
 
     // MARK: Actions
 
-    /// Sign In for an extra account that is not signed in, Turn off or Turn on for every account, Remove… for every
+    /// Sign In for an extra account that is not signed in, Turn off or Turn on for every account, Remove for every
     /// extra one, as the window's row; a name the app no longer reports has none.
     static func actions(for name: String, report: SettingsReport?) -> [AccountAction] {
         guard let account = report?.accounts.first(where: { $0.name == name }) else { return [] }

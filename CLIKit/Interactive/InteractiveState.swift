@@ -21,7 +21,7 @@ nonisolated enum Screen: Equatable, Sendable {
     case note(String)
     /// A chat's actions, the Chats window's `…` menu.
     case actions(ChatSummary)
-    /// A project's actions by its directory name (`ChatGroup.id`): only `Default account…` (settings spec §5.5).
+    /// A project's actions by its directory name (`ChatGroup.id`): only `Default account` (settings spec §5.5).
     case projectActions(String)
     /// `Install tmux with Homebrew?` (spec §5.5).
     case installTmux

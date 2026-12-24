@@ -84,7 +84,7 @@ nonisolated enum ScreenExpectation: Equatable, Sendable, CustomStringConvertible
 /// Where a pasted text waits for its Enter. The paste presses no Enter by itself: Enter goes out only once two captures
 /// agree that the text sits there (C47), since a menu can open between the check before the paste and the paste.
 nonisolated enum PasteField: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
-    /// The prompt box (a message, the words after `No…`): no menu shows, and the box no longer reads as empty.
+    /// The prompt box (a message, the words after `No`): no menu shows, and the box no longer reads as empty.
     case promptBox
     /// "Type something else" of this question: its menu still shows, the field highlighted and holding words (as
     /// verified on Claude Code 2.1.351; the words themselves are not compared).

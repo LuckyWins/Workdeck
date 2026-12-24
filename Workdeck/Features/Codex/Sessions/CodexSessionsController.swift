@@ -91,7 +91,7 @@ final class CodexSessionsController {
         openReview(.connect)
     }
 
-    /// Connect… from outside Settings (Control Room's setup card): Settings, opened next, shows the review, or why there is
+    /// Connect from outside Settings (Control Room's setup card): Settings, opened next, shows the review, or why there is
     /// none.
     func reviewHooksInSettings() {
         reviewHooksConnect()

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// "Start in": every agent, then "Change Folder…" (quick notes spec §3.5). The choice is remembered for the project.
+/// "Start in": every agent, then "Change Folder" (quick notes spec §3.5). The choice is remembered for the project.
 struct AgentPickerView: View {
     let model: NotesPanelModel
 
@@ -35,7 +35,7 @@ struct AgentPickerView: View {
                 Image(systemName: "folder")
                     .font(.system(size: 14))
                     .frame(width: 18)
-                Text("Change Folder…")
+                Text("Change Folder")
                     .font(NotesPanelStyle.font(15, weight: .medium))
                 Spacer(minLength: 8)
                 if let folder = model.pickerFolder {

@@ -425,7 +425,7 @@ struct ControlRoomGridViewsTests {
         let list = ControlRoomPickerList(sections: [
             (.waitingOffScreen, [pickerRow("a")]), (.offScreen, [pickerRow("b"), pickerRow("c")]), (.onScreen, [pickerRow("d", slot: 0)]),
         ])
-        // The captions are not lines: ↑↓ walk the chats, then "New chat here…" and "Leave pane N empty".
+        // The captions are not lines: ↑↓ walk the chats, then "New chat here" and "Leave pane N empty".
         #expect(list.items == [.chat("a"), .chat("b"), .chat("c"), .chat("d"), .newChat, .leaveEmpty])
         #expect(list.initial == .chat("a"))
         #expect(list.step(from: .chat("a"), by: 1) == .chat("b"))
@@ -1304,7 +1304,7 @@ struct ControlRoomGridViewsTests {
                 return
             }
             shown.update()
-            #expect(shown.items.map(\.title) == ["Edit…", "Delete"])
+            #expect(shown.items.map(\.title) == ["Edit", "Delete"])
             shown.performActionForItem(at: 0)
             shown.performActionForItem(at: 1)
             await Self.expectSoon("the menu does nothing") { edited == [own.id] && deleted == [own.id] }

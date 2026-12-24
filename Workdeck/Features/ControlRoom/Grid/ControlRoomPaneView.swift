@@ -441,7 +441,7 @@ struct ControlRoomPaneNotice: View {
     }
 }
 
-/// A slot with no session (spec §5, §11): "Empty" and "Show a chat…", which opens the picker; while no chat runs in
+/// A slot with no session (spec §5, §11): "Empty" and "Show a chat", which opens the picker; while no chat runs in
 /// Workdeck's tmux, where to start one instead.
 struct ControlRoomEmptyPane: View {
     enum Content: Equatable {
@@ -455,7 +455,7 @@ struct ControlRoomEmptyPane: View {
     /// A focus request for this slot: there is nothing to take the keyboard, so it ends here.
     let isFocusRequested: Bool
     let onShow: () -> Void
-    /// "New chat here…": the New chat card, for this pane.
+    /// "New chat here": the New chat card, for this pane.
     let onNewChat: () -> Void
     let onFocusRequest: () -> Void
     /// Whether a drag's strings would be placed here, and a drop of them: whether they were.

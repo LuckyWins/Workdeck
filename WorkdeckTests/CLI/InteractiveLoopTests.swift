@@ -362,7 +362,7 @@ final class InteractiveLoopTests {
         let running = await start(loop)
         send("/chats\r")
         await waitUntil { loop.state.screen == .chats }
-        // Up to the project's header, its actions, Default account…, then `work` (None, main, work).
+        // Up to the project's header, its actions, Default account, then `work` (None, main, work).
         send("\u{1B}[A\u{1B}[C\r3")
         let call = AppLinkCall(request: .defaultAccount, project: "-project", account: "work")
         await waitUntil { link.calls == [call] }
@@ -419,7 +419,7 @@ final class InteractiveLoopTests {
         return link
     }
 
-    /// `/settings` with the name box open: down to `+ Add account…`, ⏎.
+    /// `/settings` with the name box open: down to `+ Add account`, ⏎.
     private func openNameBox(_ loop: InteractiveLoop) async {
         send("/settings\r")
         await waitUntil { loop.state.data.settings != nil }

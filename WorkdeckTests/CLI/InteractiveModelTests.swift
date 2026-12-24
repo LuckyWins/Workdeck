@@ -615,7 +615,7 @@ struct InteractiveModelTests {
         #expect(press(.enter, .character("9"), in: &picked) == [.setSetting(.batteryFloor, .int(50))])
     }
 
-    /// ⏎ on an extra account opens its actions, on `+ Add account…` the name box (empty); nothing while the app cannot
+    /// ⏎ on an extra account opens its actions, on `+ Add account` the name box (empty); nothing while the app cannot
     /// be reached.
     @Test func accountRowsOpenTheirScreens() {
         var state = settings()
@@ -853,7 +853,7 @@ struct InteractiveModelTests {
         var state = migrateActions(inTmux: true)
         #expect(InteractiveModel.itemKeys(state) == ["action:continue", "action:unlink", "action:end"])
         let lines = InteractiveModel.lines(state, width: 80, height: 20, now: fixedNow).map(\.plainText)
-        #expect(lines == [" Migrate auth tokens", " › Continue with…", "   Unlink from…            work", "   End chat…", " esc back"])
+        #expect(lines == [" Migrate auth tokens", " › Continue with an account", "   Unlink from                       work", "   End chat", " esc back"])
         // Its session ends while the actions show.
         press(.down, .down, in: &state)
         var data = state.data

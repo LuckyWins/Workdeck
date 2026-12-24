@@ -102,7 +102,7 @@ final class ChatsController {
     @ObservationIgnored private var ending: Set<String> = []
     /// Returns once the window shows no alert, set by the window: SwiftUI can lose one raised while another closes.
     @ObservationIgnored var untilAlertsClose: () async -> Void = {}
-    /// From End Chat… to its question, and from the answer to what came of it: one question at a time.
+    /// From End Chat to its question, and from the answer to what came of it: one question at a time.
     @ObservationIgnored private var isAskingToEnd = false
     /// Counts the window's closings: what was asked for before one is not raised after it.
     @ObservationIgnored private var closings = 0

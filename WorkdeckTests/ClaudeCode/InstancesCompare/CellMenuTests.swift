@@ -30,7 +30,7 @@ struct CellMenuTests {
     @Test func anOffSkillOffersTurnOnCopiesAndRemove() {
         let debug = row("skill:debug-swift", ["main": .off, "personal": .missing, "work": .missing], fingerprints: ["main": "h1"])
         let items = CellMenu.items(row: debug, tab: .skills, instance: "main", context: context())
-        #expect(titles(items) == [["Turn On in main"], ["Copy to personal", "Copy to work"], ["Remove from main…"]])
+        #expect(titles(items) == [["Turn On in main"], ["Copy to personal", "Copy to work"], ["Remove from main"]])
         #expect(items[0][0].action == .turnOn)
         #expect(items[1][0].action == .copy(from: "main", to: "personal"))
         #expect(items[2][0].action == .remove)
@@ -43,7 +43,7 @@ struct CellMenuTests {
             fingerprints: ["main": "h1", "personal": "h2", "work": "h1"]
         )
         let personal = CellMenu.items(row: deploy, tab: .skills, instance: "personal", context: context())
-        #expect(titles(personal) == [["Turn Off in personal"], ["Copy to main", "Copy to work", "Replace with main's"], ["Remove from personal…"]])
+        #expect(titles(personal) == [["Turn Off in personal"], ["Copy to main", "Copy to work", "Replace with main's"], ["Remove from personal"]])
         let main = CellMenu.items(row: deploy, tab: .skills, instance: "main", context: context())
         #expect(titles(main)[1] == ["Copy to personal", "Replace with personal's"])
         #expect(main[1].map(\.action) == [.copy(from: "main", to: "personal"), .copy(from: "personal", to: "main")])
@@ -72,16 +72,16 @@ struct CellMenuTests {
     @Test func aSharedSkillsFolderDisablesRemove() {
         let deploy = row("skill:deploy", ["main": present, "personal": present, "work": .missing], fingerprints: ["main": "h1", "personal": "h1"])
         let items = CellMenu.items(row: deploy, tab: .skills, instance: "personal", context: context(sharedSkills: ["personal": ["main", "work"]]))
-        #expect(items.last?.first?.title == "Remove from personal…")
+        #expect(items.last?.first?.title == "Remove from personal")
         #expect(items.last?.first?.disabledReason == "Shares the skills folder with main, work")
     }
 
     @Test func pluginsOfferDisableEnableInstallUninstall() {
         let lsp = row("plugin:swift-lsp@m", ["main": .present(detail: "1.0.0"), "personal": .missing, "work": .off])
         #expect(titles(CellMenu.items(row: lsp, tab: .plugins, instance: "main", context: context()))
-            == [["Disable in main"], ["Install in personal"], ["Uninstall from main…"]])
+            == [["Disable in main"], ["Install in personal"], ["Uninstall from main"]])
         #expect(titles(CellMenu.items(row: lsp, tab: .plugins, instance: "work", context: context()))
-            == [["Enable in work"], ["Uninstall from work…"]])
+            == [["Enable in work"], ["Uninstall from work"]])
         let install = CellMenu.items(row: lsp, tab: .plugins, instance: "personal", context: context())
         #expect(titles(install) == [["Install in personal"]])
         #expect(install[0][0].action == .copy(from: "main", to: "personal"))
@@ -100,7 +100,7 @@ struct CellMenuTests {
             fingerprints: ["main": "s1", "personal": "s2"]
         )
         #expect(titles(CellMenu.items(row: firebase, tab: .mcp, instance: "main", context: context()))
-            == [["Copy to work"], ["Remove from main…"]])
+            == [["Copy to work"], ["Remove from main"]])
     }
 
     @Test func aGoneProjectServerCannotBeRemoved() {
@@ -109,7 +109,7 @@ struct CellMenuTests {
             fingerprints: ["main": "s1"], group: InstanceComparison.projectsGroup, projectPath: "/p/gone"
         )
         let items = CellMenu.items(row: firebase, tab: .mcp, instance: "main", context: context(fileExists: { _ in false }))
-        #expect(titles(items) == [["Remove from main…"]])
+        #expect(titles(items) == [["Remove from main"]])
         #expect(items[0][0].disabledReason == "The project folder is gone; remove it with claude mcp in that project's place.")
     }
 
@@ -127,6 +127,6 @@ struct CellMenuTests {
     @Test func instructionsOfferCopiesAndRemoveButNoState() {
         let claude = row("instruction:CLAUDE.md", ["main": present, "personal": .differs, "work": .missing], fingerprints: ["main": "c1", "personal": "c2"])
         #expect(titles(CellMenu.items(row: claude, tab: .instructions, instance: "personal", context: context()))
-            == [["Copy to main", "Copy to work", "Replace with main's"], ["Remove from personal…"]])
+            == [["Copy to main", "Copy to work", "Replace with main's"], ["Remove from personal"]])
     }
 }

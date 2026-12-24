@@ -12,11 +12,11 @@ nonisolated struct ActionItem: Equatable, Sendable {
 
     var label: String {
         switch kind {
-        case .continueWith: "Continue with…"
-        case .linkInto: "Link into…"
-        case .unlinkFrom: "Unlink from…"
-        case .defaultAccount: "Default account…"
-        case .end: "End chat…"
+        case .continueWith: "Continue with an account"
+        case .linkInto: "Link into"
+        case .unlinkFrom: "Unlink from"
+        case .defaultAccount: "Default account"
+        case .end: "End chat"
         }
     }
 
@@ -34,7 +34,7 @@ nonisolated struct ActionItem: Equatable, Sendable {
 nonisolated enum ActionsScreen {
     static let hint = ScreenParts.hint([("esc", "back")])
 
-    /// `Continue with…` always; `Link into…` while an instance other than the owner has no link; `Unlink from…`
+    /// `Continue with an account` always; `Link into` while an instance other than the owner has no link; `Unlink from`
     /// while the chat is linked.
     static func items(for chat: ChatSummary, instances: [ClaudeInstance]) -> [ActionItem] {
         let names = instances.map(\.name)
@@ -46,7 +46,7 @@ nonisolated enum ActionsScreen {
         return items
     }
 
-    /// Those of the chat as `data` has it: `End chat…` last while it runs in Workdeck's tmux.
+    /// Those of the chat as `data` has it: `End chat` last while it runs in Workdeck's tmux.
     static func items(for chat: ChatSummary, in data: InteractiveData) -> [ActionItem] {
         items(for: chat, instances: data.enabledInstances)
             + (data.end(ofChat: chat.id) == nil ? [] : [ActionItem(kind: .end, choices: [])])
@@ -74,12 +74,12 @@ nonisolated enum ActionsScreen {
 
     // MARK: A project's actions
 
-    /// The project's only action, `Default account…` (settings spec §5.5).
+    /// The project's only action, `Default account` (settings spec §5.5).
     static func projectItems() -> [ActionItem] {
         [ActionItem(kind: .defaultAccount, choices: [])]
     }
 
-    /// ` api-server`, then `Default account…` with the current one dimmed at the right.
+    /// ` api-server`, then `Default account` with the current one dimmed at the right.
     static func projectLines(_ state: InteractiveState, project: String, width: Int, height: Int) -> [StyledLine] {
         let title = ChatGroups.titles(state.data.chats)[project] ?? project
         var lines = [StyledLine([StyledSpan(" "), StyledSpan(CLIText.sanitized(title), .bold)])]

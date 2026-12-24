@@ -43,7 +43,7 @@ final class RemoveMacModel {
     }
 }
 
-/// The card a Mac's Remove… asks with (other Macs spec §5, artboard 0H): what leaves this Mac and, in orange, that the key
+/// The card a Mac's Remove asks with (other Macs spec §5, artboard 0H): what leaves this Mac and, in orange, that the key
 /// stays there while that Mac cannot take it out, unless it did before. One that did not say it did is told of too, with Close alone.
 struct ControlRoomRemoveMacCard: View {
     static let width: CGFloat = 560
