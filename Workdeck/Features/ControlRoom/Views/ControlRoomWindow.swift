@@ -65,6 +65,7 @@ struct ControlRoomWindow: View {
 
     @Bindable var controller: ControlRoomController
     let grid: ControlRoomGridController
+    let load: LoadModel
     @State private var state: ControlRoomWindowState
     /// The widest the chat panel may be in the window's width; its narrowest until the window is measured. Only this
     /// is kept, so a live resize of the window redraws it only between 1130 and 1402 pt.
@@ -73,70 +74,24 @@ struct ControlRoomWindow: View {
     @State private var railRow = ControlRoomRailRowModel()
     @Environment(\.controlRoomPaneTmux) private var paneTmux
 
-    /// `initialState` is for tests; the window starts from it once.
-    init(controller: ControlRoomController, grid: ControlRoomGridController, initialState: ControlRoomWindowState = ControlRoomWindowState()) {
+    /// `initialState` is for tests, as is a window that reads no load; the window starts from it once.
+    init(
+        controller: ControlRoomController, grid: ControlRoomGridController, load: LoadModel = LoadModel(read: { nil }, chats: { [:] }),
+        initialState: ControlRoomWindowState = ControlRoomWindowState()
+    ) {
         self.controller = controller
         self.grid = grid
+        self.load = load
         _state = State(initialValue: initialState)
     }
 
     var body: some View {
-        NavigationSplitView(columnVisibility: $state.visibility) {
-            list
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [railRow, isRail = state.isRail] width in
-                    if !isRail, width >= ControlRoomListBorder.minimum { railRow.listWidth = width }
-                }
-                // While the pane picker is open 0G's scrim dims the list, and a click on it closes the picker; while a
-                // card shows, it cancels.
-                .overlay { ControlRoomPickerScrim(grid: grid) }
-                // Collapsing leaves the rail instead of hiding the list.
-                .toolbar(removing: .sidebarToggle)
-                // Outermost: inside `toolbar(removing:)` the column ignores it.
-                .navigationSplitViewColumnWidth(
-                    min: state.isRail ? Self.railWidth : ControlRoomListBorder.minimum,
-                    ideal: state.isRail ? Self.railWidth : ControlRoomListBorder.ideal,
-                    max: state.isRail ? Self.railWidth : ControlRoomListBorder.maximum
-                )
-        } detail: {
-            HStack(spacing: 0) {
-                ControlRoomGridView(grid: grid, controlRoom: controller)
-                    // The list's border, as wide to grab as the chat panel's; the rail's width is fixed, and the
-                    // picker's scrim, or a card's, takes the click.
-                    .overlay(alignment: .leading) {
-                        if !state.isRail && grid.pickerSlot == nil && !grid.showsCard {
-                            ControlRoomListBorderGrab()
-                                .frame(width: ControlRoomListBorder.grabWidth)
-                                .pointerStyle(.columnResize)
-                        }
-                    }
-                    // A card's dim over the grid; the picker draws its own there, its pane's header lifted.
-                    .overlay {
-                        if grid.showsCard {
-                            ControlRoomPickerScrim(grid: grid)
-                        }
-                    }
-                if !grid.isChatPanelHidden {
-                    let shown = ControlRoomChatPanelWidth.shown(stored: grid.chatPanelWidth, room: chatPanelRoom)
-                    HStack(spacing: 0) {
-                        ControlRoomChatPanelHandle(
-                            shownWidth: shown, storedWidth: grid.chatPanelWidth, room: chatPanelRoom,
-                            isEnabled: grid.pickerSlot == nil && !grid.showsCard,
-                            resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
-                        )
-                        ControlRoomFeedView(controller: controller)
-                            .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
-                            .environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
-                            .frame(width: shown)
-                    }
-                    .overlay { ControlRoomPickerScrim(grid: grid) }
-                }
-            }
-            // The card, a dialog or the close card (0H), over the grid and the chat panel.
-            .overlay(alignment: .top) {
-                ControlRoomCardLayer(grid: grid, controlRoom: controller)
-            }
+        VStack(spacing: 0) {
+            split
+            ControlRoomLoadBar(load: load, controller: controller, grid: grid)
         }
-        .overlay { ControlRoomRailRowLayer(list: list, model: railRow) }
+        .overlay { ControlRoomRailRowLayer(list: list, model: railRow, isCovered: load.isListOpen) }
+        .overlay { ControlRoomLoadListLayer(load: load, controller: controller, grid: grid) }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button {
@@ -163,10 +118,12 @@ struct ControlRoomWindow: View {
         }
         .background {
             ControlRoomWindowKeys(
-                onKey: take, card: { shownCard }, onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
+                onKey: take, card: { shownCard }, onEscape: { [load] in load.closeList() },
+                onCardKeyboard: { [grid] in grid.takeKeyboardForCard = $0 },
                 onListKeyboard: { [grid] in grid.giveListKeyboard = $0 }, onIsKeyWindow: { [grid] in grid.isKeyWindow = $0 },
                 onKeyboardOwner: { [grid] in grid.keyboardOwner = $0 }, onPress: { [grid] in grid.keyWasPressed() }
             )
+            ControlRoomSeen { [load] in load.isShown = $0 }
             ControlRoomRailKey { state.toggleRail() }
             ControlRoomPanelKey { grid.toggleChatPanel() }
             ControlRoomNewChatKey { grid.newChatByKey() }
@@ -183,14 +140,73 @@ struct ControlRoomWindow: View {
         } action: { room in
             chatPanelRoom = room
         }
-        .frame(minWidth: Self.minWidth, minHeight: 420)
+        .frame(minWidth: Self.minWidth, minHeight: 420 + ControlRoomLoadMetrics.height)
         .onAppear {
             controller.isOpen = true
         }
         .onDisappear {
             controller.isOpen = false
+            load.isShown = false
             // The next showing starts on Everyone.
             controller.filter.chat = nil
+        }
+    }
+
+    private var split: some View {
+        NavigationSplitView(columnVisibility: $state.visibility) {
+            list
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { [railRow, isRail = state.isRail] width in
+                    if !isRail, width >= ControlRoomListBorder.minimum { railRow.listWidth = width }
+                }
+                // While the pane picker is open 0G's scrim dims the list, and a click on it closes the picker; while a
+                // card shows, it cancels.
+                .overlay { ControlRoomPickerScrim(grid: grid) }
+                // Collapsing leaves the rail instead of hiding the list.
+                .toolbar(removing: .sidebarToggle)
+                // Outermost: inside `toolbar(removing:)` the column ignores it.
+                .navigationSplitViewColumnWidth(
+                    min: state.isRail ? Self.railWidth : ControlRoomListBorder.minimum,
+                    ideal: state.isRail ? Self.railWidth : ControlRoomListBorder.ideal,
+                    max: state.isRail ? Self.railWidth : ControlRoomListBorder.maximum
+                )
+        } detail: {
+            HStack(spacing: 0) {
+                ControlRoomGridView(grid: grid, controlRoom: controller, isCovered: load.isListOpen)
+                    // The list's border, as wide to grab as the chat panel's; the rail's width is fixed, and the
+                    // picker's scrim, or a card's, takes the click.
+                    .overlay(alignment: .leading) {
+                        if !state.isRail && grid.pickerSlot == nil && !grid.showsCard && !load.isListOpen {
+                            ControlRoomListBorderGrab()
+                                .frame(width: ControlRoomListBorder.grabWidth)
+                                .pointerStyle(.columnResize)
+                        }
+                    }
+                    // A card's dim over the grid; the picker draws its own there, its pane's header lifted.
+                    .overlay {
+                        if grid.showsCard {
+                            ControlRoomPickerScrim(grid: grid)
+                        }
+                    }
+                if !grid.isChatPanelHidden {
+                    let shown = ControlRoomChatPanelWidth.shown(stored: grid.chatPanelWidth, room: chatPanelRoom)
+                    HStack(spacing: 0) {
+                        ControlRoomChatPanelHandle(
+                            shownWidth: shown, storedWidth: grid.chatPanelWidth, room: chatPanelRoom,
+                            isEnabled: grid.pickerSlot == nil && !grid.showsCard && !load.isListOpen,
+                            resize: grid.resizeChatPanel(to:), ended: grid.chatPanelResizeEnded
+                        )
+                        ControlRoomFeedView(controller: controller)
+                            .environment(\.controlRoomLimitCards, ControlRoomLimitCards(grid))
+                            .environment(\.controlRoomEndedChats, ControlRoomEndedChats(grid))
+                            .frame(width: shown)
+                    }
+                    .overlay { ControlRoomPickerScrim(grid: grid) }
+                }
+            }
+            // The card, a dialog or the close card (0H), over the grid and the chat panel.
+            .overlay(alignment: .top) {
+                ControlRoomCardLayer(grid: grid, controlRoom: controller)
+            }
         }
     }
 

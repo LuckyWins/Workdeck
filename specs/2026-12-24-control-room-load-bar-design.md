@@ -1,6 +1,7 @@
 # Workdeck — Control Room: the Mac's Load
 
-**Status:** Approved by the user, 2026-12-24. `TODO.md`, "The Mac's load at the bottom of Control Room".
+**Status:** Approved and implemented 2026-12-24; the checks by hand are open (`docs/testing.md`, CR102–CR110). From `TODO.md`,
+"The Mac's load at the bottom of Control Room". What was decided while building is at the end.
 Branch `feature/control-room`. Drawn on the design canvas and approved by the user on 2026-12-24: 0W (the window) and 0W′
 (state by state). Where this spec differs from them, it says so (§3, §4).
 
@@ -87,7 +88,8 @@ loading the Mac; what runs on the Mac stored or logged anywhere.
   It does not take the keyboard from a pane.
 - "What loads this Mac", with Processor and Memory: at most six chats and programs, then "macOS and others". By memory when
   memory is the reason for the color, else by processor. The second line is the heaviest program and how many there are:
-  `swift-frontend, 14 processes`.
+  `swift-frontend, 14 processes`. With memory as the reason it is the one with the most memory. It is left out when it would
+  only repeat the program's name: one process of that name.
 - The number that colors the bar has its color in the first row.
 - It follows each reading, but the rows keep their places while the pointer is over them.
 - A click on a chat's row does what §3 says and closes the list. A program's row is no button.
@@ -121,3 +123,27 @@ Control Room is open.
 
 Files and types, how the kernel is read, the exact colors in a light window (0W′ has the metrics), how the list is built, as long
 as it takes no keyboard.
+
+## Decided while building
+
+- **Names.** A file that is only a version, as a natively installed Claude Code's, is named by the folder that holds the versions.
+  A process several chats share is a program's row with everything under it, whatever process macOS holds responsible.
+- **Starting anew.** Ten seconds or more between two readings, as after a sleep, drop the numbers, the graph and the color.
+- **The bar** names only one that is still there in the last reading. A chat off screen has no tile there; in the list its tile
+  has its repository's color and no number, a program's is gray.
+- **Under the pointer** nothing moves: a chat or program that ends keeps its place, dimmed, with dashes, and is no button; new
+  ones wait. It all settles when the pointer leaves. A list that has no rows yet takes the first that come.
+- **A zoomed pane** stays zoomed: a click on a chat in a pane the zoom hides only picks the chat, and the keyboard stays.
+- **The list.** A card or the picker closes it. While it is open the borders under it cannot be dragged and the collapsed list
+  shows no row under the pointer. The toolbar and the window's shortcuts leave it open. While an input method composes, Esc is
+  the input method's. Esc held on after it closed does not reach the agent either. A click beside it
+  only closes it; the wheel beside it scrolls what lies there. "macOS and others" has no second line.
+- **A chat without a prompt yet** is called "new chat" and is not in the chat list, so a click only gives its pane the keyboard. A click
+  on a chat that ended meanwhile does nothing.
+- **Memory** is counted in 1024s, as Activity Monitor does.
+- **The demo** has programs only, one of them busy for about half a minute.
+- **Summed up off the main actor,** as read. On 400 processes the sums took 30 ms with each path taken apart each time, and
+  take under half a millisecond with each file's name kept while a process has that file.
+- **The percent** has 36 pt, not the canvas's 32, which cut "100%".
+- **The window's least height** is 450 pt, 30 more than before, so the panes have what they had.
+- **Known limits.** A process that becomes another program of the same name keeps the file it had first.

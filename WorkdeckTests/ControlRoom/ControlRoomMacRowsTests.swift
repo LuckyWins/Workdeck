@@ -89,8 +89,8 @@ struct ControlRoomMacRowsTests {
                 #expect(isShown, "no \(text): \(section.map(\.text))")
             }
             #expect(!section.contains { $0.shows("landing") })
-            // A short list leaves them at the window's bottom.
-            let bottom = try #require(window.contentView).bounds.height
+            // A short list leaves them at its bottom, over the Mac's load.
+            let bottom = try #require(window.contentView).bounds.height - ControlRoomLoadMetrics.height
             await Views.expectSoon { ((try? Self.list(in: window))?.last?.frame.maxY).map { (10..<30).contains(bottom - $0) } == true }
             let table = try #require(window.contentView.flatMap { Views.views(NSTableView.self, in: $0).first })
             let scroll = try #require(table.enclosingScrollView)

@@ -187,6 +187,29 @@ This Mac has one key of its own for all of its links, and each Mac you add gets 
 
 **Treat it as your login there all the same.** The key lies on this Mac without a passphrase, readable by your user only. What it opens is decided by the Workdeck installed there, not by the key, and stays so after an update; the card and Settings speak of seeing a Mac's chats and working in them, and whoever can write to an agent can have it run commands. So link only Macs you would give your login to. Remove closes the door completely.
 
+## The Mac's Load
+
+The bar at the bottom of the window shows how busy the whole Mac is, not Workdeck alone:
+
+- **Processor:** its use in percent, where 100% is every core busy, and a graph of the last four minutes. The graph starts empty each time the window comes into view.
+- **Memory:** macOS's own memory pressure as a word: `enough`, `short` or `very short`. Memory in use is not shown, as macOS always fills most of it.
+- **Swap:** how much memory macOS has moved to the disk.
+
+The bar is gray while all is well. It turns orange when the processor has been at 85% or more, or the memory short, for 10 seconds, and red when the memory has been very short for 10 seconds; it goes back once that has been over for 10 seconds. Colored, it also says who loads the Mac most: a chat, with its pane's number when it is on screen, or a program. Click the chat to pick it in the list; when a pane shows it, that pane gets the keyboard, unless another pane is zoomed. Nothing opens or moves.
+
+**What runs** opens a list over the bar at any time: up to six chats and programs that load the Mac most, each with its share of the processor and its memory, then "macOS and others". Under a name stands its heaviest program and how many processes there are. The rows keep their places while the pointer is over them: one that ends meanwhile is dimmed, with a dash for its numbers, and new ones wait until the pointer leaves. Click a chat to go to it, **Open Activity Monitor** for the rest; Esc, a click beside the list or another click on **What runs** closes it. The bar and the list never take the keyboard from a pane, and Workdeck ends and slows nothing.
+
+A narrow window (below about 1130 pt) drops the words and the swap and keeps the icons, the percent, the graph and the memory's word.
+
+What a chat is charged with, and what macOS does not tell:
+
+- A chat has its agent and everything started under it: its shell, a build, tests, a server it runs. An app that its tests start, a simulator or a virtual machine is started by macOS, which does not say for whom, so it shows as a program of its own. One that runs from a build folder says `from a build`, so a Workdeck under test is not taken for this one.
+- Codex can run several chats in one process. That process, with all it started, shows as the program it is, not as one of its chats.
+- Programs that belong to macOS (the window server, Spotlight) can be read only together, as "macOS and others": what is left of the processor, without a memory number.
+- A program that ran for less than two seconds counts for the one that started it when macOS passes its time on, else for "macOS and others".
+
+The load is read every two seconds, only while the window can be seen: not while it is closed, minimized or wholly covered. When it cannot be read for 10 seconds, a dash stands in place of each number.
+
 ## Motion
 
 New messages rise into the feed and a working agent shows a line with a dots bubble. In Everyone the line names the working chats by title alone (the project for an untitled chat), so it fits the narrow panel. A live step pulses and its counts roll; a ring's arc turns while a chat works and the ring breathes while the chat waits for you (an idle ring stays still); a message that needs you glows, its chat's row moves to its new place in the list, and the tag cross-fades to `answered` when you answer. Scrolled up, a blue `↓ N new` capsule counts the messages that arrived below and you have not seen yet (not the event rows): the number goes down as you scroll to them, and a click goes to the first of them. An earlier day loading meanwhile keeps the count. Show more and a turn's steps open smoothly; Show less closes the words at once and leaves Show more where you clicked. Nothing moves with Reduce Motion on, and earlier days loaded from history never animate.
@@ -218,4 +241,5 @@ Hooks write one event file per session. When a session ends, Workdeck keeps its 
 - A new chat's first message is the agent's own prompt, given to it as if you had typed the command: it is in the `claude` or `codex` process's arguments, which programs on this Mac can read while it runs. It reaches tmux only as the path of a private script that deletes itself. The message, the branches and the folder are never logged (the log names the account), and what you type in the New chat card lives in memory only until the card closes.
 - To tell that a chat waits at its plan limit, Workdeck looks at the last lines on its screen for one message, Claude Code's own that the usage limit is reached, or for the row "Wait here, then continue automatically…" of its limit menu. It does so only while the window is open, only for a Claude Code chat in Workdeck's tmux that works but has been silent for 30 seconds while its account has used 90 % or more of the 5-hour or weekly limit, and at most every 30 seconds. Only whether one of them is there is remembered, in memory until the window closes; nothing of the lines is kept, stored or logged.
 - A link to [another Mac](#other-macs) is an SSH connection straight between the two. Over it each tells the other its name, user name, model, chip, addresses and Workdeck version, and the Mac that is seen its SSH host keys; nothing of a chat, a prompt or a limit. This Mac keeps its key and what it knows of the Macs you added in `~/Library/Application Support/Workdeck/Macs`, for your user only, the key left out of backups. Passwords and invitations are never logged or kept, and the log and Copy Diagnostics have states and counts, no Mac's name, user or address.
+- For [the Mac's load](#the-macs-load) Workdeck reads, of each of your own processes, its ID, when it started, which process started it, its processor time, its memory and its program's file; never its arguments or environment. The numbers and names live in memory while the window can be seen; they are never stored, logged, copied into diagnostics or sent anywhere.
 - Continuing a chat with another account links its transcript and copies nothing. The command the card shows when that fails reaches the clipboard only when you click Copy.

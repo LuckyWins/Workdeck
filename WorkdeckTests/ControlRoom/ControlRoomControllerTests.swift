@@ -1457,6 +1457,19 @@ struct ControlRoomControllerTests {
         #expect(controller.writableChat("d") == WritableChat(agent: .claudeCode, pid: nil, isWaiting: false, isInTmux: false))
     }
 
+    @Test func loadChatsAreTheLiveOnes() {
+        func chat(_ id: String, pid: Int32, agent: AgentKind = .claudeCode, blank: Bool = false) -> ClaudeSession {
+            var chat = session(id, agent: agent, blank: blank)
+            chat.pid = pid
+            return chat
+        }
+        lists.claude = [chat("a", pid: 101), chat("new", pid: 102, blank: true), chat("gone", pid: 103), chat("reused", pid: 104), session("none")]
+        lists.codex = [chat("one", pid: 105, agent: .codex), chat("two", pid: 105, agent: .codex)]
+        let liveness = FakeLiveness()
+        liveness.startTimes = [101: fixedNow, 102: fixedNow, 104: fixedNow.addingTimeInterval(3600), 105: fixedNow]
+        #expect(makeController(liveness: liveness).loadChats == [101: ["a"], 102: ["new"], 105: ["one", "two"]])
+    }
+
     @Test func theWriterAsksTheControllerForItsChats() async {
         var waiting = session("w", status: .waiting)
         waiting.pid = 101
