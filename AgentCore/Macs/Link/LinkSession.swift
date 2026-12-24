@@ -36,6 +36,8 @@ final class LinkSession {
     var onAsk: ((LinkRequest) async -> LinkAnswer)?
     /// An answer is out: from here on the link may be ended without losing it.
     var onAnswered: ((LinkRequest, LinkAnswer) -> Void)?
+    /// The other Mac's chats, each time it tells them.
+    var onState: ((MacState) -> Void)?
     var onEnd: ((LinkEnd) -> Void)?
     /// A line came from the other Mac, after its hello.
     var onSignOfLife: (() -> Void)?
@@ -97,7 +99,8 @@ final class LinkSession {
     /// Off the main actor: a long line takes its time. The next one waits for it, so they stay in their order.
     @concurrent private nonisolated static func read(_ line: Data) async -> LinkMessage? { LinkMessage(line: line) }
 
-    private static func stopwatch<C: Clock>(_ clock: C) -> () -> Duration where C.Duration == Duration {
+    /// How long it is since this was called.
+    static func stopwatch<C: Clock>(_ clock: C) -> () -> Duration where C.Duration == Duration {
         let start = clock.now
         return { start.duration(to: clock.now) }
     }
@@ -110,6 +113,12 @@ final class LinkSession {
             asks[id] = answered
             send(.ask(id: id, request))
         }
+    }
+
+    /// This Mac's chats, once the link is ready.
+    func tell(_ chats: MacStateLine) {
+        guard state == .ready else { return }
+        channel.send(chats.line)
     }
 
     func end() {
@@ -150,6 +159,7 @@ final class LinkSession {
         case .alive where state == .ready: break
         case .ask(let id, let request) where state == .ready: answer(request, id: id)
         case .answer(let id, let answer) where state == .ready: asks.removeValue(forKey: id)?.resume(returning: answer)
+        case .state(let chats) where state == .ready: onState?(chats)
         // Out of its place: nothing is done for a Mac that has not said who it is.
         default: finish(.garbled)
         }

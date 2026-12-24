@@ -55,6 +55,10 @@ nonisolated enum ControlRoomText {
     /// After the capsules of a question that takes several of its options.
     static let chooseAny = "Choose any"
     static let inTmux = "In Workdeck's tmux"
+    /// Why a chat of another Mac cannot have a pane.
+    static func notInTmux(on mac: String) -> String { "Not in Workdeck's tmux on \(mac), so it can't be opened here." }
+    /// The same where this Mac has no tmux.
+    static let needsTmuxHere = "To open it here, this Mac needs tmux."
     static let collapseSidebar = "Collapse Sidebar"
     static let expandSidebar = "Expand Sidebar"
     /// A terminal pane's context menu, with the system's own titles.
@@ -95,6 +99,8 @@ nonisolated enum ControlRoomText {
     /// The × in a pane's header and the card it may raise (pane close spec, close dialog spec): the reason, then what
     /// ending does, then the footnote.
     static let paneCloseHelp = "End this chat"
+    /// × on a pane of another Mac's chat.
+    static func paneCloseHelp(on mac: String) -> String { "Close here. The chat goes on on \(mac)." }
     static let paneCloseTitle = "End this chat?"
     static let paneCloseConfirm = "End Chat"
     static let paneCloseCancel = "Cancel"
@@ -530,6 +536,11 @@ nonisolated enum ControlRoomText {
         count == 1 ? "1 chat" : "\(count) chats"
     }
 
+    /// "1 waits"
+    static func waitCount(_ count: Int) -> String {
+        count == 1 ? "1 waits" : "\(count) wait"
+    }
+
     /// A chat as the field's picker, its chips and the sent bubbles name it: its title on one line, else `new chat`.
     static func chatName(_ title: String?) -> String {
         let name = title.map(oneLine) ?? ""
@@ -571,6 +582,16 @@ nonisolated enum ControlRoomText {
     /// In a pane's header, where its chat's state was, once its session ended.
     static let paneEnded = "ended"
     static let paneDetached = "Detached — click to attach again"
+    /// The same place while its Mac cannot be reached.
+    static let paneOffline = "offline"
+    static func paneConnecting(to mac: String) -> String { "Connecting to \(mac)…" }
+    /// `since`: that Mac's last sign of life, when the pane shows a screen from then.
+    static func paneOffline(_ mac: String, screenOf since: Date?, now: Date, calendar: Calendar = .current) -> String {
+        guard let since else { return "\(mac) is offline." }
+        let time = calendar.isDate(since, inSameDayAs: now) ? "at " + LimitsText.formatted(since, "HH:mm", calendar: calendar)
+            : "from " + LimitsText.formatted(since, "MMM d", calendar: calendar)
+        return "\(mac) is offline. This is its screen \(time)."
+    }
     /// An empty pane's text while no chat runs in Workdeck's tmux.
     static let startInTmux = "Start chats in Workdeck's tmux: Settings → Run Terminal chats in tmux"
     static let zoom = "Zoom"
@@ -928,8 +949,9 @@ nonisolated enum ControlRoomText {
 /// What a chat's row says (spec §12.7): its title, bold while it waits and gray while idle; under it what it asks, in
 /// orange, while it waits, else its plan limit in orange when it is at one (dialogs spec §5), else the last words'
 /// preview in gray (what it is doing when none was read); under an ended chat's, its project (0M), as Ended has no
-/// repositories; and its help tag, the title with the agent and the account, which the row leaves out. Display-only:
-/// the description and the mirror leave the text out.
+/// repositories; and its help tag, the title with the agent and the account, which the row leaves out. A chat of another Mac
+/// has no words here: after its Mac's name the line says what it does (other Macs spec §6), and the help tag why it cannot be
+/// opened. Display-only: the description and the mirror leave the text out.
 nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConvertible, CustomReflectable {
     let title: String
     let line: String
@@ -945,18 +967,23 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
     /// chat's title is in the primary color, and an ended chat's too, dimmed with its row.
     let isQuiet: Bool
     let help: String
+    /// The other Mac it is on, whose name comes before the line.
+    let mac: String?
 
     /// `waitingLine`: what the chat asks (`ControlRoomController.waitingLine`); `limitLine`: the limit it is at
-    /// (`ControlRoomText.limitLine`); `preview`: its last words on one line.
-    init(_ chat: ControlRoomChat, waitingLine: String?, limitLine: String? = nil, preview: String?) {
+    /// (`ControlRoomText.limitLine`); `preview`: its last words on one line; `hasTmux`: this Mac has tmux.
+    init(_ chat: ControlRoomChat, waitingLine: String?, limitLine: String? = nil, preview: String?, hasTmux: Bool = true) {
         title = ControlRoomText.rowTitle(chat)
         isWaiting = chat.status == .waiting
         isQuiet = chat.status == .idle
         isOrange = isWaiting || limitLine != nil
         limit = limitLine
         project = chat.status == nil ? chat.chat.project : nil
+        mac = chat.macName
         if chat.status == nil {
             line = chat.chat.project
+        } else if chat.macName != nil {
+            line = isWaiting ? ControlRoomTag.needsYou.text : chat.status == .working ? chat.step ?? chat.state.word : chat.state.word
         } else if isWaiting {
             line = waitingLine ?? SessionsText.statusText(.waiting)
         } else if let limitLine {
@@ -966,7 +993,13 @@ nonisolated struct ControlRoomRowText: Equatable, Sendable, CustomStringConverti
         } else {
             line = chat.state.word
         }
-        help = [title, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
+        if let mac, !chat.inTmux {
+            help = ControlRoomText.notInTmux(on: mac)
+        } else if mac != nil, !hasTmux {
+            help = ControlRoomText.needsTmuxHere
+        } else {
+            help = [title, mac, chat.chat.agent.name, chat.chat.account].compactMap(\.self).joined(separator: " · ")
+        }
     }
 
     var description: String {
@@ -1147,7 +1180,7 @@ nonisolated extension ControlRoomText {
     /// `keyStays`: the Mac there cannot be asked to take this one's key out, or did not say that it did. `isGone`: it took
     /// the key out before.
     static func removeMacMessage(keyStays: Bool, isGone: Bool) -> String {
-        "Its chats and limits leave this Mac\(keyStays || isGone ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
+        "Its chats leave this Mac\(keyStays || isGone ? "." : ", and this Mac's key is taken out there.") Chats there keep running."
     }
 
     static func removeMacKeyStays(_ mac: String) -> String {

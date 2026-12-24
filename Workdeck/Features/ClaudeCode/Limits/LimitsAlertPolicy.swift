@@ -6,14 +6,18 @@ nonisolated enum LimitsAlert: Equatable, Sendable, CustomStringConvertible, Cust
     case threshold(UsageWindow, threshold: Int, account: String? = nil, agent: AgentKind = .claudeCode)
     /// Every window of one account that reset at the same check, in `UsageWindowKind.allCases` order.
     case reset([UsageWindowKind], account: String? = nil, agent: AgentKind = .claudeCode)
-    /// `sessionID` lets a click open that very chat; `title` is the chat's name when the alert fired.
-    case sessionFinished(project: String, worked: TimeInterval, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil)
+    /// `sessionID` lets a click open that very chat; `title` is the chat's name when the alert fired, `mac` the name of the other
+    /// Mac it runs on.
+    case sessionFinished(project: String, worked: TimeInterval, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, mac: String? = nil)
     /// `account` is the session's account label, set only while the rows show accounts.
-    case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, account: String? = nil)
+    case sessionNeedsYou(project: String, agent: AgentKind = .claudeCode, sessionID: String? = nil, title: String? = nil, account: String? = nil, mac: String? = nil)
     /// A newer Workdeck was found; about the app, not an agent (in-app updates spec §2.3).
     case updateAvailable(version: String)
     /// A Mac that was let in just now has its first link (other Macs spec §5).
     case macConnected(name: String)
+    /// An added Mac is back after a break with several chats that began to wait meanwhile (other Macs spec §9). `sessionID` is the
+    /// first of them.
+    case macIsBack(name: String, waiting: Int, sessionID: String? = nil)
 }
 
 nonisolated extension LimitsAlert {
@@ -22,7 +26,7 @@ nonisolated extension LimitsAlert {
         switch self {
         case let .threshold(window, threshold, _, agent): .threshold(window, threshold: threshold, account: label, agent: agent)
         case let .reset(kinds, _, agent): .reset(kinds, account: label, agent: agent)
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected: self
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected, .macIsBack: self
         }
     }
 
@@ -31,7 +35,7 @@ nonisolated extension LimitsAlert {
         switch self {
         case let .threshold(window, threshold, account, _): .threshold(window, threshold: threshold, account: account, agent: agent)
         case let .reset(kinds, account, _): .reset(kinds, account: account, agent: agent)
-        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected: self
+        case .sessionFinished, .sessionNeedsYou, .updateAvailable, .macConnected, .macIsBack: self
         }
     }
 
@@ -39,8 +43,8 @@ nonisolated extension LimitsAlert {
     /// (`isAboutApp`).
     var agent: AgentKind {
         switch self {
-        case let .threshold(_, _, _, agent), let .reset(_, _, agent), let .sessionFinished(_, _, agent, _, _), let .sessionNeedsYou(_, agent, _, _, _): agent
-        case .updateAvailable, .macConnected: .claudeCode
+        case let .threshold(_, _, _, agent), let .reset(_, _, agent), let .sessionFinished(_, _, agent, _, _, _), let .sessionNeedsYou(_, agent, _, _, _, _): agent
+        case .updateAvailable, .macConnected, .macIsBack: .claudeCode
         }
     }
 
@@ -48,14 +52,14 @@ nonisolated extension LimitsAlert {
     var isAboutApp: Bool {
         switch self {
         case .updateAvailable, .macConnected: true
-        case .threshold, .reset, .sessionFinished, .sessionNeedsYou: false
+        case .threshold, .reset, .sessionFinished, .sessionNeedsYou, .macIsBack: false
         }
     }
 
     /// The session ID a session alert opens.
     var sessionID: String? {
         switch self {
-        case let .sessionFinished(_, _, _, id, _), let .sessionNeedsYou(_, _, id, _, _): id
+        case let .sessionFinished(_, _, _, id, _, _), let .sessionNeedsYou(_, _, id, _, _, _), let .macIsBack(_, _, id): id
         case .threshold, .reset, .updateAvailable, .macConnected: nil
         }
     }
@@ -63,21 +67,51 @@ nonisolated extension LimitsAlert {
     /// A session alert with its chat's title and, for one that needs you, its account; other alerts are unchanged.
     func named(title: String?, account: String? = nil) -> LimitsAlert {
         switch self {
-        case let .sessionFinished(project, worked, agent, id, _): .sessionFinished(project: project, worked: worked, agent: agent, sessionID: id, title: title)
-        case let .sessionNeedsYou(project, agent, id, _, _): .sessionNeedsYou(project: project, agent: agent, sessionID: id, title: title, account: account)
-        case .threshold, .reset, .updateAvailable, .macConnected: self
+        case let .sessionFinished(project, worked, agent, id, _, mac):
+            .sessionFinished(project: project, worked: worked, agent: agent, sessionID: id, title: title, mac: mac)
+        case let .sessionNeedsYou(project, agent, id, _, _, mac):
+            .sessionNeedsYou(project: project, agent: agent, sessionID: id, title: title, account: account, mac: mac)
+        case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack: self
+        }
+    }
+
+    /// A session alert of a chat on another Mac; other alerts are unchanged. An account there is none of this Mac's.
+    func on(mac: String, title: String?) -> LimitsAlert {
+        switch self {
+        case let .sessionFinished(project, worked, agent, id, _, _):
+            .sessionFinished(project: project, worked: worked, agent: agent, sessionID: id, title: title, mac: mac)
+        case let .sessionNeedsYou(project, agent, id, _, _, _):
+            .sessionNeedsYou(project: project, agent: agent, sessionID: id, title: title, mac: mac)
+        case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack: self
+        }
+    }
+
+    /// The other Mac a session alert's chat runs on.
+    var mac: String? {
+        switch self {
+        case let .sessionFinished(_, _, _, _, _, mac), let .sessionNeedsYou(_, _, _, _, _, mac): mac
+        case .threshold, .reset, .updateAvailable, .macConnected, .macIsBack: nil
+        }
+    }
+
+    /// A chat waits for you, or several on a Mac that is back.
+    var needsYou: Bool {
+        switch self {
+        case .sessionNeedsYou, .macIsBack: true
+        case .threshold, .reset, .sessionFinished, .updateAvailable, .macConnected: false
         }
     }
 
     /// Without the title and the Mac's name.
     var description: String {
         switch self {
-        case let .sessionFinished(project, worked, agent, id, _): "sessionFinished(\(project), \(worked), \(agent.rawValue), \(id ?? "-"))"
-        case let .sessionNeedsYou(project, agent, id, _, account): "sessionNeedsYou(\(project), \(agent.rawValue), \(id ?? "-"), \(account ?? "-"))"
+        case let .sessionFinished(project, worked, agent, id, _, _): "sessionFinished(\(project), \(worked), \(agent.rawValue), \(id ?? "-"))"
+        case let .sessionNeedsYou(project, agent, id, _, account, _): "sessionNeedsYou(\(project), \(agent.rawValue), \(id ?? "-"), \(account ?? "-"))"
         case let .threshold(window, threshold, account, agent): "threshold(\(window), \(threshold), \(account ?? "-"), \(agent.rawValue))"
         case let .reset(kinds, account, agent): "reset(\(kinds), \(account ?? "-"), \(agent.rawValue))"
         case let .updateAvailable(version): "updateAvailable(\(version))"
         case .macConnected: "macConnected"
+        case let .macIsBack(_, waiting, id): "macIsBack(\(waiting), \(id ?? "-"))"
         }
     }
 

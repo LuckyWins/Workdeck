@@ -287,7 +287,7 @@ extension MacID {
 }
 
 extension MacHello {
-    static func made(_ name: String = "Mac mini", id: MacID = .mini, chip: String = "M5 Pro", versions: ClosedRange<Int> = 1...1,
+    static func made(_ name: String = "Mac mini", id: MacID = .mini, chip: String = "M5 Pro", versions: ClosedRange<Int> = MacHello.versions,
                      addresses: [String] = ["mac-mini.local", "10.0.0.2"], hostKeys: [SSHPublicKey] = []) -> MacHello {
         MacHello(id: id, name: name, user: "sam", model: "Mac16,10", chip: chip, version: "1.5.0", oldest: versions.lowerBound,
                  newest: versions.upperBound, addresses: addresses, hostKeys: hostKeys)

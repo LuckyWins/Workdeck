@@ -283,6 +283,13 @@ struct TmuxServerStarterTests {
 
     @Test func theStandardJobIsWorkdecksOwn() {
         #expect(TmuxServerStarter.standardLabel == "com.appcreators.workdeck.tmux")
+        #expect(TmuxServerStarter.label(forSocket: "workdeck") == TmuxServerStarter.standardLabel)
+        #expect(TmuxServerStarter.jobFileName(forSocket: "workdeck") == "tmux-server.plist")
+        // A build under test has a server of its own, and never the standard one's job.
+        #expect(TmuxServerStarter.label(forSocket: "workdeck-test-0a1b") == "com.appcreators.workdeck.tmux.workdeck-test-0a1b")
+        #expect(TmuxServerStarter.jobFileName(forSocket: "workdeck-test-0a1b") == "tmux-server.workdeck-test-0a1b.plist")
+        #expect(TmuxServerStarter(supportDirectory: URL(filePath: "/tmp"), socketName: "workdeck-test-0a1b", call: { _ in nil }).label
+            == "com.appcreators.workdeck.tmux.workdeck-test-0a1b")
     }
 
     /// Exactly the job's keys: a server in the foreground, started once now, never again by launchd, and never at login.

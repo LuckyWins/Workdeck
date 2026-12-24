@@ -42,6 +42,8 @@ enum Terminal {
     static let text = Color.white.opacity(0.9)
     static let dim = Color.white.opacity(0.45)
     static let faint = Color.white.opacity(0.22)
+    /// Another Mac's name.
+    static let otherMac = NotchFlashColor.teal.color
 }
 
 /// "─ sessions ──────────── 3 ─": a section header drawn as a rule.
@@ -52,6 +54,8 @@ struct TerminalHeader: View {
     var mark: AgentKind?
     /// The trailing text's tooltip, e.g. what Codex's "↺×2" means.
     var help: String?
+    /// The other Mac the title's project is on, after it.
+    var mac: String?
     /// A title too long for the line is cut in its middle while the rules and the trailing text keep their size (a
     /// project's line in the sessions list); otherwise the title is never cut.
     var cutsTitle = false
@@ -86,7 +90,9 @@ struct TerminalHeader: View {
     }
 
     private var titleText: some View {
-        (Text("─ ") + (mark.map { $0.marked(title, size: 10) } ?? Text(title)))
+        let named = mark.map { $0.marked(title, size: 10) } ?? Text(title)
+        let place = mac.map { Text(" · \(Text($0).fontWeight(.semibold).foregroundStyle(Terminal.otherMac))") } ?? Text(verbatim: "")
+        return Text("─ \(named)\(place)")
             .lineLimit(1)
     }
 }

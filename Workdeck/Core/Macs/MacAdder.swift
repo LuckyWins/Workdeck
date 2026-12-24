@@ -99,7 +99,7 @@ nonisolated enum MacAddError: Error, Equatable, Sendable {
         case .notInstalled: .notInstalled
         case .nobodyLoggedIn: .nobodyLoggedIn
         case .invitationEnded: .invitationEnded
-        case .notRunning, .notPaired, .remoteLoginOff, .tooMany, .failed: .failed
+        case .notRunning, .notPaired, .remoteLoginOff, .tooMany, .noSession, .failed: .failed
         }
     }
 }

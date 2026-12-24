@@ -180,9 +180,9 @@ struct RemoteRunnerTests {
         // An ordinary login's, which may do anything anyway.
         #expect(RemoteCommand.read(arguments: ["pair"], wish: nil) == .pair(invitation: nil))
 
-        let others = ["link; id", "link  start", "link start ", " link", "link\n", "LINK", "link start pair", "bash", "", "attach x", "remote pair", nil]
+        let others = ["link; id", "link  start", "link start ", " link", "link\n", "LINK", "link start pair", "bash", "", "attach", "attach x y", "remote pair", nil]
         for wish in others + ["pair"] { #expect(RemoteCommand.read(arguments: mac, wish: wish) == nil) }
-        for wish in others + ["link", "link start"] { #expect(RemoteCommand.read(arguments: invitation, wish: wish) == nil) }
+        for wish in others + ["link", "link start", "attach x"] { #expect(RemoteCommand.read(arguments: invitation, wish: wish) == nil) }
         let wrong = [
             [], ["link"], ["--mac"], Array(mac[..<2]), Array(mac[..<3]), Array(mac[2...]), Array(mac[2...] + mac[..<2]), mac + ["x"], mac + invitation,
             ["--mac", Self.id.text.uppercased(), "--key", key], ["--mac", "../../x", "--key", key],
@@ -191,14 +191,14 @@ struct RemoteRunnerTests {
             ["--invitation", "0123456789ABCDEF"], ["--invitation", "0123456789abcde"], ["--invitation", ""], ["pair", "x"], ["--help"],
         ]
         for arguments in wrong {
-            for wish in ["link", "link start", "pair", nil] { #expect(RemoteCommand.read(arguments: arguments, wish: wish) == nil) }
+            for wish in ["link", "link start", "attach x", "pair", nil] { #expect(RemoteCommand.read(arguments: arguments, wish: wish) == nil) }
         }
 
         // The refusal comes before anything else: the app hears nothing of it, running or not.
         let app = App()
         for isRunning in [false, true] {
             if isRunning { try app.server.start() }
-            for (arguments, wish) in [(mac, "link; id"), (mac, "attach x"), (invitation, "link start"), ([], "pair")] {
+            for (arguments, wish) in [(mac, "link; id"), (mac, "attach x;id"), (invitation, "attach x"), (invitation, "link start"), ([], "pair")] {
                 let there = try run(arguments, wish: wish, on: app)
                 #expect(await there.first() == .refused(.failed))
                 #expect(await there.line() == nil)
@@ -208,6 +208,22 @@ struct RemoteRunnerTests {
         #expect(app.peers.count == 0)
         #expect(app.opened.value.isEmpty)
         app.server.stop()
+    }
+
+    @Test func onlyAWholeSafeNameIsRead() {
+        let name = "5f0c2a9e-7b1d-4e36-8a4f-c1d2e3f40516"
+        for session in [name, name + "-2", "x"] {
+            #expect(RemoteCommand.read(arguments: Self.mac, wish: "attach \(session)")
+                == .attach(Self.id, key: Self.request.key.fingerprint, session: session))
+        }
+        let wrong = [
+            "attach", "attach ", "attach  \(name)", "attach \(name) ", " attach \(name)", "attach\t\(name)", "Attach \(name)", "attach\u{A0}\(name)",
+            "attach \(name)\n", "attach \(name)\r\n", "attach \n\(name)", "attach \(name)\nid", "attach \(name)\0", "attach \(name);id", "attach \(name) id",
+            "attach ..", "attach ../\(name)", "attach a/b", "attach /", "attach a.0", "attach a:0", "attach =\(name)", "attach $0", "attach %1", "attach @1",
+            "attach -t", "attach --help", "attach *", "attach é", "attach $(id)", "attach `id`", "attach '\(name)'",
+            "attach " + String(repeating: "a", count: 65), "link start \(name)", "attach start \(name)",
+        ]
+        for wish in wrong { #expect(RemoteCommand.read(arguments: Self.mac, wish: wish) == nil, "\(wish.debugDescription)") }
     }
 
     @Test func aLinkNeverStartsTheApp() async throws {

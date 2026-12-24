@@ -1,3 +1,4 @@
+import CryptoKit
 import Darwin
 import Foundation
 import SystemConfiguration
@@ -122,8 +123,21 @@ struct CLIEnvironment {
     /// that one's command for other Macs, and one that is set up to take any variable from them must not let them pick the
     /// socket.
     nonisolated static func paths(variables: [String: String], bundle: URL?) -> WorkdeckPaths {
-        guard variables["WORKDECK_CLI_HOME"] != nil, bundle?.path != CLIUpdate.applicationsCopy.path else { return .standard() }
-        return WorkdeckPaths(supportDirectory: homeFolder(variables: variables).appending(path: "Library/Application Support/Workdeck"))
+        guard let home = testHome(variables: variables, bundle: bundle) else { return .standard() }
+        return WorkdeckPaths(supportDirectory: home.appending(path: "Library/Application Support/Workdeck"))
+    }
+
+    /// Workdeck's tmux goes the same way: what a test attaches to must never be the user's own server. The whole path counts, as
+    /// two homes may end alike.
+    nonisolated static func tmuxSocketName(variables: [String: String], bundle: URL?) -> String {
+        guard let home = testHome(variables: variables, bundle: bundle) else { return "workdeck" }
+        return "workdeck-test-" + SHA256.hash(data: Data(home.path.utf8)).prefix(6).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// `WORKDECK_CLI_HOME`, which the installed app and its command never take.
+    private nonisolated static func testHome(variables: [String: String], bundle: URL?) -> URL? {
+        guard variables["WORKDECK_CLI_HOME"]?.hasPrefix("/") == true, bundle?.path != CLIUpdate.applicationsCopy.path else { return nil }
+        return homeFolder(variables: variables)
     }
 
     /// The Mac's local host name ("mac-mini", as Bonjour announces it), read from the system's configuration without

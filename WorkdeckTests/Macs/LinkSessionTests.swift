@@ -245,6 +245,54 @@ struct LinkSessionTests {
         #expect(link.toldHere.ends == [.closed] && link.toldThere.ends == [.closed])
     }
 
+    // MARK: Chats
+
+    @Test func aStateGoesOverOnceTheLinkIsReady() async throws {
+        let (a, b) = MemoryChannel.pair()
+        let (mine, _) = session(a, here, speaksFirst: false, expects: there.id)
+        let (theirs, toldThere) = session(b, there, speaksFirst: true, expects: here.id)
+        var seen: [MacState] = []
+        mine.onState = { seen.append($0) }
+        let state = MacState.made([.made()])
+        theirs.tell(MacStateLine(.made([.made("early")])))
+        mine.start()
+        theirs.start()
+        #expect(await waitFor { !toldThere.hellos.isEmpty })
+        theirs.tell(MacStateLine(state))
+        #expect(await waitFor { !seen.isEmpty })
+        #expect(seen == [state])
+        // One that is still on its way when this side ends the link is nothing.
+        theirs.tell(MacStateLine(.made([])))
+        mine.end()
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(seen == [state])
+    }
+
+    /// The other side would end the link at such a line.
+    @Test func aStateTooLongLosesItsSteps() async throws {
+        let (session, _, _, lines) = try await linkByHand()
+        var end = lines
+        func chats(_ change: (inout MacChat) -> Void) -> MacState {
+            .made((0..<200).map { number in
+                var chat = MacChat.made("chat-\(number)")
+                change(&chat)
+                return chat
+            })
+        }
+        let long = String(repeating: "a", count: 2000)
+        let step = MacChat.Step(action: long, at: fixedNow)
+        let agent = MacChat.Agent(id: "a1", kind: "Explore", task: long, startedAt: fixedNow, isBackground: false, steps: 1)
+        let withSteps = chats { $0.steps = [step, step, step] }
+        session.tell(MacStateLine(withSteps))
+        #expect(LinkMessage.state(withSteps).line.count > LinkLine.maxBytes)
+        // Read as the other side reads it, which takes no longer line.
+        #expect(await next(&end) == .state(withSteps.withoutSteps))
+        #expect(withSteps.withoutSteps.chats.count == 200)
+        // Not even then.
+        session.tell(MacStateLine(chats { ($0.steps, $0.agents) = ([step], [agent, agent, agent]) }))
+        #expect(await next(&end) == .state(chats { _ in }))
+    }
+
     // MARK: The end
 
     @Test func endIsToldOnce() async throws {

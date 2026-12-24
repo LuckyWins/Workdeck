@@ -110,7 +110,7 @@ struct VisitorsControllerTests {
         let (there, here) = MemoryChannel.pair()
         let told = Told()
         let hello = MacHello(id: id, name: name ?? "", user: "sam", model: "Mac16,7", chip: "M5 Pro", version: "1.5.0",
-                             oldest: 1, newest: 1, addresses: [], hostKeys: [])
+                             oldest: 2, newest: 2, addresses: [], hostKeys: [])
         let session = LinkSession(channel: there, hello: hello, speaksFirst: false, expects: store.id, clock: clock)
         session.onReady = { told.hellos.append($0) }
         session.onEnd = { told.ends.append($0) }
@@ -153,7 +153,7 @@ struct VisitorsControllerTests {
         await pair(book)
         let (_, told) = try await link(book)
         let hello = MacHello(id: store.id, name: "Mac mini", user: "sam", model: "Mac16,10", chip: "M5 Pro", version: "1.5.0",
-                             oldest: 1, newest: 1, addresses: ["mac-mini.local", "192.168.1.5"], hostKeys: [FakeHostKeys.ed25519])
+                             oldest: 2, newest: 2, addresses: ["mac-mini.local", "192.168.1.5"], hostKeys: [FakeHostKeys.ed25519])
         #expect(told.hellos == [hello])
         #expect(await controller.hello() == hello)
         hostKeys.set(nil)
@@ -206,6 +206,140 @@ struct VisitorsControllerTests {
         #expect(controller.visitors.filter { $0.connectedSince != nil }.map(\.id) == Array(macs[..<8]))
         #expect(controller.remove(macs[1]))
         #expect(mayLink(macs[8]) == nil)
+    }
+
+    // MARK: This Mac's chats
+
+    /// What the Macs there see, and a way to change it.
+    private final class Chats {
+        var state = MacState.made([.made()])
+        var workedOut = 0
+    }
+
+    private func share(_ chats: Chats) -> MacStateSource {
+        let source = MacStateSource(state: { chats.workedOut += 1; return chats.state }, clock: clock)
+        controller.states = source
+        return source
+    }
+
+    @Test func everyReadyLinkGetsTheState() async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let chats = Chats(), source = share(chats)
+        source.changed()
+        #expect(chats.workedOut == 0)
+        var seen: [MacID: [MacState]] = [:]
+        let (one, _) = session(book), (two, _) = session(studio)
+        one.onState = { seen[book, default: []].append($0) }
+        two.onState = { seen[studio, default: []].append($0) }
+        one.start()
+        #expect(await waitFor { seen[book] == [chats.state] })
+        #expect(chats.workedOut == 1)
+        two.start()
+        #expect(await waitFor { seen[studio] == [chats.state] })
+        let first = chats.state
+        chats.state = .made([])
+        source.changed()
+        #expect(await waitFor { seen[book]?.count == 2 && seen[studio]?.count == 2 })
+        #expect(seen == [book: [first, chats.state], studio: [first, chats.state]])
+        // With the last link the work is over too.
+        one.end()
+        #expect(await waitFor { controller.visitors.contains { $0.connectedSince == nil } })
+        #expect(source.isWatched)
+        two.end()
+        #expect(await waitFor { !source.isWatched })
+    }
+
+    /// All that `AppDelegate` hands over: what a Mac sees of this one is what its own notch has, and the blank chats after them,
+    /// marked so.
+    @Test func whatIsSharedIsWhatTheNotchHas() async throws {
+        let defaults = makeTestDefaults(), tmux = FakeWorkdeckTmux()
+        let (claudeEvents, codexEvents) = (makeTemporaryDirectory(), makeTemporaryDirectory())
+        let (claudeHooks, codexHooks) = (FakeHooksConnector(), FakeHooksConnector())
+        (claudeHooks.status, codexHooks.status) = (.connected, .connected)
+        for (chat, folder) in [("chat-1", claudeEvents), ("blank", claudeEvents), ("chat-2", codexEvents)] {
+            writeSessionEvent(hookEvent(.sessionStart, at: 0, session: chat) { ($0.cwd, $0.source) = ("/p/api-server", "startup") }, to: folder)
+            if chat != "blank" { writeSessionEvent(hookEvent(.userPromptSubmit, at: 1, session: chat), to: folder) }
+        }
+        let settings = ClaudeCodeSettings(defaults: defaults), codexSettings = CodexSettings(defaults: defaults)
+        (settings.isEnabled, codexSettings.isEnabled) = (true, true)
+        let notch = NotchComposer(settings: settings.notch, presenter: FakePresenter(), cameraHousings: { [true] }, clock: { fixedNow })
+        let claude = ClaudeCodeController(
+            settings: settings,
+            limits: ClaudeLimitsController(
+                settings: settings, store: ClaudeUsageStore(fileURL: claudeEvents.appending(path: "usage.json")) { fixedNow },
+                connector: FakeConnector(), poller: FakePoller(), activity: FakeActivity()),
+            sessions: ClaudeSessionsController(
+                settings: settings, store: ClaudeSessionStore(directory: claudeEvents, liveness: FakeLiveness()) { fixedNow },
+                hooksConnector: claudeHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(), frontmostBundleID: { nil },
+                home: testTitleHome),
+            composer: notch, clock: { fixedNow })
+        let codex = CodexController(
+            settings: codexSettings,
+            limits: CodexLimitsSource(root: codexEvents.appending(path: "none"), watcher: FakeSessionsWatcher(), fetcher: FakeFetcher(.failed), clock: { fixedNow }),
+            sessions: CodexSessionsController(
+                store: ClaudeSessionStore(directory: codexEvents, liveness: FakeLiveness(), agent: .codex, oneSessionPerProcess: false) { fixedNow },
+                hooksConnector: codexHooks, activator: FakeActivator(), sleepPreventer: FakeSleepPreventer(), notch: settings.notch,
+                frontmostBundleID: { nil }, home: testTitleHome),
+            composer: notch, clock: { fixedNow })
+        claude.start()
+        codex.start()
+        #expect(claude.sessions.openSessions.count == 2 && codex.sessions.openSessions.count == 1)
+
+        controller.share(claude: claude, codex: codex, notch: notch, tmux: tmux)
+        await pair(book)
+        var seen: [MacState] = []
+        let (session, _) = session(book)
+        session.onState = { seen.append($0) }
+        session.start()
+        #expect(await waitFor { !seen.isEmpty })
+        #expect(seen.last?.chats.map(\.session) == ["chat-1", "chat-2", "blank"] && seen.last?.chats.map(\.isBlank) == [false, false, true])
+        #expect(seen.last?.hasTmux == true && seen.last?.hasClaudeHooks == true && seen.last?.hasCodexHooks == true)
+        // Turned off in the popover there, and on again: nobody has to ask.
+        codex.setEnabled(false)
+        #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-1", "blank"] })
+        codex.setEnabled(true)
+        claude.setEnabled(false)
+        #expect(await waitFor { seen.last?.chats.map(\.session) == ["chat-2"] })
+
+        // Its terminals are those of the tmux it was given.
+        tmux.names = ["chat-1": "chat-1-2"]
+        #expect(await mayAttach(book, "chat-1-2") == nil)
+        #expect(await mayAttach(book, "other") == .noSession)
+        tmux.refreshSucceeds = false
+        #expect(await mayAttach(book, "chat-1-2") == .failed)
+    }
+
+    @Test func aLinkThatIsNotReadyGetsNone() async throws {
+        await pair(book)
+        let chats = Chats(), source = share(chats)
+        let (there, here) = MemoryChannel.pair()
+        controller.open(book, key: key.fingerprint, over: here)
+        var lines = there.lines.makeAsyncIterator()
+        let first = await lines.next(isolation: #isolation).flatMap(LinkMessage.init(line:))
+        #expect(first?.type == "hello")
+        source.changed()
+        #expect(!source.isWatched && chats.workedOut == 0)
+        controller.stop()
+        // Its hello was all.
+        #expect(await lines.next(isolation: #isolation) == nil)
+    }
+
+    /// Its line may go by hand, or a new key may take its place: what is told goes by the file as it is now.
+    @Test func aRemovedMacGetsNoMore() async throws {
+        await pair(book)
+        let chats = Chats(), source = share(chats)
+        var seen: [MacState] = []
+        let (session, told) = session(book)
+        session.onState = { seen.append($0) }
+        session.start()
+        #expect(await waitFor { seen.count == 1 })
+        try Data().write(to: file)
+        chats.state = .made([])
+        source.changed()
+        #expect(await waitFor { !told.ends.isEmpty })
+        #expect(seen.count == 1 && told.ends == [.closed])
+        #expect(!source.isWatched)
     }
 
     // MARK: Adding
@@ -342,6 +476,161 @@ struct VisitorsControllerTests {
         #expect(await pair(book) == .failed)
         #expect(try String(contentsOf: file, encoding: .utf8) == before)
         #expect(mayLink(book) == .notPaired)
+    }
+
+    // MARK: Terminals
+
+    private func mayAttach(_ id: MacID, key: SSHPublicKey? = nil, _ session: String = "chat") async -> LinkRefusal? {
+        if case .failure(let refusal) = await controller.mayAttach(id, key: (key ?? self.key(id)).fingerprint, session: session) { refusal } else { nil }
+    }
+
+    private func place(_ id: MacID) async throws -> TerminalPlace {
+        controller.hasSession = { _ in true }
+        return try await controller.mayAttach(id, key: key(id).fingerprint, session: "chat").get()
+    }
+
+    /// The command's end of a terminal, and whether this Mac has closed it.
+    private func terminal(_ place: TerminalPlace) -> (channel: MemoryChannel, isOver: LockedValue<Bool>) {
+        let (there, here) = MemoryChannel.pair()
+        let isOver = LockedValue(false)
+        Task {
+            for await _ in there.lines {}
+            isOver.value = true
+        }
+        controller.openTerminal(place, over: here)
+        return (there, isOver)
+    }
+
+    private func terminal(_ id: MacID) async throws -> (channel: MemoryChannel, isOver: LockedValue<Bool>) { terminal(try await place(id)) }
+
+    @Test func aKeyThatIsGoneIsRefused() async throws {
+        var asked = 0
+        controller.hasSession = { _ in
+            asked += 1
+            return true
+        }
+        await pair(book)
+        _ = try await link(book)
+        let place = try await controller.mayAttach(book, key: key(book).fingerprint, session: "chat").get()
+        #expect(asked == 1)
+        // Replaced by hand while the link of the old one is still open: neither may, the new one having no link.
+        let new = SSHKeyPair(seed: Data(32..<64))!.publicKey
+        try keys.add(book, name: "MacBook Pro", key: new)
+        #expect(await mayAttach(book) == .notPaired)
+        #expect(await mayAttach(book, key: new) == .failed)
+        try Data().write(to: file)
+        #expect(await mayAttach(book) == .notPaired)
+        // tmux is asked nothing for them.
+        #expect(asked == 1)
+        let late = terminal(place).isOver
+        #expect(await waitFor { late.value })
+    }
+
+    /// The line goes while tmux lists its sessions.
+    @Test func aKeyRemovedMeanwhileIsRefused() async throws {
+        await pair(book)
+        _ = try await link(book)
+        controller.hasSession = { [controller, book] _ in
+            _ = controller.remove(book)
+            return true
+        }
+        #expect(await mayAttach(book) == .notPaired)
+    }
+
+    @Test func aMacWithoutALinkIsRefused() async throws {
+        controller.hasSession = { _ in true }
+        await pair(book)
+        await pair(studio, "Studio")
+        _ = try await link(studio)
+        #expect(await mayAttach(book) == .failed)
+        // One that has not said hello yet is no link either.
+        let (session, _) = session(book)
+        #expect(await mayAttach(book) == .failed)
+        session.end()
+        // Nor is one that ended since the answer, though the Mac is back.
+        let (first, _) = try await link(book)
+        let place = try await place(book)
+        first.end()
+        _ = try await link(book)
+        let late = terminal(place).isOver
+        #expect(await waitFor { late.value })
+    }
+
+    @Test func aSessionOutsideWorkdecksTmuxIsRefused() async throws {
+        await pair(book)
+        _ = try await link(book)
+        var asked: [String] = []
+        controller.hasSession = { name in
+            asked.append(name)
+            return name == "chat"
+        }
+        #expect(await mayAttach(book, "other") == .noSession)
+        #expect(await mayAttach(book, "chat") == nil)
+        #expect(asked == ["other", "chat"])
+        // tmux does not answer: nobody can say that the chat is gone.
+        controller.hasSession = { _ in nil }
+        #expect(await mayAttach(book, "chat") == .failed)
+    }
+
+    @Test func theEleventhTerminalIsRefused() async throws {
+        controller.hasSession = { _ in true }
+        await pair(book)
+        await pair(studio, "Studio")
+        _ = try await link(book)
+        _ = try await link(studio)
+        var terminals: [(channel: MemoryChannel, isOver: LockedValue<Bool>)] = []
+        for _ in 0..<9 { terminals.append(try await terminal(book)) }
+        // The last place is taken with the answer, so of two at once the later one is told.
+        var last: TerminalPlace? = try await place(book)
+        #expect(await mayAttach(book) == .tooMany)
+        // One that never opens gives it back.
+        withExtendedLifetime(last) {}
+        last = nil
+        #expect(await mayAttach(book) == nil)
+        terminals.append(try await terminal(book))
+        #expect(await mayAttach(book) == .tooMany)
+        #expect(terminals.allSatisfy { !$0.isOver.value })
+        // Another Mac has its own ten.
+        #expect(await mayAttach(studio) == nil)
+
+        // One that ended makes room for one.
+        terminals[3].channel.close()
+        var refusal: LinkRefusal? = .tooMany
+        var time = OwnTime(.seconds(10))
+        while refusal != nil, time.isLeft() {
+            refusal = await mayAttach(book)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        #expect(refusal == nil)
+        _ = try await terminal(book)
+        #expect(await mayAttach(book) == .tooMany)
+    }
+
+    private enum LinkEnding: CaseIterable { case itself, newLink, newKey, byHand, forget, remove, silence, stop }
+
+    @Test(arguments: LinkEnding.allCases) private func aLinksTerminalsEndWithIt(ending: LinkEnding) async throws {
+        await pair(book)
+        await pair(studio, "Studio")
+        let (session, _) = try await link(book)
+        let (other, _) = try await link(studio)
+        let its = [try await terminal(book), try await terminal(book)], others = try await terminal(studio)
+        #expect(!its.contains { $0.isOver.value })
+        switch ending {
+        case .itself: session.end()
+        case .newLink: _ = try await link(book)
+        case .newKey: _ = await controller.pair(MacPairRequest(id: book, name: "MacBook Pro", key: SSHKeyPair(seed: Data(32..<64))!.publicKey), invitation: nil)
+        case .byHand:
+            try keys.remove(book)
+            await controller.refresh()
+        case .forget: _ = await session.ask(.forget)
+        case .remove: #expect(controller.remove(book))
+        case .silence: clock.advance(by: .seconds(30))
+        case .stop: controller.stop()
+        }
+        #expect(await waitFor { its.allSatisfy { $0.isOver.value } })
+        // Another Mac's are its own. Silence and a stop end every link.
+        if ![.silence, .stop].contains(ending) { #expect(!others.isOver.value) }
+        withExtendedLifetime(other) {}
     }
 
     // MARK: Removing

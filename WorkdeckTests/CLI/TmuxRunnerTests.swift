@@ -27,7 +27,7 @@ private struct Rig {
 
     func attachArguments(_ name: String) -> [String] {
         ["/usr/bin/env", "-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.binary.path, "-N", "-u", "-L", "workdeck",
-         "attach-session", "-t", "=" + name]
+         "attach-session", "-E", "-t", "=" + name]
     }
 }
 
@@ -72,7 +72,7 @@ final class TmuxRunnerTests {
             "output " + TmuxRunner.detachLine, "launch",
         ])
         let escaped = folder.path.replacingOccurrences(of: "#", with: "##")
-        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", id, "-c", escaped,
+        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", id, "-c", escaped,
                                         "-x", "120", "-y", "40", "--", "/usr/bin/env", "COLORTERM=truecolor"] + (try command()))
         #expect(rig.launcher.launched == [rig.attachArguments(id)])
         #expect(TmuxRunner.detachLine == " Detach with Ctrl-\\ : the chat keeps running and stays in Live.")
@@ -105,7 +105,7 @@ final class TmuxRunnerTests {
         #expect(claude == "cd " + ShellCommand.quoted(home.path) + " && CLAUDE_CONFIG_DIR="
             + ShellCommand.quoted(work.directory.path) + " CLAUDE_CODE_TMUX_TRUECOLOR=1 claude")
         let command = ShellCommand.loginShellArguments(running: claude)
-        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", name, "-c", home.path,
+        #expect(rig.tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", name, "-c", home.path,
                                         "-x", "120", "-y", "40", "--", "/usr/bin/env", "COLORTERM=truecolor"] + command)
         #expect(rig.launcher.launched.isEmpty)
         // Its own detach line.
@@ -138,7 +138,7 @@ final class TmuxRunnerTests {
         #expect(rig.timeline.events == [
             "ensure-app", "start-tmux", "tmux list-panes", "tmux new-session", "output " + TmuxRunner.detachLine, "launch",
         ])
-        #expect(Array(try #require(rig.tmux.calls.last).prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", id + "-3"])
+        #expect(Array(try #require(rig.tmux.calls.last).prefix(9)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", id + "-3"])
         #expect(rig.launcher.launched == [rig.attachArguments(id + "-3")])
     }
 

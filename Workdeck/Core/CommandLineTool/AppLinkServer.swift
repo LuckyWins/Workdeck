@@ -2,7 +2,7 @@ import Foundation
 import OSLog
 
 /// The app's end of the `workdeck` command's socket (CLI spec §7.3): one JSON request line per connection, answered
-/// with one JSON line, written whole, then closed (settings spec §6.1). Another Mac's link keeps its connection after the
+/// with one JSON line, written whole, then closed (settings spec §6.1). Another Mac's link or terminal keeps its connection after the
 /// answer (other Macs spec §4). Sockets are accepted, checked, read and written on a background queue; only the request
 /// line reaches the main actor, through the handler.
 final class AppLinkServer {
@@ -10,6 +10,7 @@ final class AppLinkServer {
     private let verifier: PeerVerifying
     private let handler: AppLinkHandler
     private let timeout: Duration
+    private let maxStreams: Int
     private var listener: AppLinkListener?
     /// The socket file this server bound: `stop` removes it only while it is still that file.
     private var boundFile: AppLinkSocket.FileIdentity?
@@ -18,12 +19,14 @@ final class AppLinkServer {
         socketURL: URL,
         verifier: PeerVerifying = SignedPeerVerifier(requirement: .command),
         handler: AppLinkHandler,
-        timeout: Duration = .seconds(2)
+        timeout: Duration = .seconds(2),
+        maxStreams: Int = AppLinkListener.maxStreams
     ) {
         self.socketURL = socketURL
         self.verifier = verifier
         self.handler = handler
         self.timeout = timeout
+        self.maxStreams = maxStreams
     }
 
     /// Makes the folder `0700`, replaces a stale socket file, binds it `0600` and starts accepting.
@@ -35,6 +38,7 @@ final class AppLinkServer {
             descriptor: bound.descriptor,
             verifier: verifier,
             timeout: timeout,
+            maxStreams: maxStreams,
             answer: { line in await handler.answer(line) }
         )
         listener.resume()
@@ -129,14 +133,15 @@ nonisolated enum AppLinkSocket {
 nonisolated final class AppLinkListener: @unchecked Sendable {
     /// Connections being read or answered at once; more are closed at once.
     static let maxConnections = 16
-    /// Links of other Macs open at once, beside those; one more is refused. How many Macs may be linked is
-    /// `VisitorsController`'s to say: here is room for each to come back while its old link is still open.
-    static let maxStreams = 2 * VisitorsController.maxLinks
+    /// Links and terminals of other Macs open at once, beside those; one more is refused. How many each may have is
+    /// `VisitorsController`'s to say: here is room for each Mac's terminals, and to come back while its old link is still open.
+    static let maxStreams = VisitorsController.maxLinks * (2 + VisitorsController.maxTerminals)
 
     private let queue = DispatchQueue(label: "com.appcreators.workdeck.app-link")
     private let descriptor: Int32
     private let verifier: PeerVerifying
     private let timeout: Duration
+    private let maxStreams: Int
     private let answer: @Sendable (String) async -> AppLinkReply
     private var source: DispatchSourceRead?
     /// The accept source is suspended for a moment after the process ran out of descriptors.
@@ -148,11 +153,13 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
         descriptor: Int32,
         verifier: PeerVerifying,
         timeout: Duration,
+        maxStreams: Int = AppLinkListener.maxStreams,
         answer: @escaping @Sendable (String) async -> AppLinkReply
     ) {
         self.descriptor = descriptor
         self.verifier = verifier
         self.timeout = timeout
+        self.maxStreams = maxStreams
         self.answer = answer
     }
 
@@ -280,7 +287,7 @@ nonisolated final class AppLinkListener: @unchecked Sendable {
 
     /// Those whose `{}` is still going out count too.
     private var hasRoomForStream: Bool {
-        streams.count + connections.values.count(where: \.isStream) < Self.maxStreams
+        streams.count + connections.values.count(where: \.isStream) < maxStreams
     }
 
     /// A descriptor of its own for the stream: the connection's one is closed with the sources on it.

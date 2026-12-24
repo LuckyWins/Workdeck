@@ -270,6 +270,91 @@ struct NotchComposerTests {
         #expect(!composer.state.isPeekable)
     }
 
+    // MARK: Other Macs (other Macs spec §9)
+
+    private func there(_ statuses: SessionStatus...) -> OtherMacsPart {
+        let sessions = statuses.enumerated().map { index, status in
+            ClaudeSession(id: "\(MacID.mini.text)/chat-\(index)", cwd: "/api-server", status: status, since: fixedNow, lastEventAt: fixedNow + 60)
+        }
+        return OtherMacsPart(sessions: sessions, names: [.mini: "Mac mini"])
+    }
+
+    @Test func keepAwakeAndRecapCountOnlyHere() throws {
+        let composer = makeComposer()
+        let source = add(part(.claudeCode, sessions: [session("a", at: 0)]), to: composer)
+        source.recapSample.sessions = source.notchPart.sessions
+        composer.otherMacs = { there(.working, .waiting) }
+        composer.refresh()
+        let shown = try #require(presenter.shown.last)
+        // The counter takes them in; what the recap records and what keeps this Mac awake come from the sources alone.
+        #expect(shown.sessions.activeCount == 3 && shown.sessions.waitingCount == 1 && shown.sessions.level == .waiting)
+        #expect(composer.recapSamples.flatMap(\.sessions).map(\.id) == ["a"] && composer.recapSamples.count == 1)
+        #expect(source.notchPart.sessions.map(\.id) == ["a"] && source.activated.isEmpty)
+    }
+
+    @Test func theCompactPercentIsThisMacs() throws {
+        settings.mode = .always
+        let composer = makeComposer()
+        add(part(.claudeCode, percent: 85), to: composer)
+        add(part(.codex, percent: 10, account: "codex"), to: composer)
+        composer.refresh()
+        let before = try #require(presenter.shown.last)
+        composer.otherMacs = {
+            var part = there(.working)
+            part.sessions[0].agent = .codex
+            return part
+        }
+        composer.refresh()
+        var after = try #require(presenter.shown.last)
+        #expect(after.sessions.rows.count == 1)
+        after.sessions = before.sessions
+        #expect(after == before)
+    }
+
+    @Test func withSessionsStaysForAChatThere() {
+        settings.mode = .withSessions
+        let composer = makeComposer()
+        add(part(.claudeCode), to: composer)
+        composer.refresh()
+        #expect(composer.state.display == .hidden)
+        composer.otherMacs = { there(.idle) }
+        composer.refresh()
+        #expect(composer.state.display == .notch(.normal) && composer.state.sessions.rows.map(\.mac) == ["Mac mini"])
+        // Every agent off here: the notch is.
+        held.sources[0].notchPart.isEnabled = false
+        composer.refresh()
+        #expect(composer.state.display == .hidden && composer.state.sessions.rows.isEmpty)
+    }
+
+    /// The marks tell two agents' rows apart; the limits here are still one agent's.
+    @Test func anotherAgentThereMarksTheRowsAlone() {
+        let composer = makeComposer()
+        add(part(.claudeCode, sessions: [session("a", at: 0)]), to: composer)
+        composer.otherMacs = { there(.working) }
+        composer.refresh()
+        #expect(!composer.state.sessions.showsAgentMarks)
+        composer.otherMacs = {
+            var part = there(.working)
+            part.sessions[0].agent = .codex
+            return part
+        }
+        composer.refresh()
+        #expect(composer.state.sessions.showsAgentMarks && !composer.state.showsAgentMarks && composer.state.compactAgent == nil)
+    }
+
+    @Test func theDemoHidesOtherMacs() {
+        let composer = makeComposer()
+        var demo = part(.claudeCode, sessions: [session("a", at: 0)])
+        demo.isDemo = true
+        let source = add(demo, to: composer)
+        composer.otherMacs = { there(.waiting) }
+        composer.refresh(alerts: [.macIsBack(name: "Mac mini", waiting: 2)])
+        #expect(composer.state.sessions.rows.map(\.id) == ["a"] && composer.state.sessions.totalCount == 1 && presenter.flashes.isEmpty)
+        source.notchPart.isDemo = false
+        composer.refresh()
+        #expect(composer.state.sessions.totalCount == 2 && presenter.flashes.isEmpty)
+    }
+
     @Test func alertsFlashAfterTheNotchShows() {
         let composer = makeComposer()
         add(part(.claudeCode), to: composer)

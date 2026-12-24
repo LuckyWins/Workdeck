@@ -302,7 +302,32 @@ struct AppLinkHandlerTests {
         #expect(fake.linkKeys == [key.fingerprint, key.fingerprint])
     }
 
+    @Test func aTerminalsRequestRoutes() async throws {
+        let fake = FakeVisitors()
+        let handler = macsHandler(fake)
+        let attach = try encoded(AppLinkCall(request: .macAttach, mac: MacCall(id: mini, key: key.fingerprint, session: "chat-1")))
+        fake.refusal = .noSession
+        #expect(await handler.response(to: attach) == AppLinkResponse(refusal: .noSession))
+        fake.refusal = nil
+        guard case .stream(let open) = await handler.answer(attach) else { return #expect(Bool(false), "no stream") }
+        #expect(fake.terminals.isEmpty)
+        open(MemoryChannel.pair().0)
+        #expect(fake.terminals.count == 1 && fake.channels.isEmpty)
+        #expect(fake.links == [MacID(mini), MacID(mini)] && fake.linkKeys == [key.fingerprint, key.fingerprint])
+        #expect(fake.sessions == ["chat-1", "chat-1"])
+    }
+
     @Test(arguments: [
+        #"{"request":"mac-attach"}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"PRINT"}}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","session":"chat-1"}}"#,
+        #"{"request":"mac-attach","mac":{"key":"PRINT","session":"chat-1"}}"#,
+        #"{"request":"mac-attach","mac":{"id":"../../x","key":"PRINT","session":"chat-1"}}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"KEY","session":"chat-1"}}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"PRINT","session":""}}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"PRINT","session":"-t"}}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"PRINT","session":"chat:1.0"}}"#,
+        #"{"request":"mac-attach","mac":{"id":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50","key":"PRINT","session":"chat-1\n"}}"#,
         #"{"request":"mac-pair"}"#,
         #"{"request":"mac-pair","mac":"0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50"}"#,
         #"{"request":"mac-pair","mac":{"name":"Mac mini","key":"KEY"}}"#,
@@ -333,6 +358,15 @@ struct AppLinkHandlerTests {
         for request in [AppLinkRequest.macHello, .macPair, .macLink] {
             #expect(AppLinkHandler.logDescription(of: AppLinkCall(request: request, mac: mac)) == "request \(request.rawValue)")
         }
+    }
+
+    @Test func theLogNamesNoSession() {
+        let mac = MacCall(id: mini, key: key.fingerprint, session: "secret-chat")
+        let call = AppLinkCall(request: .macAttach, mac: mac)
+        #expect(AppLinkHandler.logDescription(of: call) == "request mac-attach")
+        var dumped = ""
+        dump(call, to: &dumped)
+        for text in ["\(call)", String(reflecting: call), dumped] { #expect(!text.contains("secret") && text.contains("session")) }
     }
 
     @Test func reportFromTheController() async {

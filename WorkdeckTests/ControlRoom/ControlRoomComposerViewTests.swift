@@ -117,7 +117,10 @@ struct ControlRoomComposerViewTests {
                 with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0
             ))
-            window.sendEvent(event)
+            // Taken from the event queue first, as a user's is: AppKit ends the gestures under way two seconds after the
+            // last release it saw there, and a press it did not see there does not stop that.
+            NSApp.postEvent(event, atStart: true)
+            window.sendEvent(try #require(NSApp.nextEvent(matching: [.leftMouseDown, .leftMouseUp], until: .now, inMode: .default, dequeue: true)))
             if type == .leftMouseDown {
                 ControlRoomHosting.spin(0.15)
             }
@@ -145,6 +148,30 @@ struct ControlRoomComposerViewTests {
 
     private static func type(_ text: String, into field: NSTextView) {
         field.insertText(text, replacementRange: field.selectedRange())
+    }
+
+    /// Two seconds after a release taken from the event queue AppKit ends every gesture under way, unless a press came from
+    /// the queue meanwhile. Another test's drag leaves such a release (`ControlRoomRowDragTests.send`); a click held as that
+    /// time ends still counts.
+    @Test func aRealClickOutlivesAnotherTestsRelease() async throws {
+        var clicks = 0
+        let view = Button { clicks += 1 } label: { Color.gray.frame(width: 100, height: 100) }.buttonStyle(.plain)
+        try await ControlRoomGridViewsTests.show(view, size: CGSize(width: 100, height: 100)) { window in
+            await ControlRoomHosting.poll(timeout: .milliseconds(200)) { false }
+            let other = OffscreenWindow(
+                contentRect: CGRect(x: -21_000, y: -21_000, width: 100, height: 100), styleMask: [.borderless], backing: .buffered, defer: false
+            )
+            other.isReleasedWhenClosed = false
+            other.orderFrontRegardless()
+            defer { other.close() }
+            // An earlier release's time runs out first: another one does not begin it anew.
+            ControlRoomHosting.spin(2.1)
+            let point = CGPoint(x: 50, y: 50)
+            ControlRoomRowDragTests.send([ControlRoomRowDragTests.event(.leftMouseDown, point, other), ControlRoomRowDragTests.event(.leftMouseUp, point, other)], to: other)
+            ControlRoomHosting.spin(1.92)
+            try Self.realClick(at: CGPoint(x: 50, y: 60), in: window)
+            await ControlRoomGridViewsTests.expectSoon("the click was lost") { clicks == 1 }
+        }
     }
 
     // MARK: Look

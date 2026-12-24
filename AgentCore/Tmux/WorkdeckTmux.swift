@@ -1,9 +1,11 @@
 import Foundation
 
-/// Workdeck's own tmux server (socket name `workdeck`): its settings, the binary lookup and every argument list.
+/// Workdeck's own tmux server (`socketName`): its settings, the binary lookup and every argument list.
 /// Only the app starts the server; the command's calls pass `-N` so they never do.
 nonisolated enum WorkdeckTmux {
-    static let socketName = "workdeck"
+    /// `workdeck`; another only for a build under test that has a home folder of its own.
+    static let socketName = CLIEnvironment.tmuxSocketName(
+        variables: ProcessInfo.processInfo.environment, bundle: CLIEnvironment.appBundle(ofExecutable: Bundle.main.executableURL))
 
     /// Written to `tmux.conf` by the app each time it starts the server.
     static let configuration: String = [
@@ -92,14 +94,17 @@ nonisolated enum WorkdeckTmux {
         ["/usr/bin/env", "COLORTERM=truecolor"] + command
     }
 
-    /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`).
+    /// tmux expands formats in the `-c` folder, so each `#` is doubled (`##` is a literal `#`). `-E`: the session keeps the
+    /// server's environment, whoever starts it, as with `attach`.
     static func newSession(name: String, directory: URL, columns: Int, rows: Int, command: [String]) -> [String] {
         let folder = directory.path.replacingOccurrences(of: "#", with: "##")
-        return ["new-session", "-d", "-s", name, "-c", folder, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
+        return ["new-session", "-d", "-E", "-s", name, "-c", folder, "-x", "\(columns)", "-y", "\(rows)", "--"] + command
     }
 
+    /// `-E`: a session keeps its environment. Without it one that attaches over SSH leaves its `SSH_CONNECTION` there and takes the
+    /// key agent away from the panes that come later.
     static func attach(name: String) -> [String] {
-        ["attach-session", "-t", "=" + name]
+        ["attach-session", "-E", "-t", "=" + name]
     }
 
     static func killSession(name: String) -> [String] {

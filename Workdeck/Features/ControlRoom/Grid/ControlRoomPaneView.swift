@@ -16,7 +16,7 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     let slot: Int
     let project: String
     let title: String
-    /// `main`, `work`, …; `codex` for Codex (2A's "M2 · work" without the Mac, which joins in part 5).
+    /// `main`, `work`, …; `codex` for Codex.
     let account: String
     let state: String
     let stateTint: ControlRoomTint
@@ -25,6 +25,9 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
     let isEnded: Bool
     /// The state is the plan limit the chat stopped at, which the header says with its mark.
     var isAtLimit = false
+    /// The name of the other Mac the chat is on, and whether it cannot be reached.
+    var mac: String?
+    var isOffline = false
 
     var number: Int {
         slot + 1
@@ -32,16 +35,19 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
 
     /// `chat`: the chat the session runs now (`isCurrent`), or the last one it ran (the gap after `/clear` until the new
     /// chat shows, or once the pane ended); `nil` while not known yet. `isRunning`: the pane has not ended (spec §5: its
-    /// client ended and its session is gone). Only a current chat has a state and a needs-you border; the keyboard's
-    /// blue wins over needs you's orange.
+    /// client ended and its session is gone). `isOffline`: its Mac, `mac`, cannot be reached. Only a current chat has a state
+    /// and a needs-you border; the keyboard's blue wins over needs you's orange.
     static func make(
-        slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true
+        slot: Int, chat: ControlRoomTmuxChat?, hasKeyboard: Bool, isRunning: Bool, now: Date, isCurrent: Bool = true,
+        isOffline: Bool = false, mac: String? = nil
     ) -> ControlRoomPaneLook {
         let reads = isCurrent ? chat?.state : nil
         let state: (text: String, tint: ControlRoomTint)
         switch (isRunning, reads) {
         case (false, _):
             state = (ControlRoomText.paneEnded, .secondary)
+        case _ where isOffline:
+            state = (ControlRoomText.paneOffline, .secondary)
         case (true, .live(.working)?), (true, .live(.compacting)?):
             state = (ControlRoomText.paneWorking(since: chat?.since ?? now, now: now), .blue)
         case (true, .stopped(let stop)?):
@@ -69,13 +75,16 @@ nonisolated struct ControlRoomPaneLook: Equatable, Sendable, CustomStringConvert
             stateTint: state.tint,
             border: border,
             isEnded: !isRunning,
-            isAtLimit: isRunning && reads == .stopped(.atLimit)
+            isAtLimit: isRunning && reads == .stopped(.atLimit),
+            mac: mac,
+            isOffline: isOffline
         )
     }
 
-    /// What VoiceOver reads for the pane: "Pane 2, Workdeck, Review screen, working 22 min".
-    func spoken(isDetached: Bool) -> String {
-        (["Pane \(number)", project, title, state] + (isDetached ? [ControlRoomText.paneDetached] : []))
+    /// What VoiceOver reads for the pane: "Pane 2, Workdeck, Review screen, working 22 min"; a chat of another Mac has its name
+    /// before the state.
+    func spoken(isDetached: Bool, notice: String? = nil) -> String {
+        (["Pane \(number)", project, title, mac ?? "", state] + (isDetached ? [ControlRoomText.paneDetached] : []) + [notice ?? ""])
             .filter { !$0.isEmpty }
             .joined(separator: ", ")
     }
@@ -109,9 +118,14 @@ nonisolated struct ControlRoomPaneTmux: Sendable {
     /// Looked up when the grid draws, as `WorkdeckTmuxController.isAvailable` is.
     let binary: @Sendable () -> URL?
     let socketName: String
+    /// The client of another Mac's chat.
+    var remote: ControlRoomRemoteClient = { ControlRoomPaneClient.remote(config: $0, mac: $1, session: $2) }
 
     static let installed = ControlRoomPaneTmux(binary: { WorkdeckTmuxController.installedTmux() }, socketName: WorkdeckTmux.socketName)
 }
+
+/// What shows a session of another Mac, by the file of that Mac's connection.
+typealias ControlRoomRemoteClient = @Sendable (_ config: URL, MacID, _ session: String) -> (executable: String, arguments: [String])
 
 extension EnvironmentValues {
     @Entry var controlRoomPaneTmux: ControlRoomPaneTmux = .installed
@@ -179,7 +193,8 @@ nonisolated enum ControlRoomPaneMetrics {
 /// live, also between two chats (the gap after `/clear`), whose header has no state then. While detached or ended the
 /// mouse stops above the terminal, whose client is gone (tmux's mouse and focus modes would send it bytes), and the
 /// pane has no keyboard's blue. A session restored at the opening that tmux may no longer run has no terminal until the
-/// first tmux read (`ControlRoomGridController.mayAttach`): only its header, as for a session with no chat.
+/// first tmux read (`ControlRoomGridController.mayAttach`): only its header, as for a session with no chat. A chat of another
+/// Mac runs `ssh` in place of the tmux client; while that Mac is away the last screen is dimmed under a strip that says so.
 struct ControlRoomSessionPane: View {
     let slot: Int
     let session: String
@@ -187,6 +202,7 @@ struct ControlRoomSessionPane: View {
     let controlRoom: ControlRoomController
     let tmux: URL
     let socketName: String
+    var remoteClient: ControlRoomRemoteClient = ControlRoomPaneTmux.installed.remote
 
     /// The chat the session ran last, for the header once the session ended. In memory while the pane shows.
     @State private var lastChat: ControlRoomTmuxChat?
@@ -197,18 +213,31 @@ struct ControlRoomSessionPane: View {
         let current = controlRoom.tmuxChats[session]
         let isEnded = grid.isEnded(session)
         let isDetached = grid.isDetached(session)
+        let place = grid.place(of: session)
         let look = look(current: current, isEnded: isEnded, now: controlRoom.now())
+        // Never this Mac's tmux with the name of a session there.
+        let showsScreen = grid.mayAttach(session) && (place == nil || remote != nil)
         VStack(spacing: 0) {
             TimelineView(.everyMinute) { _ in
                 ControlRoomPaneHeader(
                     look: self.look(current: current, isEnded: isEnded, now: controlRoom.now()), isZoomed: grid.zoomedSlot == slot,
                     isPinned: grid.isPinned(slot), onPick: { grid.togglePicker(for: slot) }, onZoom: { grid.toggleZoom(of: slot) },
                     onTogglePin: { grid.togglePin(slot) }, onClose: { [session] in Task { await grid.close(slot, session: session) } },
+                    closeHelp: grid.macName(of: session).map(ControlRoomText.paneCloseHelp(on:)) ?? ControlRoomText.paneCloseHelp,
                     limit: isEnded ? nil : current.flatMap(limitMark)
                 )
             }
-            if grid.mayAttach(session) {
-                terminal(isEnded: isEnded, isDetached: isDetached)
+            if showsScreen {
+                let hasDrawn = grid.drawn[session] != nil
+                let notice = notice(of: place, showsScreen: hasDrawn)
+                terminal(isEnded: isEnded, isDetached: isDetached, isWaiting: notice != nil)
+                    .overlay(alignment: hasDrawn ? .bottom : .center) {
+                        if let notice {
+                            ControlRoomPaneNotice(text: notice, isStrip: hasDrawn, onTryNow: tryNow(for: place))
+                        }
+                    }
+            } else if let notice = notice(of: place, showsScreen: false) {
+                ControlRoomPaneNotice(text: notice, isStrip: false, onTryNow: tryNow(for: place))
             } else {
                 Color.clear
             }
@@ -221,25 +250,50 @@ struct ControlRoomSessionPane: View {
             }
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(look.spoken(isDetached: isDetached))
+        .accessibilityLabel(look.spoken(isDetached: isDetached, notice: notice(of: place, showsScreen: showsScreen && grid.drawn[session] != nil)))
+    }
+
+    /// What a pane says while the Mac of its chat is away, or its client is on its way.
+    private func notice(of place: ControlRoomPanePlace?, showsScreen: Bool) -> String? {
+        switch place {
+        case let .connecting(mac): ControlRoomText.paneConnecting(to: mac)
+        case let .offline(mac, since): ControlRoomText.paneOffline(mac, screenOf: showsScreen ? since : nil, now: controlRoom.now())
+        case .attached where grid.isAttaching(session): grid.macName(of: session).map(ControlRoomText.paneConnecting(to:))
+        case .attached, .gone, nil: nil
+        }
+    }
+
+    private func tryNow(for place: ControlRoomPanePlace?) -> (() -> Void)? {
+        if case .offline = place { { grid.tryMacNow(of: session) } } else { nil }
+    }
+
+    /// `nil` for a chat of this Mac.
+    private var remote: (executable: String, arguments: [String])? {
+        guard let there = MacChatID.split(session), let macs = grid.macs else { return nil }
+        return remoteClient(macs.controller.configURL(of: there.mac), there.mac, there.name)
     }
 
     /// The chat's terminal, with the overlay of a detached or ended pane. Each attach again (`attaches`) gives the
-    /// terminal a new identity, and a new terminal attaches.
-    private func terminal(isEnded: Bool, isDetached: Bool) -> some View {
-        let attempt = grid.attaches[session, default: 0]
+    /// terminal a new identity, and a new terminal attaches; another Mac's behind the last screen until it draws, dimmed as the
+    /// pane says that it waits (`isWaiting`).
+    private func terminal(isEnded: Bool, isDetached: Bool, isWaiting: Bool) -> some View {
+        let current = grid.attaches[session, default: 0]
+        let shown = grid.drawn[session] ?? (isWaiting ? nil : current)
         return ZStack {
-            ControlRoomTerminalView(
-                session: session, tmux: tmux, socketName: socketName, focusRequested: grid.focusRequest == slot,
-                isHidden: grid.zoomedSlot.map { $0 != slot } ?? false,
-                onFirstResponder: { [session, attempt] in firstResponderChanged($0, session: session, attempt: attempt) },
-                onProcessEnd: { [session, attempt] in clientEnded(session, attempt: attempt) }, onFocusRequestEnded: focusRequestEnded
-            )
-            .id(attempt)
+            ForEach(Set([current, shown ?? current]).sorted(), id: \.self) { attempt in
+                ControlRoomTerminalView(
+                    session: session, tmux: tmux, socketName: socketName, remote: remote,
+                    focusRequested: attempt == current && grid.focusRequest == slot,
+                    isHidden: grid.isAway(session) || grid.zoomedSlot.map { $0 != slot } ?? false, isOver: attempt != current,
+                    onFirstResponder: { [session] in firstResponderChanged($0, session: session, attempt: attempt) },
+                    onProcessEnd: { [session] in clientEnded(session, attempt: attempt) }, onFocusRequestEnded: focusRequestEnded,
+                    onDrew: { [session] in grid.clientDrew(session, attempt: attempt) }
+                )
+                .opacity(attempt != shown ? 0 : isEnded || isWaiting ? ControlRoomPaneMetrics.endedOpacity : 1)
+            }
             .padding(.vertical, ControlRoomPaneMetrics.terminalVertical)
             .padding(.horizontal, ControlRoomPaneMetrics.terminalHorizontal)
-            .opacity(isEnded ? ControlRoomPaneMetrics.endedOpacity : 1)
-            .allowsHitTesting(!grid.endedClients.contains(session))
+            .allowsHitTesting(!isWaiting && !grid.endedClients.contains(session))
             if isDetached {
                 Button(action: attachAgain) {
                     Text(ControlRoomText.paneDetached)
@@ -252,7 +306,7 @@ struct ControlRoomSessionPane: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-            } else if isEnded {
+            } else if isEnded || isWaiting {
                 // The dimmed screen stays; clicks and the wheel stop here.
                 Color.clear
                     .contentShape(Rectangle())
@@ -274,8 +328,12 @@ struct ControlRoomSessionPane: View {
     private func look(current: ControlRoomTmuxChat?, isEnded: Bool, now: Date) -> ControlRoomPaneLook {
         ControlRoomPaneLook.make(
             slot: slot, chat: current ?? lastChat, hasKeyboard: grid.keyboardSlot == slot, isRunning: !isEnded, now: now,
-            isCurrent: current != nil
+            isCurrent: current != nil, isOffline: isOffline, mac: grid.macName(of: session)
         )
+    }
+
+    private var isOffline: Bool {
+        if case .offline = grid.place(of: session) { true } else { false }
     }
 
     /// The terminal took or left the keyboard: the grid's blue follows it while its client runs. Only the terminal the
@@ -286,7 +344,7 @@ struct ControlRoomSessionPane: View {
         let currentAttempt = grid.attaches[self.session, default: 0]
         guard Self.reportCounts(session: session, attempt: attempt, slot: slot, grid: grid.grid, currentAttempt: currentAttempt) else { return }
         if hasKeyboard, grid.showsCard { return }
-        if hasKeyboard, !grid.endedClients.contains(session) {
+        if hasKeyboard, !grid.endedClients.contains(session), !grid.isAway(session) {
             grid.keyboardSlot = slot
         } else if !hasKeyboard, grid.keyboardSlot == slot {
             grid.keyboardSlot = nil
@@ -320,6 +378,55 @@ struct ControlRoomSessionPane: View {
     /// A new terminal for the same session, with the keyboard: the click was in the pane.
     private func attachAgain() {
         grid.attachAgain(session)
+    }
+}
+
+/// What a pane says while the Mac of its chat is away (other Macs spec §6, 0Q): a strip at the foot of its last screen, or, with
+/// no screen, the words in its middle.
+struct ControlRoomPaneNotice: View {
+    let text: String
+    let isStrip: Bool
+    let onTryNow: (() -> Void)?
+
+    var body: some View {
+        if isStrip {
+            HStack(spacing: 8) {
+                Circle()
+                    .strokeBorder(Color(nsColor: ControlRoomMacRow.offlineRing), lineWidth: 1.5)
+                    .frame(width: ControlRoomMacRow.dotSize, height: ControlRoomMacRow.dotSize)
+                words
+                Spacer(minLength: 0)
+                button
+            }
+            .padding(.vertical, 8)
+            .padding(.horizontal, 11)
+            .background(Color(nsColor: ControlRoomPaneMetrics.header))
+            .overlay(alignment: .top) {
+                Rectangle().fill(Color(nsColor: .separatorColor)).frame(height: 1)
+            }
+        } else {
+            VStack(spacing: 10) {
+                words.multilineTextAlignment(.center)
+                button
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private var words: some View {
+        Text(verbatim: text)
+            .font(.system(size: isStrip ? 11.5 : 13))
+            .foregroundStyle(isStrip ? AnyShapeStyle(Color(nsColor: ControlRoomPickerMetrics.title)) : AnyShapeStyle(.secondary))
+    }
+
+    @ViewBuilder
+    private var button: some View {
+        if let onTryNow {
+            Button(ControlRoomText.macTryNow, action: onTryNow)
+                .controlSize(isStrip ? .small : .regular)
+                .fixedSize()
+        }
     }
 }
 
@@ -443,6 +550,7 @@ struct ControlRoomPaneHeader: View {
     let onTogglePin: () -> Void
     /// Ends the pane's chat (pane close spec); `nil` draws no ×.
     var onClose: (() -> Void)?
+    var closeHelp = ControlRoomText.paneCloseHelp
     var limit: ControlRoomLimitMark?
 
     static let horizontalPadding: CGFloat = 9
@@ -478,6 +586,13 @@ struct ControlRoomPaneHeader: View {
                 .onTapGesture(perform: onPick)
                 .help(pick)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .title)
+            if let mac = look.mac {
+                ControlRoomPaneMac(name: mac, isOffline: look.isOffline)
+                    // Offered no room, it draws nothing.
+                    .frame(minWidth: 0, maxWidth: .infinity)
+                    .clipped()
+                    .layoutValue(key: ControlRoomHeaderPartKey.self, value: .mac)
+            }
             Text(verbatim: look.account)
                 .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
@@ -525,7 +640,7 @@ struct ControlRoomPaneHeader: View {
             if let onClose {
                 // After ⤢, at its size and color; ending a chat asks first unless it is idle with an empty box.
                 Button(action: onClose) {
-                    Label(ControlRoomText.paneCloseHelp, systemImage: "xmark")
+                    Label(closeHelp, systemImage: "xmark")
                         .labelStyle(.iconOnly)
                         .font(.system(size: 10.5, weight: .medium))
                         .frame(width: Self.closeWidth)
@@ -535,8 +650,8 @@ struct ControlRoomPaneHeader: View {
                 // it back to the pane that had it.
                 .buttonStyle(ControlRoomHeaderButtonStyle(isDestructive: true))
                 .focusable(false)
-                .help(ControlRoomText.paneCloseHelp)
-                .accessibilityLabel(ControlRoomText.paneCloseHelp)
+                .help(closeHelp)
+                .accessibilityLabel(closeHelp)
                 .layoutValue(key: ControlRoomHeaderPartKey.self, value: .trailing)
             }
             if !look.project.isEmpty {
@@ -643,7 +758,9 @@ private struct ControlRoomPinAction: ViewModifier {
 nonisolated enum ControlRoomHeaderPart: Sendable {
     /// From the leading edge, never cut.
     case leading
-    /// After them: whole, or gone once there is no room left for the project.
+    /// The other Mac's name, after the title: cut before it.
+    case mac
+    /// After them: whole, or gone once there is no room left for the project, or for the whole of the Mac's name.
     case account
     /// The repository: cut last.
     case project
@@ -692,6 +809,17 @@ struct ControlRoomPaneHeaderLayout: Layout {
         return ControlRoomHeaderWidths(project: project, title: min(title, left))
     }
 
+    /// The least a Mac's name is cut to.
+    static let minimumMac: CGFloat = 56
+
+    /// How wide the Mac's name is drawn, `fixed` without it: as the title leaves it, down to its least width, then as the
+    /// project does (`showsYielding`), or 0.
+    static func mac(_ mac: CGFloat, available: CGFloat, fixed: CGFloat, project: CGFloat, title: CGFloat, spacing: CGFloat) -> CGFloat {
+        let left = available - fixed - project - spacing - (title > 0 ? title + spacing : 0)
+        let width = min(mac, max(minimumMac, left))
+        return showsYielding(available: available, fixed: fixed, yielding: width + spacing, project: project) ? width : 0
+    }
+
     /// Whether the yielding part, `yielding` wide with its spacing, shows: beside it the project keeps what a title needs,
     /// or its own width when that is less.
     static func showsYielding(available: CGFloat, fixed: CGFloat, yielding: CGFloat, project: CGFloat) -> Bool {
@@ -727,6 +855,19 @@ struct ControlRoomPaneHeaderLayout: Layout {
             }
         }
         var account = ideal(.account)
+        var mac = ideal(.mac)
+        if mac > 0.5 {
+            func fitted() -> CGFloat {
+                Self.mac(mac, available: bounds.width, fixed: fixed, project: ideal(.project), title: ideal(.title), spacing: spacing)
+            }
+            let whole = fixed + mac + spacing + ideal(.project)
+            if account > 0.5, fitted() < mac || whole > bounds.width {
+                fixed -= account + spacing
+                account = 0
+            }
+            mac = fitted()
+            if mac > 0.5 { fixed += mac + spacing }
+        }
         if account > 0.5, fixed >= bounds.width {
             fixed -= account + spacing
             account = 0
@@ -740,6 +881,7 @@ struct ControlRoomPaneHeaderLayout: Layout {
             switch parts[index] {
             case .project: widths[index] = fit.project
             case .title: widths[index] = fit.title
+            case .mac: widths[index] = mac
             case .account: widths[index] = account
             case .state: widths[index] = stateRoom < min(state, Self.minimumState) ? 0 : stateRoom
             case .mark, .yielding: widths[index] = mark
@@ -784,6 +926,25 @@ private struct ControlRoomPaneHeaderBar: ViewModifier {
                     .fill(Color(nsColor: .separatorColor))
                     .frame(height: 1)
             }
+    }
+}
+
+/// The name of the Mac a pane's chat is on, in a frame (0P); of one that cannot be reached, gray.
+private struct ControlRoomPaneMac: View {
+    let name: String
+    let isOffline: Bool
+
+    var body: some View {
+        Text(verbatim: name)
+            .font(.system(size: 10))
+            .foregroundStyle(isOffline ? AnyShapeStyle(.secondary) : AnyShapeStyle(Color(nsColor: ControlRoomPickerMetrics.title)))
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .frame(height: 16)
+            .overlay {
+                RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.primary.opacity(0.22))
+            }
+            .help(name)
     }
 }
 

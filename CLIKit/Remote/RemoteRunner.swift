@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 
 /// `workdeck remote`: what `sshd` runs here for another Mac (other Macs spec §4, §5). Its output is the link and nothing else:
-/// a message that says why not, or this Mac's hello and what follows it.
+/// a message that says why not, or this Mac's hello and what follows it. Asked for a chat's terminal, it is the tmux client's.
 nonisolated struct RemoteRunner: Sendable {
     /// `nil`: something that may not be asked for.
     let command: RemoteCommand?
@@ -12,6 +12,9 @@ nonisolated struct RemoteRunner: Sendable {
     /// How long the key to let in is waited for: an invitation's own life. One who only holds the connection open leaves nothing
     /// running here.
     let pairingLimit: Duration
+    let tmux: URL?
+    /// Workdeck's server's; only tests name their own.
+    let socketName: String
 
     /// Before the first message: what the login shell printed may have left a line open.
     private static let opening = Data(("\n" + LinkLine.marker).utf8)
@@ -20,7 +23,7 @@ nonisolated struct RemoteRunner: Sendable {
     init(
         _ arguments: [String], environment: CLIEnvironment, verifier: PeerVerifying = SignedPeerVerifier(requirement: .app),
         input: Int32 = STDIN_FILENO, output: Int32 = STDOUT_FILENO,
-        pairingLimit: Duration = .seconds(600)
+        pairingLimit: Duration = .seconds(600), socketName: String = WorkdeckTmux.socketName
     ) {
         command = .read(arguments: arguments, wish: environment.variables["SSH_ORIGINAL_COMMAND"])
         client = AppLinkClient(
@@ -30,6 +33,8 @@ nonisolated struct RemoteRunner: Sendable {
         self.input = input
         self.output = output
         self.pairingLimit = pairingLimit
+        tmux = environment.tmux
+        self.socketName = socketName
     }
 
     /// Blocks until it is over. The exit code: 1 after a refusal.
@@ -38,6 +43,7 @@ nonisolated struct RemoteRunner: Sendable {
         _ = fcntl(output, F_SETNOSIGPIPE, 1)
         switch command {
         case .link(let id, let key, let startsApp): return link(id, key: key, startsApp: startsApp)
+        case .attach(let id, let key, let session): return attach(id, key: key, session: session)
         case .pair(let invitation): return pair(invitation)
         case nil: return refuse(.failed)
         }
@@ -54,6 +60,25 @@ nonisolated struct RemoteRunner: Sendable {
         case .failure(let error):
             return refuse(error.refusal)
         }
+    }
+
+    /// The app says whether, and ends the terminal by closing the connection. Like a link it never starts the app.
+    private func attach(_ id: MacID, key: String, session: String) -> Int32 {
+        guard isatty(input) == 1, isatty(output) == 1, let tmux else { return turnAway(.failed) }
+        switch client.openStream(AppLinkCall(request: .macAttach, mac: MacCall(id: id.text, key: key, session: session))) {
+        case .success(let socket):
+            defer { close(socket) }
+            let command = WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.attach(name: session), socketName: socketName)
+            return RemoteTerminal(input: input, output: output, socket: socket).run(command) ?? turnAway(.failed)
+        case .failure(let error):
+            return turnAway(error.refusal)
+        }
+    }
+
+    /// A pane shows this as it is, so it is a line to read and no message.
+    private func turnAway(_ refusal: LinkRefusal) -> Int32 {
+        put(Data((refusal == .noSession ? "Not in Workdeck's tmux any more.\n" : "Workdeck does not let this Mac in.\n").utf8))
+        return 1
     }
 
     private func pair(_ invitation: String?) -> Int32 {
@@ -96,7 +121,11 @@ nonisolated struct RemoteRunner: Sendable {
 
     /// A Mac that left hears nothing: that shows as its input ends.
     private func say(_ message: LinkMessage, isFirst: Bool = true) {
-        var bytes = (isFirst ? Self.opening : Data()) + message.line + Data("\n".utf8)
+        put((isFirst ? Self.opening : Data()) + message.line + Data("\n".utf8))
+    }
+
+    private func put(_ bytes: Data) {
+        var bytes = bytes
         while output.take(&bytes), !bytes.isEmpty {
             var room = pollfd(fd: output, events: Int16(POLLOUT), revents: 0)
             poll(&room, 1, -1)
@@ -191,6 +220,94 @@ nonisolated struct LinkRelay {
     private func wait(until limit: ContinuousClock.Instant?, isIdle: Bool) -> Int32 {
         guard let limit else { return isIdle ? -1 : 1000 }
         return isIdle ? 0 : Int32(max(.zero, limit - .now) / .milliseconds(1))
+    }
+}
+
+/// The tmux client on the terminal `sshd` made for this command, for as long as the app holds the connection. Only the client
+/// ends with it: its session goes on.
+nonisolated struct RemoteTerminal {
+    /// What a client that is told to end has for it, before it is killed: a removed Mac's are over within a second (spec §5).
+    var endLimit: Duration = .seconds(1)
+    /// How this command is told that nobody is there any more: `sshd` hangs up as its connection breaks.
+    var hangUps = [SIGHUP, SIGTERM]
+
+    let input: Int32
+    let output: Int32
+    let socket: Int32
+
+    /// The client's exit code; `nil` when it did not start.
+    func run(_ arguments: [String]) -> Int32? {
+        guard let path = arguments.first else { return nil }
+        let events = kqueue()
+        guard events >= 0 else { return nil }
+        defer { close(events) }
+        // Watched before they are ignored, so that none is missed. Until then a hang-up ends this command, and no client is there.
+        // `EV_CLEAR` tells of each thing once: the connection stays at its end while the client is waited for.
+        for (number, filter) in hangUps.map({ ($0, EVFILT_SIGNAL) }) + [(socket, EVFILT_READ)] {
+            guard watch(number, filter, in: events) else { return nil }
+        }
+        // Ctrl-C and Ctrl-\ are the client's. `SIGTTOU` would stop this command as it gives the terminal's mode back.
+        var ignore = sigaction()
+        ignore.__sigaction_u = __sigaction_u(__sa_handler: SIG_IGN)
+        let former = (hangUps + [SIGINT, SIGQUIT, SIGTTOU]).map { number in
+            var action = sigaction()
+            sigaction(number, &ignore, &action)
+            return (number, action)
+        }
+        defer {
+            for (number, action) in former {
+                var action = action
+                sigaction(number, &action, nil)
+            }
+        }
+        // One that is killed leaves the terminal as it had it.
+        var mode = termios()
+        let hasMode = tcgetattr(input, &mode) == 0
+        defer { if hasMode { tcsetattr(input, TCSANOW, &mode) } }
+
+        guard let client = HereLauncher.spawn(path, arguments, on: (input, output)) else { return nil }
+        // One that has ended already cannot be watched any more.
+        if watch(client, EVFILT_PROC, NOTE_EXIT, in: events) { waitForEnd(of: client, events) }
+        // Only here is it reaped, so no signal above could reach another process under its number.
+        var status: Int32 = 0
+        while waitpid(client, &status, 0) < 0 {
+            guard errno == EINTR else { return nil }
+        }
+        return HereLauncher.exitStatus(status)
+    }
+
+    /// Until the client ends by itself or, once nobody is there or the app let go, by a signal.
+    private func waitForEnd(of client: pid_t, _ events: Int32) {
+        /// Set as the client is told to end.
+        var limit: ContinuousClock.Instant?
+        while true {
+            var event = Darwin.kevent()
+            let count: Int32
+            if let limit {
+                var left = timespec(max(.zero, limit - .now))
+                count = kevent(events, nil, 0, &event, 1, &left)
+            } else {
+                count = kevent(events, nil, 0, &event, 1, nil)
+            }
+            if count < 0, errno == EINTR { continue }
+            // Its time is over, or nothing would tell of an end any more.
+            guard count > 0 else {
+                kill(client, SIGKILL)
+                return
+            }
+            if event.filter == Int16(EVFILT_PROC) { return }
+            // The app says nothing on the connection: only its end counts.
+            if event.filter == Int16(EVFILT_READ), event.flags & UInt16(EV_EOF) == 0 { continue }
+            if limit == nil {
+                kill(client, SIGHUP)
+                limit = .now + endLimit
+            }
+        }
+    }
+
+    private func watch(_ number: Int32, _ filter: Int32, _ notes: UInt32 = 0, in events: Int32) -> Bool {
+        var change = Darwin.kevent(ident: UInt(number), filter: Int16(filter), flags: UInt16(EV_ADD | EV_CLEAR), fflags: notes, data: 0, udata: nil)
+        return kevent(events, &change, 1, nil, 0, nil) == 0
     }
 }
 

@@ -59,6 +59,57 @@ struct SessionsPresentationTests {
         }
     }
 
+    // MARK: Other Macs (other Macs spec §9)
+
+    private func there(_ id: String, _ status: SessionStatus, on mac: MacID = .mini, project: String = "api-server", at offset: TimeInterval = 0) -> ClaudeSession {
+        ClaudeSession(id: "\(mac.text)/\(id)", cwd: "/\(project)", status: status, since: fixedNow, lastEventAt: fixedNow + offset)
+    }
+
+    private func state(_ here: [ClaudeSession], _ there: ClaudeSession...) -> SessionsViewState {
+        let others = OtherMacsPart(sessions: there, titles: ["\(MacID.mini.text)/a": "Fix login"], names: [.mini: "Mac mini", .studio: "Studio"])
+        return SessionsPresentation.viewState(sessions: here, now: fixedNow, titles: ["a": "Fix flash"], others: others)
+    }
+
+    private func names(_ state: SessionsViewState) -> [String] {
+        state.rows.map { MacChatID.split($0.id)?.name ?? $0.id }
+    }
+
+    @Test func threeHereAndThreeThere() {
+        let here = ["a", "b", "c", "d"].map { session($0, .working) }
+        let shown = state(here, there("a", .idle), there("t2", .working), there("t3", .idle), there("t4", .idle), there("t5", .idle))
+        #expect(names(shown).prefix(3) == ["a", "b", "c"] && shown.rows.count == 6)
+        #expect(shown.rows.map { $0.mac != nil } == [false, false, false, true, true, true])
+        #expect(shown.hiddenSessionCount == 3 && shown.totalCount == 9 && shown.activeCount == 5)
+        #expect(shown.rows.filter(\.isFocused).map(\.id) == ["a"])
+        // Three there show with one here too: neither takes the other's places.
+        #expect(state([session("a", .idle)], there("a", .idle), there("t2", .idle), there("t3", .idle)).hiddenSessionCount == 0)
+        #expect(state([], there("a", .waiting)).rows.first?.title == "Fix login")
+    }
+
+    /// Then the latest, whatever they do.
+    @Test func whoNeedsYouComesFirst() {
+        let shown = state([session("a", .idle)], there("old", .working, at: 1), there("late", .idle, at: 9), there("wait", .waiting, on: .studio), there("mid", .working, at: 5))
+        #expect(names(shown) == ["a", "wait", "late", "mid"] && shown.level == .waiting && shown.hiddenSessionCount == 1)
+    }
+
+    @MainActor @Test func oneProjectOnTwoMacsIsTwoGroups() throws {
+        let shown = state([inProject("a", "api-server", .working)], there("a", .working, at: 3), there("a", .working, on: .studio, at: 2), there("t2", .idle, at: 1))
+        #expect(shown.groups.map(\.project) == ["api-server", "api-server", "api-server"])
+        #expect(shown.groups.map(\.mac) == [nil, "Mac mini", "Studio"])
+        #expect(shown.groups.map(\.rows.count) == [1, 2, 1] && Set(shown.groups.map(\.id)).count == 3)
+        let header = SessionsList.groupHeader(try #require(shown.groups.dropFirst().first))
+        #expect(header.title == "api-server" && header.mac == "Mac mini" && header.count == "2")
+    }
+
+    @Test func noMacsNameInADescription() {
+        let shown = state([], there("a", .working))
+        var dumped = ""
+        dump(shown, to: &dumped)
+        dump(shown.groups, to: &dumped)
+        dump(OtherMacsPart(sessions: [], titles: ["x": "Fix login"], names: [.mini: "Mac mini"]), to: &dumped)
+        for text in ["\(shown)", "\(shown.groups)", dumped] { #expect(!text.contains("Mac mini") && !text.contains("Fix login")) }
+    }
+
     @Test func levelFollowsTheMostUrgentSession() {
         #expect(SessionsPresentation.viewState(sessions: [session("a", .idle)], now: fixedNow).level == .idle)
         #expect(SessionsPresentation.viewState(sessions: [session("a", .working), session("b", .idle)], now: fixedNow).level == .working)

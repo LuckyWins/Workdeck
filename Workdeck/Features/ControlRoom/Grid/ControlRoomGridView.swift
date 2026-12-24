@@ -124,13 +124,13 @@ struct ControlRoomGridView: View {
         if let session = item.session {
             ControlRoomSessionPane(
                 slot: item.slot, session: session, grid: grid, controlRoom: controlRoom, tmux: binary,
-                socketName: paneTmux.socketName
+                socketName: paneTmux.socketName, remoteClient: paneTmux.remote
             )
         } else {
             ControlRoomEmptyPane(
                 slot: item.slot,
                 content: ControlRoomEmptyPane.content(
-                    hasReadTmux: controlRoom.hasReadTmux, tmuxChats: controlRoom.tmuxChats.count, isContinuing: grid.isContinuing(in: item.slot)
+                    hasReadTmux: controlRoom.hasReadTmux, tmuxChats: grid.counts.total, isContinuing: grid.isContinuing(in: item.slot)
                 ),
                 isFocusRequested: grid.focusRequest == item.slot,
                 onShow: { grid.openPicker(for: item.slot) },

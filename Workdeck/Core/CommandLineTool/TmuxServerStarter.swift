@@ -159,6 +159,17 @@ nonisolated final class TmuxServerStarter: Sendable {
     static let probeTimeout: Duration = .seconds(2)
     /// The job's file in the support folder.
     static let jobFileName = "tmux-server.plist"
+
+    /// The server on another socket, a build's under test, is another job: never the one that holds the user's chats.
+    static func label(forSocket name: String) -> String {
+        name == standardSocketName ? standardLabel : "\(standardLabel).\(name)"
+    }
+
+    static func jobFileName(forSocket name: String) -> String {
+        name == standardSocketName ? jobFileName : "tmux-server.\(name).plist"
+    }
+
+    private static let standardSocketName = "workdeck"
     /// The server's socket name (`-L`); only tests give another.
     let socketName: String
     /// The launchd job's label; only tests give another.
@@ -203,7 +214,7 @@ nonisolated final class TmuxServerStarter: Sendable {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         isExecutable: @escaping @Sendable (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) },
         socketName: String = WorkdeckTmux.socketName,
-        label: String = TmuxServerStarter.standardLabel,
+        label: String? = nil,
         instance: @escaping @Sendable () -> TmuxJobInstance? = { nil },
         answerTimeout: Duration = .seconds(5),
         userID: uid_t = getuid(),
@@ -213,7 +224,7 @@ nonisolated final class TmuxServerStarter: Sendable {
         logged: @escaping @Sendable (String) -> Void = { _ in }
     ) {
         self.socketName = socketName
-        self.label = label
+        self.label = label ?? Self.label(forSocket: socketName)
         self.instance = instance
         self.answerTimeout = answerTimeout
         self.supportDirectory = supportDirectory
@@ -368,7 +379,7 @@ nonisolated final class TmuxServerStarter: Sendable {
             label: label,
             arguments: WorkdeckTmux.foregroundServerArguments(tmux, configuration: configuration, socketName: socketName),
             environment: environment.filter { $0.key != "SSH_AUTH_SOCK" })
-        let file = supportDirectory.appending(path: Self.jobFileName)
+        let file = supportDirectory.appending(path: Self.jobFileName(forSocket: socketName))
         do {
             try PrivateFile.write(try job.propertyList(), to: file)
         } catch {

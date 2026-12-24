@@ -25,8 +25,8 @@ nonisolated struct MacHello: Codable, Equatable, Sendable {
     static let maxHostKeys = 8
     /// An RSA key of 16384 bits, the longest that `ssh` takes, has half of it.
     static let maxHostKeyBytes = 4096
-    /// The link versions this Workdeck speaks.
-    static let versions = 1...1
+    /// The link versions this Workdeck speaks. 1 had no chats, and no release has it.
+    static let versions = 2...2
 
     /// The highest link version both speak.
     static func common(_ a: MacHello, _ b: MacHello) -> Int? {
@@ -63,13 +63,13 @@ nonisolated enum MacName {
 
     /// Without control characters and line separators, nor the format characters that reorder or hide text (all but the joiner
     /// inside an emoji), and 63 characters at most (Unicode scalars, so its length in bytes has an end too).
-    static func clean(_ name: String) -> String {
+    static func clean(_ name: String, limit: Int = 63) -> String {
         String(String.UnicodeScalarView(name.unicodeScalars.filter { scalar in
             switch scalar.properties.generalCategory {
             case .control, .lineSeparator, .paragraphSeparator: false
             case .format: scalar == "\u{200D}"
             default: true
             }
-        }.prefix(63)))
+        }.prefix(limit)))
     }
 }

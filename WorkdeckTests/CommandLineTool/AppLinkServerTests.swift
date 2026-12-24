@@ -230,11 +230,13 @@ struct AppLinkServerTests {
         tmux: FakeTmuxStart = FakeTmuxStart(),
         visitors: FakeVisitors = FakeVisitors(),
         verifier: PeerVerifying,
-        timeout: Duration = .seconds(2)
+        timeout: Duration = .seconds(2),
+        maxStreams: Int = AppLinkListener.maxStreams
     ) -> AppLinkServer {
         AppLinkServer(
             socketURL: socketURL, verifier: verifier,
-            handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl(), visitors: visitors), timeout: timeout)
+            handler: AppLinkHandler(lid: lid, tmux: tmux.closure, settings: FakeSettingsControl(), visitors: visitors), timeout: timeout,
+            maxStreams: maxStreams)
     }
 
     private func answer(_ outcome: TestClient.Outcome) throws -> AppLinkResponse {
@@ -668,13 +670,15 @@ struct AppLinkServerTests {
         #expect(await lines.next(isolation: #isolation) == nil)
     }
 
-    /// Twice the Macs that may be linked: one that comes back has its old stream still.
+    /// The room is for each Mac's ten terminals and its link twice: one that comes back has its old stream still.
     @Test func aStreamTooManyIsRefused() async throws {
         let folder = makeFolder()
         defer { try? FileManager.default.removeItem(at: folder) }
         let socketURL = AppLink.socketURL(supportDirectory: folder)
         let visitors = FakeVisitors()
-        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true))
+        #expect(AppLinkListener.maxStreams == 8 * 12)
+        // Fewer here, as each takes two of the descriptors all tests share.
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true), maxStreams: 16)
         try server.start()
         defer { server.stop() }
 
@@ -699,6 +703,23 @@ struct AppLinkServerTests {
         #expect(opened == 2)
         #expect(try answer(await TestClient.exchange(socketURL, linkLine)).refusal == .tooMany)
         withExtendedLifetime(held) {}
+    }
+
+    /// A terminal's place is counted from the answer on: one that finds no room, or whose command left meanwhile, gives it back.
+    @Test func aTerminalThatNeverOpensLetsItsPlaceGo() async throws {
+        let folder = makeFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let socketURL = AppLink.socketURL(supportDirectory: folder)
+        let visitors = FakeVisitors()
+        let server = makeServer(socketURL, lid: FakeLidControl(), visitors: visitors, verifier: FakePeerVerifier(trusted: true), maxStreams: 0)
+        try server.start()
+        defer { server.stop() }
+        let key = SSHKeyPair(seed: Data(0..<32))!.publicKey.fingerprint
+        let call = AppLinkCall(request: .macAttach, mac: MacCall(id: "0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50", key: key, session: "chat-1"))
+        let request = String(decoding: try JSONEncoder().encode(call), as: UTF8.self) + "\n"
+        #expect(try answer(await TestClient.exchange(socketURL, request)) == AppLinkResponse(refusal: .tooMany))
+        #expect(visitors.sessions == ["chat-1"] && visitors.terminals.isEmpty)
+        #expect(await waitFor { visitors.place == nil })
     }
 
     @Test func streamsDoNotUseUpTheConnections() async throws {

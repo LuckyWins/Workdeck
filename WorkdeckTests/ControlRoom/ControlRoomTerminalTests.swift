@@ -29,26 +29,6 @@ struct ControlRoomTerminalTests {
         #expect(text.hasPrefix("hello grid"))
     }
 
-    /// The pane's client is `workdeck attach`'s: Workdeck's server, never started (`-N`), the exact session by name and
-    /// nothing else of the chat.
-    @Test func aPaneAttachesWithTheSessionNameOnly() {
-        let command = ControlRoomPaneClient.command(tmux: tmux, session: "abc")
-        #expect(command.executable == "/usr/bin/env")
-        #expect(command.arguments == ["-u", "TMUX", "-u", "TMUX_TMPDIR", tmux.path,
-                                      "-N", "-u", "-L", "workdeck", "attach-session", "-t", "=abc"])
-        #expect([command.executable] + command.arguments
-            == WorkdeckTmux.clientArguments(tmux, WorkdeckTmux.attach(name: "abc")))
-        let test = ControlRoomPaneClient.command(tmux: tmux, session: "abc", socketName: "workdeck-test-1")
-        #expect(Array(test.arguments.suffix(7)) == ["-N", "-u", "-L", "workdeck-test-1", "attach-session", "-t", "=abc"])
-    }
-
-    @Test func theEnvironmentDropsTmuxAndAsksForColor() {
-        let lines = ControlRoomPaneClient.environment([
-            "TMUX": "/tmp/tmux-501/default,1,0", "TMUX_TMPDIR": "/x", "TERM": "dumb", "HOME": "/Users/test", "LANG": "C",
-        ])
-        #expect(lines.sorted() == ["COLORTERM=truecolor", "HOME=/Users/test", "LANG=C", "TERM=xterm-256color"])
-    }
-
     /// Artboard 0's pane: SF Mono 11.5 pt on a line 1.5 times as tall, near-black and light gray in the dark; Terminal's
     /// Basic profile (black on white) in the light; Option as Meta.
     @Test func aPaneDrawsAsTheArtboard() throws {

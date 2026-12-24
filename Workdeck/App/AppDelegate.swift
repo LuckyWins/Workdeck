@@ -254,7 +254,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             activateCodex: { [unowned self] in codex.sessions.activateSession(id: $0) },
             // Workdeck's tmux, found at each write; without tmux nothing is written.
             terminal: { WorkdeckTmuxController.installedTmux().map { TmuxChatTerminal(tmux: $0) } },
-            usage: { limits.account(named: $0)?.store.snapshot }
+            usage: { limits.account(named: $0)?.store.snapshot },
+            // The added Macs come from the support folder, which no test reads.
+            otherMacs: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil ? macs.others : nil
         )
     }()
 
@@ -436,7 +438,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// A separate instance of Workdeck bootstraps the server's job (`TmuxJobInstance`): one Workdeck bootstrapped itself
     /// is removed by loginwindow, with every chat, when Workdeck quits or crashes in front.
     let tmuxStarter = TmuxServerStarter(supportDirectory: WorkdeckPaths.standard().supportDirectory,
-                                        instance: { TmuxJobInstance.current() },
+                                        // The instance bootstraps the standard job only.
+                                        instance: {
+                                            TmuxServerStarter.label(forSocket: WorkdeckTmux.socketName) == TmuxServerStarter.standardLabel
+                                                ? TmuxJobInstance.current() : nil
+                                        },
                                         call: TmuxSessions.runProcess)
 
     /// Workdeck's tmux as the notch, Chats and quick notes use it (CLI spec §6).
@@ -464,6 +470,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             hostKeys: LoopbackHostKeys()
         )
     }()
+
+    /// The alerts of the chats this Mac sees on others (other Macs spec §9).
+    private lazy var otherMacsAlerts = OtherMacsAlerts(
+        others: macs.others, settings: notch.settings,
+        isOn: { [unowned self] in notch.isAnyAgentEnabled },
+        deliver: { [unowned self] in notch.refresh(alerts: $0) })
 
     /// What Settings → Macs opens in Control Room: the cards that add and remove a Mac (other Macs spec §5).
     func openAddMac() { controlRoomGrid.openAddMac() }
@@ -494,6 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Unit tests are hosted in this app; keep them away from the real privileged helper.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        DescriptorLimit.raise()
         restartSignal = RestartSignal.install { [unowned self] in
             lidSleep.announceRestart()
             // What a quit from the menu would also do, except restoring sleep.
@@ -505,6 +518,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             visitors.stop()
         }
         Task { await lidSleep.refresh() }
+        visitors.share(claude: claudeCode, codex: codex, notch: notch, tmux: workdeckTmux)
         // Before the socket: an old invitation is gone by the first request.
         visitors.start()
         startAppLink()
@@ -603,6 +617,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         notch.isMacListed = { [unowned self] name in visitors.visitors.contains { $0.name == name } }
         notch.onOpenMacsSettings = { [unowned self] in openMacsSettings() }
         updates.start()
+        notch.otherMacs = { [unowned self] in macs.others.notchPart }
+        notch.onOpenOtherMacsChat = { controlRoomGrid.showOtherMacsChat($0) }
+        macs.others.onChange = { [unowned self] in
+            otherMacsAlerts.changed($0)
+            controlRoom.otherMacChanged($0)
+        }
         MacAdder.removeLeftBehind()
         macs.start()
         // Only the kind is logged; the manual pass reads it after a real login.

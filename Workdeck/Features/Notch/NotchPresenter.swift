@@ -314,7 +314,7 @@ final class NotchPresenter: LimitsPresenting {
         // An alert shows on Sessions: when it ends under the pointer, the notch is back on Sessions (notch tabs spec §6).
         model.tab = .sessions
         // "Needs you" waits for nothing: an expanded recap steps back to its mark (recap spec §3.2).
-        if isShowingRecap, alerts.contains(where: { if case .sessionNeedsYou = $0 { true } else { false } }) {
+        if isShowingRecap, alerts.contains(where: \.needsYou) {
             endRecapExpansion()
         }
         guard screen() != nil else { return }

@@ -19,6 +19,8 @@ final class MacsController {
     static let forgetLimit: Duration = .seconds(5)
 
     private(set) var macs: [SeenMac] = []
+    /// Their chats.
+    let others: OtherMacs
 
     @ObservationIgnored private let store: MacsStore
     @ObservationIgnored private let folder: MacsFolder
@@ -53,6 +55,7 @@ final class MacsController {
         self.clock = clock
         self.now = now
         self.beginActivity = beginActivity
+        others = OtherMacs(clock: clock)
     }
 
     /// The Mac may still sleep.
@@ -60,6 +63,9 @@ final class MacsController {
         let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "Linked to another Mac")
         return { ProcessInfo.processInfo.endActivity(activity) }
     }
+
+    /// What `ssh` reads of a Mac's connection, for the terminals that share it.
+    func configURL(of id: MacID) -> URL { folder.configURL(id) }
 
     func start() {
         removeLeftBehind()
@@ -228,6 +234,7 @@ final class MacsController {
     private func connect(_ mac: AddedMac) {
         let connection = connection(for: mac)
         connection.onChange = { [weak self, unowned connection] status, _ in self?.changed(connection, status) }
+        connection.onState = { [weak self, id = mac.id] in self?.others.receive($0, from: id) }
         connections.append(connection)
         if checks[mac.id] == nil {
             added.remove(mac.id)
@@ -267,6 +274,7 @@ final class MacsController {
             return SeenMac(id: mac.id, name: isShared ? "\(name) (\(mac.chip))" : name, version: mac.version, status: connection.status)
         }
         if shown != macs { macs = shown }
+        others.update(shown)
         hold(connected > 0)
     }
 

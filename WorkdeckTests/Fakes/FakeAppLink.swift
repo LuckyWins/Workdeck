@@ -80,7 +80,7 @@ final class FakePeerVerifier: PeerVerifying, @unchecked Sendable {
 final class FakeVisitors: VisitorsControlling {
     static let hello = MacHello(
         id: MacID("0b7c3f1e-52d4-4c1a-9f6e-2a8d7b1c4e50")!, name: "Mac mini", user: "sam", model: "Mac16,10", chip: "M5 Pro",
-        version: "1.5.0", oldest: 1, newest: 1, addresses: ["mac-mini.local"], hostKeys: [SSHKeyPair(seed: Data(0..<32))!.publicKey])
+        version: "1.5.0", oldest: 2, newest: 2, addresses: ["mac-mini.local"], hostKeys: [SSHKeyPair(seed: Data(0..<32))!.publicKey])
 
     var refusal: LinkRefusal?
     private(set) var helloCount = 0
@@ -90,8 +90,13 @@ final class FakeVisitors: VisitorsControlling {
     /// The keys they came by.
     private(set) var linkKeys: [String] = []
     private(set) var channels: [any LineChannel] = []
+    /// The sessions terminals were asked for, and the terminals.
+    private(set) var sessions: [String] = []
+    private(set) var terminals: [any LineChannel] = []
+    /// The last terminal's, while somebody has it.
+    private(set) weak var place: TerminalPlace?
 
-    var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty }
+    var wasTouched: Bool { helloCount > 0 || !pairs.isEmpty || !links.isEmpty || !channels.isEmpty || !sessions.isEmpty || !terminals.isEmpty }
 
     func hello() async -> MacHello {
         helloCount += 1
@@ -112,6 +117,20 @@ final class FakeVisitors: VisitorsControlling {
 
     func open(_ id: MacID, key: String, over channel: any LineChannel) {
         channels.append(channel)
+    }
+
+    func mayAttach(_ id: MacID, key: String, session: String) async -> Result<TerminalPlace, LinkRefusal> {
+        links.append(id)
+        linkKeys.append(key)
+        sessions.append(session)
+        if let refusal { return .failure(refusal) }
+        let place = TerminalPlace()
+        self.place = place
+        return .success(place)
+    }
+
+    func openTerminal(_ place: TerminalPlace, over channel: any LineChannel) {
+        terminals.append(channel)
     }
 }
 

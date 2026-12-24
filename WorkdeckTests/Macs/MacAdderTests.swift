@@ -433,7 +433,7 @@ final class MacAdderTests {
             (.ends(1, errors: "This account is currently not available.\n", output: "Welcome\n"), .failed),
             (.ends(0, output: "WORKDECK-LINK what\n"), .failed),
             (.mac(.made(versions: 0...0)), .tooOld),
-            (.mac(.made(versions: 2...3)), .updateHere),
+            (.mac(.made(versions: 3...4)), .updateHere),
             (.ends(255, errors: "ssh: connect to host mac-mini.local port 22: No route to host\r\n"), .noAnswer),
         ] {
             ssh.doors = ["mac-mini.local": door]
