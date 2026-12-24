@@ -810,7 +810,7 @@ struct EffectRunnerTests {
         #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
         let command = try arguments(main, inTmux: true)
         #expect(command[2].contains("CLAUDE_CODE_TMUX_TRUECOLOR=1 claude --resume c1"))
-        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1", "-c", project.path,
+        #expect(tmux.calls.last == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", "c1", "-c", project.path,
                                     "-x", "80", "-y", "24", "--", "/usr/bin/env", "COLORTERM=truecolor"] + command)
         #expect(launcher.launched == [attachArguments("c1")])
         #expect(terminal.events == tmuxEvents)
@@ -842,7 +842,7 @@ struct EffectRunnerTests {
         state.isLaunching = true
         await perform(.continueChat(try #require(state.data.chats.first), "work", here: false), &state, withTmux: true)
         let created = try #require(tmux.calls.last)
-        #expect(Array(created.prefix(8)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", "c1-2"])
+        #expect(Array(created.prefix(9)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", "c1-2"])
         #expect(links == ["work/c1"])
         #expect(launcher.launched.last == attachArguments("c1-2"))
     }
@@ -912,9 +912,9 @@ struct EffectRunnerTests {
         var state = await loadedState()
         await perform(.newChat(project, "work", here: false), &state, withTmux: true)
         let created = try #require(tmux.calls.last)
-        #expect(created.prefix(6) == ["-N", "-u", "-L", "workdeck", "new-session", "-d"])
-        let id = created[7]
-        #expect(created[6] == "-s")
+        #expect(created.prefix(7) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E"])
+        let id = created[8]
+        #expect(created[7] == "-s")
         #expect(UUID(uuidString: id) != nil)
         #expect(id == id.lowercased())
         let command = ShellCommand.loginShellArguments(running: try #require(ShellCommand.claude(work, in: project, sessionID: id,
@@ -1025,10 +1025,10 @@ struct EffectRunnerTests {
         let outcome = await perform(.signIn("work"), &state, withTmux: true)
         #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
         let created = try #require(tmux.calls.last)
-        let name = created[7]
+        let name = created[8]
         #expect(UUID(uuidString: name) != nil)
         #expect(name == name.lowercased())
-        #expect(Array(created.prefix(10)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-s", name, "-c", home.path])
+        #expect(Array(created.prefix(11)) == ["-N", "-u", "-L", "workdeck", "new-session", "-d", "-E", "-s", name, "-c", home.path])
         #expect(Array(created.drop(while: { $0 != "--" }).dropFirst())
             == ["/usr/bin/env", "COLORTERM=truecolor"] + (try signInArguments(work, inTmux: true)))
         #expect(launcher.launched == [attachArguments(name)])
@@ -1063,7 +1063,7 @@ struct EffectRunnerTests {
         var state = await settingsState()
         let outcome = await perform(.signIn("work"), &state, withTmux: true, isSSH: true)
         #expect(link.timeline.events == ["ensure-app", "start-tmux", "tmux list-panes", "tmux new-session"])
-        let name = try #require(tmux.calls.last)[7]
+        let name = try #require(tmux.calls.last)[8]
         #expect(launcher.launched == [attachArguments(name)])
         #expect(outcome.reloadsSettings)
         #expect(state.message == nil)
