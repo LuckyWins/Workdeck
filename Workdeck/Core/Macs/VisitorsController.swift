@@ -416,7 +416,7 @@ final class VisitorsController: VisitorsControlling {
         let listed = Set(entries.map(\.id))
         for id in store.visitorsSeen.keys where !listed.contains(id) { note(id, at: nil) }
         visitors = entries.filter { unproven[$0.id] == nil }.map {
-            Visitor(id: $0.id, name: $0.name.allSatisfy(\.isWhitespace) ? MacName.none : $0.name,
+            Visitor(id: $0.id, name: MacName.isUnseen($0.name) ? MacName.none : $0.name,
                     connectedSince: links[$0.id]?.since, lastSeen: store.visitorsSeen[$0.id])
         }
     }

@@ -367,6 +367,12 @@ struct VisitorsControllerTests {
         #expect(controller.visitors.isEmpty && told.isEmpty)
     }
 
+    @Test func aVisitorsNameShowsSomething() async throws {
+        await pair(book, "\u{2800}")
+        _ = try await link(book)
+        #expect(controller.visitors.map(\.name) == ["Another Mac"])
+    }
+
     @Test func aNewMacIsToldOnceAtItsFirstLink() async throws {
         var told: [String] = []
         controller.onNewVisitor = { told.append($0) }

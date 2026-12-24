@@ -630,6 +630,18 @@ struct ControlRoomComposerViewTests {
         }
     }
 
+    /// An @word within a Mac's name finds nothing: the first Return sends the message.
+    @Test func aWordWithinAMacsNameIsSentAtOnce() async throws {
+        try await showOthers(hovered: "") { room, _, window, field in
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.composer.addresses(in: .everyone) == [.all])
+            Self.type("ask @ini", into: field)
+            #expect(room.composer.text(in: .everyone) == "ask @ini")
+            Self.press(kVK_Return, "\r", in: window)
+            #expect(room.sentMessages.count == 1 && room.composer.text(in: .everyone).isEmpty)
+        }
+    }
+
     /// Return and Tab with only another Mac's chats found address nobody and send nothing; ↑↓ reach `@all` at most.
     @Test func noKeyAddressesAnotherMacsChat() async throws {
         try await showOthers(hovered: "", typing: "@Tidy") { room, _, window, field in

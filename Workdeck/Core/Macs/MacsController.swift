@@ -276,7 +276,7 @@ final class MacsController {
             let given = connection.mac.givenName.map(MacShortName.clean) ?? ""
             return given.isEmpty ? MacShortName.suggested(connection.mac.name) : given
         })
-        let own = connections.map { $0.mac.name.allSatisfy(\.isWhitespace) ? MacName.none : $0.mac.name }
+        let own = connections.map { MacName.isUnseen($0.mac.name) ? MacName.none : $0.mac.name }
         let shown = connections.indices.map { index in
             let (connection, name) = (connections[index], own[index])
             let mac = connection.mac

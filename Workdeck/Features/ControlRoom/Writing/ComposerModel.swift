@@ -237,7 +237,7 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
     /// what is picked already is left out. A chat waiting for you and one outside Workdeck's tmux show dimmed and
     /// cannot be picked, nor `@all` while no chat runs there. Return picks `@all` when what is typed begins it, else the
     /// first chat that can be picked, unless ↑↓ moved. Under them stand the chats of `others`, the added Macs, that match by
-    /// name, project or their Mac; with an added Mac `@all`'s note says it is this Mac's chats.
+    /// name, project or the beginning of a word of their Mac's names; with an added Mac `@all`'s note says it is this Mac's chats.
     func picker(in feed: ComposerFeed, caret: Int, chats: [ComposerChat], others: [ComposerOtherMac] = []) -> ComposerPicker? {
         guard feed == .everyone, !isInstead(in: feed), let mention = Self.mention(in: text(in: feed), caret: caret),
               mention.start != dismissed else { return nil }
@@ -264,16 +264,24 @@ nonisolated struct ComposerModel: Equatable, Sendable, CustomStringConvertible, 
         return ComposerPicker(entries: entries, highlighted: highlighted, others: there)
     }
 
-    /// `mac` with the chats that match, all of them when its own name does; `nil` without any.
+    /// `mac` with the chats that match, all of them when a word of its own names begins with `query`; `nil` without any.
     private static func matching(_ mac: ComposerOtherMac, _ query: String) -> ComposerOtherMac? {
         func matches(_ words: String...) -> Bool {
             query.isEmpty || words.contains { $0.localizedCaseInsensitiveContains(query) }
         }
         var mac = mac
-        if !matches(mac.name, mac.fullName) {
+        if !beginsWord(of: mac.name, query), !beginsWord(of: mac.fullName, query) {
             mac.chats.removeAll { !matches($0.name, $0.project) }
         }
         return mac.chats.isEmpty ? nil : mac
+    }
+
+    /// A word begins after anything but a letter or a digit: "riv" and "sam.riv" begin one of "sam.rivers", "ivers" none.
+    private static func beginsWord(of name: String, _ query: String) -> Bool {
+        name.indices.contains { index in
+            let isStart = index == name.startIndex || !(name[name.index(before: index)].isLetter || name[name.index(before: index)].isNumber)
+            return isStart && name[index...].range(of: query, options: [.caseInsensitive, .anchored], locale: .current) != nil
+        }
     }
 
     /// ↑ (`-1`) or ↓ (`1`) in the open picker: over the lines that can be picked, stopping at the ends.

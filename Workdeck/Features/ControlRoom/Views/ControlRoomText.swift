@@ -1242,7 +1242,8 @@ nonisolated extension ControlRoomText {
     static func macInstallTmux(on mac: String) -> AttributedString {
         var command = AttributedString(setupInstallCommand)
         command.inlinePresentationIntent = .code
-        return AttributedString("On \(mac): open Workdeck's Set up Control Room and choose Install tmux…, or run ") + command + AttributedString(".")
+        // The command first: a Mac with 1.5.1 has no Set up Control Room.
+        return AttributedString("On \(mac): run ") + command + AttributedString(" in Terminal, or choose Install tmux… in Workdeck's Set up Control Room.")
     }
 
     static let addMac = "Add a Mac"

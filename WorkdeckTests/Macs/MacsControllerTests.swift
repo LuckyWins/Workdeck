@@ -304,6 +304,14 @@ final class MacsControllerTests {
         macs.stop()
     }
 
+    /// Every name it stands under shows something.
+    @Test(arguments: ["\u{2800}", "\u{200D}\u{200D}", " \u{2800}"]) func aNameNothingOfWhichShowsIsNone(name: String) throws {
+        let macs = try controller(.made(name))
+        macs.start()
+        #expect(macs.macs.map(\.name) == ["Mac"] && macs.macs.map(\.fullName) == ["Another Mac"])
+        macs.stop()
+    }
+
     /// Added before there were short names.
     @Test func aMacAddedBeforeHasItsSuggestionAtOnce() throws {
         var long = AddedMac.made("Studio", id: .studio)

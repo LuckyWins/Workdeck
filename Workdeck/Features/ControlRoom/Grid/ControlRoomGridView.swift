@@ -64,6 +64,7 @@ struct ControlRoomGridView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             availabilityChecks += 1
+            controlRoom.lookForTmux()
         }
     }
 

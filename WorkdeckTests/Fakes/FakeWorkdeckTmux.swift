@@ -11,7 +11,13 @@ final class FakeWorkdeckTmux: WorkdeckTmuxing {
         var directory: URL
     }
 
-    var isAvailable = true
+    var isAvailable: Bool {
+        get { looks += 1; return isInstalled }
+        set { isInstalled = newValue }
+    }
+    private var isInstalled = true
+    /// How often it was asked whether tmux is there, which the app's own looks up on disk.
+    private(set) var looks = 0
     /// The tmux session name by session ID; a session not listed is not in Workdeck's tmux.
     var names: [String: String] = [:]
     var attachResult = true

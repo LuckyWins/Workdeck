@@ -1571,6 +1571,23 @@ struct ControlRoomControllerTests {
         #expect(controller.waitingCall(for: "gone") == nil)
     }
 
+    /// Installed with the window open: found at the next look, and its sessions are read.
+    @Test func tmuxThatComesIsRead() async {
+        tmux.isAvailable = false
+        lists.claude = [session("a")]
+        tmux.names = ["a": "s1"]
+        let controller = makeController()
+        controller.isOpen = true
+        await controller.settle()
+        tmux.isAvailable = true
+        #expect(!controller.hasTmux)
+        controller.lookForTmux()
+        #expect(controller.hasTmux && !controller.composerKnowsChats)
+        await controller.settle()
+        #expect(controller.composerKnowsChats && controller.tmuxChats["s1"] != nil)
+        controller.isOpen = false
+    }
+
     @Test func hasReadTmuxStaysFalseWithoutTmux() async {
         tmux.isAvailable = false
         let controller = makeController()
@@ -2214,10 +2231,33 @@ struct ControlRoomControllerTests {
         #expect(controller.composer.submission(in: .everyone, chats: controller.composerChats) == .send("Ship it", to: ["a"], address: .all(count: 1)))
         // Without tmux here no pane can show one.
         tmux.isAvailable = false
+        controller.lookForTmux()
         #expect(controller.composerOthers.first?.chats.contains(where: \.canOpen) == false)
         others.update([mac(.offline(.noAnswer, since: fixedNow))])
         controller.composer.edit("@", caret: 1, in: .everyone)
         #expect(controller.composerPicker(in: .everyone, caret: 1)?.others.isEmpty != false && controller.composerOthers.map(\.chats) == [[]])
+        controller.isOpen = false
+    }
+
+    /// The field, its picker and the list's rows ask on every draw: none of it looks on disk, with tmux or without.
+    @Test(arguments: [true, false]) func drawingTheFieldLooksForNoTmux(isInstalled: Bool) async throws {
+        tmux.isAvailable = isInstalled
+        lists.claude = [session("a", last: 10)]
+        let link = ManualClock()
+        let others = OtherMacs(clock: link)
+        let controller = makeController(otherMacs: others)
+        others.onChange = { controller.otherMacChanged($0) }
+        others.update([SeenMac(id: .mini, name: "mini", fullName: "Mac mini", version: "1.6.0", status: .connected(since: fixedNow))])
+        link.advance(by: .seconds(1))
+        others.receive(.made((1...5).map { .made("c\($0)", title: "Chat \($0)", tmuxSession: "x\($0)") }), from: .mini)
+        controller.isOpen = true
+        await controller.settle()
+        controller.composer.edit("@", caret: 1, in: .everyone)
+        let before = tmux.looks
+        #expect(controller.composerKnowsChats && controller.composerField(in: .everyone).isEnabled)
+        let shown = try #require(controller.composerPicker(in: .everyone, caret: 1)?.others.first)
+        #expect(shown.chats.count == 5 && shown.chats.allSatisfy { $0.canOpen == isInstalled })
+        #expect(tmux.looks == before)
         controller.isOpen = false
     }
 

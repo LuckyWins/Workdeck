@@ -35,7 +35,7 @@ struct ControlRoomMacNoteTests {
             "On mini: open Workdeck → Settings → Claude Code → Session hooks → Connect…",
             "On mini: open Workdeck → Settings → Codex → Session hooks → Connect…",
         ])
-        #expect(steps(.noTmux) == ["On mini: open Workdeck's Set up Control Room and choose Install tmux…, or run brew install tmux."])
+        #expect(steps(.noTmux) == ["On mini: run brew install tmux in Terminal, or choose Install tmux… in Workdeck's Set up Control Room."])
         #expect(steps(.noTmux, on: "*a*")[0].hasPrefix("On *a*: "), "a name is no Markdown")
         let help = ControlRoomMacHelp(name: "mini", note: .noTmux)
         #expect(!"\(help)".contains("mini") && Mirror(reflecting: help).children.isEmpty)

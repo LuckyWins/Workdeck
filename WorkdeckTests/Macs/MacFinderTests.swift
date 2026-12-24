@@ -123,6 +123,13 @@ struct MacFinderTests {
         #expect(finder.candidates.map(\.detail) == ["through gate.example.com", "through gate, 10.0.0.9", "tunnel.example.com"])
     }
 
+    @Test func aMacWhoseNameDoesNotShowGoesByItsHost() throws {
+        let finder = try finder()
+        finder.start(leavingOut: [])
+        browser.onChange[0]([try service("\u{2800}", "mac-mini.local.")], false)
+        #expect(finder.candidates.map(\.name) == ["mac-mini.local"])
+    }
+
     @Test func macsOnTheNetworkAreListed() throws {
         let finder = try finder()
         finder.start(leavingOut: [])

@@ -85,7 +85,7 @@ final class MacFinder {
             let (host, id) = (service.address.host, "network/\(service.address.text)")
             guard !isOwn(host), !added.contains(where: { isAt(host, $0) }), !rows.contains(where: { $0.candidate.id == id }) else { continue }
             let announced = MacName.clean(service.name)
-            let name = announced.isEmpty ? host : announced
+            let name = MacName.isUnseen(announced) ? host : announced
             rows.append((MacCandidate(id: id, name: name, detail: host, kind: .network), .found(name: name, address: service.address)))
         }
         for host in hosts {

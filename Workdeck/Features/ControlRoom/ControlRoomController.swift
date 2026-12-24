@@ -173,6 +173,7 @@ final class ControlRoomController {
         self.historyDirectories = historyDirectories
         reader = ControlRoomReader(source: words, sleep: sleep, clock: clock)
         self.tmux = tmux
+        hasTmux = tmux.isAvailable
         self.activateClaude = activateClaude
         self.activateCodex = activateCodex
         self.clock = clock
@@ -263,6 +264,17 @@ final class ControlRoomController {
     /// tmux is installed: the grid shows panes only then (terminals spec §10). Looked up on every read, so not observed.
     var tmuxIsAvailable: Bool {
         tmux.isAvailable
+    }
+
+    /// The same as it was last looked up: for the message field and Open, which are drawn too often to look on disk.
+    private(set) var hasTmux: Bool
+
+    /// Looks whether tmux is there now: with each refresh, and as a window becomes key. One that came is asked for its sessions.
+    func lookForTmux() {
+        let isThere = tmux.isAvailable
+        guard isThere != hasTmux else { return }
+        hasTmux = isThere
+        if isThere, isOpen { refreshTmux() }
     }
 
     /// The controller's now: what the list's times count from.
@@ -383,9 +395,9 @@ final class ControlRoomController {
         }
     }
 
-    /// Whether a pane can show another Mac's chat: only one in Workdeck's tmux there.
+    /// Whether a pane can show another Mac's chat, as it is drawn: only one in Workdeck's tmux there.
     func canOpenThere(_ chat: ControlRoomChat) -> Bool {
-        chat.inTmux && tmuxIsAvailable
+        chat.inTmux && hasTmux
     }
 
     /// The chats whose newest waiting request is a permission answered `No…` from here: Claude Code sends no hook on
@@ -398,7 +410,7 @@ final class ControlRoomController {
     /// (or tmux is not installed). Before that the live list and `tmuxChats` are empty, which would read as every chat
     /// ended or outside Workdeck's tmux.
     var composerKnowsChats: Bool {
-        !isLoading && (hasReadTmux || !tmux.isAvailable)
+        !isLoading && (hasReadTmux || !hasTmux)
     }
 
     /// The field in `feed` as the window draws it. Until `composerKnowsChats` (C28), a chat's field shows its usual
@@ -1029,6 +1041,7 @@ final class ControlRoomController {
         // The grid's restored panes wait for a tmux read (terminals spec §10): it does not wait for the history.
         currentSessionList = currentSessions()
         tmuxIsRequested = true
+        hasTmux = tmux.isAvailable
         refreshTmux()
         startLimitChecks()
         if otherMacs != nil { rebuildOtherMacs() }
@@ -1204,6 +1217,7 @@ final class ControlRoomController {
         guard isOpen, pendingTaps == nil else { return }
         let now = clock()
         lastRefreshAt = now
+        lookForTmux()
         let sessions = currentSessions()
         currentSessionList = sessions
         for session in sessions {
@@ -1279,7 +1293,7 @@ final class ControlRoomController {
     }
 
     private func refreshTmux() {
-        guard tmux.isAvailable else { return }
+        guard hasTmux else { return }
         let showing = showing
         track { [weak self] in
             await self?.readTmux(showing: showing)

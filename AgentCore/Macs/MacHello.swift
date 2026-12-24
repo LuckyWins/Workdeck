@@ -72,4 +72,9 @@ nonisolated enum MacName {
             }
         }.prefix(limit)))
     }
+
+    /// Nothing of it would show: spaces, characters no font draws, and the Braille blank, which one draws as a space.
+    static func isUnseen(_ name: String) -> Bool {
+        name.unicodeScalars.allSatisfy { $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint || $0 == "\u{2800}" }
+    }
 }

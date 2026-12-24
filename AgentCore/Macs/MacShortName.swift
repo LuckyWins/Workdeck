@@ -25,8 +25,7 @@ nonisolated enum MacShortName {
     /// As the user typed it, in as many characters as there is room for; empty when nothing of it would show.
     static func clean(_ typed: String) -> String {
         let name = cut(MacName.clean(typed, limit: maxScalars).trimmingCharacters(in: .whitespacesAndNewlines), to: limit)
-        let isUnseen = name.unicodeScalars.allSatisfy { $0.properties.isWhitespace || $0.properties.isDefaultIgnorableCodePoint }
-        return isUnseen ? "" : name
+        return MacName.isUnseen(name) ? "" : name
     }
 
     /// Every one after the first of its name gets a number that no other has. Only for the screen.
@@ -35,11 +34,19 @@ nonisolated enum MacShortName {
         return names.map { name in
             guard !seen.insert(name).inserted else { return name }
             var number = 2
-            func numbered() -> String { cut(name, to: limit - "\(number)".count - 1) + " \(number)" }
+            func numbered() -> String { cutByWord(name, to: limit - "\(number)".count - 1) + " \(number)" }
             while taken.contains(numbered()) { number += 1 }
             taken.insert(numbered())
             return numbered()
         }
+    }
+
+    /// A last word there is no room for goes whole: "MacBook 2", not "MacBook Pr 2". The first is cut.
+    private static func cutByWord(_ name: String, to count: Int) -> String {
+        let short = cut(name, to: count)
+        guard let next = name.dropFirst(count).first, !next.isWhitespace, name.prefix(count).last?.isWhitespace == false,
+              let space = short.lastIndex(where: \.isWhitespace) else { return short }
+        return cut(String(short[..<space]), to: count)
     }
 
     private static func cut(_ name: String, to count: Int) -> String {
