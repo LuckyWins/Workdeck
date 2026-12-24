@@ -25,7 +25,8 @@ tmux and offered no way on; Remote Login had to be explained outside the app; an
 - With one: Everyone; **This Mac** with its repositories and chats; then each other Mac, in the order added, with its own; Ended, which has
   this Mac's chats only; "Add a Mac…". The Macs section at the bottom goes: the headings say what it said.
 - A heading has the name and, at its end, "2 chats", "1 waits" in orange, or the state ("connecting…", "offline · 18:04", gray). A click
-  opens the menu the Mac's row has now, with Rename….
+  opens a menu: for another Mac Try Now while it is away, Rename… and Remove…; for this Mac **Settings…**. Another Mac's menu has no
+  Settings… any more: it opened this Mac's, and read as the other one's (the user, 2026-12-24). Workdeck cannot open those from here.
 - A repository on two Macs stands in both parts. Within a part the order is today's: the latest activity first.
 - A row of another Mac's chat has its preview line for the chat alone, and a small Mac on its avatar, also on the collapsed list, where
   the short name stands over that Mac's avatars.

@@ -77,7 +77,8 @@ func suggests(name: String, short: String) { #expect(MacShortName.suggested(name
 - [ ] **Step 2:** run `MacShortNameTests MacsControllerTests`; the new ones fail.
 - [ ] **Step 3: implement.** `show()` builds `distinct(connections.map { $0.mac.givenName.map(MacShortName.clean) ?? .suggested($0.mac.name) })`.
   Update the existing tests that expected the long name.
-- [ ] **Step 4: Rename….** `Action.rename` ("Rename…") after `tryNow`, before `settings`, for every other Mac. The card: title "Rename
+- [ ] **Step 4: Rename….** `Action.rename` ("Rename…") for every other Mac. `actions(for:)`: this Mac `[.settings]`, a connected one
+  `[.rename, .remove]`, one that is away `[.tryNow, .rename, .remove]`; no other Mac has `.settings`, which opens this Mac's (a test). The card: title "Rename
   “Mac mini — sam.rivers”", one field with the short name, "Up to 12 characters. Empty gives the suggested name back.", Cancel and Rename
   (Return). It uses `ControlRoomDialogCard`. Settings → Macs: the same field in the Mac's row, saved on Return and when it loses the keyboard.
 - [ ] **Step 5:** where the full name stays: Settings' rows, the remove and rename cards, tooltips, VoiceOver, and `workdeck macs`
@@ -276,7 +277,7 @@ Tests: `AddMacModelTests`, `ControlRoomAddMacCardTests`, `MacAdderTests`, the CL
 
 - [ ] **Step 1:** merge both lines; the setup line and the list's bottom ("Add a Mac…") do not cover each other at the window's least height (a test).
 - [ ] **Step 2:** `CHANGELOG.md` under Unreleased: New: Set up Control Room; short names for Macs. Improved: the list by Mac, the notch, alerts, `@`, the steps
-  of adding a Mac. Fixed: the user name of this Mac filled in for another. The docs, and hand checks in `docs/testing.md` (the spec's last part).
+  of adding a Mac. Fixed: the user name of this Mac filled in for another; Settings… in another Mac's menu, which opened this Mac's. The docs, and hand checks in `docs/testing.md` (the spec's last part).
 - [ ] **Step 3:** the full suite; `make verify-macs`; `make build`. No failures.
 - [ ] **Step 4:** the whole-branch review with the Review Focus above; its fixes in one pass with the minors kept from the tasks; the touched suites.
 - [ ] **Step 5:** `make screenshots`: no image but `notch-expanded.png` may change. Commit `docs: describe setup and other Macs' names`.
